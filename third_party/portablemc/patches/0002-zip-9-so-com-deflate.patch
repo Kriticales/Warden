@@ -3,7 +3,8 @@ Warden: o motor lê os jars com o `zip` 9, só com `deflate` (ADR-0072).
 O portablemc 5.0.5 pede o `zip` 6 com as funções padrão (bzip2, LZMA, XZ, Zstandard, PPMd,
 Deflate64 e AES). O `zip` 6 tem avisos de segurança corrigidos só na linha 9 (RUSTSEC-2026-0367,
 0368, 0369, 0429, 0545, 0547 e 0548), e o `zstd` que ele traz tem mais quatro (RUSTSEC-2026-0391,
-0398, 0403 e 0410). Nenhum era alcançável pelo motor, que só usa `by_name` e `by_index`; a troca
+0398, 0403 e 0410). Pela leitura do código, nenhum era alcançável: o motor só usa `by_name` e
+`by_index`. A troca
 tira o código vulnerável do app em vez de manter exceções no `deny.toml`.
 
 - `Cargo.toml`: `zip` 9.0.5 com só `deflate-flate2-zlib-rs`, como nas crates do Warden. Um jar
