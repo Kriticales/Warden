@@ -818,7 +818,8 @@ impl Installer {
                     
                     for i in 0..archive.len() {
                         
-                        let mut file = archive.by_index(i).unwrap();
+                        let mut file = archive.by_index(i)
+                            .map_err(|e| Error::new_zip_file(e, src_file))?;
                         let Some(file_path) = file.enclosed_name() else {
                             continue;
                         };
@@ -839,7 +840,7 @@ impl Installer {
 
                         io::copy(&mut file, &mut dst_writer)
                             .map_err(|e| Error::new_io(e, format!("extract: {}, from: {}, to: {}", 
-                                file.name(),
+                                file_path.display(),
                                 src_file.display(),
                                 dst_file.display())))?;
 
