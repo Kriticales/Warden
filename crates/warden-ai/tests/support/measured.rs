@@ -118,7 +118,7 @@ pub struct Measured<'a> {
     label: &'static str,
     rounds: Mutex<Vec<Round>>,
     /// O pedido que mais demorou, para repetir depois.
-    slowest: Mutex<Option<(Duration, ChatRequest)>>,
+    slowest: Mutex<Option<(Round, ChatRequest)>>,
 }
 
 impl<'a> Measured<'a> {
@@ -135,9 +135,9 @@ impl<'a> Measured<'a> {
         self.rounds.lock().unwrap().clone()
     }
 
-    pub fn slowest(&self) -> Option<ChatRequest> {
-        let slowest = self.slowest.lock().unwrap();
-        slowest.as_ref().map(|(_, request)| request.clone())
+    /// O pedido que mais demorou, com a medida dele.
+    pub fn slowest(&self) -> Option<(Round, ChatRequest)> {
+        self.slowest.lock().unwrap().clone()
     }
 }
 
@@ -159,8 +159,11 @@ impl Provider for Measured<'_> {
         let (round, result) = measure(self.inner, request, cancel).await;
         {
             let mut slowest = self.slowest.lock().unwrap();
-            if slowest.as_ref().is_none_or(|(took, _)| round.took > *took) {
-                *slowest = Some((round.took, request.clone()));
+            if slowest
+                .as_ref()
+                .is_none_or(|(worst, _)| round.took > worst.took)
+            {
+                *slowest = Some((round.clone(), request.clone()));
             }
         }
         let mut rounds = self.rounds.lock().unwrap();
