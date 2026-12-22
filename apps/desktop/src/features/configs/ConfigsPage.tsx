@@ -54,6 +54,7 @@ import {
   filterFiles,
   friendlyKey,
   groupFiles,
+  initiallyOpen,
   paramOf,
   viewOf,
   type OriginParam,
@@ -116,6 +117,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const [resultsOpen, setResultsOpen] = useState(false);
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [onlyDiffers, setOnlyDiffers] = useState(false);
+  // As pastas abertas ficam aqui, não na árvore: ela é refeita quando a vista muda, e a vista
+  // muda sozinha quando a releitura descobre que o pack já tem um teste local.
+  const [openDirs, setOpenDirs] = useState(() => initiallyOpen(path));
   const [showDetails, setShowDetails] = useState(
     () => remembered.details ?? window.innerWidth >= DETAILS_MIN_WIDTH,
   );
@@ -506,6 +510,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
                   view={view}
                   selected={path}
                   dirty={dirty ? path : null}
+                  open={openDirs}
+                  onOpenChange={setOpenDirs}
                   expandAll={filtering}
                   onlyTestCount={onlyTestCount}
                   onSelect={select}

@@ -21,12 +21,12 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
 import { buildTree, baseName, languageOf, type DirNode, type TreeNode } from '../model';
-import { friendlyKey, type Groups, type View } from './model';
+import { friendlyKey, PACK, TEST, type Groups, type View } from './model';
 
 export interface PlacesTreeProps {
   groups: Groups;
@@ -34,30 +34,15 @@ export interface PlacesTreeProps {
   selected: string | null;
   /** Caminho do arquivo com alterações não salvas. */
   dirty: string | null;
+  /** As pastas abertas; ficam com a seção, para continuarem abertas quando a árvore é refeita. */
+  open: ReadonlySet<string>;
+  onOpenChange: (update: (current: ReadonlySet<string>) => ReadonlySet<string>) => void;
   /** Abre todas as pastas (algum filtro ligado). */
   expandAll: boolean;
   /** Arquivos só no teste quando a vista é "Do pack" (o aviso com "Ver no teste local"). */
   onlyTestCount: number;
   onSelect: (path: string) => void;
   onShowTest: () => void;
-}
-
-/** Prefixos das chaves das pastas abertas (a mesma pasta abre separada em cada grupo). */
-const PACK = 'p:';
-const TEST = 't:';
-
-/** Pastas abertas no começo: `config/` e as que levam ao arquivo escolhido. */
-function initiallyOpen(selected: string | null): Set<string> {
-  const open = new Set<string>([`${PACK}config`, `${TEST}config`]);
-  if (selected) {
-    const parts = selected.split('/').slice(0, -1);
-    for (let index = 1; index <= parts.length; index += 1) {
-      const path = parts.slice(0, index).join('/');
-      open.add(`${PACK}${path}`);
-      open.add(`${TEST}${path}`);
-    }
-  }
-  return open;
 }
 
 /** A chave do primeiro item desenhado: a pasta (`prefixo+caminho`) ou o arquivo (caminho). */
@@ -111,13 +96,14 @@ export function PlacesTree({
   view,
   selected,
   dirty,
+  open,
+  onOpenChange,
   expandAll,
   onlyTestCount,
   onSelect,
   onShowTest,
 }: PlacesTreeProps) {
   const { t } = useTranslation('configs');
-  const [open, setOpen] = useState(() => initiallyOpen(selected));
   const root = useRef<HTMLDivElement>(null);
   const byPath = new Map<string, PlacedConfig>();
   for (const file of [...groups.pack, ...groups.test, ...groups.personal]) {
@@ -131,7 +117,7 @@ export function PlacesTree({
   const tabFor = (key: string): 0 | -1 => (key === tabKey ? 0 : -1);
 
   const toggle = (key: string, force?: boolean) => {
-    setOpen((current) => {
+    onOpenChange((current) => {
       const next = new Set(current);
       const isOpen = next.has(key);
       if (force === true || (force === undefined && !isOpen)) next.add(key);
