@@ -1,10 +1,10 @@
 # Configuração do actionlint (F0-02). Roda no job `actionlint` do `ci.yml`, com o shellcheck da
 # imagem conferindo os scripts `run:`; localmente: `actionlint` na raiz do repositório.
 
-# Só máquinas do GitHub; nenhum runner próprio.
+# A máquina própria do Linux (ADR-0076).
 self-hosted-runner:
-  labels: []
+  labels: [warden-vps]
 
-# Nenhuma variável de repositório (`vars.*`) é usada; lista vazia faz o actionlint recusar
-# qualquer uma, para um nome errado não passar despercebido.
-config-variables: []
+# Variáveis de repositório (`vars.*`) aceitas; o actionlint recusa qualquer outra, para um nome
+# errado não passar despercebido.
+config-variables: [RUNNER_LINUX]

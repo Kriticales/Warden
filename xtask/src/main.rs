@@ -51,6 +51,9 @@ enum Command {
         /// Só formatação, clippy, testes das crates alteradas, lint e typecheck.
         #[arg(long)]
         fast: bool,
+        /// Compilação e conferências, sem os testes: na CI do Linux eles têm jobs próprios (ADR-0076).
+        #[arg(long, conflicts_with = "fast")]
+        skip_tests: bool,
     },
     /// Falha se alguma crate fora da warden-app depender do Tauri.
     CheckDeps,
@@ -63,7 +66,11 @@ enum Command {
         check: bool,
     },
     /// Cobertura de testes com os mínimos da QUALITY §4.2.
-    Coverage,
+    Coverage {
+        /// Só uma das partes; sem isto, as duas.
+        #[arg(long, value_enum)]
+        only: Option<coverage::Part>,
+    },
     /// Testes contra APIs reais (`#[ignore = "rede"]`, nome `rede_*`), com o .env.
     TestNetwork,
     /// Compila o sidecar do packwiz (commit fixado + patches) para Windows e Linux.
@@ -109,11 +116,11 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Setup => setup::run(),
         Command::Dev { extra } => dev::run(&extra),
-        Command::Check { fast } => check::run(fast),
+        Command::Check { fast, skip_tests } => check::run(fast, skip_tests),
         Command::CheckDeps => deps::run(),
         Command::CheckDocs => docs::run(),
         Command::Bindings { check } => bindings::run(check),
-        Command::Coverage => coverage::run(),
+        Command::Coverage { only } => coverage::run(only),
         Command::TestNetwork => network::run(),
         Command::BuildPackwiz { force } => packwiz::run(force),
         Command::FixturesPackwiz { packwiz, commit } => {

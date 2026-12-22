@@ -170,8 +170,33 @@ fn workspace_crates() -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// `cargo xtask coverage`.
-pub fn run() -> Result<()> {
+/// Parte da cobertura (`--only`). Na CI do Linux cada uma roda numa máquina (ADR-0076).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Part {
+    /// `cargo llvm-cov nextest`, com os mínimos por crate.
+    Rust,
+    /// `pnpm test:coverage`, com os mínimos por pasta.
+    Frontend,
+}
+
+/// `cargo xtask coverage [--only rust|frontend]`. A interface roda mesmo se o Rust falhar, para
+/// as duas falhas aparecerem de uma vez.
+pub fn run(only: Option<Part>) -> Result<()> {
+    let wants = |part| only.is_none_or(|only| only == part);
+    let rust = if wants(Part::Rust) { rust() } else { Ok(()) };
+    let frontend = if wants(Part::Frontend) {
+        frontend()
+    } else {
+        Ok(())
+    };
+    match (rust, frontend) {
+        (Err(rust), Err(frontend)) => bail!("{rust:#}; {frontend:#}"),
+        (rust, frontend) => rust.and(frontend),
+    }
+}
+
+/// Cobertura do Rust, comparada com `xtask/coverage.toml`.
+fn rust() -> Result<()> {
     let root = workspace_root();
     let config_path = root.join("xtask").join("coverage.toml");
     let config = Config::parse(
@@ -223,15 +248,19 @@ pub fn run() -> Result<()> {
             failed.push(verdict.krate.as_str());
         }
     }
-
-    let frontend = Cmd::pnpm()?
-        .cwd(desktop_dir())
-        .args(["run", "test:coverage"])
-        .run();
     if !failed.is_empty() {
         bail!("cobertura abaixo do mínimo em: {}", failed.join(", "));
     }
-    frontend.context("cobertura do frontend abaixo do mínimo ou testes falhando")
+    Ok(())
+}
+
+/// Cobertura da interface, com os mínimos do `vitest.config.ts`.
+fn frontend() -> Result<()> {
+    Cmd::pnpm()?
+        .cwd(desktop_dir())
+        .args(["run", "test:coverage"])
+        .run()
+        .context("cobertura do frontend abaixo do mínimo ou testes falhando")
 }
 
 #[cfg(test)]

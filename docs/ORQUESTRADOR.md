@@ -176,11 +176,13 @@ As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 
   - O Node 24 do projeto é portátil e fica em `.ferramentas/node` (fora do git); ponha essa pasta no começo do `PATH`. O Node do sistema é o 26, que o projeto recusa.
   - `core.autocrlf=false` e `core.filemode=false`. Não mude.
   - O `.env` (chaves da CurseForge e da IA) vai na raiz e é ignorado pelo git.
-- **VPS do dono** (Ubuntu 24.04, 6 núcleos, 12 GB; atalho `vps-thomas` no `~/.ssh/config`): por pedido dele (22/12/2026), compilação e testes pesados vão para lá. Use o ssh do Windows (`C:\Windows\System32\OpenSSH\ssh.exe`).
+- **VPS do dono** (Ubuntu 24.04, 6 núcleos, 12 GB; atalho `vps-thomas` no `~/.ssh/config`): por pedido dele (22/12/2026), a compilação e o que é parecido vão para lá e os testes ficam no GitHub (ADR-0076). Use o ssh do Windows (`C:\Windows\System32\OpenSSH\ssh.exe`).
   - Checkout em `~/projects/Warden`, registros em `~/warden-logs`; mande o código com `git push vps-thomas:projects/Warden <branch>`. O `.env` nunca vai para lá.
   - Defina `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64` e rode uma suíte por vez: duas ao mesmo tempo dão falhas por lentidão.
   - Não roda Windows (sem `/dev/kvm`): o que é exclusivo dele fica no PC ou no GitHub.
-- **GitHub:** repositório privado desde 22/12/2026 (tinha ficado público), com o Noturno antigo desligado e o cache do job com chaves apagado.
+  - Os testes da interface (Vitest) estouram as esperas lá, porque os núcleos são lentos: rode-os no GitHub ou no PC.
+  - Runner do GitHub (ADR-0076): pasta `~/actions-runner`, serviço `actions.runner.Kriticales-Warden.vps-thomas`. Roda o check sem testes, um job por vez. Antes de usar a VPS à mão, veja se há job nele. Se a VPS sair do ar, apague a variável `RUNNER_LINUX` do repositório e o check volta para o GitHub.
+- **GitHub:** repositório privado desde 22/12/2026 (tinha ficado público), com o Noturno antigo desligado e o cache do job com chaves apagado. Privado, os minutos do GitHub são contados e as máquinas de Linux têm 2 núcleos. **Antes de torná-lo público, remova o runner da VPS:** num repositório público, qualquer pessoa poderia rodar código nela.
 - **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
   - a memória do orquestrador anterior;
   - os arquivos dele (estado, prompts, briefing de design, ferramentas);

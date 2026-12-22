@@ -335,7 +335,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | `cargo xtask build-packwiz` | Compila o sidecar do packwiz (pula se nada mudou). Desde a F0-03, **todo worktree novo e a CI rodam `setup` ou `build-packwiz` antes do `check`**: sem o sidecar, os testes que usam o packwiz real falham. O primeiro build precisa de rede (packwiz e módulos Go). |
 | `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |
-| `cargo xtask coverage` | Cobertura com os mínimos do §4.2. |
+| `cargo xtask coverage` | Cobertura com os mínimos do §4.2. `--only rust` ou `--only frontend` faz só uma parte (é como a CI do Linux roda, ADR-0076). |
 | `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). Compila sem as chaves e só depois roda os testes com elas, sem compilar. |
 | `cargo xtask testes-longos` | Decisões do workflow "Testes longos": `codigo-novo` (o commit já foi testado?), `conferir-completo` (a Release pode sair?) e `sequencia-gemini`. |
 | `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real. |
@@ -343,7 +343,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 Os comandos são os mesmos no PowerShell do Windows (onde os agentes trabalham) e no Linux da CI (§13.7).
 
-A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` em Linux em todo push de branch e PR; Windows (check, cofre real e instalador) na `main` e em PRs marcados; E2E Linux em todo push. Os **testes longos** (`.github/workflows/testes-longos.yml`; D9 da SPEC, ADR-0075) rodam por necessidade: toda semana, os testes de rede e o `cargo deny check`; à noite, só com código novo na `main`, o E2E e a conformidade no Windows; à mão, antes de publicar uma versão, o completo (E2E, conformidade, desempenho em release, memória da JVM e rede), que o `release.yml` exige verde. O smoke do jogo é manual.
+A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` e a `cargo xtask coverage` em Linux em todo push de branch, divididos em três jobs: o check sem testes (`--skip-tests`) roda na VPS do dono; os testes do Rust e os da interface, já com a cobertura, no GitHub (ADR-0076); Windows (check, cofre real e instalador) na `main` e em PRs marcados; E2E Linux em todo push. Os **testes longos** (`.github/workflows/testes-longos.yml`; D9 da SPEC, ADR-0075) rodam por necessidade: toda semana, os testes de rede e o `cargo deny check`; à noite, só com código novo na `main`, o E2E e a conformidade no Windows; à mão, antes de publicar uma versão, o completo (E2E, conformidade, desempenho em release, memória da JVM e rede), que o `release.yml` exige verde. O smoke do jogo é manual.
 
 ## 13. Desenvolvimento no Windows
 

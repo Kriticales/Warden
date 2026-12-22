@@ -5,6 +5,9 @@
 //!
 //! `--fast` (a cada commit, QUALITY §7.2): formatação, clippy, testes unitários das crates
 //! alteradas em relação à `main` (inclui o que ainda não foi commitado), lint e typecheck.
+//!
+//! `--skip-tests` (só na CI do Linux, ADR-0076): compilação e conferências, sem as etapas de
+//! `TESTS`, que lá rodam nos jobs de testes.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,6 +21,10 @@ use crate::util::{
 use crate::{bindings, deps, docs, notices};
 
 type Step = (&'static str, Box<dyn FnOnce() -> Result<()>>);
+
+/// Etapas de testes, as que `--skip-tests` deixa de fora. Etapa nova de testes entra aqui e no job
+/// de testes do `ci.yml`.
+const TESTS: [&str; 3] = ["cargo nextest", "cargo test --doc", "pnpm test"];
 
 fn pnpm_script(script: &'static str) -> Box<dyn FnOnce() -> Result<()>> {
     Box::new(move || Cmd::pnpm()?.cwd(desktop_dir()).args(["run", script]).run())
@@ -203,10 +210,13 @@ fn changed_packages() -> Result<ChangedPackages> {
     Ok(packages_for(&changed, &packages))
 }
 
-/// `cargo xtask check [--fast]`.
-pub fn run(fast: bool) -> Result<()> {
+/// `cargo xtask check [--fast | --skip-tests]`.
+pub fn run(fast: bool, skip_tests: bool) -> Result<()> {
     warn_long_target();
-    let steps = if fast { fast_steps()? } else { full_steps() };
+    let mut steps = if fast { fast_steps()? } else { full_steps() };
+    if skip_tests {
+        steps.retain(|(name, _)| !TESTS.contains(name));
+    }
     let mut results = Vec::new();
     for (name, step) in steps {
         println!("\n=== {name}");
@@ -222,6 +232,9 @@ pub fn run(fast: bool) -> Result<()> {
     for (name, ok, duration) in &results {
         let status = if *ok { "ok" } else { "FALHOU" };
         println!("  {status:<7} {name:<20} {}", format_duration(*duration));
+    }
+    if skip_tests {
+        println!("  fora (--skip-tests): {}", TESTS.join(", "));
     }
     println!("  total: {}", format_duration(total));
 
@@ -239,6 +252,15 @@ pub fn run(fast: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Um nome trocado só de um lado faria a CI rodar os testes duas vezes, ou nenhuma.
+    #[test]
+    fn as_etapas_de_testes_existem_no_check_completo() {
+        let steps = full_steps();
+        for test in TESTS {
+            assert!(steps.iter().any(|(name, _)| *name == test), "{test}");
+        }
+    }
 
     fn packages() -> Vec<(String, String)> {
         [

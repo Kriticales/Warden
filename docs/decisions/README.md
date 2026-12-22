@@ -76,5 +76,6 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0072](0072-portablemc-com-zip-9.md) | Emenda do portablemc: o motor lê os jars com o `zip` 9, só com `deflate`; saem o `zip` 6 e o `zstd` (complementa a 0057 e a 0062) | técnica |
 | [0074](0074-espera-total-do-modelo-forte.md) | Uma pergunta espera o modelo forte do Gemini por até 3 minutos somando as rodadas; depois segue no mais leve (complementa a 0055 e a 0060) | técnica |
 | [0075](0075-testes-longos-por-necessidade.md) | Os testes longos rodam por necessidade: rede toda semana, E2E e conformidade só com código novo, completo antes de publicar (muda a D9 e parte da 0022) | dono |
+| [0076](0076-compilacao-do-linux-na-vps.md) | O check do Linux (compilação e conferências) roda na VPS do dono; todos os testes, as chaves e o Windows ficam no GitHub (muda parte da 0022) | dono |
 
 As decisões do dono estão em [SPEC §10](../SPEC.md#10-decisões-do-dono). A escolha do motor do launcher (spike S1) está na ADR-0057.

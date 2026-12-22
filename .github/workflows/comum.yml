@@ -13,6 +13,10 @@
 #   4. `cargo xtask build-packwiz` com novas tentativas (o GitHub e o proxy do Go às vezes não
 #      respondem), `cargo xtask setup` e, quando pedido, `cargo xtask installer`.
 #
+# Na máquina própria (a VPS do dono, só Linux; ADR-0076) o disco já é o cache: a pasta `target`, o
+# sidecar e o `node_modules` ficam de uma execução para a outra e nenhum passo de cache roda. O
+# rust-cache, ali, apagaria o `~/.cargo` de quem usa a máquina.
+#
 # Segredos: só o `testes-longos.yml` passa `CURSEFORGE_API_KEY` (obrigatória) e as chaves da IA
 # (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, opcionais: sem uma, o teste de rede
 # daquele provedor se declara pulado), e só quando `env-file` é true. Os valores vão para um
@@ -27,7 +31,7 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: Máquina do GitHub (`ubuntu-24.04` ou `windows-latest`).
+        description: Máquina (`ubuntu-24.04`, `windows-latest` ou o rótulo da máquina própria).
         type: string
         required: true
       cache-key:
@@ -117,6 +121,25 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # Na máquina própria, a limpeza é a do passo abaixo, que preserva a `target`.
+          clean: ${{ runner.environment == 'github-hosted' }}
+
+      # Só ficam as pastas que o próprio build confere: `target` (cargo), os executáveis do
+      # packwiz (SHA-256 no `build-packwiz`) e `node_modules` (`pnpm install` no `setup`). A
+      # `target` recomeça do zero ao passar de 60 GB, porque o cargo nunca apaga o que ficou velho.
+      - name: Preparar a máquina própria
+        if: runner.environment == 'self-hosted'
+        run: |
+          git reset --hard --quiet
+          git clean -ffdxq -e /target -e node_modules -e /apps/desktop/src-tauri/binaries
+          if [ -d target ] && [ "$(du -s --block-size=1G target | cut -f1)" -gt 60 ]; then
+            echo "::notice::A pasta target passou de 60 GB e foi apagada; esta execução compila tudo de novo."
+            rm -rf target
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if java=$(command -v java); then
+            echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$java")")")" >> "$GITHUB_ENV"
+          fi
 
       - name: Dependências do sistema (Linux)
         if: runner.os == 'Linux'
@@ -126,6 +149,10 @@ jobs:
           pacotes=(build-essential file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev)
           if [ "$E2E" = "true" ]; then
             pacotes+=(webkit2gtk-driver xvfb)
+          fi
+          if dpkg --status "${pacotes[@]}" > /dev/null 2>&1; then
+            echo "Todos os pacotes já estão instalados."
+            exit 0
           fi
           sudo apt-get update -q
           sudo apt-get install -q -y --no-install-recommends "${pacotes[@]}"
@@ -143,7 +170,7 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Go
@@ -161,6 +188,7 @@ jobs:
           java-version: "21"
 
       - name: Cache das ferramentas do cargo install
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Só os executáveis do `cargo xtask setup` e os registros do cargo install; o resto
@@ -179,7 +207,7 @@ jobs:
 
       # Nunca num job que recebe chaves: o que ele deixa em `target` não vai para cache nenhum.
       - name: Cache do cargo e da pasta target
-        if: ${{ !inputs.env-file }}
+        if: ${{ !inputs.env-file && runner.environment == 'github-hosted' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: ${{ inputs.cache-key }}
@@ -195,9 +223,11 @@ jobs:
       #   pasta que já existe falhava. O xtask agora apaga a pasta incompleta; descartar aqui
       #   evita que a sobra do rust-cache se misture com o cache próprio.
       - name: Descartar o target/packwiz e o target/warden-installer do rust-cache
+        if: runner.environment == 'github-hosted'
         run: rm -rf target/packwiz target/warden-installer
 
       - name: Cache dos módulos do Go
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -209,6 +239,7 @@ jobs:
             go-${{ runner.os }}-${{ env.GO_VERSION }}-
 
       - name: Cache do sidecar do packwiz (por commit e patches)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Executáveis com patch e registro do build, mais `target/packwiz` inteira: o
@@ -245,7 +276,7 @@ jobs:
         run: cargo xtask setup
 
       - name: Cache do packwiz-installer e do JRE fixados
-        if: inputs.installer
+        if: inputs.installer && runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/warden-installer

@@ -1,9 +1,10 @@
 # CI do Warden (F0-02; ADR-0022; QUALITY §12).
 #
-# Em todo push de qualquer branch, no Linux (ubuntu-24.04):
-#   - check: `cargo xtask check` (formatação, clippy, testes, deny, docs, bindings, lint,
-#     typecheck e testes do frontend), com o packwiz real obrigatório;
-#   - cobertura: `cargo xtask coverage` (mínimos da QUALITY §4.2);
+# Em todo push de qualquer branch, no Linux:
+#   - check: `cargo xtask check --skip-tests` (formatação, clippy, deny, docs, bindings, lint e
+#     typecheck), sem rodar testes;
+#   - testes do Rust e testes da interface, já com a cobertura (mínimos da QUALITY §4.2) e com o
+#     packwiz real obrigatório;
 #   - e2e-linux: testes ponta a ponta com o app real, assim que o harness da F0-06 existir;
 #   - gitleaks (histórico inteiro, com `.gitleaks.toml`) e actionlint.
 #
@@ -11,6 +12,12 @@
 # `warden-windows-<sha>`): na `main`, em PRs com o rótulo `windows`, em push com `[ci windows]`
 # na mensagem do commit e manualmente (decisão D9). O E2E e a conformidade no Windows ficam no
 # `testes-longos.yml` (ADR-0075).
+#
+# Máquinas do Linux (ADR-0076): os testes rodam no GitHub; o check, que só compila e confere,
+# roda na VPS do dono quando existe a variável de repositório `RUNNER_LINUX` (o rótulo dela,
+# `warden-vps`). Sem a variável, ou se o repositório deixar de ser privado, ele volta sozinho para
+# o GitHub: num repositório público, qualquer pessoa poderia rodar código na VPS por um pull
+# request.
 #
 # Eventos de pull request só servem ao Windows: os checks do Linux aparecem no PR pelo push
 # do mesmo commit, sem rodar duas vezes. Nenhum job daqui recebe segredos.
@@ -45,14 +52,13 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/comum.yml
     with:
-      runner: ubuntu-24.04
+      runner: ${{ github.event.repository.private && vars.RUNNER_LINUX || 'ubuntu-24.04' }}
       cache-key: linux-check
       timeout-minutes: 90
-      installer: true
-      run: cargo xtask check
+      run: cargo xtask check --skip-tests
 
-  cobertura:
-    name: Linux · cobertura
+  testes-rust:
+    name: Linux · testes do Rust
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/comum.yml
     with:
@@ -60,7 +66,26 @@ jobs:
       cache-key: linux-cobertura
       timeout-minutes: 90
       installer: true
-      run: cargo xtask coverage
+      # Num repositório privado a máquina tem 14 GB livres, e o build da cobertura não coube.
+      # Android, .NET e Haskell vêm na imagem e o Warden não usa.
+      prepare: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        df -h /
+      # A cobertura roda todos os testes, menos os do xtask e os da documentação.
+      run: |
+        cargo xtask coverage --only rust
+        cargo nextest run -p xtask --locked
+        cargo test --doc --workspace --locked
+
+  testes-interface:
+    name: Linux · testes da interface
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: ubuntu-24.04
+      cache-key: linux-interface
+      timeout-minutes: 45
+      run: cargo xtask coverage --only frontend
 
   detectar-e2e:
     name: Linux · E2E existe?
