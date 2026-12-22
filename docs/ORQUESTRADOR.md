@@ -134,8 +134,11 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 | FIX-DEPS | `fix/deps-1-1-1` | avisos de segurança e versões retiradas do ar no `cargo deny` (ADR-0072) |
 | FIX-ROLAGEM | `fix/rolagem-da-lista` | lentidão ao rolar a lista de Mods (CA-T06-05) |
 | FIX-NOTURNO | `fix/noturno-1-1-1` | espera total do Gemini (ADR-0074), "Testes longos" no lugar do Noturno (ADR-0075), chaves fora da compilação, testes que dependiam do fuso ou da carga |
+| FIX-REVISAO | `fix/revisao-1-1-1` | ajustes da revisão independente de 22/12/2026 (veredito: pode publicar com ajustes; nenhum defeito no app) |
 
-**Ordem para publicar a 1.1.1:** o dono pediu que **outro agente revise tudo antes**. Só depois da revisão e do sim dele: juntar no `main`, esperar a CI, disparar **Testes longos** à mão no `main` (o completo), esperar ficar verde e disparar a **Release**, que confere o completo sozinha.
+**Ordem para publicar a 1.1.1** (a revisão pedida pelo dono já foi feita): CI verde na branch; o sim do dono; juntar no `main`; esperar a CI; disparar **Testes longos** à mão no `main` (o completo); esperar ficar verde; disparar a **Release**, que confere o completo sozinha.
+
+**Guardado para a 1.2:** a `git2` 0.22 (libgit2 2.0), na branch `feat/git2-0-22`, com os testes de compatibilidade com packs da 1.1.0. A 1.1.1 fica na 0.21 com exceção no `deny.toml` (RUSTSEC-2026-0706, função não usada). Ao trocar, tire a exceção.
 
 **Depois: Warden 1.2 "Profissional"** (marco M6, W-01 a W-12, ROADMAP fase 7). Não começou e espera a autorização do dono.
 
@@ -173,6 +176,11 @@ As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 
   - O Node 24 do projeto é portátil e fica em `.ferramentas/node` (fora do git); ponha essa pasta no começo do `PATH`. O Node do sistema é o 26, que o projeto recusa.
   - `core.autocrlf=false` e `core.filemode=false`. Não mude.
   - O `.env` (chaves da CurseForge e da IA) vai na raiz e é ignorado pelo git.
+- **VPS do dono** (Ubuntu 24.04, 6 núcleos, 12 GB; atalho `vps-thomas` no `~/.ssh/config`): por pedido dele (22/12/2026), compilação e testes pesados vão para lá. Use o ssh do Windows (`C:\Windows\System32\OpenSSH\ssh.exe`).
+  - Checkout em `~/projects/Warden`, registros em `~/warden-logs`; mande o código com `git push vps-thomas:projects/Warden <branch>`. O `.env` nunca vai para lá.
+  - Defina `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64` e rode uma suíte por vez: duas ao mesmo tempo dão falhas por lentidão.
+  - Não roda Windows (sem `/dev/kvm`): o que é exclusivo dele fica no PC ou no GitHub.
+- **GitHub:** repositório privado desde 22/12/2026 (tinha ficado público), com o Noturno antigo desligado e o cache do job com chaves apagado.
 - **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
   - a memória do orquestrador anterior;
   - os arquivos dele (estado, prompts, briefing de design, ferramentas);
