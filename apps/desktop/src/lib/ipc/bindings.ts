@@ -3768,7 +3768,10 @@ export type ExternalService =
 export type FallbackReason = 
 /**  A cota diária do modelo da conversa acabou. */
 "quota" | 
-/**  O modelo da conversa estourou o tempo-limite (D-15b). */
+/**
+ *  O modelo da conversa demorou demais: estourou o tempo-limite numa requisição (D-15b) ou
+ *  a soma das rodadas da pergunta passou de 3 min (ADR-0074).
+ */
 "timeout";
 
 /**  O controle que o formulário mostra. */
