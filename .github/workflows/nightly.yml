@@ -94,11 +94,15 @@ jobs:
       run: |
         dir="$RUNNER_TEMP/jres"
         mkdir -p "$dir"
+        # O `tar.exe` do Windows (bsdtar) lê zip e vem com o sistema; o `unzip` saiu da imagem do
+        # runner, e o `tar` do Git Bash é o GNU, que não lê zip. Por isso o caminho inteiro.
+        tar_windows="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
         javas=""
         for major in 8 17 21 25; do
           curl -fsSL --retry 4 -o "$dir/jre-$major.zip" \
             "https://api.adoptium.net/v3/binary/latest/$major/ga/windows/x64/jre/hotspot/normal/eclipse"
-          unzip -q "$dir/jre-$major.zip" -d "$dir/$major"
+          mkdir -p "$dir/$major"
+          "$tar_windows" -xf "$(cygpath -w "$dir/jre-$major.zip")" -C "$(cygpath -w "$dir/$major")"
           java="$(ls -d "$dir/$major"/*/bin/java.exe | head -n 1)"
           javas="${javas:+$javas;}$(cygpath -w "$java")"
         done

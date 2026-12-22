@@ -12,7 +12,7 @@
 //!   menos de 1 minuto, não (CA-T13-11).
 //!
 //! Javas: `WARDEN_HSPERF_JAVAS` (caminhos do `java`, separados por `;` no Windows e `:` no
-//! resto; a CI Windows do Noturno baixa os JREs 8, 17, 21 e 25), senão o de `WARDEN_TEST_JAVA`
+//! resto; a CI Windows dos Testes longos baixa os JREs 8, 17, 21 e 25), senão o de `WARDEN_TEST_JAVA`
 //! ou `JAVA_HOME`. O `jstat` vem de `WARDEN_HSPERF_JSTAT` ou do `bin` desse Java (um JDK). Sem
 //! Java, avisa e passa; com `WARDEN_REQUIRE_EXTERNALS=1` (CI), a falta é falha.
 
