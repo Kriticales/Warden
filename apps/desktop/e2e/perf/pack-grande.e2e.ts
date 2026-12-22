@@ -7,8 +7,8 @@
  *   interface); meta < 1 s.
  * - CA-T06-05: rolar a lista de 500 itens, medindo o ritmo de quadros contra o do WebView parado
  *   (60 por segundo na máquina de referência, que a CI não tem). No Windows da CI (sem GPU) o
- *   teste confere pelo menos 30 por segundo; no Linux (WebKitGTK no Xvfb, tudo pintado na CPU),
- *   só a rolagem e a lista. Os números vão para o log.
+ *   teste confere pelo menos 30 por segundo, na mediana de 3 rolagens; no Linux (WebKitGTK no
+ *   Xvfb, tudo pintado na CPU), só a rolagem e a lista. Os números vão para o log.
  * - Problemas: "Verificar agora" (a passagem rápida da D-01: pack, APIs pelo cache, regras e
  *   relatório), pelo comando que o botão chama; meta < 3 s.
  * - Configs: o índice da busca em todas as configs pronto ao abrir a seção (< 2 s) e cada busca
@@ -53,6 +53,8 @@ const FRAME_MS = 15.6;
 
 /** Quantas vezes cada medida roda. */
 const RUNS = 5;
+/** Quantas vezes a lista é rolada na CA-T06-05. */
+const SCROLLS = 3;
 /** Itens na lista de Mods. */
 const ITEMS = BIG_PACK.mods + BIG_PACK.resourcePacks + BIG_PACK.shaders;
 
@@ -153,6 +155,56 @@ async function openPackId(): Promise<string> {
   return id;
 }
 
+/** Uma rolagem da lista: os intervalos entre quadros, em ms, com a tela parada e rolando. */
+interface Scroll {
+  idle: number[];
+  scrolling: number[];
+  scrolled: number;
+  last: string;
+}
+
+/** Volta ao topo da lista de Mods, espera 60 quadros parados e rola até 240 quadros. */
+async function scrollList(): Promise<Scroll> {
+  return browser.execute(
+    () =>
+      new Promise<Scroll>((resolve, reject) => {
+        const main = document.getElementById('conteudo');
+        if (!main) {
+          reject(new Error('sem a área de rolagem'));
+          return;
+        }
+        main.scrollTop = 0;
+        const idle: number[] = [];
+        const scrolling: number[] = [];
+        let previous = 0;
+        const started = performance.now();
+        // 60 quadros parados (o ritmo do WebView nesta máquina), depois até 240 rolando
+        // 60 px por quadro (3.600 px/s, uma rolagem rápida de roda do mouse), com teto de
+        // 20 s para caber no tempo do WebDriver numa máquina lenta.
+        const step = (now: number) => {
+          if (previous > 0) {
+            if (idle.length < 60) idle.push(now - previous);
+            else scrolling.push(now - previous);
+          }
+          previous = now;
+          if (idle.length >= 60) main.scrollTop += 60;
+          if (scrolling.length < 240 && now - started < 20_000) {
+            requestAnimationFrame(step);
+          } else {
+            const rows = document.querySelectorAll('tr.modrow');
+            resolve({
+              idle,
+              scrolling,
+              scrolled: main.scrollTop,
+              last: rows[rows.length - 1]?.textContent ?? '',
+            });
+          }
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+}
+
 describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
   before(async () => {
     rmSync(PACK, { recursive: true, force: true });
@@ -221,62 +273,38 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     expect(median).toBeLessThan(e2eLimit(1000));
   });
 
-  it('CA-T06-05: rolar a lista de 500 itens mantém o ritmo de quadros', async () => {
+  it('CA-T06-05: rolar a lista de 500 itens mantém o ritmo de quadros (mediana de 3 rolagens)', async function () {
+    // Três rolagens com o teto de 20 s cada, mais a espera da lista.
+    this.timeout(120_000);
     await $('tr.modrow').waitForExist({ timeout: 30_000 });
     await expect($('main')).toHaveText(expect.stringContaining(`${String(ITEMS)} itens`));
-    const frames = await browser.execute(
-      () =>
-        new Promise<{ idle: number[]; scrolling: number[]; scrolled: number; last: string }>(
-          (resolve, reject) => {
-            const main = document.getElementById('conteudo');
-            if (!main) {
-              reject(new Error('sem a área de rolagem'));
-              return;
-            }
-            main.scrollTop = 0;
-            const idle: number[] = [];
-            const scrolling: number[] = [];
-            let previous = 0;
-            const started = performance.now();
-            // 60 quadros parados (o ritmo do WebView nesta máquina), depois até 240 rolando
-            // 60 px por quadro (3.600 px/s, uma rolagem rápida de roda do mouse), com teto de
-            // 20 s para caber no tempo do WebDriver numa máquina lenta.
-            const step = (now: number) => {
-              if (previous > 0) {
-                if (idle.length < 60) idle.push(now - previous);
-                else scrolling.push(now - previous);
-              }
-              previous = now;
-              if (idle.length >= 60) main.scrollTop += 60;
-              if (scrolling.length < 240 && now - started < 20_000) {
-                requestAnimationFrame(step);
-              } else {
-                const rows = document.querySelectorAll('tr.modrow');
-                resolve({
-                  idle,
-                  scrolling,
-                  scrolled: main.scrollTop,
-                  last: rows[rows.length - 1]?.textContent ?? '',
-                });
-              }
-            };
-            requestAnimationFrame(step);
-          },
-        ),
-    );
-    const idle = summary(frames.idle);
-    const scrolling = summary(frames.scrolling);
-    const interval = Math.max(idle.median, FRAME_MS);
-    // Quadros que passaram de dois intervalos (mais de um quadro perdido).
-    const slow = frames.scrolling.filter((delta) => delta > interval * 2.5).length;
+    const scrolls: Scroll[] = [];
+    for (let run = 0; run < SCROLLS; run += 1) scrolls.push(await scrollList());
+
+    // O intervalo da tela é da máquina, não da rolagem: um só para as três.
+    const idle = summary(scrolls.map((scroll) => summary(scroll.idle).median)).median;
+    const interval = Math.max(idle, FRAME_MS);
+    const runs = scrolls.map(({ scrolling }) => ({
+      ...summary(scrolling),
+      // Quadros que passaram de dois intervalos (mais de um quadro perdido).
+      slow: scrolling.filter((delta) => delta > interval * 2.5).length,
+      frames: scrolling.length,
+    }));
+    const median = summary(runs.map((run) => run.median)).median;
+    const slow = summary(runs.map((run) => run.slow)).median;
+    const list = (value: (run: (typeof runs)[number]) => string) => runs.map(value).join(' · ');
     process.stdout.write(
-      `A-04 E2E | CA-T06-05 (${process.platform}): quadro parado ${idle.median.toFixed(1)} ms; ` +
-        `rolando mediana ${scrolling.median.toFixed(1)} ms, pior ${scrolling.worst.toFixed(1)} ms, ` +
-        `${String(slow)} de ${String(frames.scrolling.length)} quadros acima de 2,5 vezes\n`,
+      `A-04 E2E | CA-T06-05 (${process.platform}): quadro parado ${idle.toFixed(1)} ms; ` +
+        `rolando mediana ${median.toFixed(1)} ms (${list((run) => run.median.toFixed(1))}), ` +
+        `pior ${list((run) => run.worst.toFixed(1))} ms, ` +
+        `quadros acima de 2,5 vezes: ${String(slow)} ` +
+        `(${list((run) => `${String(run.slow)} de ${String(run.frames)}`)})\n`,
     );
-    // A rolagem andou e a lista virtualizada acompanhou (não ficou em branco).
-    expect(frames.scrolled).toBeGreaterThan(3_000);
-    expect(frames.last).toContain('Item de Bancada');
+    // Em cada rolagem, a página andou e a lista virtualizada acompanhou (não ficou em branco).
+    for (const scroll of scrolls) {
+      expect(scroll.scrolled).toBeGreaterThan(3_000);
+      expect(scroll.last).toContain('Item de Bancada');
+    }
     // O critério da SPEC (60 por segundo) vale para a máquina de referência (Windows 11, WebView2
     // com GPU), que a CI não tem: ali a medida vai para o log e para o docs/DESEMPENHO.md, e o
     // dono confere na máquina de referência. Sem GPU, o WebKitGTK no Xvfb da CI do Linux pinta
@@ -284,11 +312,13 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     // ms), então ali só a rolagem e a lista são conferidas. No Windows da CI (WebView2 sem GPU),
     // os quadros vêm em múltiplos do intervalo da tela (15,6 ms): o teste confere que a mediana
     // não passa de dois intervalos (30 por segundo) e que no máximo 1 em 10 quadros passa de
-    // 2,5 intervalos (mais de um quadro perdido seguido). Foi este limite que pegou o
-    // `:has(…) > *` da 1.1.0 (docs/DESEMPENHO.md, CA-T06-05).
+    // 2,5 intervalos (mais de um quadro perdido seguido). Os dois limites valem para a mediana
+    // das três rolagens: uma parada da máquina numa delas não reprova, uma lentidão do app
+    // aparece em todas. Foi este limite que pegou o `:has(…) > *` da 1.1.0
+    // (docs/DESEMPENHO.md, CA-T06-05).
     if (process.platform === 'win32') {
-      expect(scrolling.median).toBeLessThanOrEqual(interval * 2 + 1);
-      expect(slow).toBeLessThanOrEqual(frames.scrolling.length / 10);
+      expect(median).toBeLessThanOrEqual(interval * 2 + 1);
+      expect(slow).toBeLessThanOrEqual(Math.min(...runs.map((run) => run.frames)) / 10);
     }
   });
 
