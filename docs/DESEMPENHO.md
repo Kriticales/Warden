@@ -154,7 +154,28 @@ O E2E rola a lista de Mods (500 itens, 300 mods e 150 resource packs virtualizad
 
 - **Linux da CI (este contêiner):** parada, 16 ms por quadro; rolando, ~280 ms por quadro (pior 390 ms). O WebKitGTK no Xvfb não tem composição acelerada e pinta tudo na CPU: cada quadro em que a lista virtualizada troca de linha repinta a tela inteira. Medido trocando o CSS em tempo de execução: sem a animação de brilho do botão Testar (`filter: drop-shadow` animado), ~115 ms; sem as sombras (`box-shadow`), ~138 ms; sem as duas, ~64 ms; o trabalho do React em cada quadro fica em ~5 ms (uma linha nova por quadro). A mesma rolagem em Meus packs (sem troca de linhas) fica em 16 ms. No WebView2 (Chromium) da máquina de referência, a animação de `filter` e a rolagem são compostas na GPU. Por isso, no Linux, o teste só confere que a rolagem andou e que a lista acompanhou, e o número vai para o log.
 - **Windows da CI (Noturno):** o WebView2 também roda sem GPU, e os quadros vêm em múltiplos do intervalo da tela (15,6 ms). Na primeira e na terceira rodada a mediana rolando foi de 31,2 ms (30 por segundo); na segunda, 15,7 ms (60 por segundo); no máximo 8 de 240 quadros acima de 2,5 intervalos. O teste confere pelo menos 30 por segundo (mediana de até dois intervalos) e no máximo 1 em 10 quadros acima de 2,5 intervalos.
-- **Máquina de referência:** os 60 por segundo da CA valem para ela (Windows 11 com GPU), que a CI não tem: fica para o dono conferir no roteiro de aceite (A-07).
+- **Máquina de referência:** os 60 por segundo da CA valem para ela (Windows 11 com GPU), que a CI não tem. Medido em 22/12/2026 no computador do dono (abaixo) e conferido por ele no roteiro de aceite (A-07).
+
+#### A piora da 1.1.0 e a correção (FIX-ROLAGEM, dezembro de 2026)
+
+**Causa.** A página Adicionar em tela cheia (commit `792b23af`, 25/10/2026) trouxe `.packbody .app__main:has(.add-page) > *`. O arquivo de CSS dela é carregado também na seção Mods. Com um `:has()` seguido de `*`, o Chromium não sabe quais descendentes podem mudar e refaz o estilo de tudo o que está na área principal a cada linha que entra ou sai da lista. Não era pintura: tirar a animação do botão Testar não mudou nada.
+
+- **Na CI**, com a mesma imagem do Windows e o mesmo WebView2 (155.0.4283.62): em 25/10, o commit anterior teve 1 e 2 de 240 quadros acima do limite (release e debug); em 26/10, a 1.1.0 teve 32 e 181. Nas medidas do Noturno lidas dos logs, o limite passou em 76 de 78 sem a regra e em 11 de 112 com ela.
+- **Tirando regras com o app aberto** (trace do DevTools, por quadro): com a regra, ~3.900 elementos com o estilo refeito e 27 a 29 ms só nisso; sem ela, 53 a 59 elementos e ~1,3 ms. Só o `:has(.add-page)` sem o `> *` também fica em 57; `:has(> .add-page) > *` continua caro (~4.500).
+
+**Correção.** A área principal ganha a classe `app__main--full` quando a rota declara `contentWidth: 'full'` (Configs e, agora, Adicionar), no lugar dos `:has()`. O teste `src/styles/has-selector.node.test.ts` proíbe `:has(…)` seguido de `*` em qualquer CSS do app.
+
+Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, WebView2 159.0.4402.72), as três versões alternadas, 5 aberturas do app com 2 rolagens cada. Mediana do intervalo entre quadros de cada rolagem, em ms, e quadros acima de 39 ms (2,5 × 15,6) de 240. O computador estava em uso, então o que vale é a comparação entre as linhas.
+
+| Versão | Sem GPU, 4 núcleos lógicos: mediana | Quadros acima de 39 ms | Com GPU: mediana | Quadros acima de 39 ms |
+|---|---|---|---|---|
+| 1.0.1 | 25 · 25 · 35 · 25 · 30 · 30 · 30 · 25 · 30 · 40 | 7 · 5 · 78 · 18 · 37 · 31 · 30 · 3 · 32 · 144 | 25 · 25 · 20 · 15 · 25 · 30 · 25 · 25 · 30 · 30 | 13 · 14 · 1 · 0 · 7 · 18 · 8 · 6 · 65 · 16 |
+| 1.1.0 | 45 · 40 · 50 · 45 · 60 · 60 · 50 · 50 · 65 · 65 | 228 · 187 · 238 · 230 · 239 · 239 · 239 · 237 · 239 · 239 | 40 · 40 · 55 · 45 · 55 · 55 · 50 · 50 · 55 · 50 | 157 · 127 · 239 · 234 · 239 · 235 · 235 · 233 · 239 · 232 |
+| Correção | 20 · 20 · 25 · 25 · 30 · 25 · 30 · 25 · 25 · 25 | 6 · 1 · 15 · 7 · 43 · 7 · 28 · 10 · 8 · 18 | 20 · 20 · 25 · 20 · 35 · 30 · 30 · 29 · 20 · 20 | 2 · 0 · 7 · 3 · 115 · 33 · 20 · 27 · 1 · 1 |
+
+- **O que aparece na tela com GPU:** a rolagem da roda do mouse não espera a interface montar as linhas. Numa rolagem de 3.600 px/s (gesto do DevTools, 6 rolagens por versão), as três versões trocaram a imagem ~200 vezes por segundo, com 0 a 2 intervalos acima de 17,5 ms em ~609; o pior foi de 27,8 ms na 1.0.1, 36,3 na 1.1.0 e 21,6 na correção. A meta de 60 por segundo fecha no que se vê. O intervalo da tabela acima é o da montagem das linhas; que a folga de 12 linhas fora da tela o cubra é inferência, não medida.
+- **Base do E2E:** o intervalo da tela parada entra na conta com no mínimo 15,6 ms, o da CI. Na tela de 200 Hz ele é de 5 ms, e o limite antigo pediria 11 ms (~90 quadros por segundo), o que nem a 1.0.1 cumpre. Na CI nada muda. O E2E novo, em release, sem GPU e com 4 núcleos, reprovou a 1.1.0 em 5 de 5 rodadas (medianas de 40,0 · 44,9 · 40,1 · 40,0 · 40,0 ms, limite de 32,2; 186 · 210 · 187 · 153 · 161 quadros lentos, limite de 24) e aprovou a correção em 5 de 5 (20,1 · 25,0 · 20,0 · 20,0 · 20,0 ms; 5 · 5 · 3 · 3 · 3 quadros).
+- **O que ainda pesa (não mexido):** por quadro, ~7 ms de layout e ~6 ms de pintura. O grupo de Shaders (50 linhas) fica abaixo do mínimo da virtualização (80) e entra inteiro na conta mesmo fora da tela; escondê-lo na medida baixou a mediana de 20 a 25 para ~15 ms. Adiar o desenho dele (`content-visibility`) ou virtualizá-lo exige saber a altura das linhas, e a real (57 px) não é a que a lista supõe (`ROW_HEIGHT`, 53 px): a barra de rolagem mudaria de tamanho no caminho. Fica para uma tarefa própria.
 
 ## Gargalos encontrados e correções
 

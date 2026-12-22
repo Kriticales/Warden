@@ -180,7 +180,7 @@ Coluna “Classes” = classes de `components.css` que o componente aplica. Colu
 | Faixa | O que muda |
 |---|---|
 | ≥ 1181 px | Padrão: menu de seções 252 px; conteúdo até 1180 px; padding 32 px |
-| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods, Adicionar). O cabeçalho de página e as ações dele ficam na mesma coluna. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` na rota da seção |
+| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna. As telas em colunas (Configs, Adicionar) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
 | 1024 a 1180 px | Menu de seções 236 px; descrição do mod até 210 px; “Salvar versão · 5” (sem a palavra “alterações”, que continua no `aria-label`); padding 20 px; busca da lista 220 px |
 | < 1024 px | Não suportado: a janela tem mínimo de 1024 × 640 (configurar no `tauri.conf.json`) |
 

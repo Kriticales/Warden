@@ -44,6 +44,13 @@ const OUT = join(DATA_ROOT, 'exportados-pack-grande');
 const SETTINGS_FILE = join(DATA_ROOT, 'config', 'settings.json');
 const REGISTRY_FILE = join(DATA_ROOT, 'config', 'packs.json');
 
+/**
+ * O intervalo entre quadros que a CA-T06-05 toma por base quando a tela é mais rápida que isso:
+ * o do WebView parado na CI (15,6 ms, 60 por segundo da SPEC). Num monitor de 200 Hz o quadro
+ * parado dura 5 ms, e o limite em intervalos da tela pediria 90 quadros por segundo.
+ */
+const FRAME_MS = 15.6;
+
 /** Quantas vezes cada medida roda. */
 const RUNS = 5;
 /** Itens na lista de Mods. */
@@ -259,8 +266,9 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     );
     const idle = summary(frames.idle);
     const scrolling = summary(frames.scrolling);
-    // Quadros que passaram de dois intervalos da tela (mais de um quadro perdido).
-    const slow = frames.scrolling.filter((delta) => delta > idle.median * 2.5).length;
+    const interval = Math.max(idle.median, FRAME_MS);
+    // Quadros que passaram de dois intervalos (mais de um quadro perdido).
+    const slow = frames.scrolling.filter((delta) => delta > interval * 2.5).length;
     process.stdout.write(
       `A-04 E2E | CA-T06-05 (${process.platform}): quadro parado ${idle.median.toFixed(1)} ms; ` +
         `rolando mediana ${scrolling.median.toFixed(1)} ms, pior ${scrolling.worst.toFixed(1)} ms, ` +
@@ -276,9 +284,10 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     // ms), então ali só a rolagem e a lista são conferidas. No Windows da CI (WebView2 sem GPU),
     // os quadros vêm em múltiplos do intervalo da tela (15,6 ms): o teste confere que a mediana
     // não passa de dois intervalos (30 por segundo) e que no máximo 1 em 10 quadros passa de
-    // 2,5 intervalos (mais de um quadro perdido seguido).
+    // 2,5 intervalos (mais de um quadro perdido seguido). Foi este limite que pegou o
+    // `:has(…) > *` da 1.1.0 (docs/DESEMPENHO.md, CA-T06-05).
     if (process.platform === 'win32') {
-      expect(scrolling.median).toBeLessThanOrEqual(idle.median * 2 + 1);
+      expect(scrolling.median).toBeLessThanOrEqual(interval * 2 + 1);
       expect(slow).toBeLessThanOrEqual(frames.scrolling.length / 10);
     }
   });

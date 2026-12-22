@@ -5,14 +5,15 @@
  *
  * Menu recolhido: uma rota filha declara `staticData: { packMenu: 'compact' }` (a página de
  * descoberta da P1-09, ESTRUTURA N6) e o menu vira só ícones enquanto ela estiver aberta.
- * Largura: a coluna da seção fica centralizada; listas e grades (Mods, Adicionar) declaram
- * `staticData: { contentWidth: 'wide' }` para aproveitar telas largas (HANDOFF §5).
+ * Largura: a coluna da seção fica centralizada; listas e grades (Mods) declaram
+ * `staticData: { contentWidth: 'wide' }` para aproveitar telas largas (HANDOFF §5), e as telas em
+ * colunas (Configs, Adicionar) declaram `full` para ocupar a janela toda.
  */
 import { Outlet, useMatches } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 
 import { AppPage } from '../../../app/layout/AppPage';
-import { contentClass, type ContentWidth } from '../../../app/layout/content';
+import { contentClass, mainClass, type ContentWidth } from '../../../app/layout/content';
 import { MAIN_ID } from '../../../app/layout/focus';
 import { PageHead } from '../../../app/layout/PageHead';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -87,7 +88,7 @@ export function PackLayout({ packId }: { packId: PackId }) {
       <PackHeader pack={pack.data} />
       <div className="packbody">
         <SectionMenu packId={packId} compact={compact} />
-        <main className="app__main" id={MAIN_ID} tabIndex={-1}>
+        <main className={mainClass(width)} id={MAIN_ID} tabIndex={-1}>
           {/* ADR-0067: o pack ainda leva o options.txt (ou outra config pessoal)? Pergunta antes,
               dentro da área principal: o menu do pack não muda de lugar quando a faixa chega. */}
           <PersonalMigration packId={packId} />
