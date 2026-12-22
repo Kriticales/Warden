@@ -169,8 +169,8 @@ As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 
 - **Repositório no Windows:** `C:\Users\solel\Documents\T3 Code\Warden`, clonado do GitHub (`origin`) em 21/12/2026. A pasta antiga do Orca (`C:\Users\solel\orca\projects\Warden`) não existe mais. Há uma cópia parada em outubro em `G:\Meu Drive\Projetos Vibecoding\Warden`: não trabalhe nela.
   - O Node 24 do projeto é portátil e fica em `.ferramentas/node` (fora do git); ponha essa pasta no começo do `PATH`. O Node do sistema é o 26, que o projeto recusa.
   - `core.autocrlf=false` e `core.filemode=false`. Não mude.
-  - O `.env` (chaves da CurseForge e da IA) vai na raiz e é ignorado pelo git. Em 21/12/2026 ainda faltava: o dono vai mandar.
-- **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Em 21/12/2026 ainda faltava nesta pasta (o dono vai mandar). Contém:
+  - O `.env` (chaves da CurseForge e da IA) vai na raiz e é ignorado pelo git.
+- **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
   - a memória do orquestrador anterior;
   - os arquivos dele (estado, prompts, briefing de design, ferramentas);
   - a conversa dele (com a senha removida);
