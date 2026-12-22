@@ -1,0 +1,60 @@
+Warden: o motor lê os jars com o `zip` 9, só com `deflate` (ADR-0072).
+
+O portablemc 5.0.5 pede o `zip` 6 com as funções padrão (bzip2, LZMA, XZ, Zstandard, PPMd,
+Deflate64 e AES). O `zip` 6 tem avisos de segurança corrigidos só na linha 9 (RUSTSEC-2026-0367,
+0368, 0369, 0429, 0545, 0547 e 0548), e o `zstd` que ele traz tem mais quatro (RUSTSEC-2026-0391,
+0398, 0403 e 0410). Pela leitura do código, nenhum era alcançável: o motor só usa `by_name` e
+`by_index`. A troca
+tira o código vulnerável do app em vez de manter exceções no `deny.toml`.
+
+- `Cargo.toml`: `zip` 9.0.5 com só `deflate-flate2-zlib-rs`, como nas crates do Warden. Um jar
+  usa apenas os métodos `stored` e `deflate`: o Java não abre nenhum outro.
+- `src/base/mod.rs`, extração das nativas: `ZipFile::name()` passou a devolver `Result` no
+  `zip` 9, então a mensagem de erro usa o caminho já validado (`enclosed_name`); e o `unwrap()`
+  de `by_index` virou erro, porque uma entrada com método desconhecido ou senha derrubava a
+  thread da instalação em vez de falhar com mensagem.
+
+O teste `crates/warden-launcher/tests/nativas_do_motor.rs` cobre a extração e o jar com método
+desconhecido (que sem o patch termina em pânico). Os instaladores do Forge e do NeoForge são
+conferidos pela matriz de rede (`crates/warden-launcher/tests/rede_matriz.rs`).
+
+Base: portablemc 5.0.5 do crates.io com o patch 0001. Aplicar com `git apply` na pasta do crate.
+
+diff --git a/Cargo.toml b/Cargo.toml
+index c96f6dac..64360054 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -138,7 +138,9 @@ version = "0.6.1"
+ version = "0.13.6"
+ 
+ [dependencies.zip]
+-version = "6.0.0"
++version = "9.0.5"
++features = ["deflate-flate2-zlib-rs"]
++default-features = false
+ 
+ [dev-dependencies.mockito]
+ version = "1.7.2"
+diff --git a/src/base/mod.rs b/src/base/mod.rs
+index 1014acdf..9f79457f 100644
+--- a/src/base/mod.rs
++++ b/src/base/mod.rs
+@@ -818,7 +818,8 @@ impl Installer {
+                     
+                     for i in 0..archive.len() {
+                         
+-                        let mut file = archive.by_index(i).unwrap();
++                        let mut file = archive.by_index(i)
++                            .map_err(|e| Error::new_zip_file(e, src_file))?;
+                         let Some(file_path) = file.enclosed_name() else {
+                             continue;
+                         };
+@@ -839,7 +840,7 @@ impl Installer {
+ 
+                         io::copy(&mut file, &mut dst_writer)
+                             .map_err(|e| Error::new_io(e, format!("extract: {}, from: {}, to: {}", 
+-                                file.name(),
++                                file_path.display(),
+                                 src_file.display(),
+                                 dst_file.display())))?;
+ 

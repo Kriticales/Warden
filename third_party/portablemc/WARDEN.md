@@ -28,6 +28,12 @@ O teste `crates/warden-launcher/tests/java_sem_janela.rs` roda a instalação de
 
 Correção a propor ao autor do portablemc (o Warden não abriu a issue): usar `CREATE_NO_WINDOW` nesses comandos no Windows.
 
+### `0002-zip-9-so-com-deflate.patch`
+
+O portablemc 5.0.5 pede o `zip` 6 com as funções padrão, que têm avisos de segurança corrigidos só no `zip` 9 e trazem o `zstd` 0.13.3, com outros avisos. O patch pede o `zip` 9.0.5 só com `deflate` (o único método de compressão que o Java abre num jar), a mesma versão das crates do Warden, e acerta os dois pontos do código que mudam: `ZipFile::name()` passou a devolver `Result`, e o `unwrap()` de `by_index` na extração das nativas virou erro da instalação. Motivo de cada aviso: [ADR-0072](../../docs/decisions/0072-portablemc-com-zip-9.md). O `Cargo.toml.orig` fica como veio (o Cargo não o lê; a versão do `zip` nele é a do workspace do autor).
+
+O teste `crates/warden-launcher/tests/nativas_do_motor.rs` cobre a extração das nativas e o jar com compressão desconhecida (sem o patch, pânico), sem rede. A leitura dos instaladores do Forge e do NeoForge é conferida pela matriz de rede, `crates/warden-launcher/tests/rede_matriz.rs`.
+
 ## Como atualizar o portablemc
 
 Uma versão nova do portablemc passa pela matriz L-05 (ADR-0057). Para trocar a cópia: baixar o crate novo (`cargo fetch` com a versão nova no `Cargo.toml`, sem o `[patch]`), copiar os arquivos acima para esta pasta, regravar `ORIGINAL.sha256` a partir do crate baixado (`sha256sum` dos arquivos, caminhos relativos), aplicar cada patch com `git apply` (refazendo o que não aplicar) e atualizar esta página e o `THIRD_PARTY.md`. Se o autor corrigir o problema de um patch, o patch sai.

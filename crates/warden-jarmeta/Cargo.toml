@@ -20,6 +20,8 @@ zip.workspace = true
 criterion.workspace = true
 insta.workspace = true
 proptest.workspace = true
+# `raw_value`: o Tauri liga essa função no app; os testes leem o JSON do mesmo jeito.
+serde_json = { workspace = true, features = ["raw_value"] }
 sha1.workspace = true
 tempfile.workspace = true
 ureq.workspace = true

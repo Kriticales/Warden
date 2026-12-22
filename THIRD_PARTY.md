@@ -13,13 +13,13 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `specta` | =2.0.0-rc.25 | MIT | `warden-app` | Tipos Rust → TypeScript (ADR-0018). Versão RC, fixada com `=`. |
 | `specta-typescript` | =0.0.12 | MIT | `warden-app` | Exportação do `bindings.ts`. |
 | `tauri-specta` | =2.0.0-rc.25 | MIT | `warden-app` | Comandos tipados e geração do `bindings.ts` (ADR-0018). Versão RC, fixada com `=`. |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | `warden-app`, `xtask` | Serialização. |
-| `serde_json` | 1.0.151 | MIT OR Apache-2.0 | `warden-app`, `xtask` | JSON (`settings.json`, relatório do `llvm-cov`, testes do contrato). |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `warden-app`, `xtask` | Serialização. |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `warden-app`, `xtask` | JSON (`settings.json`, relatório do `llvm-cov`, testes do contrato). |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | `warden-app` | Erros tipados (ADR-0024). |
 | `anyhow` | 1.0.104 | MIT OR Apache-2.0 | `xtask` | Erros da ferramenta de desenvolvimento (QUALITY §2.1: só no xtask e em testes). |
 | `cargo_metadata` | 0.23.1 | MIT | `xtask` | Grafo de dependências (`check-deps`), pasta `target`, crates do workspace. |
 | `clap` | 4.6.7 | MIT OR Apache-2.0 | `xtask` | Argumentos de `cargo xtask`. |
-| `pulldown-cmark` | 0.13.4 | MIT | `xtask` | Leitura de Markdown no `check-docs`. |
+| `pulldown-cmark` | 0.13.6 | MIT | `xtask` | Leitura de Markdown no `check-docs`. |
 | `tempfile` | 3.27.0 | MIT OR Apache-2.0 | `xtask` | Pastas temporárias (`bindings --check` e testes). |
 | `toml` | 1.1.6 | MIT OR Apache-2.0 | `xtask` | Leitura de `xtask/coverage.toml`. |
 | `which` | 8.0.6 | MIT | `xtask` | Localizar `pnpm.cmd`/`node` no `PATH` do Windows. |
@@ -51,7 +51,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `md-5` | 0.10.6 | MIT OR Apache-2.0 | `warden-packwiz` | Hash `md5` (CurseForge sem `sha1`). |
 | `hex` | 0.4.3 | MIT OR Apache-2.0 | `warden-packwiz` | Hashes em hexadecimal minúsculo, como o packwiz grava. |
 | `jsonc-parser` | 0.34.0 | MIT | `warden-configs` | Leitura de JSON, JSONC e JSON5 com posições e comentários (ADR-0013). |
-| `zip` | 9.0.4 | MIT | `warden-jarmeta` | Leitura de jars sem extrair (só `deflate`, via `flate2` + `zlib-rs`). Entrou na 8.6.0; passou para a 9.0.4 na FIX-ZIP (RUSTSEC-2026-0367, 0368 e 0369). O `zip` 6.0.0 do `portablemc` fica com exceção comentada no `deny.toml`. |
+| `zip` | 9.0.5 | MIT | `warden-jarmeta` | Leitura de jars sem extrair (só `deflate`, via `flate2` + `zlib-rs`). Entrou na 8.6.0; passou para a 9.0.4 na FIX-ZIP (RUSTSEC-2026-0367, 0368 e 0369) e para a 9.0.5 na FIX-DEPS (RUSTSEC-2026-0548). O `portablemc` usa a mesma versão, pelo patch 0002 da cópia dele (ADR-0072). |
 | `insta` | 1.49.0 | Apache-2.0 | `warden-jarmeta` (testes) | Dourados do corpus de jars (QUALITY §4.1). |
 | `ureq` | 3.4.2 | MIT OR Apache-2.0 | `warden-jarmeta`, `warden-mixin` (testes) | Download dos jars reais nos testes de rede (`rede_*`). |
 | `reqwest` | 0.13.5 | MIT OR Apache-2.0 | `warden-http` | Cliente HTTP (ARCHITECTURE §17), sem os recursos padrão: só `rustls-no-provider` (o TLS é montado pela `warden-http`). Mesma versão que o Tauri já usa. |
@@ -60,11 +60,11 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `governor` | 0.10.4 | MIT | `warden-http` | Limitador por servidor (GCRA), com o relógio injetado do cliente (ARCHITECTURE §17). |
 | `httpdate` | 1.0.3 | MIT OR Apache-2.0 | `warden-http` | `Retry-After` em forma de data HTTP. |
 | `bytes` | 1.12.1 | MIT | `warden-http` | Pedaços do corpo das respostas (tipo do `reqwest`). |
-| `url` | 2.5.8 | MIT OR Apache-2.0 | `warden-http`, `warden-modrinth` | Links validados e montagem de consultas. |
+| `url` | 2.5.9 | MIT OR Apache-2.0 | `warden-http`, `warden-modrinth` | Links validados e montagem de consultas. |
 | `wiremock` | 0.6.5 | MIT OR Apache-2.0 | `warden-http`, `warden-modrinth` (testes) | Servidor HTTP simulado: 429, retomada com `Range`, limitador por servidor (QUALITY §4.1). |
-| `rusqlite` | 0.40.2 | MIT | `warden-modrinth` | Cache `metadata.sqlite` (ARCHITECTURE §13), com o SQLite embutido (`bundled`, domínio público). |
+| `rusqlite` | 0.41.1 | MIT | `warden-modrinth` | Cache `metadata.sqlite` (ARCHITECTURE §13), com o SQLite embutido (`bundled`, domínio público). |
 | `windows` | 0.62.2 | MIT OR Apache-2.0 | `warden-packwiz-cli` (Windows), `warden-app` (Windows) | Job Object com `KILL_ON_JOB_CLOSE`: cancelar o packwiz mata o processo e os filhos (ADR-0024). Na `warden-app` (UI-01): a janela nativa do menu de encaixe (Snap Layouts) sobre o botão maximizar da barra de título própria; (UI-03) o print da janela do Warden com `PrintWindow` (`PW_RENDERFULLCONTENT`, recurso `Win32_Storage_Xps`) no "Relatar problema". |
-| `rustix` | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `warden-packwiz-cli` (Linux) | `SIGKILL` no grupo de processos do packwiz, sem `unsafe`. |
+| `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `warden-packwiz-cli` (Linux) | `SIGKILL` no grupo de processos do packwiz, sem `unsafe`. |
 | `git2` | 0.21.0 | MIT OR Apache-2.0 | `warden-versioning` | Git embutido (ADR-0015): histórico de versões, tags, pontos de segurança e restauração. Sem as features `https` e `ssh` na V-01. |
 | `libgit2-sys` (`vendored-libgit2`; direta só no Windows, pela opção `GIT_OPT_SET_WINDOWS_SHAREMODE`) | 0.18.8+1.9.7 | MIT OR Apache-2.0 | `warden-versioning` | A crate é MIT OR Apache-2.0; a libgit2 1.9.7 compilada junto é GPL-2.0 com exceção de linkagem. A libgit2 é compilada com o compilador C do MSVC (o mesmo que o Rust já exige no Windows) e vai dentro do executável: o computador do usuário não precisa de git instalado. Inclui zlib (`libz-sys`, Zlib). |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | `warden-versioning` | Números de versão `SemVer` do pack: validação, ordem e sugestão (SPEC T16). Mesma versão que o Tauri já usa. |

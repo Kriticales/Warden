@@ -79,18 +79,18 @@ portablemc = "=5.0.5"
 # Perfis do spark (`.sparkprofile`/`.sparkheap`) a partir dos `.proto` públicos (L-12;
 # ARCHITECTURE §7.7).
 prost = { version = "0.14.4", default-features = false, features = ["std", "derive"] }
-pulldown-cmark = { version = "0.13.4", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.42.0"
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
-rustix = "1.1.5"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+rustix = "1.1.6"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 secrecy = "0.10.3"
 semver = "1.0.28"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 sha1 = "0.10.6"
 sha2 = "0.10.9"
 specta = "=2.0.0-rc.25"
@@ -116,7 +116,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 ulid = "3.0.0"
 unicode-normalization = "0.1.25"
 ureq = "3.4.2"
-url = "2.5.8"
+url = "2.5.9"
 which = "8.0.6"
 windows = "0.62.2"
 windows-native-keyring-store = "1.1.0"
@@ -125,7 +125,7 @@ webview2-com = "0.39.1"
 wiremock = "0.6.5"
 x11rb = "0.13.2"
 zbus-secret-service-keyring-store = "1.0.1"
-zip = { version = "9.0.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

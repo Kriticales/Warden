@@ -529,3 +529,23 @@ fn modelo_volta_igual_do_json() {
     let back: warden_jarmeta::JarMetadata = serde_json::from_str(&json).expect("volta");
     assert_eq!(back, meta);
 }
+
+/// RUSTSEC-2026-0650: até o `serde_json` 1.0.156, um `RawValue` dentro de texto escapado
+/// recomeçava a contagem dos 128 níveis, e um `fabric.mod.json` de menos de 2 MB estourava a
+/// pilha e derrubava o Warden inteiro. Só acontece com a função `raw_value`, que o Tauri liga no
+/// app (e o `Cargo.toml` desta crate liga nos testes).
+#[test]
+fn descritor_com_rawvalue_aninhado_nao_estoura_a_pilha() {
+    let mut nested = "1".to_owned();
+    for _ in 0..400 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    assert!(nested.len() < 4 * 1024 * 1024, "acima do limite do leitor");
+    let jar = JarBuilder::new().file("fabric.mod.json", nested).build();
+    let meta = read(&jar);
+    assert!(meta.mods.is_empty());
+    assert_eq!(meta.warnings.len(), 1, "{:?}", meta.warnings);
+}

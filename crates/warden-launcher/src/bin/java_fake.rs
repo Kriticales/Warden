@@ -1,12 +1,14 @@
-//! Executável falso do Java, só para o teste da emenda do `portablemc` (ADR-0062). Não entra
-//! no app.
+//! Executável falso do Java, só para os testes das emendas do `portablemc` (ADR-0062 e
+//! ADR-0072). Não entra no app.
 //!
 //! Dois modos:
 //!
-//! - `instalar <pasta>`: faz o papel do Warden. Monta uma versão mínima em `<pasta>` (só o JSON
+//! - `instalar <pasta> [jar]`: faz o papel do Warden. Monta uma versão mínima em `<pasta>` (só o JSON
 //!   e o jar do cliente, sem nada a baixar) e roda o instalador do `portablemc` com o Java fixo
 //!   (`JvmPolicy::Static`, como o `PortableMcEngine`) apontando para este mesmo executável. O
-//!   motor então roda `<este executável> -version`, o mesmo spawn de toda instalação.
+//!   motor então roda `<este executável> -version`, o mesmo spawn de toda instalação. Com o
+//!   `jar`, a versão tem uma biblioteca nativa com esse conteúdo, que o motor extrai para
+//!   `<pasta>/bin/`.
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
@@ -38,24 +40,36 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("instalar") => install(Path::new(args.get(1).ok_or("pasta ausente")?)),
+        Some("instalar") => install(
+            Path::new(args.get(1).ok_or("pasta ausente")?),
+            args.get(2).map(Path::new),
+        ),
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
             fs::write(report, format!("console={}\n", console_window()))?;
             writeln!(io::stderr(), "openjdk version \"1.8.0_402\"")?;
             Ok(())
         }
-        _ => Err("uso: java-fake instalar <pasta> | -version".into()),
+        _ => Err("uso: java-fake instalar <pasta> [jar] | -version".into()),
     }
 }
 
-fn install(dir: &Path) -> Result<(), Box<dyn Error>> {
+fn install(dir: &Path, natives: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let version_dir = dir.join("versions").join(VERSION);
     fs::create_dir_all(&version_dir)?;
+    // Uma biblioteca nativa sem endereço de download: o motor usa o jar que já está na pasta.
+    let libraries = if let Some(jar) = natives {
+        let library_dir = dir.join("libraries/warden/nativas/1");
+        fs::create_dir_all(&library_dir)?;
+        fs::copy(jar, library_dir.join("nativas-1-natives.jar"))?;
+        r#"{"name":"warden:nativas:1","natives":{"windows":"natives","linux":"natives"}}"#
+    } else {
+        ""
+    };
     fs::write(
         version_dir.join(format!("{VERSION}.json")),
         format!(
-            r#"{{"id":"{VERSION}","mainClass":"warden.Fake","javaVersion":{{"component":"jre-legacy","majorVersion":8}}}}"#
+            r#"{{"id":"{VERSION}","mainClass":"warden.Fake","javaVersion":{{"component":"jre-legacy","majorVersion":8}},"libraries":[{libraries}]}}"#
         ),
     )?;
     fs::write(version_dir.join(format!("{VERSION}.jar")), b"")?;

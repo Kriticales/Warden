@@ -13,20 +13,7 @@ all-features = true
 # Tauri no Linux) são decisão das bibliotecas de cima.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = [
-  # `zip` 6.0.0, só pelo `portablemc` =5.0.5 (L-02, ADR-0057; ainda no `zip` 6 no `main` de
-  # cima: https://github.com/mindstorm38/portablemc/blob/main/rust/portablemc/Cargo.toml).
-  # Os três alertas tratam só de `ZipArchive::extract` e `ZipStreamReader::extract`, que
-  # gravam links simbólicos e aplicam as permissões Unix das entradas. O `portablemc` 5.0.5
-  # nunca chama esses métodos: lê entrada por entrada (`by_name`/`by_index` e `io::copy`), sem
-  # links nem permissões do zip, e as nativas passam por `enclosed_name` e ficam só com o nome
-  # do arquivo (`src/base/mod.rs` e `src/forge/mod.rs`, conferidos na FIX-ZIP). As crates do
-  # Warden usam o `zip` 9.0.4, já corrigido, e nenhuma chama `extract`. Remover estas linhas
-  # quando o `portablemc` passar para o `zip` >= 9.
-  { id = "RUSTSEC-2026-0367", reason = "zip 6 só no portablemc, que não usa extract (GHSA-vv5m-jxxh-4627)" },
-  { id = "RUSTSEC-2026-0368", reason = "zip 6 só no portablemc, que não usa extract (GHSA-4v9h-p7m9-rh26)" },
-  { id = "RUSTSEC-2026-0369", reason = "zip 6 só no portablemc, que não usa extract (GHSA-4684-h2q9-2vcp)" },
-]
+ignore = []
 
 [licenses]
 # O Warden é privado e nunca distribuído (ADR-0004): a lista cobre as licenças encontradas,
@@ -49,9 +36,6 @@ allow = [
   "Unicode-3.0",
   "Unlicense",
   "Zlib",
-  # bzip2-1.0.6 (permissiva, estilo BSD): `libbz2-rs-sys`, via `zip` 6 do `portablemc` (L-02,
-  # ADR-0057), que lê os instaladores do Forge/NeoForge.
-  "bzip2-1.0.6",
   # BSL-1.0 (Boost; permissiva, sem exigência de aviso no binário): `clipboard-win` e
   # `error-code`, da `arboard` no Windows, pelo `tauri-plugin-clipboard-manager` (UI-03).
   # Registrada em THIRD_PARTY.md. Fica nesta lista, e não numa exceção por crate, porque o
