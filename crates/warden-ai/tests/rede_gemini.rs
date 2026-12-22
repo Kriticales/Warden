@@ -121,19 +121,19 @@ fn judge_rounds(rounds: &[Round], wait: Duration) -> Option<Verdict> {
 
 /// Se a demora do pedido `original` passou na repetição (`limit`: o tempo-limite do app).
 ///
-/// - O original estourou o tempo-limite: não se sabe quanto ele levaria, então basta a repetição
-///   caber no limite.
-/// - Não estourou: a repetição tem de levar **no máximo metade** do tempo original. Só chega aqui
+/// - O original estourou o tempo-limite ou foi recusado: não se sabe quanto a resposta levaria,
+///   então basta a repetição caber no limite.
+/// - O original respondeu: a repetição tem de levar **no máximo metade** do tempo original. Só chega aqui
 ///   um pedido de mais de [`HEALTHY`] (20 s), cuja metade passa de 10 s, e com o Google bem o
 ///   Flash nunca passou de 8,8 s (S-R5-4, 17 respostas): se a fila era do Google e acabou, a
 ///   repetição fica abaixo da metade. Já um pedido lento por culpa nossa teria de variar mais de
 ///   duas vezes para escapar; os quatro da conversa medida em 21/12/2026 variaram 1,4 vez (25,2
 ///   a 35,0 s).
 fn recovered(original: &Round, replay: &Round, limit: Duration) -> bool {
-    if original.outcome == Outcome::TimedOut {
-        replay.took <= limit
-    } else {
+    if original.outcome == Outcome::Answered {
         replay.took * 2 <= original.took
+    } else {
+        replay.took <= limit
     }
 }
 
@@ -395,6 +395,12 @@ mod tests {
             let replay = round(seconds, Outcome::Answered);
             assert!(blames_google(&original, &healthy(), &replay), "{seconds}");
         }
+        // Uma recusa demorada não diz quanto a resposta levaria: não há tempo a comparar.
+        assert!(blames_google(
+            &round(60, Outcome::Refused),
+            &healthy(),
+            &round(40, Outcome::Answered)
+        ));
         // O menor pedido que conta como lento, repetido no pior tempo do Google bem (8,8 s).
         let slow = round(HEALTHY.as_secs() + 1, Outcome::Answered);
         assert!(blames_google(
