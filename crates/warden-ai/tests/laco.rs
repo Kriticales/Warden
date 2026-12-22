@@ -777,6 +777,86 @@ async fn tempo_limite_do_mais_leve_segue_as_novas_tentativas() {
     assert_eq!(conv.turns[0].fallback_reason, Some(FallbackReason::Timeout));
 }
 
+/// Uma pergunta em que cada pedido leva `each` no relógio do laço: `rounds` consultas e a
+/// resposta. Devolve a conversa e os modelos pedidos.
+async fn ask_with_slow_rounds(
+    each: Duration,
+    rounds: usize,
+    lighter: Option<&str>,
+) -> (Conversation, Vec<String>) {
+    let timer = ManualTimer::new();
+    let clock = timer.clone();
+    let gemini = Gemini::start(Box::new(move |n, _| {
+        clock.advance(each);
+        if n < rounds {
+            calls(&[("get_findings", json!({}))])
+        } else {
+            respond(&simple_answer())
+        }
+    }))
+    .await;
+    let client = gemini.client(&timer);
+    let registry = ToolRegistry::new();
+    let source = ValeSombrio::default();
+    let engine = Engine {
+        provider: &client,
+        registry: &registry,
+        source: &source,
+        observer: &warden_ai::engine::NoObserver,
+        timer: Arc::new(timer.clone()),
+        cancel: CancellationToken::new(),
+        limits: Limits::default(),
+    };
+    let mut conv = conversation(AiPermissions::default());
+    conv.model = "gemini-3.8-flash".into();
+    conv.fallback_model = lighter.map(ToOwned::to_owned);
+    engine.ask(&mut conv, "?".into()).await.unwrap();
+    assert!(gemini.refusals().is_empty(), "{:?}", gemini.refusals());
+    // A pergunta seguinte volta ao modelo da conversa, com a espera contada do zero.
+    engine.ask(&mut conv, "E agora?".into()).await.unwrap();
+    let models = models_sent(&gemini);
+    assert_eq!(models.last().map(String::as_str), Some("gemini-3.8-flash"));
+    assert_eq!(conv.turns[1].fallback_model, None);
+    (conv, models)
+}
+
+#[tokio::test]
+async fn lentidao_espalhada_pelas_rodadas_tambem_troca_para_o_mais_leve() {
+    // ADR-0074: nenhum pedido estoura os 120 s, mas a soma passa de 3 min; sem isto, 8 rodadas
+    // de até 120 s deixariam a pessoa esperando mais de 15 min.
+    let (conv, models) =
+        ask_with_slow_rounds(Duration::from_secs(70), 5, Some("gemini-3.5-flash-lite")).await;
+    assert_eq!(
+        models[..6],
+        [
+            "gemini-3.8-flash",
+            "gemini-3.8-flash",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash-lite"
+        ]
+    );
+    let turn = &conv.turns[0];
+    assert_eq!(turn.fallback_reason, Some(FallbackReason::Timeout));
+    assert_eq!(
+        turn.fallback_model.as_deref(),
+        Some("gemini-3.5-flash-lite")
+    );
+    assert_eq!(turn.steps.len(), 5, "as consultas já feitas continuam");
+}
+
+#[tokio::test]
+async fn pergunta_dentro_dos_3_minutos_ou_sem_modelo_mais_leve_nao_troca() {
+    // A conversa mais demorada que passou no Noturno levou 144 s.
+    let (conv, _) =
+        ask_with_slow_rounds(Duration::from_secs(36), 3, Some("gemini-3.5-flash-lite")).await;
+    assert_eq!(conv.turns[0].fallback_model, None);
+    let (conv, models) = ask_with_slow_rounds(Duration::from_secs(100), 5, None).await;
+    assert_eq!(conv.turns[0].fallback_reason, None);
+    assert!(models.iter().all(|model| model == "gemini-3.8-flash"));
+}
+
 #[tokio::test]
 async fn resposta_lenta_nao_e_cortada_antes_do_tempo_limite_do_provedor() {
     // D-15b: a API responde sem streaming, então nada chega até a resposta ficar pronta. O

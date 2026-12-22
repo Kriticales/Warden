@@ -24,6 +24,8 @@
 //!   [`ConversationTurn::fallback_reason`]) para a tela avisar (ADR-0060, complemento de
 //!   19/10/2026, e D-15b). O tempo-limite troca já na primeira vez, sem as novas tentativas no
 //!   mesmo modelo. A próxima pergunta volta ao modelo da conversa.
+//! - A mesma troca vale quando nenhuma requisição estoura, mas a soma das rodadas da pergunta
+//!   passa de 3 min ([`Limits::strong_model_wait`]; ADR-0074).
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -63,6 +65,10 @@ pub struct Limits {
     /// Teto de tokens processados por conversa (ARCHITECTURE §9.5 "Laço"): passando dele, a
     /// pergunta vai direto para a reserva, sem mais consultas, como no estouro das rodadas.
     pub max_tokens: u64,
+    /// Quanto uma pergunta espera o modelo da conversa, somando as rodadas, antes de seguir no
+    /// mais leve (ADR-0074). O tempo-limite de cada requisição não cobre a lentidão espalhada:
+    /// 8 rodadas de até 120 s passariam de 15 min. Sem modelo mais leve, não vale.
+    pub strong_model_wait: Duration,
 }
 
 impl Limits {
@@ -87,6 +93,9 @@ impl Default for Limits {
             // Uma conversa típica processa de 10 a 100 mil (S-R5-4 §14); o teto só pega a que
             // fugiu do normal (cerca de US$ 0,15 no Flash-Lite).
             max_tokens: 400_000,
+            // As 22 conversas do Noturno que passaram entre 20/10 e 21/12/2026 levaram de 32 a
+            // 144 s: 3 min não corta nenhuma delas.
+            strong_model_wait: Duration::from_secs(180),
         }
     }
 }
@@ -312,9 +321,18 @@ impl Engine<'_> {
             || conversation.model.clone(),
             |turn| turn.model_or(&conversation.model).to_owned(),
         );
+        let started = self.timer.now();
         loop {
             if self.cancel.is_cancelled() {
                 return Err(Error::Cancelled);
+            }
+            if self.timer.now().saturating_sub(started) >= self.limits.strong_model_wait
+                && let Some(lighter) = lighter_than(conversation, &model)
+            {
+                // Nenhuma rodada estourou sozinha, mas a soma delas já passou do que a pessoa
+                // espera: o resto da pergunta segue no mais leve.
+                self.switch_model(conversation, &mut model, lighter, FallbackReason::Timeout)
+                    .await;
             }
             let over = rounds >= self.limits.max_rounds
                 || conversation.usage.total() >= self.limits.max_tokens;
@@ -348,14 +366,8 @@ impl Engine<'_> {
                     } else {
                         FallbackReason::Quota
                     };
-                    tracing::info!(%model, %lighter, ?reason, "troca para o modelo mais leve");
-                    if let Some(turn) = conversation.turns.last_mut() {
-                        turn.fallback_model = Some(lighter.clone());
-                        turn.fallback_reason = Some(reason);
-                    }
-                    model = lighter;
-                    conversation.updated_at_ms = now_ms();
-                    self.observer.changed(conversation).await;
+                    self.switch_model(conversation, &mut model, lighter, reason)
+                        .await;
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -472,6 +484,24 @@ impl Engine<'_> {
         }
     }
 
+    /// Passa a pergunta para o modelo mais leve e guarda a troca e o motivo, para a tela avisar.
+    async fn switch_model(
+        &self,
+        conversation: &mut Conversation,
+        model: &mut String,
+        lighter: String,
+        reason: FallbackReason,
+    ) {
+        tracing::info!(%model, %lighter, ?reason, "troca para o modelo mais leve");
+        if let Some(turn) = conversation.turns.last_mut() {
+            turn.fallback_model = Some(lighter.clone());
+            turn.fallback_reason = Some(reason);
+        }
+        *model = lighter;
+        conversation.updated_at_ms = now_ms();
+        self.observer.changed(conversation).await;
+    }
+
     /// Executa uma chamada e devolve o resultado e o bloco "Enviado à IA". Uma proposta
     /// (`propose_*`, D-14) não tem efeito: vira um cartão pendente na conversa.
     async fn execute(
@@ -553,7 +583,17 @@ impl Engine<'_> {
         loop {
             self.observer.live(LiveStatus::Thinking);
             conversation.requests += 1;
-            match self.provider.generate(request, &self.cancel).await {
+            let asked = self.timer.now();
+            let result = self.provider.generate(request, &self.cancel).await;
+            // Só números: nem o conteúdo da conversa nem a mensagem da API vão para o log.
+            tracing::info!(
+                %model,
+                ms = self.timer.now().saturating_sub(asked).as_millis(),
+                answered = result.is_ok(),
+                thoughts = result.as_ref().map_or(0, |reply| reply.usage.thoughts),
+                "pedido à IA"
+            );
+            match result {
                 Ok(reply) => {
                     conversation.usage.add(reply.usage);
                     conversation.record_round(now_ms(), &reply.sent);
