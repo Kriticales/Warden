@@ -30,6 +30,8 @@ O check, o cofre e o instalador do Windows saem daqui e continuam na CI da `main
 
 **"Já testado"** (`cargo xtask testes-longos codigo-novo`): o commit tem uma execução em que o passo dos testes terminou, **passando ou falhando**. Cancelada ou quebrada na preparação da máquina não conta. Depois de 3 execuções assim no mesmo commit, o agendamento desiste dele e diz isso no resumo; sem esse limite, um problema permanente na preparação repetiria toda noite.
 
+**A falha não some nas noites puladas.** Enquanto o último resultado do commit for falha, cada noite pulada mostra o aviso "Teste longo com falha" na página da execução, com o endereço da falha. O teste não roda de novo sozinho: tira o aviso um resultado verde no mesmo commit (completo disparado à mão ou a execução repetida) ou código novo.
+
 **A versão final exige o completo verde** (`cargo xtask testes-longos conferir-completo`, no `release.yml`): vale o completo mais novo disparado no `main` naquele commit, sem contar os cancelados. Se não estiver verde, a Release para e diz qual teste falta, o endereço dele e como disparar. O Gemini "sem conclusão" ([ADR-0074](0074-espera-total-do-modelo-forte.md)) não bloqueia, mas aparece no resumo da Release. A pré-versão de fim de marco não muda: continua pedindo só a CI verde.
 
 ### Quando cada teste roda

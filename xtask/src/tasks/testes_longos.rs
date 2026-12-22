@@ -6,7 +6,8 @@
 //! - **`codigo-novo`** (toda noite): diz se o E2E e a conformidade no Windows precisam rodar no
 //!   commit atual. Não precisam se já terminaram os testes nesse commit, passando ou falhando.
 //!   Uma execução que parou antes dos testes (máquina, rede, cancelamento) não conta, mas depois
-//!   de [`MAX_ATTEMPTS`] assim o commit é deixado de lado, para não repetir toda noite;
+//!   de [`MAX_ATTEMPTS`] assim o commit é deixado de lado, para não repetir toda noite. Enquanto
+//!   o último resultado do commit for falha, cada noite pulada avisa, com o endereço dela;
 //! - **`conferir-completo`** (`release.yml`): só aceita o commit com o completo verde e diz o
 //!   que falta e como disparar. Um Gemini "sem conclusão" não bloqueia, mas aparece no resumo;
 //! - **`sequencia-gemini`** (toda semana): conta quantas execuções seguidas ficaram sem conclusão
@@ -30,6 +31,8 @@ const WORKFLOW: &str = "testes-longos.yml";
 const TEST_STEP: &str = "Rodar";
 /// Título do aviso que o job de rede escreve quando o Google não respondeu a tempo (ADR-0074).
 const INCONCLUSIVE_TITLE: &str = "Gemini sem conclusão";
+/// Título do aviso das noites puladas num commit que falhou.
+const FAILED_TITLE: &str = "Teste longo com falha";
 
 const E2E: &str = "Windows · E2E";
 const CONFORMANCE: &str = "Windows · conformidade";
@@ -174,6 +177,9 @@ pub fn run(args: &Args) -> Result<()> {
             for (output, name) in [("e2e", E2E), ("conformidade", CONFORMANCE)] {
                 let need = needs_test(name, &runs);
                 report(&format!("- **{name}:** {}", need.explain()))?;
+                if let Some(warning) = need.failure_warning(name) {
+                    println!("::warning title={FAILED_TITLE}::{warning}");
+                }
                 append("GITHUB_OUTPUT", &format!("{output}={}", need == Need::Test))?;
             }
             Ok(())
@@ -215,21 +221,24 @@ fn append(variable: &str, line: &str) -> Result<()> {
 }
 
 /// Os jobs das outras execuções nesse commit, da mais nova para a mais antiga. Lê a partir da
-/// mais antiga e para quando os dois testes já apareceram: num commit parado, quem testou foi a
-/// primeira execução, e as noites puladas depois dela não precisam ser lidas.
+/// mais antiga até os dois testes aparecerem: num commit parado, quem testou foi a primeira
+/// execução, e as noites puladas depois dela não precisam ser lidas. Dali em diante só as
+/// disparadas à mão podem ter testado de novo, e essas são lidas, porque vale o último resultado.
 fn tests_of(github: &dyn GitHub, commit: &str, current: u64) -> Result<Vec<Vec<Job>>> {
     let runs = github.runs(&format!("head_sha={commit}"))?;
     let mut found: Vec<Vec<Job>> = Vec::new();
+    let mut all_tested = false;
     for run in runs.iter().rev().filter(|run| run.id != current) {
+        if all_tested && run.event != "workflow_dispatch" {
+            continue;
+        }
         found.push(github.jobs(run.id)?);
         let tested = |name| {
             found
                 .iter()
                 .any(|jobs| find_job(jobs, name).is_some_and(tests_ended))
         };
-        if tested(E2E) && tested(CONFORMANCE) {
-            break;
-        }
+        all_tested = tested(E2E) && tested(CONFORMANCE);
     }
     found.reverse();
     Ok(found)
@@ -282,9 +291,20 @@ impl Need {
             ),
         }
     }
+
+    /// O aviso da noite pulada se o último resultado do commit foi falha: sem ele, as noites
+    /// seguintes ficam verdes e a falha some da lista de execuções.
+    fn failure_warning(&self, name: &str) -> Option<String> {
+        match self {
+            Self::Tested { result, url } if result != "success" => Some(format!(
+                "{name} falhou neste commit e não roda de novo sozinho. A falha: {url}"
+            )),
+            _ => None,
+        }
+    }
 }
 
-/// Se o teste `name` precisa rodar, pelos jobs das execuções anteriores nesse commit.
+/// Se o teste `name` precisa rodar (e o último resultado dele), pelos jobs das execuções anteriores nesse commit.
 fn needs_test(name: &str, runs: &[Vec<Job>]) -> Need {
     let attempts: Vec<&Job> = runs
         .iter()
@@ -471,6 +491,42 @@ mod tests {
             // O outro teste, que não rodou nessa execução, continua faltando.
             assert_eq!(needs_test(CONFORMANCE, &runs), Need::Test);
         }
+    }
+
+    #[test]
+    fn noite_pulada_avisa_enquanto_o_ultimo_resultado_for_falha() {
+        // Só o E2E muda de resultado; a conformidade passa sempre.
+        let tested = |id, event, result| {
+            let jobs = [(E2E, result), (CONFORMANCE, "success")]
+                .map(|(name, result)| job(id * 10, name, Some(result), Some(result)));
+            (run_of(id, event, "completed", Some(result)), jobs.to_vec())
+        };
+        let night = |id, result| tested(id, "schedule", result);
+        let by_hand = |id, result| tested(id, "workflow_dispatch", result);
+        let skipped = |id| {
+            let jobs = [E2E, CONFORMANCE].map(|name| job(id * 10, name, Some("skipped"), None));
+            (run_of(id, "schedule", "completed", Some("success")), jobs.to_vec())
+        };
+        let warning = |name, runs: Vec<(Run, Vec<Job>)>| {
+            let runs = tests_of(&Fake::with(runs), SHA, 99).unwrap();
+            let need = needs_test(name, &runs);
+            assert!(matches!(need, Need::Tested { .. }), "rodaria de novo: {need:?}");
+            need.failure_warning(name)
+        };
+
+        let failed = || vec![skipped(3), skipped(2), night(1, "failure")];
+        let text = warning(E2E, failed()).unwrap();
+        assert!(
+            text.contains(E2E) && text.contains("https://github.test/jobs/10"),
+            "{text}"
+        );
+        assert_eq!(warning(CONFORMANCE, failed()), None);
+        assert_eq!(warning(E2E, vec![skipped(2), night(1, "success")]), None);
+        // Um completo disparado à mão depois muda o último resultado, para os dois lados.
+        let fixed = vec![skipped(4), by_hand(3, "success"), skipped(2), night(1, "failure")];
+        assert_eq!(warning(E2E, fixed), None);
+        let broke = vec![skipped(4), by_hand(3, "failure"), skipped(2), night(1, "success")];
+        assert!(warning(E2E, broke).unwrap().contains("/jobs/30"));
     }
 
     #[test]
