@@ -42,12 +42,24 @@ A demora está na fila do Google, não no nosso pedido. Isso corrige o que o com
 
 ### O teste de rede
 
-Um teste que falha quando o Google está lento não diz nada sobre o Warden, e um que sempre passa esconderia um erro nosso. Quando a conversa demora demais, o teste compara:
+Um teste que falha quando o Google está lento não diz nada sobre o Warden, e um que sempre passa esconderia um erro nosso. Quando a conversa demora demais, o teste procura a causa em dois passos.
 
-- refaz o pedido mais lento e manda um pedido mínimo, fora do laço do app;
-- **se o mínimo também demora ou é recusado, é o Google:** o teste passa e escreve `INCONCLUSIVO` com os números;
-- **se o mínimo é rápido, é o nosso pedido ou o nosso laço:** o teste falha;
-- uma resposta que chega é sempre conferida, em qualquer caso.
+**1. Nas medidas da própria conversa,** se nenhum pedido estourou os 120 s:
+
+- **as rodadas de até 20 s, sozinhas, já somam 3 minutos, ou nada demorou nem foi recusado:** o tempo é do nosso laço, e o teste falha. Muitas rodadas rápidas não são culpa do Google;
+- **nada demorou, mas houve recusas:** o tempo foi das esperas que o Google pediu, e o teste passa como `INCONCLUSIVO`.
+
+**2. Com dois pedidos a mais,** fora do laço do app, quando houve pedido lento: um mínimo e o mais lento de novo.
+
+- **O mínimo também demora ou é recusado:** é o Google. O teste passa e escreve `INCONCLUSIVO` com os números.
+- **O mínimo é rápido e a demora do nosso passou:** era o Google. Também `INCONCLUSIVO`. "Passou" quer dizer:
+  - se o pedido tinha estourado ou sido recusado, a repetição cabe nos 120 s;
+  - se tinha respondido, a repetição leva no máximo **metade** do tempo original. Só o tempo-limite não serve aqui: um pedido que não estourou quase sempre cabe nele de novo, e o teste culparia o Google sempre.
+- **O mínimo é rápido e o nosso continua lento:** é o nosso pedido, e o teste falha.
+
+**Por que metade.** Só se compara pedido de mais de 20 s, cuja metade passa de 10 s; com o Google bem, o Flash nunca passou de 8,8 s (17 respostas da S-R5-4). Uma fila que acabou fica, portanto, abaixo da metade. Um pedido lento por culpa nossa teria de variar mais de duas vezes para escapar, e os da conversa medida variaram 1,4 vez (25,2 a 35,0 s). São amostras pequenas: um Google que melhorou só em parte entre as duas medidas ainda pode dar um vermelho sem culpa nossa, e os números na mensagem mostram isso.
+
+Uma resposta que chega é sempre conferida, em qualquer caso.
 
 O `INCONCLUSIVO` vira o aviso "Gemini sem conclusão" na página da execução, e os tempos vão para o resumo. Para o aviso não virar rotina, o job "Gemini · sequência sem conclusão" conta as execuções seguidas e falha na terceira (`cargo xtask testes-longos sequencia-gemini`, [ADR-0075](0075-testes-longos-por-necessidade.md)).
 

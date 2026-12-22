@@ -11,7 +11,8 @@
 //! 1. Compila tudo **sem** as chaves, tirando também as que vieram herdadas, e guarda a lista
 //!    dos executáveis de teste e os metadados do cargo.
 //! 2. Roda os testes **com** as chaves a partir dessa lista. Assim o nextest não chama o
-//!    `cargo build`: nada compila nesta etapa, nem se o código mudou no meio do caminho.
+//!    `cargo build`: nada compila nesta etapa, nem se o código mudou no meio do caminho. Se o
+//!    filtro não achar nenhum teste, falha: um job verde sem testar nada esconderia o problema.
 
 use std::ffi::OsString;
 use std::fs;
@@ -80,7 +81,7 @@ fn compile_then_test(
         .args([&binaries_path])
         .args(["--cargo-metadata"])
         .args([&metadata_path])
-        .args(["--run-ignored", "only", "--no-tests=warn", "-E", FILTER]);
+        .args(["--run-ignored", "only", "--no-tests=fail", "-E", FILTER]);
     for (name, value) in vars.iter() {
         tests = tests.env(name, value);
     }
@@ -189,6 +190,30 @@ fn rede_a_chave_chega_ao_teste() {
             .run()
             .unwrap();
         assert!(!files_with(&leaky_target, FAKE_KEY).is_empty());
+    }
+
+    #[test]
+    fn sem_nenhum_teste_de_rede_o_comando_falha() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("vazador");
+        fs::create_dir(&project).unwrap();
+        leaky_project(&project);
+        // O teste perdeu o prefixo `rede_`: o filtro não acha nada.
+        let lib = project.join("src/lib.rs");
+        let text = fs::read_to_string(&lib).unwrap();
+        fs::write(&lib, text.replace("fn rede_", "fn ")).unwrap();
+        let vars = env_file::parse(&format!("GEMINI_API_KEY='{FAKE_KEY}'")).unwrap();
+
+        let target = dir.path().join("target");
+        let mark = dir.path().join("rodou.txt");
+        let built = std::cell::Cell::new(0);
+        let cargo = || {
+            built.set(built.get() + 1);
+            cargo_in(&project, &target, &mark)
+        };
+        assert!(compile_then_test(&cargo, &vars, []).is_err());
+        assert_eq!(built.get(), 4, "quem falha é a etapa dos testes");
+        assert!(!mark.exists());
     }
 
     #[test]

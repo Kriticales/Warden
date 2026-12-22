@@ -30,6 +30,8 @@ O check, o cofre e o instalador do Windows saem daqui e continuam na CI da `main
 
 **"Já testado"** (`cargo xtask testes-longos codigo-novo`): o commit tem uma execução em que o passo dos testes terminou, **passando ou falhando**. Cancelada ou quebrada na preparação da máquina não conta. Depois de 3 execuções assim no mesmo commit, o agendamento desiste dele e diz isso no resumo; sem esse limite, um problema permanente na preparação repetiria toda noite.
 
+**A falha não some nas noites puladas.** Enquanto o último resultado do commit for falha, cada noite pulada mostra o aviso "Teste longo com falha" na página da execução, com o endereço da falha. O teste não roda de novo sozinho: tira o aviso um resultado verde no mesmo commit (completo disparado à mão ou a execução repetida) ou código novo.
+
 **A versão final exige o completo verde** (`cargo xtask testes-longos conferir-completo`, no `release.yml`): vale o completo mais novo disparado no `main` naquele commit, sem contar os cancelados. Se não estiver verde, a Release para e diz qual teste falta, o endereço dele e como disparar. O Gemini "sem conclusão" ([ADR-0074](0074-espera-total-do-modelo-forte.md)) não bloqueia, mas aparece no resumo da Release. A pré-versão de fim de marco não muda: continua pedindo só a CI verde.
 
 ### Quando cada teste roda
@@ -84,5 +86,5 @@ O job de rede é o único que recebe chaves. O `cargo xtask test-network` passou
 ## Consequências
 
 - Os nomes dos jobs passam a ter função. Um teste do `xtask` confere que os do código existem no YAML.
-- **O completo precisa ficar verde para sair uma versão.** Nas 30 últimas noites, o job de desempenho passou em 3: o CA-T06-05 (ritmo da rolagem de 500 itens) reprova na máquina do GitHub, sem placa de vídeo, no mesmo código que passou nas outras 3. Enquanto isso não for resolvido, a Release fica bloqueada quase sempre.
+- **O completo precisa ficar verde para sair uma versão.** Nas 30 últimas noites, o job de desempenho passou em 3: o CA-T06-05 (ritmo da rolagem de 500 itens) reprovava na máquina do GitHub, sem placa de vídeo, no mesmo código que passou nas outras 3. A 1.1.1 corrigiu a causa (FIX-ROLAGEM) e passou a medir 3 rolagens; causa e números estão no [DESEMPENHO.md](../DESEMPENHO.md#ca-t06-05-rolar-a-lista-de-500-itens). Se voltar a reprovar no completo, é para investigar: a Release para de propósito.
 - O agendamento só vale depois que o arquivo novo chegar à `main`, e a contagem começa do zero: o histórico do "Noturno" não é lido.

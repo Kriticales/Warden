@@ -5,7 +5,7 @@
  * - **Lista:** a tabela densa (linhas de ~40 px; nome e autor, resumo, downloads, atualizado,
  *   fonte e situação). Clicar no título de Nome ordena o que já foi carregado; Downloads e
  *   Atualizado pedem a busca já ordenada às fontes.
- * - **Cartões:** a grade de cartões baixos (3 colunas na janela larga), com o botão Marcar.
+ * - **Cartões:** a grade de cartões baixos (quantas colunas couberem), com o botão Marcar.
  *
  * Os dois mostram os mesmos grupos (no início, Populares e Atualizados recentemente; na busca,
  * os resultados), a mesma seleção e as bibliotecas escondidas: uma linha "N bibliotecas
