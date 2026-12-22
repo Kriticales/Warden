@@ -17,6 +17,7 @@ import { axePage } from '../../test/axe';
 import { mockBackend } from '../../test/backend';
 import { createQueryClient } from '../App';
 import { AppPage } from './AppPage';
+import { mainClass } from './content';
 import { focusMain, focusPageTitle } from './focus';
 import { PageHead } from './PageHead';
 import { RouteError } from './RouteError';
@@ -104,6 +105,15 @@ function renderRouter(path: string, failures: { broken: boolean }) {
     </QueryClientProvider>,
   );
 }
+
+describe('largura do conteúdo', () => {
+  it('as telas em colunas tiram a margem da área principal; as outras a mantêm', () => {
+    expect(mainClass('full')).toBe('app__main app__main--full');
+    for (const width of ['read', 'default', 'wide'] as const) {
+      expect(mainClass(width)).toBe('app__main');
+    }
+  });
+});
 
 describe('moldura das telas', () => {
   it('barra do app com "← Voltar", marca e onde você está; passa no axe', async () => {

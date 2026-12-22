@@ -4,22 +4,9 @@
  * linha da trava), os resultados com rolagem própria e a barra dos marcados; à direita os
  * filtros, que dão lugar ao detalhe do mod clicado (ou à lista de mods de um modpack).
  */
-.packbody .app__main:has(.add-page) {
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.packbody .app__main:has(.add-page) > * {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-width: none;
-  display: flex;
-  flex-direction: column;
-}
 .add-page {
   --add-side: 296px;
-  flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--add-side);
