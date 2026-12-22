@@ -12,7 +12,7 @@
 //! repositório **público** `warden-ca-t18-01-<data>` na conta, publica a versão 1.0.0 e confere
 //! a `main` (exatamente `pack.toml`, `index.toml`, os arquivos do índice, `CHANGELOG.md` e
 //! `.gitattributes`), a tag `v1.0.0` e a Release com as notas. O repositório fica na conta para
-//! conferência; apague pelo site depois. Sem a variável (como no Noturno), o teste se declara
+//! conferência; apague pelo site depois. Sem a variável (como na CI), o teste se declara
 //! pulado e passa.
 
 #![allow(clippy::print_stderr)] // o aviso de teste pulado

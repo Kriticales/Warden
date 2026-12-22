@@ -1503,7 +1503,7 @@ Respondidas pelo dono em 01/10/2026. O dono aceitou as recomendações, com exce
 | D6 | Mundos dos testes persistem entre testes? | **Sim**, na instância de teste do pack (nunca no pack), com botão para apagar. |
 | D7 | Oferecer limpeza ao abrir pack dos apps antigos? | **Sim**, mostrando a lista antes e criando ponto de segurança; nada é apagado sem confirmação. |
 | D8 | Só versões estáveis por padrão? | **Sim**, com opção em Configurações para incluir beta/alpha. |
-| D9 | Quando rodar a CI de Windows? | **Ao integrar na `main` e uma vez por noite**; Linux em toda mudança. |
+| D9 | Quando rodar a CI de Windows? | **Check, cofre e instalador ao integrar na `main`; E2E e conformidade à noite, só quando há código novo na `main`; tudo, inclusive desempenho, antes de publicar uma versão.** Linux em toda mudança; testes de rede e avisos de segurança uma vez por semana. Mudada pelo dono em 22/12/2026 (ADR-0075); antes era "ao integrar na `main` e uma vez por noite". |
 | D10 | Estrutura de navegação (tarefa D2)? | **Alternativa A**: dois níveis (app e pack), 6 seções no pack (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar), Testar no cabeçalho; mudanças M1–M12 da `docs/design/ESTRUTURA.md` aplicadas (§5, ADR-0026). |
 | D11 | Buscar mods por fonte separada ou junto? | **Busca combinada** Modrinth + CurseForge, com a fonte marcada e sem duplicatas; sem chave da CurseForge, só Modrinth com aviso (T08, ADR-0027). |
 | D12 | Onde guardar as chaves? | **Sempre no cofre do Windows** (decisão revista no relatório de bugs nº 1, P12): sai a opção do arquivo `.env`, e quem a usava tem as chaves levadas para o cofre (T21, ADR-0069, que substitui a ADR-0025). |

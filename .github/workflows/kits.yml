@@ -4,7 +4,7 @@
 # `crates/warden-project/data/{initial-mods,kits}.toml`:
 #   - ID que não existe, ou consulta que não pôde ser feita: o job falha;
 #   - item sem versão para a faixa: aviso no relatório, que aparece no resumo do job.
-# Os itens da CurseForge não são conferidos aqui: só o `nightly.yml` recebe segredos (F0-02), então
+# Os itens da CurseForge não são conferidos aqui: só o `testes-longos.yml` recebe segredos, então
 # viram uma nota no relatório; na máquina de desenvolvimento, com o `.env`, eles são conferidos.
 # Roda toda segunda-feira, a cada mudança nos dados e à mão (Actions →
 # Kits → Run workflow). Não faz parte do `cargo xtask check`, porque depende da rede.

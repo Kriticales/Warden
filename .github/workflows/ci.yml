@@ -9,7 +9,8 @@
 #
 # Windows (`windows.yml`: check, cofre real e instalador NSIS como artefato
 # `warden-windows-<sha>`): na `main`, em PRs com o rótulo `windows`, em push com `[ci windows]`
-# na mensagem do commit e manualmente; à noite pelo `nightly.yml` (decisão D9).
+# na mensagem do commit e manualmente (decisão D9). O E2E e a conformidade no Windows ficam no
+# `testes-longos.yml` (ADR-0075).
 #
 # Eventos de pull request só servem ao Windows: os checks do Linux aparecem no PR pelo push
 # do mesmo commit, sem rodar duas vezes. Nenhum job daqui recebe segredos.

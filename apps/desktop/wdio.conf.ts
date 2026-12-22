@@ -28,7 +28,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 /**
  * `WARDEN_E2E_PROFILE=release`: o build otimizado, compilado com as asserções de debug ligadas
  * (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`), que ligam os ganchos dos E2E. Só as medidas
- * de desempenho do Noturno usam (A-04, `e2e/perf/`).
+ * de desempenho dos Testes longos usam (A-04, `e2e/perf/`).
  */
 const PROFILE = process.env.WARDEN_E2E_PROFILE === 'release' ? 'release' : 'debug';
 const APPLICATION = join(TARGET, PROFILE, `warden-app${EXE}`);

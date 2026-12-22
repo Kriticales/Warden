@@ -1,0 +1,243 @@
+# Testes longos do Warden (FIX-NOTURNO; ADR-0075, que muda a D9 da SPEC §10): os que são pesados
+# ou dependem de fora e não rodam a cada push. Substitui o "Noturno", que repetia tudo toda noite
+# mesmo sem código novo. São três tipos de execução, com o mesmo arquivo:
+#
+#   1. toda semana (segunda, 06:00 UTC), sempre: só o que muda sem o nosso código mudar, no Linux.
+#        - testes de rede contra as APIs reais (`cargo xtask test-network`);
+#        - `cargo deny check`: avisos de segurança novos nas dependências;
+#   2. toda noite (06:30 UTC), só se há código novo na `main`: E2E e conformidade no Windows. O
+#      job "Há código novo?" pula os dois se o commit atual já foi testado, passando ou falhando
+#      (`cargo xtask testes-longos codigo-novo`);
+#   3. à mão, antes de publicar uma versão (Actions → Testes longos → Run workflow, branch `main`):
+#      o completo. E2E, conformidade, desempenho em release, memória da JVM e rede. O `release.yml`
+#      só aceita o commit com o completo verde (`cargo xtask testes-longos conferir-completo`).
+#
+# O check, o cofre real e o instalador do Windows ficam no `windows.yml`, chamado pelo `ci.yml`
+# a cada push na `main` e pelo `release.yml`; aqui eles não se repetem.
+#
+# É o único workflow que recebe segredos (só o job de rede). Renomear um job exige mudar o nome
+# também no `xtask/src/tasks/testes_longos.rs`; um teste de lá confere.
+
+name: Testes longos
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && 'Completo (antes de publicar)'
+  || github.event.schedule == '0 6 * * 1' && 'Semanal: rede e avisos de segurança'
+  || 'Código novo na main' }}
+
+on:
+  schedule:
+    # Segunda-feira, 06:00 UTC (03:00 em Brasília). Repetido nos `if` e no `run-name`.
+    - cron: "0 6 * * 1"
+    # Todo dia, 06:30 UTC (03:30 em Brasília).
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Uma fila por tipo e por branch: o GitHub guarda só uma execução pendente por grupo, e numa fila
+# única o agendamento cancelaria um completo que estivesse esperando.
+concurrency:
+  group: testes-longos-${{ github.event.schedule || 'completo' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  codigo-novo:
+    name: Há código novo?
+    if: github.event.schedule == '30 6 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      e2e: ${{ steps.conferir.outputs.e2e }}
+      conformidade: ${{ steps.conferir.outputs.conformidade }}
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Compilado antes e sem o token: nenhum segredo entra numa compilação.
+      - name: Compilar o xtask
+        run: |
+          rustup toolchain install
+          cargo build --locked -p xtask
+      - name: Ver o que este commit ainda não teve
+        id: conferir
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          target/debug/xtask testes-longos codigo-novo \
+            --commit "$GITHUB_SHA" --execucao "$GITHUB_RUN_ID"
+
+  rede:
+    name: Linux · testes de rede
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1'
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: ubuntu-24.04
+      # Com `env-file`, o `comum.yml` não usa o cache da `target`: este nome fica sem efeito.
+      cache-key: linux-rede
+      timeout-minutes: 60
+      env-file: true
+      # `rede_conformidade_com_mod_real_do_modrinth` roda o packwiz-installer real com o JRE
+      # fixado (`cargo xtask installer`); sem eles, `WARDEN_REQUIRE_EXTERNALS=1` faz o teste falhar.
+      installer: true
+      # O teste do Gemini passa quando quem está lento é o Google, mas escreve "INCONCLUSIVO"
+      # (ADR-0074): aqui isso vira um aviso na página da execução, e o job "Gemini: sequência sem
+      # conclusão" conta quantas vezes seguidas aconteceu. Os tempos de cada pedido vão para o
+      # resumo.
+      run: |
+        log="$RUNNER_TEMP/testes-de-rede.txt"
+        resultado=0
+        cargo xtask test-network 2>&1 | tee "$log" || resultado=$?
+        {
+          echo "### Gemini: tempo de cada pedido"
+          echo '```'
+          grep -o 'rede_d04: .*' "$log" || echo "sem medidas"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        while IFS= read -r linha; do
+          echo "::warning title=Gemini sem conclusão::$linha"
+        done < <(grep -o 'rede_d04: INCONCLUSIVO.*' "$log" | sort -u)
+        exit "$resultado"
+    secrets:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      # IA (ADR-0060): `rede_gemini`, `rede_openai` e `rede_anthropic`, cada um pulado sem a sua.
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  # Um "sem conclusão" sozinho é o Google lento naquela hora; vários seguidos querem dizer que o
+  # teste deixou de medir. A partir da terceira vez seguida este job falha. Só na semanal: num
+  # completo, o "sem conclusão" não bloqueia a versão (o `release.yml` só o mostra).
+  sequencia-gemini:
+    name: Gemini · sequência sem conclusão
+    needs: rede
+    if: ${{ !cancelled() && github.event.schedule == '0 6 * * 1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compilar o xtask
+        run: |
+          rustup toolchain install
+          cargo build --locked -p xtask
+      - name: Contar as execuções seguidas sem conclusão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: target/debug/xtask testes-longos sequencia-gemini --execucao "$GITHUB_RUN_ID"
+
+  avisos-de-seguranca:
+    name: Linux · avisos de segurança (cargo deny)
+    if: github.event.schedule == '0 6 * * 1'
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: ubuntu-24.04
+      cache-key: linux-avisos
+      timeout-minutes: 30
+      # O mesmo comando do `cargo xtask check`.
+      run: cargo deny --locked check --hide-inclusion-graph
+
+  conformidade-windows:
+    name: Windows · conformidade
+    needs: codigo-novo
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.codigo-novo.outputs.conformidade == 'true') }}
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: windows-latest
+      cache-key: windows-conformidade
+      timeout-minutes: 90
+      java: true
+      installer: true
+      # Arquivos `tests/conformance_*.rs` (QUALITY §4.1).
+      run: cargo nextest run --workspace --locked --no-tests=fail -E 'binary(/^conformance_/)'
+
+  e2e-windows:
+    name: Windows · E2E
+    needs: codigo-novo
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.codigo-novo.outputs.e2e == 'true') }}
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: windows-latest
+      cache-key: windows-e2e
+      timeout-minutes: 90
+      # "Testar como o jogador recebe" (L-07) roda o packwiz-installer real dos jars fixados.
+      installer: true
+      # `e2e-driver` baixa o msedgedriver da mesma versão do WebView2 da máquina (QUALITY §13.5).
+      # A tela do runner é de 1024×768 e o Windows às vezes limita a janela a ela, ignorando o
+      # `setWindowSize(1366, 860)` dos testes; por isso a resolução sobe para 1920×1080 antes.
+      prepare: |
+        powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+        cargo xtask e2e-driver
+      # Sem `e2e/perf/`: no Windows as medidas valem com o app otimizado, no job de desempenho.
+      # Com o build de debug elas continuam no E2E do Linux, a cada push.
+      run: |
+        (cd apps/desktop && cargo tauri build --ci --debug --no-bundle)
+        pnpm -C apps/desktop exec wdio run ./wdio.conf.ts --exclude './e2e/perf/**'
+
+  memoria-jvm-windows:
+    name: Windows · memória da JVM (Java 8, 17, 21 e 25)
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: windows-latest
+      cache-key: windows-memoria-jvm
+      timeout-minutes: 60
+      # O JDK 21 do `setup-java` traz o `jstat` (só para comparar; o Warden não usa JDK).
+      java: true
+      # L-11 (CA-T13-10): os JREs Temurin 8, 17, 21 e 25 baixados da API do Adoptium (como no
+      # spike S-R5-2); `tests/hsperf_jvm_real.rs` compara a leitura do Warden com o `jstat` em
+      # cada um, com o programa parado, e confere as flags que desligam a leitura.
+      run: |
+        dir="$RUNNER_TEMP/jres"
+        mkdir -p "$dir"
+        # O `tar.exe` do Windows (bsdtar) lê zip e vem com o sistema; o `unzip` saiu da imagem do
+        # runner, e o `tar` do Git Bash é o GNU, que não lê zip. Por isso o caminho inteiro.
+        tar_windows="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+        javas=""
+        for major in 8 17 21 25; do
+          curl -fsSL --retry 4 -o "$dir/jre-$major.zip" \
+            "https://api.adoptium.net/v3/binary/latest/$major/ga/windows/x64/jre/hotspot/normal/eclipse"
+          mkdir -p "$dir/$major"
+          "$tar_windows" -xf "$(cygpath -w "$dir/jre-$major.zip")" -C "$(cygpath -w "$dir/$major")"
+          java="$(ls -d "$dir/$major"/*/bin/java.exe | head -n 1)"
+          javas="${javas:+$javas;}$(cygpath -w "$java")"
+        done
+        export WARDEN_HSPERF_JAVAS="$javas"
+        export WARDEN_HSPERF_JSTAT="$(cygpath -w "$JAVA_HOME/bin/jstat.exe")"
+        cargo nextest run --locked -p warden-perf --test hsperf_jvm_real --no-capture
+
+  # Medidas do docs/DESEMPENHO.md no Windows em release (A-04): os benchmarks do pack grande
+  # (`cargo bench`, com os jars calibrados pelos packs reais) e os E2E de desempenho com o app
+  # otimizado. Os ganchos dos E2E só existem com as asserções de debug, então o build de release
+  # as liga (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS`); o resto é o perfil de release do app
+  # instalado. As linhas `A-04 | …` e `A-04 E2E (release) | …` vão para o log e para o artefato.
+  desempenho-windows:
+    name: Windows · desempenho (release)
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/comum.yml
+    with:
+      runner: windows-latest
+      cache-key: windows-desempenho
+      timeout-minutes: 150
+      prepare: |
+        powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+        cargo xtask e2e-driver
+      run: |
+        mkdir -p target/desempenho
+        cargo bench --locked -p warden-packwiz -p warden-project -p warden-configs -p warden-jarmeta -p warden-diagnostics -p warden-export --bench pack_grande 2>&1 | tee target/desempenho/benchmarks.txt
+        (cd apps/desktop && CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo tauri build --ci --no-bundle)
+        WARDEN_E2E_PROFILE=release pnpm -C apps/desktop exec wdio run ./wdio.conf.ts --spec ./e2e/perf/meus-packs.e2e.ts --spec ./e2e/perf/pack-grande.e2e.ts 2>&1 | tee target/desempenho/e2e.txt
+        grep -h "A-04" target/desempenho/benchmarks.txt target/desempenho/e2e.txt > target/desempenho/resumo.txt || true
+        cat target/desempenho/resumo.txt
+      artifact-name: desempenho-windows-${{ github.sha }}
+      artifact-path: target/desempenho/*.txt
