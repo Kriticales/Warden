@@ -86,5 +86,5 @@ O job de rede é o único que recebe chaves. O `cargo xtask test-network` passou
 ## Consequências
 
 - Os nomes dos jobs passam a ter função. Um teste do `xtask` confere que os do código existem no YAML.
-- **O completo precisa ficar verde para sair uma versão.** Nas 30 últimas noites, o job de desempenho passou em 3: o CA-T06-05 (ritmo da rolagem de 500 itens) reprova na máquina do GitHub, sem placa de vídeo, no mesmo código que passou nas outras 3. Enquanto isso não for resolvido, a Release fica bloqueada quase sempre.
+- **O completo precisa ficar verde para sair uma versão.** Nas 30 últimas noites, o job de desempenho passou em 3: o CA-T06-05 (ritmo da rolagem de 500 itens) reprovava na máquina do GitHub, sem placa de vídeo, no mesmo código que passou nas outras 3. A 1.1.1 corrigiu a causa (FIX-ROLAGEM) e passou a medir 3 rolagens; causa e números estão no [DESEMPENHO.md](../DESEMPENHO.md#ca-t06-05-rolar-a-lista-de-500-itens). Se voltar a reprovar no completo, é para investigar: a Release para de propósito.
 - O agendamento só vale depois que o arquivo novo chegar à `main`, e a contagem começa do zero: o histórico do "Noturno" não é lido.
