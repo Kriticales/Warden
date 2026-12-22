@@ -286,24 +286,32 @@ async fn cancelar_a_conversa_para_a_busca_no_github() {
 
     let cancel = warden_core::CancellationToken::new();
     let tools = PackTools::new(&state, pack_id, root, None).with_cancel(cancel.clone());
-    let canceller = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        canceller.cancel();
-    });
-    let started = std::time::Instant::now();
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        tools.call(
-            "search_mod_issues",
-            &json!({ "mod_id": "sodium", "query": "NullPointerException" }),
-        ),
-    )
-    .await
-    .expect("cancelar não parou a busca no GitHub")
-    .unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
-    assert!(output.items[0].text.contains("falhou"));
+    let args = json!({ "mod_id": "sodium", "query": "NullPointerException" });
+    let mut call = std::pin::pin!(tools.call("search_mod_issues", &args));
+
+    // Cancela só depois que o pedido chega ao GitHub, que segura a resposta por 60 s: antes disso
+    // a ferramenta ainda lê a página do mod, e o cancelamento cairia lá.
+    let arrived = async {
+        while github.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        early = &mut call => panic!("a consulta terminou antes de buscar no GitHub: {early:?}"),
+        () = arrived => {}
+    }
+    cancel.cancel();
+
+    // O limite conta do cancelamento: a preparação lenta não o gasta.
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), call)
+        .await
+        .expect("cancelar não parou a busca no GitHub")
+        .unwrap();
+    assert!(
+        output.items[0].text.contains("falhou") && output.items[0].text.contains("cancelada"),
+        "{}",
+        output.items[0].text
+    );
 }
 
 #[tokio::test]
