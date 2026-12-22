@@ -8,6 +8,7 @@
 //! Valores entre aspas simples são literais (a chave da CurseForge começa com `$2a$`); entre
 //! aspas duplas aceitam `\n`, `\t`, `\"` e `\\`; sem aspas, vão até um ` #` de comentário.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
@@ -35,6 +36,26 @@ impl EnvVars {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+/// Finais de nome que indicam segredo, nas variáveis herdadas de quem chamou o xtask.
+const SECRET_SUFFIXES: [&str; 4] = ["_KEY", "_TOKEN", "_SECRET", "_PASSWORD"];
+
+/// Nomes das variáveis que uma compilação não pode ver: todas as do `.env` e as herdadas
+/// (`inherited`) com nome de segredo, como `GEMINI_API_KEY` ou `GH_TOKEN`.
+///
+/// Um build script pode gravar o ambiente inteiro na saída dele, dentro de `target/`
+/// (RUSTSEC-2026-0418), e na CI essa pasta vai para um cache.
+pub fn secret_names(
+    vars: &EnvVars,
+    inherited: impl IntoIterator<Item = OsString>,
+) -> Vec<OsString> {
+    let from_file = vars.names().into_iter().map(OsString::from);
+    let from_shell = inherited.into_iter().filter(|name| {
+        let name = name.to_string_lossy().to_ascii_uppercase();
+        SECRET_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    });
+    from_file.chain(from_shell).collect()
 }
 
 // `Debug` nunca mostra valores.
@@ -195,5 +216,25 @@ mod tests {
         let vars = load(&dir.path().join(".env")).unwrap().unwrap();
         assert_eq!(vars.names(), ["A"]);
         assert!(!vars.is_empty());
+    }
+    #[test]
+    fn segredos_sao_os_do_arquivo_e_os_herdados_com_nome_de_segredo() {
+        let vars = parse("CURSEFORGE_API_KEY='a'\nQUALQUER='b'\n").unwrap();
+        let inherited = [
+            "PATH",
+            "GEMINI_API_KEY",
+            "gh_token",
+            "CARGO_TARGET_DIR",
+            "KEYBOARD",
+        ];
+        assert_eq!(
+            secret_names(&vars, inherited.map(OsString::from)),
+            [
+                "CURSEFORGE_API_KEY",
+                "QUALQUER",
+                "GEMINI_API_KEY",
+                "gh_token"
+            ]
+        );
     }
 }
