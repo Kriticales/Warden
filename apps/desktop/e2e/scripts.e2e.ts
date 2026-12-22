@@ -399,9 +399,16 @@ describe('Editor de scripts (C-07; T26)', function () {
     await waitToast('Copiar /kubejs reload server_scripts');
     await screenshot('62-scripts-tela-do-teste');
 
-    // No editor, na instância de teste.
+    // No editor, na instância de teste. A seção abre com a lista guardada de antes do teste, sem
+    // instância: até a releitura chegar, "Do teste local" está desabilitado e o clique se perde.
     await goToConfigs();
-    await $('[role="radio"]*=Do teste local').click();
+    const testView = $('[role="radio"]*=Do teste local');
+    await browser.waitUntil(async () => (await testView.getAttribute('aria-disabled')) === null, {
+      timeout: 30_000,
+      timeoutMsg: 'Do teste local não ficou disponível com a instância criada',
+    });
+    await testView.click();
+    await expect(testView).toHaveAttribute('aria-checked', 'true');
     await openFile('receitas.js');
     const reload = $('button=Recarregar no jogo');
     await browser.waitUntil(async () => (await reload.getAttribute('aria-disabled')) === null, {
