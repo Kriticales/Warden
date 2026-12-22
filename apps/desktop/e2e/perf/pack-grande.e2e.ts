@@ -53,8 +53,11 @@ const FRAME_MS = 15.6;
 
 /** Quantas vezes cada medida roda. */
 const RUNS = 5;
-/** Quantas vezes a lista é rolada na CA-T06-05. */
-const SCROLLS = 3;
+/**
+ * Quantas vezes a lista é rolada na CA-T06-05: 3 no Windows, onde os limites valem para a mediana.
+ * No Linux só se confere que a lista rolou e acompanhou, e cada rolagem leva o teto de 20 s.
+ */
+const SCROLLS = process.platform === 'win32' ? 3 : 1;
 /** Itens na lista de Mods. */
 const ITEMS = BIG_PACK.mods + BIG_PACK.resourcePacks + BIG_PACK.shaders;
 
@@ -273,9 +276,7 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     expect(median).toBeLessThan(e2eLimit(1000));
   });
 
-  it('CA-T06-05: rolar a lista de 500 itens mantém o ritmo de quadros (mediana de 3 rolagens)', async function () {
-    // Três rolagens com o teto de 20 s cada, mais a espera da lista.
-    this.timeout(120_000);
+  it('CA-T06-05: rolar a lista de 500 itens mantém o ritmo de quadros (mediana de 3 rolagens no Windows)', async () => {
     await $('tr.modrow').waitForExist({ timeout: 30_000 });
     await expect($('main')).toHaveText(expect.stringContaining(`${String(ITEMS)} itens`));
     const scrolls: Scroll[] = [];
@@ -320,7 +321,9 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
       expect(median).toBeLessThanOrEqual(interval * 2 + 1);
       expect(slow).toBeLessThanOrEqual(Math.min(...runs.map((run) => run.frames)) / 10);
     }
-  });
+    // Três rolagens com o teto de 20 s cada, mais as esperas da lista. Aqui, e não com
+    // `this.timeout` dentro do teste: o WebdriverIO lê o limite antes de começar o teste.
+  }).timeout(120_000);
 
   it('Problemas: passagem rápida (mediana de 5; meta de 3 s, com a folga do debug)', async () => {
     await sectionLink('Problemas').click();
@@ -408,9 +411,7 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     await $('.cfg-search .hits__group').waitForDisplayed({ timeout: 10_000 });
   });
 
-  it('Exportar: o .zip do pack grande (mediana de 3; referência de 5 s, com o dobro de folga)', async function () {
-    // Três exportações com o teto de 60 s cada (GUARD_MS), mais o diálogo do resultado.
-    this.timeout(200_000);
+  it('Exportar: o .zip do pack grande (mediana de 3; referência de 5 s, com o dobro de folga)', async () => {
     await browser.keys(['Escape']);
     await sectionLink('Exportar').click();
     await $('h1=Exportar').waitForDisplayed();
@@ -429,5 +430,6 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     // Sem meta própria na SPEC: a referência é a de "Atualizar índice"; a cópia dos arquivos
     // para o staging pesa muito no Windows da CI, então a folga é o dobro.
     expect(median).toBeLessThan(e2eLimit(5000, 2));
-  });
+    // Três exportações com o teto de 60 s cada (GUARD_MS), mais as esperas da tela.
+  }).timeout(300_000);
 });
