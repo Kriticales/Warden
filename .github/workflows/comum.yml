@@ -1,5 +1,6 @@
 # Job comum do Warden (reutilizável): prepara a máquina como o `cargo xtask setup` e roda os
-# comandos pedidos. Usado pelos jobs pesados do `ci.yml`, do `windows.yml` e do `nightly.yml`,
+# comandos pedidos. Usado pelos jobs pesados do `ci.yml`, do `windows.yml` e do
+# `testes-longos.yml`,
 # para que Linux e Windows se preparem do mesmo jeito (ADR-0022, ADR-0048, QUALITY §12).
 #
 # Preparação, nesta ordem:
@@ -12,11 +13,13 @@
 #   4. `cargo xtask build-packwiz` com novas tentativas (o GitHub e o proxy do Go às vezes não
 #      respondem), `cargo xtask setup` e, quando pedido, `cargo xtask installer`.
 #
-# Segredos: só o `nightly.yml` passa `CURSEFORGE_API_KEY` (obrigatória) e as chaves da IA
+# Segredos: só o `testes-longos.yml` passa `CURSEFORGE_API_KEY` (obrigatória) e as chaves da IA
 # (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, opcionais: sem uma, o teste de rede
 # daquele provedor se declara pulado), e só quando `env-file` é true. Os valores vão para um
 # `.env` na raiz (ignorado pelo git), que é o que o `cargo xtask test-network` lê, e o arquivo é
-# apagado no fim, mesmo com falha. Nada imprime os valores.
+# apagado no fim, mesmo com falha. Nada imprime os valores. O `test-network` compila sem as chaves
+# e só depois roda os testes com elas; mesmo assim, um job com `env-file` não guarda a pasta
+# `target` em cache (custa cerca de 2 min de compilação por execução, ADR-0075).
 
 name: Job comum
 
@@ -31,6 +34,12 @@ on:
         description: Nome do cache da pasta `target` (um por tipo de job, para não se misturarem).
         type: string
         required: true
+      prepare:
+        description: >-
+          Preparação própria do job (bash), antes de `run`: baixar um driver, por exemplo. Uma falha
+          aqui é da máquina ou da rede, não dos testes (`cargo xtask testes-longos codigo-novo`).
+        type: string
+        default: ""
       run:
         description: Comandos (bash, para em qualquer erro) rodados depois da preparação.
         type: string
@@ -168,7 +177,9 @@ jobs:
           # O `cargo-about` é instalado pelo `cargo xtask notices` (versão em `notices.rs`).
           key: ferramentas-${{ runner.os }}-${{ hashFiles('xtask/src/setup.rs', 'xtask/src/notices.rs', 'rust-toolchain.toml') }}
 
+      # Nunca num job que recebe chaves: o que ele deixa em `target` não vai para cache nenhum.
       - name: Cache do cargo e da pasta target
+        if: ${{ !inputs.env-file }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: ${{ inputs.cache-key }}
@@ -269,6 +280,11 @@ jobs:
             fi
           done
 
+      - name: Preparação própria do job
+        if: inputs.prepare != ''
+        run: ${{ inputs.prepare }}
+
+      # O nome deste passo diz ao `cargo xtask testes-longos` se os testes chegaram a rodar.
       - name: Rodar
         run: ${{ inputs.run }}
 

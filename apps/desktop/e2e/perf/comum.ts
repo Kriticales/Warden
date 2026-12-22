@@ -245,7 +245,7 @@ export const DEBUG_MARGIN = 1.5;
 
 /**
  * Build de release (`WARDEN_E2E_PROFILE=release`, job "Windows · desempenho (release)" do
- * Noturno): o teste confere a meta exata, sem a folga do debug.
+ * `testes-longos.yml`): o teste confere a meta exata, sem a folga do debug.
  */
 export const RELEASE = process.env.WARDEN_E2E_PROFILE === 'release';
 

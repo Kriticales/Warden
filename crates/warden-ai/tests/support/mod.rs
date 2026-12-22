@@ -15,11 +15,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::print_stderr,
     dead_code,
     unreachable_pub,
     missing_docs
 )]
 
+pub mod measured;
 pub mod pack;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -5,7 +5,8 @@
 #   - ref: o commit do `main` (vazio, o `main` atual).
 #
 # Mesmas garantias do `pre-versao.yml`, com o mesmo código no `xtask`:
-#   1. conferir: o `ref` está no `main`, a CI desse commit terminou verde e a tag
+#   1. conferir: o `ref` está no `main`, a CI desse commit terminou verde, os testes completos
+#      também (`testes-longos.yml` disparado à mão no `main`; ADR-0075) e a tag
 #      `v<versão do app>` ainda não existe (`cargo xtask release --dry-run`);
 #   2. windows: o mesmo `windows.yml` da CI (check, cofre real, instalador NSIS e a conferência
 #      do instalador com `cargo xtask verify-installer`), no `ref`;
@@ -16,8 +17,8 @@
 #
 # O `xtask` e as notas vêm do `main` em que o workflow foi disparado; a versão e o instalador
 # vêm do `ref`. Permissões: `contents: read`, mais `actions: read` na conferência (ler a
-# execução da CI) e `contents: write` só no job que cria a tag e a Release. Nenhum segredo além
-# do `GITHUB_TOKEN`.
+# execução da CI e a dos testes completos) e `checks: read` (o aviso do Gemini), e
+# `contents: write` só no job que cria a tag e a Release. Nenhum segredo além do `GITHUB_TOKEN`.
 
 name: Release
 
@@ -45,12 +46,13 @@ defaults:
 
 jobs:
   conferir:
-    name: Conferir commit, CI e tag
+    name: Conferir commit, CI, testes completos e tag
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
       tag: ${{ steps.tag.outputs.tag }}
@@ -109,8 +111,21 @@ jobs:
           fi
           echo "CI verde: $endereco"
 
-      - name: Rust (versão do rust-toolchain.toml)
-        run: rustup toolchain install
+      # Compilado aqui, sem o token: nenhum segredo entra numa compilação.
+      - name: Rust (versão do rust-toolchain.toml) e xtask
+        run: |
+          rustup toolchain install
+          cargo build --locked -p xtask
+
+      - name: Conferir que os testes completos desse commit terminaram verdes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          if ! target/debug/xtask testes-longos conferir-completo --commit "$SHA"; then
+            echo "::error::Os testes completos do commit $SHA não estão verdes; o que falta e como disparar está logo acima."
+            exit 1
+          fi
 
       - name: Montar a tag e as notas (teste a seco) e conferir que a tag não existe
         id: tag

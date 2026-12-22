@@ -1627,6 +1627,22 @@ async fn test_with_markers(state: &Arc<AppState>, pack: PackId) -> (TestSessionS
     (summary, seen)
 }
 
+/// Os tempos de um teste no modo `marcadores DELAY`: o jogo simulado escreve "carregou" não
+/// antes de `delay` e "entrou no mundo" não antes de `delay` + `delay`/2.
+///
+/// Cada tempo é o de quando o Warden **leu** a linha, então nunca é menor que o de quando ela
+/// saiu, por mais carregado que o computador esteja. Já a distância entre os dois encolhe até
+/// zero quando a leitura atrasa e as duas linhas esperam juntas no pipe; por isso cada marco é
+/// comparado com o relógio do jogo, e não um com o outro.
+fn assert_times(times: warden_perf::LoadTimes, delay: u32) {
+    let loaded = times.loaded_ms.expect("abriu em");
+    let world = times.world_ms.expect("entrou no mundo");
+    let context = format!("mundo em {world} ms, carregou em {loaded} ms, espera de {delay} ms");
+    assert!(loaded >= delay, "{context}");
+    assert!(world >= delay + delay / 2, "{context}");
+    assert!(world >= loaded, "{context}");
+}
+
 /// A memória do jogo de um teste com o jogo simulado (L-11): ele é uma JVM de verdade, que
 /// publica o `hsperfdata`; o máximo é a memória do teste. Devolve o resumo gravado na sessão.
 fn assert_heap_read(
@@ -1682,12 +1698,7 @@ async fn ca_t13_09_desempenho_grava_pico_e_tempos_e_compara_versoes() {
     let peak = perf.peak_rss_mb.expect("pico de RAM");
     assert!(peak >= 64, "pico de {peak} MB");
     let loaded = perf.times.loaded_ms.expect("abriu em");
-    let world = perf.times.world_ms.expect("entrou no mundo");
-    assert!(loaded >= 300, "carregou em {loaded} ms");
-    assert!(
-        world >= loaded + 150,
-        "mundo em {world} ms, carregou em {loaded} ms"
-    );
+    assert_times(perf.times, 300);
     assert!(perf.samples >= 1);
     assert_eq!(perf.previous, None, "primeira sessão: nada para comparar");
     if cfg!(windows) {
@@ -1720,12 +1731,19 @@ async fn ca_t13_09_desempenho_grava_pico_e_tempos_e_compara_versoes() {
     std::fs::write(root.join(fake::ARGS_FILE), "marcadores 6000").unwrap();
     let (second, seen) = test_with_markers(&state, pack).await;
     let perf = second.perf.clone().unwrap();
+    // Aqui há 3 s entre os marcos: trocar um pelo outro na gravação apareceria.
+    assert_times(perf.times, 6000);
     let previous = perf.previous.clone().expect("comparação com a 1.0.0");
     assert_eq!(previous.pack_version, "1.0.0");
     assert_eq!(previous.session_id, first.id);
     assert_eq!(previous.loaded_ms, loaded);
-    let delta = perf.loaded_delta_ms().unwrap();
-    assert!(delta >= 3000, "deveria ser bem mais lento: {delta} ms");
+    // A diferença é a dos dois tempos gravados. Quanto ela dá depende também da partida da JVM,
+    // que varia alguns segundos entre a primeira abertura e as seguintes.
+    let slower = perf.times.loaded_ms.expect("abriu em");
+    assert_eq!(
+        perf.loaded_delta_ms(),
+        Some(i64::from(slower) - i64::from(loaded))
+    );
     // A comparação já vai ao vivo, na faixa.
     assert!(perf_samples(&seen).iter().any(|event| matches!(
         event,

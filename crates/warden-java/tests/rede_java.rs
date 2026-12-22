@@ -57,7 +57,7 @@ fn service(dir: &std::path::Path, adoptium: Option<&str>) -> JavaRuntimes {
     .unwrap()
 }
 
-/// Critério 3 da L-01: baixa e valida o Temurin 21 (Windows e Linux na CI noturna).
+/// Critério 3 da L-01: baixa e valida o Temurin 21 (Linux na CI).
 #[tokio::test]
 #[ignore = "rede"]
 async fn rede_l01_ca3_baixa_e_valida_temurin_21() {

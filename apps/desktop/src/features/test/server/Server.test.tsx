@@ -470,8 +470,10 @@ describe('resultado por lado (SPEC T27 passo 4; CA-T27-04)', () => {
 
 describe('EULA em Configurações → Teste (CA-T21-05)', () => {
   it('mostra "Aceita em" com Revogar; revogar grava e mostra "Ainda não aceita" na hora', async () => {
+    // A tela mostra o dia de quem usa: 1º de outubro no fuso em que o teste roda.
+    const acceptedAt = new Date(2026, 9, 1, 14, 5, 9).toISOString();
     const backend = mockSettingsBackend(
-      { settings: makeSettings({ eulaAcceptedAt: '2026-10-01T17:05:09Z' }) },
+      { settings: makeSettings({ eulaAcceptedAt: acceptedAt }) },
       {
         server_eula_revoke: () => {
           backend.state.settings = { ...backend.state.settings, eulaAcceptedAt: null };

@@ -495,7 +495,7 @@ async fn run_one(combo: &comum::Combo, root: &Path) -> (u64, u64) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "rede: abre o jogo real e baixa servidores"]
 async fn rede_matriz_jogo_real() {
-    // Pega o filtro `rede_` do `cargo xtask test-network` (Noturno), mas só abre o jogo no
+    // Pega o filtro `rede_` do `cargo xtask test-network` (Testes longos), mas só abre o jogo no
     // workflow da matriz L-05, que define a variável; fora dele, avisa e sai, como os outros
     // testes pesados da matriz (`rede_matriz.rs`).
     if !comum::env_on("WARDEN_SMOKE_GAME") {

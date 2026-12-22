@@ -43,7 +43,8 @@ pub struct Cmd {
     program: OsString,
     args: Vec<OsString>,
     cwd: PathBuf,
-    envs: Vec<(OsString, OsString)>,
+    /// Mudanças no ambiente herdado, na ordem em que valem; `None` tira a variável.
+    envs: Vec<(OsString, Option<OsString>)>,
 }
 
 impl Cmd {
@@ -86,8 +87,16 @@ impl Cmd {
 
     /// Define uma variável de ambiente (o valor nunca é impresso).
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
-        self.envs
-            .push((key.as_ref().to_os_string(), value.as_ref().to_os_string()));
+        self.envs.push((
+            key.as_ref().to_os_string(),
+            Some(value.as_ref().to_os_string()),
+        ));
+        self
+    }
+
+    /// Tira uma variável do ambiente do processo, mesmo a herdada de quem chamou o xtask.
+    pub fn env_remove(mut self, key: impl AsRef<OsStr>) -> Self {
+        self.envs.push((key.as_ref().to_os_string(), None));
         self
     }
 
@@ -110,7 +119,10 @@ impl Cmd {
         let mut command = Command::new(&self.program);
         command.args(&self.args).current_dir(&self.cwd);
         for (key, value) in &self.envs {
-            command.env(key, value);
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
         }
         command
     }
@@ -240,5 +252,22 @@ mod tests {
             .args(["install", "--frozen-lockfile"])
             .env("SEGREDO", "valor");
         assert_eq!(cmd.display(), "pnpm install --frozen-lockfile");
+    }
+    #[test]
+    fn env_remove_vale_sobre_o_definido_antes_e_nao_sobre_o_definido_depois() {
+        let cmd = Cmd::new("x")
+            .env("CHAVE", "valor")
+            .env_remove("CHAVE")
+            .env_remove("OUTRA")
+            .env("OUTRA", "valor");
+        let command = cmd.command();
+        let envs: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            envs,
+            [
+                (OsStr::new("CHAVE"), None),
+                (OsStr::new("OUTRA"), Some(OsStr::new("valor"))),
+            ]
+        );
     }
 }

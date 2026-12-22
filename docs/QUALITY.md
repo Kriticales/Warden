@@ -336,13 +336,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |
 | `cargo xtask coverage` | Cobertura com os mínimos do §4.2. |
-| `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). |
+| `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). Compila sem as chaves e só depois roda os testes com elas, sem compilar. |
+| `cargo xtask testes-longos` | Decisões do workflow "Testes longos": `codigo-novo` (o commit já foi testado?), `conferir-completo` (a Release pode sair?) e `sequencia-gemini`. |
 | `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real. |
 | `cargo xtask bindings` | Regenera `apps/desktop/src/lib/ipc/bindings.ts`. |
 
 Os comandos são os mesmos no PowerShell do Windows (onde os agentes trabalham) e no Linux da CI (§13.7).
 
-A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` em Linux em todo push de branch e PR; Windows na `main`, em PRs marcados e à noite (decisão pendente D9 da SPEC); E2E Linux em todo PR; testes de rede, conformidade no Windows e smoke do jogo em workflows agendados/manuais.
+A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` em Linux em todo push de branch e PR; Windows (check, cofre real e instalador) na `main` e em PRs marcados; E2E Linux em todo push. Os **testes longos** (`.github/workflows/testes-longos.yml`; D9 da SPEC, ADR-0075) rodam por necessidade: toda semana, os testes de rede e o `cargo deny check`; à noite, só com código novo na `main`, o E2E e a conformidade no Windows; à mão, antes de publicar uma versão, o completo (E2E, conformidade, desempenho em release, memória da JVM e rede), que o `release.yml` exige verde. O smoke do jogo é manual.
 
 ## 13. Desenvolvimento no Windows
 
