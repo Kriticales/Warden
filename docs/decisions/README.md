@@ -73,5 +73,6 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0069](0069-chaves-so-no-cofre-do-sistema.md) | Chaves só no cofre do sistema; sai o modo `.env`, com a migração das chaves ao abrir o app (substitui a 0025) | dono |
 | [0070](0070-ordem-de-preferencia-dos-provedores.md) | Ordem de preferência dos provedores do Sculk (o 1º com chave funcionando abre as conversas novas) e Configurações com menu lateral (complementa a 0060) | dono |
 | [0071](0071-renumeracao-das-versoes.md) | Renumeração: a 1.1 é o lote do relatório de bugs nº 1; o Warden "Profissional" vira 1.2 (renomeia a versão da 0039 a 0047, sem mudar o conteúdo delas) | dono |
+| [0072](0072-portablemc-com-zip-9.md) | Emenda do portablemc: o motor lê os jars com o `zip` 9, só com `deflate`; saem o `zip` 6 e o `zstd` (complementa a 0057 e a 0062) | técnica |
 
 As decisões do dono estão em [SPEC §10](../SPEC.md#10-decisões-do-dono). A escolha do motor do launcher (spike S1) está na ADR-0057.
