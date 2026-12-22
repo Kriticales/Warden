@@ -23,6 +23,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use secrecy::SecretString;
 use serde_json::{Value, json};
+use support::measured::{Measured, Outcome};
 use support::{ValeSombrio, simple_answer};
 use warden_ai::conversation::{AnswerVia, Conversation};
 use warden_ai::engine::{Engine, Limits, LiveStatus, Observer};
@@ -766,11 +767,12 @@ async fn tempo_esgotado_repetido_e_depois_erro() {
     let client = OpenAiClient::with_base_url(http, &slow.uri(), SecretString::from(KEY))
         .unwrap()
         .with_timeout(Duration::from_millis(100));
+    let measured = Measured::new(&client, "openai_tempo_esgotado");
     let registry = ToolRegistry::new();
     let source = ValeSombrio::default();
     let watch = Watch::default();
     let engine = Engine {
-        provider: &client,
+        provider: &measured,
         registry: &registry,
         source: &source,
         observer: &watch,
@@ -781,7 +783,17 @@ async fn tempo_esgotado_repetido_e_depois_erro() {
     let mut conv = conversation();
     let error = engine.ask(&mut conv, "?".into()).await.unwrap_err();
     assert!(matches!(error, Error::Timeout { .. }), "{error}");
-    assert_eq!(slow.received_requests().await.unwrap().len(), 5);
+    // Contadas do nosso lado: com o computador ocupado, um pedido pode estourar os 100 ms antes
+    // de o servidor vê-lo. Do lado dele, só não pode chegar nada além delas.
+    let rounds = measured.rounds();
+    assert_eq!(rounds.len(), 5, "{rounds:?}");
+    assert!(
+        rounds
+            .iter()
+            .all(|round| round.outcome == Outcome::TimedOut),
+        "{rounds:?}"
+    );
+    assert!(slow.received_requests().await.unwrap().len() <= 5);
 }
 
 #[tokio::test]

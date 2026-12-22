@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use support::measured::{Measured, Outcome};
 use support::{
     Gemini, ValeSombrio, calls, conversation, external_tools, fixture, real_error, real_problem,
     respond, simple_answer, text,
@@ -459,11 +460,12 @@ async fn ca_t14_18_tempo_esgotado_repetido_e_depois_erro() {
     )
     .unwrap()
     .with_timeout(Duration::from_millis(100));
+    let measured = Measured::new(&client, "ca_t14_18");
     let registry = ToolRegistry::new();
     let source = ValeSombrio::default();
     let watch = Watch::default();
     let engine = Engine {
-        provider: &client,
+        provider: &measured,
         registry: &registry,
         source: &source,
         observer: &watch,
@@ -482,8 +484,11 @@ async fn ca_t14_18_tempo_esgotado_repetido_e_depois_erro() {
             .collect::<Vec<_>>(),
         [2, 4, 8, 16]
     );
-    assert_eq!(slow.received_requests().await.unwrap().len(), 5);
+    // As tentativas são contadas do nosso lado: com o computador ocupado, um pedido pode estourar
+    // os 100 ms antes de o servidor vê-lo. Do lado dele, só não pode chegar nada além delas.
+    assert_eq!(timed_out_models(&measured).len(), 5);
     assert_eq!(conv.requests, 5);
+    assert!(slow.received_requests().await.unwrap().len() <= 5);
     drop(gemini);
 }
 
@@ -580,6 +585,18 @@ async fn ca_t14_18_429_diario_para_na_hora_sem_horario() {
     );
 }
 
+/// O modelo de cada pedido, contado do nosso lado, quando todos estouraram o tempo-limite.
+fn timed_out_models(measured: &Measured<'_>) -> Vec<String> {
+    let rounds = measured.rounds();
+    assert!(
+        rounds
+            .iter()
+            .all(|round| round.outcome == Outcome::TimedOut),
+        "{rounds:?}"
+    );
+    rounds.into_iter().map(|round| round.model).collect()
+}
+
 /// O modelo de cada `generateContent`, pela URL.
 fn models_sent(gemini: &Gemini) -> Vec<String> {
     gemini
@@ -669,9 +686,9 @@ async fn tempo_limite_troca_para_o_mais_leve_na_hora_so_naquela_pergunta() {
     }))
     .await;
     let timer = ManualTimer::new();
-    let client = gemini
-        .client(&timer)
-        .with_timeout(Duration::from_millis(300));
+    // Folga para o computador ocupado: o pedido ao Flash tem de chegar ao servidor antes de
+    // estourar, e o mais leve tem de responder dentro do mesmo limite. Só o Flash espera inteiro.
+    let client = gemini.client(&timer).with_timeout(Duration::from_secs(3));
     let registry = ToolRegistry::new();
     let source = ValeSombrio::default();
     let watch = Watch::default();
@@ -687,7 +704,7 @@ async fn tempo_limite_troca_para_o_mais_leve_na_hora_so_naquela_pergunta() {
     let mut conv = conversation(AiPermissions::default());
     conv.model = "gemini-3.8-flash".into();
     conv.fallback_model = Some("gemini-3.5-flash-lite".into());
-    gemini.slow_model("gemini-3.8-flash", Duration::from_secs(5));
+    gemini.slow_model("gemini-3.8-flash", Duration::from_secs(30));
     engine.ask(&mut conv, "?".into()).await.unwrap();
     assert!(gemini.refusals().is_empty(), "{:?}", gemini.refusals());
     assert_eq!(
@@ -745,10 +762,11 @@ async fn tempo_limite_do_mais_leve_segue_as_novas_tentativas() {
     let client = gemini
         .client(&timer)
         .with_timeout(Duration::from_millis(200));
+    let measured = Measured::new(&client, "tempo_limite_do_mais_leve");
     let registry = ToolRegistry::new();
     let source = ValeSombrio::default();
     let engine = Engine {
-        provider: &client,
+        provider: &measured,
         registry: &registry,
         source: &source,
         observer: &warden_ai::engine::NoObserver,
@@ -766,7 +784,7 @@ async fn tempo_limite_do_mais_leve_segue_as_novas_tentativas() {
     let error = engine.ask(&mut conv, "?".into()).await.unwrap_err();
     assert!(matches!(error, Error::Timeout { .. }), "{error}");
     assert_eq!(
-        models_sent(&gemini),
+        timed_out_models(&measured),
         [
             "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
