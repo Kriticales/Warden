@@ -168,6 +168,27 @@ fn alteracoes_nao_salvas_ignoram_o_indice_deixado_diferente_por_fora() {
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
 
+/// Quem só lê (a lista de Meus packs, o Histórico) roda sem a trava do pack. Se a leitura
+/// regravasse o índice, seguraria o `index.lock` e um "Salvar versão" ao mesmo tempo falharia.
+#[test]
+fn ver_as_alteracoes_nao_regrava_o_indice() {
+    let (pack, repo) = TestPack::versioned();
+    let before = pack.read(".git/index");
+    // Mesmo conteúdo com outra data: é o caso em que a libgit2 2.0 atualiza o índice por padrão.
+    let file = fs::File::options()
+        .write(true)
+        .open(pack.path("index.toml"))
+        .unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+        .unwrap();
+    drop(file);
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    assert!(
+        pack.read(".git/index") == before,
+        "a leitura gravou o índice"
+    );
+}
+
 #[test]
 fn arquivo_ja_no_historico_conta_mesmo_se_ignorado_depois() {
     let (pack, repo) = TestPack::versioned();
@@ -300,7 +321,9 @@ fn importado_com_historico_mantem_branch_e_usa_a_ultima_tag_alcancavel() {
     let pack = TestPack::new();
     let git = git2::Repository::init_opts(
         &pack.root,
-        git2::RepositoryInitOptions::new().initial_head("trunk"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("trunk")
+            .unwrap(),
     )
     .unwrap();
     let signature = git2::Signature::new(

@@ -71,7 +71,10 @@ impl PackRepo {
             .recurse_untracked_dirs(true)
             .include_ignored(false)
             .include_typechange(true)
-            .ignore_submodules(true);
+            .ignore_submodules(true)
+            // Comparar só lê. A libgit2 2.0 regrava o índice por padrão, e esta comparação roda
+            // também sem a trava do pack: seguraria o `index.lock` contra quem está salvando.
+            .update_index(false);
         let diff = match new {
             Side::WorkingTree => {
                 // Caminho rápido: com o índice igual à árvore (o normal depois de salvar), a
@@ -158,7 +161,9 @@ impl PackRepo {
         for change in &changes {
             match change.kind {
                 FileChangeKind::Deleted => {
-                    removals.remove(change.path.as_str());
+                    removals
+                        .remove(change.path.as_str())
+                        .ctx("montar o ponto de segurança")?;
                 }
                 FileChangeKind::Added | FileChangeKind::Modified => {
                     let absolute = warden_core::resolve_inside(&self.root, &change.path)?;
@@ -166,7 +171,9 @@ impl PackRepo {
                         .repo
                         .blob_path(&absolute)
                         .ctx("guardar um arquivo no ponto de segurança")?;
-                    upserts.upsert(change.path.as_str(), blob, FileMode::Blob);
+                    upserts
+                        .upsert(change.path.as_str(), blob, FileMode::Blob)
+                        .ctx("montar o ponto de segurança")?;
                 }
             }
         }

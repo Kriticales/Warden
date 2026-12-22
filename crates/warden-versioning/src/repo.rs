@@ -171,6 +171,7 @@ impl PackRepo {
         let mut options = git2::RepositoryInitOptions::new();
         options
             .initial_head(MAIN_BRANCH)
+            .ctx("criar o repositório")?
             .no_reinit(true)
             .mkpath(false);
         // `Self::open` acima já configurou o compartilhamento de arquivos (§15).
