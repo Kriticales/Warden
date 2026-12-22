@@ -139,10 +139,15 @@ describe('fuso e datas', () => {
   });
 
   it('a data de um instante RFC 3339, em relação a agora', () => {
-    const now = Date.parse('2026-10-07T12:00:00-03:00');
-    expect(whenParts('2026-10-07T09:02:00-03:00', now)?.relation).toBe('today');
-    expect(whenParts('2026-10-06T09:02:00-03:00', now)?.relation).toBe('yesterday');
-    expect(whenParts('2026-09-28T09:02:00-03:00', now)?.relation).toBe('other');
+    // "hoje" e "ontem" são os dias de quem usa: os instantes saem do horário local, para o teste
+    // valer em qualquer fuso.
+    const local = (month: number, day: number, hour: number, minute = 0) =>
+      new Date(2026, month - 1, day, hour, minute);
+    const now = local(10, 7, 12).getTime();
+    const relation = (date: Date) => whenParts(date.toISOString(), now)?.relation;
+    expect(relation(local(10, 7, 0, 1))).toBe('today');
+    expect(relation(local(10, 6, 23, 59))).toBe('yesterday');
+    expect(relation(local(9, 28, 9, 2))).toBe('other');
     expect(whenParts('não é data', now)).toBeNull();
   });
 

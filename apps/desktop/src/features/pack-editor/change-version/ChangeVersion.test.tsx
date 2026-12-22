@@ -43,13 +43,21 @@ function version(overrides: Partial<VersionChoice>): VersionChoice {
     id: 'NEW',
     number: '11.0.5',
     channel: 'release',
-    published: '2026-09-24T19:00:03Z',
+    published: new Date(2026, 8, 24, 16, 0, 3).toISOString(),
     fileName: 'modmenu-11.0.5.jar',
     installed: false,
     older: false,
     ...overrides,
   };
 }
+
+/**
+ * 25/03/2026 às 00:45 no relógio de quem roda o teste, em UTC como a fonte manda. A tela mostra o
+ * dia no fuso da pessoa: num fuso positivo, a data escrita no texto UTC ainda é a do dia 24.
+ */
+const JUST_AFTER_MIDNIGHT = new Date(2026, 2, 25, 0, 45, 3).toISOString();
+/** O mesmo no outro lado do dia: num fuso negativo, a data do texto UTC já é a do dia 15. */
+const JUST_BEFORE_MIDNIGHT = new Date(2024, 9, 14, 23, 15, 9).toISOString();
 
 const OPTIONS: ChangeVersionOptions = {
   path: MODMENU.path,
@@ -61,12 +69,12 @@ const OPTIONS: ChangeVersionOptions = {
   pinned: true,
   versions: [
     version({ installed: true }),
-    version({ id: 'OLD', number: '11.0.4', published: '2026-03-25T00:45:03Z', older: true }),
+    version({ id: 'OLD', number: '11.0.4', published: JUST_AFTER_MIDNIGHT, older: true }),
     version({
       id: 'BETA',
       number: '11.0.3-beta',
       channel: 'beta',
-      published: '2024-10-14T04:11:09Z',
+      published: JUST_BEFORE_MIDNIGHT,
       older: true,
     }),
   ],
