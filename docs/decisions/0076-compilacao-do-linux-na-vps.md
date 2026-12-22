@@ -2,6 +2,8 @@
 
 - **Status:** aceita · **Data:** 2026-12-22 · **Origem:** decisão do dono · **Muda:** na [ADR-0022](0022-testes-e-ci.md), só **onde** roda o check do Linux e como ele se divide
 
+> **Situação em 22/12/2026, à noite:** o dono abriu o repositório de novo, para usar as máquinas de 4 núcleos do GitHub sem gastar a cota. O runner foi desconectado da VPS **antes** disso e a variável `RUNNER_LINUX` foi apagada, então o check também roda no GitHub. A divisão dos jobs continua valendo. Se o repositório voltar a ser privado: registre o runner outra vez (`~/actions-runner`, `config.sh` com o rótulo `warden-vps`, `svc.sh install`) e crie a variável.
+
 ## Contexto
 
 O repositório voltou a ser privado em 22/12/2026. Num repositório privado, os minutos das máquinas do GitHub são contados, elas têm 2 núcleos em vez de 4 e o disco de 14 GB não coube a cobertura do Rust ("No space left on device"). O dono tem uma VPS (Ubuntu 24.04, 6 núcleos, 12 GB de memória, 162 GB livres) e instalou nela o programa do GitHub que recebe os trabalhos (o *runner*).

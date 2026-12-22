@@ -181,8 +181,8 @@ As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 
   - Defina `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64` e rode uma suíte por vez: duas ao mesmo tempo dão falhas por lentidão.
   - Não roda Windows (sem `/dev/kvm`): o que é exclusivo dele fica no PC ou no GitHub.
   - Os testes da interface (Vitest) estouram as esperas lá, porque os núcleos são lentos: rode-os no GitHub ou no PC.
-  - Runner do GitHub (ADR-0076): pasta `~/actions-runner`, serviço `actions.runner.Kriticales-Warden.vps-thomas`. Roda o check sem testes, um job por vez. Antes de usar a VPS à mão, veja se há job nele. Se a VPS sair do ar, apague a variável `RUNNER_LINUX` do repositório e o check volta para o GitHub.
-- **GitHub:** repositório privado desde 22/12/2026 (tinha ficado público), com o Noturno antigo desligado e o cache do job com chaves apagado. Privado, os minutos do GitHub são contados e as máquinas de Linux têm 2 núcleos. **Antes de torná-lo público, remova o runner da VPS:** num repositório público, qualquer pessoa poderia rodar código nela.
+  - Runner do GitHub (ADR-0076): **desconectado** enquanto o repositório for público; o programa continua em `~/actions-runner`. Só registre de novo com o repositório privado.
+- **GitHub:** repositório **público** desde a noite de 22/12/2026, por decisão do dono: máquinas de Linux com 4 núcleos e sem gastar a cota. Nunca ligue uma máquina própria a ele assim: qualquer pessoa poderia rodar código nela. O Noturno antigo está desligado e o cache do job com chaves foi apagado.
 - **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
   - a memória do orquestrador anterior;
   - os arquivos dele (estado, prompts, briefing de design, ferramentas);
