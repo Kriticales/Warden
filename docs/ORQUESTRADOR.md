@@ -39,14 +39,15 @@ Este guia é para a sessão que conduz o projeto. Ele resume o papel, o dono, as
    - objetivo e contexto, com os arquivos que ele deve ler;
    - as decisões do dono que se aplicam, sem reabrir nada;
    - entregáveis e verificações exigidas;
-   - limite de subagentes, se o dono liberou;
-   - o envelope `SUPERSET_WORKER_DONE`/`BLOCKED`.
+   - limite de subagentes, se o dono liberou.
+
+   O formato do relatório final já está no `AGENTS.md`: não peça envelope nem marcador de conclusão.
 
    Guarde cada prompt em `mudanca-superset/pacote/orquestrador/prompts/` (os antigos estão lá: `a1`, `d1`–`d5`, `r5a`/`r5b`, `s1`; `base2.md` foi substituído pelo `AGENTS.md`).
 2. **Despachar pelo Orca** (§6): um worktree por tarefa, com o Claude Code, branch com o nome do ROADMAP (por exemplo `feat/f0-01-esqueleto`).
 3. **Acompanhar:**
    - leia o terminal de vez em quando;
-   - espere o envelope;
+   - espere o relatório final;
    - não fique perguntando ao agente se ele está terminando.
 4. **Revisar de verdade, sem confiar só no relatório do agente:**
    - `git log main..<branch>` e `git merge-base --is-ancestor main <branch>` (fast-forward possível?);

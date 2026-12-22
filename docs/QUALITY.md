@@ -162,7 +162,7 @@ Uma tarefa está pronta quando **todos** os itens valem:
 6. `bindings.ts` regenerado se comandos/tipos mudaram.
 7. Documentação atualizada: ADR novo se a tarefa tomou decisão técnica relevante; ARCHITECTURE/SPEC se mudou contrato (com aviso ao orquestrador); comentários de módulo.
 8. Sem `TODO`/`FIXME` sem número de tarefa (`// TODO(P1-12): ...`).
-9. Relatório final no envelope `SUPERSET_WORKER_DONE`, com o que foi verificado executando e o que não foi.
+9. Relatório final (`AGENTS.md`), com o que foi verificado executando e o que não foi.
 
 ## 6. Checklist de revisão do orquestrador
 
