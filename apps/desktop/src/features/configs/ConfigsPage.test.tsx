@@ -588,6 +588,28 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('a vista vira o teste local na releitura e as pastas abertas continuam abertas', async () => {
+    const user = userEvent.setup();
+    const script = 'kubejs/server_scripts/receitas.js';
+    const { disks } = openConfigs('', { pack: { [script]: entry('// a\n') } });
+    const inPack = { name: 'Configs que estão no pack' };
+    const tree = await screen.findByRole('tree', inPack, { timeout: 10_000 });
+    await user.click(within(tree).getByRole('treeitem', { name: /server_scripts/ }));
+    expect(within(tree).getByRole('treeitem', { name: /receitas\.js/ })).toBeDefined();
+
+    // O primeiro teste cria a instância; a lista na tela ainda é a de antes dele.
+    disks.instance = { [script]: entry('// a\n') };
+    await user.click(screen.getByRole('button', { name: 'Reler os arquivos' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+      ).toBe('true');
+    });
+    expect(
+      within(screen.getByRole('tree', inPack)).getByRole('treeitem', { name: /receitas\.js/ }),
+    ).toBeDefined();
+  });
+
   it('"Diferente do pack" e as setas do teclado andam pela árvore', async () => {
     const user = userEvent.setup();
     tested();

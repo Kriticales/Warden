@@ -35,6 +35,24 @@ export function paramOf(view: View): OriginParam {
   return view === 'pack' ? 'pack' : view === 'test' ? 'instancia' : 'comparar';
 }
 
+/** Prefixos das chaves das pastas abertas (a mesma pasta abre separada em cada grupo). */
+export const PACK = 'p:';
+export const TEST = 't:';
+
+/** Pastas abertas no começo: `config/` e as que levam ao arquivo escolhido. */
+export function initiallyOpen(selected: string | null): ReadonlySet<string> {
+  const open = new Set<string>([`${PACK}config`, `${TEST}config`]);
+  if (selected) {
+    const parts = selected.split('/').slice(0, -1);
+    for (let index = 1; index <= parts.length; index += 1) {
+      const path = parts.slice(0, index).join('/');
+      open.add(`${PACK}${path}`);
+      open.add(`${TEST}${path}`);
+    }
+  }
+  return open;
+}
+
 /** De onde o editor lê o arquivo na vista: o pack, ou o teste quando o arquivo existe lá. */
 export function editorOrigin(view: View, file: PlacedConfig | undefined): ConfigOrigin {
   if (view === 'pack' || !file) return 'pack';
