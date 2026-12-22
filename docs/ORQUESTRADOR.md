@@ -126,13 +126,15 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
 **Publicado:** 1.0.0 (19/10/2026), 1.0.1 (19/10/2026) e **1.1.0** (25/10/2026, commit `4078e8dd`), na página Releases do GitHub. A v1 (marcos M1 a M5) está pronta. A 1.1 é o lote do relatório de bugs nº 1 (ADR-0071; `docs/versoes/1.1.0.md`).
 
-**Em andamento: 1.1.1**, autorizada pelo dono em 21/12/2026. O Noturno falhou em todas as noites desde a 1.1.0. Três tarefas:
+**Em andamento: 1.1.1**, autorizada pelo dono em 21/12/2026, na branch `release/v1.1.1`. Notas em `docs/versoes/1.1.1.md`.
 
 | Tarefa | Branch | O que faz |
 |---|---|---|
-| FIX-DEPS | `fix/deps-1-1-1` | avisos de segurança e versões retiradas do ar no `cargo deny` |
+| FIX-DEPS | `fix/deps-1-1-1` | avisos de segurança e versões retiradas do ar no `cargo deny` (ADR-0072) |
 | FIX-ROLAGEM | `fix/rolagem-da-lista` | lentidão ao rolar a lista de Mods (CA-T06-05) |
-| FIX-NOTURNO | `fix/noturno-1-1-1` | tempo-limite do Gemini, `unzip` que sumiu da imagem do Windows e dois testes que dependiam do fuso ou da carga |
+| FIX-NOTURNO | `fix/noturno-1-1-1` | espera total do Gemini (ADR-0074), "Testes longos" no lugar do Noturno (ADR-0075), chaves fora da compilação, testes que dependiam do fuso ou da carga |
+
+**Ordem para publicar a 1.1.1:** o dono pediu que **outro agente revise tudo antes**. Só depois da revisão e do sim dele: juntar no `main`, esperar a CI, disparar **Testes longos** à mão no `main` (o completo), esperar ficar verde e disparar a **Release**, que confere o completo sozinha.
 
 **Depois: Warden 1.2 "Profissional"** (marco M6, W-01 a W-12, ROADMAP fase 7). Não começou e espera a autorização do dono.
 
