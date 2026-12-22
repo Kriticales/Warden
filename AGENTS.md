@@ -14,7 +14,7 @@ App desktop pessoal e privado (Tauri 2: backend Rust + interface React/TypeScrip
 - `docs/ARCHITECTURE.md`: crates, módulos e contratos.
 - `docs/ROADMAP.md`: as tarefas (F0-xx, P1-xx, L-xx, D-xx, A-xx, V-xx, E-xx, W-xx...), com dependências, posse de arquivos, critérios e verificação, em ondas. Marcos M1–M5 (v1) e M6 (Warden 1.2 "Profissional").
 - `docs/QUALITY.md`: padrões de código, testes, cobertura, glossário (termos da interface) e privacidade.
-- `docs/decisions/`: ADRs 0001–0047. Não contrarie uma ADR sem registrar uma nova.
+- `docs/decisions/`: ADRs (índice em `docs/decisions/README.md`). Não contrarie uma ADR sem registrar uma nova.
 - `docs/research/01–06`: pesquisas (boas práticas, launcher, packwiz/APIs, projetos anteriores, diagnóstico avançado, criação/edição/descoberta). Leia as seções "Implicações para o Warden" do que for relevante à sua tarefa.
 - `docs/spikes/S1-motor-do-launcher.md`: escolha do motor do launcher. O código do spike está na branch `spike/launcher-engine`.
 - `docs/design/`: `ESTRUTURA.md` (navegação aprovada), `DESIGN-SYSTEM.md`, `HANDOFF.md`.
@@ -36,7 +36,7 @@ App desktop pessoal e privado (Tauri 2: backend Rust + interface React/TypeScrip
 ## Segredos
 
 - A chave da CurseForge fica no `.env` da raiz do repositório principal (`CURSEFORGE_API_KEY`, entre aspas simples porque começa com `$2a$`). **Nunca** imprima, registre em log, copie para arquivo versionado ou faça commit dela. Use um parser de `.env` que respeite aspas simples.
-- Se o seu worktree não tiver o `.env`, leia o do repositório principal: `C:\Users\solel\orca\projects\Warden\.env`.
+- Se o seu worktree não tiver o `.env`, leia o do repositório principal: `C:\Users\solel\Documents\T3 Code\Warden\.env`.
 - No app final as chaves (CurseForge, Gemini, GitHub) são digitadas pelo usuário e guardadas no cofre do Windows (opção `.env` na pasta de dados do app, ADR-0025).
 
 ## Regras de trabalho

@@ -122,50 +122,25 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
   Os únicos comentários do dono, todos resolvidos, estão salvos em `mudanca-superset/pacote/paginas/`.
 
-## 8. Onde paramos (03/10/2026)
+## 8. Onde paramos (21/12/2026)
 
-**Pronto e no `main` (`528352c`):**
-- pesquisas R1–R5B e o spike S1 (motor portablemc);
-- SPEC, ARCHITECTURE, ROADMAP e QUALITY 1.3, com as decisões D1–D33 e as ADRs 0001–0047;
-- estrutura de navegação aprovada (D2), design system e protótipo aprovados (D3);
-- funções avançadas da v1 (D4);
-- Warden 1.2 "Profissional" (D5).
+**Publicado:** 1.0.0 (19/10/2026), 1.0.1 (19/10/2026) e **1.1.0** (25/10/2026, commit `4078e8dd`), na página Releases do GitHub. A v1 (marcos M1 a M5) está pronta. A 1.1 é o lote do relatório de bugs nº 1 (ADR-0071; `docs/versoes/1.1.0.md`).
 
-**Nenhum código do app foi escrito ainda.**
+**Em andamento: 1.1.1**, autorizada pelo dono em 21/12/2026. O Noturno falhou em todas as noites desde a 1.1.0. Três tarefas:
 
-**O roteiro:**
-- v1 = 75 tarefas em 12 ondas, marcos M1–M5;
-- Warden 1.2 = marco M6, tarefas W-01 a W-12, que só começam depois do M5;
-- as seis funções da 1.2:
-  1. checagem de malware nos mods;
-  2. mods removidos ou abandonados;
-  3. crash de jogador;
-  4. notas e grupos;
-  5. itens repetidos;
-  6. desempenho entre versões.
+| Tarefa | Branch | O que faz |
+|---|---|---|
+| FIX-DEPS | `fix/deps-1-1-1` | avisos de segurança e versões retiradas do ar no `cargo deny` |
+| FIX-ROLAGEM | `fix/rolagem-da-lista` | lentidão ao rolar a lista de Mods (CA-T06-05) |
+| FIX-NOTURNO | `fix/noturno-1-1-1` | tempo-limite do Gemini, `unzip` que sumiu da imagem do Windows e dois testes que dependiam do fuso ou da carga |
+
+**Depois: Warden 1.2 "Profissional"** (marco M6, W-01 a W-12, ROADMAP fase 7). Não começou e espera a autorização do dono.
 
 **Pendente com o dono (pergunte quando for a hora, uma coisa por vez):**
-1. **Segurança dos mods:**
-   - **Windows Defender e VirusTotal.** O D5 descartou os dois com um motivo impreciso: nenhum precisa enviar o arquivo. O orquestrador recomendou:
-     - Defender como opção ligada;
-     - VirusTotal como opção desligada, consultando só o hash, com chave grátis do dono.
-
-     O dono pediu para esperar o retorno do D5 e ainda não decidiu.
-   - **Lista de sinais de malware:** vir junto com cada versão do app (recomendado) ou ser baixada com assinatura (ADR-0041). Até ele decidir, vale "vir junto".
-2. ~~Três pontos de design~~ (DESIGN-SYSTEM.md §10, itens 5 a 7): **o dono aprovou manter os três em 04/10/2026**:
-   - o menu ▾ do Testar tem 11 itens;
-   - o menu lateral fica recolhido na página de descoberta;
-   - o grafo de dependências abre focado num mod.
-3. ~~Sinal verde para começar a construção~~: **dado em 04/10/2026**; onda 0 = F0-01 (esqueleto) + spikes S-R5-1 a S-R5-4, despachada no mesmo dia.
-   - o S-R5-4 precisa da **chave do Gemini**;
-   - o S-R5-2 precisa de um **teste curto no Windows**.
-4. ~~Ajustar o plano ao desenvolvimento no Windows~~: **D6 integrada em 04/10/2026** (ADR-0048 substitui a ADR-0003; documentos em 1.4; F0-04 virou "Versão de teste do app para o dono no Windows" e foi para a onda 3; regras novas na QUALITY §13). Decisões da D6 para o dono, quando for a hora:
-   - excluir as pastas `target` da verificação do antivírus (o ativo é o **Kaspersky**; o Defender fica desligado por causa dele). Recomendação: só se a compilação ficar lenta;
-   - testar cada versão pelo duplo clique que baixa o instalador da CI (recomendação: sim, como caminho padrão).
-5. Ações do dono previstas no ROADMAP §2:
-   - ~~criar o segredo `CURSEFORGE_API_KEY` no GitHub Actions~~: feito pelo orquestrador em 04/10/2026, com autorização do dono;
-   - criar um token do GitHub antes da V-03.
-6. ~~Limpezas no WSL~~: feitas em 04/10/2026 com autorização do dono (ver §9).
+1. **Segurança dos mods, antes da W-01:**
+   - Windows Defender como opção ligada e VirusTotal como opção desligada, consultando só o hash, com a chave grátis do dono (recomendação do orquestrador; a D5 descartou os dois por um motivo impreciso);
+   - lista de sinais de malware junto com cada versão do app (recomendado, vale até ele decidir) ou baixada com assinatura (ADR-0041).
+2. **Antivírus:** excluir as pastas `target` da verificação, só se a compilação ficar lenta (QUALITY §13.4).
 
 **Histórico de tarefas:**
 
@@ -181,20 +156,21 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 | D4 funções avançadas da v1 | docs/v1-completo | integrada (1d15a99) |
 | D5 Warden 1.1 Profissional | docs/v1-1-profissional | integrada (528352c) |
 | D6 desenvolvimento no Windows | Kriticales/docs-d6-desenvolvimento-windows | integrada (26da933) |
-| F0-01 esqueleto do app | Kriticales/feat-f0-01-esqueleto | em andamento (onda 0, despachada em 04/10/2026) |
-| S-R5-1 intermed | Kriticales/spike-s-r5-1-intermed | em andamento (onda 0, despachada em 04/10/2026) |
-| S-R5-2 memória da JVM | Kriticales/spike-s-r5-2-hsperfdata | em andamento (onda 0, despachada em 04/10/2026) |
-| S-R5-3 marcadores da busca | Kriticales/spike-s-r5-3-marcadores | em andamento (onda 0, despachada em 04/10/2026) |
-| S-R5-4 laço do Gemini | Kriticales/spike-s-r5-4-laco-gemini | em andamento (onda 0, despachada em 04/10/2026) |
+| F0-01 esqueleto do app | Kriticales/feat-f0-01-esqueleto | concluída em 10/2026 |
+| S-R5-1 intermed | Kriticales/spike-s-r5-1-intermed | concluída em 10/2026 |
+| S-R5-2 memória da JVM | Kriticales/spike-s-r5-2-hsperfdata | concluída em 10/2026 |
+| S-R5-3 marcadores da busca | Kriticales/spike-s-r5-3-marcadores | concluída em 10/2026 |
+| S-R5-4 laço do Gemini | Kriticales/spike-s-r5-4-laco-gemini | concluída em 10/2026 |
 
-O histórico completo, com os ids do Superset, está em `mudanca-superset/pacote/orquestrador/state.md`.
+As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 0, com os ids do Superset, está em `mudanca-superset/pacote/orquestrador/state.md`.
 
 ## 9. Ambiente
 
-- **Repositório no Windows:** `C:\Users\solel\orca\projects\Warden`, ligado ao GitHub (`origin`).
+- **Repositório no Windows:** `C:\Users\solel\Documents\T3 Code\Warden`, clonado do GitHub (`origin`) em 21/12/2026. A pasta antiga do Orca (`C:\Users\solel\orca\projects\Warden`) não existe mais. Há uma cópia parada em outubro em `G:\Meu Drive\Projetos Vibecoding\Warden`: não trabalhe nela.
+  - O Node 24 do projeto é portátil e fica em `.ferramentas/node` (fora do git); ponha essa pasta no começo do `PATH`. O Node do sistema é o 26, que o projeto recusa.
   - `core.autocrlf=false` e `core.filemode=false`. Não mude.
-  - O `.env` (chave da CurseForge) está na raiz e é ignorado pelo git.
-- **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
+  - O `.env` (chaves da CurseForge e da IA) vai na raiz e é ignorado pelo git. Em 21/12/2026 ainda faltava: o dono vai mandar.
+- **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Em 21/12/2026 ainda faltava nesta pasta (o dono vai mandar). Contém:
   - a memória do orquestrador anterior;
   - os arquivos dele (estado, prompts, briefing de design, ferramentas);
   - a conversa dele (com a senha removida);
