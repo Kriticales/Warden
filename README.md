@@ -1,66 +1,100 @@
-# Warden
+<p align="center">
+  <img src="docs/imagens/banner.png" alt="Warden: crie, teste, conserte e publique modpacks de Minecraft, do primeiro mod até a versão que seus amigos jogam." width="100%">
+</p>
 
-App desktop pessoal e privado para criar, editar, versionar, testar e diagnosticar modpacks de Minecraft no formato [packwiz](https://packwiz.infra.link/), com launcher offline embutido e diagnóstico com IA. Feito com Tauri 2 (Rust) e React/TypeScript; Windows primeiro, compilando também em Linux (CI).
+<p align="center">
+  <a href="https://github.com/Kriticales/Warden/releases/latest"><img alt="Última versão" src="https://img.shields.io/github/v/release/Kriticales/Warden?label=vers%C3%A3o&labelColor=0a1a21&color=0a8f9a"></a>
+  <a href="https://github.com/Kriticales/Warden/actions/workflows/ci.yml"><img alt="Situação dos testes" src="https://img.shields.io/github/actions/workflow/status/Kriticales/Warden/ci.yml?branch=main&label=testes&labelColor=0a1a21"></a>
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-0a8f9a?labelColor=0a1a21">
+  <img alt="Minecraft 1.7.10 ou mais novo" src="https://img.shields.io/badge/Minecraft-1.7.10%20ou%20mais%20novo-0a8f9a?labelColor=0a1a21">
+</p>
 
-O que o app faz está em [`docs/SPEC.md`](docs/SPEC.md); como é construído, em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); o padrão de qualidade, em [`docs/QUALITY.md`](docs/QUALITY.md); a ordem das tarefas, em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+O Warden é um aplicativo para Windows que cuida do caminho inteiro de quem monta modpacks: escolher os mods, ajustar as configurações, abrir o jogo para testar, descobrir por que ele travou, guardar versões e entregar o pack aos jogadores.
 
-## Pré-requisitos no Windows
+O pack é uma pasta comum no formato [packwiz](https://packwiz.infra.link/). Ele não fica preso ao Warden: qualquer ferramenta que lê packwiz abre o mesmo pack.
 
-Já instalados nesta máquina ([QUALITY §13.1](docs/QUALITY.md#131-pré-requisitos)). Numa máquina nova, instalar programas é decisão do dono:
+<p align="center">
+  <a href="https://github.com/Kriticales/Warden/releases/latest"><b>Baixar a última versão</b></a>
+  &nbsp;·&nbsp; <a href="docs/versoes/">O que mudou em cada versão</a>
+  &nbsp;·&nbsp; <a href="docs/DESENVOLVIMENTO.md">Rodar a partir do código</a>
+</p>
 
-- Visual Studio Build Tools 2022 com o componente "Desenvolvimento para desktop com C++" (MSVC);
-- WebView2 (já vem no Windows 11);
-- Rust pelo `rustup` (a versão, 1.98.1, é fixada pelo [`rust-toolchain.toml`](rust-toolchain.toml) e baixada sozinha);
-- Node 24 e pnpm 12;
-- git, com `core.autocrlf=false` neste repositório (o fim de linha é garantido pelo [`.gitattributes`](.gitattributes));
-- Go 1.24 ou mais novo (para compilar o sidecar do packwiz) e GitHub CLI (`gh`).
+![Lista de mods de um pack de demonstração, com lado, versão e fonte de cada mod](docs/imagens/mods.png)
 
-Java não é pré-requisito: o launcher baixa o Java do Minecraft.
+## O que ele faz
 
-## Comandos
+### Monta o pack
 
-Toda a automação passa pelo `xtask`, escrito em Rust: os mesmos comandos funcionam no PowerShell do Windows e no Linux da CI.
+Uma busca só para o Modrinth e a CurseForge, mais arquivos do computador e links. Antes de gravar, o Warden mostra em árvore tudo o que vai entrar e por quê: o que você escolheu, as dependências de cada mod e o que é comum a vários. Só entra arquivo da versão do Minecraft e do loader certos, e o mesmo mod não entra duas vezes.
 
-```powershell
-cargo xtask setup        # ferramentas do cargo (versões fixadas), dependências do pnpm e o sidecar do packwiz; só no espaço do usuário
-cargo xtask dev          # abre o app no Windows (tauri dev), com pastas e cofre de teste próprios
-cargo xtask check        # portão de qualidade completo (QUALITY §12)
-cargo xtask check --fast # versão rápida, para cada commit
-```
+![Tela Adicionar ao pack, com os resultados em cartões e os filtros ao lado](docs/imagens/adicionar.png)
 
-O `check` precisa do sidecar do packwiz compilado: num worktree novo, rode `cargo xtask setup` (ou só `cargo xtask build-packwiz`, que compila o packwiz do commit fixado com os patches de [`third_party/packwiz/`](third_party/packwiz/README.md) e pula quando nada mudou). A primeira compilação precisa de internet.
+### Testa de verdade
 
-Outros: `cargo xtask build-packwiz` (o sidecar, com `--force` para recompilar), `cargo xtask check-deps` (nenhuma crate de domínio depende do Tauri), `cargo xtask check-docs` (links internos dos documentos), `cargo xtask bindings` e `cargo xtask bindings --check` (o `bindings.ts` gerado do Rust), `cargo xtask coverage` (cobertura mínima da [QUALITY §4.2](docs/QUALITY.md#42-cobertura-mínima-linhas)) e `cargo xtask test-network` (testes contra as APIs reais, com o `.env`).
+**Testar** abre o Minecraft numa instância separada, com o Java certo baixado sozinho, enquanto o Warden mostra o console, a memória e os tempos ao vivo. O que o jogo gerar fica na instância; quando ele fecha, você escolhe o que do teste vai para o pack. Também dá para testar com servidor local e do jeito que o jogador recebe.
 
-### O app de desenvolvimento não toca nos seus dados
+### Mostra o que está errado
 
-`cargo xtask dev` define, só para o app aberto por ele:
+Dependência faltando, mod do lado errado, versões que não combinam, travamentos agrupados pela causa e uma nota de saúde que diz o que tirou cada ponto. Se nada explica o problema, a **busca do culpado** testa metades do pack sozinha até achar o mod, ou a dupla de mods, que causa a falha.
 
-- `WARDEN_DATA_ROOT` em `%LOCALAPPDATA%\Warden-dev\<pasta do worktree>\`, no lugar das pastas do Warden instalado;
-- `WARDEN_SECRET_BACKEND=file:<WARDEN_DATA_ROOT>\cofre-de-teste`, no lugar do Gerenciador de Credenciais do Windows;
-- as chaves do `.env` da raiz do repositório principal, sem imprimir os valores.
+![Tela Problemas, com os avisos do pack e a nota de saúde](docs/imagens/problemas.png)
 
-Essas variáveis só valem em build de debug ([ADR-0048](docs/decisions/0048-desenvolvimento-no-windows.md)).
+### Edita as configs sem medo
 
-### Caminhos curtos
+Formulário ou texto, com o arquivo do pack e o do último teste lado a lado. Suas preferências pessoais, como teclas e brilho, voltam em todo teste e nunca vão para os jogadores.
 
-O `link.exe` da Microsoft falha com caminhos acima de 260 caracteres (`LNK1104`). Por isso a pasta `target` de cada worktree fica com até 100 caracteres de caminho; `setup`, `dev` e `check` avisam quando passa. A solução é uma pasta `target` curta só daquele worktree:
+![Tela Configs, com a lista de arquivos, o editor de texto e os detalhes](docs/imagens/configs.png)
 
-```powershell
-$env:CARGO_TARGET_DIR = 'C:\wt\<nome-do-worktree>'
-```
+### Guarda versões e entrega
 
-Detalhes na [QUALITY §13.3](docs/QUALITY.md#133-caminhos-longos-e-a-pasta-target).
+**Salvar versão** guarda o pack inteiro com a lista do que mudou, e dá para voltar a qualquer versão. Para entregar, exporte como packwiz, `.mrpack` ou zip da CurseForge, ou publique no GitHub: os jogadores recebem as atualizações pelo link do pack ao abrir o jogo.
 
-## Estrutura
+![Tela Histórico, com as versões salvas e o que mudou em cada uma](docs/imagens/historico.png)
 
-```
-apps/desktop/            interface React + TypeScript (Vite, TanStack Router, i18next)
-apps/desktop/src-tauri/  crate warden-app: a única que conhece o Tauri
-crates/                  crates de domínio (warden-core, warden-packwiz, ...)
-xtask/                   automação do desenvolvimento (cargo xtask)
-docs/                    especificação, arquitetura, qualidade, plano, decisões e pesquisas
-design/                  design system e protótipo aprovado
-```
+### Responde perguntas sobre o pack
 
-Dependências de terceiros e licenças: [`THIRD_PARTY.md`](THIRD_PARTY.md).
+O **Sensor Sculk** lê os registros e a lista de mods e explica o problema citando de onde tirou cada conclusão. Usa a sua chave do Gemini, da OpenAI ou do Claude. Ele só lê o que você autorizou na conversa, tudo o que foi enviado fica à vista, e nada muda no pack sem você clicar em **Aplicar**.
+
+## Compatibilidade
+
+| | |
+|---|---|
+| **Sistema** | Windows 11, 64 bits |
+| **Minecraft** | da 1.7.10 até a mais nova |
+| **Loaders** | Forge, NeoForge (1.20.1 em diante) e Fabric (1.14 em diante) |
+| **Abre e importa** | packwiz, `.mrpack`, zip da CurseForge e instâncias do Prism, do MultiMC e do app da CurseForge |
+| **Exporta** | packwiz, `.mrpack` e zip da CurseForge |
+| **Idioma** | português do Brasil |
+
+## Instalar
+
+1. Baixe o `Warden_<versão>_x64-setup.exe` na página da [última versão](https://github.com/Kriticales/Warden/releases/latest).
+2. Abra o arquivo. O instalador não tem assinatura digital, então o Windows pode mostrar **"O Windows protegeu o computador"**: clique em **Mais informações** e em **Executar assim mesmo**. Para conferir o arquivo antes, compare o SHA-256 dele com o das notas da versão.
+3. Para buscar na CurseForge ou usar o Sensor Sculk, cadastre as suas chaves em **Configurações → Chaves e contas**. O Modrinth funciona sem chave.
+
+Uma versão nova se instala por cima da antiga, e os packs, as configurações e as chaves continuam no lugar. O jogo abre só em perfil offline, para testar o pack.
+
+## Privacidade
+
+- Sem telemetria, sem anúncios e sem conta do Warden.
+- As chaves ficam no Cofre do Windows, nunca em arquivo.
+- A internet é usada para buscar e baixar mods, o jogo e o Java, e para o que você mandar publicar ou perguntar à IA.
+
+## Desenvolvimento
+
+Tauri 2, com o núcleo em Rust e a interface em React e TypeScript. O preparo do computador, os comandos e a estrutura das pastas estão em [docs/DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md).
+
+| Documento | O que tem |
+|---|---|
+| [Especificação](docs/SPEC.md) | o que o app faz, tela por tela |
+| [Arquitetura](docs/ARCHITECTURE.md) | as partes do código e como conversam |
+| [Qualidade](docs/QUALITY.md) | padrão de código, testes e textos |
+| [Decisões](docs/decisions/README.md) | por que cada escolha foi feita |
+| [Plano](docs/ROADMAP.md) | o que já foi feito e o que vem depois |
+| [Terceiros](THIRD_PARTY.md) | bibliotecas usadas e as licenças delas |
+
+## Avisos
+
+O Warden é um projeto pessoal, sem licença pública de uso.
+
+Não é um produto oficial do Minecraft. Não é aprovado pela Mojang ou pela Microsoft nem associado a elas.
