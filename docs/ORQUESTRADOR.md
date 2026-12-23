@@ -123,20 +123,15 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
   Os únicos comentários do dono, todos resolvidos, estão salvos em `mudanca-superset/pacote/paginas/`.
 
-## 8. Onde paramos (21/12/2026)
+## 8. Onde paramos (23/12/2026)
 
-**Publicado:** 1.0.0 (19/10/2026), 1.0.1 (19/10/2026) e **1.1.0** (25/10/2026, commit `4078e8dd`), na página Releases do GitHub. A v1 (marcos M1 a M5) está pronta. A 1.1 é o lote do relatório de bugs nº 1 (ADR-0071; `docs/versoes/1.1.0.md`).
+**Publicado:** 1.0.0 (19/10/2026), 1.0.1 (19/10/2026), 1.1.0 (25/10/2026) e **1.1.1** (23/12/2026, commit `d451c6d8`), na página Releases do GitHub. A v1 (marcos M1 a M5) está pronta. A 1.1 é o lote do relatório de bugs nº 1 (ADR-0071); a 1.1.1 é de conserto (`docs/versoes/1.1.1.md`).
 
-**Em andamento: 1.1.1**, autorizada pelo dono em 21/12/2026, na branch `release/v1.1.1`. Notas em `docs/versoes/1.1.1.md`.
+**Em andamento:** nada. A próxima é a 1.2 (M6), que só começa com a autorização do dono.
 
-| Tarefa | Branch | O que faz |
-|---|---|---|
-| FIX-DEPS | `fix/deps-1-1-1` | avisos de segurança e versões retiradas do ar no `cargo deny` (ADR-0072) |
-| FIX-ROLAGEM | `fix/rolagem-da-lista` | lentidão ao rolar a lista de Mods (CA-T06-05) |
-| FIX-NOTURNO | `fix/noturno-1-1-1` | espera total do Gemini (ADR-0074), "Testes longos" no lugar do Noturno (ADR-0075), chaves fora da compilação, testes que dependiam do fuso ou da carga |
-| FIX-REVISAO | `fix/revisao-1-1-1` | ajustes da revisão independente de 22/12/2026 (veredito: pode publicar com ajustes; nenhum defeito no app) |
+**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; juntar no `main`; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release**, que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo. O Windows leva de 50 a 75 minutos na CI e outra vez na Release.
 
-**Ordem para publicar a 1.1.1** (a revisão pedida pelo dono já foi feita): CI verde na branch; o sim do dono; juntar no `main`; esperar a CI; disparar **Testes longos** à mão no `main` (o completo); esperar ficar verde; disparar a **Release**, que confere o completo sozinha.
+**Se uma etapa cair com "The hosted runner lost communication with the server"** (aconteceu na Release da 1.1.1, aos 97 minutos): foi a máquina do GitHub, e o registro dela se perde. Confira que a tag não foi criada e repita só o que falhou (`gh run rerun <id> --failed`). Se cair duas vezes seguidas, investigue memória e disco.
 
 **Guardado para a 1.2:** a `git2` 0.22 (libgit2 2.0), na branch `feat/git2-0-22`, com os testes de compatibilidade com packs da 1.1.0. A 1.1.1 fica na 0.21 com exceção no `deny.toml` (RUSTSEC-2026-0706, função não usada). Ao trocar, tire a exceção.
 
