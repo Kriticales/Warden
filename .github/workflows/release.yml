@@ -8,8 +8,10 @@
 #   1. conferir: o `ref` está no `main`, a CI desse commit terminou verde, os testes completos
 #      também (`testes-longos.yml` disparado à mão no `main`; ADR-0075) e a tag
 #      `v<versão do app>` ainda não existe (`cargo xtask release --dry-run`);
-#   2. windows: o mesmo `windows.yml` da CI (check, cofre real, instalador NSIS e a conferência
-#      do instalador com `cargo xtask verify-installer`), no `ref`;
+#   2. windows: só quando a CI não guarda mais o instalador desse commit (30 dias): o mesmo
+#      `windows.yml` da CI (check, cofre real, instalador NSIS e a conferência do instalador com
+#      `cargo xtask verify-installer`), no `ref`. No caso comum, este job é pulado e sai o
+#      instalador que a CI já testou (ADR-0077);
 #   3. publicar: cria a tag no `ref` (a API recusa se ela já existir, sem sobrescrever) e a
 #      Release final, marcada como a mais recente (`--latest`, sem `--prerelease`), com o `.exe`
 #      e as notas de `cargo xtask release` (`docs/versoes/<versão>.md`, como instalar, o
@@ -18,7 +20,8 @@
 # O `xtask` e as notas vêm do `main` em que o workflow foi disparado; a versão e o instalador
 # vêm do `ref`. Permissões: `contents: read`, mais `actions: read` na conferência (ler a
 # execução da CI e a dos testes completos) e `checks: read` (o aviso do Gemini), e
-# `contents: write` só no job que cria a tag e a Release. Nenhum segredo além do `GITHUB_TOKEN`.
+# `contents: write` só no job que cria a tag e a Release (com `actions: read`, para baixar o
+# instalador da CI). Nenhum segredo além do `GITHUB_TOKEN`.
 
 name: Release
 
@@ -56,6 +59,8 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
       tag: ${{ steps.tag.outputs.tag }}
+      # A execução da CI que guarda o instalador deste commit; vazio, é preciso montar de novo.
+      execucao-do-instalador: ${{ steps.ci.outputs.execucao-do-instalador }}
     steps:
       - name: Disparado da main?
         if: github.ref != 'refs/heads/main'
@@ -88,19 +93,20 @@ jobs:
           echo "Commit da release: $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Conferir que a CI desse commit terminou verde
+      - name: Conferir que a CI desse commit terminou verde e achar o instalador dela
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           execucao=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f head_sha="$SHA" -f branch=main -f event=push -F per_page=20 \
-            --jq '.workflow_runs | sort_by(.created_at) | last // empty | [.status, (.conclusion // "-"), .html_url] | @tsv')
+            --jq '.workflow_runs | sort_by(.created_at) | last // empty | [.status, (.conclusion // "-"), .html_url, .id] | @tsv')
           if [ -z "$execucao" ]; then
             echo "::error::Não há execução da CI no main para o commit $SHA (a CI roda no último commit de cada push). Escolha um commit com CI."
             exit 1
           fi
-          IFS=$'\t' read -r estado conclusao endereco <<< "$execucao"
+          IFS=$'\t' read -r estado conclusao endereco id <<< "$execucao"
           if [ "$estado" != "completed" ]; then
             echo "::error::A CI do commit $SHA ainda não terminou ($estado): $endereco"
             exit 1
@@ -110,6 +116,16 @@ jobs:
             exit 1
           fi
           echo "CI verde: $endereco"
+          # O `windows.yml` só publica o artefato depois do check, do cofre real e do
+          # `verify-installer`: se ele existe, o instalador passou por tudo.
+          guardados=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+            -f name="warden-windows-$SHA" --jq '[.artifacts[] | select(.expired | not)] | length')
+          if [ "$guardados" -gt 0 ]; then
+            echo "O instalador publicado será o que essa CI testou."
+            echo "execucao-do-instalador=$id" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::A CI não guarda mais o instalador do commit $SHA; ele será montado e testado de novo (cerca de 1 hora)."
+          fi
 
       # Compilado aqui, sem o token: nenhum segredo entra numa compilação.
       - name: Rust (versão do rust-toolchain.toml) e xtask
@@ -151,6 +167,7 @@ jobs:
   windows:
     name: Windows
     needs: conferir
+    if: needs.conferir.outputs.execucao-do-instalador == ''
     uses: ./.github/workflows/windows.yml
     with:
       ref: ${{ needs.conferir.outputs.sha }}
@@ -158,10 +175,16 @@ jobs:
   publicar:
     name: Publicar a release
     needs: [conferir, windows]
+    # Sem isto, o job Windows pulado pularia este também.
+    if: >-
+      ${{ !cancelled() && needs.conferir.result == 'success'
+      && (needs.windows.result == 'success'
+      || (needs.windows.result == 'skipped' && needs.conferir.outputs.execucao-do-instalador != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Baixar o código (main)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,10 +198,12 @@ jobs:
           path: target/release-alvo
           persist-credentials: false
 
-      - name: Baixar o instalador do job Windows
+      - name: Baixar o instalador testado (da CI ou do job Windows)
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: warden-windows-${{ needs.conferir.outputs.sha }}
+          run-id: ${{ needs.conferir.outputs.execucao-do-instalador || github.run_id }}
+          github-token: ${{ github.token }}
           path: target/release-instalador
 
       - name: Rust (versão do rust-toolchain.toml)

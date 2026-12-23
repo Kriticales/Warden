@@ -66,7 +66,7 @@ Este guia é para a sessão que conduz o projeto. Ele resume o papel, o dono, as
    - mande ao dono o link da pré-versão (https://github.com/Kriticales/Warden/releases).
 8. **Release final (REL-01).** Depois da junção das últimas tarefas, com a versão trocada no último commit (`version` do workspace, `apps/desktop/package.json` e `cargo update -w`) e `docs/versoes/<versão>.md` escrito e conferido (sem `[preencher` nem os comentários `<!-- conferir na junção -->`):
    - confira o texto: `cargo xtask release --dry-run` (tag `v<versão>`, título `Warden <versão>`);
-   - com a CI do commit do `main` verde, dispare: `gh workflow run release.yml --ref main` (ou `-f ref=<sha>`; pelo site: Actions → Release → Run workflow). Ele tem as mesmas recusas da pré-versão e publica a Release como a mais recente (`--latest`), não como pré-versão.
+   - com a CI do commit do `main` verde, dispare: `gh workflow run release.yml --ref main` (ou `-f ref=<sha>`; pelo site: Actions → Release → Run workflow). Ele tem as mesmas recusas da pré-versão e publica a Release como a mais recente (`--latest`), não como pré-versão. As duas publicam o instalador que a CI desse commit testou; passados 30 dias, o GitHub o apaga, e elas montam e testam tudo de novo (cerca de 1 hora; ADR-0077).
 
 ## 5. Conferências rápidas (PowerShell)
 
@@ -129,7 +129,7 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
 **Em andamento:** nada. A próxima é a 1.2 (M6), que só começa com a autorização do dono.
 
-**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; juntar no `main`; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release**, que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo. O Windows leva de 50 a 75 minutos na CI e outra vez na Release.
+**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; juntar no `main`; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release**, que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo. O Windows leva de 50 a 75 minutos na CI; a Release usa o instalador que ela testou e leva poucos minutos (ADR-0077).
 
 **Se uma etapa cair com "The hosted runner lost communication with the server"** (aconteceu na Release da 1.1.1, aos 97 minutos): foi a máquina do GitHub, e o registro dela se perde. Confira que a tag não foi criada e repita só o que falhou (`gh run rerun <id> --failed`). Se cair duas vezes seguidas, investigue memória e disco.
 
