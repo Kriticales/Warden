@@ -21,6 +21,12 @@ const BAD = { color: '#24414a', background: '#0e2630' };
 type Colors = typeof GOOD;
 
 /**
+ * Como o aviso se mexe durante a medição: entrando, saindo ou meio transparente sem animação
+ * nenhuma à vista (a entrada que escapa no WebKitGTK).
+ */
+type Motion = 'entering' | 'leaving' | 'unseen';
+
+/**
  * Põe na página a função que mostra o aviso de teste (`window.__axeNotice`); ela devolve o título,
  * que é o que entra com a animação.
  */
@@ -60,11 +66,16 @@ async function stillNotice(colors: Colors): Promise<void> {
  * Nas próximas `times` medições, logo antes de o axe começar, põe na tela um aviso com as cores
  * dadas, entrando (opacidade 0,3 → 1), ou, com `leaving`, faz o aviso que já está na tela começar
  * a sair como o Radix faz (`data-state="closed"` e opacidade 0,3 → 0). A animação termina logo
- * depois que o axe acaba.
+ * depois que o axe acaba. Com `unseen`, o aviso que já está na tela só fica com opacidade 0,3
+ * enquanto o axe roda.
  */
-async function noticeDuringRuns(colors: Colors, times: number, leaving = false): Promise<void> {
+async function noticeDuringRuns(
+  colors: Colors,
+  times: number,
+  motion: Motion = 'entering',
+): Promise<void> {
   await browser.execute(
-    (palette: Colors, count: number, leave: boolean) => {
+    (palette: Colors, count: number, kind: Motion) => {
       const state = window as unknown as { __axeHook?: { left: number } };
       state.__axeHook = { left: count };
       interface Axe {
@@ -81,12 +92,22 @@ async function noticeDuringRuns(colors: Colors, times: number, leaving = false):
           const hook = state.__axeHook;
           if (!hook || hook.left === 0) return run(...args);
           hook.left -= 1;
-          const title = leave
-            ? document.querySelector<HTMLElement>('[data-axe-test] strong')
-            : (window as unknown as { __axeNotice: (palette: Colors) => HTMLElement }).__axeNotice(
-                palette,
-              );
+          const title =
+            kind !== 'entering'
+              ? document.querySelector<HTMLElement>('[data-axe-test] strong')
+              : (
+                  window as unknown as { __axeNotice: (palette: Colors) => HTMLElement }
+                ).__axeNotice(palette);
           if (!title) throw new Error('o aviso de teste não está na tela');
+          if (kind === 'unseen') {
+            title.style.opacity = '0.3';
+            try {
+              return await run(...args);
+            } finally {
+              title.style.opacity = '';
+            }
+          }
+          const leave = kind === 'leaving';
           if (leave && title.parentElement) title.parentElement.dataset.state = 'closed';
           const moving = title.animate(
             leave ? [{ opacity: 0.3 }, { opacity: 0 }] : [{ opacity: 0.3 }, { opacity: 1 }],
@@ -112,7 +133,7 @@ async function noticeDuringRuns(colors: Colors, times: number, leaving = false):
     },
     colors,
     times,
-    leaving,
+    motion,
   );
 }
 
@@ -155,7 +176,13 @@ describe('axe dos E2E: avisos animados (axe.ts)', () => {
 
   it('um aviso que começa a sair durante a medição é medido de novo e passa', async () => {
     await stillNotice(GOOD);
-    await noticeDuringRuns(GOOD, 1, true);
+    await noticeDuringRuns(GOOD, 1, 'leaving');
+    expect(await seriousViolationSummaries()).toEqual([]);
+  });
+
+  it('uma reprovação que não se repete na medição seguinte não vale', async () => {
+    await stillNotice(GOOD);
+    await noticeDuringRuns(GOOD, 1, 'unseen');
     expect(await seriousViolationSummaries()).toEqual([]);
   });
 

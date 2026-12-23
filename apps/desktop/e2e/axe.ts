@@ -17,6 +17,11 @@
  * (`class`, `style`, `hidden`, `open`, `data-state`): se ele, algo dentro dele ou em volta dele
  * tem animação ou transição finita, a medição é descartada e refeita depois de tudo parar. São no
  * máximo `MAX_RUNS` medições dentro do prazo; se a tela nunca para, o teste falha dizendo isso.
+ *
+ * Mesmo assim, no WebKitGTK, a entrada de um aviso já escapou de tudo isso (22/12/2026: contraste
+ * 3,5:1 num "Ver detalhes" que parado passa). Por isso uma violação só vale se a medição seguinte
+ * achar a mesma, nos mesmos elementos: a da animação some, a de verdade fica.
+ *
  * Nenhuma regra é desligada e nenhum elemento é excluído: o que está errado na tela parada
  * continua reprovando (`axe.e2e.ts` prova os dois lados).
  */
@@ -95,6 +100,8 @@ export async function seriousViolations(): Promise<AxeViolation[]> {
         { id, impact: 'critical', help, nodes: [] },
       ];
       try {
+        // A última medição com a tela parada que reprovou, à espera da confirmação.
+        const last = { key: '', violations: [] as AxeViolation[] };
         for (let run = 1; run <= maxRuns; run += 1) {
           if (!(await settle())) {
             return result(
@@ -134,13 +141,22 @@ export async function seriousViolations(): Promise<AxeViolation[]> {
             const appeared = document
               .getAnimations()
               .some((animation) => !before.has(animation) && finite(animation));
-            if (!changed.any && !appeared && running().length === 0) return violations;
+            if (!changed.any && !appeared && running().length === 0) {
+              if (violations.length === 0) return violations;
+              const key = JSON.stringify(
+                violations.map(({ id, nodes }) => [id, nodes.map((node) => node.target)]),
+              );
+              if (last.key === key) return violations;
+              Object.assign(last, { key, violations });
+            }
           } finally {
             observer.disconnect();
             document.removeEventListener('animationstart', mark, true);
             document.removeEventListener('transitionrun', mark, true);
           }
         }
+        // Reprovou parada, mas as medições acabaram antes de confirmar: fica reprovada.
+        if (last.key !== '') return last.violations;
         return result(
           'tela-sem-parar',
           `a tela se mexeu durante todas as ${String(maxRuns)} medições; o axe não mediu`,
