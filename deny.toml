@@ -13,13 +13,7 @@ all-features = true
 # Tauri no Linux) são decisão das bibliotecas de cima.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = [
-  # `git2` 0.21: `DiffBinaryFile::data()` pode ler memória inválida. O Warden não chama essa função
-  # nem percorre o conteúdo binário das diferenças. A correção é a `git2` 0.22, que traz a libgit2
-  # 2.0 e muda o comportamento com packs importados: pronta e testada na branch `feat/git2-0-22`,
-  # entra na 1.2.
-  { id = "RUSTSEC-2026-0706", reason = "DiffBinaryFile::data() não é usada; git2 0.22 (libgit2 2.0) na 1.2" },
-]
+ignore = []
 
 [licenses]
 # O Warden é privado e nunca distribuído (ADR-0004): a lista cobre as licenças encontradas,

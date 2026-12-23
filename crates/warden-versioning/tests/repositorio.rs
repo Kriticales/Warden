@@ -9,12 +9,13 @@
 mod common;
 
 use std::fs;
+use std::time::{Duration, SystemTime};
 
 use common::{TestPack, at, git_status, identity, raw};
 use warden_core::DomainError as _;
 use warden_versioning::{
     CREATED_MESSAGE, Error, FileChange, FileChangeKind, IMPORTED_MESSAGE, InitialPoint,
-    MAIN_BRANCH, PackRepo, SaveVersion, VersioningErrorCode,
+    MAIN_BRANCH, PackRepo, SaveVersion, Snapshot, VersioningErrorCode,
 };
 
 fn change(path: &str, kind: FileChangeKind) -> FileChange {
@@ -109,6 +110,39 @@ fn abrir_pasta_sem_historico() {
     assert_eq!(error.params()["path"], pack.root.display().to_string());
 }
 
+/// A libgit2 2.0 abre estes formatos, mas o Warden só funcionaria pela metade neles.
+#[test]
+fn formatos_de_repositorio_sem_suporte_sao_recusados_ao_abrir() {
+    for (extension, accepted) in [
+        ("objectformat = sha256", false),
+        ("refstorage = reftable", false),
+        ("objectformat = sha1", true),
+        ("refstorage = files", true),
+    ] {
+        let (pack, _) = TestPack::versioned();
+        let mut config = String::from_utf8(pack.read(".git/config")).unwrap();
+        config = config.replace("repositoryformatversion = 0", "repositoryformatversion = 1");
+        config.push_str("[extensions]\n\t");
+        config.push_str(extension);
+        config.push('\n');
+        pack.write(".git/config", config.as_bytes());
+        match PackRepo::open(&pack.root) {
+            Ok(_) => assert!(accepted, "{extension} abriu"),
+            Err(error) => {
+                assert!(!accepted, "{extension}: {error:?}");
+                assert_eq!(
+                    error.code(),
+                    warden_core::DomainCode::Domain(VersioningErrorCode::GitFailed)
+                );
+            }
+        }
+    }
+    // Sem arquivo de configuração não há formato a recusar.
+    let (pack, _) = TestPack::versioned();
+    pack.remove(".git/config");
+    assert!(PackRepo::open(&pack.root).is_ok());
+}
+
 #[test]
 fn pack_dentro_de_outro_repositorio_nao_usa_o_historico_de_fora() {
     let outer = tempfile::tempdir().unwrap();
@@ -166,6 +200,106 @@ fn alteracoes_nao_salvas_ignoram_o_indice_deixado_diferente_por_fora() {
     // E se o arquivo some do disco depois do `git add`, não há nada para salvar.
     pack.remove("config/a.toml");
     assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+fn set_modified(pack: &TestPack, relative: &str, when: SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(pack.path(relative))
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+/// Quem só lê (a lista de Meus packs, o Histórico) roda sem a trava do pack. Se a leitura
+/// regravasse o índice, seguraria o `index.lock` e um "Salvar versão" ao mesmo tempo falharia.
+#[test]
+fn ver_as_alteracoes_nao_regrava_o_indice() {
+    let (pack, repo) = TestPack::versioned();
+    let before = pack.read(".git/index");
+    // Mesmo conteúdo com outra data: é o caso em que a libgit2 2.0 atualiza o índice por padrão.
+    let old_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    set_modified(&pack, "index.toml", old_time);
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    assert!(
+        pack.read(".git/index") == before,
+        "a leitura gravou o índice"
+    );
+}
+
+/// Põe no fim do índice uma anotação como as que o git do computador grava. O resumo final
+/// zerado é o que o git usa com `index.skipHash`, e a libgit2 o aceita.
+fn append_index_extension(pack: &TestPack, name: [u8; 4], data: &[u8]) {
+    let mut index = pack.read(".git/index");
+    index.truncate(index.len() - 20);
+    index.extend_from_slice(&name);
+    index.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+    index.extend_from_slice(data);
+    index.extend_from_slice(&[0; 20]);
+    pack.write(".git/index", &index);
+}
+
+/// Pack importado de quem usa o git com monitor de arquivos (`core.fsmonitor`). A libgit2 2.0
+/// copia as anotações do git para o índice novo; velhas, elas quebram o `git status` da pessoa.
+#[test]
+fn salvar_versao_tira_do_indice_as_anotacoes_velhas_do_git() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("notas.log", b"versionado de proposito");
+    pack.write("config/a.toml", b"a = 1\n");
+    pack.write("config/b.toml", b"b = 1\n");
+    {
+        let git = raw(&pack);
+        let mut index = git.index().unwrap();
+        for path in ["notas.log", "config/a.toml", "config/b.toml"] {
+            index.add_path(std::path::Path::new(path)).unwrap();
+        }
+        index.write().unwrap();
+    }
+    for name in [b"FSMN", b"UNTR", b"EOIE", b"IEOT"] {
+        append_index_extension(&pack, *name, b"dados de antes");
+    }
+    // Mesmo tamanho e mesma hora da gravação do índice: só lendo o conteúdo se vê a mudança.
+    let same_time = fs::metadata(pack.path("config/a.toml"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    pack.write("config/a.toml", b"a = 2\n");
+    for path in ["config/a.toml", ".git/index"] {
+        set_modified(&pack, path, same_time);
+    }
+    pack.remove("config/b.toml");
+    pack.write("config/c.toml", b"c = 1\n");
+
+    repo.save_version(&SaveVersion {
+        version: "0.1.0",
+        tag_message: "x",
+        identity: &identity(),
+        when: at(1),
+        mark_final: false,
+    })
+    .unwrap();
+
+    let index = pack.read(".git/index");
+    for name in [b"FSMN", b"UNTR", b"EOIE", b"IEOT"] {
+        assert!(
+            !index.windows(4).any(|window| window == name),
+            "{} ficou no índice",
+            String::from_utf8_lossy(name)
+        );
+    }
+    let version = Snapshot::Version("0.1.0".into());
+    let files = repo.files_at(&version).unwrap();
+    assert!(files.contains(&"notas.log".to_owned()), "{files:?}");
+    assert!(files.contains(&"config/c.toml".to_owned()), "{files:?}");
+    assert!(!files.contains(&"config/b.toml".to_owned()), "{files:?}");
+    assert_eq!(
+        repo.read_file_at(&version, "config/a.toml")
+            .unwrap()
+            .unwrap(),
+        b"a = 2\n"
+    );
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    assert!(git_status(&pack).is_empty());
 }
 
 #[test]
@@ -300,7 +434,9 @@ fn importado_com_historico_mantem_branch_e_usa_a_ultima_tag_alcancavel() {
     let pack = TestPack::new();
     let git = git2::Repository::init_opts(
         &pack.root,
-        git2::RepositoryInitOptions::new().initial_head("trunk"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("trunk")
+            .unwrap(),
     )
     .unwrap();
     let signature = git2::Signature::new(
