@@ -40,6 +40,24 @@ fn binary() -> Option<PathBuf> {
     }
 }
 
+/// Atalho de pasta, o mesmo que a pessoa cria: link simbólico no Linux, junção no Windows (não
+/// pede permissão de administrador).
+#[cfg(unix)]
+fn link_folder(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn link_folder(target: &Path, link: &Path) {
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
 /// Pack criado pelo Warden (com os arquivos de controle e o ponto inicial) e a Lixeira simulada.
 struct Bench {
     _temp: tempfile::TempDir,
@@ -120,6 +138,11 @@ impl Bench {
         rules.extend_from_slice(b"/privado/\n");
         fs::write(self.root.join(".gitignore"), rules).unwrap();
         self.write("privado/a.txt", b"meu");
+        self.refresh().await;
+        assert!(self.index_files().contains(&"privado/a.txt".to_owned()));
+    }
+
+    async fn refresh(&self) {
         self.cli
             .refresh(
                 &self.root,
@@ -128,7 +151,18 @@ impl Bench {
             )
             .await
             .unwrap();
-        assert!(self.index_files().contains(&"privado/a.txt".to_owned()));
+    }
+
+    /// Pasta fora do pack, com um arquivo que nenhum teste pode perder.
+    fn outside(&self) -> PathBuf {
+        let outside = self.trash.with_file_name("fora");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("level.dat"), b"mundo").unwrap();
+        outside
+    }
+
+    fn is_on_disk(&self, path: &str) -> bool {
+        fs::symlink_metadata(self.root.join(path)).is_ok()
     }
 
     fn safety_points(&self) -> Vec<String> {
@@ -405,4 +439,146 @@ async fn gitignore_em_utf16_fica_como_esta() {
 
     assert_eq!(fs::read(bench.root.join(".gitignore")).unwrap(), utf16);
     assert!(!bench.root.join("config/x.toml.bak").exists());
+}
+
+#[tokio::test]
+async fn atalho_para_fora_ou_quebrado_sai_sozinho_e_nao_trava_a_limpeza() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let outside = bench.outside();
+    let gone = outside.join("apagada");
+    fs::create_dir(&gone).unwrap();
+    link_folder(&outside, &bench.root.join("mundos"));
+    link_folder(&gone, &bench.root.join("quebrado"));
+    fs::remove_dir(&gone).unwrap();
+    bench.write("anotacoes.txt", b"solto na raiz");
+
+    let deleted = bench
+        .clean(&["anotacoes.txt", "mundos", "quebrado"], None)
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, ["anotacoes.txt", "mundos", "quebrado"]);
+    for path in ["anotacoes.txt", "mundos", "quebrado"] {
+        assert!(!bench.is_on_disk(path), "{path}");
+    }
+    // Só o atalho sai: o conteúdo apontado não é apagado nem vai para a Lixeira.
+    assert_eq!(fs::read(outside.join("level.dat")).unwrap(), b"mundo");
+    assert_eq!(fs::read_dir(&bench.trash).unwrap().count(), 0);
+    assert_eq!(
+        bench.in_safety_point("anotacoes.txt").as_deref(),
+        Some(&b"solto na raiz"[..])
+    );
+}
+
+#[tokio::test]
+async fn atalho_para_pasta_de_dentro_sai_e_o_destino_fica() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    bench.write("config/jei.toml", b"a = 1");
+    link_folder(&bench.root.join("config"), &bench.root.join("atalho"));
+
+    let deleted = bench.clean(&["atalho"], None).await.unwrap();
+
+    assert_eq!(deleted, ["atalho"]);
+    assert!(!bench.is_on_disk("atalho"));
+    assert_eq!(
+        fs::read(bench.root.join("config/jei.toml")).unwrap(),
+        b"a = 1"
+    );
+    assert!(bench.index_files().contains(&"config/jei.toml".to_owned()));
+}
+
+// Só no Linux: no Windows, link de arquivo pede permissão de administrador.
+#[cfg(unix)]
+#[tokio::test]
+async fn atalho_de_arquivo_listado_no_indice_sai_dos_dois() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    bench.write("config/jei.toml", b"a = 1");
+    link_folder(
+        &bench.root.join("config/jei.toml"),
+        &bench.root.join("config/atalho.toml"),
+    );
+    bench.refresh().await;
+    assert!(
+        bench
+            .index_files()
+            .contains(&"config/atalho.toml".to_owned())
+    );
+
+    let deleted = bench.clean(&["config/atalho.toml"], None).await.unwrap();
+
+    assert_eq!(deleted, ["config/atalho.toml"]);
+    assert!(!bench.is_on_disk("config/atalho.toml"));
+    assert_eq!(bench.index_files(), ["config/jei.toml"]);
+    assert_eq!(
+        fs::read(bench.root.join("config/jei.toml")).unwrap(),
+        b"a = 1"
+    );
+}
+
+#[tokio::test]
+async fn atalho_dentro_de_pasta_marcada_sai_se_tambem_foi_marcado() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let outside = bench.outside();
+    // Pasta desconhecida na raiz: o atalho de dentro é outro achado, e os dois vêm marcados.
+    bench.write("extras/nota.txt", b"nota");
+    link_folder(&outside, &bench.root.join("extras").join("mundos"));
+
+    let deleted = bench
+        .clean(&["extras", "extras/mundos"], None)
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, ["extras/mundos", "extras/nota.txt"]);
+    assert!(!bench.is_on_disk("extras"));
+    assert_eq!(fs::read(outside.join("level.dat")).unwrap(), b"mundo");
+}
+
+#[tokio::test]
+async fn atalho_nao_marcado_dentro_da_pasta_recusa_dizendo_qual_e() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let outside = bench.outside();
+    bench.write("logs/latest.log", b"registro");
+    link_folder(&outside, &bench.root.join("logs").join("antigos"));
+    link_folder(&outside, &bench.root.join("mundos"));
+
+    let error = bench.clean(&["mundos", "logs"], None).await.unwrap_err();
+
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(error.detail.contains("logs/antigos"), "{}", error.detail);
+    // Recusada antes de mudar qualquer coisa.
+    assert!(bench.is_on_disk("mundos"));
+    assert!(bench.is_on_disk("logs/latest.log"));
+    assert_eq!(fs::read(outside.join("level.dat")).unwrap(), b"mundo");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn atalho_no_lugar_de_arquivo_de_controle_e_recusado() {
+    for name in ["pack.toml", ".gitignore"] {
+        let Some(bench) = Bench::new().await else {
+            return;
+        };
+        let target = bench.outside().join(name);
+        fs::copy(bench.root.join(name), &target).unwrap();
+        fs::remove_file(bench.root.join(name)).unwrap();
+        link_folder(&target, &bench.root.join(name));
+        link_folder(&bench.outside(), &bench.root.join("mundos"));
+
+        let error = bench.clean(&["mundos", name], None).await.unwrap_err();
+
+        assert_eq!(error.code, Code::InvalidInput, "{name}");
+        assert!(error.detail.contains(name), "{}", error.detail);
+        assert!(bench.is_on_disk(name), "{name}");
+        assert!(bench.is_on_disk("mundos"), "{name}");
+    }
 }

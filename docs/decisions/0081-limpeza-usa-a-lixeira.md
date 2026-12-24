@@ -38,3 +38,12 @@ Achado acab-10 da mesma revisão. O Remover (T06) apagava de vez o arquivo local
 - A lista do que o ponto guarda só é montada quando há arquivo local entre os removidos, porque lê a pasta inteira. Se ela não puder ser lida, os arquivos locais vão para a Lixeira.
 - O `.pw.toml` continua saindo pela transação: ele só aponta para um arquivo que se baixa de novo.
 - **Fora desta nota:** o arquivo local que o `.gitignore` não exclui, mas que ainda não está em nenhuma versão salva, removido sozinho. O que fazer com ele depende de uma decisão do dono.
+
+## Nota (25/12/2026): atalhos de pasta e de arquivo
+
+Achado acab-13 da mesma revisão. A verificação aponta links simbólicos e junções, mas o Limpar recusava a lista inteira quando um deles levava para fora do pack ou estava quebrado, e pulava sem aviso o que levava para uma pasta de dentro.
+
+- **Sai só o atalho.** O destino nunca é seguido, apagado nem mandado para a Lixeira.
+- **O atalho não volta** pelo Histórico nem pela Lixeira. Ele não tem conteúdo próprio; o caminho e o destino ficam no registro do app, para quem quiser refazê-lo.
+- **Os atalhos saem antes do ponto de segurança e da transação**, sem reversão se um dos dois falhar: tanto o ponto quanto o `packwiz refresh` falham enquanto existe um atalho de pasta que nenhum arquivo de ignorar exclui. A lista inteira é conferida antes, então uma escolha recusada não muda nada.
+- **Continuam recusados**, com o caminho no detalhe do erro: o atalho que não foi marcado dentro de uma pasta marcada, e o que está no lugar de `pack.toml`, `index.toml`, `.packwizignore` ou `.gitignore`.

@@ -1,11 +1,11 @@
 //! Inspeção e limpeza dos arquivos que não devem chegar aos jogadores.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use warden_core::{CancellationToken, resolve_inside};
+use warden_core::{CancellationToken, resolve_inside, retry_on_sharing_error};
 use warden_packwiz::hygiene::{
     HygieneReason, PatternCategory, TEMPLATE_SECTIONS, missing_patterns, scan_dir,
 };
@@ -161,7 +161,8 @@ fn size_on_disk(path: &Path) -> f64 {
 /// Limpa apenas os achados escolhidos, sem perder nada de vez (ADR-0081): o que o ponto de
 /// segurança guarda sai do disco pela transação, com `refresh` reversível; o que ele não
 /// guarda (o que o `.gitignore` exclui, como mundos e capturas de tela) vai para a Lixeira do
-/// sistema. Devolve os arquivos que saíram da pasta.
+/// sistema. De um atalho (link simbólico ou junção) sai só o próprio atalho, sem Lixeira nem
+/// volta pelo Histórico; o conteúdo apontado nunca é tocado. Devolve o que saiu da pasta.
 ///
 /// Erros: [`Code::TrashFailed`] quando a Lixeira recusa algum item. Ele fica no disco e o
 /// resto da limpeza vale. Repetir a mesma lista é seguro: o que já saiu não conta como erro.
@@ -192,11 +193,15 @@ pub async fn fix_with(
 ) -> Result<Vec<String>> {
     let index = read_index(root)?;
     let findings = findings(root, index.as_ref())?;
+    let links = chosen_links(root, chosen, &findings)?;
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let mut in_index = false;
     for relative in chosen {
+        if links.contains_key(relative) {
+            continue;
+        }
         let path = resolve_inside(root, relative)
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
         let Some(finding) = findings.iter().find(|item| &item.path == relative) else {
@@ -214,7 +219,7 @@ pub async fn fix_with(
         in_index |= finding.in_index;
         if finding.is_dir {
             let mut inside = Vec::new();
-            collect_files(root, &path, &mut inside)?;
+            collect_files(root, &path, &links, &mut inside)?;
             files.extend_from_slice(&inside);
             folders.push((relative.clone(), inside));
         } else if path.is_file() {
@@ -227,6 +232,12 @@ pub async fn fix_with(
     let repo = PackRepo::open(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     repo.check_writable()
         .map_err(|e| Error::new(Code::ReadOnly, e.to_string()))?;
+    let ignore_changed = complete_ignore_files(root, &mut tx)?;
+    // Antes do ponto de segurança e do `refresh`: os dois falham com um atalho de pasta que
+    // nenhum arquivo de ignorar exclui, e o ponto não teria como guardar o atalho.
+    for (relative, path) in &links {
+        remove_link(relative, path)?;
+    }
     // A lista sai da mesma árvore que o ponto de segurança grava: o que não está nela não
     // volta por ele, seja qual for a regra que o deixou de fora.
     let in_safety_point: BTreeSet<String> = repo
@@ -238,9 +249,8 @@ pub async fn fix_with(
     for path in files.iter().filter(|path| in_safety_point.contains(*path)) {
         tx.delete(path)?;
     }
-    let ignore_changed = complete_ignore_files(root, &mut tx)?;
     // Pasta já vazia: não há conteúdo a guardar nem índice a atualizar.
-    if !files.is_empty() || ignore_changed || in_index {
+    if !files.is_empty() || !links.is_empty() || ignore_changed || in_index {
         repo.create_safety_point(
             &SafetyReason::HygieneCleanup,
             &Identity::for_pack(author, None),
@@ -263,7 +273,84 @@ pub async fn fix_with(
             files.push(folder.clone());
         }
     }
+    files.extend(links.into_keys());
+    files.sort();
     Ok(files)
+}
+
+/// Arquivos de que o pack precisa: um atalho no lugar de um deles não sai na limpeza, porque o
+/// pack deixaria de abrir ou perderia as regras do que não vai para os jogadores.
+const REQUIRED_FILES: [&str; 4] = ["pack.toml", "index.toml", ".packwizignore", ".gitignore"];
+
+/// Dos achados escolhidos, os que são atalhos (link simbólico ou junção), com o caminho do
+/// próprio atalho no disco. Só a pasta onde ele está precisa ficar dentro do pack: o destino,
+/// que pode ser de fora ou nem existir, não é seguido.
+fn chosen_links(
+    root: &Path,
+    chosen: &[String],
+    findings: &[HygieneFinding],
+) -> Result<BTreeMap<String, PathBuf>> {
+    let mut links = BTreeMap::new();
+    for finding in findings {
+        if !finding.reasons.contains(&HygieneCause::Symlink) || !chosen.contains(&finding.path) {
+            continue;
+        }
+        let path = match finding.path.rsplit_once('/') {
+            Some((parent, name)) => resolve_inside(root, parent)
+                .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?
+                .join(name),
+            None => root.join(&finding.path),
+        };
+        if is_link(&path) {
+            if REQUIRED_FILES.contains(&finding.path.as_str()) {
+                return Err(Error::new(
+                    Code::InvalidInput,
+                    format!("o pack precisa de {}: o atalho não sai", finding.path),
+                ));
+            }
+            links.insert(finding.path.clone(), path);
+        }
+    }
+    Ok(links)
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// Tira do disco só o atalho, nunca o que ele aponta. O destino fica no registro do app, para
+/// a pessoa poder refazer o atalho.
+fn remove_link(relative: &str, path: &Path) -> Result<()> {
+    let target = fs::read_link(path);
+    match retry_on_sharing_error(|| unlink(path)) {
+        Ok(()) => {
+            tracing::info!(atalho = relative, destino = ?target, "atalho removido na limpeza");
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::new(
+            Code::Internal,
+            format!("o atalho {relative} não pôde ser removido: {e}"),
+        )),
+    }
+}
+
+/// Confere na hora que o caminho ainda é um atalho. As duas remoções recusam uma pasta com
+/// conteúdo e não seguem o destino.
+fn unlink(path: &Path) -> std::io::Result<()> {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if !kind.is_symlink() {
+        return Err(std::io::Error::other("deixou de ser um atalho"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt as _;
+        // Vale para link de pasta e para junção.
+        if kind.is_symlink_dir() {
+            return fs::remove_dir(path);
+        }
+    }
+    fs::remove_file(path)
 }
 
 /// Nada existe no caminho. Um erro de leitura não conta: o item pode estar lá.
@@ -289,7 +376,7 @@ fn remove_emptied_folders(root: &Path, folders: &[(String, Vec<String>)]) {
             continue;
         }
         let mut left = Vec::new();
-        let removed = collect_files(root, &path, &mut left)
+        let removed = collect_files(root, &path, &BTreeMap::new(), &mut left)
             .map_err(|e| e.to_string())
             .and_then(|()| {
                 if left.is_empty() {
@@ -476,26 +563,38 @@ fn complete_ignore_file(name: &str, original: &[u8], patterns: &[&str]) -> Optio
     Some(bytes)
 }
 
-fn collect_files(root: &Path, path: &Path, out: &mut Vec<String>) -> Result<()> {
+/// Junta os arquivos de uma pasta, com o caminho relativo ao pack. Os atalhos de `leaving`
+/// saem à parte e não contam; qualquer outro recusa a limpeza.
+fn collect_files(
+    root: &Path,
+    path: &Path,
+    leaving: &BTreeMap<String, PathBuf>,
+    out: &mut Vec<String>,
+) -> Result<()> {
     for entry in fs::read_dir(path).map_err(|e| Error::new(Code::Internal, e.to_string()))? {
         let entry = entry.map_err(|e| Error::new(Code::Internal, e.to_string()))?;
         let kind = entry
             .file_type()
             .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+        let entry_path = entry.path();
+        let relative = entry_path
+            .strip_prefix(root)
+            .map_err(|e| Error::new(Code::Internal, e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/");
         if kind.is_symlink() {
+            if leaving.contains_key(&relative) {
+                continue;
+            }
             return Err(Error::new(
                 Code::InvalidInput,
-                "limpeza de link simbólico exige remoção manual",
+                format!("limpeza de link simbólico exige remoção manual: {relative}"),
             ));
         }
         if kind.is_dir() {
-            collect_files(root, &entry.path(), out)?;
+            collect_files(root, &entry_path, leaving, out)?;
         } else if kind.is_file() {
-            let entry_path = entry.path();
-            let relative = entry_path
-                .strip_prefix(root)
-                .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-            out.push(relative.to_string_lossy().replace('\\', "/"));
+            out.push(relative);
         }
     }
     Ok(())
