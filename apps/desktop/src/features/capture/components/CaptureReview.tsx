@@ -105,12 +105,16 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
   const changedInPack = packChangedKeys(groups.options);
   const titleId = `capture-${view.sessionId}`;
 
-  const chooseFile = (file: CaptureFileView, resolution: CaptureResolution) => {
+  const chooseFile = (
+    file: CaptureFileView,
+    resolution: CaptureResolution,
+    packSha256 = file.packSha256,
+  ) => {
     setChoices((current) => ({
       ...current,
       files: {
         ...current.files,
-        [file.file.path]: { resolution, packSha256: file.packSha256 },
+        [file.file.path]: { resolution, packSha256 },
       },
     }));
   };
@@ -178,8 +182,8 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                 view={file}
                 choice={selection.files[file.file.path]?.resolution ?? { kind: 'keepPack' }}
                 outdated={selection.files[file.file.path]?.outdated ?? null}
-                onChoose={(resolution) => {
-                  chooseFile(file, resolution);
+                onChoose={(resolution, packSha256) => {
+                  chooseFile(file, resolution, packSha256);
                 }}
               />
             ))}

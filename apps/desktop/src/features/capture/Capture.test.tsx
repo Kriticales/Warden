@@ -5,7 +5,7 @@
  * pergunta antes de testar de novo.
  */
 import { QueryClient } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -425,6 +425,23 @@ describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são 
     lineEnding: '\n',
   });
 
+  /** Outro programa mudou o pack (repete até o ouvinte do evento estar ligado). */
+  async function externalChange(
+    backend: ReturnType<typeof setup>['backend'],
+    done: () => void | Promise<void>,
+  ) {
+    await waitFor(async () => {
+      await act(() =>
+        backend.emit('pack-changed', {
+          packId: backend.callsOf('capture_get')[0]?.args.packId,
+          areas: ['configs'],
+          external: true,
+        }),
+      );
+      await done();
+    });
+  }
+
   it('config marcada que vira conflito depois de um CAPTURE_STALE fica "Manter a do pack"', async () => {
     let capture = plain();
     let stale = true;
@@ -482,6 +499,95 @@ describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são 
     expect(
       requestOf(backend.callsOf('capture_apply')[0]?.args).files.map((file) => file.path),
     ).toEqual([OTHER]);
+  });
+
+  it('texto combinado à mão não vale para outra versão do pack: avisa e deixa reabrir', async () => {
+    let capture = conflicted('pack-1');
+    let texts = textsOf('a = 2\n', 'pack-1');
+    const { backend, url } = setup(() => capture, {
+      capture_texts: () => texts,
+      capture_apply: applied,
+    });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    await waitFor(() => {
+      expect(edit).toHaveProperty('disabled', false);
+    });
+    await user.click(edit);
+    await user.click(await screen.findByRole('button', { name: 'Usar este texto' }));
+    expect(
+      await within(block).findByRole('button', { name: 'Trazer 2 selecionados para o pack' }),
+    ).toBeDefined();
+
+    capture = conflicted('pack-2');
+    texts = textsOf('a = 9\n', 'pack-2');
+    await externalChange(backend, async () => {
+      expect((await within(block).findAllByText('a = 9')).length).toBeGreaterThan(0);
+    });
+    // A escolha volta a "Manter a do pack" e o texto antigo sai do pedido.
+    expect(within(block).getByRole('radio', { name: /Manter a do pack/ })).toHaveProperty(
+      'checked',
+      true,
+    );
+    expect(
+      within(block).getByRole('button', { name: 'Trazer 1 selecionado para o pack' }),
+    ).toBeDefined();
+
+    // O texto não some sem aviso: dá para reabrir, conferir com o pack de agora e usar.
+    expect(
+      within(block).getByText(/^O arquivo mudou no pack depois que você combinou/),
+    ).toBeDefined();
+    await user.click(within(block).getByRole('button', { name: 'Abrir o texto combinado antes' }));
+    const editor = await screen.findByRole('dialog', { name: `Editar e combinar: ${PATH}` });
+    expect(within(editor).getByText(/^Este é o texto que você combinou antes/)).toBeDefined();
+    expect(within(editor).getByText('O que este texto muda no pack de agora')).toBeDefined();
+    expect(await axePage(document.body)).toHaveNoViolations();
+    await user.click(within(editor).getByRole('button', { name: 'Usar este texto' }));
+    await user.click(
+      await within(block).findByRole('button', { name: 'Trazer 2 selecionados para o pack' }),
+    );
+    await waitFor(() => {
+      expect(backend.callsOf('capture_apply')).toHaveLength(1);
+    });
+    expect(requestOf(backend.callsOf('capture_apply')[0]?.args).files[0]).toEqual({
+      path: PATH,
+      resolution: { kind: 'edited', text: 'a = 2\n' },
+      expectedPackSha256: 'pack-2',
+    });
+  });
+
+  it('o pack muda com o editor aberto: o texto feito sobre a versão antiga não é aceito', async () => {
+    let capture = conflicted('pack-1');
+    let texts = textsOf('a = 2\n', 'pack-1');
+    const { backend, url } = setup(() => capture, {
+      capture_texts: () => texts,
+      capture_apply: applied,
+    });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    await waitFor(() => {
+      expect(edit).toHaveProperty('disabled', false);
+    });
+    await user.click(edit);
+    const use = await screen.findByRole('button', { name: 'Usar este texto' });
+    capture = conflicted('pack-2');
+    texts = textsOf('a = 9\n', 'pack-2');
+    await externalChange(backend, async () => {
+      expect((await within(block).findAllByText('a = 9')).length).toBeGreaterThan(0);
+    });
+    await user.click(use);
+    await user.click(await within(block).findByRole('button', { name: /^Trazer .*para o pack$/ }));
+    await waitFor(() => {
+      expect(backend.callsOf('capture_apply')).toHaveLength(1);
+    });
+    expect(
+      requestOf(backend.callsOf('capture_apply')[0]?.args).files.map((file) => file.path),
+    ).toEqual([OTHER]);
+    expect(
+      within(block).getByText(/^O arquivo mudou no pack depois que você combinou/),
+    ).toBeDefined();
   });
 });
 

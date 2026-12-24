@@ -3,7 +3,7 @@
  * abaixo, o que mudou no jogo (início do teste → jogo agora). "Usar este texto" só guarda a
  * escolha; nada vai para o pack até "Trazer selecionados para o pack".
  */
-import { useState } from 'react';
+import { useDeferredValue, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DiffView } from '../../../components/common/DiffView';
@@ -18,6 +18,8 @@ export interface MergeEditorDialogProps {
   texts: CaptureTexts;
   /** Texto já combinado antes (reabrir o editor). */
   initial: string | null;
+  /** O `initial` foi combinado sobre outra versão do pack: avisa e mostra o que ele muda agora. */
+  outdated: boolean;
   onUse: (text: string) => void;
   onCancel: () => void;
 }
@@ -26,12 +28,14 @@ export function MergeEditorDialog({
   path,
   texts,
   initial,
+  outdated,
   onUse,
   onCancel,
 }: MergeEditorDialogProps) {
   const { t } = useTranslation('captura');
   const start = initial ?? texts.pack ?? texts.instance ?? '';
   const [text, setText] = useState(start);
+  const shownText = useDeferredValue(text);
   const separator = texts.lineEnding === '\r\n' ? '\r\n' : '\n';
   return (
     <Dialog
@@ -43,7 +47,7 @@ export function MergeEditorDialog({
       <DialogContent
         size="lg"
         title={t('editor.titulo', { path })}
-        description={t('editor.descricao')}
+        description={outdated ? t('editor.descricaoAntigo') : t('editor.descricao')}
         footer={
           <>
             <Button variant="ghost" onClick={onCancel}>
@@ -74,6 +78,9 @@ export function MergeEditorDialog({
               onCursor={() => undefined}
             />
           </div>
+          {outdated ? (
+            <DiffView file={t('editor.mudaNoPack')} before={texts.pack ?? ''} after={shownText} />
+          ) : null}
           <DiffView
             file={t('conflito.noJogo')}
             before={texts.base ?? ''}

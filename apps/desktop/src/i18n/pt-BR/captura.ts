@@ -84,11 +84,17 @@ export const captura = {
     editarDesc: 'Abre o editor com as três versões.',
     combinado: 'Combinado à mão: o texto do editor vai para o pack.',
     reabrir: 'Abrir o editor de novo',
+    combinadoAntigo:
+      'O arquivo mudou no pack depois que você combinou o texto, e essa combinação não vale mais. Abra o texto de antes para conferir com o pack de agora, ou escolha outra opção.',
+    reabrirAntigo: 'Abrir o texto combinado antes',
   },
   editor: {
     titulo: 'Editar e combinar: {{path}}',
     descricao:
       'O texto começa igual ao do pack. Traga do jogo o que quiser; nada vai para o pack até você clicar em Trazer.',
+    descricaoAntigo:
+      'Este é o texto que você combinou antes, e o arquivo mudou no pack depois disso. Confira abaixo o que este texto muda no pack de agora antes de usar.',
+    mudaNoPack: 'O que este texto muda no pack de agora',
     rotulo: 'Texto combinado de {{path}}',
     usar: 'Usar este texto',
     cancelar: 'Cancelar',
