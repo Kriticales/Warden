@@ -22,7 +22,7 @@ const MAX_WORDS: usize = 8;
 /// Caracteres de contexto antes do primeiro destaque num trecho cortado.
 const SNIPPET_BEFORE: usize = 40;
 
-/// Tamanho máximo de um trecho.
+/// Tamanho máximo de um trecho (só um destaque maior que isso o estica).
 const SNIPPET_CHARS: usize = 160;
 
 /// Peso de cada campo, bem acima de qualquer pontuação do `nucleo-matcher` (que fica na casa
@@ -186,7 +186,7 @@ fn gaps(indices: &[u32]) -> usize {
 }
 
 /// Texto com as posições destacadas. `snippet` corta textos longos em volta do primeiro
-/// destaque.
+/// destaque: num espaço, se houver um por perto, e nunca dentro de um destaque.
 pub(crate) fn marked(haystack: &Haystack, indices: &[u32], snippet: bool) -> MarkedText {
     let chars: Vec<char> = haystack.text.chars().collect();
     let mut marks = vec![false; chars.len()];
@@ -201,14 +201,22 @@ pub(crate) fn marked(haystack: &Haystack, indices: &[u32], snippet: bool) -> Mar
     let (mut start, mut end) = (0, chars.len());
     if snippet && chars.len() > SNIPPET_CHARS {
         let first = marks.iter().position(|&mark| mark).unwrap_or(0);
-        start = first.saturating_sub(SNIPPET_BEFORE);
-        // Começa numa palavra inteira.
-        while start > 0 && start < first && !chars[start - 1].is_whitespace() {
-            start += 1;
-        }
-        end = (start + SNIPPET_CHARS).min(chars.len());
+        let first_len = marks[first..].iter().take_while(|&&mark| mark).count();
+        let first_end = first + first_len.max(1);
+        // Começa numa palavra inteira; numa lista sem espaços, no meio dela, para o que vem
+        // antes do destaque ("mod:" em "mod:item") não sumir.
+        let earliest = first.saturating_sub(SNIPPET_BEFORE);
+        start = (earliest..=first)
+            .find(|&at| at == 0 || chars[at - 1].is_whitespace())
+            .unwrap_or(earliest);
+        end = (start + SNIPPET_CHARS).max(first_end).min(chars.len());
         if end < chars.len() {
-            while end > first + 1 && !chars[end].is_whitespace() {
+            end = (first_end..=end)
+                .rev()
+                .find(|&at| chars[at].is_whitespace())
+                .unwrap_or(end);
+            // Sem espaço, o corte pode cair em outro destaque: ele sai inteiro.
+            while end > first_end && marks[end] && marks[end - 1] {
                 end -= 1;
             }
         }
@@ -352,5 +360,44 @@ mod tests {
         let accented = marked(&Haystack::new("geração"), &[0, 1], false);
         assert_eq!(accented.marked(), vec!["ge"]);
         assert_eq!(gaps(&[0, 1, 3, 4]), 1);
+    }
+
+    #[test]
+    fn trecho_sem_espacos_mostra_o_item_inteiro() {
+        // acab-44: sem espaço por perto, o corte recuava até a primeira letra do destaque.
+        let list = (0..100)
+            .map(|n| format!("mod:item_{n:03}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let at = |word: &str| {
+            let start = u32::try_from(list.find(word).unwrap()).unwrap();
+            start..start + u32::try_from(word.len()).unwrap()
+        };
+        let found = marked(
+            &Haystack::new(&list),
+            &at("item_050").collect::<Vec<_>>(),
+            true,
+        );
+        let text = found.plain();
+        assert_eq!(found.marked(), ["item_050"], "{text}");
+        assert!(text.contains(",mod:item_050,mod:item_051,"), "{text}");
+        assert!(text.starts_with('…') && text.ends_with('…'), "{text}");
+        assert!(text.chars().count() <= SNIPPET_CHARS + 2, "{text}");
+
+        // O fim do trecho cairia no meio do segundo destaque: ele fica de fora inteiro.
+        let start = at("item_050").start - u32::try_from(SNIPPET_BEFORE).unwrap();
+        let limit = start + u32::try_from(SNIPPET_CHARS).unwrap();
+        let both: Vec<u32> = at("item_050").chain(limit - 3..limit + 3).collect();
+        let found = marked(&Haystack::new(&list), &both, true);
+        assert_eq!(found.marked(), ["item_050"], "{}", found.plain());
+
+        // Um destaque maior que o trecho também não é cortado.
+        let long = "x".repeat(SNIPPET_CHARS + 20);
+        let text = format!("{long},{long}");
+        let all: Vec<u32> = (0..u32::try_from(long.len()).unwrap()).collect();
+        assert_eq!(
+            marked(&Haystack::new(&text), &all, true).marked(),
+            [long.as_str()]
+        );
     }
 }
