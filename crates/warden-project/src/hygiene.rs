@@ -172,10 +172,12 @@ pub async fn fix(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<Vec<String>> {
-    fix_with(root, chosen, author, packwiz, cancel, |path| {
-        trash::delete(path).map_err(|e| e.to_string())
-    })
-    .await
+    fix_with(root, chosen, author, packwiz, cancel, system_trash).await
+}
+
+/// A Lixeira do sistema, no formato de [`fix_with`].
+pub(crate) fn system_trash(path: &Path) -> std::result::Result<(), String> {
+    trash::delete(path).map_err(|e| e.to_string())
 }
 
 /// [`fix`] com a Lixeira de quem chama: `send_to_trash` recebe o caminho absoluto de um arquivo
@@ -315,7 +317,7 @@ fn remove_empty_tree(path: &Path) -> std::io::Result<()> {
 
 /// Manda os itens para a Lixeira e atualiza o índice de novo: no `refresh` da transação eles
 /// ainda estavam no disco, e um que o `.packwizignore` não exclui ficaria no índice sem existir.
-async fn trash_and_refresh(
+pub(crate) async fn trash_and_refresh(
     root: &Path,
     items: Vec<String>,
     packwiz: &Packwiz,

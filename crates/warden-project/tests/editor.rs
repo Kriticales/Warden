@@ -23,7 +23,7 @@ use warden_project::details::{DescriptionFormat, DetailsSource, item_details};
 use warden_project::inventory::{ItemSide, ItemSource, ItemState, inventory};
 use warden_project::meta::{MetaUpdate, read_meta, update_meta};
 use warden_project::registry::Registry;
-use warden_project::remove::{direct_dependencies, removal_plan, remove};
+use warden_project::remove::{direct_dependencies, removal_plan, remove, remove_with};
 use warden_project::side::{SideChoice, set_sides};
 use warden_versioning::{PackRepo, Snapshot};
 
@@ -735,6 +735,169 @@ async fn remover_dois_itens_cria_antes_um_ponto_de_seguranca() {
         assert!(!pack.join(path).exists(), "{path}");
         assert!(kept.contains(path), "{path} fora do ponto: {kept:?}");
     }
+}
+
+/// Pack com `mods/caseiro.jar` no índice e uma regra do dono que deixa os jars fora do git, mais
+/// a pasta que faz de Lixeira (nenhum teste toca na do sistema).
+async fn pack_with_ignored_jar(root: &Path, binary: PathBuf) -> (PathBuf, Packwiz, PathBuf) {
+    let (pack, cli) = real_pack(root, binary, 2).await;
+    let mut rules = fs::read(pack.join(".gitignore")).unwrap();
+    rules.extend_from_slice(b"*.jar\n");
+    fs::write(pack.join(".gitignore"), rules).unwrap();
+    write(&pack, "mods/caseiro.jar", "feito em casa");
+    refresh(&cli, &pack).await;
+    assert!(index_of(&pack).entry("mods/caseiro.jar").is_some());
+    let trash = root.join("lixeira");
+    fs::create_dir_all(&trash).unwrap();
+    (pack, cli, trash)
+}
+
+/// Lixeira simulada: move o arquivo para a pasta `trash`.
+fn fake_trash(trash: &Path) -> impl Fn(&Path) -> Result<(), String> + Send + 'static {
+    let trash = trash.to_path_buf();
+    move |path| fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+}
+
+/// O que o `.gitignore` exclui não está em ponto nem versão nenhuma: apagar seria de vez
+/// (ADR-0081).
+#[tokio::test]
+async fn remover_jar_local_ignorado_pelo_git_vai_para_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_ignored_jar(temp.path(), binary).await;
+    let paths = [
+        "mods/caseiro.jar".to_owned(),
+        "mods/mod00.pw.toml".to_owned(),
+    ];
+
+    let removed = remove_with(
+        &pack,
+        &paths,
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(removed, paths);
+    assert_eq!(
+        fs::read_to_string(trash.join("caseiro.jar")).ok(),
+        Some("feito em casa".to_owned())
+    );
+    // O que o ponto de segurança guarda não enche a Lixeira.
+    assert!(!trash.join("mod00.pw.toml").exists());
+    let index = index_of(&pack);
+    for path in &paths {
+        assert!(!pack.join(path).exists(), "{path}");
+        assert!(index.entry(path).is_none(), "{path} ainda no índice");
+    }
+    assert_refresh_is_noop(&cli, &pack).await;
+}
+
+#[tokio::test]
+async fn remover_so_um_jar_ignorado_pelo_git_tambem_vai_para_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_ignored_jar(temp.path(), binary).await;
+    let path = "mods/caseiro.jar".to_owned();
+
+    let removed = remove_with(
+        &pack,
+        std::slice::from_ref(&path),
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(removed, [path.as_str()]);
+    assert_eq!(
+        fs::read_to_string(trash.join("caseiro.jar")).ok(),
+        Some("feito em casa".to_owned())
+    );
+    assert!(index_of(&pack).entry(&path).is_none());
+    // Um item só continua sem criar ponto (ARCHITECTURE §11).
+    let repo = PackRepo::open(&pack).unwrap();
+    assert!(repo.safety_points().unwrap().is_empty());
+}
+
+/// Sem poder ler o que o git guarda, o arquivo local vai para a Lixeira em vez de ser apagado.
+#[tokio::test]
+async fn remover_arquivo_local_sem_repositorio_legivel_usa_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_ignored_jar(temp.path(), binary).await;
+    fs::rename(pack.join(".git"), temp.path().join("git-de-fora")).unwrap();
+
+    remove_with(
+        &pack,
+        &["mods/caseiro.jar".to_owned()],
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert!(trash.join("caseiro.jar").is_file());
+    assert!(!pack.join("mods/caseiro.jar").exists());
+}
+
+/// Um arquivo que o índice lista e já não existe no disco não tem o que ir para a Lixeira: só
+/// sai do índice.
+#[tokio::test]
+async fn remover_arquivo_local_que_sumiu_do_disco_so_atualiza_o_indice() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_ignored_jar(temp.path(), binary).await;
+    fs::remove_file(pack.join("mods/caseiro.jar")).unwrap();
+
+    remove_with(
+        &pack,
+        &["mods/caseiro.jar".to_owned()],
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert!(index_of(&pack).entry("mods/caseiro.jar").is_none());
+    assert_eq!(fs::read_dir(&trash).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn lixeira_que_recusa_deixa_o_jar_no_disco() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, _) = pack_with_ignored_jar(temp.path(), binary).await;
+    let paths = [
+        "mods/caseiro.jar".to_owned(),
+        "mods/mod00.pw.toml".to_owned(),
+    ];
+
+    let error = remove_with(&pack, &paths, &cli, &CancellationToken::new(), |_| {
+        Err("unidade sem Lixeira".into())
+    })
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.code, Code::TrashFailed);
+    assert_eq!(
+        error.params.get("path").map(String::as_str),
+        Some("mods/caseiro.jar")
+    );
+    assert_eq!(
+        fs::read_to_string(pack.join("mods/caseiro.jar")).unwrap(),
+        "feito em casa"
+    );
+    // O jar que ficou continua no índice; o resto da remoção vale.
+    let index = index_of(&pack);
+    assert!(index.entry("mods/caseiro.jar").is_some());
+    assert!(index.entry("mods/mod00.pw.toml").is_none());
+    assert!(!pack.join("mods/mod00.pw.toml").exists());
 }
 
 /// Sem poder guardar o ponto (repositório no meio de um merge), nada é apagado.

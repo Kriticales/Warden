@@ -29,3 +29,12 @@ O ponto de segurança só guarda o que o `.gitignore` não exclui, mais o que j�
 - Recuperar pode exigir olhar em dois lugares; a mensagem de fim da limpeza cita os dois.
 - Mundos grandes continuam ocupando disco até a Lixeira ser esvaziada.
 - No Windows, quando a Lixeira não aceita um item (unidade de rede, tamanho), a crate pede ao sistema que avise antes de destruir (`FOF_WANTNUKEWARNING`). Se a pessoa confirmar nesse aviso do Windows, a exclusão é definitiva por escolha dela.
+
+## Nota (24/12/2026): vale também para o Remover
+
+Achado acab-10 da mesma revisão. O Remover (T06) apagava de vez o arquivo local que o `.gitignore` do pack exclui (um pack importado com `*.jar` na lista, por exemplo).
+
+- Removendo um item ou vários, esse arquivo vai para a Lixeira depois da transação, pelas mesmas regras acima: outro `refresh` em seguida, `TRASH_FAILED` na recusa e nunca exclusão definitiva.
+- A lista do que o ponto guarda só é montada quando há arquivo local entre os removidos, porque lê a pasta inteira. Se ela não puder ser lida, os arquivos locais vão para a Lixeira.
+- O `.pw.toml` continua saindo pela transação: ele só aponta para um arquivo que se baixa de novo.
+- **Fora desta nota:** o arquivo local que o `.gitignore` não exclui, mas que ainda não está em nenhuma versão salva, removido sozinho. O que fazer com ele depende de uma decisão do dono.
