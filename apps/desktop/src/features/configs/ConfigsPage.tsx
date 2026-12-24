@@ -198,13 +198,14 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     blocker.reset?.();
   };
   const discardAndLeave = () => {
+    // O editor pode continuar na tela: a outra vista mostra o mesmo arquivo do pack, ou a pessoa
+    // desiste de fechar com o jogo aberto. O descarte vale antes de seguir.
+    guard.current?.discard();
     if (!closing) {
       blocker.proceed?.();
       return;
     }
     stay();
-    // Com o jogo aberto, a pessoa ainda pode desistir de fechar: o descarte já vale.
-    guard.current?.discard();
     void closeWindow();
   };
   const saveAndLeave = async () => {

@@ -157,6 +157,23 @@ export interface EditorPackDiff extends FormPackDiff {
   packText: string | null;
 }
 
+/** A leitura em que o texto do editor se apoia. */
+interface Base {
+  text: string;
+  hash: string;
+  readOnly: boolean;
+  lineEnding: ConfigContent['lineEnding'];
+}
+
+function baseOf(content: ConfigContent): Base {
+  return {
+    text: content.text ?? '',
+    hash: content.hash,
+    readOnly: content.readOnly !== null,
+    lineEnding: content.lineEnding,
+  };
+}
+
 type Dialogs = 'none' | 'save' | 'diff' | 'reload' | 'overwrite' | 'discard';
 
 function isChangedOnDisk(error: unknown): boolean {
@@ -197,8 +214,11 @@ export function ConfigEditor({
   });
 
   const name = baseName(file.path);
-  const readOnly = file.readOnly !== null;
-  const [base, setBase] = useState({ text: file.text ?? '', hash: file.hash });
+  const [base, setBase] = useState(() => baseOf(file));
+  // Da leitura em que o texto se apoia, não da mais nova: se outro programa troca o arquivo por
+  // algo que não se edita, o que foi digitado continua contando como alteração não salva.
+  const readOnly = base.readOnly;
+  const lostEditing = !readOnly && file.readOnly !== null;
   const [text, setText] = useState(base.text);
   const [resetKey, setResetKey] = useState(0);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
@@ -216,13 +236,14 @@ export function ConfigEditor({
   const external = !saving && file.hash !== base.hash;
   const conflict = external && pending;
   const language = languageOf(file.path);
-  const lineSeparator = file.lineEnding === 'crlf' ? '\r\n' : '\n';
+  const lineEnding = lostEditing ? base.lineEnding : file.lineEnding;
+  const lineSeparator = lineEnding === 'crlf' ? '\r\n' : '\n';
   const [mode] = useEditorMode();
   const formState = useFormEditor({
     packId,
     path: file.path,
     text,
-    editable: !readOnly && file.text !== null,
+    editable: !readOnly,
     active: mode === 'form',
   });
   // A edição pelo formulário não foi confirmada: este arquivo fica no texto, com o motivo.
@@ -257,7 +278,7 @@ export function ConfigEditor({
   );
 
   const reloadFrom = (content: ConfigContent) => {
-    const next = { text: content.text ?? '', hash: content.hash };
+    const next = baseOf(content);
     setBase(next);
     setText(next.text);
     setResetKey((key) => key + 1);
@@ -277,7 +298,7 @@ export function ConfigEditor({
           text: body,
           expectedHash,
         });
-        setBase({ text: body, hash: saved.hash });
+        setBase((previous) => ({ ...previous, text: body, hash: saved.hash }));
         setDialog('none');
         showToast({
           kind: saved.changed ? 'ok' : 'info',
@@ -391,7 +412,6 @@ export function ConfigEditor({
       ? write.error
       : null;
   const format = formatKey(language);
-  const lineEndingKey = file.lineEnding === 'mixed' ? 'mixed' : file.lineEnding;
 
   return (
     <section ref={section} className="editor cfg-editor" aria-label={t('editor.area')}>
@@ -482,23 +502,29 @@ export function ConfigEditor({
                 >
                   {t('conflito.recarregar')}
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setDialog('diff');
-                  }}
-                >
-                  {t('conflito.ver')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger-ghost"
-                  onClick={() => {
-                    setDialog('overwrite');
-                  }}
-                >
-                  {t('conflito.sobrescrever')}
-                </Button>
+                {/* O Rust não grava por cima de um arquivo que não se edita; o motivo aparece
+                    no aviso de só leitura, logo abaixo. */}
+                {lostEditing ? null : (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setDialog('diff');
+                      }}
+                    >
+                      {t('conflito.ver')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-ghost"
+                      onClick={() => {
+                        setDialog('overwrite');
+                      }}
+                    >
+                      {t('conflito.sobrescrever')}
+                    </Button>
+                  </>
+                )}
               </>
             }
           >
@@ -570,7 +596,7 @@ export function ConfigEditor({
         />
       ) : formWaiting ? (
         <FormPending state={formState} />
-      ) : file.text === null ? (
+      ) : readOnly && file.text === null ? (
         <p className="cfg-editor__empty t-sm t-2">
           {t(`somenteLeitura.${file.readOnly === 'tooLarge' ? 'tooLargeSemTexto' : 'binary'}`, {
             tamanho: formatBytes(file.size),
@@ -612,7 +638,7 @@ export function ConfigEditor({
         <span>
           {t('editor.rodape', {
             formato: addon?.formatLabel ?? t(`formato.${format}`),
-            fimDeLinha: t(`fimDeLinha.${lineEndingKey}`),
+            fimDeLinha: t(`fimDeLinha.${lineEnding}`),
             linha: cursor.line,
             coluna: cursor.column,
           })}

@@ -626,6 +626,58 @@ describe('Configs (T12)', () => {
       await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
       await screen.findByText('Ainda não existe uma instância de teste');
     });
+
+    it('descartar ao trocar de vista limpa o texto, e o que se digita depois segue protegido', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?origem=pack&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        instance: { 'config/outro.toml': entry('b = 1\n') },
+      });
+      await type('\nvelho = 1');
+      // O arquivo só existe no pack: a outra vista mostra o mesmo editor.
+      await user.click(screen.getByRole('radio', { name: 'Do teste local' }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await waitFor(() => {
+        expect(
+          screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+        ).toBe('true');
+      });
+      await screen.findByText('Sem alterações');
+      expect((await editorText()).textContent).not.toContain('velho = 1');
+
+      await type(TYPED);
+      disks.pack = {};
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+    });
+
+    it('o arquivo virou binário: o texto continua até a pessoa escolher Recarregar', async () => {
+      const user = userEvent.setup();
+      const readOnly: Record<string, ConfigContent['readOnly']> = {};
+      const { disks, changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        readOnly,
+      });
+      await type(TYPED);
+      disks.pack = { [CREATE]: entry('\u0000') };
+      readOnly[CREATE] = 'binary';
+      await changedOutside();
+      await screen.findByText('Este arquivo foi alterado fora do Warden.');
+      await expectTyped();
+      // O Warden não grava por cima de um binário nem tem o texto dele para comparar.
+      expect(screen.queryByRole('button', { name: 'Sobrescrever' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Ver diferenças' })).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Recarregar' }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: 'Recarregar e descartar' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('textbox', { name: /^Conteúdo de / })).toBeNull();
+      });
+      expect(screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+    });
   });
 
   describe('fechar a janela', () => {
