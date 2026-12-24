@@ -256,6 +256,9 @@ impl Bridge {
                 self.hierarchy = hierarchy.iter().map(|v| v.name().to_owned()).collect();
                 self.send(EngineMessage::Stage(stages::VERIFY));
             }
+            E::FilterLibraries { libraries } => {
+                forget_legacy_forge_download(&self.libraries_dir, libraries);
+            }
             E::LoadedLibraries { libraries } => {
                 remove_broken_libraries(&self.libraries_dir, libraries);
             }
@@ -297,21 +300,50 @@ fn remove_broken_libraries(libraries_dir: &Path, libraries: &[base::LoadedLibrar
         if download.size.is_some() || !matches!(library.name.extension(), "jar" | "zip") {
             continue;
         }
-        let file = libraries_dir.join(library.name.file());
-        if !is_broken_zip(&file) {
+        remove_if_broken(&libraries_dir.join(library.name.file()));
+    }
+}
+
+/// Tira o endereço do jar principal do Forge antigo (o da 1.7.10) quando ele falta ou não abre
+/// como zip. Esse jar sai de dentro do instalador, mas o motor anota nele um endereço que não o
+/// serve: baixar falharia em toda tentativa. Sem endereço, o motor dá por falta dele
+/// (`LibraryNotFound`) e reinstala o Forge (ADR-0140). Roda antes de
+/// [`remove_broken_libraries`], que ignora biblioteca sem endereço.
+fn forget_legacy_forge_download(libraries_dir: &Path, libraries: &mut [base::LoadedLibrary]) {
+    for library in libraries {
+        let (Some(download), None) = (&library.download, &library.path) else {
+            continue;
+        };
+        let is_forge =
+            library.name.group() == "net.minecraftforge" && library.name.artifact() == "forge";
+        // O Forge novo traz o tamanho: o motor confere e baixa sozinho.
+        if !is_forge || download.size.is_some() {
             continue;
         }
-        match warden_core::remove_file_with_retry(&file) {
-            Ok(()) => tracing::warn!(
-                file = %file.display(),
-                "biblioteca incompleta de um download interrompido; será baixada de novo"
-            ),
-            Err(error) => tracing::warn!(
-                file = %file.display(),
-                %error,
-                "biblioteca incompleta não pôde ser apagada"
-            ),
+        let file = libraries_dir.join(library.name.file());
+        remove_if_broken(&file);
+        // Se o quebrado não pôde ser apagado, ele continua lá e nada muda.
+        if !file.is_file() {
+            library.download = None;
         }
+    }
+}
+
+/// Apaga o jar que não abre como zip, para o motor recolocá-lo.
+fn remove_if_broken(file: &Path) {
+    if !is_broken_zip(file) {
+        return;
+    }
+    match warden_core::remove_file_with_retry(file) {
+        Ok(()) => tracing::warn!(
+            file = %file.display(),
+            "biblioteca incompleta apagada; o motor vai recolocá-la"
+        ),
+        Err(error) => tracing::warn!(
+            file = %file.display(),
+            %error,
+            "biblioteca incompleta não pôde ser apagada"
+        ),
     }
 }
 
@@ -892,11 +924,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn biblioteca_truncada_sem_tamanho_e_apagada_antes_de_instalar() {
-        use std::io::Write as _;
-
-        let library = |name: &str, size: Option<u32>| base::LoadedLibrary {
+    /// Uma biblioteca que o motor baixa, sem caminho próprio nem SHA-1.
+    fn library(name: &str, size: Option<u32>) -> base::LoadedLibrary {
+        base::LoadedLibrary {
             name: name.parse().unwrap(),
             path: None,
             download: Some(base::LibraryDownload {
@@ -905,7 +935,13 @@ mod tests {
                 sha1: None,
             }),
             natives: false,
-        };
+        }
+    }
+
+    /// Um jar inteiro.
+    fn whole_jar() -> Vec<u8> {
+        use std::io::Write as _;
+
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file(
             "warden/Classe.class",
@@ -913,7 +949,24 @@ mod tests {
         )
         .unwrap();
         zip.write_all(&b"classe ".repeat(500)).unwrap();
-        let whole = zip.finish().unwrap().into_inner();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A ponte de uma instalação, sem ninguém ouvindo o progresso.
+    fn bridge(libraries_dir: &Path) -> Bridge {
+        let (sender, _messages) = mpsc::unbounded_channel();
+        Bridge {
+            sender,
+            cancel: CancellationToken::new(),
+            cancelled_here: false,
+            hierarchy: Vec::new(),
+            libraries_dir: libraries_dir.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn biblioteca_truncada_sem_tamanho_e_apagada_antes_de_instalar() {
+        let whole = whole_jar();
         let cut = &whole[..whole.len() / 2];
 
         // (biblioteca, conteúdo no disco, se deve continuar lá)
@@ -939,15 +992,7 @@ mod tests {
         let mut libraries: Vec<_> = cases.iter().map(|(library, ..)| library.clone()).collect();
         libraries.push(library("warden:ausente:1", None));
 
-        let (sender, _messages) = mpsc::unbounded_channel();
-        let mut bridge = Bridge {
-            sender,
-            cancel: CancellationToken::new(),
-            cancelled_here: false,
-            hierarchy: Vec::new(),
-            libraries_dir: dir.path().to_path_buf(),
-        };
-        bridge.base(base::Event::LoadedLibraries {
+        bridge(dir.path()).base(base::Event::LoadedLibraries {
             libraries: &libraries,
         });
 
@@ -959,6 +1004,87 @@ mod tests {
                 library.name
             );
         }
+    }
+
+    /// A biblioteca principal do Forge antigo.
+    const LEGACY_FORGE: &str = "net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10";
+
+    #[test]
+    fn jar_principal_do_forge_antigo_quebrado_ou_ausente_fica_sem_endereco() {
+        let whole = whole_jar();
+        let cut = &whole[..whole.len() / 2];
+        let mut own_path = library(LEGACY_FORGE, None);
+        own_path.path = Some("outro/forge.jar".into());
+        // (biblioteca, conteúdo no disco, se continua no disco, se continua com endereço)
+        let cases = [
+            (library(LEGACY_FORGE, None), Some(cut), false, false),
+            (library(LEGACY_FORGE, None), None, false, false),
+            (library(LEGACY_FORGE, None), Some(&whole[..]), true, true),
+            // O Forge novo traz o tamanho, e o motor confere sozinho.
+            (library(LEGACY_FORGE, Some(9)), Some(cut), true, true),
+            (own_path, Some(cut), true, true),
+            // As outras têm de onde baixar (ver `remove_broken_libraries`).
+            (library("warden:cortada:1", None), Some(cut), true, true),
+            (library("warden:ausente:1", None), None, false, true),
+        ];
+        for (index, (library, content, on_disk, downloadable)) in cases.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(library.name.file());
+            if let Some(content) = content {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, content).unwrap();
+            }
+            let mut libraries = vec![library];
+            bridge(dir.path()).base(base::Event::FilterLibraries {
+                libraries: &mut libraries,
+            });
+            assert_eq!(libraries.len(), 1, "caso {index}");
+            assert_eq!(file.is_file(), on_disk, "caso {index}: arquivo");
+            assert_eq!(
+                libraries[0].download.is_some(),
+                downloadable,
+                "caso {index}: endereço"
+            );
+        }
+    }
+
+    /// O motor só reinstala o Forge quando a própria instalação devolve `LibraryNotFound` da
+    /// biblioteca principal; uma falha de download encerra ali.
+    #[test]
+    fn motor_da_por_falta_do_jar_do_forge_antigo_quebrado_em_vez_de_baixar() {
+        struct Adapter(Bridge);
+        impl base::Handler for Adapter {
+            fn on_event(&mut self, event: base::Event<'_>) {
+                self.0.base(event);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let version = dir.path().join("versions/forge-teste");
+        fs::create_dir_all(&version).unwrap();
+        // O endereço recusa a conexão: baixar daqui sempre falha, como no repositório de verdade.
+        let metadata = serde_json::json!({
+            "id": "forge-teste",
+            "mainClass": "warden.Falsa",
+            "libraries": [{ "name": LEGACY_FORGE, "url": "http://127.0.0.1:1/" }],
+        });
+        fs::write(version.join("forge-teste.json"), metadata.to_string()).unwrap();
+        fs::write(version.join("forge-teste.jar"), b"").unwrap();
+        let libraries = dir.path().join("libraries");
+        let jar = libraries.join(library(LEGACY_FORGE, None).name.file());
+        fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        let whole = whole_jar();
+        fs::write(&jar, &whole[..whole.len() / 2]).unwrap();
+
+        let mut installer = base::Installer::new("forge-teste");
+        installer
+            .set_main_dir(dir.path())
+            .set_jvm_policy(base::JvmPolicy::Static(dir.path().join("java-ausente")));
+        let error = installer.install(Adapter(bridge(&libraries))).unwrap_err();
+        assert!(
+            matches!(&error, base::Error::LibraryNotFound { name } if name.as_str() == LEGACY_FORGE),
+            "{error:?}"
+        );
     }
 
     #[derive(Default)]

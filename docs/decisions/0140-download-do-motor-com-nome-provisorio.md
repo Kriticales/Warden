@@ -17,7 +17,7 @@ No motor, pelo patch `third_party/portablemc/patches/0003-download-com-nome-prov
 - **`sync_all` só para arquivo sem tamanho esperado,** o caso em que o nome é a única garantia depois de uma queda de energia.
 - **No Windows, a renomeação tenta de novo por cerca de 600 ms** se outro programa segura o arquivo, a mesma política do `warden_core::rename_with_retry`.
 
-No adaptador (`crates/warden-launcher/src/engine/pmc.rs`), para quem já tem uma biblioteca truncada: antes da conferência do motor, as que não têm tamanho e não abrem como zip são apagadas, e o motor as baixa de novo.
+No adaptador (`crates/warden-launcher/src/engine/pmc.rs`), para quem já tem uma biblioteca truncada: antes da conferência do motor, as que não têm tamanho e não abrem como zip são apagadas, e o motor as baixa de novo. O jar principal do Forge antigo (`net.minecraftforge:forge` sem tamanho) é o caso à parte: ele sai de dentro do instalador, e o endereço que o motor anota não o serve (conclusão da leitura do motor, sem teste de rede). Quando ele falta ou está truncado, o adaptador tira esse endereço, e o motor reinstala o Forge em vez de tentar um download que falharia sempre.
 
 ## Alternativas consideradas
 
