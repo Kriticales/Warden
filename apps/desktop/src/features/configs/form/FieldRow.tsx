@@ -174,6 +174,12 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
     return true;
   };
 
+  /** Liga/desliga, opções e cor: o valor vale na hora, e o rascunho é ele, não o anterior. */
+  const choose = (text: string) => {
+    setDraft(text);
+    submit(text);
+  };
+
   const waiting =
     draft !== current &&
     !(sent?.applied && sent.text === draft) &&
@@ -212,7 +218,7 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
           onText={t('campo.ligado')}
           offText={t('campo.desligado')}
           onChange={(next) => {
-            submit(String(next));
+            choose(String(next));
           }}
         />
       );
@@ -226,7 +232,7 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
           aria-describedby={described}
           value={current}
           onChange={(event) => {
-            submit(event.target.value);
+            choose(event.target.value);
           }}
         >
           {control.values.includes(current) ? null : <option value={current}>{current}</option>}
@@ -265,7 +271,7 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
             onChange={(event) => {
               // Mantém maiúsculas ou minúsculas como o arquivo escreve.
               const upper = current !== current.toLowerCase();
-              submit(upper ? event.target.value.toUpperCase() : event.target.value);
+              choose(upper ? event.target.value.toUpperCase() : event.target.value);
             }}
           />
           <TextInput

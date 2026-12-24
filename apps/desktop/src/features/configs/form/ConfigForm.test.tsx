@@ -7,6 +7,7 @@
  * - número fora da faixa ou inválido fica no campo e não é aplicado;
  * - o que ainda está sendo digitado num campo conta como alteração: Ctrl+S, Salvar, a troca de
  *   modo e a saída do arquivo aplicam antes; valor que não serve segura a gravação;
+ * - liga/desliga, opção e cor valem na hora, e salvar depois não volta ao valor antigo;
  * - queda para o texto com o motivo (arquivo só texto e edição não confirmada; ADR-0054);
  * - "Editar este trecho como texto";
  * - "Não substituir se o jogador já tiver" e "Copiar para defaultconfigs/", que atualizam
@@ -94,8 +95,32 @@ function formOf(text: string): ConfigForm {
         line: 3,
         reason: 'listOfObjects',
       },
+      ...looksOf(text),
     ],
   };
+}
+
+/** Uma opção e uma cor, só quando o texto as tem. */
+const LOOKS_TEXT = `${CREATE_TEXT}mode = fast\ntint = #ff0000\n`;
+
+function looksOf(text: string): FormItem[] {
+  const mode = /^mode = (.*)$/m.exec(text)?.[1];
+  const tint = /^tint = (.*)$/m.exec(text)?.[1];
+  if (mode === undefined || tint === undefined) return [];
+  return [
+    field({
+      key: 'kinetics.mode',
+      line: 7,
+      value: { type: 'string', value: mode },
+      control: { type: 'options', values: ['fast', 'fancy'] },
+    }),
+    field({
+      key: 'kinetics.tint',
+      line: 8,
+      value: { type: 'string', value: tint },
+      control: { type: 'color' },
+    }),
+  ];
 }
 
 const SNIPPETS = 'config/trechos.properties';
@@ -395,6 +420,12 @@ describe('Formulário de configs (T12, C-04)', () => {
         expect(document.activeElement).toBe(speed);
       });
       expect(backend.callsOf('config_write')).toHaveLength(0);
+      // A outra alteração continua no texto, à espera da correção.
+      expect(backend.callsOf('config_form_apply')).toHaveLength(1);
+      expect(screen.getByText('1 linha alterada, ainda não salva')).toBeDefined();
+      expect(
+        within(form).getByRole('switch', { name: 'kinetics.enabled' }).getAttribute('aria-checked'),
+      ).toBe('false');
     });
 
     it('o botão Salvar vale para o valor que ainda está no campo', async () => {
@@ -452,6 +483,75 @@ describe('Formulário de configs (T12, C-04)', () => {
       await waitFor(() => {
         expect(speed).toHaveProperty('value', '5120');
       });
+    });
+  });
+
+  describe('controles que valem na hora', () => {
+    /** Muda o controle e espera o formulário do texto novo chegar à tela. */
+    const CASES = [
+      {
+        name: 'liga/desliga',
+        before: 'enabled = true',
+        after: 'enabled = false',
+        change: async (form: HTMLElement) => {
+          const control = within(form).getByRole('switch', { name: 'kinetics.enabled' });
+          fireEvent.click(control);
+          await waitFor(() => {
+            expect(control.getAttribute('aria-checked')).toBe('false');
+          });
+        },
+      },
+      {
+        name: 'opção',
+        before: 'mode = fast',
+        after: 'mode = fancy',
+        change: async (form: HTMLElement) => {
+          const control = within(form).getByRole('combobox', { name: 'kinetics.mode' });
+          fireEvent.change(control, { target: { value: 'fancy' } });
+          await waitFor(() => {
+            expect(control).toHaveProperty('value', 'fancy');
+          });
+        },
+      },
+      {
+        name: 'cor pelo seletor',
+        before: 'tint = #ff0000',
+        after: 'tint = #00ff00',
+        change: async (form: HTMLElement) => {
+          const row = form.querySelector<HTMLElement>('[data-key="kinetics.tint"]');
+          const control = row?.querySelector<HTMLInputElement>('input[type="color"]');
+          if (!row || !control) throw new Error('campo de cor não encontrado');
+          fireEvent.change(control, { target: { value: '#00ff00' } });
+          await waitFor(() => {
+            expect(control.value).toBe('#00ff00');
+          });
+          // O campo de texto ao lado mostra a mesma cor.
+          expect(within(row).getByRole('textbox')).toHaveProperty('value', '#00ff00');
+        },
+      },
+    ] as const;
+
+    it.each(CASES)('$name: Ctrl+S grava a mudança, sem voltar ao valor antigo', async (item) => {
+      const user = userEvent.setup();
+      const { backend } = open(CREATE, { pack: { [CREATE]: entry(LOOKS_TEXT) }, diff: false });
+      const form = await toForm(user);
+      await item.change(form);
+      expect(screen.getByText('1 linha alterada, ainda não salva')).toBeDefined();
+      await user.keyboard('{Control>}s{/Control}');
+      await screen.findByText('Sem alterações');
+      expect(backend.callsOf('config_write').map((call) => call.args.text)).toEqual([
+        LOOKS_TEXT.replace(item.before, item.after),
+      ]);
+    });
+
+    it('passar para o Texto mantém a mudança do liga/desliga', async () => {
+      const user = userEvent.setup();
+      open(CREATE, { pack: { [CREATE]: entry(LOOKS_TEXT) } });
+      const form = await toForm(user);
+      await CASES[0].change(form);
+      await user.click(screen.getByRole('radio', { name: 'Texto' }));
+      const textbox = await screen.findByRole('textbox', { name: `Conteúdo de ${CREATE}` });
+      expect(textbox.textContent).toContain('enabled = false');
     });
   });
 
