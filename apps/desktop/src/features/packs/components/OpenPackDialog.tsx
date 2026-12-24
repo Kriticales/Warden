@@ -89,6 +89,7 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
           onSuccess: (pack) => {
             setImported(pack.id);
             if (pack.copiedIdReplaced) showToast({ kind: 'warn', title: t('abrir.copia') });
+            if (pack.relocated) showToast({ kind: 'warn', title: t('abrir.movido') });
             if (pack.requiredIgnoreAdded.length > 0) {
               showToast({
                 kind: 'info',

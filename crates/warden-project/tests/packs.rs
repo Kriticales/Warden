@@ -2,17 +2,19 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use warden_catalog::Loader;
-use warden_core::CancellationToken;
+use warden_core::{CancellationToken, PackId};
 use warden_packwiz_cli::{Packwiz, RunContext};
 use warden_project::ProjectErrorCode as Code;
-use warden_project::create::{CreatePack, create, validate};
+use warden_project::create::{CreatePack, create, project_toml, validate};
 use warden_project::hygiene;
 use warden_project::open::{import, preview};
 use warden_project::registry::{PackRecord, PackStatus, Registry};
+use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
 
 fn binary() -> Option<PathBuf> {
     let name = if cfg!(windows) {
@@ -214,6 +216,107 @@ async fn head_destacado_abre_para_leitura_sem_alterar_arquivos() {
             .iter()
             .any(|row| row.id == result.id && row.read_only_reason.is_some())
     );
+}
+
+/// Pasta de pack mínima, registrada com último teste e uma preferência local. Não usa o packwiz.
+fn registered_pack(root: &Path) -> (Registry, PackId, PathBuf) {
+    let path = root.join("x");
+    fs::create_dir_all(path.join(".warden")).unwrap();
+    fs::write(
+        path.join("pack.toml"),
+        warden_packwiz::PackManifest::new("Vale", "1.20.1").to_toml_string(),
+    )
+    .unwrap();
+    fs::write(
+        path.join("index.toml"),
+        warden_packwiz::PackIndex::default().to_toml_string(),
+    )
+    .unwrap();
+    let id = PackId::new();
+    fs::write(path.join(".warden/project.toml"), project_toml(id)).unwrap();
+    let registry = Registry::open(root.join("packs.json")).unwrap();
+    registry
+        .insert(PackRecord {
+            id,
+            name: "Vale".into(),
+            path: path.clone(),
+            last_test: Some("ok".into()),
+            extra: BTreeMap::from([("testSettings".to_owned(), serde_json::json!({"mb": 4096}))]),
+        })
+        .unwrap();
+    (registry, id, path)
+}
+
+/// O registro em disco tem só o pack `id`, na pasta `path`, com os dados locais de antes.
+fn assert_only_record(root: &Path, id: PackId, path: &Path) {
+    let records = Registry::open(root.join("packs.json")).unwrap().records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].id, id);
+    assert_eq!(records[0].path, path);
+    assert_eq!(records[0].last_test.as_deref(), Some("ok"));
+    assert_eq!(records[0].extra["testSettings"]["mb"], 4096);
+}
+
+#[tokio::test]
+async fn abrir_a_pasta_renomeada_de_um_pack_mantem_o_mesmo_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, old) = registered_pack(temp.path());
+    let new = temp.path().join("x2");
+    fs::rename(&old, &new).unwrap();
+    let project = fs::read(new.join(".warden/project.toml")).unwrap();
+
+    let result = import(&new, false, &registry).await.unwrap();
+
+    assert_eq!(result.id, id);
+    assert!(!result.copied_id_replaced);
+    assert!(result.relocated);
+    assert_eq!(fs::read(new.join(".warden/project.toml")).unwrap(), project);
+    assert_only_record(temp.path(), id, &new);
+}
+
+#[tokio::test]
+async fn abrir_so_para_leitura_a_pasta_movida_mantem_o_mesmo_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, old) = registered_pack(temp.path());
+    let repo = PackRepo::init(
+        &old,
+        InitialPoint::Imported,
+        &Identity::for_pack("Vale", None),
+        Moment::now_utc(),
+    )
+    .unwrap();
+    drop(repo);
+    let repo = git2::Repository::open(&old).unwrap();
+    let commit = repo.head().unwrap().target().unwrap();
+    repo.set_head_detached(commit).unwrap();
+    drop(repo);
+    let new = temp.path().join("x2");
+    fs::rename(&old, &new).unwrap();
+
+    let result = import(&new, false, &registry).await.unwrap();
+
+    assert!(result.read_only_reason.is_some());
+    assert_eq!(result.id, id);
+    assert!(!result.copied_id_replaced);
+    assert!(result.relocated);
+    assert_only_record(temp.path(), id, &new);
+}
+
+#[tokio::test]
+async fn copia_com_o_original_presente_ganha_outro_id_e_nao_mexe_no_registro_dele() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, original) = registered_pack(temp.path());
+    let copy = temp.path().join("copia");
+    copy_dir(&original, &copy);
+
+    let result = import(&copy, false, &registry).await.unwrap();
+
+    assert!(result.copied_id_replaced);
+    assert!(!result.relocated);
+    assert_ne!(result.id, id);
+    assert_eq!(registry.records().len(), 2);
+    assert_eq!(registry.get(id).unwrap().path, original);
+    assert_eq!(registry.get(result.id).unwrap().last_test, None);
 }
 
 fn copy_dir(from: &Path, to: &Path) {

@@ -21,6 +21,7 @@ function imported(overrides: Partial<ImportedPack> = {}): ImportedPack {
     id: PACK_ID,
     path: FOLDER,
     copiedIdReplaced: false,
+    relocated: false,
     requiredIgnoreAdded: [],
     readOnlyReason: null,
     ...overrides,
@@ -235,6 +236,21 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
         'Este pack é uma cópia de outro da lista e ganhou um identificador novo. Os dois têm testes separados.',
       ),
     ).toBeDefined();
+  });
+
+  it('T04: pasta movida de um pack da lista avisa que é o mesmo pack', async () => {
+    const user = userEvent.setup();
+    openBackend(makeImportPreview(), {
+      pack_import: () => imported({ relocated: true }),
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Abrir pack' }));
+    expect(
+      await screen.findByText(
+        'Este pack já estava na lista, e a pasta antiga dele não existe mais. O Warden passou a usar esta pasta.',
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/é uma cópia de outro da lista/)).toBeNull();
   });
 
   it('git em estado só de leitura: avisa, não oferece limpar e abre só para leitura', async () => {

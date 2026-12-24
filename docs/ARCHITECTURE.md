@@ -1021,7 +1021,7 @@ server-overrides/                     (opcional) arquivos só do pacote para ser
 
 `.warden/` é versionado no git e ignorado pelo packwiz. Dados de máquina **nunca** ficam em `.warden/`: as preferências de teste de cada pack (memória, Java escolhido, argumentos JVM) ficam em `packs.json`, e as escolhas de opcionais, a linha de base e as sessões ficam em `instances/<id>/state/`. Assim, ajustar a memória do teste não conta como alteração não salva do pack.
 
-`PackId` é um ULID gerado na criação/importação e gravado em `.warden/project.toml`; instâncias, caches e registros usam esse id, não o caminho.
+`PackId` é um ULID gerado na criação/importação e gravado em `.warden/project.toml`; instâncias, caches e registros usam esse id, não o caminho. Ao abrir uma pasta com o id de um pack registrado (`pack_import`): se a pasta registrada ainda existe, é uma cópia e ganha id novo (`copiedIdReplaced`); se não existe mais, é o mesmo pack movido, e o registro passa a apontar para a pasta nova com o mesmo id (`relocated`).
 
 ## 14. Segredos
 

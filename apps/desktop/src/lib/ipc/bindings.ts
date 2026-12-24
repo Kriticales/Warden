@@ -4977,6 +4977,11 @@ export type ImportedPack = {
 	path: string,
 	/**  Um ID de uma cópia foi substituído. */
 	copiedIdReplaced: boolean,
+	/**
+	 *  A pasta é de um pack da lista cuja pasta antiga sumiu: o registro dele passou a apontar
+	 *  para ela, com o mesmo identificador.
+	 */
+	relocated: boolean,
 	/**  Linhas acrescentadas ao bloco obrigatório. */
 	requiredIgnoreAdded: string[],
 	/**  Estado somente leitura do git. */
