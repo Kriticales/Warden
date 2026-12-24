@@ -9,8 +9,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use warden_ai::conversation::{AiSymptom, ConversationOrigin, PasteSite};
 use warden_ai::evidence::ClaimStatus;
+use warden_ai::providers::AiProvider;
 use warden_ai::tools::{AiPermissions, ToolSource as _};
 use warden_core::CancellationToken;
+use warden_secrets::SecretKind;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -23,9 +25,9 @@ use crate::ai_tools::tests::{
     set_player, setup,
 };
 use crate::commands::ai::{
-    AiStandalonePreviewRequest, AiStandaloneSource, remember_pick, standalone_delete_impl,
-    standalone_get_impl, standalone_list_impl, standalone_preview_impl, standalone_run_impl,
-    standalone_send_impl, standalone_start_impl,
+    AiStandalonePreviewRequest, AiStandaloneSource, provider_set_impl, remember_pick,
+    standalone_delete_impl, standalone_get_impl, standalone_list_impl, standalone_preview_impl,
+    standalone_run_impl, standalone_send_impl, standalone_start_impl,
 };
 use crate::error::{AppError, AppErrorCode, ErrorCode};
 use crate::state::tests::test_state;
@@ -593,6 +595,35 @@ async fn perguntas_sem_pack_vao_e_ficam_guardadas_sem_dados_pessoais() {
     assert!(last_user_text(&sent[0]).contains(&note), "{note}");
     assert_markers(&view.turns[1].question);
     assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// "Tentar de novo" com outro motivo de falha: a pergunta mostra o de agora.
+#[tokio::test]
+async fn tentar_de_novo_sem_pack_mostra_o_motivo_desta_tentativa() {
+    let setup = setup(Box::new(|_, _| unreachable!("sem chave, nada vai à IA"))).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let preview = standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+        .await
+        .unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    setup.state.secrets.remove(SecretKind::Gemini).unwrap();
+    for (active, domain, code) in [
+        (AiProvider::Openai, "ai", "PROVIDER_KEY_MISSING"),
+        (AiProvider::Gemini, "secrets", "NOT_CONFIGURED"),
+    ] {
+        provider_set_impl(&setup.state, active).unwrap();
+        standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+        let view = standalone_get_impl(&setup.state, &id).unwrap();
+        let failure = view.turns[0].failure.as_ref().unwrap();
+        assert_eq!(
+            (failure.domain.as_str(), failure.code.as_str()),
+            (domain, code)
+        );
+    }
 }
 
 #[tokio::test]

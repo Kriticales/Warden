@@ -1189,6 +1189,13 @@ async fn ca_t14_21_conversa_fica_no_provedor_em_que_comecou() {
         .unwrap_err();
     assert_eq!(code_of(&error)["domain"], "secrets");
     assert_eq!(setup.seen.lock().unwrap().len(), before);
+    // E a pergunta mostra o motivo desta tentativa, não o da anterior.
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    let failure = view.turns[2].failure.as_ref().unwrap();
+    assert_eq!(
+        (failure.domain.as_str(), failure.code.as_str()),
+        ("secrets", "NOT_CONFIGURED")
+    );
 }
 
 #[tokio::test]

@@ -1015,6 +1015,7 @@ pub(crate) async fn run_impl(
         hub: &state.ai,
         id: id.to_owned(),
     };
+    forget_last_failure(&mut conversation);
     notify(pack_id, id);
     let result = async {
         let key = conversation_key(state, conversation.provider)?;
@@ -1078,6 +1079,14 @@ pub(crate) async fn run_impl(
     drop(guard);
     notify(pack_id, id);
     result
+}
+
+/// Tira da pergunta pendente o motivo da falha anterior: o que ela tiver depois desta tentativa
+/// é desta tentativa. No arquivo, ele só muda na próxima gravação.
+fn forget_last_failure(conversation: &mut Conversation) {
+    if let Some(turn) = conversation.turns.last_mut() {
+        turn.failure = None;
+    }
 }
 
 /// O modelo da pergunta pendente feita com um modo e ainda sem modelo (uma pergunta nova no
@@ -1766,6 +1775,7 @@ pub(crate) async fn standalone_run_impl(
         hub: &state.ai,
         id: id.to_owned(),
     };
+    forget_last_failure(&mut conversation);
     notify(id);
     let result = async {
         let key = conversation_key(state, conversation.provider)?;
