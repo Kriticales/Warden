@@ -14,9 +14,10 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
-use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError};
+use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError, NoProgress};
 use warden_http::{
-    Error, HeaderName, HostPolicy, HttpClient, HttpConfig, HttpErrorCode, ManualTimer, Url, nonzero,
+    DownloadRequest, Error, HeaderName, HostPolicy, HttpClient, HttpConfig, HttpErrorCode,
+    ManualTimer, Url, nonzero,
 };
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -709,6 +710,28 @@ async fn tempo_esgotado_no_corpo_e_repetido_uma_vez_so() {
     assert!(matches!(error, Error::Timeout { .. }), "{error}");
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
+}
+
+/// O estado de cada operação vai embutido no de quem a espera, até o comando do app; o clippy
+/// (`large_futures`) recusa os que passam de 16 KB. O que é grande fica no heap, aqui na origem.
+#[test]
+fn leitura_e_download_ocupam_pouco_no_estado_de_quem_espera() {
+    const LIMIT: usize = 1024;
+    let (client, _) = client();
+    let link = Url::parse("https://exemplo.invalid/a.jar").unwrap();
+    let download = DownloadRequest::new(link.clone(), "a.jar");
+    let sizes = [
+        ("bytes", size_of_val(&client.get(link.clone()).bytes())),
+        (
+            "json",
+            size_of_val(&client.get(link).json::<serde_json::Value>()),
+        ),
+        (
+            "download",
+            size_of_val(&client.download(&download, &NoProgress, None)),
+        ),
+    ];
+    assert!(sizes.iter().all(|(_, size)| *size <= LIMIT), "{sizes:?}");
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {

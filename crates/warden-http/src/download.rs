@@ -179,11 +179,12 @@ impl HttpClient {
             .any(|hash| hash.format == HashFormat::Md5);
         let mut state = read_existing_part(&part, with_md5).await?;
         loop {
-            let fetched = self
-                .fetch_part(request, &part, state, with_md5, progress, cancel)
-                .await?;
+            // No heap, para o estado do download não ir embutido no de todos os que o esperam.
+            let fetched =
+                Box::pin(self.fetch_part(request, &part, state, with_md5, progress, cancel))
+                    .await?;
             let leftover = fetched.state.leftover;
-            match finish(request, &part, fetched).await {
+            match Box::pin(finish(request, &part, fetched)).await {
                 Err(error @ (Error::HashMismatch { .. } | Error::SizeMismatch { .. }))
                     if leftover =>
                 {

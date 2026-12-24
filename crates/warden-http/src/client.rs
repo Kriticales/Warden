@@ -293,12 +293,14 @@ impl Request {
     /// Manda e lê o corpo inteiro (até o limite). Uma queda no meio do corpo é repetida como a
     /// falha de conexão.
     pub async fn bytes(mut self) -> Result<Vec<u8>> {
-        self.receive().await
+        // No heap: o estado da leitura é grande e iria embutido no de todos os que a esperam,
+        // até os comandos do app (`large_futures`).
+        Box::pin(self.receive()).await
     }
 
     /// Manda e lê o corpo como JSON, com as mesmas novas tentativas de [`Request::bytes`].
     pub async fn json<T: DeserializeOwned>(mut self) -> Result<T> {
-        let body = self.receive().await?;
+        let body = Box::pin(self.receive()).await?;
         serde_json::from_slice(&body).map_err(|e| Error::InvalidResponse {
             host: host_of(&self.url).unwrap_or_default(),
             url: self.url.to_string(),
