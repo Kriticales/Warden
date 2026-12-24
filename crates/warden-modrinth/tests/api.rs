@@ -5,8 +5,8 @@
 // (o `clippy.toml` só os libera dentro das funções `#[test]`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -305,15 +305,27 @@ async fn modrinth_lento_nao_segura_os_vencidos() {
 async fn vencido_servido_e_renovado_em_segundo_plano() {
     let s = setup().await;
     let ids = stale_projects(&s, 1).await;
+    // A resposta fica presa até o `drop(release)`: a primeira leitura acontece com a renovação em
+    // curso, por mais rápida que seja a máquina. O servidor roda numa thread só dele, então
+    // segurá-lo não trava o teste; se o teste falhar antes, soltar o `release` também o libera.
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let answer = json!([project_json(&ids[0], "nova")]).to_string();
     Mock::given(path("/v2/projects"))
-        .respond_with(json_fixture(
-            &json!([project_json(&ids[0], "nova")]).to_string(),
-        ))
+        .respond_with(move |_: &Request| {
+            held.lock().unwrap().recv().unwrap_err();
+            json_fixture(&answer)
+        })
         .mount(&s.server)
         .await;
     let hurried = s.client.clone().with_stale_wait(Duration::ZERO);
-    let before = hurried.projects(&ids, None).await.unwrap();
+    // O limite só existe para o teste falhar em vez de travar.
+    let before = tokio::time::timeout(Duration::from_secs(15), hurried.projects(&ids, None))
+        .await
+        .expect("a primeira leitura esperou o Modrinth")
+        .unwrap();
     assert_eq!(before[0].description, "antiga");
+    drop(release);
     let cache = s.client.cache().unwrap();
     tokio::time::timeout(PATIENT, async {
         while !cache.project(&ids[0]).await.unwrap().unwrap().fresh {
