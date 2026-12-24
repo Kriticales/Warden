@@ -304,4 +304,19 @@ describe('Ajustes do teste neste computador (T11)', () => {
       }).disabled,
     ).toBe(false);
   });
+
+  it('sem instância, "Feche o jogo antes" não aparece: não há o que recriar', async () => {
+    const { backend, row, dialog } = await openTestSettings(makeChoice(DECISIONS.forge1201));
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'preparing'));
+    });
+    expect(useTestStore.getState().game?.packId).toBe(row.id);
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Recriar instância de teste…',
+    });
+    expect(within(dialog).getByText('A instância é criada no primeiro teste.')).toBeDefined();
+    expect(button.disabled).toBe(true);
+    expect(within(dialog).queryByText('Feche o jogo antes')).toBeNull();
+    expect(button.getAttribute('aria-describedby')).toBeNull();
+  });
 });

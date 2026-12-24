@@ -491,6 +491,8 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
   const { t } = useTranslation('editor');
   const { t: tt } = useTranslation('teste');
   const gameHere = useGame()?.packId === packId;
+  // Sem instância, o botão já está bloqueado por outro motivo: fechar o jogo não o libera.
+  const blockedByGame = view.instanceExists && gameHere;
   const blockedId = useId();
   const recreate = useRecreateInstance(packId);
   const [keepWorlds, setKeepWorlds] = useState(true);
@@ -514,7 +516,7 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
               size="sm"
               icon={RotateCcw}
               disabled={!view.instanceExists || gameHere}
-              aria-describedby={gameHere ? blockedId : undefined}
+              aria-describedby={blockedByGame ? blockedId : undefined}
             >
               {t('ajustesTeste.recriar')}
             </Button>
@@ -542,7 +544,7 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
           ) : null}
         </ConfirmDialog>
       </div>
-      {gameHere ? (
+      {blockedByGame ? (
         <p className="t-xs t-3" id={blockedId}>
           {tt('menu.comJogoAberto')}
         </p>
