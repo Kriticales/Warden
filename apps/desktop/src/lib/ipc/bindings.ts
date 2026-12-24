@@ -2065,10 +2065,10 @@ export type CaptureChange =
 /**  Sumiu. */
 "removed";
 
-/**  O arquivo do pack mudou durante o teste (CA-T15-05). */
+/**  O arquivo do pack é diferente do que o teste usou no início (CA-T15-05). */
 export type CaptureConflict = {
 	/**
-	 *  O que mudou no pack desde o início do teste, por valor (formatos conhecidos; no
+	 *  O que o pack tem de diferente do início do teste, por valor (formatos conhecidos; no
 	 *  `options.txt`, as chaves).
 	 */
 	packValues: CaptureValue[],
@@ -2101,7 +2101,7 @@ export type CaptureFileView = {
 	 *  "Trazer" para conferir que o pack não mudou depois.
 	 */
 	packSha256: string | null,
-	/**  O conflito, se o arquivo também mudou no pack durante o teste. */
+	/**  O conflito, se o arquivo do pack também é diferente do início do teste. */
 	conflict: CaptureConflict | null,
 };
 

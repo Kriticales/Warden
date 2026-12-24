@@ -394,6 +394,130 @@ async fn conflito_de_tres_vias_quando_pack_e_jogo_mudam() {
     assert!(keep.writes.is_empty());
 }
 
+const LIMITS: &str = "config/limites.toml";
+
+/// Confere que a edição do pack (`a = 5`) aparece como conflito e que "Juntar as duas" fica com
+/// ela e com a mudança do jogo (`b = 2`). A instância começou o teste com `a = 1`, `b = 1`.
+fn assert_pack_edit_survives(lab: &Lab) {
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.group, CaptureGroup::PackConfig);
+    let conflict = view.files[0].conflict.clone().expect("conflito");
+    assert!(conflict.mergeable);
+    assert_eq!(conflict.pack_values.len(), 1);
+    assert_eq!(conflict.pack_values[0].key, "a");
+    assert_eq!(conflict.pack_values[0].before.as_deref(), Some("1"));
+    assert_eq!(conflict.pack_values[0].after.as_deref(), Some("5"));
+    let plan = plan_apply(
+        &lab.instance,
+        &lab.pack,
+        &CaptureApplyRequest {
+            session_id: "sessao-1".into(),
+            files: vec![CaptureDecision {
+                path: LIMITS.into(),
+                resolution: CaptureResolution::Merge,
+                expected_pack_sha256: view.files[0].pack_sha256.clone(),
+            }],
+            option_keys: Vec::new(),
+            expected_options_sha256: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.writes[LIMITS], b"a = 5\nb = 2\n");
+}
+
+/// instance-2: com `preserve = true`, a cópia do pack não atualiza a instância, e o teste começa
+/// com a versão antiga do arquivo.
+#[tokio::test]
+async fn conflito_quando_o_preserve_deixou_a_instancia_com_a_versao_antiga() {
+    let pack = base_pack().with_preserved(LIMITS, "a = 1\nb = 1\n");
+    let lab = Lab::new(&pack).await;
+    pack.with_preserved(LIMITS, "a = 5\nb = 1\n")
+        .write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.materialize().await;
+    assert_eq!(fs::read(lab.game(LIMITS)).unwrap(), b"a = 1\nb = 1\n");
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    assert_pack_edit_survives(&lab);
+}
+
+/// instance-2: a config foi salva no pack durante a preparação do teste, depois da cópia e antes
+/// da linha de base.
+#[tokio::test]
+async fn conflito_quando_o_pack_mudou_entre_a_copia_e_a_linha_de_base() {
+    let lab = Lab::new(&base_pack().with_file(LIMITS, "a = 1\nb = 1\n")).await;
+    fs::write(lab.pack.join(LIMITS), "a = 5\nb = 1\n").unwrap();
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    assert_pack_edit_survives(&lab);
+}
+
+/// instance-2: sem comparação por valor (script) ou com o arquivo apagado de um dos lados, o
+/// conflito aparece, mas não dá para juntar.
+#[tokio::test]
+async fn instancia_antiga_sem_como_juntar_ainda_e_conflito() {
+    const SCRIPT: &str = "kubejs/server_scripts/receitas.js";
+    const GONE_IN_PACK: &str = "config/sai-do-pack.toml";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(LIMITS, "a = 1\n")
+            .with_file(GONE_IN_PACK, "a = 1\n"),
+    )
+    .await;
+    fs::write(lab.pack.join(SCRIPT), "// editado no pack\n").unwrap();
+    fs::write(lab.pack.join(LIMITS), "a = 5\n").unwrap();
+    fs::remove_file(lab.pack.join(GONE_IN_PACK)).unwrap();
+    lab.baseline();
+    lab.play_write(SCRIPT, b"// editado no jogo\n");
+    lab.play_write(GONE_IN_PACK, b"a = 2\n");
+    fs::remove_file(lab.game(LIMITS)).unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<bool>> = view
+        .files
+        .iter()
+        .map(|file| {
+            let mergeable = file.conflict.as_ref().map(|conflict| conflict.mergeable);
+            (file.file.path.as_str(), mergeable)
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([
+            (LIMITS, Some(false)),
+            (GONE_IN_PACK, Some(false)),
+            (SCRIPT, Some(false)),
+        ])
+    );
+}
+
+/// instance-2: a instância antiga só é conflito se trazer o arquivo do jogo apagaria algum valor
+/// do pack.
+#[tokio::test]
+async fn sem_conflito_quando_o_pack_tem_os_mesmos_valores_da_instancia() {
+    const BACK: &str = "config/voltou.toml";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(LIMITS, "a = 1\nb = 1\n")
+            .with_file(BACK, "a = 1\nb = 1\n"),
+    )
+    .await;
+    // Um só com a formatação diferente; o outro editado e devolvido durante o teste.
+    fs::write(lab.pack.join(LIMITS), "# nota\nb = 1\na = 1\n").unwrap();
+    fs::write(lab.pack.join(BACK), "a = 5\nb = 1\n").unwrap();
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    lab.play_write(BACK, b"a = 1\nb = 2\n");
+    fs::write(lab.pack.join(BACK), "a = 1\nb = 1\n").unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 2);
+    for file in &view.files {
+        assert!(file.conflict.is_none(), "{file:?}");
+    }
+}
+
 #[tokio::test]
 async fn sem_conflito_quando_so_o_jogo_mudou() {
     let lab = Lab::new(&base_pack()).await;

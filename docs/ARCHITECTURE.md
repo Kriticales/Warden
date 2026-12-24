@@ -603,7 +603,7 @@ Mesma semântica do packwiz-installer, implementada em Rust (`warden-instance`):
 4. Classificar a origem: alterado e presente no `manifest.json` → "veio do pack"; novo → "gerado"; `saves/*/serverconfig/*` → "config de mundo"; `mods/*.jar` → identificar por hash (Modrinth `sha1`/`sha512`, CurseForge murmur2); etc. (SPEC T15).
 5. `options.txt`: diff por chave; chaves voláteis nunca aparecem: `version`, `lastServer`, `fullscreen`, `fullscreenResolution`, `overrideWidth`, `overrideHeight`, `tutorialStep`, `joinedFirstServer`, `onboardAccessibility`, `skipMultiplayerWarning`, `incompatibleResourcePacks`, `soundDevice`.
 6. Aplicar no pack: só os itens escolhidos, por `PackTransaction` (§6.5); `options.txt` é editado chave a chave.
-7. Conflito de três vias: base = linha de base, "pack" = arquivo atual do pack, "instância" = arquivo atual da instância.
+7. Conflito de três vias: base = linha de base (o arquivo da instância no início do teste), "pack" = arquivo atual do pack, "instância" = arquivo atual da instância. Há conflito quando o pack atual é diferente da base, tenha ele mudado com o jogo aberto ou antes (instância que começou o teste com uma versão antiga: `preserve = true`, ou config salva entre a cópia do pack e a linha de base). Se o pack não mudou durante o teste e só a formatação dele difere da base, não há conflito. No `options.txt`, que é trazido chave a chave, conta só o que mudou no pack desde o início do teste.
 
 ### 8.4 Sempre ignorados na captura
 

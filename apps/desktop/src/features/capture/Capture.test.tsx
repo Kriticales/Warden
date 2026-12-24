@@ -331,9 +331,7 @@ describe('conflito de três vias (CA-T15-05)', () => {
     const user = userEvent.setup();
     const block = await openResult(url);
     expect(within(block).getByText('O mesmo arquivo mudou no pack e no jogo')).toBeDefined();
-    expect(
-      await within(block).findByText('No pack (você editou depois que o teste começou)'),
-    ).toBeDefined();
+    expect(await within(block).findByText('No pack (diferente do início do teste)')).toBeDefined();
     expect(within(block).getByText('No jogo (mudou durante o teste)')).toBeDefined();
     const choices = within(block).getByRole('group', {
       name: 'O que fazer com config/create-common.toml',
