@@ -1,6 +1,8 @@
 //! Alarmes falsos das regras: cada caso traz o mod bom que não pode ser acusado e o problema
 //! verdadeiro que continua sendo. Os jars vêm do corpus real da `warden-jarmeta`.
 
+use warden_jarmeta::{DescriptorKind, VersionRange};
+
 use super::*;
 use crate::{Severity, SuggestedFix};
 
@@ -122,4 +124,42 @@ fn mod_compilado_para_java_mais_novo_continua_erro() {
         java[0].fixes(),
         [SuggestedFix::ChangeJava { major: Some(21) }]
     );
+}
+
+fn with_mcversion(text: &str) -> PackItem {
+    let mut item = item("antigo", Loader::Forge);
+    let meta = &mut item.jar.as_mut().unwrap().mods[0];
+    meta.source = DescriptorKind::McmodInfo;
+    meta.minecraft = Some(VersionRange::Exact {
+        version: text.into(),
+    });
+    item
+}
+
+/// O `mcversion` é texto livre, que o Forge antigo não confere: `AppleSkin` e Baubles da 1.12.2
+/// escrevem "1.12".
+#[test]
+fn mcversion_da_mesma_linha_nao_bloqueia() {
+    for name in ["appleskin", "baubles"] {
+        let jar = corpus(&format!("forge-1.12.2-{name}"));
+        let wrong = found(forge_1122(), vec![jar], "E_MCVERSION");
+        assert!(wrong.is_empty(), "{name}: {wrong:?}");
+    }
+    for text in ["1.8-1.12.2", "1.12.2-14.23.5.2864", "[1.12,1.13)", "1.12.x"] {
+        let wrong = found(forge_1122(), vec![with_mcversion(text)], "E_MCVERSION");
+        assert!(wrong.is_empty(), "{text}: {wrong:?}");
+    }
+}
+
+#[test]
+fn mcversion_de_outra_linha_continua_erro_e_de_outra_correcao_e_aviso() {
+    for (text, severity) in [
+        ("1.7.10", Severity::Error),
+        ("1.11.2", Severity::Error),
+        ("1.12.1", Severity::Warning),
+    ] {
+        let wrong = found(forge_1122(), vec![with_mcversion(text)], "E_MCVERSION");
+        assert_eq!(wrong.len(), 1, "{text}: {wrong:?}");
+        assert_eq!(wrong[0].severity(), severity, "{text}");
+    }
 }

@@ -664,13 +664,18 @@ fn inspect_mod(
             {
                 continue;
             }
+            // O `mcversion` de outra correção da mesma linha (1.12.1 na 1.12.2) é só um aviso: o
+            // Forge antigo não confere esse campo.
             let acceptable = rule == "E_MCVERSION"
-                && input
-                    .pack
-                    .acceptable_game_versions
-                    .iter()
-                    .filter_map(|v| for_fabric(v, input.pack.minecraft_release_target.as_deref()))
-                    .any(|v| matches_range(range, &v, flavor) == Some(true));
+                && (range.same_minecraft_line(&version)
+                    || input
+                        .pack
+                        .acceptable_game_versions
+                        .iter()
+                        .filter_map(|v| {
+                            for_fabric(v, input.pack.minecraft_release_target.as_deref())
+                        })
+                        .any(|v| matches_range(range, &v, flavor) == Some(true)));
             let mut finding = single(
                 rule,
                 if acceptable {

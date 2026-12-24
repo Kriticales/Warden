@@ -3,7 +3,8 @@
 //! - Fabric e Quilt: predicados do Fabric; uma lista é um OU entre predicados
 //!   ([`crate::version::fabric`]).
 //! - Forge, NeoForge e `@Mod.dependencies`: faixas Maven ([`crate::version::maven`]).
-//! - `mcmod.info`: `mcversion` é uma versão exata.
+//! - `mcmod.info`: `mcversion` é texto livre, que o Forge antigo não confere; "1.12" vale para a
+//!   linha 1.12 inteira.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ pub enum VersionRange {
         /// Especificação da faixa.
         spec: String,
     },
-    /// Versão exata (`mcversion` do `mcmod.info`).
+    /// Versão declarada em texto livre (`mcversion` do `mcmod.info`).
     Exact {
         /// A versão.
         version: String,
@@ -115,7 +116,7 @@ impl VersionRange {
     pub fn matches_with(&self, version: &str, flavor: MavenFlavor) -> Result<bool, RangeError> {
         match self {
             Self::Any => Ok(true),
-            Self::Exact { version: expected } => Ok(expected == version),
+            Self::Exact { version: declared } => Ok(declared_matches(declared, version)),
             Self::Fabric { predicates } => {
                 let fabric_error = |spec: &str, message: String| RangeError {
                     dialect: RangeDialect::Fabric,
@@ -141,6 +142,64 @@ impl VersionRange {
                 Ok(range.contains_text(version))
             }
         }
+    }
+
+    /// `true` se o `mcversion` declarado é da mesma linha do Minecraft que `version` (1.12.1 e
+    /// 1.12.2), mesmo em outra correção. Sempre `false` nas faixas que o loader confere.
+    #[must_use]
+    pub fn same_minecraft_line(&self, version: &str) -> bool {
+        let (Self::Exact { version: declared }, Some(target)) =
+            (self, LegacyRelease::parse(version))
+        else {
+            return false;
+        };
+        LegacyRelease::all_in(declared).any(|release| release.minor == target.minor)
+    }
+}
+
+/// Avalia o `mcversion`: serve se alguma versão citada no texto servir, ou se o texto não citar
+/// nenhuma versão do Minecraft.
+fn declared_matches(declared: &str, version: &str) -> bool {
+    if declared == version {
+        return true;
+    }
+    let Some(target) = LegacyRelease::parse(version) else {
+        return false;
+    };
+    let mut releases = LegacyRelease::all_in(declared).peekable();
+    releases.peek().is_none() || releases.any(|release| release.covers(target))
+}
+
+/// Versão `1.x` ou `1.x.y` do Minecraft, as que existem na época do `mcmod.info`.
+#[derive(Debug, Clone, Copy)]
+struct LegacyRelease {
+    minor: u32,
+    patch: Option<u32>,
+}
+
+impl LegacyRelease {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.strip_prefix("1.")?.split('.');
+        let minor = parts.next()?.parse().ok()?;
+        let patch = match parts.next() {
+            Some(patch) => Some(patch.parse().ok()?),
+            None => None,
+        };
+        parts.next().is_none().then_some(Self { minor, patch })
+    }
+
+    /// As versões citadas num texto livre (`1.8-1.12.2`, `[1.12,1.13)`, `1.12.x`).
+    fn all_in(text: &str) -> impl Iterator<Item = Self> {
+        text.split(|c: char| !c.is_ascii_digit() && c != '.')
+            .filter_map(|piece| Self::parse(piece.trim_matches('.')))
+    }
+
+    /// `1.12` vale para toda a linha 1.12; `1.12.1`, só para ela.
+    fn covers(self, target: Self) -> bool {
+        self.minor == target.minor
+            && self
+                .patch
+                .is_none_or(|patch| patch == target.patch.unwrap_or(0))
     }
 }
 
@@ -174,6 +233,42 @@ mod tests {
             VersionRange::maven("[1.20.1,1.21)").matches("1.21"),
             Ok(false)
         );
+    }
+
+    /// O `mcversion` é texto livre, que nenhum loader confere (jars reais escrevem "1.12").
+    #[test]
+    fn mcversion_vale_para_a_linha_e_aceita_texto_livre() {
+        let accepts = |text: &str, version: &str| {
+            VersionRange::Exact {
+                version: text.into(),
+            }
+            .matches(version)
+            .expect("mcversion não tem faixa inválida")
+        };
+        for (text, version) in [
+            ("1.12", "1.12.2"),
+            ("1.12", "1.12"),
+            ("1.7", "1.7.10"),
+            ("1.12.x", "1.12.2"),
+            ("1.12.2-14.23.5.2864", "1.12.2"),
+            ("1.8-1.12.2", "1.12.2"),
+            ("Minecraft 1.12.1, 1.12.2", "1.12.2"),
+            // Sem versão reconhecível, nada a acusar.
+            ("@MCVERSION@", "1.12.2"),
+            ("14.23.5.2864", "1.12.2"),
+        ] {
+            assert!(accepts(text, version), "{text} em {version}");
+        }
+        for (text, version) in [
+            ("1.12", "1.11.2"),
+            ("1.12", "1.120"),
+            ("1.12", "1.1"),
+            ("1.12.1", "1.12.2"),
+            ("1.12.2", "1.12"),
+            ("1.7.10", "1.12.2"),
+        ] {
+            assert!(!accepts(text, version), "{text} em {version}");
+        }
     }
 
     #[test]

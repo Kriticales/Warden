@@ -1051,6 +1051,13 @@ mod tests {
             report.incompatible[..],
             [Incompatibility::Minecraft { .. }]
         ));
+        // O Baubles real da 1.12.2 declara `mcversion` "1.12".
+        let baubles = zip_of(&[(
+            "mcmod.info",
+            corpus("forge-1.12.2-baubles/mcmod.info").as_bytes(),
+        )]);
+        let report = read_content(&baubles, "baubles.jar", &target("1.12.2", Loader::Forge));
+        assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
     }
 
     #[test]

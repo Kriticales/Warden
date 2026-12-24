@@ -668,7 +668,7 @@ Regras (códigos estáveis):
 | Código | Regra | Gravidade | Fonte |
 |---|---|---|---|
 | `E_LOADER` | Jar sem metadados do loader do pack, ou versão da plataforma sem o loader. Mods `forge` em NeoForge 1.20.1 são aceitos; em ≥ 1.20.2, erro pela API (tags sem `neoforge`) e pelo jar sem `neoforge.mods.toml`, num achado só (§6.2, ADR-0061). Correções: "Trocar pela versão certa" (itens do Modrinth e da CurseForge) e "Remover". | erro | jar + API |
-| `E_MCVERSION` | Versão do Minecraft fora do que o mod declara (`depends.minecraft`, `versionRange`, `acceptedMinecraftVersions`, `mcversion`, `game_versions`). Se a versão estiver em `acceptable-game-versions`, vira aviso. | erro/aviso | jar + API |
+| `E_MCVERSION` | Versão do Minecraft fora do que o mod declara (`depends.minecraft`, `versionRange`, `acceptedMinecraftVersions`, `mcversion`, `game_versions`). Se a versão estiver em `acceptable-game-versions`, vira aviso. O `mcversion` é texto livre que o Forge antigo não confere: "1.12" vale para a linha 1.12 inteira, outra correção da mesma linha (1.12.1 na 1.12.2) é aviso e outra linha é erro. | erro/aviso | jar + API |
 | `E_LOADERVERSION` | Versão do loader do pack fora da faixa exigida (`fabricloader`, `loaderVersion`, dependência `forge`/`neoforge`). | erro | jar |
 | `E_MISSING_DEP` | Dependência obrigatória ausente, considerando `provides` e jars aninhados, e o lado da dependência. | erro | jar + API |
 | `E_DEP_VERSION` | Dependência presente fora da faixa (inclui opcional presente fora da faixa no Forge/NeoForge). | erro | jar |
