@@ -350,6 +350,27 @@ describe('menu ▾ e instância de teste', () => {
     expect(await screen.findByText('2 mundos de teste apagados.')).toBeDefined();
   });
 
+  it('"Recriar instância de teste…" avisa que somem o histórico e a busca do culpado pausada', async () => {
+    const { url } = editorBackend({
+      handlers: {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+      },
+    });
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    const item = await screen.findByRole('menuitem', { name: /Recriar instância de teste/ });
+    await waitFor(() => {
+      expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    });
+    await user.click(item);
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Recriar a instância de teste?',
+    });
+    expect(dialog.textContent).toContain('o histórico de testes e travamentos');
+    expect(dialog.textContent).toContain('a busca do culpado pausada');
+  });
+
   it('sem instância, as ações da instância ficam indisponíveis e dizem por quê', async () => {
     const { url } = editorBackend();
     await openPack(url);

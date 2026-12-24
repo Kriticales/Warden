@@ -319,4 +319,22 @@ describe('Ajustes do teste neste computador (T11)', () => {
     expect(within(dialog).queryByText('Feche o jogo antes')).toBeNull();
     expect(button.getAttribute('aria-describedby')).toBeNull();
   });
+
+  it('"Recriar instância de teste…" avisa tudo o que some com a instância', async () => {
+    const { dialog, user } = await openTestSettings(
+      makeChoice(DECISIONS.forge1201),
+      {},
+      {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+      },
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Recriar instância de teste…' }));
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Recriar a instância de teste?',
+    });
+    expect(confirm.textContent).toContain('o histórico de testes e travamentos');
+    expect(confirm.textContent).toContain('a escolha dos mods opcionais');
+    expect(confirm.textContent).toContain('o mundo do teste com servidor');
+    expect(confirm.textContent).toContain('a busca do culpado pausada');
+  });
 });
