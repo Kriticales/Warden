@@ -141,7 +141,8 @@ export const buscaDoCulpado = {
     aconteceu: 'Aconteceu',
     naoAconteceu: 'Não aconteceu',
     naoDeu: 'Não deu para testar',
-    sozinho: 'Se o jogo travar, a rodada é marcada sozinha.',
+    sozinho:
+      'Responda antes de fechar o jogo: sem a resposta, a rodada não conta. Se o jogo travar, ela é marcada sozinha.',
   },
   pausada: {
     titulo: 'Busca pausada.',

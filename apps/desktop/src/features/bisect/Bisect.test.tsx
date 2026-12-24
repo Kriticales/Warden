@@ -404,6 +404,12 @@ describe('modo da busca na tela do teste', () => {
         'O jogo está aberto com 71 mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
       ),
     ).toBeDefined();
+    // Fechar o jogo antes da resposta faz a rodada não contar.
+    expect(
+      within(panel).getByText(
+        'Responda antes de fechar o jogo: sem a resposta, a rodada não conta. Se o jogo travar, ela é marcada sozinha.',
+      ),
+    ).toBeDefined();
     const user = userEvent.setup();
     expect(within(panel).getByRole('button', { name: 'Não aconteceu' })).toBeDefined();
     expect(within(panel).getByRole('button', { name: 'Não deu para testar' })).toBeDefined();
