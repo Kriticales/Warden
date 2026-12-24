@@ -247,7 +247,7 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     await user.click(await screen.findByRole('button', { name: 'Abrir pack' }));
     expect(
       await screen.findByText(
-        'Este pack já estava na lista, e a pasta antiga dele não existe mais. O Warden passou a usar esta pasta.',
+        'Este pack já estava na lista e mudou de lugar: a pasta antiga não tem mais este pack. O Warden passou a usar esta pasta.',
       ),
     ).toBeDefined();
     expect(screen.queryByText(/é uma cópia de outro da lista/)).toBeNull();

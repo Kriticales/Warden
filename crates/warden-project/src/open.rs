@@ -61,8 +61,8 @@ pub struct ImportedPack {
     pub path: PathBuf,
     /// Um ID de uma cópia foi substituído.
     pub copied_id_replaced: bool,
-    /// A pasta é de um pack da lista cuja pasta antiga sumiu: o registro dele passou a apontar
-    /// para ela, com o mesmo identificador.
+    /// A pasta é de um pack da lista que não está mais na pasta antiga: o registro dele passou
+    /// a apontar para ela, com o mesmo identificador.
     pub relocated: bool,
     /// Linhas acrescentadas ao bloco obrigatório.
     pub required_ignore_added: Vec<String>,
@@ -191,8 +191,23 @@ enum Origin {
     New,
     /// O pack da lista com o mesmo identificador continua na pasta dele: esta é uma cópia.
     Copy,
-    /// A pasta do pack da lista não existe mais: esta é a pasta dele, movida ou renomeada.
+    /// O pack da lista não está mais na pasta dele: esta é a pasta dele, movida ou renomeada.
     Moved,
+}
+
+/// Diz se a pasta registrada ainda é a do pack `id`. Mover um pack pode deixar a pasta antiga
+/// vazia, e outro pack pode ocupar o lugar. Na dúvida, ainda é: tomar uma cópia pelo original
+/// tiraria o original da lista.
+fn still_holds(path: &Path, id: PackId) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    match project_id(path) {
+        Ok(Some(found)) => found == id,
+        // Um pack aberto só para leitura entra na lista sem ganhar `project.toml`.
+        Ok(None) => path.join("pack.toml").try_exists().unwrap_or(true),
+        Err(_) => true,
+    }
 }
 
 /// Descobre a origem e o identificador com que a pasta entra na lista.
@@ -202,8 +217,7 @@ fn identify(original_id: Option<PackId>, registry: &Registry) -> (Origin, PackId
     };
     match registry.records().iter().find(|record| record.id == id) {
         None => (Origin::New, id),
-        // Mesmo critério de "Pasta não encontrada" em Meus packs.
-        Some(record) if record.path.is_dir() => (Origin::Copy, PackId::new()),
+        Some(record) if still_holds(&record.path, id) => (Origin::Copy, PackId::new()),
         Some(_) => (Origin::Moved, id),
     }
 }

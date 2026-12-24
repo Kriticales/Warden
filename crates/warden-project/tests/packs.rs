@@ -257,6 +257,7 @@ fn assert_only_record(root: &Path, id: PackId, path: &Path) {
     assert_eq!(records[0].extra["testSettings"]["mb"], 4096);
 }
 
+// CA-T04-06.
 #[tokio::test]
 async fn abrir_a_pasta_renomeada_de_um_pack_mantem_o_mesmo_pack() {
     let temp = tempfile::tempdir().unwrap();
@@ -274,6 +275,7 @@ async fn abrir_a_pasta_renomeada_de_um_pack_mantem_o_mesmo_pack() {
     assert_only_record(temp.path(), id, &new);
 }
 
+// CA-T04-06.
 #[tokio::test]
 async fn abrir_so_para_leitura_a_pasta_movida_mantem_o_mesmo_pack() {
     let temp = tempfile::tempdir().unwrap();
@@ -302,6 +304,7 @@ async fn abrir_so_para_leitura_a_pasta_movida_mantem_o_mesmo_pack() {
     assert_only_record(temp.path(), id, &new);
 }
 
+// CA-T04-03.
 #[tokio::test]
 async fn copia_com_o_original_presente_ganha_outro_id_e_nao_mexe_no_registro_dele() {
     let temp = tempfile::tempdir().unwrap();
@@ -309,8 +312,77 @@ async fn copia_com_o_original_presente_ganha_outro_id_e_nao_mexe_no_registro_del
     let copy = temp.path().join("copia");
     copy_dir(&original, &copy);
 
-    let result = import(&copy, false, &registry).await.unwrap();
+    assert_copy(&registry, id, &original, &copy).await;
+}
 
+// CA-T04-06: mover a pasta às vezes deixa a antiga para trás, vazia.
+#[tokio::test]
+async fn pasta_antiga_vazia_nao_faz_o_pack_movido_virar_copia() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, old) = registered_pack(temp.path());
+    let new = temp.path().join("x2");
+    fs::rename(&old, &new).unwrap();
+    fs::create_dir(&old).unwrap();
+
+    let result = import(&new, false, &registry).await.unwrap();
+
+    assert_eq!(result.id, id);
+    assert!(!result.copied_id_replaced);
+    assert!(result.relocated);
+    assert_only_record(temp.path(), id, &new);
+    assert!(old.is_dir(), "a pasta antiga não é apagada");
+}
+
+// CA-T04-06: a pasta antiga passou a ser de outro pack.
+#[tokio::test]
+async fn pasta_antiga_com_outro_pack_nao_faz_o_pack_movido_virar_copia() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, old) = registered_pack(temp.path());
+    let new = temp.path().join("x2");
+    fs::rename(&old, &new).unwrap();
+    copy_dir(&new, &old);
+    let other = project_toml(PackId::new());
+    fs::write(old.join(".warden/project.toml"), &other).unwrap();
+
+    let result = import(&new, false, &registry).await.unwrap();
+
+    assert_eq!(result.id, id);
+    assert!(!result.copied_id_replaced);
+    assert!(result.relocated);
+    assert_only_record(temp.path(), id, &new);
+    assert_eq!(
+        fs::read_to_string(old.join(".warden/project.toml")).unwrap(),
+        other
+    );
+}
+
+// CA-T04-03: um pack aberto só para leitura entra na lista sem ganhar `project.toml`.
+#[tokio::test]
+async fn copia_de_original_sem_project_toml_continua_copia() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, original) = registered_pack(temp.path());
+    let copy = temp.path().join("copia");
+    copy_dir(&original, &copy);
+    fs::remove_dir_all(original.join(".warden")).unwrap();
+
+    assert_copy(&registry, id, &original, &copy).await;
+}
+
+// CA-T04-03: na dúvida sobre a pasta registrada, a aberta é a cópia.
+#[tokio::test]
+async fn copia_de_original_com_project_toml_ilegivel_continua_copia() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, original) = registered_pack(temp.path());
+    let copy = temp.path().join("copia");
+    copy_dir(&original, &copy);
+    fs::write(original.join(".warden/project.toml"), "id = ").unwrap();
+
+    assert_copy(&registry, id, &original, &copy).await;
+}
+
+/// Abrir `copy` dá um identificador novo e deixa o registro do original como estava.
+async fn assert_copy(registry: &Registry, id: PackId, original: &Path, copy: &Path) {
+    let result = import(copy, false, registry).await.unwrap();
     assert!(result.copied_id_replaced);
     assert!(!result.relocated);
     assert_ne!(result.id, id);

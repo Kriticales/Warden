@@ -268,7 +268,7 @@ export const packs = {
     copia:
       'Este pack é uma cópia de outro da lista e ganhou um identificador novo. Os dois têm testes separados.',
     movido:
-      'Este pack já estava na lista, e a pasta antiga dele não existe mais. O Warden passou a usar esta pasta.',
+      'Este pack já estava na lista e mudou de lugar: a pasta antiga não tem mais este pack. O Warden passou a usar esta pasta.',
     obrigatorias: 'Linhas acrescentadas ao .packwizignore: {{linhas}}',
     limpos_one:
       '{{count}} arquivo limpo. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
