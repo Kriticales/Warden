@@ -207,6 +207,37 @@ async fn dois_redirect_no_mesmo_ponto_viram_aviso_que_nao_bloqueia() {
     );
 }
 
+/// Um opcional desligado não vai ao teste: a cópia dele que sobrou na instância não entra no
+/// aviso. Ligado de novo, entra.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opcional_desligado_com_copia_na_instancia_nao_vira_aviso() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let (a, b) = (mixin_jar("aaa", true), mixin_jar("bbb", true));
+    let path = "mods/bbb.pw.toml";
+    let (pack, _root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[("mods/aaa.jar", &a), (path, optional_bbb().as_bytes())],
+    )
+    .await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    fs::write(dirs.game_dir.join("mods/bbb.jar"), &b).unwrap();
+
+    let off = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(off.pass, CheckPass::Complete);
+    assert!(mixin_findings(&off).is_empty(), "{off:#?}");
+
+    let mut choices = warden_instance::OptionalChoices::default();
+    choices.set(path, true);
+    choices.save(&dirs.state_dir).unwrap();
+    let on = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(mixin_findings(&on).len(), 1, "{on:#?}");
+}
+
 /// No "Testar como o jogador recebe", o aviso lê a instância limpa, que tem o opcional desligado
 /// no teste normal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

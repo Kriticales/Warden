@@ -217,12 +217,13 @@ pub(crate) async fn check_test(
             let cache_dir = state.paths.cache_dir();
             let input = built.input;
             let root = snapshot.root.clone();
-            // Raio-x de mixins (D-10): "alteram o mesmo ponto do jogo", só aviso.
+            // Raio-x de mixins (D-10): "alteram o mesmo ponto do jogo", só aviso, e só dos mods
+            // que vão ao teste (a cópia de um opcional desligado pode ter sobrado na pasta).
             let xray = (input.pass == Pass::Complete).then(|| {
                 crate::commands::xray::PretestXray::in_game_dir(
                     state,
                     pack_id,
-                    &snapshot.items,
+                    &built.test_mods,
                     &snapshot.root,
                     target.game_dir(),
                 )

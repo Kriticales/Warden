@@ -247,6 +247,8 @@ pub(crate) struct Built {
     pub(crate) mod_paths: HashMap<String, String>,
     /// Mod id → nome declarado no jar.
     pub(crate) mod_names: HashMap<String, String>,
+    /// Os mods que a instância do teste recebe (vazio na passagem rápida).
+    pub(crate) test_mods: Vec<InventoryItem>,
 }
 
 impl Built {
@@ -278,6 +280,7 @@ pub(crate) async fn build_input(
 
     let mut pass = pass;
     let mut jars = HashMap::new();
+    let mut test_mods = Vec::new();
     if pass == Pass::Complete {
         // Só os mods que a instância do teste recebe: os só de servidor e, no teste normal, os
         // opcionais desligados e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um
@@ -301,7 +304,9 @@ pub(crate) async fn build_input(
             .map(|item| item.path.as_str())
             .filter(|path| !jars.contains_key(*path))
             .collect();
-        if !missing.is_empty() {
+        if missing.is_empty() {
+            test_mods = expected.into_iter().cloned().collect();
+        } else {
             tracing::info!(
                 mods = expected.len(),
                 ?missing,
@@ -351,6 +356,7 @@ pub(crate) async fn build_input(
         },
         mod_paths,
         mod_names,
+        test_mods,
     }))
 }
 
