@@ -48,6 +48,7 @@ import {
   dialogNamed,
   expectedFiles,
   exportAndWait,
+  openAddPage,
   openSection,
   saveFinal,
   stopGame,
@@ -296,9 +297,7 @@ describe('Fluxo completo: criar, adicionar, configurar, testar, salvar, publicar
   });
 
   it('3. Adicionar: a busca combinada mostra o Sodium uma vez, nas duas fontes; ele entra pelo Modrinth', async () => {
-    await dismissToasts();
-    await $('a=Adicionar').click();
-    await $('h1=Adicionar ao pack').waitForDisplayed();
+    await openAddPage(PACK);
     await $('input[type="search"]').setValue('sodium');
     await $('.trow*=Mod Só da CurseForge').waitForDisplayed({ timeout: 30_000 });
     // A fonte é a marca (quadrado e losango), com o nome para o leitor de tela.

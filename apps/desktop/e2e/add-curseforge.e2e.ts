@@ -28,6 +28,7 @@ import { seriousViolationSummaries } from './axe';
 import { CF_LINK, CHAVE_BOA, CHAVE_COM_ERRO, CHAVE_RECUSADA } from './mock-server/curseforge';
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { openAddPage } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -209,8 +210,7 @@ describe('Adicionar pela CurseForge (P1-10)', () => {
     await $('h1=Fixture Fabric').waitForDisplayed({ timeout: 60_000 });
     await $('h1=Mods').waitForDisplayed();
     await $('tr.modrow*=Lithium').waitForDisplayed({ timeout: 30_000 });
-    await $('a=Adicionar').click();
-    await $('h1=Adicionar ao pack').waitForDisplayed();
+    await openAddPage(PACK);
   });
 
   it('CA-T08-06: sem chave, só o Modrinth, com o aviso e nenhuma requisição à CurseForge', async () => {

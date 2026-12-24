@@ -4,7 +4,7 @@
  * completo (`full-flow.e2e.ts`, A-03) usar os mesmos, sem cópia. Nenhum espera com pausa fixa:
  * cada um espera a condição real na tela.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { $, $$, browser, expect } from '@wdio/globals';
@@ -23,6 +23,36 @@ export async function dialogNamed(title: string, ready: string, timeout = 60_000
     { timeout, timeoutMsg: `diálogo "${title}" com "${ready}" não apareceu` },
   );
   return dialog;
+}
+
+/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
+export async function clickStable(element: ReturnType<typeof $>): Promise<void> {
+  await dismissToasts();
+  await element.waitForClickable({ timeout: 30_000 });
+  await element.waitForStable({ timeout: 10_000 });
+  await element.click();
+}
+
+/**
+ * Espera a página de Mods de um pack recém-aberto parar de mudar de lugar: a lista (enquanto ela
+ * carrega, o cabeçalho da seção é outro elemento) e, se a pasta `pack` leva um `options.txt`, a
+ * faixa das configs pessoais (ADR-0067). A faixa vem de outra consulta, pode chegar depois da
+ * lista e empurra a página inteira para baixo: um clique calculado antes dela cai na faixa e se
+ * perde. O alvo parado (`clickStable`) não basta: antes de a faixa chegar, ele também está parado.
+ */
+export async function waitModsSettled(pack: string): Promise<void> {
+  await $('h1=Mods').waitForDisplayed({ timeout: 30_000 });
+  await $('tr.modrow').waitForDisplayed({ timeout: 30_000 });
+  if (existsSync(join(pack, 'options.txt'))) {
+    await $('section.pack-migrate').waitForDisplayed({ timeout: 30_000 });
+  }
+}
+
+/** Da página de Mods do pack aberto (a pasta `pack`), **Adicionar**, até a página abrir. */
+export async function openAddPage(pack: string): Promise<void> {
+  await waitModsSettled(pack);
+  await clickStable($('a=Adicionar'));
+  await $('h1=Adicionar ao pack').waitForDisplayed();
 }
 
 /** Abre uma seção do pack pela navegação lateral e espera o título dela. */
