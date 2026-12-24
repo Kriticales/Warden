@@ -188,6 +188,7 @@ pub async fn fix_with(
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut files = Vec::new();
     let mut folders = Vec::new();
+    let mut in_index = false;
     for relative in chosen {
         let finding = findings
             .iter()
@@ -198,6 +199,7 @@ pub async fn fix_with(
                     format!("item não encontrado na higiene: {relative}"),
                 )
             })?;
+        in_index |= finding.in_index;
         let path = resolve_inside(root, relative)
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
         if finding.is_dir {
@@ -226,19 +228,68 @@ pub async fn fix_with(
     for path in files.iter().filter(|path| in_safety_point.contains(*path)) {
         tx.delete(path)?;
     }
-    complete_ignore_files(root, &mut tx)?;
-    repo.create_safety_point(
-        &SafetyReason::HygieneCleanup,
-        &Identity::for_pack(author, None),
-        Moment::now_utc(),
-    )
-    .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-    tx.commit(packwiz, cancel).await?;
+    let ignore_changed = complete_ignore_files(root, &mut tx)?;
+    // Pasta já vazia: não há conteúdo a guardar nem índice a atualizar.
+    if !files.is_empty() || ignore_changed || in_index {
+        repo.create_safety_point(
+            &SafetyReason::HygieneCleanup,
+            &Identity::for_pack(author, None),
+            Moment::now_utc(),
+        )
+        .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+        tx.commit(packwiz, cancel).await?;
+    }
     // Só depois da transação: a Lixeira não entra na reversão dela.
-    if !to_trash.is_empty() {
-        trash_and_refresh(root, to_trash, packwiz, cancel, send_to_trash).await?;
+    let trashed = if to_trash.is_empty() {
+        Ok(())
+    } else {
+        trash_and_refresh(root, to_trash, packwiz, cancel, send_to_trash).await
+    };
+    remove_emptied_folders(root, &folders);
+    trashed?;
+    // Uma pasta que já estava vazia conta como item limpo.
+    for (folder, inside) in &folders {
+        if inside.is_empty() && !root.join(folder).exists() {
+            files.push(folder.clone());
+        }
     }
     Ok(files)
+}
+
+/// Tira do disco as pastas escolhidas que ficaram sem nenhum arquivo: vazias, elas voltariam na
+/// próxima verificação. A que ainda tem arquivo (recusado pela Lixeira ou criado agora) fica
+/// como está. Falhar aqui não desfaz a limpeza: nada se perdeu.
+fn remove_emptied_folders(root: &Path, folders: &[(String, Vec<String>)]) {
+    for (folder, _) in folders {
+        let path = root.join(folder);
+        if !path.exists() {
+            continue;
+        }
+        let mut left = Vec::new();
+        let removed = collect_files(root, &path, &mut left)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                if left.is_empty() {
+                    remove_empty_tree(&path).map_err(|e| e.to_string())
+                } else {
+                    Ok(())
+                }
+            });
+        if let Err(error) = removed {
+            tracing::warn!(pasta = %folder, erro = %error, "pasta vazia não removida na limpeza");
+        }
+    }
+}
+
+/// Remove uma pasta que só tem pastas vazias. `remove_dir` nunca apaga conteúdo.
+fn remove_empty_tree(path: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_empty_tree(&entry.path())?;
+        }
+    }
+    fs::remove_dir(path)
 }
 
 /// Manda os itens para a Lixeira e atualiza o índice de novo: no `refresh` da transação eles

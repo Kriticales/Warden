@@ -265,6 +265,46 @@ async fn item_da_lixeira_sai_tambem_do_indice() {
 }
 
 #[tokio::test]
+async fn pasta_limpa_some_do_disco_e_da_verificacao() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    // Pasta mista: parte entra no ponto de segurança, parte o .gitignore exclui. O registro de
+    // dentro também é um achado, e os dois vêm marcados.
+    bench.write("extras/sub/nota.txt", b"nota");
+    bench.write("extras/x.log", b"registro");
+    fs::create_dir_all(bench.root.join("extras/vazia")).unwrap();
+
+    let deleted = bench
+        .clean(&["extras", "extras/x.log"], None)
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, ["extras/sub/nota.txt", "extras/x.log"]);
+    assert_eq!(
+        bench.in_safety_point("extras/sub/nota.txt").as_deref(),
+        Some(&b"nota"[..])
+    );
+    assert_eq!(bench.in_trash("x.log").as_deref(), Some(&b"registro"[..]));
+    assert!(!bench.root.join("extras").exists());
+    assert!(hygiene::scan(&bench.root).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pasta_ja_vazia_sai_sem_criar_ponto_de_seguranca() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    fs::create_dir_all(bench.root.join("logs/antigos")).unwrap();
+
+    let deleted = bench.clean(&["logs"], None).await.unwrap();
+
+    assert_eq!(deleted, ["logs"]);
+    assert!(!bench.root.join("logs").exists());
+    assert!(bench.safety_points().is_empty());
+}
+
+#[tokio::test]
 async fn gitignore_fora_de_utf8_mantem_as_regras_do_usuario() {
     let Some(bench) = Bench::new().await else {
         return;
