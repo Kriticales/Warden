@@ -422,6 +422,188 @@ async fn sem_o_jar_de_um_mod_a_completa_vira_rapida() {
     assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
 }
 
+/// Um `.pw.toml` por URL (sem fonte para consultar) com o lado e o fim do arquivo dados.
+fn url_metafile(id: &str, side: &str, extra: &str) -> String {
+    format!(
+        "name = \"{id}\"\nfilename = \"{id}.jar\"\nside = \"{side}\"\n\n\
+         [download]\nurl = \"https://example.com/{id}.jar\"\nhash-format = \"sha512\"\n\
+         hash = \"{:0128x}\"\n{extra}",
+        // Hash pelo tamanho do nome: num mesmo pack, nenhum item passa por cópia do outro.
+        id.len()
+    )
+}
+
+/// "Meu Mod" guardado no pack (exige o Sodium) mais um item por URL, sem jar na instância.
+async fn pack_with_item(
+    dir: &Path,
+    state: &AppState,
+    cli: &Packwiz,
+    path: &str,
+    metafile: &str,
+) -> (PackId, PathBuf) {
+    let jar = meu_mod_jar();
+    let files: [(&str, &[u8]); 2] = [
+        ("mods/meu-mod.jar", &jar),
+        (path, metafile.as_bytes()),
+    ];
+    fabric_pack(state, dir, cli, &files).await
+}
+
+/// Confere que a passagem completa valeu e leu os jars (achou a dependência que falta).
+fn assert_complete(report: &DiagnosticsReport) {
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(rules(report).contains(&"E_MISSING_DEP"), "{report:#?}");
+}
+
+/// Um mod só de servidor nunca vai para a instância de teste: não ter o jar dele não impede a
+/// verificação completa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mod_so_de_servidor_nao_impede_a_completa() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let meta = url_metafile("so-servidor", "server", "");
+    let path = "mods/so-servidor.pw.toml";
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// O Crash Assistant marcado em `[player-tools]` fica fora do teste normal (D16): não ter o jar
+/// dele não impede a verificação completa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crash_assistant_marcado_nao_impede_a_completa() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let meta = url_metafile("crash-assistant", "client", "");
+    let path = "mods/crash-assistant.pw.toml";
+    let (pack, root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+
+    // Sem a marcação, é um mod como outro qualquer, ainda sem jar.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        format!("[player-tools]\ncrash-assistant = \"{path}\"\n"),
+    )
+    .unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// Um opcional desligado não vai para a instância de teste. Valem as mesmas escolhas do Testar:
+/// o padrão do item, a gravada na instância e a do perfil ativo, nesta ordem crescente de força.
+/// A cópia que sobrou de um opcional desligado também não conta como presente.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opcional_desligado_nao_impede_a_completa_e_segue_as_escolhas_do_teste() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+
+    // Desligado por padrão: não faz falta.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+
+    // Ligado na instância e ainda sem jar: volta a valer a rápida.
+    let mut saved = warden_instance::OptionalChoices::default();
+    saved.set(path, true);
+    saved.save(&dirs.state_dir).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // Ligado e baixado: a completa vale e a dependência está lá.
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let sodium = fabric_jar(&serde_json::json!({
+        "schemaVersion": 1, "id": "sodium", "version": "0.8.13", "environment": "client"
+    }));
+    fs::write(dirs.game_dir.join("mods/sodium.jar"), sodium).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Complete);
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // O perfil ativo o desliga: o próximo teste tira a cópia, e a dependência vai faltar.
+    let mut fields = crate::test_profiles::resolve(&state, pack, None)
+        .unwrap()
+        .fields;
+    fields.optionals = Some(BTreeMap::from([(path.to_owned(), false)]));
+    let profile =
+        crate::test_profiles::create_profile(&state, pack, "Sem Sodium", fields).unwrap();
+    crate::test_profiles::select_profile(&state, pack, &profile.id).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// Com o índice numa subpasta, as escolhas dos opcionais usam o caminho relativo ao índice (a
+/// chave da materialização) e a marcação do Crash Assistant, o relativo ao pack.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn indice_em_subpasta_usa_as_chaves_da_copia_do_teste() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let root = dir.path().join("pack");
+    let mods = root.join("meta/mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join("pack.toml"),
+        "name = \"Vale\"\npack-format = \"packwiz:1.1.0\"\n\n[index]\nfile = \"meta/index.toml\"\n\
+         hash-format = \"sha256\"\nhash = \"\"\n\n[versions]\nfabric = \"0.16.10\"\nminecraft = \"1.21.1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("meta/index.toml"),
+        "hash-format = \"sha256\"\n\n[[files]]\nfile = \"mods/meu-mod.jar\"\nhash = \"00\"\n\n\
+         [[files]]\nfile = \"mods/opcional.pw.toml\"\nhash = \"00\"\nmetafile = true\n\n\
+         [[files]]\nfile = \"mods/crash-assistant.pw.toml\"\nhash = \"00\"\nmetafile = true\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        "[player-tools]\ncrash-assistant = \"meta/mods/crash-assistant.pw.toml\"\n",
+    )
+    .unwrap();
+    fs::write(mods.join("meu-mod.jar"), meu_mod_jar()).unwrap();
+    fs::write(
+        mods.join("crash-assistant.pw.toml"),
+        url_metafile("crash-assistant", "client", ""),
+    )
+    .unwrap();
+    let option = "\n[option]\noptional = true\ndefault = true\n";
+    fs::write(
+        mods.join("opcional.pw.toml"),
+        url_metafile("opcional", "both", option),
+    )
+    .unwrap();
+    let record = PackRecord {
+        id: PackId::new(),
+        name: "Vale".into(),
+        path: root,
+        last_test: None,
+        extra: BTreeMap::new(),
+    };
+    let pack = record.id;
+    state.packs.insert(record).unwrap();
+
+    // Ligado por padrão e sem jar.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    let mut saved = warden_instance::OptionalChoices::default();
+    saved.set("mods/opcional.pw.toml", false);
+    saved
+        .save(&InstanceDirs::for_pack(&state.paths, pack).state_dir)
+        .unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
 /// "Mudar lado" de ponta a ponta: o Modrinth diz que o Sodium só funciona no cliente e o pack o
 /// manda para os dois lados (`W_SIDE` com a correção "Só cliente"); o "Alterar lado" da lista
 /// de Mods grava `side = "client"` e a verificação seguinte não acha mais o problema.

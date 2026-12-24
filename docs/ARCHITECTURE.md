@@ -661,7 +661,7 @@ Um achado sem evidência é bug (teste de propriedade garante).
 ### 9.2 Pré-teste em duas passagens
 
 - **Rápida** (antes de baixar, no passo 1 do Testar): usa o pack, os metadados da API (Modrinth em cache; CurseForge na hora) e o catálogo.
-- **Completa** (depois de sincronizar a instância, antes de abrir o jogo): acrescenta os metadados dos jars (incluindo jars aninhados) e a versão de classe Java.
+- **Completa** (depois de sincronizar a instância, antes de abrir o jogo): acrescenta os metadados dos jars (incluindo jars aninhados) e a versão de classe Java. Lê só os mods que a instância de teste recebe: ficam fora os só de servidor, os opcionais desligados (escolhas do perfil ativo ou da instância) e o Crash Assistant marcado em `[player-tools]`. Se faltar o jar de algum dos esperados, vale a passagem rápida.
 
 Regras (códigos estáveis):
 

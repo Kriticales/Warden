@@ -7,7 +7,7 @@
 //! sem aquela parte, e as regras que dependem dela simplesmente não valem para ele. Nada aqui
 //! altera o pack.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use warden_core::PackId;
@@ -15,10 +15,10 @@ use warden_diagnostics::Source;
 use warden_diagnostics::pretest::{
     ApiMetadata, ApiRelation, ApiRelationKind, Input, PackContext, PackItem, Pass, ReleaseChannel,
 };
-use warden_instance::InstanceDirs;
+use warden_instance::{InstanceDirs, OptionalChoices, PlayerToolsMode};
 use warden_jarmeta::{JarMetadata, Loader};
 use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion};
-use warden_packwiz::Side;
+use warden_packwiz::{ModOption, Side};
 use warden_project::dedup::{CrossIdentity, same_across};
 use warden_project::inventory::{InventoryItem, ItemKind, ItemSource, ItemState};
 use warden_project::search::SourceId;
@@ -43,8 +43,36 @@ pub(crate) struct PackSnapshot {
     pub(crate) loader_version: Option<String>,
     /// Itens do inventário (todos, inclusive os inválidos, para os nomes).
     pub(crate) items: Vec<InventoryItem>,
-    /// Lado e hash do arquivo de cada metafile válido.
-    metafiles: HashMap<String, (Side, Option<String>)>,
+    /// O que o diagnóstico usa de cada metafile válido, pelo caminho do item.
+    metafiles: HashMap<String, MetafileInfo>,
+    /// Ferramentas do jogador que o teste normal não leva (o Crash Assistant; D16).
+    left_out_tools: BTreeSet<String>,
+}
+
+/// O que o diagnóstico usa de um metafile.
+struct MetafileInfo {
+    /// Caminho relativo ao índice: a chave das escolhas dos opcionais.
+    index_path: String,
+    /// Lado.
+    side: Side,
+    /// Hash do arquivo baixado (`<formato>:<hash>`).
+    file_hash: Option<String>,
+    /// `[option]`, se for opcional.
+    option: Option<ModOption>,
+}
+
+impl PackSnapshot {
+    /// Se a instância de teste recebe este item: do lado do cliente, sem ser opcional desligado
+    /// nem ferramenta que o teste normal deixa de fora. O mesmo filtro da materialização.
+    fn goes_to_test(&self, item: &InventoryItem, choices: &OptionalChoices) -> bool {
+        if self.left_out_tools.contains(&item.path) {
+            return false;
+        }
+        // Arquivo guardado no pack: sem lado nem `[option]`, vai sempre.
+        self.metafiles.get(&item.path).is_none_or(|meta| {
+            meta.side.on_client() && choices.is_enabled(&meta.index_path, meta.option.as_ref())
+        })
+    }
 }
 
 /// Lê o pack (com a trava de leitura, solta antes de qualquer rede).
@@ -89,12 +117,20 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
             let download = &parsed.value.download;
             let hash = (!download.hash.is_empty())
                 .then(|| format!("{}:{}", download.hash_format, download.hash.to_lowercase()));
-            Some((path, (parsed.value.side.clone(), hash)))
+            let info = MetafileInfo {
+                index_path: entry.path.clone(),
+                side: parsed.value.side.clone(),
+                file_hash: hash,
+                option: parsed.value.option.clone(),
+            };
+            Some((path, info))
         })
         .collect();
     let pack_hash = crate::test_session::pack_tree_hash(&root, &index_file)
         .inspect_err(|error| tracing::warn!(%error, "resumo do pack não calculado"))
         .ok();
+    let left_out_tools =
+        warden_instance::player_tools::excluded_paths(&root, &PlayerToolsMode::Normal);
     Ok(PackSnapshot {
         root,
         pack_hash,
@@ -103,6 +139,7 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
         loader_version: meta.loader_version,
         items,
         metafiles,
+        left_out_tools,
     })
 }
 
@@ -146,7 +183,7 @@ pub(crate) struct Built {
 }
 
 impl Built {
-    /// A passagem que valeu (a completa vira rápida quando falta o jar de algum mod).
+    /// A passagem que valeu (a completa vira rápida quando falta o jar de algum mod do teste).
     pub(crate) fn pass(&self) -> Pass {
         self.input.pass
     }
@@ -171,25 +208,31 @@ pub(crate) async fn build_input(
         snapshot.items.iter().filter(|item| checked(item)).collect();
     let api = api_metadata(state, &candidates, &snapshot.metafiles).await;
 
-    let mut jars = if pass == Pass::Complete {
-        read_pack_jars(state, pack_id, snapshot, &candidates).await?
-    } else {
-        HashMap::new()
-    };
-
-    // Sem o jar de algum mod (pack nunca testado, mod novo que ainda não foi baixado), a
-    // passagem completa daria aquele mod como ausente e acusaria dependências que estão no
-    // pack: vale a rápida, e a completa fica para a "Verificação final" do Testar.
     let mut pass = pass;
+    let mut jars = HashMap::new();
     if pass == Pass::Complete {
-        let mods = candidates
+        // Só os mods que a instância de teste recebe: os só de servidor, os opcionais desligados
+        // e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um deles não vale.
+        let choices = optional_choices(state, pack_id)?;
+        let expected: Vec<&InventoryItem> = candidates
             .iter()
-            .filter(|item| item.kind == ItemKind::Mod)
-            .count();
-        if jars.len() < mods {
+            .copied()
+            .filter(|item| item.kind == ItemKind::Mod && snapshot.goes_to_test(item, &choices))
+            .collect();
+        jars = read_pack_jars(state, pack_id, snapshot, &expected).await?;
+
+        // Sem o jar de algum deles (pack nunca testado, mod novo que ainda não foi baixado), a
+        // passagem completa daria aquele mod como ausente e acusaria dependências que estão no
+        // pack: vale a rápida, e a completa fica para a "Verificação final" do Testar.
+        let missing: Vec<&str> = expected
+            .iter()
+            .map(|item| item.path.as_str())
+            .filter(|path| !jars.contains_key(*path))
+            .collect();
+        if !missing.is_empty() {
             tracing::info!(
-                mods,
-                jars = jars.len(),
+                mods = expected.len(),
+                ?missing,
                 "faltam jars de mods; verificação rápida no lugar da completa"
             );
             pass = Pass::Quick;
@@ -201,19 +244,15 @@ pub(crate) async fn build_input(
     let items = candidates
         .iter()
         .map(|item| {
-            let (side, file_hash) = snapshot
-                .metafiles
-                .get(&item.path)
-                .cloned()
-                .unwrap_or((Side::Unset, None));
+            let meta = snapshot.metafiles.get(&item.path);
             PackItem {
                 path: item.path.clone(),
                 filename: item
                     .file_name
                     .clone()
                     .unwrap_or_else(|| file_name_of(&item.path)),
-                side,
-                file_hash,
+                side: meta.map_or(Side::Unset, |meta| meta.side.clone()),
+                file_hash: meta.and_then(|meta| meta.file_hash.clone()),
                 api: api.get(&item.path).cloned(),
                 jar: jars.remove(&item.path),
                 accepted_minecraft_versions: Vec::new(),
@@ -243,19 +282,29 @@ pub(crate) async fn build_input(
     }))
 }
 
-/// Os jars dos mods: o arquivo guardado no pack ou, para os baixados, a cópia da instância de
+/// As escolhas dos opcionais que o Testar usa: as do perfil ativo ou, sem elas, as gravadas na
+/// instância.
+fn optional_choices(state: &AppState, pack_id: PackId) -> Result<OptionalChoices, AppError> {
+    let profile = crate::test_profiles::resolve(state, pack_id, None)?;
+    if let Some(choices) = profile.fields.optionals {
+        return Ok(OptionalChoices { choices });
+    }
+    let state_dir = InstanceDirs::for_pack(&state.paths, pack_id).state_dir;
+    OptionalChoices::load(&state_dir).map_err(|error| AppError::from_domain(&error))
+}
+
+/// Os jars dos mods dados: o arquivo guardado no pack ou, para os baixados, a cópia da instância de
 /// teste com o nome do metafile (um mod atualizado tem outro nome e fica sem jar).
 async fn read_pack_jars(
     state: &AppState,
     pack_id: PackId,
     snapshot: &PackSnapshot,
-    candidates: &[&InventoryItem],
+    mods: &[&InventoryItem],
 ) -> Result<HashMap<String, JarMetadata>, AppError> {
     let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
-    let paths: Vec<(usize, PathBuf)> = candidates
+    let paths: Vec<(usize, PathBuf)> = mods
         .iter()
         .enumerate()
-        .filter(|(_, item)| item.kind == ItemKind::Mod)
         .filter_map(|(index, item)| {
             let mut places = jar_locations(item, &snapshot.root, &game_dir);
             // O arquivo guardado no pack é a verdade; a cópia da instância pode ser velha.
@@ -268,7 +317,7 @@ async fn read_pack_jars(
         .map_err(|error| AppError::internal(format!("ler os jars do pack: {error}")))?;
     Ok(read
         .into_iter()
-        .filter_map(|(index, meta)| Some((candidates.get(index)?.path.clone(), meta)))
+        .filter_map(|(index, meta)| Some((mods.get(index)?.path.clone(), meta)))
         .collect())
 }
 
@@ -347,7 +396,7 @@ fn java_for(
 async fn api_metadata(
     state: &AppState,
     items: &[&InventoryItem],
-    metafiles: &HashMap<String, (Side, Option<String>)>,
+    metafiles: &HashMap<String, MetafileInfo>,
 ) -> HashMap<String, ApiMetadata> {
     let mut found = HashMap::new();
     found.extend(modrinth_metadata(state, items).await);
@@ -369,15 +418,15 @@ async fn api_metadata(
 async fn link_equivalents(
     state: &AppState,
     items: &[&InventoryItem],
-    metafiles: &HashMap<String, (Side, Option<String>)>,
+    metafiles: &HashMap<String, MetafileInfo>,
     found: &mut HashMap<String, ApiMetadata>,
 ) {
     let by_path: Vec<(String, String)> = items
         .iter()
         .filter(|item| item.source == ItemSource::Curseforge && found.contains_key(&item.path))
         .filter_map(|item| {
-            let (_, hash) = metafiles.get(&item.path)?;
-            let sha1 = hash.as_deref()?.strip_prefix("sha1:")?;
+            let hash = metafiles.get(&item.path)?.file_hash.as_deref();
+            let sha1 = hash?.strip_prefix("sha1:")?;
             Some((item.path.clone(), sha1.to_ascii_lowercase()))
         })
         .collect();
