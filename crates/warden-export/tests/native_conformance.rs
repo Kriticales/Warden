@@ -277,7 +277,7 @@ async fn pasta_exportada_e_instalada_sem_lixo() {
     // Lixeira simulada: o teste não toca na do sistema.
     let trash = temp.path().join("lixeira");
     hygiene::fix_with(&pack, &[chosen], "Autor", &cli, &cancel, move |path| {
-        fs::rename(path, &trash).map_err(|e| e.to_string())
+        warden_core::rename_with_retry(path, &trash).map_err(|e| e.to_string())
     })
     .await
     .unwrap();
