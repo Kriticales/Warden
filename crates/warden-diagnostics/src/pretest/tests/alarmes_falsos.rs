@@ -4,7 +4,7 @@
 use warden_jarmeta::{DescriptorKind, Environment, VersionRange};
 
 use super::*;
-use crate::{Severity, SuggestedFix};
+use crate::{Evidence, Severity, SuggestedFix};
 
 /// Um item com os metadados reais de um jar do corpus (`forge-1.20.1-create`).
 fn corpus(name: &str) -> PackItem {
@@ -201,6 +201,96 @@ fn faixa_que_o_loader_recusa_continua_erro() {
     newer.jar.as_mut().unwrap().mods[0].loader_version = Some(VersionRange::maven("[22,)"));
     let wrong = found(neoforge_1211(), vec![newer], "E_LOADERVERSION");
     assert_eq!(wrong.len(), 1, "{wrong:?}");
+}
+
+/// O mesmo item com a etiqueta da loja: os loaders e as versões do Minecraft do arquivo.
+fn tagged(mut item: PackItem, loaders: Vec<Loader>, game_versions: &[&str]) -> PackItem {
+    item.api = Some(ApiMetadata {
+        source: Source::Modrinth,
+        url: "https://api.modrinth.com/v2/version/etiqueta".into(),
+        project_id: "etiqueta".into(),
+        project_slug: None,
+        game_versions: game_versions.iter().map(ToString::to_string).collect(),
+        loaders,
+        release: ReleaseChannel::Release,
+        relations: vec![],
+        archived: false,
+        download_blocked: false,
+        client_side: None,
+        server_side: None,
+        equivalents: Vec::new(),
+    });
+    item
+}
+
+/// O autor marca o arquivo só como 1.21 na loja, e o NeoForge 1.21.1 o carrega.
+#[test]
+fn etiqueta_1_21_da_loja_serve_onde_o_loader_tolera() {
+    let bare = |loader| {
+        let mut item = item("etiquetado", loader);
+        item.jar = None;
+        tagged(item, vec![loader], &["1.21"])
+    };
+    let forge = context(Loader::Forge, "1.21.1", "52.1.0", 21);
+    for (pack, item) in [
+        (neoforge_1211(), bare(Loader::NeoForge)),
+        (forge, bare(Loader::Forge)),
+        (
+            neoforge_1211(),
+            tagged(
+                corpus("neoforge-1.21.1-jei"),
+                vec![Loader::NeoForge],
+                &["1.21"],
+            ),
+        ),
+    ] {
+        let wrong = found(pack, vec![item], "E_MCVERSION");
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn etiqueta_da_loja_que_o_loader_recusa_continua_erro() {
+    let neoforge_1214 = context(Loader::NeoForge, "1.21.4", "21.4.156", 21);
+    let fabric_1211 = context(Loader::Fabric, "1.21.1", "0.16.14", 21);
+    // O Forge 52.0.0 ainda não tinha a tolerância.
+    let forge_5200 = context(Loader::Forge, "1.21.1", "52.0.0", 21);
+    for (pack, loaders, game_version) in [
+        (neoforge_1211(), vec![Loader::NeoForge], "1.20.1"),
+        (neoforge_1214, vec![Loader::NeoForge], "1.21"),
+        (fabric_1211, vec![Loader::Fabric], "1.21"),
+        (forge_5200, vec![Loader::Forge], "1.21"),
+        // Resource packs e shaders chegam sem loader, e a tabela é só dos mods do loader.
+        (neoforge_1211(), vec![], "1.21"),
+        (neoforge_1211(), vec![Loader::Fabric], "1.21"),
+    ] {
+        let mut item = item("etiquetado", pack.loader);
+        item.jar = None;
+        let case = format!("{loaders:?} {game_version} em {}", pack.minecraft);
+        let wrong = found(
+            pack,
+            vec![tagged(item, loaders, &[game_version])],
+            "E_MCVERSION",
+        );
+        assert_eq!(wrong.len(), 1, "{case}: {wrong:?}");
+        assert_eq!(wrong[0].severity(), Severity::Error, "{case}");
+    }
+}
+
+/// A etiqueta tolerada não esconde o jar que o loader recusa.
+#[test]
+fn etiqueta_tolerada_nao_esconde_o_erro_do_jar() {
+    let mut item = item("etiquetado", Loader::NeoForge);
+    item.jar.as_mut().unwrap().mods[0].minecraft = Some(VersionRange::maven("[1.20.1]"));
+    let item = tagged(item, vec![Loader::NeoForge], &["1.21"]);
+    let wrong = found(neoforge_1211(), vec![item], "E_MCVERSION");
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert_eq!(wrong[0].severity(), Severity::Error);
+    assert!(
+        matches!(wrong[0].evidence(), [Evidence::JarMetadata { .. }]),
+        "{:?}",
+        wrong[0].evidence()
+    );
 }
 
 /// A tolerância entrou no meio da linha 1.20.1: `[47.1,47.2)` só carrega da 47.2.16 em diante.

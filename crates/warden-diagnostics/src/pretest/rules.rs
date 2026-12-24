@@ -33,6 +33,11 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     let mut equivalent_of: HashMap<(crate::Source, &str), &PackItem> = HashMap::new();
     let mut cross_pairs: HashSet<(&str, &str)> = HashSet::new();
     let mut ids: HashMap<String, Vec<(&PackItem, Option<&str>)>> = HashMap::new();
+    let tolerance = LoaderTolerance::of(
+        input.pack.loader,
+        &input.pack.minecraft,
+        &input.pack.loader_version,
+    );
 
     for item in &input.items {
         if let Some(hash) = item.file_hash.as_deref().filter(|s| !s.is_empty())
@@ -127,7 +132,17 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     item,
                 ));
             }
-            if !api.game_versions.is_empty() && !api.game_versions.contains(&input.pack.minecraft) {
+            // A etiqueta de um mod do loader do pack segue a tolerância dele (ADR-0084): marcado
+            // só como 1.21, o mod carrega no NeoForge 1.21.1. A faixa do jar é conferida à parte.
+            let tolerated = api.loaders.contains(&input.pack.loader)
+                && tolerance
+                    .minecraft
+                    .iter()
+                    .any(|version| api.game_versions.iter().any(|tag| tag == version));
+            if !api.game_versions.is_empty()
+                && !api.game_versions.contains(&input.pack.minecraft)
+                && !tolerated
+            {
                 let acceptable = input
                     .pack
                     .acceptable_game_versions

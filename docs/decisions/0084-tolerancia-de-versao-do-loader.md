@@ -22,6 +22,7 @@ Mods feitos para o NeoForge 1.21.1, como JEI, Iris e XaeroPlus, declaram `[1.21,
 
 - Cada linha vale só a partir da versão do loader que a trouxe: o Forge 47.2.0 recusa um mod `[47.1,47.2)` que o 47.2.16 aceita. As versões da coluna "A partir de" vêm do changelog do Forge e foram conferidas no código compilado dos jars do Maven (a classe `VersionSupportMatrix` da versão indicada e a da versão publicada antes dela).
 - Vale para as faixas Maven (`mods.toml` e `neoforge.mods.toml`), nas regras `E_MCVERSION` e `E_LOADERVERSION` e na versão do Minecraft ao adicionar um arquivo do computador. As faixas do Fabric não mudam: a tabela é só do Forge e do NeoForge.
+- Vale também para a etiqueta da loja (`game_versions` do Modrinth e da CurseForge), quando o arquivo está marcado para o loader do pack: muitos autores marcam só 1.21 num mod que roda na 1.21.1. A faixa do jar é conferida à parte, e o jar que o loader recusa continua acusado. Resource packs, shaders e a busca da página Adicionar não usam a tabela.
 - Um mod aceito pela tabela não gera achado nenhum, nem aviso: para o jogo, ele é compatível.
 
 ## Alternativas consideradas
