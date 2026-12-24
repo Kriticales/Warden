@@ -238,7 +238,7 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     ).toBeDefined();
   });
 
-  it('T04: pasta movida de um pack da lista avisa que é o mesmo pack', async () => {
+  it('CA-T04-06 (interface): pasta movida de um pack da lista avisa que é o mesmo pack', async () => {
     const user = userEvent.setup();
     openBackend(makeImportPreview(), {
       pack_import: () => imported({ relocated: true }),

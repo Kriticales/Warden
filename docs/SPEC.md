@@ -319,9 +319,10 @@ Convenção dos CA: "Dado / Quando / Então" condensado numa frase. "Mensagem" s
 |---|---|
 | CA-T04-01 | Abrir um pack com `config/x.toml.bak`, `packwiz-installer-bootstrap.jar` e `.packwiz.toml` indexados lista os três; "Limpar" remove-os do disco e do `index.toml`, e o `packwiz refresh` seguinte não os reinclui. |
 | CA-T04-02 | Abrir um pack Quilt mostra a mensagem de não suportado e não cria `.warden/` nem altera nada na pasta. |
-| CA-T04-03 | Abrir uma cópia de um pack já registrado gera identificador novo; os dois aparecem na lista com instâncias de teste separadas. |
+| CA-T04-03 | Abrir uma cópia de um pack já registrado, com o original ainda na pasta dele, gera identificador novo; os dois aparecem na lista com instâncias de teste separadas. |
 | CA-T04-04 | "Agora não" não altera nenhum arquivo além de criar `.warden/project.toml`, acrescentar o bloco obrigatório ao `.packwizignore` e criar o repositório git, se faltarem; o `index.toml` seguinte não contém `.warden/` nem `CHANGELOG.md`. |
 | CA-T04-05 | Num pack com `kubejs/config/web_server.json`, `.probe/`, `.vscode/`, `local/kubejs/` e `config/spark/perfil.sparkprofile`, a verificação de higiene aponta os cinco; com o `.packwizignore` padrão do Warden (ARCHITECTURE §6.4), nenhum deles entra no `index.toml` depois do `packwiz refresh` (teste de integração com o packwiz real). |
+| CA-T04-06 | Abrir a pasta de um pack da lista que foi movida ou renomeada mantém o identificador, o último teste e as preferências, passa a usar a pasta nova e avisa; a lista continua com um registro só. Vale também se a pasta antiga ficou vazia ou agora é de outro pack. |
 
 ---
 
