@@ -11,7 +11,6 @@ import { ArrowUpDown, ChevronDown } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { MAIN_ID } from '../../../app/layout/focus';
 import { Icon } from '../../../components/ui/icon';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
@@ -137,17 +136,9 @@ function VirtualBody({
   // `null` até a primeira medida (antes da pintura): sem ela, um grupo abaixo da tela se
   // acharia no topo e montaria uma tela de linhas à toa ao abrir o pack (A-04).
   const [margin, setMargin] = useState<number | null>(null);
-  const scroller = () => document.getElementById(MAIN_ID);
-
-  // Distância do começo das linhas até o topo do conteúdo rolável (muda com avisos, filtros e
-  // grupos acima deste).
-  useLayoutEffect(() => {
-    const main = scroller();
-    if (!body.current || !main) return;
-    const top =
-      body.current.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
-    if (margin === null || Math.abs(top - margin) > 1) setMargin(top);
-  }, [items, margin]);
+  // O `<main>` em volta da lista, não o de id `conteudo`: com o pack indisponível, esse é o do
+  // aviso, e a moldura do pack continua montada e escondida (`PackLayout`).
+  const scroller = () => body.current?.closest('main') ?? null;
 
   // O TanStack Virtual devolve funções que o React Compiler não memoiza; este componente fica
   // fora da compilação, o que é o esperado para a lista virtualizada.
@@ -162,6 +153,19 @@ function VirtualBody({
     // Sem medidas (testes, primeira pintura): uma tela de 900 px.
     initialRect: { width: 1200, height: 900 },
   });
+  const height = virtualizer.scrollRect?.height;
+
+  // Distância do começo das linhas até o topo do conteúdo rolável (muda com avisos, filtros e
+  // grupos acima deste). A altura entra porque uma lista montada escondida não tem medidas: ela
+  // mede de novo quando aparece.
+  useLayoutEffect(() => {
+    const main = scroller();
+    if (!body.current || !main) return;
+    const top =
+      body.current.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+    if (margin === null || Math.abs(top - margin) > 1) setMargin(top);
+  }, [items, margin, height]);
+
   const rows = margin === null ? [] : virtualizer.getVirtualItems();
   const first = rows[0];
   const last = rows[rows.length - 1];

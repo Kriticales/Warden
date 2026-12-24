@@ -2,12 +2,14 @@
  * Pack aberto (T05), Mods (T06) e detalhes do item (T07), no app inteiro com o backend
  * simulado. Os critérios de aceite estão no nome de cada teste.
  */
+import { EditorView } from '@codemirror/view';
 import { focusManager } from '@tanstack/react-query';
+import { mockWindows } from '@tauri-apps/api/mocks';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { InventoryItem, PackRow } from '../../lib/ipc/bindings';
+import type { ConfigContent, InventoryItem, PackRow } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
 import { ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
@@ -257,6 +259,153 @@ describe('pack aberto (T05)', () => {
     );
     expect(await screen.findByText('A pasta deste pack não foi encontrada')).toBeDefined();
     expect(screen.queryByRole('navigation', { name: 'Seções do pack' })).toBeNull();
+  });
+
+  describe('acab-30: o pack fica ilegível com uma config digitada e não salva', () => {
+    const FILE = 'config/create-common.toml';
+    const SAVED = 'maxRotationSpeed = 256\n';
+    const UNREADABLE = 'Não foi possível ler este pack';
+    const failure = () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' }));
+
+    /** Digita em Configs; `breakPack` e `fixPack` mudam o pack por fora, com o aviso do vigia. */
+    async function typeInConfigs() {
+      let broken: (() => unknown) | null = null;
+      const opened = editorBackend({
+        handlers: {
+          pack_get: () => (broken ? broken() : opened.row),
+          // Com o pack fora do ar, nada dele se relê.
+          config_tree: ({ origin }) => ({
+            available: origin === 'pack',
+            files:
+              origin === 'pack' ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }] : [],
+            truncated: false,
+          }),
+          config_read: () =>
+            broken
+              ? failure()
+              : ({
+                  path: FILE,
+                  text: SAVED,
+                  hash: 'h1',
+                  size: SAVED.length,
+                  lineEnding: 'lf',
+                  readOnly: null,
+                  modifiedAtMs: 1,
+                } satisfies ConfigContent),
+        },
+      });
+      const { backend, row, url } = opened;
+      mockWindows('main');
+      renderApp(`${url}/configs?arquivo=${FILE}`);
+      const textbox = await screen.findByRole(
+        'textbox',
+        { name: `Conteúdo de ${FILE}` },
+        { timeout: 10_000 },
+      );
+      const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor') ?? textbox);
+      act(() => {
+        view?.dispatch({ changes: { from: view.state.doc.length, insert: 'meu = 1' } });
+      });
+      expect(await screen.findByText(/ainda não salvas?/)).toBeDefined();
+      const change = (answer: typeof broken) => {
+        broken = answer;
+        return act(() =>
+          backend.emit('pack-changed', {
+            packId: row.id,
+            areas: ['meta', 'configs'],
+            external: true,
+          }),
+        );
+      };
+      return {
+        backend,
+        breakPack: (answer: () => unknown = () => ({ ...row, status: 'invalidPack' })) =>
+          change(answer),
+        fixPack: () => change(null),
+      };
+    }
+
+    /** Só o aviso está à vista e ao alcance: a moldura do pack fica escondida. */
+    function expectOnlyNotice() {
+      expect(screen.queryByRole('navigation', { name: 'Seções do pack' })).toBeNull();
+      expect(screen.queryByRole('banner', { name: 'Pack aberto' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: `Conteúdo de ${FILE}` })).toBeNull();
+      expect(document.querySelectorAll('#conteudo')).toHaveLength(1);
+      expect(screen.getByRole('main').id).toBe('conteudo');
+    }
+
+    async function expectTyped() {
+      const textbox = await screen.findByRole('textbox', { name: `Conteúdo de ${FILE}` });
+      expect(textbox.textContent).toContain('meu = 1');
+      expect(screen.getByText(/ainda não salvas?/)).toBeDefined();
+      expect(sectionMenu()).toBeDefined();
+      expect(document.querySelectorAll('#conteudo')).toHaveLength(1);
+    }
+
+    it('pack.toml ilegível: mostra o aviso e, quando o pack volta, o texto continua lá', async () => {
+      const { breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      expect(await screen.findByText(UNREADABLE)).toBeDefined();
+      expectOnlyNotice();
+      expect(await axePage(document.body)).toHaveNoViolations();
+
+      await fixPack();
+      await waitFor(() => {
+        expect(screen.queryByText(UNREADABLE)).toBeNull();
+      });
+      await expectTyped();
+    });
+
+    it('a releitura do pack falha: mostra o erro e, quando ela volta, o texto continua lá', async () => {
+      const { breakPack, fixPack } = await typeInConfigs();
+      await breakPack(failure);
+      expect(await screen.findByText('Não foi possível abrir o pack.')).toBeDefined();
+      expectOnlyNotice();
+
+      await fixPack();
+      await waitFor(() => {
+        expect(screen.queryByText('Não foi possível abrir o pack.')).toBeNull();
+      });
+      await expectTyped();
+    });
+
+    it('com o aviso na tela, fechar a janela e sair do pack ainda perguntam pelo texto', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      expect(within(closing).getByRole('button', { name: 'Salvar e fechar' })).toBeDefined();
+      await user.click(within(closing).getByRole('button', { name: 'Continuar editando' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+
+      await user.click(screen.getByRole('link', { name: 'Meus packs' }));
+      const leaving = await screen.findByRole('alertdialog');
+      await user.click(within(leaving).getByRole('button', { name: 'Continuar editando' }));
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('Ctrl+S com o aviso na tela abre as diferenças, que podem ser fechadas', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await user.keyboard('{Control>}s{/Control}');
+      const dialog = await screen.findByRole('dialog', { name: /create-common\.toml/ });
+      await user.click(within(dialog).getByRole('button', { name: 'Continuar editando' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+      await fixPack();
+      await expectTyped();
+    });
   });
 
   it('A-05: config editada por fora relê as alterações não salvas do Histórico, sem sair dele', async () => {

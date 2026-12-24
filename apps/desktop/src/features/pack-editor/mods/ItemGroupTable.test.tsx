@@ -7,7 +7,8 @@
  * O jsdom não mede elementos: a área que rola (`#conteudo`) ganha 900 px de altura e o corpo
  * da tabela, a posição dada a cada teste.
  */
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../../test/render';
@@ -18,6 +19,7 @@ import { ItemGroupTable, ROW_HEIGHT } from './ItemGroupTable';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** A área que rola tem 900 px e o corpo da tabela começa em `top` px. */
@@ -89,5 +91,90 @@ describe('ItemGroupTable virtualizado', () => {
       SCREEN_ROWS,
     );
     expect(screen.getByText('Item 000')).toBeDefined();
+  });
+
+  it('acab-30: grupo montado com a moldura do pack escondida mede de novo quando ela aparece', () => {
+    // Escondido, nada tem medida; à vista, a área rola 900 px e o grupo começa em 20.000 px.
+    const visible = (node: HTMLElement) => node.closest('[hidden]') === null;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.tagName === 'MAIN' && visible(this) ? 900 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const y = this.tagName === 'TBODY' && visible(this) ? 20_000 : 0;
+      return { top: y, bottom: y, left: 0, right: 0, width: 0, height: 0, x: 0, y } as DOMRect;
+    });
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        readonly #notify: () => void;
+        constructor(callback: (entries: unknown[]) => void) {
+          this.#notify = () => {
+            callback([]);
+          };
+        }
+        observe(element: Element) {
+          resized.set(element, this.#notify);
+        }
+        unobserve(element: Element) {
+          resized.delete(element);
+        }
+        disconnect() {
+          resized.clear();
+        }
+      },
+    );
+
+    // Como a moldura do pack: o aviso tem o `<main>` com o id enquanto ela está escondida.
+    let show: () => void = () => undefined;
+    function Frame({ children }: { children: ReactNode }) {
+      const [away, setAway] = useState(true);
+      show = () => {
+        setAway(false);
+      };
+      return (
+        <>
+          {away ? <main id={MAIN_ID} /> : null}
+          <main data-testid="moldura" id={away ? undefined : MAIN_ID} hidden={away}>
+            {children}
+          </main>
+        </>
+      );
+    }
+    renderWithProviders(
+      <Frame>
+        <ItemGroupTable
+          kind="resourcePack"
+          items={ITEMS}
+          collapsed={false}
+          onToggleCollapsed={ignore}
+          allSelected={false}
+          onSelectAll={ignore}
+          sortDirection="asc"
+          onSort={ignore}
+          renderRow={(item) => (
+            <tr key={item.path} className="modrow">
+              <td>{item.name}</td>
+            </tr>
+          )}
+        />
+      </Frame>,
+    );
+    act(() => {
+      show();
+    });
+    const frame = screen.getByTestId('moldura');
+    // A lista acompanha a área que rola em volta dela, não o `<main>` do aviso, que já saiu.
+    expect(resized.has(frame)).toBe(true);
+    act(() => {
+      resized.get(frame)?.();
+    });
+    const rows = document.querySelectorAll('tbody tr.modrow').length;
+    expect(rows).toBeGreaterThan(0);
+    expect(rows).toBeLessThan(SCREEN_ROWS);
   });
 });
