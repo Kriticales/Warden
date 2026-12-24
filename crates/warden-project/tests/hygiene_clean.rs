@@ -263,3 +263,42 @@ async fn item_da_lixeira_sai_tambem_do_indice() {
     );
     assert!(!bench.index_files().contains(&"privado/a.txt".to_owned()));
 }
+
+#[tokio::test]
+async fn gitignore_fora_de_utf8_mantem_as_regras_do_usuario() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    // Windows-1252, como grava um editor antigo.
+    let ansi = b"# configura\xe7\xe3o\r\n/minhas-notas/\r\n";
+    fs::write(bench.root.join(".gitignore"), ansi).unwrap();
+    bench.write("config/x.toml.bak", b"copia");
+
+    bench.clean(&["config/x.toml.bak"], None).await.unwrap();
+
+    let after = fs::read(bench.root.join(".gitignore")).unwrap();
+    assert!(after.starts_with(ansi), "{after:?}");
+    assert!(
+        after[ansi.len()..]
+            .windows(6)
+            .any(|part| part == b"*.bak\n")
+    );
+}
+
+#[tokio::test]
+async fn gitignore_em_utf16_fica_como_esta() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let utf16: Vec<u8> = "\u{feff}/minhas-notas/\r\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(bench.root.join(".gitignore"), &utf16).unwrap();
+    bench.write("config/x.toml.bak", b"copia");
+
+    bench.clean(&["config/x.toml.bak"], None).await.unwrap();
+
+    assert_eq!(fs::read(bench.root.join(".gitignore")).unwrap(), utf16);
+    assert!(!bench.root.join("config/x.toml.bak").exists());
+}

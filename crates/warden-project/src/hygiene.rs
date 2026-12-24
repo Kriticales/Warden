@@ -226,30 +226,7 @@ pub async fn fix_with(
     for path in files.iter().filter(|path| in_safety_point.contains(*path)) {
         tx.delete(path)?;
     }
-    for name in [".packwizignore", ".gitignore"] {
-        let path = root.join(name);
-        let original = fs::read_to_string(&path).unwrap_or_default();
-        let patterns: Vec<&str> = TEMPLATE_SECTIONS
-            .iter()
-            .flat_map(|section| section.patterns.iter().copied())
-            .filter(|pattern| {
-                name != ".gitignore"
-                    || !warden_packwiz::hygiene::GIT_TRACKED_PATTERNS.contains(pattern)
-            })
-            .collect();
-        let missing = missing_patterns(&original, &patterns);
-        if !missing.is_empty() {
-            let mut text = original;
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            for line in missing {
-                text.push_str(line);
-                text.push('\n');
-            }
-            tx.write(name, text.into_bytes())?;
-        }
-    }
+    complete_ignore_files(root, &mut tx)?;
     repo.create_safety_point(
         &SafetyReason::HygieneCleanup,
         &Identity::for_pack(author, None),
@@ -363,6 +340,68 @@ fn trash_error(refused: &[TrashRefusal]) -> Option<Error> {
     Some(Error::new(Code::TrashFailed, detail.join("; ")).param("path", &first.path))
 }
 
+/// Planeja completar o `.packwizignore` e o `.gitignore` com os padrões do modelo que faltam.
+/// Devolve se há algo a gravar.
+fn complete_ignore_files(root: &Path, tx: &mut PackTransaction) -> Result<bool> {
+    let mut changed = false;
+    for name in [".packwizignore", ".gitignore"] {
+        let original = read_ignore_file(&root.join(name))?;
+        let patterns: Vec<&str> = TEMPLATE_SECTIONS
+            .iter()
+            .flat_map(|section| section.patterns.iter().copied())
+            .filter(|pattern| {
+                name != ".gitignore"
+                    || !warden_packwiz::hygiene::GIT_TRACKED_PATTERNS.contains(pattern)
+            })
+            .collect();
+        if let Some(bytes) = complete_ignore_file(name, &original, &patterns) {
+            tx.write(name, bytes)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// Bytes de um arquivo de ignorar; vazio se ele não existe.
+fn read_ignore_file(path: &Path) -> Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(Error::new(
+            Code::Internal,
+            format!("{}: {e}", path.display()),
+        )),
+    }
+}
+
+/// Acrescenta no fim os padrões que faltam, sem mexer nos bytes que já estavam lá: o arquivo
+/// pode ter vindo de um editor que não grava em UTF-8. `None` quando não há o que gravar.
+///
+/// Em UTF-16 fica como está: o git já não lia as regras dele, e linhas em ASCII no fim só
+/// estragariam o texto.
+fn complete_ignore_file(name: &str, original: &[u8], patterns: &[&str]) -> Option<Vec<u8>> {
+    if original.starts_with(&[0xFF, 0xFE]) || original.starts_with(&[0xFE, 0xFF]) {
+        tracing::warn!(
+            arquivo = name,
+            "arquivo de ignorar em UTF-16 não foi completado"
+        );
+        return None;
+    }
+    let missing = missing_patterns(&String::from_utf8_lossy(original), patterns);
+    if missing.is_empty() {
+        return None;
+    }
+    let mut bytes = original.to_vec();
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    for line in missing {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    Some(bytes)
+}
+
 fn collect_files(root: &Path, path: &Path, out: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(path).map_err(|e| Error::new(Code::Internal, e.to_string()))? {
         let entry = entry.map_err(|e| Error::new(Code::Internal, e.to_string()))?;
@@ -445,6 +484,20 @@ mod tests {
         assert_eq!(json["reasons"][0]["kind"], "pattern");
         assert_eq!(json["reasons"][0]["group"], "anyDepth");
         assert_eq!(json["bytes"], 4.0);
+    }
+
+    #[test]
+    fn completar_arquivo_de_ignorar_so_acrescenta_no_fim() {
+        let complete = |original: &[u8]| complete_ignore_file(".gitignore", original, &["*.bak"]);
+        assert_eq!(complete(b"").as_deref(), Some(&b"*.bak\n"[..]));
+        // Windows-1252, sem quebra de linha no fim.
+        assert_eq!(
+            complete(b"# configura\xe7\xe3o\r\n/notas/").as_deref(),
+            Some(&b"# configura\xe7\xe3o\r\n/notas/\n*.bak\n"[..])
+        );
+        assert_eq!(complete(b"*.bak\r\n"), None);
+        assert_eq!(complete(b"\xff\xfe/\0"), None);
+        assert_eq!(complete(b"\xfe\xff\0/"), None);
     }
 
     #[test]
