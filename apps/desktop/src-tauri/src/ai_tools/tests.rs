@@ -655,10 +655,14 @@ pub(in crate::ai_tools) fn last_user_text(body: &str) -> String {
 }
 
 pub(in crate::ai_tools) fn set_player(state: &AppState) {
+    set_player_name(state, "Steve_42");
+}
+
+fn set_player_name(state: &AppState, name: &str) {
     state
         .settings
         .update(crate::settings::SettingsPatch {
-            player_name: Some("Steve_42".into()),
+            player_name: Some(name.into()),
             ..Default::default()
         })
         .unwrap();
@@ -749,6 +753,38 @@ async fn pergunta_antiga_gravada_crua_e_limpa_antes_de_ir_a_ia() {
     );
     assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
     assert_eq!(view.turns[2].question, "E agora?");
+}
+
+/// O nome do jogador é a palavra do próprio marcador: a limpeza de cada execução não pode mexer
+/// de novo no que já saiu redigido.
+#[tokio::test]
+async fn pergunta_ja_redigida_nao_muda_nas_execucoes_seguintes() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player_name(&setup.state, "jogador");
+    let id = answered(&setup, None).await;
+    let clean = "O <jogador> caiu do <ip>. Por que trava?";
+    send_impl(
+        &setup.state,
+        setup.pack,
+        &id,
+        "O jogador caiu do 203.0.113.77. Por que trava?",
+        None,
+    )
+    .unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    send_impl(&setup.state, setup.pack, &id, "E agora?", None).unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 3);
+    assert_eq!(last_user_text(&sent[1]), clean);
+    assert!(sent[2].contains(clean), "o histórico mudou: {}", sent[2]);
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.turns[1].question, clean);
 }
 
 #[tokio::test]
