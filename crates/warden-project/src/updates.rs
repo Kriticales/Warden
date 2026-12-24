@@ -430,7 +430,8 @@ const DATAPACK_LOADERS: &[&str] = &["datapack"];
 fn content_loaders(kind: ItemKind, installed: &[String]) -> Option<Vec<String>> {
     let families: &[&[&str]] = match kind {
         ItemKind::Mod => &[],
-        ItemKind::ResourcePack => &[RESOURCE_PACK_LOADERS],
+        // O packwiz também grava em `resourcepacks/` os shaders `vanilla` e `canvas`.
+        ItemKind::ResourcePack => &[RESOURCE_PACK_LOADERS, SHADER_LOADERS],
         ItemKind::Shader => &[SHADER_LOADERS],
         ItemKind::Other => &[DATAPACK_LOADERS, RESOURCE_PACK_LOADERS, SHADER_LOADERS],
     };
@@ -446,9 +447,10 @@ fn content_loaders(kind: ItemKind, installed: &[String]) -> Option<Vec<String>> 
         .find(|loaders| !loaders.is_empty())
 }
 
-/// Os filtros do `version_files/update` para os loaders do pack: um por loader, na ordem de preferência do pack
-/// (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova do loader do pack
-/// vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um loader, um filtro.
+/// Os filtros do `version_files/update` para os loaders do pack: um por loader, na ordem de
+/// preferência do pack (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova
+/// do loader do pack vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um
+/// loader, um filtro.
 /// Itens que não são mods levam um filtro só, com os seus [`content_loaders`].
 fn modrinth_filters(
     ctx: &UpdateContext<'_>,

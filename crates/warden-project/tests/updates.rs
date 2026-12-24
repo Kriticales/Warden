@@ -1090,14 +1090,17 @@ async fn modrinth_no_neoforge_1201_prefere_o_neoforge_e_so_usa_forge_sem_ele() {
     assert_eq!(offered("mods/mod001.pw.toml").as_deref(), Some("frg00001"));
 }
 
-/// Pack Fabric com um mod (0), um resource pack (1), um shader (2), um datapack (3) e um mod
-/// guardado noutra pasta (4), todos do Modrinth. Os loaders instalados são os da plataforma.
-const CONTENT: [(&str, &[&str]); 5] = [
+/// Pack Fabric com um mod (0), um resource pack (1), um shader (2), um datapack (3), um mod
+/// guardado noutra pasta (4) e os shaders que o packwiz grava em `resourcepacks/` (5 e 6), todos
+/// do Modrinth. Os loaders instalados são os da plataforma.
+const CONTENT: [(&str, &[&str]); 7] = [
     ("mods/m.pw.toml", &["fabric", "quilt"]),
     ("resourcepacks/r.pw.toml", &["minecraft"]),
     ("shaderpacks/s.pw.toml", &["optifine", "iris"]),
     ("config/paxi/datapacks/d.pw.toml", &["datapack"]),
     ("extras/x.pw.toml", &["forge", "fabric"]),
+    ("resourcepacks/core.pw.toml", &["vanilla"]),
+    ("resourcepacks/canvas.pw.toml", &["canvas"]),
 ];
 
 fn content_version(id: &str, n: usize, number: &str, date: &str, loaders: &[&str]) -> Value {
@@ -1129,6 +1132,8 @@ async fn mock_content(server: &MockServer) {
         (json!(["minecraft"]), vec![1]),
         (json!(["iris", "optifine"]), vec![2]),
         (json!(["datapack"]), vec![3]),
+        (json!(["vanilla"]), vec![5]),
+        (json!(["canvas"]), vec![6]),
     ] {
         let newest: serde_json::Map<String, Value> = items
             .into_iter()
@@ -1183,6 +1188,8 @@ async fn resource_pack_shader_e_datapack_do_modrinth_recebem_atualizacao() {
             ("shaderpacks/s.pw.toml", Some("new00002")),
             ("config/paxi/datapacks/d.pw.toml", Some("new00003")),
             ("extras/x.pw.toml", Some("new00004")),
+            ("resourcepacks/core.pw.toml", Some("new00005")),
+            ("resourcepacks/canvas.pw.toml", Some("new00006")),
         ]
     );
     // Cada pedido só leva os arquivos do seu tipo: um mod nunca é procurado fora do loader do
@@ -1203,10 +1210,12 @@ async fn resource_pack_shader_e_datapack_do_modrinth_recebem_atualizacao() {
     assert_eq!(
         asked,
         [
+            (json!(["canvas"]), 1),
             (json!(["datapack"]), 1),
             (json!(["fabric"]), 2),
             (json!(["iris", "optifine"]), 1),
             (json!(["minecraft"]), 1),
+            (json!(["vanilla"]), 1),
         ]
     );
 }
@@ -1231,7 +1240,7 @@ async fn falha_na_consulta_de_um_tipo_nao_apaga_o_resultado_dos_outros() {
     let texture = report.item("resourcepacks/r.pw.toml").unwrap();
     assert_eq!(texture.status, UpdateStatus::Failed, "{texture:?}");
     assert_eq!(texture.reason, Some(UpdateReason::Offline));
-    assert_eq!(report.available, 4);
+    assert_eq!(report.available, 6);
 }
 
 #[tokio::test]
