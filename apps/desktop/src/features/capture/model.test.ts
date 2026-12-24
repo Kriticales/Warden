@@ -131,7 +131,7 @@ describe('escolhas depois que o pack mudou', () => {
   });
 
   it('chave do options.txt marcada só vale para o valor do pack que a pessoa viu', () => {
-    const view = (packValue?: string) =>
+    const view = (packValue?: string | null) =>
       makeCapture({
         files: [
           {
@@ -146,11 +146,11 @@ describe('escolhas depois que o pack mudou', () => {
           },
         ],
       });
-    const keys = (packValue: string | undefined, choices: Choices) => {
+    const keys = (packValue: string | null | undefined, choices: Choices) => {
       const current = view(packValue);
       return buildRequest(current, resolveSelection(current, choices)).optionKeys;
     };
-    const marked = (packValue: string | undefined): Choices => ({
+    const marked = (packValue: string | null | undefined): Choices => ({
       files: {},
       options: { renderDistance: { checked: true, packValue } },
     });
@@ -159,5 +159,10 @@ describe('escolhas depois que o pack mudou', () => {
     expect(keys('10', marked(undefined))).toEqual([]);
     expect(keys('10', marked('10'))).toEqual(['renderDistance']);
     expect(keys('8', marked('10'))).toEqual([]);
+    // Apagada no pack é diferente de não ter mudado e de ter ficado vazia.
+    expect(keys(null, NO_CHOICES)).toEqual([]);
+    expect(keys(null, marked(undefined))).toEqual([]);
+    expect(keys(null, marked(''))).toEqual([]);
+    expect(keys(null, marked(null))).toEqual(['renderDistance']);
   });
 });

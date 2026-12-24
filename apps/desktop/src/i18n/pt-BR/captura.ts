@@ -38,6 +38,7 @@ export const captura = {
     escondidas_other:
       'As {{count}} mudanças automáticas do jogo (versão, janela, último servidor) ficam escondidas.',
     noPack: 'No pack mudou para {{valor}} durante o teste.',
+    apagadaNoPack: 'No pack, esta opção foi apagada durante o teste.',
   },
   valor: {
     naoExistia: 'não existia',

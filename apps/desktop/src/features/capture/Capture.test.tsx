@@ -23,7 +23,7 @@ import { editorBackend } from '../pack-editor/testing';
 import { makeSession, makeSessionView } from '../test/test.fixtures';
 import { makeSavePreview } from '../versioning/versioning.fixtures';
 import { useTestStore } from '../test/store';
-import { JEI_MATCH, SESSION, fileView, makeCapture } from './capture.fixtures';
+import { JEI_MATCH, OPTIONS, SESSION, fileView, makeCapture } from './capture.fixtures';
 
 afterEach(() => {
   useTestStore.setState({ game: null, runs: {}, packChanged: {} });
@@ -107,6 +107,30 @@ describe('O que mudou durante o teste no resultado (T15)', () => {
       within(block).getByRole('button', { name: 'Trazer 2 selecionados para o pack' }),
     ).toBeDefined();
     expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('opção apagada no pack durante o teste começa desmarcada e a tela diz que foi apagada', async () => {
+    const { url } = setup(() =>
+      makeCapture({
+        files: [
+          {
+            ...OPTIONS,
+            conflict: {
+              packValues: [{ key: 'renderDistance', before: '12', after: null }],
+              mergeable: true,
+            },
+          },
+        ],
+      }),
+    );
+    const block = await openResult(url);
+    expect(
+      within(block).getByRole('checkbox', { name: 'Trazer renderDistance para o pack' }),
+    ).toHaveProperty('checked', false);
+    expect(
+      within(block).getByText('No pack, esta opção foi apagada durante o teste.'),
+    ).toBeDefined();
+    expect(within(block).queryByText(/^No pack mudou para/)).toBeNull();
   });
 
   it('CA-T15-01: trazer manda só as escolhas e relê tudo o que mostra o pack', async () => {

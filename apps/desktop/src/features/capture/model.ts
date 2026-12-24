@@ -28,8 +28,8 @@ export interface FileChoice {
 /** O que a pessoa escolheu para uma chave do `options.txt`. */
 export interface OptionChoice {
   checked: boolean;
-  /** O valor que a chave ganhou no pack durante o teste (`undefined`: não mudou). */
-  packValue: string | undefined;
+  /** O valor da chave no pack, se mudou durante o teste (`null`: apagada; `undefined`: não mudou). */
+  packValue: string | null | undefined;
 }
 
 /** Só o que a pessoa mexeu; o resto segue a pré-seleção da captura atual. */
@@ -90,10 +90,12 @@ export function groupsOf(view: CaptureView): Groups {
   return { conflicts, byGroup, options: byGroup.options[0] ?? null };
 }
 
-/** Chaves do `options.txt` que também mudaram no pack durante o teste. */
-export function packChangedKeys(options: CaptureFileView | null): ReadonlyMap<string, string> {
+/** Chaves do `options.txt` que também mudaram no pack durante o teste (`null`: apagadas nele). */
+export function packChangedKeys(
+  options: CaptureFileView | null,
+): ReadonlyMap<string, string | null> {
   return new Map(
-    (options?.conflict?.packValues ?? []).map((value) => [value.key, value.after ?? ''] as const),
+    (options?.conflict?.packValues ?? []).map((value) => [value.key, value.after] as const),
   );
 }
 

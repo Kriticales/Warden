@@ -219,7 +219,11 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                     rows={[{ key: option.key, before: option.before, after: option.after }]}
                   />
                   {inPack !== undefined ? (
-                    <p className="t-xs t-warn">{t('opcoes.noPack', { valor: inPack })}</p>
+                    <p className="t-xs t-warn">
+                      {inPack === null
+                        ? t('opcoes.apagadaNoPack')
+                        : t('opcoes.noPack', { valor: inPack })}
+                    </p>
                   ) : null}
                 </ChangeItem>
               );

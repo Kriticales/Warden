@@ -670,6 +670,44 @@ async fn config_criada_pelo_jogo_que_tambem_esta_no_pack_e_conflito() {
     assert!(!view.needs_review);
 }
 
+/// acab-17: a opção apagada no pack durante o teste entra no que mudou no pack.
+#[tokio::test]
+async fn opcao_apagada_no_pack_durante_o_teste_entra_no_conflito() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(
+        "options.txt",
+        OPTIONS.replace("guiScale:0", "guiScale:3").as_bytes(),
+    );
+    fs::write(
+        lab.pack.join("options.txt"),
+        OPTIONS
+            .replace("guiScale:0\n", "")
+            .replace("renderDistance:12", "renderDistance:10"),
+    )
+    .unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflict = view.files[0].conflict.as_ref().expect("conflito");
+    let values: BTreeMap<&str, (Option<&str>, Option<&str>)> = conflict
+        .pack_values
+        .iter()
+        .map(|value| {
+            (
+                value.key.as_str(),
+                (value.before.as_deref(), value.after.as_deref()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        values,
+        BTreeMap::from([
+            ("guiScale", (Some("0"), None)),
+            ("renderDistance", (Some("12"), Some("10"))),
+        ])
+    );
+}
+
 #[tokio::test]
 async fn sem_conflito_quando_so_o_jogo_mudou() {
     let lab = Lab::new(&base_pack()).await;

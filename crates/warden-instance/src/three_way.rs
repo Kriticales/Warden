@@ -152,15 +152,23 @@ fn conflict(
         };
         let old = option_values(pack_start.as_deref().unwrap_or_default());
         let new = option_values(pack_now.unwrap_or_default());
-        let pack_values: Vec<CaptureValue> = new
+        let set_in_pack = new
             .iter()
             .filter(|(key, value)| old.get(*key) != Some(*value))
             .map(|(key, value)| CaptureValue {
                 key: key.clone(),
                 before: old.get(key).cloned(),
                 after: Some(value.clone()),
-            })
-            .collect();
+            });
+        let erased_in_pack =
+            old.iter()
+                .filter(|(key, _)| !new.contains_key(*key))
+                .map(|(key, value)| CaptureValue {
+                    key: key.clone(),
+                    before: Some(value.clone()),
+                    after: None,
+                });
+        let pack_values = set_in_pack.chain(erased_in_pack).collect();
         // As chaves do jogo vão por cima, uma a uma: sempre dá para juntar.
         return Ok(Some(CaptureConflict {
             pack_values,
