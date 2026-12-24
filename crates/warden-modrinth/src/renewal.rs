@@ -13,7 +13,8 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::cache::is_fresh;
 
-/// Depois de uma falha de rede, por quanto tempo os vencidos saem do cache sem nova consulta.
+/// Depois de uma falha de rede, por quanto tempo os vencidos e a lista de Mods saem do cache sem
+/// nova consulta.
 const OFFLINE_TTL: Duration = Duration::from_mins(1);
 
 /// Por quanto tempo um ID omitido pela API não é pedido de novo (o mesmo prazo da busca).
@@ -51,13 +52,10 @@ impl Renewals {
         now: i64,
         deadline: Instant,
     ) -> Option<Claim> {
-        let mut state = self.lock();
-        if state
-            .failed_at
-            .is_some_and(|failed_at| is_fresh(failed_at, now, OFFLINE_TTL))
-        {
+        if self.failed_recently(now) {
             return None;
         }
+        let mut state = self.lock();
         let ids: Vec<String> = ids
             .iter()
             .filter(|id| !state.pending.contains_key(*id))
@@ -95,10 +93,14 @@ impl Renewals {
         }
     }
 
-    /// A API respondeu: a rede voltou, e estes IDs ela não conhece.
-    pub(crate) fn answered(&self, omitted: impl IntoIterator<Item = String>, now: i64) {
+    /// A API respondeu: a rede voltou.
+    pub(crate) fn answered(&self) {
+        self.lock().failed_at = None;
+    }
+
+    /// Estes IDs a API não conhece.
+    pub(crate) fn omit(&self, omitted: impl IntoIterator<Item = String>, now: i64) {
         let mut state = self.lock();
-        state.failed_at = None;
         state
             .omitted
             .retain(|_, omitted_at| is_fresh(*omitted_at, now, OMITTED_TTL));
@@ -110,6 +112,13 @@ impl Renewals {
     /// A rede falhou.
     pub(crate) fn failed(&self, now: i64) {
         self.lock().failed_at = Some(now);
+    }
+
+    /// Se a rede falhou há menos de um minuto, sem resposta da API depois disso.
+    pub(crate) fn failed_recently(&self, now: i64) -> bool {
+        self.lock()
+            .failed_at
+            .is_some_and(|failed_at| is_fresh(failed_at, now, OFFLINE_TTL))
     }
 
     /// Tira os IDs que a API omitiu há pouco.
@@ -193,14 +202,14 @@ mod tests {
         assert!(renewals.claim(&ids(&["A"]), 159, deadline).is_none());
         assert!(renewals.claim(&ids(&["A"]), 160, deadline).is_some());
         renewals.failed(200);
-        renewals.answered([], 201);
+        renewals.answered();
         assert!(renewals.claim(&ids(&["A"]), 201, deadline).is_some());
     }
 
     #[test]
     fn omitidos_voltam_a_ser_pedidos_depois_de_cinco_minutos() {
         let renewals = Renewals::default();
-        renewals.answered(ids(&["A"]), 100);
+        renewals.omit(ids(&["A"]), 100);
         let known = |now| {
             let mut asked = ids(&["A", "B"]);
             renewals.retain_known(&mut asked, now);

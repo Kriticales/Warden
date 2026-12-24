@@ -108,6 +108,24 @@ impl ModrinthClient {
         self.requests.load(Ordering::Relaxed)
     }
 
+    /// Se o Modrinth deixou de responder há menos de um minuto a um pedido em lote (de projetos
+    /// ou de versões) e não respondeu a mais nada depois. Quem só mostra o que está guardado
+    /// pergunta antes de pedir, para não pagar outra rodada de tentativas (ADR-0130). Sem cache,
+    /// é sempre falso.
+    #[must_use]
+    pub fn failed_recently(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| self.renewals.failed_recently(cache.now()))
+    }
+
+    /// Anota a falha, se for de rede.
+    fn note_failure(&self, error: &Error) {
+        if let Some(cache) = self.cache.as_ref().filter(|_| error.is_offline()) {
+            self.renewals.failed(cache.now());
+        }
+    }
+
     fn endpoint(&self, path: &str, params: &[(&str, String)]) -> Result<Url> {
         let mut url = self
             .base
@@ -133,6 +151,7 @@ impl ModrinthClient {
         }
         self.requests.fetch_add(1, Ordering::Relaxed);
         let raw: serde_json::Value = request.json().await?;
+        self.renewals.answered();
         Ok((decode(raw.clone())?, raw))
     }
 
@@ -148,6 +167,7 @@ impl ModrinthClient {
         }
         self.requests.fetch_add(1, Ordering::Relaxed);
         let raw: serde_json::Value = request.json().await?;
+        self.renewals.answered();
         Ok((decode(raw.clone())?, raw))
     }
 
@@ -261,15 +281,10 @@ impl ModrinthClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<(String, Project)>> {
         let url = self.endpoint("projects", &[("ids", json_list(batch))])?;
-        let (projects, raw) = match self.get_json::<Vec<Project>>(url, cancel).await {
-            Ok(answer) => answer,
-            Err(error) => {
-                if let Some(cache) = self.cache.as_ref().filter(|_| error.is_offline()) {
-                    self.renewals.failed(cache.now());
-                }
-                return Err(error);
-            }
-        };
+        let (projects, raw) = self
+            .get_json::<Vec<Project>>(url, cancel)
+            .await
+            .inspect_err(|error| self.note_failure(error))?;
         let rows = projects.iter().cloned().zip(raw_items(&raw)).collect();
         self.store_projects(rows).await;
         let mut found = Vec::with_capacity(batch.len());
@@ -284,7 +299,7 @@ impl ModrinthClient {
             }
         }
         if let Some(cache) = &self.cache {
-            self.renewals.answered(omitted, cache.now());
+            self.renewals.omit(omitted, cache.now());
         }
         Ok(found)
     }
@@ -408,7 +423,10 @@ impl ModrinthClient {
             .collect();
         for batch in missing.chunks(ID_BATCH) {
             let url = self.endpoint("versions", &[("ids", json_list(batch))])?;
-            let (versions, raw) = self.get_json::<Vec<Version>>(url, cancel).await?;
+            let (versions, raw) = self
+                .get_json::<Vec<Version>>(url, cancel)
+                .await
+                .inspect_err(|error| self.note_failure(error))?;
             self.store_versions(&versions, &raw, true).await;
             found.extend(
                 versions

@@ -282,6 +282,51 @@ async fn ca_t06_02_versao_legivel_do_cache_e_nunca_um_id() {
     }
 }
 
+/// acab-39: sem internet, um mod sem cópia no cache custa uma ida à rede por minuto, não uma (ou
+/// duas, com a versão) a cada releitura da lista.
+#[tokio::test]
+async fn sem_internet_reler_a_lista_nao_tenta_a_rede_de_novo() {
+    let temp = tempfile::tempdir().unwrap();
+    let offline = offline_modrinth();
+    put_project(&offline.cache, SODIUM_PROJECT).await;
+    put_version(&offline.cache, SODIUM_VERSION).await;
+    let metafile = |title, project, version, file| {
+        modrinth_metafile(title, project, version, file).to_toml_string()
+    };
+    manual_pack(
+        temp.path(),
+        &[
+            (
+                "mods/sodium.pw.toml",
+                metafile("Sodium", "AANobbMI", "SMxNOGZ6", "sodium.jar"),
+            ),
+            (
+                "mods/lithium.pw.toml",
+                metafile("Lithium", "gvQqBUqZ", "Abc12345", "lithium.jar"),
+            ),
+        ],
+    );
+    for _ in 0..2 {
+        let result = inventory(temp.path(), Some(&offline.modrinth))
+            .await
+            .unwrap();
+        // O que está guardado aparece nas duas leituras.
+        let [lithium, sodium] = result.items.as_slice() else {
+            panic!("{:?}", result.items);
+        };
+        assert_eq!(sodium.version.as_deref(), Some("mc1.21.1-0.8.13-fabric"));
+        assert!(sodium.summary.is_some());
+        assert_eq!(lithium.version.as_deref(), Some("lithium"));
+        assert_eq!(offline.modrinth.request_count(), 1);
+    }
+    // Passado um minuto, tenta de novo.
+    offline.now.fetch_add(60, Ordering::SeqCst);
+    inventory(temp.path(), Some(&offline.modrinth))
+        .await
+        .unwrap();
+    assert_eq!(offline.modrinth.request_count(), 2);
+}
+
 #[tokio::test]
 async fn ca_t07_02_sem_internet_modrinth_abre_do_cache_e_curseforge_mostra_o_pw_toml() {
     let temp = tempfile::tempdir().unwrap();

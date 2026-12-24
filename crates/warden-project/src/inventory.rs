@@ -487,7 +487,8 @@ async fn enrich(items: &mut [InventoryItem], client: &ModrinthClient) {
     }
 }
 
-/// Projetos do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
+/// Projetos do Modrinth pelo ID: cliente (cache primeiro); sem rede, ou se ela falhou há pouco,
+/// só o cache.
 pub(crate) async fn modrinth_projects(
     client: &ModrinthClient,
     ids: &[String],
@@ -495,16 +496,19 @@ pub(crate) async fn modrinth_projects(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let projects = match client.projects(ids, None).await {
-        Ok(projects) => projects,
-        Err(_) => match client.cache() {
-            Some(cache) => cache
-                .projects(ids)
-                .await
-                .map(|found| found.into_iter().map(|cached| cached.value).collect())
-                .unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.projects(ids, None).await.ok()
+    };
+    let projects = match (answer, client.cache()) {
+        (Some(projects), _) => projects,
+        (None, Some(cache)) => cache
+            .projects(ids)
+            .await
+            .map(|found| found.into_iter().map(|cached| cached.value).collect())
+            .unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     projects
         .into_iter()
@@ -512,7 +516,8 @@ pub(crate) async fn modrinth_projects(
         .collect()
 }
 
-/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
+/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, ou se ela falhou há pouco,
+/// só o cache.
 pub(crate) async fn modrinth_versions(
     client: &ModrinthClient,
     ids: &[String],
@@ -520,12 +525,15 @@ pub(crate) async fn modrinth_versions(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let versions = match client.versions(ids, None).await {
-        Ok(versions) => versions,
-        Err(_) => match client.cache() {
-            Some(cache) => cache.versions(ids, false).await.unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.versions(ids, None).await.ok()
+    };
+    let versions = match (answer, client.cache()) {
+        (Some(versions), _) => versions,
+        (None, Some(cache)) => cache.versions(ids, false).await.unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     versions
         .into_iter()

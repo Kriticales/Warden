@@ -222,7 +222,7 @@ async fn projetos_em_lote_omitem_os_inexistentes() {
     let asked: Vec<String> =
         serde_json::from_str(&requests[0].url.query_pairs().next().unwrap().1).unwrap();
     assert_eq!(asked, vec!["AANobbMI", "P7dR8mSH", "gvQqBUqZ", "naoExiste"]);
-    // Agora todos vêm do cache (o inexistente é pedido de novo, sozinho).
+    // Agora os três vêm do cache, sem nova consulta.
     Mock::given(path("/v2/projects"))
         .respond_with(json_fixture("[]"))
         .mount(&s.server)
@@ -382,6 +382,46 @@ async fn volta_a_renovar_os_vencidos_quando_a_rede_volta() {
     s.now.fetch_add(60, Ordering::SeqCst);
     let online = client.projects(&ids, None).await.unwrap();
     assert_eq!(online[0].description, "nova");
+}
+
+/// acab-39: a falha de rede ao pedir versões também poupa os vencidos, e qualquer resposta do
+/// Modrinth encerra o prazo. Quem pede versões sem cópia continua indo à rede e recebendo o erro.
+#[tokio::test]
+async fn falha_nas_versoes_vale_para_os_vencidos_ate_a_proxima_resposta() {
+    let s = setup().await;
+    let ids = stale_projects(&s, 1).await;
+    Mock::given(path("/v2/versions"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&s.server)
+        .await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture(
+            &json!([project_json(&ids[0], "nova")]).to_string(),
+        ))
+        .mount(&s.server)
+        .await;
+    Mock::given(path("/v2/search"))
+        .respond_with(json_fixture(fixture!("search-sodium-fabric-1.21.1")))
+        .mount(&s.server)
+        .await;
+    let client = s.client.clone().with_stale_wait(PATIENT);
+    let version = ["semCopia".to_owned()];
+    for asked in 1..=2 {
+        let error = client.versions(&version, None).await.unwrap_err();
+        assert!(error.is_offline(), "{error}");
+        assert_eq!(client.request_count(), asked);
+    }
+    let offline = client.projects(&ids, None).await.unwrap();
+    assert_eq!(offline[0].description, "antiga");
+    assert_eq!(client.request_count(), 2);
+
+    client
+        .search(&SearchQuery::new("sodium"), None)
+        .await
+        .unwrap();
+    let online = client.projects(&ids, None).await.unwrap();
+    assert_eq!(online[0].description, "nova");
+    assert_eq!(client.request_count(), 4);
 }
 
 /// Os vencidos não escondem uma recusa do Modrinth, a falta de rede para quem não tem cópia no
