@@ -456,6 +456,8 @@ Toda mutação do pack segue o mesmo caminho (`warden-project::PackTransaction`)
 
 Sobras `*.warden-tmp` (encerramento à força) são apagadas ao abrir o pack.
 
+Exceções (ADR-0081): no Limpar e no Remover, o que o Histórico não guarda vai para a Lixeira do sistema depois da transação; no Limpar, os atalhos saem antes dela e as pastas que ficaram vazias são removidas depois, com `remove_dir`. Nada disso entra na reversão do item 6.
+
 ## 7. Launcher e Java
 
 ### 7.1 Interface do motor (ADR-0010)
