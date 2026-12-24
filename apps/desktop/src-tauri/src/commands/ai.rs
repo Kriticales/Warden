@@ -50,7 +50,7 @@ use warden_ai::proposals::{Proposal, ProposalState};
 use warden_ai::providers::{self, AiProvider, Message, ModelChoices, SearchMode, Provider};
 use warden_ai::tools::AiPermissions;
 use warden_core::{CancellationToken, PackId, atomic_write_private};
-use warden_diagnostics::{Placeholder, Redactor};
+use warden_diagnostics::Redactor;
 use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_launcher::outcome::Outcome;
 use warden_secrets::{SecretKind, SecretString};
@@ -1159,46 +1159,13 @@ fn redactor(state: &AppState) -> Redactor {
     crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets)
 }
 
-/// Redige um texto que pode já ter saído redigido: os marcadores ficam como estão e só o que há
-/// entre eles passa pela redação. Sem isto, um jogador chamado `jogador` transformaria
-/// `<jogador>` em `<<jogador>>`, com mais uma camada a cada execução.
-fn redact_again(redactor: &Redactor, text: &str) -> String {
-    const MARKERS: [Placeholder; 7] = [
-        Placeholder::User,
-        Placeholder::Player,
-        Placeholder::Uuid,
-        Placeholder::Computer,
-        Placeholder::Ip,
-        Placeholder::Email,
-        Placeholder::Secret,
-    ];
-    // Um nome que só um trecho revela vale para os outros.
-    let redactor = redactor.learning_from(text);
-    let mut clean = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, marker, after)) = MARKERS
-        .iter()
-        .filter_map(|marker| {
-            let (before, after) = rest.split_once(marker.text())?;
-            Some((before, marker.text(), after))
-        })
-        .min_by_key(|(before, ..)| before.len())
-    {
-        clean.push_str(&redactor.redact(before).text);
-        clean.push_str(marker);
-        rest = after;
-    }
-    clean.push_str(&redactor.redact(rest).text);
-    clean
-}
-
 /// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
 /// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
 /// juntas: a tela mostra o que é enviado. A primeira fica como está (é o texto do
 /// consentimento, já redigido).
 fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) {
     for turn in conversation.turns.iter_mut().skip(1) {
-        let clean = redact_again(redactor, &turn.question);
+        let clean = redactor.redact_again(&turn.question);
         if clean == turn.question {
             continue;
         }
