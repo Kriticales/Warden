@@ -123,7 +123,8 @@ async fn tool_text(tools: &PackTools<'_>, name: &str, args: &serde_json::Value) 
 }
 
 /// O texto inicial inteiro redigido de novo no fim (ele revela nomes que um pedaço sozinho não
-/// revela) e, com os mesmos nomes, o que a pessoa contou.
+/// revela) e, com os mesmos nomes, o que a pessoa contou. Os marcadores que os pedaços já
+/// redigidos trazem ficam como estão.
 pub(super) fn redact_whole(
     redactor: &Redactor,
     text: &str,
@@ -132,8 +133,8 @@ pub(super) fn redact_whole(
     let text = text.trim_end();
     let redactor = redactor.learning_from(text);
     (
-        redactor.redact(text).text,
-        note.map(|note| redactor.redact(note).text),
+        redactor.redact_again(text),
+        note.map(|note| redactor.redact_again(note)),
     )
 }
 

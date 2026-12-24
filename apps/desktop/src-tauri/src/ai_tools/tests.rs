@@ -626,6 +626,11 @@ pub(in crate::ai_tools) const OTHER_PLAYER_LOG: &str = "[21:10:02] [main/INFO]: 
 pub(in crate::ai_tools) const OTHER_PLAYER_NOTE: &str = "o Outro_Nome caiu";
 pub(in crate::ai_tools) const OTHER_PLAYER_CLEAN: &str = "o <jogador> caiu";
 
+/// Um log e uma nota que citam um jogador chamado `jogador`.
+pub(in crate::ai_tools) const MARKER_LOG: &str = "[21:14:07] [main/ERROR]: jogador caiu\n";
+pub(in crate::ai_tools) const MARKER_NOTE: &str = "o jogador não volta";
+pub(in crate::ai_tools) const MARKER_CLEAN: &str = "o <jogador> não volta";
+
 /// Nenhum dado de [`PERSONAL_QUESTION`] aparece em `text`.
 pub(in crate::ai_tools) fn assert_clean(what: &str, text: &str) {
     for secret in PERSONAL_DATA {
@@ -664,7 +669,7 @@ pub(in crate::ai_tools) fn set_player(state: &AppState) {
     set_player_name(state, "Steve_42");
 }
 
-fn set_player_name(state: &AppState, name: &str) {
+pub(in crate::ai_tools) fn set_player_name(state: &AppState, name: &str) {
     state
         .settings
         .update(crate::settings::SettingsPatch {
@@ -851,6 +856,22 @@ async fn nome_que_so_o_log_do_computador_revela_some_do_que_a_pessoa_contou() {
         preview.text
     );
     assert_eq!(stored_note(&setup, &preview).await, OTHER_PLAYER_CLEAN);
+}
+
+/// O nome do jogador é a palavra do próprio marcador, e o trecho do log já chega redigido.
+#[tokio::test]
+async fn texto_inicial_nao_redige_os_proprios_marcadores() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player_name(&setup.state, "jogador");
+    let preview = local_file_preview(&setup, MARKER_LOG, MARKER_NOTE).await;
+    assert!(!preview.text.contains("<<"), "{}", preview.text);
+    assert!(
+        preview.text.contains("ERROR]: <jogador> caiu"),
+        "{}",
+        preview.text
+    );
+    assert!(preview.text.contains(MARKER_CLEAN), "{}", preview.text);
+    assert_eq!(stored_note(&setup, &preview).await, MARKER_CLEAN);
 }
 
 #[tokio::test]

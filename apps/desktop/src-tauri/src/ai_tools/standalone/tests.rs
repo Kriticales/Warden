@@ -21,8 +21,9 @@ use super::{
     parse_link, registry,
 };
 use crate::ai_tools::tests::{
-    OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE, PERSONAL_QUESTION, Setup,
-    assert_clean, assert_markers, calls, last_user_text, no_conclusion, set_player, setup,
+    MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE,
+    PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, last_user_text, no_conclusion,
+    set_player, set_player_name, setup,
 };
 use crate::commands::ai::{
     AiStandalonePreviewRequest, AiStandaloneSource, provider_set_impl, remember_pick,
@@ -623,6 +624,18 @@ async fn nome_que_so_o_log_do_link_revela_some_do_que_a_pessoa_contou() {
     assert!(!text.contains("Outro_Nome"), "{text}");
     assert!(text.contains(OTHER_PLAYER_CLEAN), "{text}");
     assert_eq!(note, OTHER_PLAYER_CLEAN);
+}
+
+/// O nome do jogador é a palavra do próprio marcador, e o trecho do log já chega redigido.
+#[tokio::test]
+async fn texto_inicial_sem_pack_nao_redige_os_proprios_marcadores() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player_name(&setup.state, "jogador");
+    let (text, note) = link_preview_and_note(&setup, MARKER_LOG, MARKER_NOTE).await;
+    assert!(!text.contains("<<"), "{text}");
+    assert!(text.contains("ERROR]: <jogador> caiu"), "{text}");
+    assert!(text.contains(MARKER_CLEAN), "{text}");
+    assert_eq!(note, MARKER_CLEAN);
 }
 
 /// "Tentar de novo" com outro motivo de falha: a pergunta mostra o de agora.
