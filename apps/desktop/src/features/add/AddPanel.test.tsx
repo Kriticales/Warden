@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AddResult, SearchPage } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError, type Handler, type MockBackend } from '../../test/backend';
+import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../pack-editor/editor.fixtures';
@@ -240,6 +240,48 @@ describe('página Adicionar', () => {
       await screen.findByRole('link', { name: 'Voltar para Mods · 5 adicionados' }),
     ).toBeDefined();
     expect(screen.queryByRole('region', { name: 'Itens marcados' })).toBeNull();
+  });
+
+  it('o diálogo fecha quando a gravação termina, sem esperar a busca ser refeita', async () => {
+    const page = makePage([MODMENU, APPLESKIN]);
+    // Depois da gravação, a internet não responde: a busca refeita só chega quando o teste manda.
+    const slow = deferred<SearchPage>();
+    let saved = false;
+    let rereads = 0;
+    const { url, backend } = setup({
+      search_projects: () => {
+        if (!saved) return page;
+        rereads += 1;
+        return slow.promise;
+      },
+      add_plan: () => makePlan({ nodes: [makeNode()] }),
+      add_apply: (): AddResult => {
+        saved = true;
+        return {
+          added: [{ key: 'modrinth:mOgUt4GM', title: 'Mod Menu', path: 'mods/modmenu.pw.toml' }],
+          skipped: [],
+          removed: [],
+        };
+      },
+    });
+    await openAndSearch({ url, backend }, 'mod');
+    await userEvent.click(
+      within(await results()).getByRole('checkbox', { name: 'Marcar Mod Menu para adicionar' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Adicionar 1 ao pack' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Adicionar 1 item' }));
+
+    await waitFor(() => {
+      expect(rereads).toBeGreaterThan(0);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(
+      await screen.findByRole('link', { name: 'Voltar para Mods · 1 adicionado' }),
+    ).toBeDefined();
+    slow.resolve(page);
   });
 
   it('pré-visualização: clicar no nome mostra a descrição; Adicionar ao pack abre o diálogo do item', async () => {

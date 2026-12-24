@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createQueryClient } from '../../app/App';
+import { deferred } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { commandError, commandQuery, useCommandMutation } from './query';
 import { CommandError, type CommandResult } from './result';
@@ -88,6 +89,65 @@ describe('useCommandMutation', () => {
       expect(result.current.error?.appError).toBe(appError);
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['app', 'operations'] });
+  });
+
+  /** Uma consulta na tela, já lida, cuja releitura só termina quando o teste manda. */
+  function slowReread(waitForInvalidation = true) {
+    const { wrapper } = wrapperWith();
+    const reread = deferred<CommandResult<number>>();
+    const read = vi
+      .fn<() => Promise<CommandResult<number>>>()
+      .mockImplementationOnce(() => ok(1))
+      .mockImplementation(() => reread.promise);
+    const { result } = renderHook(
+      () => ({
+        query: useQuery(commandQuery(['pack', 'p1', 'inventory'], read)),
+        mutation: useCommandMutation(() => ok('gravado'), {
+          invalidates: [['pack', 'p1', 'inventory']],
+          waitForInvalidation,
+        }),
+      }),
+      { wrapper },
+    );
+    return { result, read, reread };
+  }
+
+  it('por padrão só termina depois da releitura', async () => {
+    const { result, read, reread } = slowReread();
+    await waitFor(() => {
+      expect(result.current.query.data).toBe(1);
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+    expect(result.current.mutation.isPending).toBe(true);
+    reread.resolve({ status: 'ok', data: 2 });
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(result.current.query.data).toBe(2);
+  });
+
+  it('com waitForInvalidation falso termina com a releitura ainda em andamento', async () => {
+    const { result, read, reread } = slowReread(false);
+    await waitFor(() => {
+      expect(result.current.query.data).toBe(1);
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.current.query.data).toBe(1);
+    reread.resolve({ status: 'ok', data: 2 });
+    await waitFor(() => {
+      expect(result.current.query.data).toBe(2);
+    });
   });
 });
 

@@ -13,11 +13,12 @@ import type {
   AddResult,
   FileReport,
   HashMatch,
+  Inventory,
   LocalFileResult,
   ModrinthLinkTarget,
 } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { ipcError, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../../pack-editor/editor.fixtures';
@@ -149,6 +150,36 @@ describe('arquivo do computador', () => {
       },
     ]);
     expect(screen.getByRole('link', { name: 'Voltar para Mods · 1 adicionado' })).toBeDefined();
+  });
+
+  it('o arquivo aparece como adicionado quando a gravação termina, sem esperar as releituras', async () => {
+    const inventory = makeInventory([SODIUM_ITEM]);
+    const slow = deferred<Inventory>();
+    let saved = false;
+    let rereads = 0;
+    const { url } = setup(FABRIC, {
+      inventory_list: () => {
+        if (!saved) return inventory;
+        rereads += 1;
+        return slow.promise;
+      },
+      add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],
+      add_local_inspect: () => inspected('T1', report({ matches: [SODIUM_MATCH] })),
+      add_local_apply: () => {
+        saved = true;
+        return ADDED;
+      },
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(
+      within(list).getByRole('button', { name: 'Adicionar como arquivo local' }),
+    );
+    await waitFor(() => {
+      expect(rereads).toBeGreaterThan(0);
+    });
+    expect(await within(list).findByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
+    slow.resolve(inventory);
   });
 
   it('jar Fabric num pack Forge: bloqueio com a explicação e "Adicionar mesmo assim" (CA-T08-05); axe', async () => {

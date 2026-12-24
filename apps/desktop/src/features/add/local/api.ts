@@ -27,10 +27,12 @@ export function useChooseFiles(packId: PackId) {
   return useCommandMutation(() => commands.addLocalChooseFiles(packId));
 }
 
-/** Grava os arquivos confirmados; o inventário e a linha do pack são relidos ao terminar. */
+/** Grava os arquivos confirmados; o inventário e a linha do pack são relidos em segundo plano. */
 export function useLocalApply(packId: PackId) {
   return useCommandMutation((items: LocalApplyItem[]) => commands.addLocalApply(packId, items), {
     invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    // Como em `useAddApply`: a releitura inclui consultas de rede e não segura a gravação.
+    waitForInvalidation: false,
   });
 }
 

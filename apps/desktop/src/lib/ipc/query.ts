@@ -37,22 +37,37 @@ export type CommandMutationOptions<T, V> = Omit<
 > & {
   /** Chaves a invalidar quando a mutation termina, com sucesso ou erro. */
   invalidates?: readonly QueryKey[];
+  /**
+   * A mutation só termina depois de as consultas invalidadas serem relidas (padrão). `false` relê
+   * em segundo plano: para quando há consultas de rede entre elas (a busca de Adicionar), que não
+   * podem segurar uma gravação que já terminou.
+   */
+  waitForInvalidation?: boolean;
 };
 
 /**
  * Mutation de um comando. O erro é sempre `CommandError` (com `appError`); as chaves de
- * `invalidates` são invalidadas ao terminar.
+ * `invalidates` são invalidadas ao terminar, e a releitura faz parte da espera (salvo
+ * `waitForInvalidation: false`).
  */
 export function useCommandMutation<T, V>(
   command: (variables: V) => Promise<CommandResult<T>>,
-  { invalidates = [], onSettled, ...options }: CommandMutationOptions<T, V> = {},
+  {
+    invalidates = [],
+    waitForInvalidation = true,
+    onSettled,
+    ...options
+  }: CommandMutationOptions<T, V> = {},
 ) {
   const queryClient = useQueryClient();
   return useMutation<T, CommandError, V>({
     ...options,
     mutationFn: async (variables) => unwrap(await command(variables)),
     onSettled: async (...args) => {
-      await Promise.all(invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+      const reread = Promise.all(
+        invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+      if (waitForInvalidation) await reread;
       await onSettled?.(...args);
     },
   });

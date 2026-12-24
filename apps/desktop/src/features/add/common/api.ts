@@ -74,23 +74,28 @@ export function useProjectVersions(packId: PackId, source: SourceId, projectId: 
   });
 }
 
-/** O plano do diálogo de dependências; nada é gravado. Relido sempre que o diálogo abre. */
-export function useAddPlan(packId: PackId, choices: readonly AddChoice[] | null) {
+/**
+ * O plano do diálogo de dependências; nada é gravado. Relido sempre que o diálogo abre. `enabled`
+ * falso durante a gravação: o plano à vista é o que está sendo gravado e não pode mudar.
+ */
+export function useAddPlan(packId: PackId, choices: readonly AddChoice[] | null, enabled = true) {
   return useQuery({
     ...commandQuery(addKeys.plan(packId, choices ?? []), () =>
       commands.addPlan(packId, { items: [...(choices ?? [])] }),
     ),
-    enabled: choices !== null && choices.length > 0,
+    enabled: enabled && choices !== null && choices.length > 0,
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
 }
 
-/** Grava os itens confirmados; o inventário e a linha do pack são relidos ao terminar. */
+/** Grava os itens confirmados; o inventário e a linha do pack são relidos em segundo plano. */
 export function useAddApply(packId: PackId) {
   return useCommandMutation((request: AddApplyRequest) => commands.addApply(packId, request), {
     invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    // A área tem a busca e as prévias abertas, que vão à internet: relidas em segundo plano.
+    waitForInvalidation: false,
   });
 }
 
