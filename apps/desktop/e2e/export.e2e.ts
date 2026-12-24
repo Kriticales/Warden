@@ -158,10 +158,9 @@ describe('Exportar (E-01; T19)', () => {
     await screenshot('31-exportar-limpar');
     await dialog.$('button=Limpar 1 arquivo').click();
     await waitToast('1 arquivo limpo');
-    // O arquivo sai do disco. A pasta `crash-reports/` fica vazia e a varredura de higiene
-    // (warden-project, P1-07) ainda a aponta: registrado no relatório da E-01. Vazia, ela não
-    // vai na exportação (conferido no teste seguinte).
-    expect(existsSync(join(PACK, 'crash-reports', 'x.txt'))).toBe(false);
+    // A pasta inteira sai do disco, para a Lixeira do sistema: o `.gitignore` a exclui, então o
+    // ponto de segurança não a guarda (ADR-0081).
+    expect(existsSync(join(PACK, 'crash-reports'))).toBe(false);
   });
 
   it('CA-T19-01 e CA-T19-02: a pasta exportada é exatamente o índice e o packwiz não muda nada', async () => {

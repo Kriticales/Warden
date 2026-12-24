@@ -345,12 +345,18 @@ async fn higiene_apaga_itens_indexados_e_refresh_nao_os_reintroduz() {
         ".packwiz.toml",
     ]
     .map(str::to_owned);
-    let deleted = hygiene::fix(
+    // Lixeira simulada: o teste não toca na do sistema.
+    let trash = temp.path().join("lixeira");
+    fs::create_dir(&trash).unwrap();
+    let deleted = hygiene::fix_with(
         &made.path,
         &selected,
         "Autor",
         &cli,
         &CancellationToken::new(),
+        move |path| {
+            fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        },
     )
     .await
     .unwrap();

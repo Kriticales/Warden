@@ -92,7 +92,9 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     renderOpen();
     await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
     expect(
-      await screen.findByText('3 arquivos limpos. O ponto de segurança está no Histórico.'),
+      await screen.findByText(
+        '3 arquivos limpos. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+      ),
     ).toBeDefined();
     expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
     expect(backend.calls.filter((call) => WRITES.includes(call.command))).toEqual([

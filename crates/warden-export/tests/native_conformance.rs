@@ -226,9 +226,13 @@ async fn pasta_exportada_e_instalada_sem_lixo() {
         .unwrap()
         .path
         .clone();
-    hygiene::fix(&pack, &[chosen], "Autor", &cli, &cancel)
-        .await
-        .unwrap();
+    // Lixeira simulada: o teste não toca na do sistema.
+    let trash = temp.path().join("lixeira");
+    hygiene::fix_with(&pack, &[chosen], "Autor", &cli, &cancel, move |path| {
+        fs::rename(path, &trash).map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap();
     assert!(!pack.join("crash-reports/x.txt").exists());
     let out = temp.path().join("saida");
     let result = export(

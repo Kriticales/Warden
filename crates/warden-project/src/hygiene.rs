@@ -1,5 +1,6 @@
 //! Inspeção e limpeza dos arquivos que não devem chegar aos jogadores.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use warden_packwiz::hygiene::{
 };
 use warden_packwiz::{PackIndex, read_pack};
 use warden_packwiz_cli::Packwiz;
-use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
+use warden_versioning::{Identity, Moment, PackRepo, SafetyReason, Snapshot};
 
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -153,7 +154,13 @@ fn size_on_disk(path: &Path) -> f64 {
     walk(path) as f64
 }
 
-/// Apaga apenas os achados escolhidos, com ponto de segurança e `refresh` reversível.
+/// Limpa apenas os achados escolhidos, sem perder nada de vez (ADR-0081): o que o ponto de
+/// segurança guarda sai do disco pela transação, com `refresh` reversível; o que ele não
+/// guarda (o que o `.gitignore` exclui, como mundos e capturas de tela) vai para a Lixeira do
+/// sistema. Devolve os arquivos que saíram da pasta.
+///
+/// Erros: [`Code::TrashFailed`] quando a Lixeira recusa algum item. Ele fica no disco e o
+/// resto da limpeza vale.
 pub async fn fix(
     root: &Path,
     chosen: &[String],
@@ -161,9 +168,26 @@ pub async fn fix(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<Vec<String>> {
+    fix_with(root, chosen, author, packwiz, cancel, |path| {
+        trash::delete(path).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// [`fix`] com a Lixeira de quem chama: `send_to_trash` recebe o caminho absoluto de um arquivo
+/// ou de uma pasta inteira e nunca pode apagar de vez.
+pub async fn fix_with(
+    root: &Path,
+    chosen: &[String],
+    author: &str,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+    send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
+) -> Result<Vec<String>> {
     let findings = scan(root)?;
     let mut tx = PackTransaction::new(root.to_path_buf());
-    let mut deleted = Vec::new();
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
     for relative in chosen {
         let finding = findings
             .iter()
@@ -177,14 +201,29 @@ pub async fn fix(
         let path = resolve_inside(root, relative)
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
         if finding.is_dir {
-            collect_files(root, &path, &mut deleted)?;
+            let mut inside = Vec::new();
+            collect_files(root, &path, &mut inside)?;
+            files.extend_from_slice(&inside);
+            folders.push((relative.clone(), inside));
         } else if path.is_file() {
-            deleted.push(relative.clone());
+            files.push(relative.clone());
         }
     }
-    deleted.sort();
-    deleted.dedup();
-    for path in &deleted {
+    files.sort();
+    files.dedup();
+
+    let repo = PackRepo::open(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+    repo.check_writable()
+        .map_err(|e| Error::new(Code::ReadOnly, e.to_string()))?;
+    // A lista sai da mesma árvore que o ponto de segurança grava: o que não está nela não
+    // volta por ele, seja qual for a regra que o deixou de fora.
+    let in_safety_point: BTreeSet<String> = repo
+        .files_at(&Snapshot::WorkingTree)
+        .map_err(|e| Error::new(Code::Internal, e.to_string()))?
+        .into_iter()
+        .collect();
+    let to_trash = trash_items(&files, &folders, &in_safety_point);
+    for path in files.iter().filter(|path| in_safety_point.contains(*path)) {
         tx.delete(path)?;
     }
     for name in [".packwizignore", ".gitignore"] {
@@ -211,9 +250,6 @@ pub async fn fix(
             tx.write(name, text.into_bytes())?;
         }
     }
-    let repo = PackRepo::open(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-    repo.check_writable()
-        .map_err(|e| Error::new(Code::ReadOnly, e.to_string()))?;
     repo.create_safety_point(
         &SafetyReason::HygieneCleanup,
         &Identity::for_pack(author, None),
@@ -221,7 +257,110 @@ pub async fn fix(
     )
     .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     tx.commit(packwiz, cancel).await?;
-    Ok(deleted)
+    // Só depois da transação: a Lixeira não entra na reversão dela.
+    if !to_trash.is_empty() {
+        trash_and_refresh(root, to_trash, packwiz, cancel, send_to_trash).await?;
+    }
+    Ok(files)
+}
+
+/// Manda os itens para a Lixeira e atualiza o índice de novo: no `refresh` da transação eles
+/// ainda estavam no disco, e um que o `.packwizignore` não exclui ficaria no índice sem existir.
+async fn trash_and_refresh(
+    root: &Path,
+    items: Vec<String>,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+    send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
+) -> Result<()> {
+    let refused = send_all_to_trash(root, items, send_to_trash).await;
+    let refreshed = PackTransaction::new(root.to_path_buf())
+        .commit(packwiz, cancel)
+        .await;
+    if let Some(error) = trash_error(&refused?) {
+        if let Err(refresh) = refreshed {
+            tracing::warn!(erro = %refresh, "índice não atualizado depois da Lixeira");
+        }
+        return Err(error);
+    }
+    refreshed.map(|_| ())
+}
+
+/// O que vai para a Lixeira: cada pasta escolhida que o ponto de segurança não guarda em nada
+/// vai inteira, para voltar inteira; do resto, só os arquivos que ele não guarda.
+fn trash_items(
+    files: &[String],
+    folders: &[(String, Vec<String>)],
+    in_safety_point: &BTreeSet<String>,
+) -> Vec<String> {
+    let whole: Vec<&String> = folders
+        .iter()
+        .filter(|(_, inside)| {
+            !inside.is_empty() && !inside.iter().any(|file| in_safety_point.contains(file))
+        })
+        .map(|(folder, _)| folder)
+        .collect();
+    let loose = files.iter().filter(|file| !in_safety_point.contains(*file));
+    let items: BTreeSet<&String> = whole
+        .iter()
+        .copied()
+        .chain(loose)
+        .filter(|item| !whole.iter().any(|folder| is_inside(item, folder)))
+        .collect();
+    items.into_iter().cloned().collect()
+}
+
+fn is_inside(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Item que a Lixeira recusou e o motivo técnico.
+struct TrashRefusal {
+    path: String,
+    reason: String,
+}
+
+/// Manda cada item para a Lixeira e devolve os recusados. Uma recusa não para os outros.
+async fn send_all_to_trash(
+    root: &Path,
+    items: Vec<String>,
+    send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
+) -> Result<Vec<TrashRefusal>> {
+    let mut targets = Vec::with_capacity(items.len());
+    for item in items {
+        let absolute = resolve_inside(root, &item)
+            .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
+        targets.push((item, absolute));
+    }
+    tokio::task::spawn_blocking(move || {
+        targets
+            .into_iter()
+            .filter_map(|(path, absolute)| {
+                let reason = match send_to_trash(&absolute) {
+                    Err(reason) => reason,
+                    // A Lixeira disse que levou: confere no disco.
+                    Ok(()) if fs::symlink_metadata(&absolute).is_ok() => {
+                        "continua no disco".to_owned()
+                    }
+                    Ok(()) => return None,
+                };
+                Some(TrashRefusal { path, reason })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| Error::new(Code::Internal, e.to_string()))
+}
+
+/// Erro das recusas da Lixeira; `None` sem recusa.
+fn trash_error(refused: &[TrashRefusal]) -> Option<Error> {
+    let first = refused.first()?;
+    let detail: Vec<String> = refused
+        .iter()
+        .map(|item| format!("{}: {}", item.path, item.reason))
+        .collect();
+    Some(Error::new(Code::TrashFailed, detail.join("; ")).param("path", &first.path))
 }
 
 fn collect_files(root: &Path, path: &Path, out: &mut Vec<String>) -> Result<()> {

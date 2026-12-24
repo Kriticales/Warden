@@ -1,0 +1,29 @@
+# ADR-0081: o "Limpar" da higiene usa a Lixeira para o que o histórico não guarda
+
+- **Status:** aceita · **Data:** 2026-12-24 · **Origem:** decisão técnica (revisão completa de 24/12/2026, achado proj-atualizar-1) · **Complementa:** [ADR-0009](0009-exportacao-nativa-e-separacao.md) e a ARCHITECTURE §6.4, §6.5 e §11
+
+## Contexto
+
+O "Limpar" (T04, Exportar e Publicar) cria um ponto de segurança e apaga os itens marcados. A tela dizia "Nada some sem volta".
+
+O ponto de segurança só guarda o que o `.gitignore` não exclui, mais o que já está no histórico. O `.gitignore` do Warden e a lista da higiene saem dos mesmos padrões. Por isso, quase tudo o que a higiene aponta por padrão (mundos, capturas de tela, mods desligados, cópias `.bak`) ficava fora do ponto e era apagado de vez.
+
+## Decisão
+
+- **O que o ponto de segurança guarda** é apagado pela `PackTransaction`, como antes.
+- **O que ele não guarda** vai para a Lixeira do sistema (crate `trash`, a mesma do Apagar pack). A lista sai da própria árvore que o ponto grava, e não de uma segunda leitura das regras do `.gitignore`.
+- **Uma pasta sem nenhum arquivo no ponto** vai inteira, para voltar inteira.
+- **A Lixeira vem depois da transação**, porque não entra na reversão dela. Em seguida roda outro `refresh`: um item que só o `.gitignore` exclui ainda estava no disco no primeiro e ficaria no índice sem existir.
+- **Se a Lixeira recusar um item**, ele fica no disco, o resto da limpeza vale e o comando devolve `TRASH_FAILED` com o caminho. O Warden nunca troca a Lixeira por exclusão definitiva.
+
+## Alternativas consideradas
+
+- **Pôr os arquivos ignorados à força no ponto de segurança:** um mundo grande incharia o repositório do pack para sempre.
+- **Mandar tudo para a Lixeira:** encheria a Lixeira com o que o Histórico já devolve.
+- **Só desmarcar mundos e capturas nos diálogos:** não protege os outros itens nem quem marcar à mão. As caixas marcadas por padrão são critério da SPEC (T04) e não mudam aqui.
+
+## Consequências
+
+- Recuperar pode exigir olhar em dois lugares; a mensagem de fim da limpeza cita os dois.
+- Mundos grandes continuam ocupando disco até a Lixeira ser esvaziada.
+- No Windows, quando a Lixeira não aceita um item (unidade de rede, tamanho), a crate pede ao sistema que avise antes de destruir (`FOF_WANTNUKEWARNING`). Se a pessoa confirmar nesse aviso do Windows, a exclusão é definitiva por escolha dela.
