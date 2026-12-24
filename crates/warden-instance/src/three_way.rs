@@ -130,12 +130,14 @@ fn conflict(
     if !matches!(file.group, CaptureGroup::PackConfig | CaptureGroup::Options) {
         return Ok(None);
     }
-    let Some(start) = baseline.and_then(|base| base.pack.get(&file.path)) else {
-        return Ok(None);
-    };
+    // Só os arquivos cujo conteúdo é guardado têm o lado do pack no início do teste.
+    let start = baseline.and_then(|base| base.pack.get(&file.path));
     let now_sha = pack_now.map(sha256_hex);
-    let same_as_start = now_sha == start.sha256;
+    let same_as_start = start.is_some_and(|start| now_sha == start.sha256);
     if file.group == CaptureGroup::Options {
+        let Some(start) = start else {
+            return Ok(None);
+        };
         if same_as_start {
             return Ok(None);
         }
@@ -161,7 +163,8 @@ fn conflict(
         }));
     }
     // "Trazer" grava o arquivo inteiro do jogo, que partiu da base da instância, e não do pack: o
-    // que se perderia é a diferença entre a base e o pack.
+    // que se perderia é a diferença entre a base e o pack. O SHA-256 da base existe para qualquer
+    // arquivo, também fora das pastas de config.
     if now_sha == file.before_sha256 {
         return Ok(None);
     }

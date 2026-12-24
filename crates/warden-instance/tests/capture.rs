@@ -52,6 +52,28 @@ struct Lab {
 
 impl Lab {
     async fn new(pack: &TestPack) -> Self {
+        let lab = Self::unprepared(pack);
+        lab.materialize().await;
+        lab
+    }
+
+    /// O pack gravado, com `alias = dest` no item `file` do índice, e a instância materializada.
+    async fn with_alias(pack: &TestPack, file: &str, dest: &str) -> Self {
+        let lab = Self::unprepared(pack);
+        let index = lab.pack.join("index.toml");
+        let line = format!("file = \"{file}\"\n");
+        let text = fs::read_to_string(&index).unwrap();
+        assert!(text.contains(&line));
+        fs::write(
+            &index,
+            text.replace(&line, &format!("{line}alias = \"{dest}\"\n")),
+        )
+        .unwrap();
+        lab.materialize().await;
+        lab
+    }
+
+    fn unprepared(pack: &TestPack) -> Self {
         let dir = temp_dir();
         let lab = Self {
             pack: dir.path().join("Meu pack ç"),
@@ -60,7 +82,6 @@ impl Lab {
             _dir: dir,
         };
         pack.write_to(&lab.pack, "http://127.0.0.1:1");
-        lab.materialize().await;
         lab
     }
 
@@ -489,6 +510,86 @@ async fn instancia_antiga_sem_como_juntar_ainda_e_conflito() {
             (GONE_IN_PACK, Some(false)),
             (SCRIPT, Some(false)),
         ])
+    );
+}
+
+/// instance-2: arquivo do pack fora das pastas de config, sem o conteúdo guardado: trazer também
+/// gravaria o arquivo inteiro do jogo por cima da edição do pack.
+#[tokio::test]
+async fn conflito_em_arquivo_do_pack_fora_das_pastas_de_config() {
+    const BEFORE: &str = "journeymap/config/antes.config";
+    const DURING: &str = "journeymap/config/durante.config";
+    const INTACT: &str = "journeymap/config/intacto.config";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(BEFORE, "a=1\n")
+            .with_file(DURING, "a=1\n")
+            .with_file(INTACT, "a=1\n"),
+    )
+    .await;
+    // Um editado entre a cópia e a linha de base; o outro, com o jogo aberto.
+    fs::write(lab.pack.join(BEFORE), "a=5\n").unwrap();
+    lab.baseline();
+    fs::write(lab.pack.join(DURING), "a=5\n").unwrap();
+    for path in [BEFORE, DURING, INTACT] {
+        lab.play_write(path, b"a=2\n");
+    }
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<bool>> = view
+        .files
+        .iter()
+        .map(|file| {
+            assert_eq!(file.file.group, CaptureGroup::PackConfig);
+            let mergeable = file.conflict.as_ref().map(|conflict| conflict.mergeable);
+            (file.file.path.as_str(), mergeable)
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([(BEFORE, Some(false)), (DURING, Some(false)), (INTACT, None)])
+    );
+}
+
+/// instance-2: com `alias` no índice, o arquivo tem outro nome no pack. É esse o arquivo comparado
+/// e gravado, também fora das pastas de config.
+#[tokio::test]
+async fn arquivo_com_alias_fora_das_pastas_de_config_compara_e_grava_no_original() {
+    const SOURCE: &str = "modelos/mapa.config";
+    const DEST: &str = "journeymap/config/mapa.config";
+    let pack = base_pack().with_file(SOURCE, "a=1\n");
+    let lab = Lab::with_alias(&pack, SOURCE, DEST).await;
+    assert_eq!(fs::read(lab.game(DEST)).unwrap(), b"a=1\n");
+    lab.baseline();
+    lab.play_write(DEST, b"a=2\n");
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.pack_path.as_deref(), Some(SOURCE));
+    assert_eq!(view.files[0].pack_sha256, pack_sha(&lab, SOURCE));
+    assert!(view.files[0].conflict.is_none());
+
+    fs::write(lab.pack.join(SOURCE), "a=5\n").unwrap();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert!(!view.files[0].conflict.as_ref().unwrap().mergeable);
+    let plan = plan_apply(
+        &lab.instance,
+        &lab.pack,
+        &CaptureApplyRequest {
+            session_id: "sessao-1".into(),
+            files: vec![CaptureDecision {
+                path: DEST.into(),
+                resolution: CaptureResolution::Take,
+                expected_pack_sha256: view.files[0].pack_sha256.clone(),
+            }],
+            option_keys: Vec::new(),
+            expected_options_sha256: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        plan.writes,
+        BTreeMap::from([(SOURCE.to_owned(), b"a=2\n".to_vec())])
     );
 }
 
