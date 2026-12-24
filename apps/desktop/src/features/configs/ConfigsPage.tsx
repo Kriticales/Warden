@@ -17,7 +17,8 @@
  *
  * O arquivo, a vista e a linha moram na URL (`arquivo`, `origem`, `linha`). Com alterações não
  * salvas, qualquer saída (outro arquivo, outra vista, outra seção, fechar o app) pede
- * confirmação: Salvar e continuar, Descartar ou Continuar editando.
+ * confirmação: Salvar e continuar, Descartar ou Continuar editando. Fechar o app passa por
+ * `closing.ts`.
  *
  * Com alterações não salvas, a releitura do disco nunca troca o editor por outra coisa: ele fica
  * com a vista e a origem em que foi aberto (`Editing`), mesmo que a lista ou o arquivo não possam
@@ -42,6 +43,7 @@ import { cn } from '../../lib/cn';
 import { usePack } from '../packs/api';
 import { useSettings } from '../settings/api';
 import { useConfigFile } from './api';
+import { useCloseGuard } from './closing';
 import type { LineRequest } from './components/CodeEditor';
 import { ConfigEditor, type EditorGuard } from './components/ConfigEditor';
 import { ChangedFilter } from './form/defaults/ChangedFilter';
@@ -185,6 +187,37 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     enableBeforeUnload: () => guard.current?.dirty ?? false,
     withResolver: true,
   });
+
+  // Fechar o app com alterações não salvas: a mesma pergunta, e a janela só fecha depois dela.
+  const [closing, setClosing] = useState(false);
+  const closeWindow = useCloseGuard(dirty, () => {
+    setClosing(true);
+  });
+  const stay = () => {
+    setClosing(false);
+    blocker.reset?.();
+  };
+  const discardAndLeave = () => {
+    if (!closing) {
+      blocker.proceed?.();
+      return;
+    }
+    stay();
+    // Com o jogo aberto, a pessoa ainda pode desistir de fechar: o descarte já vale.
+    guard.current?.discard();
+    void closeWindow();
+  };
+  const saveAndLeave = async () => {
+    const save = guard.current?.save() ?? Promise.resolve(true);
+    if (closing) {
+      stay();
+      if (await save) await closeWindow();
+    } else if (await save) {
+      blocker.proceed?.();
+    } else {
+      blocker.reset?.();
+    }
+  };
 
   const files = overview.data?.files ?? [];
   const filtered = filterFiles(files, {
@@ -594,9 +627,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       {actions.dialogs}
 
       <AlertDialog
-        open={blocker.status === 'blocked'}
+        open={closing || blocker.status === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
+          if (!open) stay();
         }}
       >
         <AlertDialogContent
@@ -607,24 +640,16 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               <AlertDialogCancel asChild>
                 <Button variant="ghost">{t('sair.ficar')}</Button>
               </AlertDialogCancel>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  blocker.proceed?.();
-                }}
-              >
+              <Button variant="danger" onClick={discardAndLeave}>
                 {t('sair.descartar')}
               </Button>
               <Button
                 variant="primary"
                 onClick={() => {
-                  void (guard.current?.save() ?? Promise.resolve(true)).then((saved) => {
-                    if (saved) blocker.proceed?.();
-                    else blocker.reset?.();
-                  });
+                  void saveAndLeave();
                 }}
               >
-                {t('sair.salvar')}
+                {closing ? t('sair.salvarFechar') : t('sair.salvar')}
               </Button>
             </>
           }

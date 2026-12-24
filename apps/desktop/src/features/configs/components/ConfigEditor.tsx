@@ -123,6 +123,8 @@ export interface EditorGuard {
   dirty: boolean;
   /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
   save: () => Promise<boolean>;
+  /** Volta ao texto salvo, sem perguntar nada. */
+  discard: () => void;
 }
 
 export interface ConfigEditorProps {
@@ -337,9 +339,19 @@ export function ConfigEditor({
     setEditorMode(next);
   };
 
+  const discard = useCallback(() => {
+    const saved = latest.current.base.text;
+    if (editor.current) {
+      editor.current.replaceAll(saved);
+    } else {
+      setText(saved);
+    }
+    setFormReset((key) => key + 1);
+  }, []);
+
   useEffect(() => {
-    onGuard({ dirty: pending, save: saveNow });
-  }, [pending, saveNow, onGuard]);
+    onGuard({ dirty: pending, save: saveNow, discard });
+  }, [pending, saveNow, discard, onGuard]);
   useEffect(
     () => () => {
       onGuard(null);
@@ -719,12 +731,7 @@ export function ConfigEditor({
         description={t('descartarDialogo.texto')}
         confirmLabel={t('descartarDialogo.confirmar')}
         onConfirm={() => {
-          if (editor.current) {
-            editor.current.replaceAll(base.text);
-          } else {
-            setText(base.text);
-          }
-          setFormReset((key) => key + 1);
+          discard();
           setDialog('none');
         }}
       />

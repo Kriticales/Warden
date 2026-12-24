@@ -280,6 +280,7 @@ export const configs = {
     titulo: 'Sair sem salvar?',
     texto: '{{arquivo}} tem alterações que ainda não foram salvas.',
     salvar: 'Salvar e continuar',
+    salvarFechar: 'Salvar e fechar',
     descartar: 'Descartar alterações',
     ficar: 'Continuar editando',
   },
