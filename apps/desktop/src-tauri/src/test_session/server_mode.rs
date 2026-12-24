@@ -21,8 +21,8 @@
 //!    60 s), e o `session.json` ganha o campo [`SESSION_FIELD`] com o lado do servidor
 //!    ([`ServerSide`]: como fechou, quando ficou pronto, se o jogo entrou, "Por que travou").
 //!
-//! Se o servidor travar antes do "Done", o jogo não abre e o resultado é "O servidor travou",
-//! com o mod apontado e o trecho do log do servidor.
+//! Se o servidor travar antes do "Done" (ou seja, sair sozinho, com qualquer código), o jogo não
+//! abre e o resultado é "O servidor travou", com o mod apontado e o trecho do log do servidor.
 //!
 //! O dono do processo é o [`ServerGuard`](crate::server_session::ServerGuard) aberto no começo:
 //! se algo falhar com o servidor aberto (o jogo não abre, a linha de comando do jogo é recusada,
@@ -146,6 +146,8 @@ enum Readiness {
 /// O que a leitura do servidor guardou até ele sair.
 #[derive(Debug, Default)]
 struct PumpReport {
+    /// O "Done", mesmo que a saída tenha vindo logo depois e tomado o lugar dele no `watch`.
+    ready_ms: Option<u64>,
     joined: bool,
     tail: Vec<String>,
 }
@@ -201,6 +203,7 @@ async fn pump(
                 }
                 Some(ServerEvent::Ready { elapsed_ms, .. }) => {
                     flush(&mut pending);
+                    report.ready_ms = Some(elapsed_ms);
                     ready.send_replace(Readiness::Ready { elapsed_ms });
                 }
                 Some(ServerEvent::Joined { .. }) => report.joined = true,
@@ -256,9 +259,13 @@ impl ServerLink {
                 }
             }
         };
-        // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
+        let ready_ms = self.ready_ms.or(report.ready_ms);
         let outcome = match exit.outcome {
+            // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
             Outcome::StoppedByUser if stop.forced => Outcome::ClosedNormally,
+            // Sair sozinho antes do "Done" é travar, mesmo com código 0: no Fabric, o `Main` do
+            // servidor registra a exceção do mod e retorna, sem crash report.
+            Outcome::ClosedNormally if ready_ms.is_none() => Outcome::Crashed,
             outcome => outcome,
         };
         let crash = if outcome == Outcome::Crashed {
@@ -283,7 +290,7 @@ impl ServerLink {
             outcome,
             exit_code: exit.exit_code,
             duration_ms: exit.duration_ms,
-            ready_ms: self.ready_ms,
+            ready_ms,
             port: self.port,
             memory_mb: self.memory_mb,
             game: match (self.game_opened, report.joined) {
