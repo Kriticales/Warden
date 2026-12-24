@@ -6,6 +6,8 @@
 //! - Novas tentativas com espera exponencial (no máximo 3) em 429, 5xx, falha de conexão e
 //!   tempo esgotado, **só** em requisições idempotentes (`GET`, `HEAD` e as `POST` de consulta
 //!   marcadas com [`Request::idempotent`]), respeitando `Retry-After` e `X-Ratelimit-Reset`.
+//!   Quem lê o corpo inteiro ([`Request::bytes`] e [`Request::json`]) repete também a queda no
+//!   meio do corpo, com o mesmo contador.
 //! - Redirecionamentos seguidos pelo próprio Warden, um a um: cabeçalhos sensíveis (como o
 //!   `x-api-key` da CurseForge) só seguem para o mesmo site (`*.forgecdn.net` → `*.forgecdn.net`),
 //!   e https nunca cai para http. Isso também permite resolver o destino final **sem** `Range`
@@ -183,6 +185,8 @@ pub struct Request {
     pub(crate) cancel: Option<CancellationToken>,
     pub(crate) timeout: Option<Duration>,
     max_body: u64,
+    /// Novas tentativas já gastas, somando as de antes e as do meio do corpo.
+    attempts: u32,
 }
 
 impl fmt::Debug for Request {
@@ -210,6 +214,7 @@ impl Request {
             cancel: None,
             timeout,
             max_body,
+            attempts: 0,
         }
     }
 
@@ -262,7 +267,7 @@ impl Request {
 
     /// Manda e exige resposta 2xx. Erros: 404/410 → [`Error::NotFound`], 429 →
     /// [`Error::RateLimited`], 5xx → [`Error::ServerError`], outros → [`Error::UnexpectedStatus`].
-    pub async fn send(self) -> Result<Response> {
+    pub async fn send(mut self) -> Result<Response> {
         let response = self.send_raw().await?;
         response.error_for_status().await
     }
@@ -277,37 +282,72 @@ impl Request {
         self.send_raw().await
     }
 
-    /// Manda e lê o corpo inteiro (até o limite).
-    pub async fn bytes(self) -> Result<Vec<u8>> {
-        let max_body = self.max_body;
-        self.send().await?.bytes_limited(max_body).await
+    /// Manda e lê o corpo inteiro (até o limite). Uma queda no meio do corpo é repetida como a
+    /// falha de conexão.
+    pub async fn bytes(mut self) -> Result<Vec<u8>> {
+        self.receive().await
     }
 
-    /// Manda e lê o corpo como JSON.
-    pub async fn json<T: DeserializeOwned>(self) -> Result<T> {
-        let max_body = self.max_body;
-        let response = self.send().await?;
-        let host = response.host.clone();
-        let url = response.request_url.to_string();
-        let body = response.bytes_limited(max_body).await?;
+    /// Manda e lê o corpo como JSON, com as mesmas novas tentativas de [`Request::bytes`].
+    pub async fn json<T: DeserializeOwned>(mut self) -> Result<T> {
+        let body = self.receive().await?;
         serde_json::from_slice(&body).map_err(|e| Error::InvalidResponse {
-            host,
-            url,
+            host: host_of(&self.url).unwrap_or_default(),
+            url: self.url.to_string(),
             reason: format!("JSON inválido: {e}"),
         })
     }
 
+    /// Manda, exige 2xx e lê o corpo inteiro. O contador de novas tentativas é o mesmo do
+    /// [`Request::send_raw`]: o limite vale para a requisição toda.
+    async fn receive(&mut self) -> Result<Vec<u8>> {
+        let mut timed_out = false;
+        loop {
+            let response = self.send_raw().await?.error_for_status().await?;
+            // A resposta é consumida aqui: a vaga do servidor fica livre antes da espera.
+            let error = match response.bytes_limited(self.max_body).await {
+                Ok(body) => return Ok(body),
+                Err(error) => error,
+            };
+            // Cada tentativa pode gastar o tempo total inteiro: o tempo esgotado no corpo só é
+            // repetido uma vez, para o erro não demorar minutos.
+            let timeout = matches!(error, Error::Timeout { .. });
+            if !self.can_retry() || !is_transient_error(&error) || (timeout && timed_out) {
+                return Err(error);
+            }
+            timed_out |= timeout;
+            tracing::debug!(url = %self.url, %error, "corpo interrompido; nova tentativa");
+            self.wait_backoff().await?;
+        }
+    }
+
+    fn can_retry(&self) -> bool {
+        self.idempotent && self.attempts < self.client.inner.config.max_retries
+    }
+
+    /// Espera o tempo exponencial da vez e conta mais uma tentativa.
+    async fn wait_backoff(&mut self) -> Result<()> {
+        let wait = backoff(&self.client.inner.config, self.attempts);
+        self.wait_retry(wait).await
+    }
+
+    async fn wait_retry(&mut self, wait: Duration) -> Result<()> {
+        let sleep = self.client.inner.timer.sleep(wait);
+        cancellable(self.cancel.as_ref(), sleep).await?;
+        self.attempts += 1;
+        Ok(())
+    }
+
     /// Manda com novas tentativas e limitador, sem olhar o código da resposta (exceto 429 e
     /// 5xx, que são repetidos quando permitido).
-    pub(crate) async fn send_raw(self) -> Result<Response> {
+    pub(crate) async fn send_raw(&mut self) -> Result<Response> {
         let inner = Arc::clone(&self.client.inner);
         let host = host_of(&self.url)?;
         let cancel = self.cancel.clone();
-        let mut attempt: u32 = 0;
         loop {
             let slot = inner.limiter.acquire(&host, cancel.as_ref()).await?;
             let result = self.send_following_redirects().await;
-            let can_retry = self.idempotent && attempt < inner.config.max_retries;
+            let can_retry = self.can_retry();
             match result {
                 Ok((response, final_url)) => {
                     let status = response.status();
@@ -316,7 +356,7 @@ impl Request {
                         metodo = %self.method,
                         url = %self.url,
                         status = status.as_u16(),
-                        tentativa = attempt + 1,
+                        tentativa = self.attempts + 1,
                         "resposta HTTP"
                     );
                     if ratelimit_exhausted(headers)
@@ -330,7 +370,7 @@ impl Request {
                         if can_retry && wait <= inner.config.max_rate_limit_wait {
                             tracing::info!(host, espera_s = wait.as_secs_f64(), "429: aguardando");
                             inner.limiter.block(&host, wait);
-                            attempt += 1;
+                            self.attempts += 1;
                             continue;
                         }
                         return Err(Error::RateLimited {
@@ -342,11 +382,10 @@ impl Request {
                     if is_transient_status(status) && can_retry {
                         let wait = retry_after(headers, (inner.wall_clock)())
                             .filter(|wait| *wait <= inner.config.max_rate_limit_wait)
-                            .unwrap_or_else(|| backoff(&inner.config, attempt));
+                            .unwrap_or_else(|| backoff(&inner.config, self.attempts));
                         drop(response);
                         drop(slot);
-                        cancellable(cancel.as_ref(), inner.timer.sleep(wait)).await?;
-                        attempt += 1;
+                        self.wait_retry(wait).await?;
                         continue;
                     }
                     return Ok(Response {
@@ -362,9 +401,7 @@ impl Request {
                 Err(error) if can_retry && is_transient_error(&error) => {
                     tracing::debug!(url = %self.url, %error, "falha transitória; nova tentativa");
                     drop(slot);
-                    let wait = backoff(&inner.config, attempt);
-                    cancellable(cancel.as_ref(), inner.timer.sleep(wait)).await?;
-                    attempt += 1;
+                    self.wait_backoff().await?;
                 }
                 Err(error) => return Err(error),
             }

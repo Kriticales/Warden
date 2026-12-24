@@ -7,9 +7,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError};
 use warden_http::{
     Error, HeaderName, HostPolicy, HttpClient, HttpConfig, HttpErrorCode, ManualTimer, Url, nonzero,
@@ -586,4 +589,123 @@ async fn post_binario_manda_o_corpo_e_o_tipo_e_nao_repete() {
         .unwrap_err();
     assert!(matches!(error, Error::ServerError { .. }), "{error}");
     assert!(timer.sleeps().is_empty(), "envio não é repetido sozinho");
+}
+
+/// Servidor HTTP mínimo: a n-ésima conexão recebe a n-ésima resposta crua (a última se repete)
+/// e é fechada em seguida, mesmo com o corpo pela metade; com `hold`, fica aberta e parada.
+/// Devolve o endereço e o contador de pedidos.
+async fn scripted_server(responses: Vec<Vec<u8>>, hold: bool) -> (Url, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&requests);
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buffer[..read]);
+            }
+            let index = counter.fetch_add(1, Ordering::SeqCst);
+            let response = &responses[index.min(responses.len() - 1)];
+            socket.write_all(response).await.unwrap();
+            socket.flush().await.unwrap();
+            if hold {
+                open.push(socket);
+            }
+        }
+    });
+    let url = Url::parse(&format!("http://{address}/x")).unwrap();
+    (url, requests)
+}
+
+/// Resposta 200 que anuncia `announced` bytes e manda só os `sent` primeiros de `body`.
+fn raw_ok(body: &[u8], announced: usize, sent: usize) -> Vec<u8> {
+    let mut raw =
+        format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {announced}\r\n\r\n")
+            .into_bytes();
+    raw.extend_from_slice(&body[..sent]);
+    raw
+}
+
+/// http-catalog-1: a queda no meio do corpo é repetida como a queda na conexão.
+#[tokio::test]
+async fn conexao_que_cai_no_meio_do_corpo_e_repetida() {
+    let body = format!("[{:>998}]", 7).into_bytes();
+    let script = vec![raw_ok(&body, 1000, 300), raw_ok(&body, 1000, 1000)];
+    // Uma vaga só: se a resposta cortada a segurasse, a nova tentativa nunca sairia.
+    let config = HttpConfig::for_version("1").with_host("127.0.0.1", HostPolicy::concurrency(1));
+
+    let (link, requests) = scripted_server(script.clone(), false).await;
+    let (client, timer) = client_with(config.clone());
+    assert_eq!(client.get(link).bytes().await.unwrap(), body);
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
+
+    let (link, requests) = scripted_server(script, false).await;
+    let (client, _) = client_with(config);
+    let value: serde_json::Value = client.get(link).json().await.unwrap();
+    assert_eq!(value, json!([7]));
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+}
+
+/// O limite de 3 novas tentativas vale para a requisição toda: 5xx e corpo cortado somam.
+#[tokio::test]
+async fn corpo_cortado_e_5xx_dividem_o_mesmo_contador_de_tentativas() {
+    let cut = raw_ok(&[b'a'; 1000], 1000, 300);
+    let unavailable =
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            .to_vec();
+    for script in [
+        vec![cut.clone()],
+        vec![unavailable.clone(), cut.clone(), unavailable, cut],
+    ] {
+        let (link, requests) = scripted_server(script, false).await;
+        let (client, timer) = client();
+        let error = client.get(link).bytes().await.unwrap_err();
+        assert!(matches!(error, Error::Network { .. }), "{error}");
+        assert_eq!(requests.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            timer.sleeps(),
+            vec![
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2)
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn corpo_cortado_de_post_nao_idempotente_nao_e_repetido() {
+    let (link, requests) = scripted_server(vec![raw_ok(&[b'a'; 1000], 1000, 300)], false).await;
+    let (client, timer) = client();
+    let error = client
+        .post_json(link, &json!({}))
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Network { .. }), "{error}");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert!(timer.sleeps().is_empty());
+}
+
+/// Cada tentativa pode gastar o tempo total inteiro: numa conexão lenta demais, repetir três
+/// vezes só atrasaria o erro.
+#[tokio::test]
+async fn tempo_esgotado_no_corpo_e_repetido_uma_vez_so() {
+    let (link, requests) = scripted_server(vec![raw_ok(&[b'a'; 1000], 1000, 300)], true).await;
+    let mut config = HttpConfig::for_version("1");
+    config.request_timeout = Duration::from_secs(1);
+    let (client, timer) = client_with(config);
+    let error = client.get(link).bytes().await.unwrap_err();
+    assert!(matches!(error, Error::Timeout { .. }), "{error}");
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
 }
