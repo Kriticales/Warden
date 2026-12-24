@@ -34,6 +34,14 @@ O portablemc 5.0.5 pede o `zip` 6 com as funções padrão, que têm avisos de s
 
 O teste `crates/warden-launcher/tests/nativas_do_motor.rs` cobre a extração das nativas e o jar com compressão desconhecida (sem o patch, pânico), sem rede. A leitura dos instaladores do Forge e do NeoForge é conferida pela matriz de rede, `crates/warden-launcher/tests/rede_matriz.rs`.
 
+### `0003-download-com-nome-provisorio.patch`
+
+O portablemc grava cada download direto no nome final. Fechar o Warden no meio da instalação deixava um arquivo pela metade com nome de pronto, e uma biblioteca sem tamanho nem SHA-1 (as do Fabric e do Forge antigo, que só têm `url`) é aceita só por existir: ela nunca mais era baixada, e o jogo caía ao abrir. O patch muda `download_entry` (`src/download.rs`): grava em `<arquivo>.part`, confere, e só então renomeia. Detalhes e motivo de cada escolha: [ADR-0140](../../docs/decisions/0140-download-do-motor-com-nome-provisorio.md).
+
+O teste `crates/warden-launcher/tests/download_do_motor.rs` mata a instalação no meio do download, com um servidor local, e exige que a seguinte termine com a biblioteca inteira. Sem o patch, ela fica pela metade.
+
+Correção a propor ao autor do portablemc (o Warden não abriu a issue): a mesma do patch.
+
 ## Como atualizar o portablemc
 
 Uma versão nova do portablemc passa pela matriz L-05 (ADR-0057). Para trocar a cópia: baixar o crate novo (`cargo fetch` com a versão nova no `Cargo.toml`, sem o `[patch]`), copiar os arquivos acima para esta pasta, regravar `ORIGINAL.sha256` a partir do crate baixado (`sha256sum` dos arquivos, caminhos relativos), aplicar cada patch com `git apply` (refazendo o que não aplicar) e atualizar esta página e o `THIRD_PARTY.md`. Se o autor corrigir o problema de um patch, o patch sai.

@@ -4,7 +4,8 @@
 //!   thread dedicada, e o progresso volta por um canal.
 //! - O único ponto de cancelamento do motor é antes do lote de downloads
 //!   (`DownloadResources`). Cancelar responde na hora; a thread termina o lote em segundo
-//!   plano, segurando a trava de instalação para a próxima esperar.
+//!   plano, segurando a trava de instalação para a próxima esperar. Se o Warden fechar nesse
+//!   meio-tempo, o arquivo pela metade fica com o nome `.part` (ADR-0140).
 //! - Versão exata do loader sempre (`LoaderVersion::Name`, `forge::Version::Name`): sem ela o
 //!   motor consulta o meta do loader a cada abertura (S-R5-3 §13).
 //! - Correções automáticas do motor que mexem em autenticação ou rede ficam desligadas
@@ -13,6 +14,7 @@
 //!   troca pelos de verdade ([`crate::command`]).
 
 use std::fs;
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -20,6 +22,7 @@ use portablemc::{base, fabric, forge, moj};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use warden_core::{CancellationToken, Progress, ProgressSink, error_chain};
+use zip::result::ZipError;
 
 use super::logging;
 use super::{EngineDirs, LauncherEngine, stages};
@@ -235,6 +238,8 @@ struct Bridge {
     cancel: CancellationToken,
     cancelled_here: bool,
     hierarchy: Vec<String>,
+    /// Pasta das bibliotecas, onde [`remove_broken_libraries`] procura.
+    libraries_dir: PathBuf,
 }
 
 impl Bridge {
@@ -250,6 +255,9 @@ impl Bridge {
             E::LoadedHierarchy { hierarchy } => {
                 self.hierarchy = hierarchy.iter().map(|v| v.name().to_owned()).collect();
                 self.send(EngineMessage::Stage(stages::VERIFY));
+            }
+            E::LoadedLibraries { libraries } => {
+                remove_broken_libraries(&self.libraries_dir, libraries);
             }
             E::DownloadResources { cancel } => {
                 if self.cancel.is_cancelled() {
@@ -273,6 +281,50 @@ impl Bridge {
         if let moj::Event::Base(event) = event {
             self.base(event);
         }
+    }
+}
+
+/// Apaga as bibliotecas já baixadas que não abrem como zip, entre as que não têm tamanho nem
+/// SHA-1 (Fabric e Forge antigo): nelas o motor só confere se o arquivo existe. Até a
+/// ADR-0140, um download interrompido podia deixar uma pela metade com o nome final. Roda
+/// antes da conferência do motor, que baixa de novo a que faltar.
+fn remove_broken_libraries(libraries_dir: &Path, libraries: &[base::LoadedLibrary]) {
+    for library in libraries {
+        // Um caminho próprio (`path`) só vem com `downloads`; aqui o caminho sai do nome.
+        let (Some(download), None) = (&library.download, &library.path) else {
+            continue;
+        };
+        if download.size.is_some() || !matches!(library.name.extension(), "jar" | "zip") {
+            continue;
+        }
+        let file = libraries_dir.join(library.name.file());
+        if !is_broken_zip(&file) {
+            continue;
+        }
+        match warden_core::remove_file_with_retry(&file) {
+            Ok(()) => tracing::warn!(
+                file = %file.display(),
+                "biblioteca incompleta de um download interrompido; será baixada de novo"
+            ),
+            Err(error) => tracing::warn!(
+                file = %file.display(),
+                %error,
+                "biblioteca incompleta não pôde ser apagada"
+            ),
+        }
+    }
+}
+
+/// Se o arquivo existe, pode ser lido e não é um zip inteiro. O índice do zip fica no fim do
+/// arquivo, então um pela metade não abre. Falha de leitura não prova nada: fica como está.
+fn is_broken_zip(file: &Path) -> bool {
+    let Ok(reader) = fs::File::open(file) else {
+        return false;
+    };
+    match zip::ZipArchive::new(BufReader::new(reader)) {
+        Err(ZipError::InvalidArchive(_)) => true,
+        Err(ZipError::Io(error)) => error.kind() == io::ErrorKind::UnexpectedEof,
+        _ => false,
     }
 }
 
@@ -665,6 +717,7 @@ impl LauncherEngine for PortableMcEngine {
                     cancel: thread_cancel,
                     cancelled_here: false,
                     hierarchy: Vec::new(),
+                    libraries_dir: job.dirs.libraries.clone(),
                 };
                 let outcome = run_install(&job, &mut bridge).map(|game| RawInstall {
                     game,
@@ -837,6 +890,75 @@ mod tests {
             translate(RawError::Cancelled, &spec, java),
             Error::Cancelled
         ));
+    }
+
+    #[test]
+    fn biblioteca_truncada_sem_tamanho_e_apagada_antes_de_instalar() {
+        use std::io::Write as _;
+
+        let library = |name: &str, size: Option<u32>| base::LoadedLibrary {
+            name: name.parse().unwrap(),
+            path: None,
+            download: Some(base::LibraryDownload {
+                url: "https://exemplo.invalid/biblioteca.jar".into(),
+                size,
+                sha1: None,
+            }),
+            natives: false,
+        };
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(
+            "warden/Classe.class",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&b"classe ".repeat(500)).unwrap();
+        let whole = zip.finish().unwrap().into_inner();
+        let cut = &whole[..whole.len() / 2];
+
+        // (biblioteca, conteúdo no disco, se deve continuar lá)
+        let mut local = library("warden:local:1", None);
+        local.download = None;
+        let cases = [
+            (library("warden:cortada:1", None), cut, false),
+            (library("warden:vazia:1", None), &[][..], false),
+            (library("warden:inteira:1", None), &whole[..], true),
+            // Com tamanho, o motor confere sozinho; sem endereço, não há de onde baixar de novo.
+            (library("warden:com-tamanho:1", Some(9)), cut, true),
+            (local, cut, true),
+            // Só o que o Java abre como zip entra na conferência.
+            (library("warden:texto:1@txt", None), b"texto", true),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (library, content, _) in &cases {
+            let file = dir.path().join(library.name.file());
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+        // Uma que ainda não foi baixada não atrapalha.
+        let mut libraries: Vec<_> = cases.iter().map(|(library, ..)| library.clone()).collect();
+        libraries.push(library("warden:ausente:1", None));
+
+        let (sender, _messages) = mpsc::unbounded_channel();
+        let mut bridge = Bridge {
+            sender,
+            cancel: CancellationToken::new(),
+            cancelled_here: false,
+            hierarchy: Vec::new(),
+            libraries_dir: dir.path().to_path_buf(),
+        };
+        bridge.base(base::Event::LoadedLibraries {
+            libraries: &libraries,
+        });
+
+        for (library, _, kept) in &cases {
+            assert_eq!(
+                dir.path().join(library.name.file()).is_file(),
+                *kept,
+                "{}",
+                library.name
+            );
+        }
     }
 
     #[derive(Default)]

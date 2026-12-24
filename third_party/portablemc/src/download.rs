@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 use std::{env, mem};
 use std::sync::Arc;
+use std::time::Duration;
 use std::error;
 
 use sha1::{Digest, Sha1};
@@ -869,13 +870,23 @@ async fn download_entry(
         fs::create_dir_all(parent_dir).await.map_err(EntryErrorKind::new_io)?;
     }
 
+    // Warden: download next to the final file and only rename once the content is complete
+    // and checked, so an interrupted process never leaves a truncated file with the final
+    // name. A leftover is truncated here by the next download of the same file. The cache
+    // directory is shared by every process of the user, so the name is unique there.
+    let part_file = entry.core.file.to_path_buf().appended(if entry.use_cache {
+        format!(".{}.part", std::process::id())
+    } else {
+        ".part".to_string()
+    });
+
     // Only add read capability if the handle needs to be kept.
     let mut file = File::options()
         .write(true)
         .create(true)
         .truncate(true)
         .read(entry.keep_open)
-        .open(&*entry.core.file).await
+        .open(&part_file).await
         .map_err(EntryErrorKind::new_io)?;
     
     // Now we do all the allowed tries at downloading the file.
@@ -982,6 +993,8 @@ async fn download_entry(
         
         // Remove the file, because we are not guaranteed that it's complete.
         // Ignore the error in case it fails, we just want to return the original error.
+        // Warden: the file being replaced, if any, is also removed as it was not valid.
+        let _ = fs::remove_file(&part_file).await;
         let _ = fs::remove_file(&*entry.core.file).await;
 
         // Also remove the cache file if the file is cached.
@@ -991,6 +1004,15 @@ async fn download_entry(
         
         return Err(err);
 
+    };
+
+    // Warden: give the final name to the file, before writing its cache metadata.
+    let handle = match finish_file(file, &part_file, entry).await {
+        Ok(handle) => handle,
+        Err(e) => {
+            let _ = fs::remove_file(&part_file).await;
+            return Err(EntryErrorKind::new_io(e));
+        }
     };
 
     // If we have a cache file, write it.
@@ -1025,23 +1047,55 @@ async fn download_entry(
 
     }
 
-    file.flush().await.map_err(EntryErrorKind::new_io)?;
-
-    // At the end, handle the keep open option!
-    let handle;
-    if entry.keep_open {
-        let mut file = file.into_std().await;
-        file.rewind().map_err(EntryErrorKind::new_io)?;
-        handle = Some(file);
-    } else {
-        handle = None;
-    }
-
     Ok(EntrySuccessInner {
         size,
         sha1: sha1.into(),
         handle,
     })
+
+}
+
+/// Warden: finish writing the complete '.part' file and rename it to the entry's file, 
+/// replacing any existing one. The handle is returned, rewound, if the entry keeps it open.
+async fn finish_file(mut file: File, part_file: &Path, entry: &Entry) -> io::Result<Option<std::fs::File>> {
+
+    // The last write is only reported here, a full disk for example.
+    file.flush().await?;
+
+    // Without an expected size, the file is later trusted as soon as it exists, so its 
+    // content must reach the disk before its name does.
+    if entry.expected_size.is_none() {
+        file.sync_all().await?;
+    }
+
+    let handle = if entry.keep_open {
+        file.rewind().await?;
+        Some(file.into_std().await)
+    } else {
+        drop(file.into_std().await);
+        None
+    };
+
+    rename_file(part_file, &entry.core.file).await?;
+    Ok(handle)
+
+}
+
+/// Warden: rename, trying again for around 600 ms while Windows reports that the file is in
+/// use, because antivirus and indexers briefly open the files that were just written.
+async fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
+
+    for delay in [20, 40, 80, 160, 300] {
+        match fs::rename(from, to).await {
+            // Access denied, sharing violation and lock violation.
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            res => return res,
+        }
+    }
+
+    fs::rename(from, to).await
 
 }
 

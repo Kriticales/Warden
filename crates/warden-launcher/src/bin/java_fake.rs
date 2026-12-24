@@ -1,7 +1,7 @@
-//! Executável falso do Java, só para os testes das emendas do `portablemc` (ADR-0062 e
-//! ADR-0072). Não entra no app.
+//! Executável falso do Java, só para os testes das emendas do `portablemc` (ADR-0062,
+//! ADR-0072 e ADR-0140). Não entra no app.
 //!
-//! Dois modos:
+//! Três modos:
 //!
 //! - `instalar <pasta> [jar]`: faz o papel do Warden. Monta uma versão mínima em `<pasta>` (só o JSON
 //!   e o jar do cliente, sem nada a baixar) e roda o instalador do `portablemc` com o Java fixo
@@ -9,6 +9,9 @@
 //!   motor então roda `<este executável> -version`, o mesmo spawn de toda instalação. Com o
 //!   `jar`, a versão tem uma biblioteca nativa com esse conteúdo, que o motor extrai para
 //!   `<pasta>/bin/`.
+//! - `baixar <pasta> <url>`: a mesma instalação, com uma biblioteca que só tem o endereço do
+//!   repositório Maven, sem tamanho nem SHA-1 (como as do Fabric e as do Forge antigo). Escreve
+//!   `baixando` na saída quando chega o primeiro pedaço dela.
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
@@ -19,7 +22,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use portablemc::base::{Installer, JvmPolicy};
+use portablemc::base::{Event, Handler, Installer, JvmPolicy};
 
 /// Variável com o arquivo do relatório do modo "Java".
 const REPORT_ENV: &str = "WARDEN_JAVA_FAKE_REPORT";
@@ -40,36 +43,65 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("instalar") => install(
-            Path::new(args.get(1).ok_or("pasta ausente")?),
-            args.get(2).map(Path::new),
-        ),
+        Some("instalar") => {
+            let dir = Path::new(args.get(1).ok_or("pasta ausente")?);
+            // Uma biblioteca nativa sem endereço de download: o motor usa o jar que já está na
+            // pasta.
+            let library = if let Some(jar) = args.get(2) {
+                let library_dir = dir.join("libraries/warden/nativas/1");
+                fs::create_dir_all(&library_dir)?;
+                fs::copy(jar, library_dir.join("nativas-1-natives.jar"))?;
+                r#"{"name":"warden:nativas:1","natives":{"windows":"natives","linux":"natives"}}"#
+                    .to_owned()
+            } else {
+                String::new()
+            };
+            install(dir, &library)
+        }
+        Some("baixar") => {
+            let dir = Path::new(args.get(1).ok_or("pasta ausente")?);
+            let url = args.get(2).ok_or("endereço ausente")?;
+            install(
+                dir,
+                &format!(r#"{{"name":"warden:baixada:1","url":"{url}"}}"#),
+            )
+        }
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
             fs::write(report, format!("console={}\n", console_window()))?;
             writeln!(io::stderr(), "openjdk version \"1.8.0_402\"")?;
             Ok(())
         }
-        _ => Err("uso: java-fake instalar <pasta> [jar] | -version".into()),
+        _ => Err("uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> | -version".into()),
     }
 }
 
-fn install(dir: &Path, natives: Option<&Path>) -> Result<(), Box<dyn Error>> {
+/// Avisa na saída que um download começou, para o teste saber quando matar este processo.
+#[derive(Default)]
+struct AnnounceDownload {
+    announced: bool,
+}
+
+impl Handler for AnnounceDownload {
+    fn on_event(&mut self, event: Event<'_>) {
+        if let Event::DownloadProgress { size: 1.., .. } = event
+            && !self.announced
+        {
+            self.announced = true;
+            let mut out = io::stdout();
+            let _ = writeln!(out, "baixando").and_then(|()| out.flush());
+        }
+    }
+}
+
+/// Instala em `dir` a versão mínima com a biblioteca dada (JSON; vazio: nenhuma).
+fn install(dir: &Path, library: &str) -> Result<(), Box<dyn Error>> {
     let version_dir = dir.join("versions").join(VERSION);
     fs::create_dir_all(&version_dir)?;
-    // Uma biblioteca nativa sem endereço de download: o motor usa o jar que já está na pasta.
-    let libraries = if let Some(jar) = natives {
-        let library_dir = dir.join("libraries/warden/nativas/1");
-        fs::create_dir_all(&library_dir)?;
-        fs::copy(jar, library_dir.join("nativas-1-natives.jar"))?;
-        r#"{"name":"warden:nativas:1","natives":{"windows":"natives","linux":"natives"}}"#
-    } else {
-        ""
-    };
     fs::write(
         version_dir.join(format!("{VERSION}.json")),
         format!(
-            r#"{{"id":"{VERSION}","mainClass":"warden.Fake","javaVersion":{{"component":"jre-legacy","majorVersion":8}},"libraries":[{libraries}]}}"#
+            r#"{{"id":"{VERSION}","mainClass":"warden.Fake","javaVersion":{{"component":"jre-legacy","majorVersion":8}},"libraries":[{library}]}}"#
         ),
     )?;
     fs::write(version_dir.join(format!("{VERSION}.jar")), b"")?;
@@ -82,7 +114,7 @@ fn install(dir: &Path, natives: Option<&Path>) -> Result<(), Box<dyn Error>> {
     installer
         .set_main_dir(dir)
         .set_jvm_policy(JvmPolicy::Static(java));
-    installer.install(())?;
+    installer.install(AnnounceDownload::default())?;
     Ok(())
 }
 
