@@ -935,6 +935,8 @@ O GitHub distribui o pack: os jogadores apontam o packwiz-installer-bootstrap pa
 5. Saída: pasta (cópia de `pack.toml`, `index.toml` e dos arquivos do índice) ou `.zip` (crate `zip`, entradas de diretório presentes, ordem determinística, datas fixas, sem bits de permissão estranhos — corrige a issue #115 do packwiz).
 6. Conformidade (nos testes e opcionalmente no app): packwiz-installer instala a partir da saída numa pasta vazia.
 
+Link simbólico ou junção num arquivo do índice ou em `server-overrides/` não é seguido nem ignorado: a prévia, a análise e a exportação param com `LINK_IN_PACK` e o caminho do link em `path`.
+
 O validador de `.mrpack` (E-02) aceita `env: "unknown"` e outros valores fora da especificação **na leitura** (a importação, §12.2, os encontra em arquivos reais) e **nunca** os gera.
 
 ### 12.1 Pacote para servidor (P1; ADR-0035)

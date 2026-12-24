@@ -3642,6 +3642,8 @@ export type ExportErrorCode =
 "DESTINATION_NOT_EMPTY" | 
 /**  O destino escolhido fica dentro da pasta do pack. */
 "DESTINATION_INSIDE_PACK" | 
+/**  O pack (ou `server-overrides/`) tem um link simbólico ou junção, que o Warden não segue. */
+"LINK_IN_PACK" | 
 /**  O `packwiz refresh` mudou o pack na cópia: o índice estava desatualizado. */
 "PACK_OUT_OF_DATE" | 
 /**  O caminho tem colchetes, que o `.packwizignore` lê como padrão: excluir à mão. */

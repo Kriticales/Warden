@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use warden_core::CancellationToken;
-use warden_export::{ExportAlert, ExportFormat, ExportSource, export, preview};
+use warden_export::{ExportAlert, ExportErrorCode, ExportFormat, ExportSource, export, preview};
 use warden_packwiz::{PackManifest, read_pack};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::hygiene;
@@ -145,6 +145,54 @@ fn previa_entrega_alertas_tipados_para_a_interface() {
     }
     let wire = serde_json::to_value(&result.files).unwrap();
     assert_eq!(wire[0]["alerts"][0]["kind"], "largeFile");
+}
+
+/// O link é recusado pelo nome dele, seja qual for o destino: dentro do pack, fora ou quebrado.
+#[cfg(unix)]
+#[test]
+fn link_simbolico_no_indice_diz_qual_e_o_atalho() {
+    use std::os::unix::fs::symlink;
+    use warden_core::DomainError as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    let outside = temp.path().join("fora");
+    fs::create_dir_all(pack.join("config")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(pack.join("config/real.txt"), b"dentro").unwrap();
+    fs::write(outside.join("a.txt"), b"fora do pack").unwrap();
+    fs::write(
+        pack.join("pack.toml"),
+        PackManifest::new("Teste", "1.21.1").to_toml_string(),
+    )
+    .unwrap();
+    symlink(pack.join("config/real.txt"), pack.join("config/dentro.txt")).unwrap();
+    symlink(outside.join("a.txt"), pack.join("config/fora.txt")).unwrap();
+    symlink(outside.join("nada.txt"), pack.join("config/quebrado.txt")).unwrap();
+    symlink(&outside, pack.join("scripts")).unwrap();
+
+    for (file, link) in [
+        ("config/dentro.txt", "config/dentro.txt"),
+        ("config/fora.txt", "config/fora.txt"),
+        ("config/quebrado.txt", "config/quebrado.txt"),
+        // O atalho é a pasta, não o arquivo dentro dela.
+        ("scripts/a.txt", "scripts"),
+    ] {
+        fs::write(
+            pack.join("index.toml"),
+            format!(
+                "hash-format = \"sha256\"\n\n[[files]]\nfile = \"{file}\"\nhash = \"{}\"\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let error = preview(&pack, &ExportSource::Current).unwrap_err();
+        assert!(
+            error.is_code(ExportErrorCode::LinkInPack),
+            "{file}: {error:?}"
+        );
+        assert_eq!(error.params()["path"], link);
+    }
 }
 
 async fn check_zip(pack: &Path, temp: &Path, cli: &Packwiz, cancel: &CancellationToken) {

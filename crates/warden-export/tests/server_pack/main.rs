@@ -774,6 +774,7 @@ async fn pack_antigo_com_a_pasta_no_indice_nao_repete_arquivos() {
 #[cfg(unix)]
 #[tokio::test]
 async fn link_simbolico_em_server_overrides_e_recusado() {
+    use warden_core::DomainError as _;
     let Some(w) = world().await else { return };
     let outside = w.temp.join("segredo.txt");
     fs::write(&outside, b"fora do pack").unwrap();
@@ -786,7 +787,8 @@ async fn link_simbolico_em_server_overrides_e_recusado() {
     )
     .await
     .unwrap_err();
-    assert!(error.to_string().contains("link simbólico"), "{error}");
+    assert_eq!(code(&error), ExportErrorCode::LinkInPack);
+    assert_eq!(error.params()["path"], "server-overrides/config/b.txt");
 }
 
 #[tokio::test]

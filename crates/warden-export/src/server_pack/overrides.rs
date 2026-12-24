@@ -10,7 +10,7 @@ use warden_packwiz::PackwizIgnore;
 use warden_packwiz::hygiene::{PatternCategory, TEMPLATE_SECTIONS};
 
 use super::content::OVERRIDES_DIR;
-use crate::native::{SourceReader, err};
+use crate::native::{SourceReader, err, link_in_pack};
 use crate::{Error, Result};
 
 /// Arquivos do sistema e temporários do Warden, além dos do modelo.
@@ -26,7 +26,7 @@ pub(super) fn read(reader: &SourceReader) -> Result<BTreeMap<String, Vec<u8>>> {
             let mut paths = Vec::new();
             let dir = OVERRIDES_DIR.trim_end_matches('/');
             match fs::symlink_metadata(root.join(dir)) {
-                Ok(metadata) if metadata.file_type().is_symlink() => return Err(symlink(dir)),
+                Ok(metadata) if metadata.file_type().is_symlink() => return Err(link_in_pack(dir)),
                 Ok(metadata) if metadata.is_dir() => collect(root, dir, &junk, &mut paths)?,
                 // Um arquivo comum com o nome da pasta não é o `server-overrides/`.
                 Ok(_) => {}
@@ -61,10 +61,6 @@ fn junk() -> PackwizIgnore {
     )
 }
 
-fn symlink(path: &str) -> Error {
-    Error::internal(format!("link simbólico no pack: {path}"))
-}
-
 fn collect(root: &Path, dir: &str, junk: &PackwizIgnore, paths: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(root.join(dir)).map_err(err)? {
         let entry = entry.map_err(err)?;
@@ -81,7 +77,7 @@ fn collect(root: &Path, dir: &str, junk: &PackwizIgnore, paths: &mut Vec<String>
         }
         let kind = entry.file_type().map_err(err)?;
         if kind.is_symlink() {
-            return Err(symlink(&path));
+            return Err(link_in_pack(&path));
         }
         if kind.is_dir() {
             collect(root, &path, junk, paths)?;
