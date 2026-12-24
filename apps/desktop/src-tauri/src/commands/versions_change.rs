@@ -614,7 +614,7 @@ mod tests {
         };
         let mods = mods_dir(&state, id);
         forge_jar(&mods.join("mod-0-1.0.0.jar"), "novo", &[], Some("[47.2,)"));
-        forge_jar(&mods.join("mod-1-1.0.0.jar"), "antigo", &[], Some("[47.1,47.1.50)"));
+        forge_jar(&mods.join("mod-1-1.0.0.jar"), "antigo", &[], Some("[47.1,47.2)"));
         // mod-2 sem jar: não verificado.
         let inventory = warden_project::inventory::inventory(&root, None).await.unwrap();
         let check = check_loader(&state, id, &root, &inventory, "47.1.3").await.unwrap();
@@ -654,12 +654,12 @@ mod tests {
         assert_eq!(diff, [("forge = \"47.2.0\"", "forge = \"47.1.3\"")]);
     }
 
-    /// ADR-0084: o Forge da 1.20.1 aceita no lugar da versão instalada quem aceita a 47.1.79.
-    /// `[47.1,47.2)` carrega na 47.2.0, então trocar de versão não conserta nem mantém quebrado
-    /// esse mod; `[47.1,47.1.50)` não contém a 47.1.79 e continua acusado.
+    /// ADR-0084: a partir da 47.2.16, o Forge da 1.20.1 aceita quem aceita a 47.1.79. Um mod
+    /// `[47.1,47.2)` carrega nela, mas não na 47.2.15; `[47.1,47.1.50)` não contém a 47.1.79 e
+    /// não carrega em nenhuma das duas.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn loader_nao_acusa_a_faixa_que_o_forge_tolera() {
-        let Some((_dir, state, id, root, _cli)) = setup().await else {
+    async fn loader_segue_a_tolerancia_da_versao_do_forge() {
+        let Some((_dir, state, id, root, _cli)) = setup_with(&[("forge", "47.4.0")]).await else {
             return;
         };
         let mods = mods_dir(&state, id);
@@ -670,14 +670,15 @@ mod tests {
             issues.iter().map(|i| i.name.clone()).collect()
         };
 
-        let down = check_loader(&state, id, &root, &inventory, "47.1.3").await.unwrap();
-        assert_eq!(names(&down.fixes), ["Mod 1"]);
-        assert!(down.breaks.is_empty() && down.still_broken.is_empty());
+        let first = check_loader(&state, id, &root, &inventory, "47.2.16").await.unwrap();
+        assert_eq!(names(&first.still_broken), ["Mod 1"]);
+        assert!(first.breaks.is_empty() && first.fixes.is_empty());
+        assert_eq!(first.checked, 2);
 
-        let up = check_loader(&state, id, &root, &inventory, "47.3.0").await.unwrap();
-        assert_eq!(names(&up.still_broken), ["Mod 1"]);
-        assert!(up.breaks.is_empty() && up.fixes.is_empty());
-        assert_eq!(up.checked, 2);
+        let before = check_loader(&state, id, &root, &inventory, "47.2.15").await.unwrap();
+        assert_eq!(names(&before.breaks), ["Mod 0"]);
+        assert_eq!(names(&before.still_broken), ["Mod 1"]);
+        assert!(before.fixes.is_empty());
     }
 
     /// NeoForge: a faixa vem do `neoforge.mods.toml` (dependência `neoforge`, `type =

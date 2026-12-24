@@ -683,7 +683,11 @@ fn inspect_mod(
         Loader::NeoForge => MavenFlavor::for_neoforge(&input.pack.loader_version),
         _ => MavenFlavor::default(),
     };
-    let tolerance = LoaderTolerance::of(input.pack.loader, &input.pack.minecraft);
+    let tolerance = LoaderTolerance::of(
+        input.pack.loader,
+        &input.pack.minecraft,
+        &input.pack.loader_version,
+    );
     for (range, version, tolerated, rule) in [
         (
             meta.minecraft.as_ref(),

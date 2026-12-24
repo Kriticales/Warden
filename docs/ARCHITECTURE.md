@@ -694,7 +694,7 @@ Regras (códigos estáveis):
 Leitura dos jars e das faixas (D7, a partir da P1-06 integrada):
 - os mods de cada jar vêm de `JarMetadata::effective_mods_for_loader(loader)`: o descritor do loader do pack; o `fabric.mod.json` só vale em Forge/NeoForge para jar sem descritor do loader (mod Fabric via Sinytra Connector);
 - faixas Maven (Forge, NeoForge) por `VersionRange::matches_with(versão, MavenFlavor::for_forge(versão do loader))` ou `MavenFlavor::for_neoforge(…)`; a faixa Maven `"1.0"`, sem colchetes, quer dizer **qualquer versão** (é uma versão recomendada, não um mínimo);
-- faixa Maven que recusa a versão instalada ainda vale se aceitar uma das versões que o próprio loader tolera (`LoaderTolerance`, a `VersionSupportMatrix` do Forge e do NeoForge): no NeoForge 1.21.1, um mod `[1.21,1.21.1)` carrega (ADR-0084);
+- faixa Maven que recusa a versão instalada ainda vale se aceitar uma das versões que o próprio loader tolera (`LoaderTolerance`, a `VersionSupportMatrix` do Forge e do NeoForge): no NeoForge 1.21.1, um mod `[1.21,1.21.1)` carrega. A tolerância depende da versão do loader: no Forge 1.20.1, `[47.1,47.2)` só carrega a partir da 47.2.16 (ADR-0084);
 - FlexVer **não é transitivo**: compara pares, nunca ordena uma lista grande como ordem total;
 - a normalização da versão do Minecraft no Fabric (como o `McVersionLookup` do Fabric Loader) fica na D-01 ou no catálogo, não na `warden-jarmeta`;
 - no `neoforge.mods.toml`, dependência **sem `type` é obrigatória**; no `mods.toml` do Forge vale `mandatory`;

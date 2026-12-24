@@ -6,11 +6,14 @@
 //! - `mcmod.info`: `mcversion` é texto livre, que o Forge antigo não confere; "1.12" vale para a
 //!   linha 1.12 inteira.
 
+use std::cmp::Ordering;
+
 use serde::{Deserialize, Serialize};
 
 use crate::model::Loader;
 use crate::version::fabric::{FabricVersion, VersionPredicate};
-use crate::version::maven::{MavenFlavor, MavenRange};
+use crate::version::flexver;
+use crate::version::maven::{MavenFlavor, MavenRange, loader_number};
 
 /// Faixa de versões declarada por um mod, guardada como texto com o dialeto.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,20 +184,25 @@ pub struct LoaderTolerance {
 }
 
 impl LoaderTolerance {
-    /// A tolerância de um loader numa versão do Minecraft; vazia quando ele não tem nenhuma.
+    /// A tolerância de uma versão do loader (`47.2.0`, ou `1.20.1-47.2.0`) numa versão do
+    /// Minecraft; vazia quando ele não tem nenhuma. Cada linha vale a partir da versão do loader
+    /// que a trouxe: o Forge 47.2.15 ainda recusa o que o 47.2.16 aceita.
     #[must_use]
-    pub fn of(loader: Loader, minecraft: &str) -> Self {
-        let (minecraft, loader): (&[&str], &[&str]) = match (loader, minecraft) {
-            (Loader::NeoForge, "1.21.1") => (&["1.21"], &["21.0.166"]),
-            (Loader::NeoForge, "1.21.8") => (&["1.21.7"], &["21.7.26-beta"]),
-            (Loader::Forge, "1.16.4" | "1.16.5") => {
-                (&["1.16.3", "1.16.4"], &["34.1.42", "35.1.37"])
-            }
-            (Loader::Forge, "1.19.2") => (&["1.19.1"], &["42.0.9"]),
-            (Loader::Forge, "1.20.1") => (&[], &["47.1.79"]),
-            (Loader::Forge, "1.21.1") => (&["1.21"], &["51.0.33"]),
-            _ => (&[], &[]),
+    pub fn of(loader: Loader, minecraft: &str, loader_version: &str) -> Self {
+        let (since, minecraft, loader): (&str, &[&str], &[&str]) = match (loader, minecraft) {
+            // No NeoForge, todas as versões publicadas destas duas linhas já têm a tabela.
+            (Loader::NeoForge, "1.21.1") => ("0", &["1.21"], &["21.0.166"]),
+            (Loader::NeoForge, "1.21.8") => ("0", &["1.21.7"], &["21.7.26-beta"]),
+            (Loader::Forge, "1.16.4") => ("35.0.5", &["1.16.3"], &["34.1.42"]),
+            (Loader::Forge, "1.16.5") => ("36.0.0", &["1.16.3", "1.16.4"], &["34.1.42", "35.1.37"]),
+            (Loader::Forge, "1.19.2") => ("43.0.3", &["1.19.1"], &["42.0.9"]),
+            (Loader::Forge, "1.20.1") => ("47.2.16", &[], &["47.1.79"]),
+            (Loader::Forge, "1.21.1") => ("52.0.1", &["1.21"], &["51.0.33"]),
+            _ => return Self::default(),
         };
+        if flexver::compare(&loader_number(loader_version), since) == Ordering::Less {
+            return Self::default();
+        }
         Self { minecraft, loader }
     }
 }
@@ -317,16 +325,44 @@ mod tests {
     fn tolerancia_e_so_da_versao_e_do_loader_certos() {
         let flavor = MavenFlavor::default();
         let old = VersionRange::maven("[1.21,1.21.1)");
-        let tolerated = |loader, minecraft| {
-            old.tolerates(LoaderTolerance::of(loader, minecraft).minecraft, flavor)
+        let tolerated = |loader, minecraft, version| {
+            old.tolerates(
+                LoaderTolerance::of(loader, minecraft, version).minecraft,
+                flavor,
+            )
         };
-        assert!(tolerated(Loader::NeoForge, "1.21.1"));
-        assert!(tolerated(Loader::Forge, "1.21.1"));
-        assert!(!tolerated(Loader::NeoForge, "1.21.4"));
-        assert!(!tolerated(Loader::Fabric, "1.21.1"));
+        assert!(tolerated(Loader::NeoForge, "1.21.1", "21.1.1"));
+        assert!(tolerated(Loader::Forge, "1.21.1", "52.1.0"));
+        assert!(!tolerated(Loader::NeoForge, "1.21.4", "21.4.156"));
+        assert!(!tolerated(Loader::Fabric, "1.21.1", "0.16.14"));
         assert!(!VersionRange::fabric("1.21").tolerates(&["1.21"], flavor));
         // Faixa inválida não é tolerada.
         assert!(!VersionRange::maven("[1.21").tolerates(&["1.21"], flavor));
+    }
+
+    /// A última versão do Forge sem a linha e a primeira com ela (changelog e jars do Forge).
+    #[test]
+    fn tolerancia_comeca_na_versao_do_loader_que_a_trouxe() {
+        for (minecraft, before, first) in [
+            ("1.16.4", "35.0.4", "35.0.5"),
+            ("1.19.2", "43.0.2", "43.0.3"),
+            ("1.20.1", "47.2.15", "47.2.16"),
+            ("1.21.1", "52.0.0", "52.0.1"),
+        ] {
+            let of = |version: &str| LoaderTolerance::of(Loader::Forge, minecraft, version);
+            assert_eq!(of(before), LoaderTolerance::default(), "{before}");
+            assert_ne!(of(first), LoaderTolerance::default(), "{first}");
+            assert_eq!(of(&format!("{minecraft}-{first}")), of(first));
+        }
+        // A 1.16.4 não tolera ela mesma: a linha da 35.1.37 é só da 1.16.5.
+        assert_eq!(
+            LoaderTolerance::of(Loader::Forge, "1.16.4", "35.1.37").loader,
+            ["34.1.42"]
+        );
+        assert_eq!(
+            LoaderTolerance::of(Loader::Forge, "1.16.5", "36.0.0").loader,
+            ["34.1.42", "35.1.37"]
+        );
     }
 
     #[test]

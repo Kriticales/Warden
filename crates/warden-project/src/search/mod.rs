@@ -345,6 +345,15 @@ pub struct SearchPage {
     pub warnings: Vec<SourceWarning>,
 }
 
+/// O `pack.toml` da pasta do pack. Erro [`Code::InvalidPack`] se ele não puder ser lido.
+pub(crate) fn read_manifest(root: &std::path::Path) -> Result<PackManifest> {
+    let text = std::fs::read_to_string(root.join(warden_packwiz::PACK_FILE))
+        .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
+    let manifest =
+        PackManifest::parse(&text).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
+    Ok(manifest.value)
+}
+
 /// O que o pack aceita: versões do Minecraft e loaders (filtros travados da busca).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackTarget {
@@ -380,11 +389,7 @@ impl PackTarget {
 
     /// Lê o `pack.toml` da pasta do pack.
     pub fn read(root: &std::path::Path) -> Result<Self> {
-        let text = std::fs::read_to_string(root.join(warden_packwiz::PACK_FILE))
-            .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        let manifest =
-            PackManifest::parse(&text).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        Self::from_manifest(&manifest.value)
+        Self::from_manifest(&read_manifest(root)?)
     }
 
     /// Nomes dos loaders aceitos para um tipo de projeto (vazio: sem filtro de loader).

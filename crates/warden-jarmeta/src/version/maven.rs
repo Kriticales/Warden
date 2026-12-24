@@ -97,7 +97,7 @@ impl MavenFlavor {
 }
 
 /// Parte numérica da versão do loader: sem o prefixo do Minecraft e sem sufixos (`-beta`).
-fn loader_number(version: &str) -> String {
+pub(crate) fn loader_number(version: &str) -> String {
     let after_mc = version.rsplit_once('-').map_or(version, |(left, right)| {
         if left.contains('.') && right.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             right

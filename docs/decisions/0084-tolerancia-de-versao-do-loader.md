@@ -10,15 +10,17 @@ Mods feitos para o NeoForge 1.21.1, como JEI, Iris e XaeroPlus, declaram `[1.21,
 
 - `warden_jarmeta::LoaderTolerance` repete a tabela. Fonte: `VersionSupportMatrix.java` de `neoforged/FancyModLoader` (branches `1.21.1` e `main`) e de `MinecraftForge/MinecraftForge` (branches `1.16.x`, `1.19.2`, `1.20.1` e `1.21.1`), lidas em 24/12/2026.
 
-| Loader e Minecraft | Também aceita do Minecraft | Também aceita do loader |
-|---|---|---|
-| NeoForge 1.21.1 | 1.21 | 21.0.166 |
-| NeoForge 1.21.8 | 1.21.7 | 21.7.26-beta |
-| Forge 1.16.4 e 1.16.5 | 1.16.3, 1.16.4 | 34.1.42, 35.1.37 |
-| Forge 1.19.2 | 1.19.1 | 42.0.9 |
-| Forge 1.20.1 | nenhuma | 47.1.79 |
-| Forge 1.21.1 | 1.21 | 51.0.33 |
+| Loader e Minecraft | A partir de | Também aceita do Minecraft | Também aceita do loader |
+|---|---|---|---|
+| NeoForge 1.21.1 | todas as publicadas (21.1.1) | 1.21 | 21.0.166 |
+| NeoForge 1.21.8 | todas as publicadas (21.8.0-beta) | 1.21.7 | 21.7.26-beta |
+| Forge 1.16.4 | 35.0.5 | 1.16.3 | 34.1.42 |
+| Forge 1.16.5 | 36.0.0 (todas) | 1.16.3, 1.16.4 | 34.1.42, 35.1.37 |
+| Forge 1.19.2 | 43.0.3 | 1.19.1 | 42.0.9 |
+| Forge 1.20.1 | 47.2.16 | nenhuma | 47.1.79 |
+| Forge 1.21.1 | 52.0.1 | 1.21 | 51.0.33 |
 
+- Cada linha vale só a partir da versão do loader que a trouxe: o Forge 47.2.0 recusa um mod `[47.1,47.2)` que o 47.2.16 aceita. As versões da coluna "A partir de" vêm do changelog do Forge e foram conferidas no código compilado dos jars do Maven (a classe `VersionSupportMatrix` da versão indicada e a da versão publicada antes dela).
 - Vale para as faixas Maven (`mods.toml` e `neoforge.mods.toml`), nas regras `E_MCVERSION` e `E_LOADERVERSION` e na versão do Minecraft ao adicionar um arquivo do computador. As faixas do Fabric não mudam: a tabela é só do Forge e do NeoForge.
 - Um mod aceito pela tabela não gera achado nenhum, nem aviso: para o jogo, ele é compatível.
 
@@ -29,5 +31,5 @@ Mods feitos para o NeoForge 1.21.1, como JEI, Iris e XaeroPlus, declaram `[1.21,
 
 ## Consequências
 
-- Uma versão nova do loader com tolerância pede uma linha nova na tabela. Sem ela, o Warden volta a acusar os mods dessa versão, mas não deixa passar nenhum problema.
+- Uma versão nova do loader com tolerância pede uma linha nova na tabela, com a versão em que ela começou. Sem ela, o Warden volta a acusar os mods dessa versão, mas não deixa passar nenhum problema.
 - A tolerância da linguagem do loader (`javafml`, no Forge) ficou de fora: o app não informa a versão da linguagem, e a regra não roda sem ela.
