@@ -4,7 +4,7 @@
 //!   ([`crate::version::fabric`]).
 //! - Forge, NeoForge e `@Mod.dependencies`: faixas Maven ([`crate::version::maven`]).
 //! - `mcmod.info`: `mcversion` é texto livre, que o Forge antigo não confere; "1.12" vale para a
-//!   linha 1.12 inteira.
+//!   linha 1.12 inteira, e "1.8-1.12.2" para todas as versões do intervalo.
 
 use std::cmp::Ordering;
 
@@ -120,7 +120,7 @@ impl VersionRange {
     pub fn matches_with(&self, version: &str, flavor: MavenFlavor) -> Result<bool, RangeError> {
         match self {
             Self::Any => Ok(true),
-            Self::Exact { version: declared } => Ok(declared_matches(declared, version)),
+            Self::Exact { version: declared } => Ok(declared_matches(declared, version, flavor)),
             Self::Fabric { predicates } => {
                 let fabric_error = |spec: &str, message: String| RangeError {
                     dialect: RangeDialect::Fabric,
@@ -207,17 +207,27 @@ impl LoaderTolerance {
     }
 }
 
-/// Avalia o `mcversion`: serve se alguma versão citada no texto servir, ou se o texto não citar
-/// nenhuma versão do Minecraft.
-fn declared_matches(declared: &str, version: &str) -> bool {
+/// Avalia o `mcversion`: serve se alguma versão citada no texto servir, se o texto não citar
+/// nenhuma versão do Minecraft ou se a versão estiver num intervalo (`1.8-1.12.2`) ou numa faixa
+/// Maven (`[1.8,1.13)`).
+///
+/// A faixa Maven só acrescenta: sozinha, `[1.8,1.12]` recusaria a 1.12.2, e "1.12" vale para a
+/// linha inteira.
+fn declared_matches(declared: &str, version: &str, flavor: MavenFlavor) -> bool {
     if declared == version {
         return true;
     }
     let Some(target) = LegacyRelease::parse(version) else {
         return false;
     };
+    let declared = declared.trim();
     let mut releases = LegacyRelease::all_in(declared).peekable();
-    releases.peek().is_none() || releases.any(|release| release.covers(target))
+    releases.peek().is_none()
+        || releases.any(|release| release.covers(target))
+        || LegacyRelease::interval_covers(declared, target)
+        || declared.starts_with(['[', '('])
+            && MavenRange::parse_with(declared, flavor)
+                .is_ok_and(|range| range.contains_text(version))
 }
 
 /// Versão `1.x` ou `1.x.y` do Minecraft, as que existem na época do `mcmod.info`.
@@ -242,6 +252,27 @@ impl LegacyRelease {
     fn all_in(text: &str) -> impl Iterator<Item = Self> {
         text.split(|c: char| !c.is_ascii_digit() && c != '.')
             .filter_map(|piece| Self::parse(piece.trim_matches('.')))
+    }
+
+    /// `true` se duas versões ligadas por `-` (`1.8-1.12.2`, `1.8 - 1.12`) têm `target` entre
+    /// elas, com as pontas; a de cima sem correção vale para a linha inteira.
+    fn interval_covers(text: &str, target: Self) -> bool {
+        let pieces: Vec<&str> = text.split('-').map(str::trim).collect();
+        let not_version = |c: char| !c.is_ascii_digit() && c != '.';
+        pieces.windows(2).any(|pair| {
+            let [left, right] = pair else { return false };
+            let low = left.rsplit(not_version).next().and_then(Self::parse);
+            let high = right.split(not_version).next().and_then(Self::parse);
+            let (Some(low), Some(high)) = (low, high) else {
+                return false;
+            };
+            low.first() <= target.first() && (target.first() <= high.first() || high.covers(target))
+        })
+    }
+
+    /// Linha e correção, para comparar; sem correção, é a primeira versão da linha (1.12 é 1.12.0).
+    fn first(self) -> (u32, u32) {
+        (self.minor, self.patch.unwrap_or(0))
     }
 
     /// `1.12` vale para toda a linha 1.12; `1.12.1`, só para ela.
@@ -303,6 +334,15 @@ mod tests {
             ("1.12.2-14.23.5.2864", "1.12.2"),
             ("1.8-1.12.2", "1.12.2"),
             ("Minecraft 1.12.1, 1.12.2", "1.12.2"),
+            // Intervalo: as versões do meio também, e a ponta de cima sem correção é a linha toda.
+            ("1.8-1.12.2", "1.10.2"),
+            ("1.8 - 1.12", "1.12.2"),
+            ("Minecraft 1.8 - 1.12", "1.9.4"),
+            ("[1.8,1.13)", "1.10.2"),
+            ("[1.7.10,)", "1.12.2"),
+            // Lidas só como faixa Maven, estas duas recusariam a 1.12.2.
+            ("[1.12]", "1.12.2"),
+            ("[1.8,1.12]", "1.12.2"),
             // Sem versão reconhecível, nada a acusar.
             ("@MCVERSION@", "1.12.2"),
             ("14.23.5.2864", "1.12.2"),
@@ -316,6 +356,13 @@ mod tests {
             ("1.12.1", "1.12.2"),
             ("1.12.2", "1.12"),
             ("1.7.10", "1.12.2"),
+            ("1.8-1.10", "1.12.2"),
+            ("1.8.9-1.12.1", "1.12.2"),
+            ("1.8.9-1.12.1", "1.8.8"),
+            ("1.12.2-1.8", "1.10.2"),
+            ("1.8, 1.12.2", "1.10.2"),
+            ("[1.12,1.13)", "1.7.10"),
+            ("[1.8,1.13", "1.10.2"),
         ] {
             assert!(!accepts(text, version), "{text} em {version}");
         }
