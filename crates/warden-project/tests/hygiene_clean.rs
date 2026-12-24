@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use warden_core::CancellationToken;
+use warden_core::{CancellationToken, rename_with_retry};
 use warden_packwiz_cli::{Packwiz, RunContext};
 use warden_project::create::{CreatePack, create};
 use warden_project::registry::Registry;
@@ -125,7 +125,8 @@ impl Bench {
                 if refused.is_some_and(|name| path.ends_with(name)) {
                     return Err("unidade sem Lixeira".into());
                 }
-                fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+                rename_with_retry(path, &trash.join(path.file_name().unwrap()))
+                    .map_err(|e| e.to_string())
             },
         )
         .await
@@ -316,7 +317,8 @@ async fn repetir_depois_do_indice_falhar_tira_do_indice_o_que_ja_saiu() {
         &cancel,
         move |path| {
             during.cancel();
-            fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+            rename_with_retry(path, &trash.join(path.file_name().unwrap()))
+                .map_err(|e| e.to_string())
         },
     )
     .await
