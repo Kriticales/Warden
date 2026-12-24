@@ -288,7 +288,7 @@ pub fn is_game_or_loader(key: &str) -> bool {
 }
 
 static BAR_STEP: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"Bar Step: (?P<phase>\S+) - (?P<name>.+?) took (?P<secs>\d+(?:\.\d+)?)s\s*$").ok()
+    Regex::new(r"Bar Step: (?P<phase>\S+) - (?P<name>.+?) took (?P<secs>\d+(?:[.,]\d+)?)s\s*$").ok()
 });
 
 fn parse_bar_steps(text: &str, acc: &mut Accumulator) {
@@ -306,9 +306,9 @@ fn parse_bar_steps(text: &str, acc: &mut Accumulator) {
     }
 }
 
-/// `1.234` (segundos) → 1234 ms.
+/// `1.234` ou `1,234` (segundos) → 1234 ms. O separador é o do idioma da JVM.
 fn seconds_to_ms(text: &str) -> Option<u64> {
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let (whole, fraction) = text.split_once(['.', ',']).unwrap_or((text, ""));
     let whole: u64 = whole.parse().ok()?;
     let mut digits: String = fraction.chars().take(3).collect();
     while digits.len() < 3 {
@@ -619,6 +619,19 @@ mod tests {
             assert_eq!(timings.status, TimingStatus::Measured, "{date}");
             assert_eq!(timings.mods_ms, 400, "{date}");
         }
+    }
+
+    #[test]
+    fn bar_step_le_os_segundos_com_virgula() {
+        // O `%.3fs` do ProgressManager usa o idioma da JVM.
+        let log = "\
+[10:00:00] [Client thread/DEBUG] [FML]: Bar Step: Construction - Just Enough Items took 0,051s
+[10:00:01] [Client thread/DEBUG] [FML]: Bar Step: PreInitialization - Just Enough Items took 1,200s
+";
+        let timings = parse(TimingSource::BarStep, log, "logs/debug.log");
+        assert_eq!(timings.status, TimingStatus::Measured);
+        assert_eq!(timings.mods_ms, 1251);
+        assert_eq!(seconds_to_ms("0,051"), Some(51));
     }
 
     #[test]
