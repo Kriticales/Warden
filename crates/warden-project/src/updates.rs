@@ -2,8 +2,9 @@
 //!
 //! Um único produtor ([`check`]) calcula o estado de cada item; a lista, os contadores e a
 //! revisão leem desse mesmo [`ModUpdateReport`] (R4 §2.4). O Modrinth é consultado em lote para o
-//! pack inteiro (`POST /version_files/update` e `POST /version_files`: duas requisições para
-//! até mil arquivos); a CurseForge, em dois lotes (projetos e arquivos novos).
+//! pack inteiro (`POST /version_files` e `POST /version_files/update`: duas requisições para
+//! até mil mods, e mais uma do segundo tipo para resource packs, shaders ou datapacks, cujos
+//! loaders não são os do pack); a CurseForge, em dois lotes (projetos e arquivos novos).
 //!
 //! Regras que valem para todas as fontes:
 //! - falha de rede, chave ausente ou recusada nunca vira "Em dia" (CA-T10-04): o item fica em
@@ -31,7 +32,7 @@ use warden_packwiz_cli::Packwiz;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use crate::inventory::{
-    InventoryItem, ItemSource, ItemState, modrinth_projects, readable_file_version, scan,
+    InventoryItem, ItemKind, ItemSource, ItemState, modrinth_projects, readable_file_version, scan,
 };
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -347,7 +348,7 @@ pub async fn check(
                     set_status(&mut item, UpdateStatus::NotApplicable);
                 }
                 ItemSource::Modrinth => match scan.metafiles.get(&entry.path) {
-                    Some(metafile) => match modrinth_job(index, metafile) {
+                    Some(metafile) => match modrinth_job(index, entry.kind, metafile) {
                         Some(job) => modrinth_jobs.push(job),
                         None => fail(
                             &mut item,
@@ -382,12 +383,13 @@ pub async fn check(
 
 struct ModrinthJob {
     index: usize,
+    kind: ItemKind,
     hash: String,
     algorithm: HashAlgorithm,
     installed_id: String,
 }
 
-fn modrinth_job(index: usize, metafile: &Metafile) -> Option<ModrinthJob> {
+fn modrinth_job(index: usize, kind: ItemKind, metafile: &Metafile) -> Option<ModrinthJob> {
     let algorithm = match metafile.download.hash_format.to_ascii_lowercase().as_str() {
         "sha512" => HashAlgorithm::Sha512,
         "sha1" => HashAlgorithm::Sha1,
@@ -400,6 +402,7 @@ fn modrinth_job(index: usize, metafile: &Metafile) -> Option<ModrinthJob> {
     let (_, installed_id) = metafile.modrinth_ids()?;
     Some(ModrinthJob {
         index,
+        kind,
         hash,
         algorithm,
         installed_id: installed_id.to_owned(),
@@ -415,15 +418,52 @@ fn is_newer(candidate: &str, installed: &str) -> bool {
     candidate[..19] > installed[..19]
 }
 
-/// Os filtros do `version_files/update`: um por loader, na ordem de preferência do pack
+/// Loaders com que o Modrinth marca resource packs, shaders e datapacks (`GET /tag/loader`).
+const RESOURCE_PACK_LOADERS: &[&str] = &["minecraft"];
+const SHADER_LOADERS: &[&str] = &["canvas", "iris", "optifine", "vanilla"];
+const DATAPACK_LOADERS: &[&str] = &["datapack"];
+
+/// Os loaders que valem para a próxima versão de um item que não é mod: os da versão instalada
+/// (`installed`), porque os do pack não servem para resource pack, shader nem datapack. Só os
+/// do tipo do item: um datapack que também sai como mod (`datapack` e `fabric`) nunca é trocado
+/// pelo jar. `None`: valem os loaders do pack (mods, em qualquer pasta).
+fn content_loaders(kind: ItemKind, installed: &[String]) -> Option<Vec<String>> {
+    let families: &[&[&str]] = match kind {
+        ItemKind::Mod => &[],
+        ItemKind::ResourcePack => &[RESOURCE_PACK_LOADERS],
+        ItemKind::Shader => &[SHADER_LOADERS],
+        ItemKind::Other => &[DATAPACK_LOADERS, RESOURCE_PACK_LOADERS, SHADER_LOADERS],
+    };
+    families
+        .iter()
+        .map(|family| -> Vec<String> {
+            family
+                .iter()
+                .filter(|tag| installed.iter().any(|has| has.eq_ignore_ascii_case(tag)))
+                .map(|tag| (*tag).to_owned())
+                .collect()
+        })
+        .find(|loaders| !loaders.is_empty())
+}
+
+/// Os filtros do `version_files/update` para os loaders do pack: um por loader, na ordem de preferência do pack
 /// (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova do loader do pack
 /// vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um loader, um filtro.
-fn modrinth_filters(ctx: &UpdateContext<'_>, target: &Target) -> Vec<UpdateFilter> {
-    let loaders = target.modrinth_loaders();
-    let groups: Vec<Vec<String>> = if loaders.len() > 1 {
-        loaders.iter().map(|loader| vec![loader.clone()]).collect()
+/// Itens que não são mods levam um filtro só, com os seus [`content_loaders`].
+fn modrinth_filters(
+    ctx: &UpdateContext<'_>,
+    target: &Target,
+    content: Option<&[String]>,
+) -> Vec<UpdateFilter> {
+    let groups: Vec<Vec<String>> = if let Some(loaders) = content {
+        vec![loaders.to_vec()]
     } else {
-        vec![loaders]
+        let loaders = target.modrinth_loaders();
+        if loaders.len() > 1 {
+            loaders.into_iter().map(|loader| vec![loader]).collect()
+        } else {
+            vec![loaders]
+        }
     };
     groups
         .into_iter()
@@ -472,75 +512,104 @@ async fn check_modrinth(
     items: &mut [UpdateItem],
     cancel: Option<&CancellationToken>,
 ) {
-    let filters = modrinth_filters(ctx, target);
     for algorithm in [HashAlgorithm::Sha512, HashAlgorithm::Sha1] {
-        let group: Vec<&ModrinthJob> = jobs
+        let same_hash: Vec<&ModrinthJob> = jobs
             .iter()
             .filter(|job| job.algorithm == algorithm)
             .collect();
-        if group.is_empty() {
+        if same_hash.is_empty() {
             continue;
         }
-        let hashes: Vec<String> = group.iter().map(|job| job.hash.clone()).collect();
-        let result = async {
-            let newest = newest_by_loader(ctx, &filters, &hashes, algorithm, cancel).await?;
-            let installed = ctx
-                .modrinth
-                .version_files(&hashes, algorithm, cancel)
-                .await?;
-            Ok::<_, warden_modrinth::Error>((newest, installed))
-        }
-        .await;
-        let (newest, installed) = match result {
-            Ok(pair) => pair,
+        let hashes = hashes_of(&same_hash);
+        let installed = match ctx.modrinth.version_files(&hashes, algorithm, cancel).await {
+            Ok(installed) => installed,
             Err(error) => {
-                for job in &group {
-                    fail(
-                        &mut items[job.index],
-                        modrinth_reason(&error),
-                        error.to_string(),
-                    );
-                }
+                fail_all(items, &same_hash, &error);
                 continue;
             }
         };
-        for job in group {
-            let item = &mut items[job.index];
-            let Some(current) = installed.get(&job.hash) else {
-                fail(
-                    item,
+        // Um grupo por conjunto de loaders; os mods ficam todos no grupo `None`.
+        let mut groups: BTreeMap<Option<Vec<String>>, Vec<&ModrinthJob>> = BTreeMap::new();
+        for job in same_hash {
+            match installed.get(&job.hash) {
+                Some(current) => groups
+                    .entry(content_loaders(job.kind, &current.loaders))
+                    .or_default()
+                    .push(job),
+                None => fail(
+                    &mut items[job.index],
                     UpdateReason::FileUnknown,
                     "o Modrinth não conhece o arquivo deste item",
-                );
-                continue;
-            };
-            if !current.version_number.trim().is_empty() {
-                item.current = Some(current.version_number.clone());
-            }
-            item.current_published =
-                (!current.date_published.is_empty()).then(|| current.date_published.clone());
-            let offered = newest.get(&job.hash).filter(|candidate| {
-                candidate.id != job.installed_id
-                    && candidate.id != current.id
-                    && ctx.allows(channel_of_modrinth(candidate.version_type))
-                    && is_newer(&candidate.date_published, &current.date_published)
-            });
-            match offered {
-                Some(candidate) => {
-                    item.status = UpdateStatus::Available;
-                    item.reason = None;
-                    item.detail = None;
-                    item.new_version = Some(NewVersion {
-                        id: candidate.id.clone(),
-                        number: candidate.version_number.clone(),
-                        channel: channel_of_modrinth(candidate.version_type),
-                        published: (!candidate.date_published.is_empty())
-                            .then(|| candidate.date_published.clone()),
-                    });
-                }
-                None => set_status(item, UpdateStatus::UpToDate),
+                ),
             }
         }
+        for (content, group) in groups {
+            let filters = modrinth_filters(ctx, target, content.as_deref());
+            let hashes = hashes_of(&group);
+            let newest = match newest_by_loader(ctx, &filters, &hashes, algorithm, cancel).await {
+                Ok(newest) => newest,
+                Err(error) => {
+                    fail_all(items, &group, &error);
+                    continue;
+                }
+            };
+            for job in group {
+                if let Some(current) = installed.get(&job.hash) {
+                    let candidate = newest.get(&job.hash);
+                    set_modrinth_result(ctx, &mut items[job.index], job, current, candidate);
+                }
+            }
+        }
+    }
+}
+
+fn hashes_of(jobs: &[&ModrinthJob]) -> Vec<String> {
+    jobs.iter().map(|job| job.hash.clone()).collect()
+}
+
+fn fail_all(items: &mut [UpdateItem], jobs: &[&ModrinthJob], error: &warden_modrinth::Error) {
+    for job in jobs {
+        fail(
+            &mut items[job.index],
+            modrinth_reason(error),
+            error.to_string(),
+        );
+    }
+}
+
+/// Preenche a linha de um item com a versão instalada e, se couber oferecer, a nova.
+fn set_modrinth_result(
+    ctx: &UpdateContext<'_>,
+    item: &mut UpdateItem,
+    job: &ModrinthJob,
+    current: &Version,
+    candidate: Option<&Version>,
+) {
+    if !current.version_number.trim().is_empty() {
+        item.current = Some(current.version_number.clone());
+    }
+    item.current_published =
+        (!current.date_published.is_empty()).then(|| current.date_published.clone());
+    let offered = candidate.filter(|candidate| {
+        candidate.id != job.installed_id
+            && candidate.id != current.id
+            && ctx.allows(channel_of_modrinth(candidate.version_type))
+            && is_newer(&candidate.date_published, &current.date_published)
+    });
+    match offered {
+        Some(candidate) => {
+            item.status = UpdateStatus::Available;
+            item.reason = None;
+            item.detail = None;
+            item.new_version = Some(NewVersion {
+                id: candidate.id.clone(),
+                number: candidate.version_number.clone(),
+                channel: channel_of_modrinth(candidate.version_type),
+                published: (!candidate.date_published.is_empty())
+                    .then(|| candidate.date_published.clone()),
+            });
+        }
+        None => set_status(item, UpdateStatus::UpToDate),
     }
 }
 
@@ -1110,7 +1179,9 @@ async fn modrinth_changelog(
         return fallback();
     };
     let filter = VersionFilter {
-        loaders: target.modrinth_loaders(),
+        loaders: version
+            .and_then(|version| content_loaders(entry.kind, &version.loaders))
+            .unwrap_or_else(|| target.modrinth_loaders()),
         game_versions: vec![target.minecraft.clone()],
         include_changelog: true,
         ..VersionFilter::default()

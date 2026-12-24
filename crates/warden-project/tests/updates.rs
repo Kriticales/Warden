@@ -27,7 +27,7 @@ use warden_project::registry::Registry;
 use warden_project::updates::{
     UpdateChannel, UpdateContext, UpdateReason, UpdateSelection, UpdateStatus, apply, check, plan,
 };
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn http() -> HttpClient {
@@ -1088,4 +1088,187 @@ async fn modrinth_no_neoforge_1201_prefere_o_neoforge_e_so_usa_forge_sem_ele() {
     };
     assert_eq!(offered("mods/mod000.pw.toml").as_deref(), Some("neo00000"));
     assert_eq!(offered("mods/mod001.pw.toml").as_deref(), Some("frg00001"));
+}
+
+/// Pack Fabric com um mod (0), um resource pack (1), um shader (2), um datapack (3) e um mod
+/// guardado noutra pasta (4), todos do Modrinth. Os loaders instalados são os da plataforma.
+const CONTENT: [(&str, &[&str]); 5] = [
+    ("mods/m.pw.toml", &["fabric", "quilt"]),
+    ("resourcepacks/r.pw.toml", &["minecraft"]),
+    ("shaderpacks/s.pw.toml", &["optifine", "iris"]),
+    ("config/paxi/datapacks/d.pw.toml", &["datapack"]),
+    ("extras/x.pw.toml", &["forge", "fabric"]),
+];
+
+fn content_version(id: &str, n: usize, number: &str, date: &str, loaders: &[&str]) -> Value {
+    let project = format!("proj{n:04}");
+    let mut version = version_json(id, &project, number, "release", date, &hash_of(n));
+    version["loaders"] = json!(loaders);
+    version
+}
+
+/// Um Modrinth com a versão 1.0 instalada de cada item e uma 1.1 que só aparece quando o pedido
+/// filtra pelos `loaders` dados (o servidor omite do mapa o que não casa com o filtro).
+async fn mock_content(server: &MockServer) {
+    let installed: serde_json::Map<String, Value> = CONTENT
+        .iter()
+        .enumerate()
+        .map(|(n, (_, loaders))| {
+            let id = format!("old{n:05}");
+            let version = content_version(&id, n, "1.0", "2026-01-01T00:00:00Z", loaders);
+            (hash_of(n), version)
+        })
+        .collect();
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(json_response(&Value::Object(installed)))
+        .mount(server)
+        .await;
+    for (loaders, items) in [
+        (json!(["fabric"]), vec![0, 4]),
+        (json!(["minecraft"]), vec![1]),
+        (json!(["iris", "optifine"]), vec![2]),
+        (json!(["datapack"]), vec![3]),
+    ] {
+        let newest: serde_json::Map<String, Value> = items
+            .into_iter()
+            .map(|n| {
+                let id = format!("new{n:05}");
+                let version = content_version(&id, n, "1.1", "2026-03-01T00:00:00Z", CONTENT[n].1);
+                (hash_of(n), version)
+            })
+            .collect();
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files/update"))
+            .and(body_partial_json(json!({ "loaders": loaders })))
+            .respond_with(json_response(&Value::Object(newest)))
+            .mount(server)
+            .await;
+    }
+}
+
+fn content_files() -> Vec<(String, String)> {
+    CONTENT
+        .iter()
+        .enumerate()
+        .map(|(n, (path, _))| {
+            let text = modrinth_metafile(n, Side::Both).to_toml_string();
+            ((*path).to_owned(), text)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn resource_pack_shader_e_datapack_do_modrinth_recebem_atualizacao() {
+    let temp = tempfile::tempdir().unwrap();
+    manual_pack(temp.path(), &content_files());
+    let server = MockServer::start().await;
+    mock_content(&server).await;
+    let client = modrinth(&server);
+    let report = check(temp.path(), &ctx(&client, None, false), None)
+        .await
+        .unwrap();
+    let offered: Vec<(&str, Option<&str>)> = CONTENT
+        .iter()
+        .map(|(path, _)| {
+            let new = report.item(path).unwrap().new_version.as_ref();
+            (*path, new.map(|new| new.id.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("mods/m.pw.toml", Some("new00000")),
+            ("resourcepacks/r.pw.toml", Some("new00001")),
+            ("shaderpacks/s.pw.toml", Some("new00002")),
+            ("config/paxi/datapacks/d.pw.toml", Some("new00003")),
+            ("extras/x.pw.toml", Some("new00004")),
+        ]
+    );
+    // Cada pedido só leva os arquivos do seu tipo: um mod nunca é procurado fora do loader do
+    // pack, nem um datapack no loader dos mods do mesmo projeto.
+    let mut asked: Vec<(Value, usize)> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/v2/version_files/update")
+        .map(|request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let hashes = body["hashes"].as_array().unwrap().len();
+            (body["loaders"].clone(), hashes)
+        })
+        .collect();
+    asked.sort_by_key(|(loaders, _)| loaders.to_string());
+    assert_eq!(
+        asked,
+        [
+            (json!(["datapack"]), 1),
+            (json!(["fabric"]), 2),
+            (json!(["iris", "optifine"]), 1),
+            (json!(["minecraft"]), 1),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn falha_na_consulta_de_um_tipo_nao_apaga_o_resultado_dos_outros() {
+    let temp = tempfile::tempdir().unwrap();
+    manual_pack(temp.path(), &content_files());
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .and(body_partial_json(json!({ "loaders": ["minecraft"] })))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mock_content(&server).await;
+    let client = modrinth(&server);
+    let report = check(temp.path(), &ctx(&client, None, false), None)
+        .await
+        .unwrap();
+    let texture = report.item("resourcepacks/r.pw.toml").unwrap();
+    assert_eq!(texture.status, UpdateStatus::Failed, "{texture:?}");
+    assert_eq!(texture.reason, Some(UpdateReason::Offline));
+    assert_eq!(report.available, 4);
+}
+
+#[tokio::test]
+async fn revisao_de_resource_pack_mostra_as_novidades_das_versoes_do_meio() {
+    let temp = tempfile::tempdir().unwrap();
+    manual_pack(temp.path(), &content_files());
+    let server = MockServer::start().await;
+    mock_content(&server).await;
+    let version =
+        |id: &str, number: &str, date: &str| content_version(id, 1, number, date, &["minecraft"]);
+    let newest = version("new00001", "1.1", "2026-03-01T00:00:00Z");
+    Mock::given(method("GET"))
+        .and(path("/v2/versions"))
+        .respond_with(json_response(&json!([newest.clone()])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/project/proj0001/version"))
+        .and(query_param("loaders", r#"["minecraft"]"#))
+        .respond_with(json_response(&json!([
+            newest,
+            version("mid00001", "1.0.5", "2026-02-01T00:00:00Z"),
+            version("old00001", "1.0", "2026-01-01T00:00:00Z"),
+        ])))
+        .mount(&server)
+        .await;
+    let client = modrinth(&server);
+    let context = ctx(&client, None, false);
+    let report = check(temp.path(), &context, None).await.unwrap();
+    let paths = ["resourcepacks/r.pw.toml".to_owned()];
+    let result = plan(temp.path(), &report, &paths, &context, None)
+        .await
+        .unwrap();
+    let versions: Vec<&str> = result.items[0]
+        .changelog
+        .iter()
+        .map(|entry| entry.version.as_str())
+        .collect();
+    assert_eq!(versions, ["1.1", "1.0.5"]);
 }
