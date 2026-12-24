@@ -1,7 +1,7 @@
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createQueryClient } from '../../app/App';
 import { makeAppError } from '../../test/factories';
@@ -88,5 +88,55 @@ describe('useCommandMutation', () => {
       expect(result.current.error?.appError).toBe(appError);
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['app', 'operations'] });
+  });
+});
+
+describe('sem internet (evento `offline` da janela)', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+  });
+
+  it('consultas e mutations rodam na hora: os comandos são locais', async () => {
+    onlineManager.setOnline(false);
+    const { wrapper } = wrapperWith();
+    const read = vi.fn(() => ok(7));
+    const write = vi.fn(() => ok('gravado'));
+    const { result } = renderHook(
+      () => ({
+        query: useQuery(commandQuery(['x'], read)),
+        mutation: useCommandMutation(write),
+      }),
+      { wrapper },
+    );
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(result.current.query.data).toBe(7);
+      expect(result.current.mutation.data).toBe('gravado');
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('quando a conexão volta, a consulta que falhou é refeita sozinha', async () => {
+    onlineManager.setOnline(false);
+    const appError = makeAppError({ domain: 'core', code: 'TIMEOUT' });
+    const { wrapper } = wrapperWith();
+    const read = vi
+      .fn<() => Promise<CommandResult<number>>>()
+      .mockImplementationOnce(() => Promise.resolve({ status: 'error', error: appError }))
+      .mockImplementation(() => ok(7));
+    const { result } = renderHook(() => useQuery(commandQuery(['y'], read)), { wrapper });
+    await waitFor(() => {
+      expect(result.current.isError).toBe(true);
+    });
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => {
+      expect(result.current.data).toBe(7);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });
