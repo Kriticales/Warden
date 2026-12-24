@@ -9,9 +9,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { GithubStatus, PublishPlan } from '../../lib/ipc/bindings';
+import type { GithubStatus, Published, PublishPlan } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
@@ -48,6 +48,24 @@ function history() {
   });
 }
 
+/** O mesmo Histórico com a 1.6.0, também final e ainda não publicada. */
+function historyWithNext() {
+  const base = history();
+  return {
+    ...base,
+    lastVersion: '1.6.0',
+    versions: [makeSavedVersion('1.6.0', { isFinal: true, message: '' }), ...base.versions],
+  };
+}
+
+/** Enviada aos jogadores, mas sem a página da versão no GitHub. */
+function releasePendingError() {
+  return makeAppError(
+    { domain: 'versioning', code: 'RELEASE_PENDING' },
+    { params: { version: '1.5.0' }, retryable: true },
+  );
+}
+
 async function openHistory(handlers: Options['handlers'] = {}) {
   const { backend, row } = editorBackend({
     pack: { version: '1.5.0' },
@@ -71,18 +89,17 @@ function publishedStatus(overrides: Partial<GithubStatus> = {}): GithubStatus {
 }
 
 /** O diálogo do plano já carregado (o de "Conferindo…" é outro elemento). */
-async function planDialog(): Promise<HTMLElement> {
+async function planDialog(version = '1.5.0'): Promise<HTMLElement> {
+  const name = `Publicar a versão ${version} para os jogadores`;
   await waitFor(() => {
     expect(screen.queryByText(/^Conferindo a versão/)).toBeNull();
-    expect(
-      screen.getByRole('dialog', { name: 'Publicar a versão 1.5.0 para os jogadores' }),
-    ).toBeDefined();
+    expect(screen.getByRole('dialog', { name })).toBeDefined();
   });
-  return screen.getByRole('dialog', { name: 'Publicar a versão 1.5.0 para os jogadores' });
+  return screen.getByRole('dialog', { name });
 }
 
-async function openPublish(user: ReturnType<typeof userEvent.setup>) {
-  const button = await screen.findByRole('button', { name: 'Publicar versão 1.5.0' });
+async function openPublish(user: ReturnType<typeof userEvent.setup>, version = '1.5.0') {
+  const button = await screen.findByRole('button', { name: `Publicar versão ${version}` });
   await user.click(button);
   return button;
 }
@@ -430,13 +447,7 @@ describe('Publicar versão (T18)', () => {
     const { backend, user } = await openHistory({
       github_status: () => publishedStatus(),
       publish_plan: () => makePublishPlan(),
-      publish_run: () =>
-        ipcError(
-          makeAppError(
-            { domain: 'versioning', code: 'RELEASE_PENDING' },
-            { params: { version: '1.5.0' }, retryable: true },
-          ),
-        ),
+      publish_run: () => ipcError(releasePendingError()),
       publish_retry_release: () => makePublished(),
     });
     await openPublish(user);
@@ -447,5 +458,122 @@ describe('Publicar versão (T18)', () => {
     expect(backend.callsOf('publish_retry_release')[0]?.args).toMatchObject({ version: '1.5.0' });
     await screen.findByRole('dialog', { name: 'Versão 1.5.0 publicada' });
     expect(backend.callsOf('publish_run')).toHaveLength(1);
+  });
+
+  it('Release pendente resolvida: a versão seguinte abre sem o erro da anterior', async () => {
+    const { user } = await openHistory({
+      history_get: () => historyWithNext(),
+      github_status: () => publishedStatus(),
+      publish_plan: ({ version }) => makePublishPlan({ version: version as string }),
+      publish_run: () => ipcError(releasePendingError()),
+      publish_retry_release: () => makePublished(),
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    await user.click(within(plan).getByRole('button', { name: 'Publicar' }));
+    await user.click(await within(plan).findByRole('button', { name: 'Tentar de novo' }));
+    const result = await screen.findByRole('dialog', { name: 'Versão 1.5.0 publicada' });
+    await user.click(within(result).getAllByRole('button', { name: 'Fechar' })[0] ?? document.body);
+    await openPublish(user, '1.6.0');
+    const next = await planDialog('1.6.0');
+    expect(within(next).queryByText(/foi enviada aos jogadores, mas/)).toBeNull();
+    expect(within(next).queryByRole('button', { name: 'Tentar de novo' })).toBeNull();
+    expect(within(next).getByRole<HTMLButtonElement>('button', { name: 'Publicar' }).disabled).toBe(
+      false,
+    );
+  });
+
+  it('Cancelar depois de um erro: reabrir a mesma versão não mostra o erro velho', async () => {
+    const { user } = await openHistory({
+      github_status: () => publishedStatus(),
+      publish_plan: () => makePublishPlan(),
+      publish_run: () => ipcError(releasePendingError()),
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    await user.click(within(plan).getByRole('button', { name: 'Publicar' }));
+    await within(plan).findByText(/foi enviada aos jogadores, mas/);
+    await user.click(within(plan).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await openPublish(user);
+    const again = await planDialog();
+    expect(within(again).queryByText(/foi enviada aos jogadores, mas/)).toBeNull();
+  });
+
+  it('Testar agora durante o envio: a falha que chega depois não aparece em outra versão', async () => {
+    const sending = deferred<Published>();
+    const { user } = await openHistory({
+      history_get: () => historyWithNext(),
+      github_status: () => publishedStatus(),
+      publish_plan: ({ version }) =>
+        makePublishPlan({ version: version as string, findings: [{ kind: 'untested' }] }),
+      publish_run: () => sending.promise,
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    await user.click(within(plan).getByRole('button', { name: 'Publicar mesmo assim' }));
+    await user.click(within(plan).getByRole('link', { name: 'Testar agora' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await user.click(await screen.findByRole('link', { name: /^Histórico/ }));
+    await openPublish(user, '1.6.0');
+    const next = await planDialog('1.6.0');
+    sending.fail(releasePendingError());
+    await waitFor(() => {
+      expect(
+        within(next).getByRole<HTMLButtonElement>('button', { name: 'Publicar mesmo assim' })
+          .disabled,
+      ).toBe(false);
+    });
+    expect(within(next).queryByText(/foi enviada aos jogadores, mas/)).toBeNull();
+  });
+
+  it('o resultado de uma versão não fecha o diálogo aberto de outra', async () => {
+    const sending = deferred<Published>();
+    const { user } = await openHistory({
+      history_get: () => historyWithNext(),
+      github_status: () => publishedStatus(),
+      publish_plan: ({ version }) =>
+        makePublishPlan({ version: version as string, findings: [{ kind: 'untested' }] }),
+      publish_run: () => sending.promise,
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    await user.click(within(plan).getByRole('button', { name: 'Publicar mesmo assim' }));
+    await user.click(within(plan).getByRole('link', { name: 'Testar agora' }));
+    await user.click(await screen.findByRole('link', { name: /^Histórico/ }));
+    await openPublish(user, '1.6.0');
+    await planDialog('1.6.0');
+    sending.resolve(makePublished());
+    const result = await screen.findByRole('dialog', { name: 'Versão 1.5.0 publicada' });
+    await user.click(within(result).getAllByRole('button', { name: 'Fechar' })[0] ?? document.body);
+    const next = await planDialog('1.6.0');
+    expect(
+      within(next).getByRole<HTMLButtonElement>('button', { name: 'Publicar mesmo assim' })
+        .disabled,
+    ).toBe(false);
+  });
+
+  it('fechar com Esc enquanto a Release é criada não perde o resultado', async () => {
+    const creating = deferred<Published>();
+    const { user } = await openHistory({
+      github_status: () => publishedStatus(),
+      publish_plan: () => makePublishPlan(),
+      publish_run: () => ipcError(releasePendingError()),
+      publish_retry_release: () => creating.promise,
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    await user.click(within(plan).getByRole('button', { name: 'Publicar' }));
+    await user.click(await within(plan).findByRole('button', { name: 'Tentar de novo' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    creating.resolve(makePublished());
+    expect(await screen.findByRole('dialog', { name: 'Versão 1.5.0 publicada' })).toBeDefined();
   });
 });
