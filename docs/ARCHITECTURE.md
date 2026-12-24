@@ -440,7 +440,7 @@ Verificação de higiene (`pack_hygiene_scan`): procura entradas do índice e ar
 - arquivos acima de 20 MB que não sejam jars de mods;
 - pastas desconhecidas (fora da lista acima) com mais de 1.000 arquivos (sinal de cache).
 
-A correção (`pack_hygiene_fix`) cria ponto de segurança, tira da pasta os itens escolhidos, acrescenta padrões faltantes ao `.packwizignore`/`.gitignore` e roda `refresh`. Nada some de vez (ADR-0081): os arquivos que o ponto de segurança guarda são apagados pela `PackTransaction`; os que ele não guarda (os que o `.gitignore` exclui, como mundos, capturas de tela e `*.disabled`) vão para a **Lixeira do sistema** depois da transação, seguidos de outro `refresh`. O que a Lixeira recusa fica no disco, e o comando devolve `TRASH_FAILED` com o caminho.
+A correção (`pack_hygiene_fix`) cria ponto de segurança, tira da pasta os itens escolhidos, acrescenta padrões faltantes ao `.packwizignore`/`.gitignore` e roda `refresh`. Nada some de vez (ADR-0081): os arquivos que o ponto de segurança guarda são apagados pela `PackTransaction`; os que ele não guarda (os que o `.gitignore` exclui, como mundos, capturas de tela e `*.disabled`) vão para a **Lixeira do sistema** depois da transação, seguidos de outro `refresh`. O que a Lixeira recusa fica no disco, e o comando devolve `TRASH_FAILED` com o caminho; repetir a mesma lista vale, porque o que já saiu do disco não conta como erro.
 
 ### 6.5 Transação de escrita no pack
 

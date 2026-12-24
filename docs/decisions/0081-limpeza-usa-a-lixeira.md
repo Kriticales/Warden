@@ -15,6 +15,7 @@ O ponto de segurança só guarda o que o `.gitignore` não exclui, mais o que j�
 - **Uma pasta sem nenhum arquivo no ponto** vai inteira, para voltar inteira.
 - **A Lixeira vem depois da transação**, porque não entra na reversão dela. Em seguida roda outro `refresh`: um item que só o `.gitignore` exclui ainda estava no disco no primeiro e ficaria no índice sem existir.
 - **Se a Lixeira recusar um item**, ele fica no disco, o resto da limpeza vale e o comando devolve `TRASH_FAILED` com o caminho. O Warden nunca troca a Lixeira por exclusão definitiva.
+- **Repetir a mesma lista é seguro.** Um caminho escolhido que não existe mais no disco conta como já limpo; se o índice ainda o lista, ele é atualizado. Um caminho que existe e não é achado da higiene continua recusado.
 - **Pastas que ficam sem nenhum arquivo** são removidas com `remove_dir`, que não apaga conteúdo. É a segunda mudança na pasta do pack que não passa pela `PackTransaction`: não há conteúdo a reverter.
 
 ## Alternativas consideradas

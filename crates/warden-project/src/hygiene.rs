@@ -88,9 +88,13 @@ pub enum HygieneCause {
 
 /// Varre pasta e índice sem alterar o pack.
 pub fn scan(root: &Path) -> Result<Vec<HygieneFinding>> {
+    findings(root, read_index(root)?.as_ref())
+}
+
+/// Índice do pack; `None` quando ele não pode ser lido.
+fn read_index(root: &Path) -> Result<Option<PackIndex>> {
     let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-    let index: Option<&PackIndex> = pack.index.as_ref().ok().map(|i| &i.value);
-    findings(root, index)
+    Ok(pack.index.ok().map(|index| index.value))
 }
 
 /// Converte a varredura do `warden-packwiz` nos itens do IPC, com o tamanho de cada um.
@@ -160,7 +164,7 @@ fn size_on_disk(path: &Path) -> f64 {
 /// sistema. Devolve os arquivos que saíram da pasta.
 ///
 /// Erros: [`Code::TrashFailed`] quando a Lixeira recusa algum item. Ele fica no disco e o
-/// resto da limpeza vale.
+/// resto da limpeza vale. Repetir a mesma lista é seguro: o que já saiu não conta como erro.
 pub async fn fix(
     root: &Path,
     chosen: &[String],
@@ -184,24 +188,28 @@ pub async fn fix_with(
     cancel: &CancellationToken,
     send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
 ) -> Result<Vec<String>> {
-    let findings = scan(root)?;
+    let index = read_index(root)?;
+    let findings = findings(root, index.as_ref())?;
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let mut in_index = false;
     for relative in chosen {
-        let finding = findings
-            .iter()
-            .find(|item| &item.path == relative)
-            .ok_or_else(|| {
-                Error::new(
-                    Code::InvalidInput,
-                    format!("item não encontrado na higiene: {relative}"),
-                )
-            })?;
-        in_index |= finding.in_index;
         let path = resolve_inside(root, relative)
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
+        let Some(finding) = findings.iter().find(|item| &item.path == relative) else {
+            // Já saiu numa tentativa anterior que parou no meio: só falta o índice, se a
+            // atualização dele foi o que falhou.
+            if is_gone(&path) {
+                in_index |= index.as_ref().is_some_and(|index| lists(index, relative));
+                continue;
+            }
+            return Err(Error::new(
+                Code::InvalidInput,
+                format!("item não encontrado na higiene: {relative}"),
+            ));
+        };
+        in_index |= finding.in_index;
         if finding.is_dir {
             let mut inside = Vec::new();
             collect_files(root, &path, &mut inside)?;
@@ -254,6 +262,19 @@ pub async fn fix_with(
         }
     }
     Ok(files)
+}
+
+/// Nada existe no caminho. Um erro de leitura não conta: o item pode estar lá.
+fn is_gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// O índice lista o caminho ou algo dentro dele.
+fn lists(index: &PackIndex, path: &str) -> bool {
+    index
+        .normalized_entries()
+        .iter()
+        .any(|entry| entry.file == path || is_inside(&entry.file, path))
 }
 
 /// Tira do disco as pastas escolhidas que ficaram sem nenhum arquivo: vazias, elas voltariam na

@@ -113,6 +113,24 @@ impl Bench {
         .await
     }
 
+    /// `privado/a.txt` no índice e fora do git.
+    async fn write_private_in_index(&self) {
+        // Uma regra só do usuário: o git ignora a pasta, o packwiz não.
+        let mut rules = fs::read(self.root.join(".gitignore")).unwrap();
+        rules.extend_from_slice(b"/privado/\n");
+        fs::write(self.root.join(".gitignore"), rules).unwrap();
+        self.write("privado/a.txt", b"meu");
+        self.cli
+            .refresh(
+                &self.root,
+                false,
+                RunContext::new(&CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        assert!(self.index_files().contains(&"privado/a.txt".to_owned()));
+    }
+
     fn safety_points(&self) -> Vec<String> {
         PackRepo::open(&self.root)
             .unwrap()
@@ -232,6 +250,66 @@ async fn lixeira_que_recusa_deixa_o_item_no_disco_e_avisa() {
         Some(&b"captura"[..])
     );
     assert!(!bench.root.join("anotacoes.txt").exists());
+
+    // "Tente de novo" com a mesma lista: o que já saiu não atrapalha o que falta.
+    let deleted = bench
+        .clean(&["saves", "screenshots", "anotacoes.txt"], None)
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, ["saves/Mundo/level.dat"]);
+    assert_eq!(
+        bench.in_trash("saves/Mundo/level.dat").as_deref(),
+        Some(&b"mundo"[..])
+    );
+    assert!(!bench.root.join("saves").exists());
+}
+
+#[tokio::test]
+async fn repetir_depois_do_indice_falhar_tira_do_indice_o_que_ja_saiu() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    bench.write_private_in_index().await;
+    // Cancelar durante a Lixeira faz falhar só a atualização do índice que vem depois dela.
+    let cancel = CancellationToken::new();
+    let (trash, during) = (bench.trash.clone(), cancel.clone());
+    hygiene::fix_with(
+        &bench.root,
+        &["privado".to_owned()],
+        "Autor",
+        &bench.cli,
+        &cancel,
+        move |path| {
+            during.cancel();
+            fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(!bench.root.join("privado").exists());
+    assert!(bench.index_files().contains(&"privado/a.txt".to_owned()));
+
+    let deleted = bench.clean(&["privado"], None).await.unwrap();
+
+    assert!(deleted.is_empty(), "{deleted:?}");
+    assert!(!bench.index_files().contains(&"privado/a.txt".to_owned()));
+}
+
+#[tokio::test]
+async fn caminho_que_nao_e_achado_continua_recusado() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    bench.write("anotacoes.txt", b"solto na raiz");
+
+    for path in ["pack.toml", "../fora.txt"] {
+        let error = bench.clean(&["anotacoes.txt", path], None).await;
+        assert_eq!(error.unwrap_err().code, Code::InvalidInput, "{path}");
+    }
+
+    assert!(bench.root.join("pack.toml").exists());
+    assert!(bench.root.join("anotacoes.txt").exists());
 }
 
 #[tokio::test]
@@ -239,21 +317,7 @@ async fn item_da_lixeira_sai_tambem_do_indice() {
     let Some(bench) = Bench::new().await else {
         return;
     };
-    // Uma regra só do usuário: o git ignora a pasta, o packwiz não.
-    let mut rules = fs::read(bench.root.join(".gitignore")).unwrap();
-    rules.extend_from_slice(b"/privado/\n");
-    fs::write(bench.root.join(".gitignore"), rules).unwrap();
-    bench.write("privado/a.txt", b"meu");
-    bench
-        .cli
-        .refresh(
-            &bench.root,
-            false,
-            RunContext::new(&CancellationToken::new()),
-        )
-        .await
-        .unwrap();
-    assert!(bench.index_files().contains(&"privado/a.txt".to_owned()));
+    bench.write_private_in_index().await;
 
     bench.clean(&["privado"], None).await.unwrap();
 
