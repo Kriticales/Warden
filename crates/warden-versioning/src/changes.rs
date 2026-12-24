@@ -778,6 +778,8 @@ fn resolve_names(items: &mut [ItemChange], resolver: &dyn VersionNameResolver) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moment::Moment;
+    use crate::repo::{Identity, InitialPoint};
 
     #[test]
     fn categorias_e_arquivos_de_controle() {
@@ -792,6 +794,36 @@ mod tests {
         assert!(is_control_file("meta/index.toml", "meta/index.toml"));
         assert!(is_control_file(".warden/notes.toml", "index.toml"));
         assert!(!is_control_file("config/pack.toml", "index.toml"));
+    }
+
+    /// A primeira versão pode ter centenas de jars: sem o outro lado para comparar, o id de um
+    /// arquivo da pasta não é calculado (calcular lê o arquivo inteiro).
+    #[test]
+    fn so_o_arquivo_alterado_da_pasta_tem_o_id_calculado() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = PackRepo::init(
+            dir.path(),
+            InitialPoint::Created,
+            &Identity::for_pack("Autor", None),
+            Moment::now_utc(),
+        )
+        .unwrap();
+        fs::create_dir(dir.path().join("mods")).unwrap();
+        fs::write(dir.path().join("mods/a.jar"), b"jar").unwrap();
+        let identity = |kind| {
+            let change = FileChange {
+                path: "mods/a.jar".into(),
+                kind,
+            };
+            pack.local_identity(Side::WorkingTree, &change).unwrap()
+        };
+
+        assert_eq!(identity(FileChangeKind::Added).as_deref(), Some(""));
+        let id = git2::Oid::hash_object(ObjectType::Blob, b"jar").unwrap();
+        assert_eq!(
+            identity(FileChangeKind::Modified),
+            Some(format!("bytes:{id}"))
+        );
     }
 
     #[test]
