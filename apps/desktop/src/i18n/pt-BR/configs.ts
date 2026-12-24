@@ -250,6 +250,8 @@ export const configs = {
     titulo: 'Este arquivo foi alterado fora do Warden.',
     texto:
       'Outro programa mudou {{arquivo}} depois que você o abriu. Nada foi gravado. Escolha o que fazer antes de salvar.',
+    textoSemEdicao:
+      'Outro programa mudou {{arquivo}}, e o Warden não consegue mais gravar nele. Copie o que você escreveu antes de recarregar.',
     recarregar: 'Recarregar',
     ver: 'Ver diferenças',
     sobrescrever: 'Sobrescrever',

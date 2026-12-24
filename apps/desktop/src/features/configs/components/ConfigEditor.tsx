@@ -528,7 +528,7 @@ export function ConfigEditor({
               </>
             }
           >
-            {t('conflito.texto', { arquivo: file.path })}
+            {t(lostEditing ? 'conflito.textoSemEdicao' : 'conflito.texto', { arquivo: file.path })}
           </Alert>
         </div>
       ) : null}

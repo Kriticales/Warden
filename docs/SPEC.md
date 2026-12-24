@@ -606,7 +606,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 
 **Salvar (P0):**
 - Ctrl+S ou botão. Antes de gravar, mostra as diferenças (pode ser desligado em Configurações).
-- Se o arquivo mudou no disco desde que foi aberto: "Este arquivo foi alterado fora do Warden." com **Recarregar** (descarta suas mudanças), **Ver diferenças** e **Sobrescrever**.
+- Se o arquivo mudou no disco desde que foi aberto: "Este arquivo foi alterado fora do Warden." com **Recarregar** (descarta suas mudanças), **Ver diferenças** e **Sobrescrever**. Se ele virou um arquivo que o Warden não edita (binário, fora do UTF-8 ou acima de 2 MB), só há **Recarregar**, e o aviso manda copiar o que você escreveu antes de recarregar.
 - Sair do arquivo com alterações não salvas pede confirmação.
 - A gravação preserva tudo o que não foi editado (comentários, ordem, espaços), byte a byte.
 

@@ -427,6 +427,7 @@ describe('Configs (T12)', () => {
     await user.click(screen.getByRole('button', { name: 'Salvar' }));
 
     await screen.findByText('Este arquivo foi alterado fora do Warden.');
+    expect(screen.getByText(/Escolha o que fazer antes de salvar/)).toBeDefined();
     expect(disks.pack[CREATE]?.text).toBe(outside);
     expect(screen.getByRole('button', { name: 'Salvar' })).toHaveProperty('disabled', true);
 
@@ -653,7 +654,11 @@ describe('Configs (T12)', () => {
       await expectTyped();
     });
 
-    it('o arquivo virou binário: o texto continua até a pessoa escolher Recarregar', async () => {
+    it.each([
+      { caso: 'virou binário', reason: 'binary', onDisk: '\u0000' },
+      { caso: 'saiu do UTF-8', reason: 'notUtf8', onDisk: 'a = "\uFFFD"\n' },
+      { caso: 'passou de 2 MB', reason: 'tooLarge', onDisk: '# grande\n' },
+    ] as const)('o arquivo $caso: manda copiar o texto antes de recarregar', async (change) => {
       const user = userEvent.setup();
       const readOnly: Record<string, ConfigContent['readOnly']> = {};
       const { disks, changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
@@ -661,12 +666,18 @@ describe('Configs (T12)', () => {
         readOnly,
       });
       await type(TYPED);
-      disks.pack = { [CREATE]: entry('\u0000') };
-      readOnly[CREATE] = 'binary';
+      disks.pack = { [CREATE]: entry(change.onDisk) };
+      readOnly[CREATE] = change.reason;
       await changedOutside();
       await screen.findByText('Este arquivo foi alterado fora do Warden.');
+      expect(
+        screen.getByText(
+          `Outro programa mudou ${CREATE}, e o Warden não consegue mais gravar nele. Copie o que você escreveu antes de recarregar.`,
+        ),
+      ).toBeDefined();
+      expect(screen.queryByText(/Escolha o que fazer antes de salvar/)).toBeNull();
       await expectTyped();
-      // O Warden não grava por cima de um binário nem tem o texto dele para comparar.
+      // O Warden não grava por cima de um arquivo que ele não edita: só resta recarregar.
       expect(screen.queryByRole('button', { name: 'Sobrescrever' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Ver diferenças' })).toBeNull();
 
@@ -674,9 +685,13 @@ describe('Configs (T12)', () => {
       const confirm = await screen.findByRole('alertdialog');
       await user.click(within(confirm).getByRole('button', { name: 'Recarregar e descartar' }));
       await waitFor(() => {
-        expect(screen.queryByRole('textbox', { name: /^Conteúdo de / })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
       });
-      expect(screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+      expect(screen.queryByText(/meu = 1/)).toBeNull();
+      // Do binário não há texto para mostrar; os outros abrem só para leitura.
+      expect(screen.queryAllByRole('textbox', { name: /^Conteúdo de / })).toHaveLength(
+        change.reason === 'binary' ? 0 : 1,
+      );
     });
   });
 
