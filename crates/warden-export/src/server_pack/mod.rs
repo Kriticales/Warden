@@ -225,38 +225,61 @@ impl PackPlan {
 
     /// Os arquivos do pack que vão com mods dentro, com o `server-overrides/` aplicado.
     fn embedded_files(&self) -> BTreeMap<String, &[u8]> {
-        let mut out = BTreeMap::new();
-        let mut overrides = Vec::new();
-        for (path, bytes) in &self.files {
-            match content::place(path) {
-                FilePlace::Server => {
-                    out.insert(path.clone(), bytes.as_slice());
-                }
-                FilePlace::Override(rest) => overrides.push((rest, bytes.as_slice())),
-                FilePlace::Client | FilePlace::Never => {}
-            }
-        }
-        for (rest, bytes) in overrides {
-            out.insert(rest, bytes);
-        }
+        let mut out: BTreeMap<String, &[u8]> = self
+            .files
+            .iter()
+            .filter(|(path, _)| content::place(path) == FilePlace::Server)
+            .map(|(path, bytes)| (path.clone(), bytes.as_slice()))
+            .collect();
+        out.extend(self.applied_overrides());
         out
     }
 
-    /// Os caminhos que o `server-overrides/` põe por cima dos do pack.
-    fn override_targets(&self) -> BTreeSet<String> {
-        self.files
+    /// O que o `server-overrides/` põe por cima do pack, pelo caminho em que cada arquivo entra.
+    ///
+    /// O Windows não diferencia maiúsculas: `mods/Mod.jar` da pasta troca o `mods/mod.jar` do
+    /// pack. Vale o nome do pack, que é o que o servidor procura também no Linux. Se a pasta tem
+    /// também um arquivo com o nome exato, é ele que troca.
+    fn applied_overrides(&self) -> BTreeMap<String, &[u8]> {
+        let mut pack_names = BTreeMap::<String, BTreeSet<&str>>::new();
+        let files = self
+            .files
             .keys()
-            .filter_map(|path| match content::place(path) {
-                FilePlace::Override(rest) => Some(rest),
-                _ => None,
-            })
-            .collect()
+            .filter(|path| content::place(path) == FilePlace::Server);
+        let refs = self
+            .refs
+            .iter()
+            .map(|item| &item.dest)
+            .filter(|dest| !content::is_client_path(dest));
+        for name in files.chain(refs) {
+            pack_names
+                .entry(name.to_lowercase())
+                .or_default()
+                .insert(name);
+        }
+        let mut out = BTreeMap::new();
+        for (path, bytes) in &self.files {
+            let FilePlace::Override(target) = content::place(path) else {
+                continue;
+            };
+            let replaced = pack_names
+                .get(&target.to_lowercase())
+                .filter(|names| !names.contains(target.as_str()))
+                .and_then(BTreeSet::first);
+            if let Some(name) = replaced {
+                out.entry((*name).to_owned()).or_insert(bytes.as_slice());
+            } else {
+                out.insert(target, bytes.as_slice());
+            }
+        }
+        out
     }
 
     fn analysis(&self) -> ServerPackAnalysis {
         let client_only = self.client_only();
         let link_files = self.link_files();
         let embedded_files = self.embedded_files();
+        let overrides = self.applied_overrides();
         let server_items = self.refs.iter().filter(|r| r.on_server()).count();
         let embedded_locals = embedded_files
             .keys()
@@ -282,7 +305,7 @@ impl PackPlan {
                 .files
                 .keys()
                 .any(|p| p.starts_with("kubejs/client_scripts/")),
-            server_overrides: self.override_targets().len(),
+            server_overrides: overrides.len(),
             link: ServerPackContents {
                 folders: content::folders(link_files.keys().map(String::as_str)),
                 server_items,
@@ -541,8 +564,8 @@ pub async fn export_server_pack(
         plan.client_only().iter().map(|r| r.dest.clone()).collect();
     // Um arquivo posto de propósito em `server-overrides/` vai, mesmo com o nome de um item
     // "Só cliente".
-    let override_targets = plan.override_targets();
-    forbidden.retain(|dest| !override_targets.contains(dest));
+    let applied = plan.applied_overrides();
+    forbidden.retain(|dest| !applied.contains_key(dest));
     let (mut entries, expected_jars) = match options.variant {
         ServerPackVariant::Link => link_entries(&plan, request.installer)?,
         ServerPackVariant::Embedded => {
@@ -654,9 +677,9 @@ fn embedded_entries(
             },
         );
     }
-    let override_targets = plan.override_targets();
+    let overrides = plan.applied_overrides();
     for jar in installed {
-        if override_targets.contains(&jar.dest) {
+        if overrides.contains_key(&jar.dest) {
             continue;
         }
         expected.insert(jar.dest.clone(), jar.expected);
@@ -995,6 +1018,55 @@ mod tests {
             (START_BAT.to_owned(), entry("@echo off\r\necho.\r\n")),
             (JVM_ARGS.to_owned(), entry("-Xmx4G\n")),
         ])
+    }
+
+    #[test]
+    fn server_overrides_com_nomes_que_so_diferem_em_maiusculas() {
+        let map = |files: &[(&str, &str)]| -> BTreeMap<String, Vec<u8>> {
+            files
+                .iter()
+                .map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
+                .collect()
+        };
+        let manifest = PackManifest::new("Teste", "1.20.1").to_toml_string();
+        let texture = "name = \"T\"\nfilename = \"t.zip\"\nside = \"both\"\n\n[download]\n\
+                       url = \"https://example.invalid/t.zip\"\nhash-format = \"sha1\"\nhash = \"0\"\n";
+        let files = map(&[
+            (PACK_FILE, &manifest),
+            ("resourcepacks/t.pw.toml", texture),
+            ("config/B.txt", "pack"),
+            ("config/c.txt", "pack"),
+            ("config/C.txt", "pack"),
+            ("config/ação.txt", "pack"),
+        ]);
+        let overrides = map(&[
+            // Os dois na pasta: vale o de nome exato.
+            ("server-overrides/config/B.txt", "exato"),
+            ("server-overrides/config/b.txt", "outro"),
+            // Os dois no pack: troca só o de nome exato.
+            ("server-overrides/config/c.txt", "exato"),
+            ("server-overrides/config/AÇÃO.txt", "acento"),
+            ("server-overrides/config/Novo.txt", "novo"),
+            // Um item de cliente do pack não empresta o nome.
+            ("server-overrides/ResourcePacks/T.zip", "solto"),
+        ]);
+        let plan = PackPlan::read(&files, &overrides).unwrap();
+        let embedded = plan.embedded_files();
+        let embedded: Vec<(&str, &str)> = embedded
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), std::str::from_utf8(bytes).unwrap()))
+            .collect();
+        assert_eq!(
+            embedded,
+            [
+                ("ResourcePacks/T.zip", "solto"),
+                ("config/B.txt", "exato"),
+                ("config/C.txt", "pack"),
+                ("config/Novo.txt", "novo"),
+                ("config/ação.txt", "acento"),
+                ("config/c.txt", "exato"),
+            ]
+        );
     }
 
     #[test]

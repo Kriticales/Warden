@@ -698,6 +698,41 @@ async fn server_overrides_vence_o_mod_do_pack_e_nao_leva_lixo_nem_troca_os_scrip
 }
 
 #[tokio::test]
+async fn server_overrides_troca_o_arquivo_do_pack_sem_diferenciar_maiusculas() {
+    let Some(w) = world().await else { return };
+    fs::remove_dir_all(w.root.join("server-overrides")).unwrap();
+    write(&w.root, "server-overrides/Config/A.txt", b"do servidor");
+    // Um mod de referência, um jar local e um mod "Só cliente" do pack.
+    write(&w.root, "server-overrides/mods/Servidor.jar", b"OUTRO JAR");
+    write(&w.root, "server-overrides/mods/LOCAL.jar", b"OUTRO LOCAL");
+    write(&w.root, "server-overrides/mods/Cliente.jar", b"JAR EXTRA");
+
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 4);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    // Uma cópia só de cada, com o nome que o arquivo tem no pack.
+    assert_eq!(
+        names(&files),
+        BTreeSet::from([
+            "config/a.txt",
+            "kubejs/server_scripts/s.js",
+            "mods/bloqueado.jar",
+            "mods/cliente.jar",
+            "mods/local.jar",
+            "mods/opcional.jar",
+            "mods/servidor.jar",
+            "mods/so-servidor.jar",
+            "start.bat",
+            "start.sh",
+            "user_jvm_args.txt",
+        ])
+    );
+    assert_eq!(files["config/a.txt"], b"do servidor");
+    assert_eq!(files["mods/servidor.jar"], b"OUTRO JAR");
+    assert_eq!(files["mods/local.jar"], b"OUTRO LOCAL");
+    assert_eq!(files["mods/cliente.jar"], b"JAR EXTRA");
+}
+
+#[tokio::test]
 async fn pack_antigo_com_a_pasta_no_indice_nao_repete_arquivos() {
     let Some(w) = world().await else { return };
     // Feito fora do Warden: sem a regra, o `refresh` põe a pasta no índice.
