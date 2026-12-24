@@ -541,6 +541,76 @@ async fn opcional_desligado_nao_impede_a_completa_e_segue_as_escolhas_do_teste()
     assert_complete(&report);
 }
 
+/// Um Java instalado de mentira (só o que a escolha lê: o `warden-runtime.json` e o programa).
+fn fake_java(state: &AppState, major: u32) -> warden_java::RuntimeId {
+    let platform = warden_java::Platform::current().unwrap();
+    let id = warden_java::RuntimeId::new(
+        warden_java::RuntimeSource::Temurin,
+        &warden_java::JavaVersion::new(major, 0, 1, 0, 1),
+        "teste",
+        platform,
+    );
+    let home = state.paths.runtimes_dir().join(id.as_str());
+    let java = platform.java_in(&home);
+    fs::create_dir_all(java.parent().unwrap()).unwrap();
+    fs::write(&java, "").unwrap();
+    fs::write(
+        home.join(warden_java::METADATA_FILE),
+        serde_json::json!({
+            "schema": 1, "source": "temurin",
+            "version": { "major": major, "minor": 0, "security": 1, "patch": 0, "build": 1 },
+            "vendor": "Teste", "releaseName": "teste", "arch": "x64", "installedAtMs": 0
+        })
+        .to_string(),
+    )
+    .unwrap();
+    id
+}
+
+/// O Java da verificação é o do perfil ativo, como no Testar, e não o do Padrão: com o mod
+/// compilado para o Java 25, só o perfil com o Java 21 acusa `E_JAVA`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn java_da_verificacao_e_o_do_perfil_ativo() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut bytes);
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("fabric.mod.json", options).unwrap();
+    zip.write_all(br#"{"schemaVersion": 1, "id": "novo", "version": "1.0.0"}"#)
+        .unwrap();
+    zip.start_file("novo/Novo.class", options).unwrap();
+    // Classe do Java 25 (versão 69).
+    zip.write_all(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69])
+        .unwrap();
+    zip.finish().unwrap();
+    let jar = bytes.into_inner();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/novo.jar", &jar)]).await;
+    let (java_21, java_25) = (fake_java(&state, 21), fake_java(&state, 25));
+
+    for (default, active, accused) in [(&java_21, &java_25, false), (&java_25, &java_21, true)] {
+        let mut settings = crate::commands::pack_meta::read_test_settings(&state, pack).unwrap();
+        settings.java = Some(default.clone());
+        crate::commands::pack_meta::write_test_settings(&state, pack, settings).unwrap();
+        let mut fields = crate::test_profiles::resolve(&state, pack, Some("default"))
+            .unwrap()
+            .fields;
+        fields.java = Some(active.clone());
+        let name = format!("Com {active}");
+        let profile = crate::test_profiles::create_profile(&state, pack, &name, fields).unwrap();
+        crate::test_profiles::select_profile(&state, pack, &profile.id).unwrap();
+
+        let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+        assert_eq!(report.pass, CheckPass::Complete);
+        assert_eq!(
+            rules(&report).contains(&"E_JAVA"),
+            accused,
+            "Padrão {default}, ativo {active}: {report:#?}"
+        );
+    }
+}
+
 /// Com o índice numa subpasta, as escolhas dos opcionais usam o caminho relativo ao índice (a
 /// chave da materialização) e a marcação do Crash Assistant, o relativo ao pack.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

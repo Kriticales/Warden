@@ -7,7 +7,7 @@
 //! sem aquela parte, e as regras que dependem dela simplesmente não valem para ele. Nada aqui
 //! altera o pack.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use warden_core::PackId;
@@ -17,7 +17,7 @@ use warden_diagnostics::pretest::{
 };
 use warden_instance::{InstanceDirs, OptionalChoices, PlayerToolsMode};
 use warden_jarmeta::{JarMetadata, Loader};
-use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion};
+use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion, RuntimeId};
 use warden_packwiz::{ModOption, Side};
 use warden_project::dedup::{CrossIdentity, same_across};
 use warden_project::inventory::{InventoryItem, ItemKind, ItemSource, ItemState};
@@ -201,8 +201,10 @@ pub(crate) async fn build_input(
         return Ok(None);
     };
     let loader_version = snapshot.loader_version.clone().unwrap_or_default();
+    // O perfil ativo, o mesmo do Testar: dele saem o Java e os opcionais.
+    let profile = crate::test_profiles::resolve(state, pack_id, None)?.fields;
     let (java_major, minimum_java_major) =
-        java_for(state, pack_id, &minecraft, loader, &loader_version)?;
+        java_for(state, profile.java, &minecraft, loader, &loader_version);
 
     let candidates: Vec<&InventoryItem> =
         snapshot.items.iter().filter(|item| checked(item)).collect();
@@ -213,7 +215,7 @@ pub(crate) async fn build_input(
     if pass == Pass::Complete {
         // Só os mods que a instância de teste recebe: os só de servidor, os opcionais desligados
         // e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um deles não vale.
-        let choices = optional_choices(state, pack_id)?;
+        let choices = optional_choices(state, pack_id, profile.optionals)?;
         let expected: Vec<&InventoryItem> = candidates
             .iter()
             .copied()
@@ -282,11 +284,14 @@ pub(crate) async fn build_input(
     }))
 }
 
-/// As escolhas dos opcionais que o Testar usa: as do perfil ativo ou, sem elas, as gravadas na
+/// As escolhas dos opcionais que o Testar usa: as do perfil ou, sem elas, as gravadas na
 /// instância.
-fn optional_choices(state: &AppState, pack_id: PackId) -> Result<OptionalChoices, AppError> {
-    let profile = crate::test_profiles::resolve(state, pack_id, None)?;
-    if let Some(choices) = profile.fields.optionals {
+fn optional_choices(
+    state: &AppState,
+    pack_id: PackId,
+    from_profile: Option<BTreeMap<String, bool>>,
+) -> Result<OptionalChoices, AppError> {
+    if let Some(choices) = from_profile {
         return Ok(OptionalChoices { choices });
     }
     let state_dir = InstanceDirs::for_pack(&state.paths, pack_id).state_dir;
@@ -351,21 +356,21 @@ fn file_name_of(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
-/// O Java do teste (a mesma escolha do Testar) e o mais antigo que a faixa do Minecraft aceita.
+/// O Java do teste (a mesma escolha do Testar, com o Java do perfil) e o mais antigo que a faixa
+/// do Minecraft aceita.
 ///
 /// Sem decisão possível (versão que a tabela não conhece e sem o JSON da versão), as regras de
 /// Java ficam de fora: `u16::MAX` não acusa nenhuma classe e não há mínimo.
 fn java_for(
     state: &AppState,
-    pack_id: PackId,
+    user_choice: Option<RuntimeId>,
     minecraft: &str,
     loader: Loader,
     loader_version: &str,
-) -> Result<(u16, Option<u16>), AppError> {
-    let settings = crate::commands::pack_meta::read_test_settings(state, pack_id)?;
+) -> (u16, Option<u16>) {
     let kind = java_loader(loader);
     let request = JavaChoiceRequest {
-        user_choice: settings.java.clone(),
+        user_choice,
         ..JavaChoiceRequest::automatic(
             minecraft,
             kind,
@@ -376,7 +381,7 @@ fn java_for(
         Ok(choice) => u16::try_from(choice.major).unwrap_or(u16::MAX),
         Err(error) => {
             tracing::info!(%error, "Java do teste indefinido; regras de Java ficam de fora");
-            return Ok((u16::MAX, None));
+            return (u16::MAX, None);
         }
     };
     let minimum = MinecraftVersion::parse(minecraft)
@@ -388,7 +393,7 @@ fn java_for(
                 .and_then(|range| range.java.first().copied())
         })
         .and_then(|major| u16::try_from(major).ok());
-    Ok((chosen, minimum))
+    (chosen, minimum)
 }
 
 /// Metadados das APIs por caminho do item, com o mesmo projeto noutra fonte. Falha de rede: o
