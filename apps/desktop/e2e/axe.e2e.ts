@@ -21,10 +21,10 @@ const BAD = { color: '#24414a', background: '#0e2630' };
 type Colors = typeof GOOD;
 
 /**
- * Como o aviso se mexe durante a medição: entrando, saindo ou meio transparente sem animação
- * nenhuma à vista (a entrada que escapa no WebKitGTK).
+ * Como o aviso se mexe durante a medição: entrando, saindo, meio transparente sem animação
+ * nenhuma à vista (a entrada que escapa no WebKitGTK) ou numa animação finita que passa do prazo.
  */
-type Motion = 'entering' | 'leaving' | 'unseen';
+type Motion = 'entering' | 'leaving' | 'unseen' | 'lasting';
 
 /**
  * Põe na página a função que mostra o aviso de teste (`window.__axeNotice`); ela devolve o título,
@@ -67,17 +67,19 @@ async function stillNotice(colors: Colors): Promise<void> {
  * dadas, entrando (opacidade 0,3 → 1), ou, com `leaving`, faz o aviso que já está na tela começar
  * a sair como o Radix faz (`data-state="closed"` e opacidade 0,3 → 0). A animação termina logo
  * depois que o axe acaba. Com `unseen`, o aviso que já está na tela só fica com opacidade 0,3
- * enquanto o axe roda.
+ * enquanto o axe roda; com `lasting`, começa uma animação que não acaba antes do prazo da ajuda. As
+ * primeiras `skip` medições rodam sem nada disso.
  */
 async function noticeDuringRuns(
   colors: Colors,
   times: number,
   motion: Motion = 'entering',
+  skip = 0,
 ): Promise<void> {
   await browser.execute(
-    (palette: Colors, count: number, kind: Motion) => {
-      const state = window as unknown as { __axeHook?: { left: number } };
-      state.__axeHook = { left: count };
+    (palette: Colors, count: number, kind: Motion, still: number) => {
+      const state = window as unknown as { __axeHook?: { still: number; left: number } };
+      state.__axeHook = { still, left: count };
       interface Axe {
         run: (...args: unknown[]) => Promise<unknown>;
       }
@@ -91,6 +93,10 @@ async function noticeDuringRuns(
         axe.run = async (...args: unknown[]) => {
           const hook = state.__axeHook;
           if (!hook || hook.left === 0) return run(...args);
+          if (hook.still > 0) {
+            hook.still -= 1;
+            return run(...args);
+          }
           hook.left -= 1;
           const title =
             kind !== 'entering'
@@ -116,7 +122,7 @@ async function noticeDuringRuns(
           try {
             return await run(...args);
           } finally {
-            moving.finish();
+            if (kind !== 'lasting') moving.finish();
           }
         };
       };
@@ -134,6 +140,7 @@ async function noticeDuringRuns(
     colors,
     times,
     motion,
+    skip,
   );
 }
 
@@ -197,6 +204,33 @@ describe('axe dos E2E: avisos animados (axe.ts)', () => {
     await noticeDuringRuns(GOOD, Number.MAX_SAFE_INTEGER);
     expect(await seriousViolationSummaries()).toEqual([
       expect.stringMatching(/^tela-sem-parar: .*animação em strong/),
+    ]);
+  });
+
+  it('se o prazo acaba esperando uma animação, diz o que se mexeu na medição descartada', async () => {
+    await stillNotice(GOOD);
+    await noticeDuringRuns(GOOD, 1, 'lasting');
+    expect(await seriousViolationSummaries()).toEqual([
+      expect.stringMatching(/^tela-sem-parar: .*\(1 em 10 s\).*strong \(animação\)/),
+    ]);
+  });
+
+  it('uma violação medida com a tela parada vale mesmo se o prazo acaba numa animação', async () => {
+    // A primeira medição, parada, reprova; na segunda começa a animação que passa do prazo.
+    await stillNotice(BAD);
+    await noticeDuringRuns(BAD, 1, 'lasting', 1);
+    expect(await seriousViolationSummaries()).toEqual([expect.stringMatching(/^color-contrast: /)]);
+  });
+
+  it('se uma animação ocupa o prazo inteiro, diz que o axe não mediu', async () => {
+    await stillNotice(GOOD);
+    await browser.execute(() => {
+      document
+        .querySelector('[data-axe-test] strong')
+        ?.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 60_000 });
+    });
+    expect(await seriousViolationSummaries()).toEqual([
+      expect.stringMatching(/^animacao-sem-fim: .*em andamento: strong/),
     ]);
   });
 });

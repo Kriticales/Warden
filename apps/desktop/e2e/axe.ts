@@ -18,7 +18,8 @@
  * tem animação ou transição finita, a medição é descartada e refeita depois de tudo parar. O
  * limite é o prazo (`SETTLE_TIMEOUT_MS`), não a contagem: medir leva uma fração de segundo, e uma
  * tela que recebe várias novidades seguidas gastava um número fixo de medições antes de parar. Se
- * a tela não para dentro do prazo, o teste falha dizendo o que se mexeu na última medição.
+ * a tela não para dentro do prazo, o teste falha dizendo o que se mexeu na última medição; se já
+ * havia uma violação medida com a tela parada, falha com ela.
  *
  * Mesmo assim, no WebKitGTK, a entrada de um aviso já escapou de tudo isso (22/12/2026: contraste
  * 3,5:1 num "Ver detalhes" que parado passa). Por isso uma violação só vale se a medição seguinte
@@ -120,6 +121,8 @@ export async function seriousViolations(): Promise<AxeViolation[]> {
       let runs = 0;
       do {
         if (!(await settle())) {
+          // O prazo acabou à espera de uma animação, mas já houve medição: o fim comum responde.
+          if (runs > 0) break;
           return result(
             'animacao-sem-fim',
             `as animações não terminaram em ${String(timeoutMs / 1000)} s; o axe não mediu ` +
@@ -185,7 +188,8 @@ export async function seriousViolations(): Promise<AxeViolation[]> {
           document.removeEventListener('transitionrun', onAnimation, true);
         }
       } while (performance.now() < deadline);
-      // Reprovou parada, mas o prazo acabou antes de confirmar: fica reprovada.
+      // O prazo acabou, numa medição ou à espera de uma animação. Reprovou parada e não deu tempo
+      // de confirmar: fica reprovada.
       if (last.key !== '') return last.violations;
       return result(
         'tela-sem-parar',
