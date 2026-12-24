@@ -20,11 +20,17 @@ fn library() -> Vec<u8> {
     (0..200_000_u32).flat_map(u32::to_le_bytes).collect()
 }
 
+/// Conteúdo da biblioteca pequena: um pedaço só, que cabe no buffer de escrita do motor.
+const SMALL_LIBRARY: &[u8] = b"biblioteca pequena";
+
 /// O que o servidor faz com cada pedido.
 #[derive(Clone, Copy)]
 enum Reply {
     /// O corpo inteiro.
     Whole,
+    /// O corpo inteiro da biblioteca pequena.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Small,
     /// Metade do corpo, e a conexão fica aberta.
     HalfAndHold,
     /// Metade do corpo, e a conexão cai.
@@ -53,9 +59,12 @@ fn answer(mut stream: TcpStream, reply: Reply) -> Option<TcpStream> {
         stream.read_exact(&mut byte).ok()?;
         head.push(byte[0]);
     }
-    let body = library();
+    let body = match reply {
+        Reply::Small => SMALL_LIBRARY.to_vec(),
+        Reply::Whole | Reply::HalfAndHold | Reply::HalfAndDrop => library(),
+    };
     let sent = match reply {
-        Reply::Whole => &body[..],
+        Reply::Whole | Reply::Small => &body[..],
         Reply::HalfAndHold | Reply::HalfAndDrop => &body[..body.len() / 2],
     };
     let header = format!(
@@ -150,6 +159,49 @@ fn conexao_que_cai_no_meio_e_erro_e_nao_deixa_arquivo() {
     let output = install(dir.path(), &serve(Reply::HalfAndDrop))
         .output()
         .unwrap();
+    // 99 é o erro tratado do Java falso.
+    assert_eq!(
+        output.status.code(),
+        Some(99),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+/// O motor escreve por um buffer: o erro da última escrita só aparece quando ele é esvaziado, no
+/// fim do download. A biblioteca tem tamanho, para o `sync_all` das que não têm (que também
+/// falharia aqui) não esconder a perda desse erro.
+#[cfg(target_os = "linux")]
+#[test]
+fn disco_cheio_na_ultima_escrita_e_erro_e_nao_deixa_arquivo() {
+    let install_small = |dir: &Path| {
+        install(dir, &serve(Reply::Small))
+            .arg(SMALL_LIBRARY.len().to_string())
+            .output()
+            .unwrap()
+    };
+
+    // Com espaço no disco, a mesma instalação termina bem.
+    let dir = tempfile::tempdir().unwrap();
+    let output = install_small(dir.path());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = std::fs::read(library_dir(dir.path()).join("baixada-1.jar")).unwrap();
+    assert_eq!(bytes, SMALL_LIBRARY);
+
+    // `/dev/full` aceita abrir e responde "sem espaço" a toda escrita.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(library_dir(dir.path())).unwrap();
+    std::os::unix::fs::symlink(
+        "/dev/full",
+        library_dir(dir.path()).join("baixada-1.jar.part"),
+    )
+    .unwrap();
+    let output = install_small(dir.path());
     // 99 é o erro tratado do Java falso.
     assert_eq!(
         output.status.code(),

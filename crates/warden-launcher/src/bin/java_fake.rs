@@ -9,9 +9,10 @@
 //!   motor então roda `<este executável> -version`, o mesmo spawn de toda instalação. Com o
 //!   `jar`, a versão tem uma biblioteca nativa com esse conteúdo, que o motor extrai para
 //!   `<pasta>/bin/`.
-//! - `baixar <pasta> <url>`: a mesma instalação, com uma biblioteca que só tem o endereço do
+//! - `baixar <pasta> <url> [tamanho]`: a mesma instalação, com uma biblioteca que só tem o endereço do
 //!   repositório Maven, sem tamanho nem SHA-1 (como as do Fabric e as do Forge antigo). Escreve
-//!   `baixando` na saída quando chega o primeiro pedaço dela.
+//!   `baixando` na saída quando chega o primeiro pedaço dela. Com o `tamanho`, a biblioteca vem
+//!   com endereço próprio e esse tamanho (como as da Mojang).
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
@@ -61,10 +62,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("baixar") => {
             let dir = Path::new(args.get(1).ok_or("pasta ausente")?);
             let url = args.get(2).ok_or("endereço ausente")?;
-            install(
-                dir,
-                &format!(r#"{{"name":"warden:baixada:1","url":"{url}"}}"#),
-            )
+            let source = if let Some(size) = args.get(3) {
+                format!(r#""downloads":{{"artifact":{{"url":"{url}","size":{size}}}}}"#)
+            } else {
+                format!(r#""url":"{url}""#)
+            };
+            install(dir, &format!(r#"{{"name":"warden:baixada:1",{source}}}"#))
         }
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
@@ -72,7 +75,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             writeln!(io::stderr(), "openjdk version \"1.8.0_402\"")?;
             Ok(())
         }
-        _ => Err("uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> | -version".into()),
+        _ => Err(
+            "uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> [tamanho] | -version"
+                .into(),
+        ),
     }
 }
 
