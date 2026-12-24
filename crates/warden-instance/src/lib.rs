@@ -74,7 +74,8 @@ pub use installer_cache::{
     STAGE_INSTALLER_LABEL,
 };
 pub use manifest::{
-    EntryOrigin, MANIFEST_FILE, MANIFEST_SCHEMA, Manifest, ManifestEntry, ModrinthIds, modified_ns,
+    EntryOrigin, MANIFEST_FILE, MANIFEST_SCHEMA, Manifest, ManifestEntry, ModrinthIds, PackSource,
+    modified_ns,
 };
 pub use manual_downloads::{
     DownloadsWatch, FoundVia, MAX_WATCHED_FILE_BYTES, ManualDownloadItem, ManualDownloadStatus,

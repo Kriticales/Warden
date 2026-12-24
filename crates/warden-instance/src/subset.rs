@@ -307,6 +307,7 @@ mod tests {
             index_hash: String::new(),
             expected: String::new(),
             origin: EntryOrigin::Pack,
+            pack_source: None,
         }
     }
 

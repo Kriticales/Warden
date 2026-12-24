@@ -82,6 +82,24 @@ pub struct ManifestEntry {
     pub expected: String,
     /// Origem.
     pub origin: EntryOrigin,
+    /// Num arquivo do próprio pack, como estava o arquivo de origem na última conferência.
+    /// `None` nos downloads e nos manifestos gravados antes deste campo existir (a próxima
+    /// materialização lê a origem e preenche).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_source: Option<PackSource>,
+}
+
+/// O arquivo do pack de onde um item foi copiado. Com o tamanho e a data iguais aos do disco,
+/// o arquivo não foi editado e não precisa ser relido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackSource {
+    /// Tamanho em bytes.
+    pub size: u64,
+    /// Data de modificação (nanossegundos desde 1970).
+    pub modified_ns: u64,
+    /// Se o conteúdo não confere com o hash do índice (editado sem `packwiz refresh`).
+    pub stale_index: bool,
 }
 
 /// O manifesto inteiro.
@@ -184,6 +202,7 @@ mod tests {
                 project: 1,
                 file: 2,
             },
+            pack_source: None,
         }
     }
 

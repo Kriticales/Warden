@@ -12,6 +12,8 @@
 //! 4. Destino com o hash esperado: não toca. Para não reler tudo a cada teste, o manifesto
 //!    guarda tamanho e data de cada arquivo; iguais aos do disco e item igual no índice, o
 //!    arquivo nem é lido. A segunda materialização sem mudanças não baixa nem grava nada.
+//!    Num arquivo do próprio pack, o esperado é o conteúdo que está no pack, não o hash do
+//!    índice: a edição feita fora do Warden (sem `packwiz refresh`) chega ao teste seguinte.
 //! 5. Downloads vão para o cache por hash ([`DownloadCache`], P1-03 por baixo), no máximo
 //!    [`MaterializeOptions::max_parallel_downloads`] ao mesmo tempo; a CurseForge é consultada
 //!    na hora, em lote, só para o que não está no cache, e o endereço nunca é gravado. Os
@@ -51,7 +53,7 @@ use warden_core::{
     TEMP_SUFFIX, resolve_inside,
 };
 use warden_curseforge::{CurseforgeClient, Distribution, FileRef};
-use warden_http::{DownloadRequest, ExpectedHash, HttpClient, Url};
+use warden_http::{DownloadRequest, ExpectedHash, FileHashes, HttpClient, Url};
 use warden_packwiz::hash::hash_matches;
 use warden_packwiz::{
     HashFormat, IndexEntry, Loader, Metafile, PackManifest, Side, clean_path, read_pack,
@@ -64,7 +66,7 @@ use crate::downloads::{
     DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_hashing, hash_file, remove_if_exists,
 };
 use crate::error::{Error, FailedItem, FailureReason, Result};
-use crate::manifest::{EntryOrigin, Manifest, ManifestEntry, ModrinthIds, modified_ns};
+use crate::manifest::{EntryOrigin, Manifest, ManifestEntry, ModrinthIds, PackSource, modified_ns};
 use crate::optional_choices::OptionalChoices;
 use crate::player_tools::{PlayerToolsMode, excluded_paths};
 
@@ -672,14 +674,19 @@ struct DiskState {
 #[derive(Debug, Clone)]
 enum Action {
     /// Já está certo; a entrada do manifesto (nova ou a mesma).
-    Keep(Option<ManifestEntry>),
+    Keep(Box<ManifestEntry>),
     /// `preserve` com o destino existente.
     Preserve,
     /// Precisa gravar.
     Write,
 }
 
-fn manifest_entry_for(item: &Item, sha256: String, metadata: &fs::Metadata) -> ManifestEntry {
+fn manifest_entry_for(
+    item: &Item,
+    sha256: String,
+    metadata: &fs::Metadata,
+    pack_source: Option<PackSource>,
+) -> ManifestEntry {
     ManifestEntry {
         sha256,
         size: metadata.len(),
@@ -688,6 +695,65 @@ fn manifest_entry_for(item: &Item, sha256: String, metadata: &fs::Metadata) -> M
         index_hash: item.index_hash.clone(),
         expected: item.expected_text(),
         origin: item.origin(),
+        pack_source,
+    }
+}
+
+/// Se os hashes de um arquivo conferem com o esperado.
+fn matches_hash(expected: &ExpectedHash, hashes: &FileHashes) -> bool {
+    hash_matches(
+        expected.format,
+        &expected.value,
+        &hashes.get(expected.format).unwrap_or_default(),
+    )
+}
+
+/// O arquivo do pack de um item, lido agora.
+struct PackContent {
+    sha256: String,
+    source: PackSource,
+}
+
+/// Lê o arquivo do pack de um item. `None`: o item é um download, ou o arquivo não está no
+/// pack (só o índice diz qual era o conteúdo).
+fn pack_content(item: &Item) -> Result<Option<PackContent>> {
+    let ItemSource::Pack { file } = &item.source else {
+        return Ok(None);
+    };
+    // Tamanho e data de antes da leitura: uma edição no meio dela é vista na próxima vez.
+    let Some(metadata) = read_metadata(file)?.filter(fs::Metadata::is_file) else {
+        return Ok(None);
+    };
+    let (_, hashes) = hash_file(file).map_err(|e| Error::io("ler", file, e))?;
+    let stale_index = item
+        .expected
+        .as_ref()
+        .is_some_and(|expected| !matches_hash(expected, &hashes));
+    Ok(Some(PackContent {
+        sha256: hashes.sha256,
+        source: PackSource {
+            size: metadata.len(),
+            modified_ns: modified_ns(&metadata),
+            stale_index,
+        },
+    }))
+}
+
+/// Se o arquivo do pack ainda é o que foi copiado, sem ler o conteúdo. Um download não tem
+/// arquivo no pack; um arquivo que sumiu do pack e continua no índice não tem o que copiar.
+fn pack_source_unchanged(item: &Item, entry: &ManifestEntry) -> bool {
+    let ItemSource::Pack { file } = &item.source else {
+        return true;
+    };
+    match read_metadata(file) {
+        Ok(Some(metadata)) if metadata.is_file() => entry.pack_source.is_some_and(|source| {
+            metadata.len() == source.size
+                && source.modified_ns != 0
+                && modified_ns(&metadata) == source.modified_ns
+        }),
+        Ok(_) => true,
+        // Quem lê o conteúdo, em seguida, trata o erro.
+        Err(_) => false,
     }
 }
 
@@ -724,13 +790,7 @@ fn disk_state(path: &Path, expected: Option<&ExpectedHash>) -> Result<DiskState>
         });
     }
     let (_, hashes) = hash_file(path).map_err(|e| Error::io("ler", path, e))?;
-    let matches_expected = expected.is_some_and(|expected| {
-        hash_matches(
-            expected.format,
-            &expected.value,
-            &hashes.get(expected.format).unwrap_or_default(),
-        )
-    });
+    let matches_expected = expected.is_some_and(|expected| matches_hash(expected, &hashes));
     Ok(DiskState {
         exists: true,
         sha256: Some(hashes.sha256),
@@ -837,14 +897,16 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
         let path = resolve_inside(game_dir, &item.dest)?;
         let recorded = old.files.get(&item.dest);
         let metadata = read_metadata(&path)?;
-        // Atalho: item igual no índice e arquivo igual ao registrado.
+        // Atalho: item igual no índice, arquivo igual ao registrado e, se ele vem do pack, a
+        // origem também (com `preserve`, a origem não importa: o destino não é tocado).
         if let (Some(entry), Some(metadata)) = (recorded, &metadata)
             && entry.index_path == item.index_path
             && entry.index_hash == item.index_hash
             && entry.expected == item.expected_text()
             && unchanged_since_recorded(entry, metadata)
+            && (item.preserve || pack_source_unchanged(item, entry))
         {
-            actions.push(Action::Keep(Some(entry.clone())));
+            actions.push(Action::Keep(Box::new(entry.clone())));
             continue;
         }
         if item.preserve && metadata.is_some() {
@@ -852,13 +914,25 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
             continue;
         }
         let state = disk_state(&path, item.expected.as_ref())?;
-        if state.matches_expected
-            && let (Some(sha256), Some(metadata)) = (state.sha256.clone(), &metadata)
-        {
-            actions.push(Action::Keep(Some(manifest_entry_for(
-                item, sha256, metadata,
-            ))));
-            continue;
+        if let (Some(sha256), Some(metadata)) = (state.sha256.clone(), &metadata) {
+            let (matches, pack_source) = match pack_content(item) {
+                Ok(Some(content)) => (content.sha256 == sha256, Some(content.source)),
+                Ok(None) => (state.matches_expected, None),
+                Err(error) => {
+                    // A cópia tenta ler de novo e, se não der, o item vai para as falhas.
+                    tracing::warn!(%error, "não foi possível conferir um arquivo do pack");
+                    (false, None)
+                }
+            };
+            if matches {
+                actions.push(Action::Keep(Box::new(manifest_entry_for(
+                    item,
+                    sha256,
+                    metadata,
+                    pack_source,
+                ))));
+                continue;
+            }
         }
         if state.exists {
             let changed = match (recorded, &state.sha256) {
@@ -1031,9 +1105,12 @@ impl Run<'_> {
             match action {
                 Action::Keep(entry) => {
                     self.report.unchanged += 1;
-                    if let Some(entry) = entry {
-                        self.manifest.files.insert(item.dest.clone(), entry.clone());
+                    if entry.pack_source.is_some_and(|source| source.stale_index) {
+                        self.report.stale_index.push(item.index_path.clone());
                     }
+                    self.manifest
+                        .files
+                        .insert(item.dest.clone(), entry.as_ref().clone());
                 }
                 Action::Preserve => self.report.preserved += 1,
                 Action::Write => to_write.push(index),
@@ -1112,13 +1189,11 @@ impl Run<'_> {
             let result =
                 blocking(move || install_file(&game_dir, &item_for_copy, &source, &token)).await;
             match result {
-                Ok(installed) => {
-                    if installed.stale_index {
+                Ok(entry) => {
+                    if entry.pack_source.is_some_and(|source| source.stale_index) {
                         self.report.stale_index.push(item.index_path.clone());
                     }
-                    self.manifest
-                        .files
-                        .insert(item.dest.clone(), installed.entry);
+                    self.manifest.files.insert(item.dest.clone(), entry);
                     self.report.written += 1;
                 }
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -1336,19 +1411,14 @@ fn io_reason(error: &Error) -> FailureReason {
     }
 }
 
-/// Arquivo gravado na instância.
-struct Installed {
-    entry: ManifestEntry,
-    stale_index: bool,
-}
-
-/// Copia `source` para o destino do item, atomicamente, conferindo o hash.
+/// Copia `source` para o destino do item, atomicamente, conferindo o hash. Devolve a entrada
+/// do manifesto.
 fn install_file(
     game_dir: &Path,
     item: &Item,
     source: &Path,
     cancel: &CancellationToken,
-) -> Result<Installed> {
+) -> Result<ManifestEntry> {
     let destination = resolve_inside(game_dir, &item.dest)?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|e| Error::io("criar a pasta", parent, e))?;
@@ -1356,17 +1426,20 @@ fn install_file(
     let mut temp = destination.clone().into_os_string();
     temp.push(TEMP_SUFFIX);
     let temp = PathBuf::from(temp);
+    // De antes da cópia: uma edição no meio dela é vista na próxima materialização.
+    let source_metadata = fs::metadata(source).map_err(|e| Error::io("ler", source, e))?;
     let (_, hashes) = copy_hashing(source, &temp, Some(cancel))?;
-    let matches = item.expected.as_ref().is_none_or(|expected| {
-        hash_matches(
-            expected.format,
-            &expected.value,
-            &hashes.get(expected.format).unwrap_or_default(),
-        )
-    });
-    let stale_index = match (&item.source, matches) {
-        (_, true) => false,
-        (ItemSource::Pack { .. }, false) => true,
+    let matches = item
+        .expected
+        .as_ref()
+        .is_none_or(|expected| matches_hash(expected, &hashes));
+    let pack_source = match (&item.source, matches) {
+        (ItemSource::Pack { .. }, _) => Some(PackSource {
+            size: source_metadata.len(),
+            modified_ns: modified_ns(&source_metadata),
+            stale_index: !matches,
+        }),
+        (_, true) => None,
         (_, false) => {
             remove_if_exists(&temp)?;
             let expected = item
@@ -1384,10 +1457,12 @@ fn install_file(
         return Err(Error::io("renomear para", destination, error));
     }
     let metadata = fs::metadata(&destination).map_err(|e| Error::io("ler", &destination, e))?;
-    Ok(Installed {
-        entry: manifest_entry_for(item, hashes.sha256, &metadata),
-        stale_index,
-    })
+    Ok(manifest_entry_for(
+        item,
+        hashes.sha256,
+        &metadata,
+        pack_source,
+    ))
 }
 
 fn check_cancel(cancel: &CancellationToken) -> Result<()> {

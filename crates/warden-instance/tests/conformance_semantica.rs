@@ -432,6 +432,158 @@ async fn indice_desatualizado_copia_o_arquivo_do_pack_e_avisa() {
     );
 }
 
+/// Pack só com arquivos próprios (nada vem da rede), já copiado para a instância.
+struct LocalPack {
+    dir: tempfile::TempDir,
+    sources: warden_instance::Sources,
+    instance: warden_instance::InstanceDirs,
+}
+
+const SCRIPT: &str = "kubejs/server_scripts/receitas.js";
+
+impl LocalPack {
+    async fn copied() -> Self {
+        let dir = temp_dir();
+        TestPack::default()
+            .with_file(SCRIPT, "// antiga\n")
+            .with_file("options.txt", "renderDistance:8\n")
+            .with_preserved("config/jogador.toml", "volume = 1\n")
+            .write_to(&dir.path().join("pack"), "http://sem-rede.invalid");
+        let local = Self {
+            sources: sources(&dir.path().join("cache"), None),
+            instance: dirs(&dir.path().join("instancia")),
+            dir,
+        };
+        let first = local.copy().await;
+        assert_eq!((first.written, first.stale_index.len()), (3, 0));
+        local
+    }
+
+    /// Edita um arquivo do pack num editor externo: o índice não muda.
+    fn edit(&self, relative: &str, contents: &str) {
+        write(&self.dir.path().join("pack"), relative, contents.as_bytes());
+    }
+
+    async fn outcome(&self) -> Outcome {
+        materialize(
+            &self.sources,
+            &self.dir.path().join("pack"),
+            &self.instance,
+            &MaterializeOptions::default(),
+            &NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn copy(&self) -> warden_instance::Report {
+        match self.outcome().await {
+            Outcome::Done(report) if report.is_complete() => report,
+            other => panic!("a cópia deveria terminar: {other:?}"),
+        }
+    }
+
+    fn installed(&self, relative: &str) -> String {
+        fs::read_to_string(self.instance.game_dir.join(relative)).unwrap()
+    }
+
+    /// Deixa o manifesto como o das versões que não registravam o arquivo de origem.
+    fn forget_pack_sources(&self) {
+        let path = self.instance.state_dir.join(MANIFEST_FILE);
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for entry in manifest["files"].as_object_mut().unwrap().values_mut() {
+            entry.as_object_mut().unwrap().remove("packSource");
+        }
+        fs::write(&path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn arquivo_do_pack_editado_por_fora_chega_na_copia_seguinte() {
+    let local = LocalPack::copied().await;
+    local.edit(SCRIPT, "// corrigida no editor\n");
+
+    let second = local.copy().await;
+    assert_eq!(local.installed(SCRIPT), "// corrigida no editor\n");
+    assert_eq!((second.written, second.unchanged), (1, 2), "{second:?}");
+    assert_eq!(second.stale_index, [SCRIPT]);
+
+    // Sem outra edição: nada é gravado, e o índice continua desatualizado.
+    let third = local.copy().await;
+    assert_eq!(
+        (third.written, third.unchanged, third.manifest_written),
+        (0, 3, false),
+        "{third:?}"
+    );
+    assert_eq!(third.stale_index, [SCRIPT]);
+
+    // Desfazer a edição também chega, e o índice volta a conferir.
+    local.edit(SCRIPT, "// antiga\n");
+    let fourth = local.copy().await;
+    assert_eq!(local.installed(SCRIPT), "// antiga\n");
+    assert_eq!((fourth.written, fourth.stale_index.len()), (1, 0));
+}
+
+#[tokio::test]
+async fn manifesto_antigo_sem_a_origem_tambem_recebe_a_edicao_externa() {
+    let local = LocalPack::copied().await;
+    local.forget_pack_sources();
+    local.edit(SCRIPT, "// corrigida no editor\n");
+
+    let report = local.copy().await;
+    assert_eq!(local.installed(SCRIPT), "// corrigida no editor\n");
+    // O que não foi editado não é regravado.
+    assert_eq!((report.written, report.unchanged), (1, 2), "{report:?}");
+    assert!(!local.copy().await.manifest_written);
+}
+
+#[tokio::test]
+async fn edicao_externa_e_mudanca_do_jogo_no_mesmo_arquivo_pedem_revisao() {
+    let local = LocalPack::copied().await;
+    local.edit("options.txt", "renderDistance:20\n");
+    write(
+        &local.instance.game_dir,
+        "options.txt",
+        b"renderDistance:12\n",
+    );
+    let outcome = local.outcome().await;
+    assert!(
+        matches!(&outcome, Outcome::NeedsReview(files)
+            if files.len() == 1 && files[0].path == "options.txt" && files[0].managed),
+        "{outcome:?}"
+    );
+    assert_eq!(local.installed("options.txt"), "renderDistance:12\n");
+}
+
+#[tokio::test]
+async fn edicao_externa_igual_a_da_instancia_so_atualiza_o_manifesto() {
+    let local = LocalPack::copied().await;
+    local.edit("options.txt", "renderDistance:20\n");
+    write(
+        &local.instance.game_dir,
+        "options.txt",
+        b"renderDistance:20\n",
+    );
+    let report = local.copy().await;
+    assert_eq!((report.written, report.unchanged), (0, 3), "{report:?}");
+    assert_eq!(report.stale_index, ["options.txt"]);
+    assert!(report.manifest_written);
+    assert!(!local.copy().await.manifest_written);
+}
+
+#[tokio::test]
+async fn preserve_e_origem_ausente_deixam_a_instancia_como_esta() {
+    let local = LocalPack::copied().await;
+    local.edit("config/jogador.toml", "volume = 10\n");
+    fs::remove_file(local.dir.path().join("pack").join(SCRIPT)).unwrap();
+    let report = local.copy().await;
+    assert_eq!((report.written, report.removed), (0, 0), "{report:?}");
+    assert_eq!(local.installed("config/jogador.toml"), "volume = 1\n");
+    assert_eq!(local.installed(SCRIPT), "// antiga\n");
+}
+
 #[tokio::test]
 async fn falha_parcial_instala_o_resto_e_lista_o_que_falta() {
     let dir = temp_dir();
