@@ -19,13 +19,15 @@ mod servidor;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use common::{TestPack, at, identity};
 use servidor::{FakeGithub, LOGIN, PushFault, TOKEN};
 use sha2::{Digest as _, Sha256};
 use warden_core::{CancellationToken, DomainError as _};
+use warden_http::HttpConfig;
 use warden_packwiz::{PackIndex, PackManifest, Side};
-use warden_versioning::github::{GithubPermission, RepoRef};
+use warden_versioning::github::{GithubPermission, RepoRef, http_config};
 use warden_versioning::publish::{
     GITATTRIBUTES, PublishRequest, PublishTree, ReplaceRemote, publish, remote_status,
     retry_release,
@@ -800,4 +802,48 @@ async fn arquivo_da_ultima_publicacao_lido_da_linha_local() {
     );
     assert_eq!(ctx.repo().published_file("nada.toml").unwrap(), None);
     assert_eq!(ctx.repo().published_file("config").unwrap(), None);
+}
+
+/// O relógio do `read_timeout` corre durante todo o envio e o processamento no servidor: ele
+/// não pode cortar a publicação antes do tempo total do envio (versioning-1, t-rede-1).
+#[tokio::test]
+async fn envio_demorado_nao_e_cortado_pelo_tempo_sem_receber_dados() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    ctx.github.state.lock().unwrap().push_delay = Duration::from_millis(1500);
+    let config = HttpConfig {
+        read_timeout: Duration::from_millis(200),
+        ..HttpConfig::default()
+    };
+    // As chamadas curtas da API continuam limitadas pelo tempo total delas.
+    assert_eq!(
+        http_config(config.clone()).request_timeout,
+        config.request_timeout
+    );
+
+    let tree = tree_of(&ctx.repo(), "1.0.0");
+    let published = publish(
+        &ctx.github.client_from(config, TOKEN),
+        &ctx.pack.root,
+        &ctx.repo_ref,
+        &PublishRequest {
+            version: "1.0.0",
+            tree: &tree,
+            notes: "Primeira versão.",
+            pack_name: "Vale Sereno",
+            identity: &identity(),
+            when: at(500),
+        },
+        None,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(published.is_ok(), "{published:?}");
+    assert!(
+        ctx.github
+            .refs(&ctx.repo_ref)
+            .contains_key("refs/tags/v1.0.0")
+    );
 }

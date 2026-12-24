@@ -17,7 +17,6 @@
 //! marcado como sensível (CA-T18-02).
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use git2::Oid;
 use url::Url;
@@ -25,16 +24,13 @@ use warden_core::CancellationToken;
 use warden_http::{HeaderName, HeaderValue};
 
 use crate::error::{Error, Result};
-use crate::github::{GithubClient, GithubPermission, RepoRef, http_error};
+use crate::github::{GithubClient, GithubPermission, PUSH_TIMEOUT, RepoRef, http_error};
 
 /// Id "nenhum objeto" do git (referência que ainda não existe).
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
 /// Maior resposta aceita na lista de referências (repositórios do Warden têm poucas).
 const MAX_ADVERTISEMENT: u64 = 8 * 1024 * 1024;
-
-/// O envio do pacote pode levar mais que os 30 s das chamadas de API.
-const PUSH_TIMEOUT: Duration = Duration::from_mins(15);
 
 /// Uma referência a atualizar no servidor.
 #[derive(Debug, Clone, PartialEq, Eq)]
