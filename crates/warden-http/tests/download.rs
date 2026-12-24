@@ -618,3 +618,78 @@ async fn retomada_em_outro_site_nao_leva_a_chave() {
         "a chave foi para outro site"
     );
 }
+
+/// Servidor que aceita `Range` e entrega `data`.
+async fn range_server(data: &[u8]) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists("range"))
+        .respond_with(partial(Arc::new(data.to_vec())))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(NoRange)
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data.to_vec()))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Os `GET` recebidos, na ordem: `true` para os que pediram uma parte.
+async fn ranged_gets(server: &MockServer) -> Vec<bool> {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == "GET")
+        .map(|r| r.headers.contains_key("range"))
+        .collect()
+}
+
+/// http-catalog-4: um `.part` de outra sessão com um trecho zerado (queda de energia) não
+/// derruba o download, nem quando já tem o tamanho completo.
+#[tokio::test]
+async fn part_estragado_de_outra_sessao_recomeca_do_zero() {
+    let data = &payload()[..5000];
+    for (leftover, expected_size, gets) in [
+        (1000, None, vec![true, false]),
+        (5000, Some(5000), vec![false]),
+    ] {
+        let server = range_server(data).await;
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a");
+        fs::write(part_path(&destination), vec![0_u8; leftover]).unwrap();
+        let (client, _) = client();
+        let mut request = DownloadRequest::new(url(&server.uri(), "/a"), &destination)
+            .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, data));
+        request.expected_size = expected_size;
+        let downloaded = client.download(&request, &NoProgress, None).await.unwrap();
+        assert_eq!(downloaded.resumed_from, 0);
+        assert_all_hashes(&downloaded.hashes, data);
+        assert_eq!(fs::read(&destination).unwrap(), data);
+        assert!(!part_path(&destination).exists());
+        assert_eq!(ranged_gets(&server).await, gets);
+    }
+}
+
+/// Se o servidor entrega o arquivo errado, a passada do zero acontece uma vez só.
+#[tokio::test]
+async fn part_estragado_e_servidor_errado_baixa_do_zero_uma_vez_so() {
+    let server = range_server(&payload()[..5000]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("a");
+    fs::write(part_path(&destination), vec![0_u8; 1000]).unwrap();
+    let (client, _) = client();
+    let request = DownloadRequest::new(url(&server.uri(), "/a"), &destination)
+        .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, b"original"));
+    let error = client
+        .download(&request, &NoProgress, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::HashMismatch { .. }), "{error}");
+    assert_eq!(ranged_gets(&server).await, vec![true, false]);
+    assert_no_files(&destination);
+}
