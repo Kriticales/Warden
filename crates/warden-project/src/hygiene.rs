@@ -162,7 +162,8 @@ fn size_on_disk(path: &Path) -> f64 {
 /// segurança guarda sai do disco pela transação, com `refresh` reversível; o que ele não
 /// guarda (o que o `.gitignore` exclui, como mundos e capturas de tela) vai para a Lixeira do
 /// sistema. De um atalho (link simbólico ou junção) sai só o próprio atalho, sem Lixeira nem
-/// volta pelo Histórico; o conteúdo apontado nunca é tocado. Devolve o que saiu da pasta.
+/// volta pelo Histórico; o conteúdo apontado nunca é tocado. Devolve o que saiu da pasta
+/// e os achados que só estavam no índice, corrigido pela limpeza.
 ///
 /// Erros: [`Code::TrashFailed`] quando a Lixeira recusa algum item. Ele fica no disco e o
 /// resto da limpeza vale. Repetir a mesma lista é seguro: o que já saiu não conta como erro.
@@ -197,6 +198,7 @@ pub async fn fix_with(
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut files = Vec::new();
     let mut folders = Vec::new();
+    let mut only_in_index = BTreeSet::new();
     let mut in_index = false;
     for relative in chosen {
         if links.contains_key(relative) {
@@ -217,6 +219,9 @@ pub async fn fix_with(
             ));
         };
         in_index |= finding.in_index;
+        if !finding.on_disk {
+            only_in_index.insert(relative.clone());
+        }
         if finding.is_dir {
             let mut inside = Vec::new();
             collect_files(root, &path, &links, &mut inside)?;
@@ -274,6 +279,7 @@ pub async fn fix_with(
         }
     }
     files.extend(links.into_keys());
+    files.extend(only_in_index);
     files.sort();
     Ok(files)
 }

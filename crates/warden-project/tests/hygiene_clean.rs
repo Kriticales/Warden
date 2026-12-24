@@ -582,3 +582,21 @@ async fn atalho_no_lugar_de_arquivo_de_controle_e_recusado() {
         assert!(bench.is_on_disk("mundos"), "{name}");
     }
 }
+
+#[tokio::test]
+async fn item_so_no_indice_conta_como_limpo() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    // O que sobra quando se apaga à mão um arquivo que o índice ainda lista.
+    let index =
+        "hash-format = \"sha256\"\n\n[[files]]\nfile = \"mods/x.jar.disabled\"\nhash = \"00\"\n";
+    fs::write(bench.root.join("index.toml"), index).unwrap();
+    let listed = "mods/x.jar.disabled".to_owned();
+    assert!(bench.index_files().contains(&listed));
+
+    let deleted = bench.clean(&["mods/x.jar.disabled"], None).await.unwrap();
+
+    assert_eq!(deleted, ["mods/x.jar.disabled"]);
+    assert!(!bench.index_files().contains(&listed));
+}
