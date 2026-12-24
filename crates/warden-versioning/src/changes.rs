@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
+use std::path::PathBuf;
 
 use git2::ObjectType;
 use serde::{Deserialize, Serialize};
@@ -289,6 +290,7 @@ struct Item {
     /// Identidade da versão (muda quando a versão muda).
     version_identity: String,
     filename: String,
+    /// Conteúdo do metafile, para achar ajustes sem troca de versão (vazio nos itens locais).
     bytes: Vec<u8>,
 }
 
@@ -374,7 +376,9 @@ fn metafile_item(path: &str, bytes: Vec<u8>) -> Item {
     }
 }
 
-fn local_item(path: &str, category: ItemCategory, bytes: Vec<u8>) -> Item {
+/// Item de um arquivo local (jar, zip): só a identidade do conteúdo, nunca os bytes, porque
+/// ele pode ter centenas de MB.
+fn local_item(path: &str, category: ItemCategory, version_identity: String) -> Item {
     let filename = file_name(path).to_owned();
     Item {
         key: format!("path:{path}"),
@@ -387,21 +391,22 @@ fn local_item(path: &str, category: ItemCategory, bytes: Vec<u8>) -> Item {
         reference: VersionRef::File {
             filename: filename.clone(),
         },
-        version_identity: format!("bytes:{}", content_id(&bytes)),
+        version_identity,
         filename,
-        bytes,
+        bytes: Vec::new(),
     }
 }
 
-/// Id do conteúdo (o mesmo hash que o git daria ao arquivo), para comparar versões de itens
-/// locais.
+/// Id do conteúdo (o mesmo hash que o git daria ao arquivo), para comparar metafiles
+/// ilegíveis.
 fn content_id(bytes: &[u8]) -> String {
     git2::Oid::hash_object(ObjectType::Blob, bytes)
         .map_or_else(|_| format!("{}-bytes", bytes.len()), |oid| oid.to_string())
 }
 
-/// Maior arquivo lido inteiro para montar o changelog (metafiles e `pack.toml` são
-/// pequenos; o limite protege contra arquivos estranhos com o mesmo nome).
+/// Maior arquivo lido inteiro para montar o changelog: só metafiles e `pack.toml`, que são
+/// pequenos (o limite protege contra arquivos estranhos com o mesmo nome). Os itens
+/// locais não vêm para a memória e não têm limite.
 const MAX_TEXT_FILE: u64 = 4 * 1024 * 1024;
 
 /// Lado de uma comparação já resolvido.
@@ -491,44 +496,79 @@ impl PackRepo {
         self.diff(old, new)
     }
 
-    /// Conteúdo de um arquivo num lado (`None` se o arquivo não existe nele). Arquivos
-    /// maiores que [`MAX_TEXT_FILE`] são tratados como ausentes do changelog.
+    /// Conteúdo de um metafile ou do `pack.toml` num lado (`None` se o arquivo não existe
+    /// nele). Os maiores que [`MAX_TEXT_FILE`] são tratados como ausentes do changelog.
     fn read_side_file(&self, side: Side, path: &str) -> Result<Option<Vec<u8>>> {
         match side {
             Side::Empty => Ok(None),
             Side::Tree(id) => {
-                let tree = self.repo.find_tree(id).ctx("ler uma árvore")?;
-                let entry = match tree.get_path(std::path::Path::new(path)) {
-                    Ok(entry) => entry,
-                    Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
-                    Err(error) => return Err(Error::git("ler um arquivo da versão", error)),
-                };
-                if entry.kind() != Some(ObjectType::Blob) {
+                let Some(oid) = self.tree_blob_id(id, path)? else {
                     return Ok(None);
-                }
-                let blob = self
-                    .repo
-                    .find_blob(entry.id())
-                    .ctx("ler um arquivo da versão")?;
+                };
+                let blob = self.repo.find_blob(oid).ctx("ler um arquivo da versão")?;
                 if blob.size() as u64 > MAX_TEXT_FILE {
                     return Ok(None);
                 }
                 Ok(Some(blob.content().to_vec()))
             }
             Side::WorkingTree => {
-                let absolute = warden_core::resolve_inside(&self.root, path)?;
-                match fs::metadata(&absolute) {
-                    Ok(meta) if meta.is_file() && meta.len() <= MAX_TEXT_FILE => {}
-                    Ok(_) => return Ok(None),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                    Err(error) => return Err(Error::io("ler", absolute, error)),
-                }
+                let absolute = match self.worktree_file(path)? {
+                    Some((absolute, len)) if len <= MAX_TEXT_FILE => absolute,
+                    _ => return Ok(None),
+                };
                 match fs::read(&absolute) {
                     Ok(bytes) => Ok(Some(bytes)),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
                     Err(error) => Err(Error::io("ler", absolute, error)),
                 }
             }
+        }
+    }
+
+    /// Identidade do conteúdo de um item local num lado, sem trazer o arquivo para a memória
+    /// (`None` se ele não existe nesse lado).
+    ///
+    /// Na pasta do pack, o id é calculado (o arquivo é lido inteiro, em partes) só quando os
+    /// dois lados têm o arquivo: num arquivo novo ou apagado não há com o que comparar, e a
+    /// primeira versão pode ter centenas de jars. Nesse caso a identidade é vazia.
+    fn local_identity(&self, side: Side, change: &FileChange) -> Result<Option<String>> {
+        let oid = match side {
+            Side::Empty => None,
+            Side::Tree(id) => self.tree_blob_id(id, &change.path)?,
+            Side::WorkingTree => {
+                let Some((absolute, _)) = self.worktree_file(&change.path)? else {
+                    return Ok(None);
+                };
+                if change.kind != FileChangeKind::Modified {
+                    return Ok(Some(String::new()));
+                }
+                match git2::Oid::hash_file(ObjectType::Blob, &absolute) {
+                    Ok(oid) => Some(oid),
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                    Err(error) => return Err(Error::git("ler um arquivo do pack", error)),
+                }
+            }
+        };
+        Ok(oid.map(|oid| format!("bytes:{oid}")))
+    }
+
+    /// Id do arquivo numa árvore gravada (`None` se ele não existe nela).
+    fn tree_blob_id(&self, tree: git2::Oid, path: &str) -> Result<Option<git2::Oid>> {
+        let tree = self.repo.find_tree(tree).ctx("ler uma árvore")?;
+        match tree.get_path(std::path::Path::new(path)) {
+            Ok(entry) => Ok((entry.kind() == Some(ObjectType::Blob)).then(|| entry.id())),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(Error::git("ler um arquivo da versão", error)),
+        }
+    }
+
+    /// Caminho absoluto e tamanho de um arquivo da pasta do pack (`None` se ele não existe).
+    fn worktree_file(&self, path: &str) -> Result<Option<(PathBuf, u64)>> {
+        let absolute = warden_core::resolve_inside(&self.root, path)?;
+        match fs::metadata(&absolute) {
+            Ok(meta) => Ok(meta.is_file().then_some((absolute, meta.len()))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(Error::io("ler", absolute, error)),
         }
     }
 
@@ -578,18 +618,17 @@ impl PackRepo {
                 continue;
             }
             let path = change.path.as_str();
-            let is_metafile = path.ends_with(METAFILE_SUFFIX);
-            let category = category_of(path);
-            if !is_metafile && category.is_none() {
-                continue;
-            }
-            let Some(bytes) = self.read_side_file(side, path)? else {
-                continue;
+            let item = if path.ends_with(METAFILE_SUFFIX) {
+                self.read_side_file(side, path)?
+                    .map(|bytes| metafile_item(path, bytes))
+            } else if let Some(category) = category_of(path) {
+                self.local_identity(side, change)?
+                    .map(|identity| local_item(path, category, identity))
+            } else {
+                None
             };
-            let item = match (is_metafile, category) {
-                (true, _) => metafile_item(path, bytes),
-                (false, Some(category)) => local_item(path, category, bytes),
-                (false, None) => continue,
+            let Some(item) = item else {
+                continue;
             };
             let mut key = item.key.clone();
             if items.contains_key(&key) {
