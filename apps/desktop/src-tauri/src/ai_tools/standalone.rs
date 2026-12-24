@@ -31,7 +31,7 @@ use warden_core::{CancellationToken, PackId};
 use warden_http::{HttpClient, Url};
 use warden_project::search::SourceId;
 
-use super::initial::{Initial, excerpt, symptom_text};
+use super::initial::{Initial, excerpt, redact_whole, symptom_text};
 use super::read::MAX_LOG_BYTES;
 use super::{LINK_SESSION, LOCAL_FILE_SESSION, PackTools, external, read};
 use crate::error::{AppError, AppErrorCode};
@@ -357,11 +357,10 @@ pub(crate) fn build_initial(
         text,
         "\nUse search_log e read_log com session_id \"{session}\" para ler o log. Para procurar issues parecidas no GitHub (se a busca estiver liberada), use search_mod_issues com o slug do mod no Modrinth (como sodium) no lugar do mod_id."
     );
-    // Tudo redigido de novo no fim (o texto inteiro revela nomes que um pedaço sozinho não
-    // revela), como no texto inicial com pack.
-    let text = redactor.redact(text.trim_end()).text;
+    let (text, note) = redact_whole(redactor, &text, note);
     Initial {
         text,
+        note,
         origin: subject.origin,
         local_log: Some(redacted),
     }
@@ -376,7 +375,6 @@ pub(crate) fn build_initial(
 #[derive(Debug, Clone)]
 pub(crate) struct StandalonePreview {
     pub(crate) symptom: AiSymptom,
-    pub(crate) note: Option<String>,
     pub(crate) provider: AiProvider,
     pub(crate) model: String,
     /// Como procurar na primeira pergunta (`None` no Gemini; ADR-0064).

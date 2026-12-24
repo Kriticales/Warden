@@ -2,7 +2,8 @@
 //! com um Gemini simulado (`wiremock`): o texto inicial redigido e byte a byte o enviado
 //! (CA-T14-03 e CA-T14-04), cancelar sem rede (CA-T14-05), o log do computador com a conversa
 //! guardada fora da pasta do pack e de volta depois de reabrir o app (CA-T14-06), o aviso de pack
-//! mudado e apagar (CA-T14-15) e o testador da chave. Os auxiliares (`setup`, o Gemini
+//! mudado e apagar (CA-T14-15), a redação das perguntas de seguimento e do que a pessoa contou,
+//! e o testador da chave. Os auxiliares (`setup`, o Gemini
 //! simulado, `folder_hash`) também servem aos testes das propostas da D-14.
 
 // Os roteiros do simulado são `match` pelo número da requisição, como nos da `warden-ai`.
@@ -16,7 +17,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use warden_ai::conversation::{AiSymptom, ConversationOrigin};
+use warden_ai::conversation::{AiSymptom, ConversationOrigin, ConversationStore};
+use warden_ai::engine::push_question;
 use warden_ai::evidence::ClaimStatus;
 use warden_ai::providers::{AiProvider, SearchMode};
 use warden_ai::tools::{AiPermissions, ToolSource as _};
@@ -603,6 +605,165 @@ async fn pergunta_nova_so_depois_da_resposta() {
     assert_eq!(generated(&setup.seen).len(), 2);
 }
 
+/// Uma pergunta com tudo o que a redação tira: usuário do Windows, IP, jogador, e-mail, um
+/// formato conhecido de chave e o valor real da chave do cofre.
+pub(in crate::ai_tools) const PERSONAL_QUESTION: &str = "O Steve_42 caiu do 203.0.113.77, a pasta é \
+     C:\\Users\\Maria\\mods, o e-mail é maria@exemplo.com, a config tem \
+     $2a$10$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0 e a minha chave é \
+     AIza-chave-de-teste-do-simulado-0123456789. Por que trava?";
+const PERSONAL_DATA: [&str; 6] = [
+    "Steve_42",
+    "203.0.113.77",
+    "Maria",
+    "maria@exemplo.com",
+    "$2a$10$abc",
+    KEY,
+];
+
+/// Nenhum dado de [`PERSONAL_QUESTION`] aparece em `text`.
+pub(in crate::ai_tools) fn assert_clean(what: &str, text: &str) {
+    for secret in PERSONAL_DATA {
+        assert!(!text.contains(secret), "{secret} aparece em {what}: {text}");
+    }
+}
+
+/// [`PERSONAL_QUESTION`] virou a mesma pergunta com os marcadores.
+pub(in crate::ai_tools) fn assert_markers(question: &str) {
+    for marker in [
+        "O <jogador> caiu do <ip>",
+        "C:\\Users\\<usuário>\\mods",
+        "<email>",
+        "a config tem <segredo>",
+        "Por que trava?",
+    ] {
+        assert!(question.contains(marker), "falta {marker}: {question}");
+    }
+}
+
+/// O texto da última mensagem de usuário de um pedido ao Gemini.
+pub(in crate::ai_tools) fn last_user_text(body: &str) -> String {
+    let request: Value = serde_json::from_str(body).unwrap();
+    request["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|content| content["role"] == "user")
+        .find_map(|content| content["parts"][0]["text"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
+pub(in crate::ai_tools) fn set_player(state: &AppState) {
+    state
+        .settings
+        .update(crate::settings::SettingsPatch {
+            player_name: Some("Steve_42".into()),
+            ..Default::default()
+        })
+        .unwrap();
+}
+
+/// Uma conversa só sobre o pack, já respondida.
+async fn answered(setup: &Setup, note: Option<&str>) -> String {
+    let preview = preview_impl(
+        &setup.state,
+        setup.pack,
+        AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::PackOnly,
+            note: note.map(ToOwned::to_owned),
+            mode: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = start_impl(
+        &setup.state,
+        setup.pack,
+        &preview.preview_id,
+        AiPermissions::default(),
+    )
+    .unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    id
+}
+
+fn saved(setup: &Setup, id: &str) -> String {
+    let dir = setup.state.paths.ai_dir(setup.pack);
+    fs::read_to_string(dir.join(format!("{id}.json"))).unwrap()
+}
+
+#[tokio::test]
+async fn pergunta_de_seguimento_vai_e_fica_guardada_sem_dados_pessoais() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, None).await;
+    send_impl(&setup.state, setup.pack, &id, PERSONAL_QUESTION, None).unwrap();
+    // Já limpa no arquivo, antes de qualquer envio.
+    assert_clean("o arquivo antes do envio", &saved(&setup, &id));
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 2);
+    assert_clean("o pedido à IA", &sent[1]);
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    // O que a tela mostra é o que foi enviado.
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_markers(&view.turns[1].question);
+    assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// Uma versão anterior do Warden gravava as perguntas de seguimento sem a redação, e o
+/// histórico inteiro vai em cada pedido.
+#[tokio::test]
+async fn pergunta_antiga_gravada_crua_e_limpa_antes_de_ir_a_ia() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, None).await;
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    let initial = old.turns[0].question.clone();
+    push_question(&mut old, PERSONAL_QUESTION.to_owned());
+    store.save(&old).unwrap();
+
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    send_impl(&setup.state, setup.pack, &id, "E agora?", None).unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 3);
+    assert_clean("a pergunta pendente", &sent[1]);
+    assert_clean("o histórico reenviado", &sent[2]);
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(
+        view.turns[0].question, initial,
+        "o texto do consentimento não muda"
+    );
+    assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+    assert_eq!(view.turns[2].question, "E agora?");
+}
+
+#[tokio::test]
+async fn o_que_a_pessoa_contou_fica_guardado_como_foi_enviado() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, Some(PERSONAL_QUESTION)).await;
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    // O balão da primeira pergunta mostra este texto: o mesmo que foi no texto inicial.
+    let note = view.note.unwrap();
+    assert_markers(&note);
+    assert!(last_user_text(&generated(&setup.seen)[0]).contains(&note));
+}
+
 #[tokio::test]
 async fn ferramentas_sobre_o_pack_de_verdade() {
     let setup = setup(Box::new(|_, _| unreachable!())).await;
@@ -839,7 +1000,7 @@ async fn ultimo_travamento_crash_report_log_e_mensagem_de_jogador() {
 // ---------- Vários provedores (D-15, ADR-0060) ----------
 
 /// Uma resposta final sem conclusão (válida, sem evidências).
-fn no_conclusion() -> Value {
+pub(in crate::ai_tools) fn no_conclusion() -> Value {
     calls(&[(
         "responder",
         json!({ "resumo": "Sem conclusão.", "semConclusao": true, "achados": [], "propostas": [] }),
