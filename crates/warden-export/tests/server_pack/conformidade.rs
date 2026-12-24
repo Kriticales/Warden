@@ -3,8 +3,8 @@
 //! script do pacote (`start.sh` no Linux e no macOS, `start.bat` no Windows) roda o
 //! packwiz-installer-bootstrap real, instala só os mods do lado servidor, baixa o "Fabric" (o
 //! servidor simulado da `warden-server`, servido como `fabric-server-launch.jar`), pergunta a
-//! EULA e o servidor chega a "Done" depois do "s". Rodar de novo não pergunta a EULA nem baixa o
-//! loader outra vez.
+//! EULA e o servidor chega a "Done" depois do "s". Rodar de novo não pergunta a EULA, não baixa o
+//! loader outra vez e não repõe o mundo nem as listas de `server-overrides/`, só as configs.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -29,6 +29,22 @@ use super::{externals, hex_of, read_zip, sidecar, write, write_controls};
 const SERVIDOR: &[u8] = b"MOD-DOS-DOIS-LADOS-DO-LINK";
 const SO_SERVIDOR: &[u8] = b"MOD-SO-DO-SERVIDOR-DO-LINK";
 const CLIENTE: &[u8] = b"MOD-SO-DO-CLIENTE-DO-LINK";
+
+/// De `server-overrides/`, o que o servidor muda sozinho: o mundo (com um nome que o `cmd.exe`
+/// interpretaria) e as listas.
+const SERVER_STATE: [&str; 4] = [
+    "meu mundo 100% & cia!/level.dat",
+    "meu mundo 100% & cia!/region/r.0.0.mca",
+    "ops.json",
+    "whitelist.json",
+];
+/// De `server-overrides/`, o que volta a cada abertura: as configs e uma pasta de mundo sem
+/// `level.dat`.
+const REAPPLIED: [&str; 3] = [
+    "config/x.toml",
+    "config/mod/ops.json",
+    "world/datapacks/x.zip",
+];
 
 /// Quanto o script tem para chegar a "Done" (o bootstrap e o installer reais abrem o Java).
 const DONE_TIMEOUT: Duration = Duration::from_mins(4);
@@ -262,6 +278,10 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         "server-overrides/server.properties",
         properties.as_bytes(),
     );
+    // O que o servidor muda sozinho só vai na primeira vez; as configs, sempre.
+    for path in SERVER_STATE.into_iter().chain(REAPPLIED) {
+        write(&root, &format!("server-overrides/{path}"), b"do pacote");
+    }
     write_controls(&root);
     let cli = Packwiz::new(binary, temp.join("cache"), temp.join("config.toml"));
     let cancel = CancellationToken::new();
@@ -354,7 +374,12 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         "fabric 1.20.1 0.16.5"
     );
 
-    // De novo: sem a pergunta da EULA e sem baixar o loader.
+    for path in SERVER_STATE.into_iter().chain(REAPPLIED) {
+        assert_eq!(fs::read(dir.join(path)).unwrap(), b"do pacote", "{path}");
+        write(&dir, path, b"mudou no servidor");
+    }
+
+    // De novo: sem a pergunta da EULA, sem baixar o loader e sem repor o mundo nem as listas.
     let java_for_script = java.clone();
     let script_dir = dir.clone();
     let again = tokio::task::spawn_blocking(move || run_until_done(&script_dir, &java_for_script))
@@ -365,4 +390,14 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         !again.contains("Baixando fabric-server-launch.jar"),
         "{again}"
     );
+    for path in SERVER_STATE {
+        assert_eq!(
+            fs::read(dir.join(path)).unwrap(),
+            b"mudou no servidor",
+            "{path}"
+        );
+    }
+    for path in REAPPLIED {
+        assert_eq!(fs::read(dir.join(path)).unwrap(), b"do pacote", "{path}");
+    }
 }

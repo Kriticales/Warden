@@ -12,7 +12,7 @@
 //!   packwiz-installer fixados (os mesmos jars, conferidos pelo SHA-256, do "Testar como o
 //!   jogador recebe"), que os scripts rodam com `-s server` antes de abrir; o
 //!   `server-overrides/` vai como pasta e os scripts o copiam por cima depois de cada
-//!   atualização;
+//!   atualização (o mundo e as listas do servidor, só se ainda não existirem);
 //! - **com mods dentro** ([`ServerPackVariant::Embedded`]): o pack é materializado só com o
 //!   lado servidor (`warden-instance`, com o cache de downloads e a conferência pelo hash do
 //!   índice); mods da CurseForge bloqueados para terceiros passam pelo download manual (T20,

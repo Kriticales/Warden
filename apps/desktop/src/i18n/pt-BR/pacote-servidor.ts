@@ -53,7 +53,7 @@ export const pacoteServidor = {
     raiz_other: '{{count}} arquivos soltos na raiz',
     semClientScripts: '(sem client_scripts/)',
     overridesLink:
-      'O que está em server-overrides/ vai como pasta e é copiado por cima do pack sempre que o servidor abre.',
+      'O que está em server-overrides/ vai como pasta e é copiado por cima do pack sempre que o servidor abre. O mundo, as listas (operadores, whitelist e banidos) e o server.properties só são copiados se ainda não existirem no servidor.',
     overridesDentro_one:
       '{{count}} arquivo de server-overrides/ já vai no lugar do arquivo do pack.',
     overridesDentro_other:
