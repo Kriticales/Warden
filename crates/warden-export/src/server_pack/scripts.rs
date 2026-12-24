@@ -529,7 +529,7 @@ if [ -d server-overrides ]; then
         esac
         mkdir -p "$(dirname "$ARQUIVO")" || exit 1
         cp -f "server-overrides/$DESTINO" "$ARQUIVO" || exit 1
-    done || falhar "Não foi possível copiar a pasta server-overrides."
+    done || falhar "Não foi possível copiar a pasta server-overrides. Feche o servidor que ainda estiver aberto e confira se a pasta permite gravação."
 fi
 "#,
                 state = SERVER_STATE_FILES.join(" | "),
@@ -721,17 +721,17 @@ if not exist "server-overrides\" goto overrides_ok
 rem O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat) só é copiado se
 rem ainda não existir; o resto, sempre. O level.dat do mundo vai por último: se a cópia parar no
 rem meio, a próxima vez começa de novo.
-robocopy "server-overrides" "." /XF {state} /NFL /NDL /NJH /NJS /NP >nul
+robocopy "server-overrides" "." /XF {state} /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto sem_overrides
 for %%f in ({state}) do if not exist "%%f" if exist "server-overrides\%%f" copy /y "server-overrides\%%f" "%%f" >nul || goto sem_overrides
 for /d %%d in ("server-overrides\*") do (
     if not exist "%%d\level.dat" (
-        robocopy "%%d" "%%~nxd" /E /NFL /NDL /NJH /NJS /NP >nul
+        robocopy "%%d" "%%~nxd" /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
     ) else if not exist "%%~nxd\level.dat" (
-        robocopy "%%d" "%%~nxd" /E /XF "%%~fd\level.dat" /NFL /NDL /NJH /NJS /NP >nul
+        robocopy "%%d" "%%~nxd" /E /XF "%%~fd\level.dat" /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
-        robocopy "%%d" "%%~nxd" level.dat /NFL /NDL /NJH /NJS /NP >nul
+        robocopy "%%d" "%%~nxd" level.dat /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
     )
 )
@@ -879,7 +879,7 @@ echo ERRO: Não foi possível baixar os mods pelo link do pack. Confira a intern
 goto falhou
 :sem_overrides
 echo.
-echo ERRO: Não foi possível copiar a pasta server-overrides.
+echo ERRO: Não foi possível copiar a pasta server-overrides. Feche o servidor que ainda estiver aberto e confira se a pasta permite gravação.
 goto falhou
 ",
         );
@@ -996,6 +996,37 @@ mod tests {
         .unwrap();
         assert!(!scripts.start_sh.contains("bootstrap"));
         assert!(!scripts.start_bat.contains("bootstrap"));
+    }
+
+    /// Sem `/R` e `/W`, o robocopy tenta um milhão de vezes, com 30 s entre elas: um arquivo
+    /// preso deixaria a janela parada, sem mensagem.
+    #[test]
+    fn start_bat_nao_espera_para_sempre_um_arquivo_preso() {
+        let download = LoaderDownload::Fabric {
+            url: url("https://meta.fabricmc.net/x/server/jar"),
+        };
+        let link = url("https://raw.githubusercontent.com/dono/pack/main/pack.toml");
+        let bat = render(
+            &input(
+                LoaderKind::Fabric,
+                "1.20.1",
+                "0.16.5",
+                &download,
+                Some(&link),
+            ),
+            4096,
+        )
+        .unwrap()
+        .start_bat;
+        let calls: Vec<&str> = bat
+            .lines()
+            .filter(|line| line.trim_start().starts_with("robocopy "))
+            .collect();
+        assert!(!calls.is_empty());
+        for call in calls {
+            assert!(call.contains(" /R:3 /W:2 "), "{call}");
+        }
+        assert!(bat.contains("Feche o servidor que ainda estiver aberto"));
     }
 
     #[test]
