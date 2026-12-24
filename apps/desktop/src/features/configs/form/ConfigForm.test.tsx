@@ -5,12 +5,14 @@
  * - campos com rótulo do jar e a chave real ao lado, faixa, padrão e "deduzido" (CA-T12-08);
  * - CA-T12-02 pela interface: mudar um valor muda uma linha e grava pelo Salvar de sempre;
  * - número fora da faixa ou inválido fica no campo e não é aplicado;
+ * - o que ainda está sendo digitado num campo conta como alteração: Ctrl+S, Salvar, a troca de
+ *   modo e a saída do arquivo aplicam antes; valor que não serve segura a gravação;
  * - queda para o texto com o motivo (arquivo só texto e edição não confirmada; ADR-0054);
  * - "Editar este trecho como texto";
  * - "Não substituir se o jogador já tiver" e "Copiar para defaultconfigs/", que atualizam
  *   todas as telas que mostram o pack.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -135,6 +137,8 @@ interface Options {
   applyFails?: boolean;
   preserve?: PreserveState;
   copy?: CopyOutcome[];
+  /** Mostrar as diferenças antes de gravar (padrão: sim). */
+  diff?: boolean;
 }
 
 let counter = 0;
@@ -160,7 +164,7 @@ function open(path: string, options: Options) {
   const { backend, url } = editorBackend({
     pack: { loader: 'neoforge', minecraft: '1.21.1' },
     handlers: {
-      settings_get: () => makeSettings({ configDiffBeforeSave: true }),
+      settings_get: () => makeSettings({ configDiffBeforeSave: options.diff ?? true }),
       // O dono escolheu "Manter no pack" para o options.txt (ADR-0067): ele não é pessoal aqui.
       config_overview: (args) => overviewFromTree(tree, args.packId, []),
       config_tree: () => ({
@@ -329,7 +333,126 @@ describe('Formulário de configs (T12, C-04)', () => {
     await user.type(speed, '1.5{Enter}');
     expect(await within(form).findByText('Digite um número inteiro.')).toBeDefined();
     expect(backend.callsOf('config_form_apply')).toHaveLength(0);
-    expect(screen.getByText('Sem alterações')).toBeDefined();
+    // O valor que não serve só existe no campo: conta como alteração não salva.
+    expect(screen.getByText('Alterações não salvas neste arquivo')).toBeDefined();
+  });
+
+  describe('valor ainda sendo digitado no campo', () => {
+    async function typing(value: string, options: Partial<Options> = {}) {
+      const user = userEvent.setup();
+      const opened = open(CREATE, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/a.yml': entry('a: 1\n') },
+        diff: false,
+        ...options,
+      });
+      const form = await toForm(user);
+      const speed = within(form).getByRole('textbox', { name: 'Velocidade máxima de rotação' });
+      await user.clear(speed);
+      await user.type(speed, value);
+      return { ...opened, user, form, speed };
+    }
+
+    it('Ctrl+S sem sair do campo grava uma vez, com o valor novo, e o foco fica no campo', async () => {
+      const { user, backend, speed } = await typing('512');
+      expect(screen.getByText('Alterações não salvas neste arquivo')).toBeDefined();
+      await user.keyboard('{Control>}ss{/Control}');
+      await screen.findByText('create-common.toml salvo.');
+      await screen.findByText('Sem alterações');
+      expect(backend.callsOf('config_write').map((call) => call.args.text)).toEqual([
+        CREATE_TEXT.replace('= 256', '= 512'),
+      ]);
+      expect(document.activeElement).toBe(speed);
+      // Continuar digitando e salvar de novo parte do valor já salvo.
+      await user.clear(speed);
+      await user.type(speed, '640');
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => {
+        expect(backend.callsOf('config_write')).toHaveLength(2);
+      });
+      expect(backend.callsOf('config_write')[1]?.args.text).toBe(
+        CREATE_TEXT.replace('= 256', '= 640'),
+      );
+    });
+
+    it('com a confirmação ligada, Ctrl+S mostra as diferenças com o valor novo', async () => {
+      const { user, backend } = await typing('512', { diff: true });
+      await user.keyboard('{Control>}s{/Control}');
+      const dialog = await screen.findByRole('dialog', { name: 'Salvar create-common.toml?' });
+      expect(within(dialog).getByText(/maxRotationSpeed = 512/)).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('create-common.toml salvo.');
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+    });
+
+    it('Ctrl+S com valor fora da faixa não grava nada e mostra o erro no campo', async () => {
+      const { user, backend, form, speed } = await typing('9000');
+      // Outra alteração já feita não é gravada sem a que está com erro.
+      await user.click(within(form).getByRole('switch', { name: 'kinetics.enabled' }));
+      await screen.findByText('1 linha alterada, ainda não salva');
+      await user.keyboard('{Control>}s{/Control}');
+      await within(form).findByText(/9000 está fora da faixa/);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(speed);
+      });
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+    });
+
+    it('o botão Salvar vale para o valor que ainda está no campo', async () => {
+      const { user, backend } = await typing('512');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('create-common.toml salvo.');
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      expect(backend.callsOf('config_write')[0]?.args.text).toContain('= 512');
+    });
+
+    it('Desfazer as alterações limpa também o que está no campo', async () => {
+      const { user, speed, form } = await typing('9000');
+      await user.click(screen.getByRole('button', { name: 'Desfazer as alterações' }));
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Desfazer as alterações' }));
+      await screen.findByText('Sem alterações');
+      expect(speed.isConnected).toBe(false);
+      expect(
+        within(form).getByRole('textbox', { name: 'Velocidade máxima de rotação' }),
+      ).toHaveProperty('value', '256');
+    });
+
+    it('sair do arquivo pergunta, e Salvar e continuar leva o valor do campo', async () => {
+      const { user, backend } = await typing('512');
+      act(() => {
+        // Sem o clique: o foco continua no campo, como no Alt+F4 ou num atalho.
+        fireEvent.click(screen.getByRole('treeitem', { name: /a\.yml/ }));
+      });
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e continuar' }));
+      await screen.findByRole('textbox', { name: 'Conteúdo de config/a.yml' });
+      expect(backend.callsOf('config_write').map((call) => call.args.text)).toEqual([
+        CREATE_TEXT.replace('= 256', '= 512'),
+      ]);
+    });
+
+    it('passar para o Texto leva o valor do campo; valor com erro segura no formulário', async () => {
+      const { user, speed, form } = await typing('9000');
+      await user.click(screen.getByRole('radio', { name: 'Texto' }));
+      await within(form).findByText(/9000 está fora da faixa/);
+      expect(screen.getByRole('radio', { name: 'Formulário' }).getAttribute('aria-checked')).toBe(
+        'true',
+      );
+      await user.clear(speed);
+      await user.type(speed, '512');
+      await user.click(screen.getByRole('radio', { name: 'Texto' }));
+      const textbox = await screen.findByRole('textbox', { name: `Conteúdo de ${CREATE}` });
+      expect(textbox.textContent).toContain('maxRotationSpeed = 512');
+    });
+
+    it('o que se digita enquanto a edição anterior volta do Rust não se perde', async () => {
+      const { user, speed } = await typing('51');
+      await user.type(speed, '2{Enter}0');
+      await screen.findByText('1 linha alterada, ainda não salva');
+      await waitFor(() => {
+        expect(speed).toHaveProperty('value', '5120');
+      });
+    });
   });
 
   it('edição não confirmada cai para o texto com o motivo, sem mudar nada', async () => {

@@ -7,12 +7,24 @@
  * externa são os de sempre. Se o Rust não confirmar a edição (a releitura ou a comparação byte
  * a byte falhou), nada muda e o editor cai para o texto com o motivo (ADR-0054).
  *
+ * O que ainda está sendo digitado num campo é um rascunho da linha (`FieldRow`). O editor o conta
+ * como alteração não salva (`onDrafting`) e o aplica antes de salvar ou de trocar de modo
+ * (`ConfigFormHandle.flush`).
+ *
  * Aqui ficam: o hook com o estado do formulário do arquivo, a alternância Formulário/Texto, a
  * lista de campos e os avisos de "só texto". O filtro "Só o que mudou do padrão" e
  * "Restaurar padrão" são da C-06 (`./defaults/`).
  */
 import { FileCode, Search } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -34,7 +46,7 @@ import { FilterChip } from '../places/FilterChip';
 import { useConfigForm, useFormApply } from './api';
 import { ChangedFilter } from './defaults/ChangedFilter';
 import { changedCount, onlyChanged } from './defaults/model';
-import { FieldRow, type PackKey } from './FieldRow';
+import { FieldRow, type FieldDraft, type PackKey } from './FieldRow';
 import type { EditorMode } from './model';
 import './form.css';
 
@@ -163,6 +175,15 @@ export function FallbackNotice({ error }: { error: unknown }) {
   return <ErrorPanel compact title={t('queda.titulo')} error={error} />;
 }
 
+/** O que o editor pede ao formulário. */
+export interface ConfigFormHandle {
+  /**
+   * Aplica o que ainda está nos campos e devolve o texto do editor já com tudo. `null` se algum
+   * valor não serve (o foco vai para o campo com o erro) ou se a edição não foi confirmada.
+   */
+  flush: () => Promise<string | null>;
+}
+
 export interface ConfigFormViewProps {
   form: ConfigFormData;
   path: string;
@@ -175,6 +196,11 @@ export interface ConfigFormViewProps {
   onFallback: (error: unknown) => void;
   /** "Restaurar padrão" de uma chave (C-06): o editor mostra a diferença antes. */
   onRestore: (field: ConfigField) => void;
+  /** Se algum campo tem um valor digitado que ainda não está no texto. */
+  onDrafting: (drafting: boolean) => void;
+  /** Muda quando a pessoa descarta as alterações: os campos esquecem o que foi digitado. */
+  resetKey: number;
+  ref?: Ref<ConfigFormHandle>;
   /** As chaves diferentes entre o teste local e o pack (SPEC T12; ADR-0067). */
   pack?: FormPackDiff | null;
 }
@@ -245,6 +271,9 @@ export function ConfigFormView({
   onOpenText,
   onFallback,
   onRestore,
+  onDrafting,
+  resetKey,
+  ref,
   pack = null,
 }: ConfigFormViewProps) {
   const { t } = useTranslation('configsFormulario');
@@ -269,7 +298,9 @@ export function ConfigFormView({
     latest.current = text;
   }, [text]);
 
-  const edit = (field: ConfigField, value: FormValue) => {
+  const unconfirmed = useRef(false);
+
+  const edit = (field: ConfigField, value: FormValue): Promise<void> => {
     queue.current = queue.current.then(async () => {
       try {
         const next = await apply.mutateAsync({
@@ -280,10 +311,36 @@ export function ConfigFormView({
         latest.current = next;
         onText(next);
       } catch (error) {
+        unconfirmed.current = true;
         onFallback(error);
       }
     });
+    return queue.current;
   };
+
+  const drafts = useRef(new Set<FieldDraft>());
+  const registerDraft = useCallback(
+    (draft: FieldDraft) => {
+      drafts.current.add(draft);
+      onDrafting(true);
+      return () => {
+        drafts.current.delete(draft);
+        onDrafting(drafts.current.size > 0);
+      };
+    },
+    [onDrafting],
+  );
+  useImperativeHandle(ref, () => ({
+    flush: async () => {
+      const refused = [...drafts.current].filter((draft) => !draft.submit());
+      await queue.current;
+      if (refused[0]) {
+        refused[0].focus();
+        return null;
+      }
+      return unconfirmed.current ? null : latest.current;
+    },
+  }));
 
   const packKey = (key: string): PackKey | null => {
     const difference = pack?.keys.get(key);
@@ -371,9 +428,10 @@ export function ConfigFormView({
           case 'field':
             return (
               <FieldRow
-                key={`f:${item.key}:${String(item.line)}`}
+                key={`f:${item.key}:${String(item.line)}:${String(resetKey)}`}
                 field={item}
                 onEdit={edit}
+                onDraft={registerDraft}
                 onRestore={onRestore}
                 pack={packKey(item.key)}
               />

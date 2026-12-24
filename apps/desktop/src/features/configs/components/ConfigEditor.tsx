@@ -13,7 +13,8 @@
  * Formulário (C-04, `../form/`): o mesmo texto visto como campos. A edição pelo formulário troca
  * o texto daqui (com só o valor mudado), e salvar segue o mesmo caminho do texto. "Restaurar
  * padrão" (C-06, `../form/defaults/`), por chave ou pelo menu ⋯ do arquivo, mostra a diferença
- * e então troca o texto daqui do mesmo jeito.
+ * e então troca o texto daqui do mesmo jeito. O que ainda está sendo digitado num campo do
+ * formulário conta como alteração não salva (`pending`), e salvar o aplica antes (`flush`).
  *
  * `addon` é o ponto de extensão do editor de scripts (C-07; SPEC T26): extensões do CodeMirror,
  * peças na barra, um aviso, um painel abaixo do texto e o nome do formato no rodapé.
@@ -46,6 +47,7 @@ import { commandError } from '../../../lib/ipc/query';
 import { useConfigWrite } from '../api';
 import {
   ConfigFormView,
+  type ConfigFormHandle,
   type FormPackDiff,
   FallbackNotice,
   FormPending,
@@ -56,7 +58,7 @@ import {
 import { FileDefaultsMenu } from '../form/defaults/FileDefaultsMenu';
 import { RestoreDialog, type RestoreRequest } from '../form/defaults/RestoreDialog';
 import { CopyToDefaultconfigs, PreserveOption } from '../form/FileActions';
-import { setEditorMode, useEditorMode } from '../form/model';
+import { setEditorMode, useEditorMode, type EditorMode } from '../form/model';
 import { baseName, formatKey, languageOf, noticesFor } from '../model';
 import {
   CodeEditor,
@@ -201,11 +203,16 @@ export function ConfigEditor({
   const [dialog, setDialog] = useState<Dialogs>('none');
   const [restoring, setRestoring] = useState<RestoreRequest | null>(null);
   const section = useRef<HTMLElement>(null);
-  const dirty = !readOnly && text !== base.text;
+  const form = useRef<ConfigFormHandle>(null);
+  // Um campo do formulário tem um valor digitado que ainda não está em `text`.
+  const [drafting, setDrafting] = useState(false);
+  // Muda quando a pessoa descarta: os campos do formulário esquecem o que foi digitado.
+  const [formReset, setFormReset] = useState(0);
+  const pending = !readOnly && (text !== base.text || drafting);
   const saving = write.isPending;
   // O arquivo no disco já não é aquele em que o texto se baseia.
   const external = !saving && file.hash !== base.hash;
-  const conflict = external && dirty;
+  const conflict = external && pending;
   const language = languageOf(file.path);
   const lineSeparator = file.lineEnding === 'crlf' ? '\r\n' : '\n';
   const [mode] = useEditorMode();
@@ -255,7 +262,7 @@ export function ConfigEditor({
   };
 
   // Mudou por fora e não há nada a perder: acompanha o disco sem perguntar.
-  if (external && !dirty) {
+  if (external && !pending) {
     reloadFrom(file);
   }
 
@@ -284,31 +291,55 @@ export function ConfigEditor({
     [write, origin, file.path, name, t],
   );
 
-  const requestSave = () => {
-    if (!dirty || saving || conflict) {
+  // Sempre a versão mais nova, sem refazer o registro a cada tecla.
+  const latest = useRef({ text, base, doWrite });
+  useEffect(() => {
+    latest.current = { text, base, doWrite };
+  });
+
+  /** O texto com tudo o que foi digitado, inclusive nos campos; `null` se algum valor não serve. */
+  const flush = useCallback(
+    async () => (form.current ? form.current.flush() : latest.current.text),
+    [],
+  );
+  /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    const body = await flush();
+    if (body === null) return false;
+    const current = latest.current;
+    return body === current.base.text ? true : current.doWrite(current.base.hash, body);
+  }, [flush]);
+
+  // Um pedido por vez: outro Ctrl+S enquanto os campos são aplicados ou o arquivo é gravado não
+  // grava de novo.
+  const requested = useRef(false);
+  const requestSave = async () => {
+    if (!pending || saving || conflict || requested.current) {
       return;
     }
-    if (showDiff) {
-      setDialog('save');
-    } else {
-      void doWrite(base.hash, text);
+    requested.current = true;
+    try {
+      if (!showDiff) {
+        await saveNow();
+        return;
+      }
+      const body = await flush();
+      if (body !== null && body !== latest.current.base.text) setDialog('save');
+    } finally {
+      requested.current = false;
     }
   };
 
-  // Sempre a versão mais nova, sem refazer o registro a cada tecla.
-  const latest = useRef({ dirty, text, hash: base.hash, doWrite });
+  /** Troca o modo depois de levar para o texto o que está nos campos. */
+  const switchMode = async (next: EditorMode) => {
+    if ((await flush()) === null) return;
+    setFallback(null);
+    setEditorMode(next);
+  };
+
   useEffect(() => {
-    latest.current = { dirty, text, hash: base.hash, doWrite };
-  });
-  useEffect(() => {
-    onGuard({
-      dirty,
-      save: async () => {
-        const current = latest.current;
-        return current.dirty ? current.doWrite(current.hash, current.text) : true;
-      },
-    });
-  }, [dirty, onGuard]);
+    onGuard({ dirty: pending, save: saveNow });
+  }, [pending, saveNow, onGuard]);
   useEffect(
     () => () => {
       onGuard(null);
@@ -326,7 +357,7 @@ export function ConfigEditor({
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        save.current();
+        void save.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -335,17 +366,13 @@ export function ConfigEditor({
     };
   }, []);
 
-  const addonSave = useCallback(async () => {
-    const current = latest.current;
-    return current.dirty ? current.doWrite(current.hash, current.text) : true;
-  }, []);
   const addonView = useCallback(() => editor.current?.view() ?? null, []);
   const api = useMemo<EditorAddonApi>(
-    () => ({ dirty, saving, save: addonSave, goTo: requestLine, view: addonView }),
-    [dirty, saving, addonSave, requestLine, addonView],
+    () => ({ dirty: pending, saving, save: saveNow, goTo: requestLine, view: addonView }),
+    [pending, saving, saveNow, requestLine, addonView],
   );
 
-  const changedLines = dirty ? changedLineNumbers(base.text, text).length : 0;
+  const changedLines = pending ? changedLineNumbers(base.text, text).length : 0;
   const notices = noticesFor({ path: file.path, origin, loader, minecraft });
   const writeError =
     write.isError && !isChangedOnDisk(write.error) && commandError(write.error) !== null
@@ -376,8 +403,7 @@ export function ConfigEditor({
               mode={mode}
               state={formState}
               onChange={(next) => {
-                setFallback(null);
-                setEditorMode(next);
+                void switchMode(next);
               }}
             />
             {showForm ? (
@@ -399,7 +425,7 @@ export function ConfigEditor({
               </Button>
             )}
             {headActions}
-            {dirty ? (
+            {pending ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -416,9 +442,11 @@ export function ConfigEditor({
               size="sm"
               variant="primary"
               icon={Save}
-              disabled={!dirty || conflict}
+              disabled={!pending || conflict}
               loading={saving}
-              onClick={requestSave}
+              onClick={() => {
+                void requestSave();
+              }}
             >
               {saving ? t('editor.salvando') : t('editor.salvar')}
             </Button>
@@ -489,7 +517,7 @@ export function ConfigEditor({
               )}
               {t(`avisos.${notice}`)}
               {notice === 'serverconfig' ? (
-                <CopyToDefaultconfigs packId={packId} path={file.path} dirty={dirty} />
+                <CopyToDefaultconfigs packId={packId} path={file.path} dirty={pending} />
               ) : notice === 'options' ? (
                 <PreserveOption packId={packId} path={file.path} />
               ) : null}
@@ -511,13 +539,16 @@ export function ConfigEditor({
 
       {showForm ? (
         <ConfigFormView
+          ref={form}
           form={formState.form}
+          resetKey={formReset}
+          onDrafting={setDrafting}
           path={file.path}
           text={text}
           onText={setText}
           onOpenText={(line) => {
             requestLine(line);
-            setEditorMode('text');
+            void switchMode('text');
           }}
           onFallback={setFallback}
           onRestore={(field) => {
@@ -556,7 +587,7 @@ export function ConfigEditor({
       <AddonSlot render={addon?.panel} api={api} />
 
       <div className="editor__foot">
-        {dirty ? (
+        {pending ? (
           <span className="t-warn" role="status">
             {changedLines > 0
               ? t('editor.naoSalvo', { count: changedLines })
@@ -660,6 +691,7 @@ export function ConfigEditor({
         confirmLabel={t('conflito.recarregarConfirmar')}
         onConfirm={() => {
           reloadFrom(file);
+          setFormReset((key) => key + 1);
           setDialog('none');
         }}
       />
@@ -673,7 +705,9 @@ export function ConfigEditor({
         confirmLabel={t('conflito.sobrescreverConfirmar')}
         confirmingLabel={t('editor.salvando')}
         onConfirm={async () => {
-          await doWrite(file.hash, text);
+          const body = await flush();
+          if (body === null) setDialog('none');
+          else await doWrite(file.hash, body);
         }}
       />
       <ConfirmDialog
@@ -690,6 +724,7 @@ export function ConfigEditor({
           } else {
             setText(base.text);
           }
+          setFormReset((key) => key + 1);
           setDialog('none');
         }}
       />

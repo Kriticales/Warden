@@ -5,13 +5,15 @@
  *
  * Texto e números são aplicados ao sair do campo ou com Enter; liga/desliga, opções e cor, na
  * hora. Número que não serve ou fora da faixa que o arquivo declara fica com o erro no próprio
- * campo e não é aplicado.
+ * campo e não é aplicado. Enquanto o que está no campo não chegou ao texto do editor, a linha
+ * registra um rascunho ([`FieldDraft`]): é por ele que Ctrl+S, sair do arquivo e trocar de modo
+ * levam junto o valor que ainda está sendo digitado.
  *
  * Padrões (C-06, `./defaults/`): "padrão: X" com a origem (ou "padrão desconhecido"), a marca
  * "alterado", o erro do valor do arquivo fora da faixa e **Restaurar padrão**.
  */
 import { CircleAlert } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
@@ -29,9 +31,19 @@ import {
   type NumberProblem,
 } from './model';
 
+/** O que foi digitado num campo e ainda não está no texto do editor. */
+export interface FieldDraft {
+  /** Aplica o rascunho. `false` se o valor não serve (o erro aparece no campo). */
+  submit: () => boolean;
+  focus: () => void;
+}
+
 export interface FieldRowProps {
   field: ConfigField;
-  onEdit: (field: ConfigField, value: FormValue) => void;
+  /** Põe o valor na fila das edições; termina quando ela foi aplicada ao texto. */
+  onEdit: (field: ConfigField, value: FormValue) => Promise<void>;
+  /** Registra o rascunho do campo; devolve a função que tira o registro. */
+  onDraft: (draft: FieldDraft) => () => void;
   /** "Restaurar padrão" desta chave (C-06). */
   onRestore: (field: ConfigField) => void;
   /** A chave está diferente entre o teste local e o pack (SPEC T12; ADR-0067). */
@@ -120,38 +132,66 @@ function Meta({ field, id }: { field: ConfigField; id: string }) {
   );
 }
 
-export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProps) {
+export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: FieldRowProps) {
   const { t } = useTranslation('configsFormulario');
   const id = useId();
   const name = fieldName(field);
   const current = valueText(field.value);
   const [draft, setDraft] = useState(current);
   const [problem, setProblem] = useState<NumberProblem | null>(null);
-  // O valor do arquivo mudou (aplicado, desfeito ou relido): o rascunho acompanha.
+  // O último texto enviado daqui, e se ele já está no texto do editor.
+  const [sent, setSent] = useState<{ text: string; applied: boolean } | null>(null);
+  // O valor do arquivo mudou (aplicado, desfeito ou relido): o rascunho acompanha, a não ser que
+  // a pessoa tenha continuado a digitar enquanto a edição daqui era aplicada.
   const [seen, setSeen] = useState(current);
   if (seen !== current) {
     setSeen(current);
-    setDraft(current);
+    if (sent === null || sent.text === draft) setDraft(current);
+    setSent(null);
     setProblem(null);
   }
 
-  const submit = (text: string) => {
+  const submit = (text: string): boolean => {
     // Sair do campo sem mudar nada não regrava (uma lista com `""` viraria lista vazia).
     if (text === current) {
       setProblem(null);
-      return;
+      return true;
     }
+    if (text === sent?.text) return true;
     const control = field.control;
     if (control.type === 'number') {
       const found = checkNumber(text, control.integer, field.range);
       setProblem(found);
-      if (found) return;
+      if (found) return false;
     }
     const value = valueFromText(field, text);
     if (!sameValue(value, field.value)) {
-      onEdit(field, value);
+      setSent({ text, applied: false });
+      void onEdit(field, value).then(() => {
+        setSent((last) => (last?.text === text ? { text, applied: true } : last));
+      });
     }
+    return true;
   };
+
+  const waiting =
+    draft !== current &&
+    !(sent?.applied && sent.text === draft) &&
+    !sameValue(valueFromText(field, draft), field.value);
+  const row = useRef<HTMLDivElement>(null);
+  const latest = useRef(() => submit(draft));
+  useEffect(() => {
+    latest.current = () => submit(draft);
+  });
+  useEffect(() => {
+    if (!waiting) return undefined;
+    return onDraft({
+      submit: () => latest.current(),
+      focus: () => {
+        row.current?.querySelector<HTMLElement>('input[type="text"], textarea')?.focus();
+      },
+    });
+  }, [waiting, onDraft]);
 
   const errorId = `${id}-err`;
   const rangeId = `${id}-range`;
@@ -257,6 +297,7 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
 
   return (
     <div
+      ref={row}
       data-key={field.key}
       className={[
         'cfgform__row',
