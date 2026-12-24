@@ -25,7 +25,7 @@ use url::Url;
 use warden_core::{CancellationToken, Progress, ProgressSink, rename_with_retry};
 use warden_packwiz::HashFormat;
 
-use crate::client::{HttpClient, Response, backoff, host_of, is_transient_error};
+use crate::client::{HttpClient, Response, backoff, host_of, is_transient_error, same_site};
 use crate::error::{Error, Result};
 use crate::hashes::{ExpectedHash, FileHashes, StreamHasher};
 use crate::limiter::cancellable;
@@ -196,8 +196,15 @@ impl HttpClient {
                 resolved = Some(url.clone());
                 url
             };
+            // A parte é pedida direto no endereço final: se ele for de outro site, os cabeçalhos
+            // com segredo não vão junto (como no redirecionamento seguido).
+            let trusted = same_site(&request.url, &url);
             let mut http = self.get(url);
-            http.headers.extend(request.headers.clone());
+            for (name, value) in &request.headers {
+                if trusted || !value.is_sensitive() {
+                    http.headers.append(name, value.clone());
+                }
+            }
             http.timeout = None;
             http.cancel = cancel.cloned();
             if ranged {

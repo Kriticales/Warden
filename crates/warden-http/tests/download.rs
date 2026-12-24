@@ -560,3 +560,61 @@ async fn downloads_e_leitura_por_partes_nao_pedem_compressao() {
         assert!(accepted.is_none(), "{} pediu {accepted:?}", request.url);
     }
 }
+
+/// http-catalog-3: a parte é pedida direto no endereço final; se ele for de outro site, a
+/// chave não vai junto.
+#[tokio::test]
+async fn retomada_em_outro_site_nao_leva_a_chave() {
+    let data = Arc::new(payload());
+    let origin = MockServer::start().await;
+    let other = MockServer::start().await;
+    // `localhost` é outro site para o Warden (o original é o IP 127.0.0.1).
+    let other_url = other.uri().replace("127.0.0.1", "localhost");
+    Mock::given(path("/a.jar"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", format!("{other_url}/b.jar")),
+        )
+        .mount(&origin)
+        .await;
+    Mock::given(method("HEAD"))
+        .and(path("/b.jar"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&other)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/b.jar"))
+        .and(header_exists("range"))
+        .and(header("accept", "application/java-archive"))
+        .respond_with(partial(Arc::clone(&data)))
+        .expect(1)
+        .mount(&other)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("a.jar");
+    fs::write(part_path(&destination), &data[..100_000]).unwrap();
+    let (client, _) = client();
+    let request = DownloadRequest::new(url(&origin.uri(), "/a.jar"), &destination)
+        .header(
+            HeaderName::from_static("accept"),
+            "application/java-archive".parse().unwrap(),
+        )
+        .secret_header(
+            HeaderName::from_static("x-api-key"),
+            &secrecy::SecretString::from("$2a$10$teste"),
+        )
+        .unwrap()
+        .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, &data));
+    let downloaded = client.download(&request, &NoProgress, None).await.unwrap();
+    assert_eq!(downloaded.resumed_from, 100_000);
+    assert_eq!(fs::read(&destination).unwrap(), *data);
+    let requests = origin.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.headers.contains_key("x-api-key")));
+    let requests = other.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.headers.contains_key("x-api-key")),
+        "a chave foi para outro site"
+    );
+}
