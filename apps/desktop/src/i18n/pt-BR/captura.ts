@@ -51,6 +51,7 @@ export const captura = {
     apagado: 'O arquivo foi apagado durante o teste. Se trouxer, ele sai do pack.',
     criado: 'Arquivo novo.',
     semValores: 'O conteúdo mudou.',
+    mudouNoPack: 'O arquivo mudou no pack depois da sua escolha. Confira e escolha de novo.',
     destinoMundo: 'Se trouxer, vai para {{destino}} e vale para todo mundo novo dos jogadores.',
   },
   mod: {

@@ -403,6 +403,88 @@ describe('conflito de três vias (CA-T15-05)', () => {
   });
 });
 
+describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são os mesmos', () => {
+  const PATH = 'config/create-common.toml';
+  const OTHER = 'config/outra.toml';
+  const applied = () => ({ count: 1, files: [OTHER] });
+  const requestOf = (args: Record<string, unknown> | undefined) =>
+    args?.request as CaptureApplyRequest;
+  const plain = () => makeCapture({ files: [fileView({ path: PATH }), fileView({ path: OTHER })] });
+  const conflicted = (packSha256: string, mergeable = false) =>
+    makeCapture({
+      files: [
+        fileView({ path: PATH }, { packSha256, conflict: { packValues: [], mergeable } }),
+        fileView({ path: OTHER }),
+      ],
+    });
+  const textsOf = (pack: string, packSha256: string) => ({
+    base: 'a = 1\n',
+    pack,
+    instance: 'a = 3\n',
+    packSha256,
+    lineEnding: '\n',
+  });
+
+  it('config marcada que vira conflito depois de um CAPTURE_STALE fica "Manter a do pack"', async () => {
+    let capture = plain();
+    let stale = true;
+    const { backend, url } = setup(() => capture, {
+      capture_texts: () => textsOf('a = 2\n', 'pack-novo'),
+      capture_apply: () => {
+        if (!stale) return applied();
+        stale = false;
+        capture = conflicted('pack-novo');
+        return ipcError(
+          makeAppError({ domain: 'app', code: 'CAPTURE_STALE' }, { params: { path: PATH } }),
+        );
+      },
+    });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    await user.click(
+      within(block).getByRole('button', { name: 'Trazer 2 selecionados para o pack' }),
+    );
+    const choices = await within(block).findByRole('group', { name: `O que fazer com ${PATH}` });
+    expect(within(choices).getByRole('radio', { name: /Manter a do pack/ })).toHaveProperty(
+      'checked',
+      true,
+    );
+    await user.click(await within(block).findByRole('button', { name: /^Trazer 1 selecionado/ }));
+    await waitFor(() => {
+      expect(backend.callsOf('capture_apply')).toHaveLength(2);
+    });
+    expect(requestOf(backend.callsOf('capture_apply')[1]?.args).files).toEqual([
+      { path: OTHER, resolution: { kind: 'take' }, expectedPackSha256: `pack-${OTHER}` },
+    ]);
+  });
+
+  it('"Decidir depois", editar a config no pack e voltar: "Trazer" não sobrescreve a edição', async () => {
+    let capture = plain();
+    const { backend, url } = setup(() => capture, {
+      capture_texts: () => textsOf('a = 2\n', 'pack-novo'),
+      capture_apply: applied,
+    });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    await user.click(within(block).getByRole('button', { name: 'Decidir depois' }));
+    // Só depois de Mods abrir a revisão saiu da tela (o aviso aparece antes, com a rota nova).
+    await screen.findByRole('heading', { level: 1, name: 'Mods' }, { timeout: 10_000 });
+    const alert = await within(header()).findByRole('button', {
+      name: 'Mudanças do teste para revisar',
+    });
+    capture = conflicted('pack-novo');
+    await user.click(alert);
+    await screen.findByRole('group', { name: `O que fazer com ${PATH}` });
+    await user.click(screen.getByRole('button', { name: /^Trazer .*selecionados? para o pack$/ }));
+    await waitFor(() => {
+      expect(backend.callsOf('capture_apply')).toHaveLength(1);
+    });
+    expect(
+      requestOf(backend.callsOf('capture_apply')[0]?.args).files.map((file) => file.path),
+    ).toEqual([OTHER]);
+  });
+});
+
 describe('mods colocados à mão (CA-T15-04)', () => {
   it('nunca têm caixa de marcar: o reconhecido oferece adicionar pelo caminho normal', async () => {
     const shader = fileView({

@@ -24,10 +24,19 @@ export interface ConflictItemProps {
   sessionId: string;
   view: CaptureFileView;
   choice: CaptureResolution;
+  /** A escolha que deixou de valer porque o arquivo mudou no pack depois dela. */
+  outdated: CaptureResolution | null;
   onChoose: (choice: CaptureResolution) => void;
 }
 
-export function ConflictItem({ packId, sessionId, view, choice, onChoose }: ConflictItemProps) {
+export function ConflictItem({
+  packId,
+  sessionId,
+  view,
+  choice,
+  outdated,
+  onChoose,
+}: ConflictItemProps) {
   const { t } = useTranslation('captura');
   const path = view.file.path;
   const texts = useCaptureTexts(packId, sessionId, path);
@@ -102,6 +111,7 @@ export function ConflictItem({ packId, sessionId, view, choice, onChoose }: Conf
             />
           </div>
         </fieldset>
+        {outdated ? <p className="t-sm t-warn">{t('item.mudouNoPack')}</p> : null}
         {edited !== null ? (
           <p className="t-sm t-2 row row--wrap">
             <span>{t('conflito.combinado')}</span>

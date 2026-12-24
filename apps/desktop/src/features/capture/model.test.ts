@@ -1,19 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
+import type { CaptureFileView } from '../../lib/ipc/bindings';
 import { OPTIONS, SESSION, fileView, makeCapture } from './capture.fixtures';
-import { buildRequest, initialSelection, selectedCount } from './model';
+import {
+  NO_CHOICES,
+  buildRequest,
+  requestCount,
+  resolveSelection,
+  type Choices,
+  type FileChoice,
+} from './model';
 
 describe('seleção da captura', () => {
   it('pré-seleção da SPEC T15 e o pedido só com o escolhido', () => {
     const view = makeCapture();
-    const selection = initialSelection(view);
+    const selection = resolveSelection(view, NO_CHOICES);
     expect(selection.files).toEqual({
-      'config/sodium-options.json': true,
-      'saves/Mundo de teste/serverconfig/create-server.toml': false,
-      'config/jade/plugins.json': false,
+      'config/sodium-options.json': { resolution: { kind: 'take' }, outdated: null },
+      'saves/Mundo de teste/serverconfig/create-server.toml': {
+        resolution: { kind: 'keepPack' },
+        outdated: null,
+      },
+      'config/jade/plugins.json': { resolution: { kind: 'keepPack' }, outdated: null },
     });
     expect(selection.options).toEqual({ renderDistance: true, 'key_key.zoom': false });
-    expect(selectedCount(selection)).toBe(2);
+    expect(requestCount(buildRequest(view, selection))).toBe(2);
     expect(buildRequest(view, selection)).toEqual({
       sessionId: SESSION,
       files: [
@@ -41,10 +52,95 @@ describe('seleção da captura', () => {
         },
       ],
     });
-    const selection = initialSelection(view);
+    const selection = resolveSelection(view, NO_CHOICES);
     expect(selection.options.renderDistance).toBe(false);
-    expect(selection.conflicts['config/a.toml']).toEqual({ kind: 'keepPack' });
-    expect(selectedCount(selection)).toBe(0);
+    expect(selection.files['config/a.toml']?.resolution).toEqual({ kind: 'keepPack' });
     expect(buildRequest(view, selection).files).toEqual([]);
+  });
+});
+
+describe('escolhas depois que o pack mudou', () => {
+  const PATH = 'config/a.toml';
+  const plain = (packSha256 = 'v1') => fileView({ path: PATH }, { packSha256 });
+  const conflicted = (packSha256: string, mergeable = false) =>
+    fileView({ path: PATH }, { packSha256, conflict: { packValues: [], mergeable } });
+  const chosen = (kind: 'take' | 'keepPack', packSha256: string): FileChoice => ({
+    resolution: { kind },
+    packSha256,
+  });
+  const resolve = (file: CaptureFileView, choice?: FileChoice) => {
+    const view = makeCapture({ files: [file] });
+    const choices: Choices = { files: choice ? { [PATH]: choice } : {}, options: {} };
+    const selection = resolveSelection(view, choices);
+    return { ...selection.files[PATH], sent: buildRequest(view, selection).files };
+  };
+
+  it('arquivo marcado que passou a conflito nunca vai como "Usar a do jogo"', () => {
+    for (const choice of [undefined, chosen('take', 'v1')]) {
+      expect(resolve(plain(), choice).sent).toHaveLength(1);
+      const after = resolve(conflicted('v2'), choice);
+      expect(after.resolution).toEqual({ kind: 'keepPack' });
+      expect(after.outdated).toEqual(choice ? { kind: 'take' } : null);
+      expect(after.sent).toEqual([]);
+    }
+  });
+
+  it('conflito que dá para juntar vai como "Juntar as duas", com a versão nova do pack', () => {
+    expect(resolve(conflicted('v2', true)).sent).toEqual([
+      { path: PATH, resolution: { kind: 'merge' }, expectedPackSha256: 'v2' },
+    ]);
+  });
+
+  it('desmarcado continua fora do pedido, mesmo se virar um conflito que dá para juntar', () => {
+    const after = resolve(conflicted('v2', true), chosen('keepPack', 'v1'));
+    expect(after).toEqual({ resolution: { kind: 'keepPack' }, outdated: null, sent: [] });
+  });
+
+  it('"Usar a do jogo" só vale para a versão do pack que a pessoa viu', () => {
+    expect(resolve(conflicted('v2'), chosen('take', 'v2')).sent).toHaveLength(1);
+    expect(resolve(conflicted('v3'), chosen('take', 'v2')).sent).toEqual([]);
+  });
+
+  it('arquivo criado pelos mods, marcado, sai do pedido se o do pack mudar', () => {
+    const file = (packSha256: string | null) =>
+      fileView({ path: PATH, group: 'generated', selected: false }, { packSha256 });
+    const choice: FileChoice = { resolution: { kind: 'take' }, packSha256: null };
+    expect(resolve(file(null), choice).sent).toHaveLength(1);
+    expect(resolve(file('v2'), choice)).toEqual({
+      resolution: { kind: 'keepPack' },
+      outdated: { kind: 'take' },
+      sent: [],
+    });
+  });
+
+  it('chave do options.txt marcada só vale para o valor do pack que a pessoa viu', () => {
+    const view = (packValue?: string) =>
+      makeCapture({
+        files: [
+          {
+            ...OPTIONS,
+            conflict:
+              packValue === undefined
+                ? null
+                : {
+                    packValues: [{ key: 'renderDistance', before: '12', after: packValue }],
+                    mergeable: true,
+                  },
+          },
+        ],
+      });
+    const keys = (packValue: string | undefined, choices: Choices) => {
+      const current = view(packValue);
+      return buildRequest(current, resolveSelection(current, choices)).optionKeys;
+    };
+    const marked = (packValue: string | undefined): Choices => ({
+      files: {},
+      options: { renderDistance: { checked: true, packValue } },
+    });
+    expect(keys(undefined, NO_CHOICES)).toEqual(['renderDistance']);
+    expect(keys('10', NO_CHOICES)).toEqual([]);
+    expect(keys('10', marked(undefined))).toEqual([]);
+    expect(keys('10', marked('10'))).toEqual(['renderDistance']);
+    expect(keys('8', marked('10'))).toEqual([]);
   });
 });
