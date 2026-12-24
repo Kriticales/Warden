@@ -22,7 +22,11 @@ const MAX_FIELD_CHARS: usize = 64 * 1024;
 /// Texto guardado de um comentário.
 const MAX_COMMENT_CHARS: usize = 1_000;
 
-/// Um texto pronto para o *matcher*: o texto e, se não for ASCII, os caracteres já separados.
+/// Um texto pronto para o *matcher*: o texto e, se não for ASCII, os caracteres já separados,
+/// com um espaço a mais no fim. O `nucleo-matcher` 0.3.1 não olha a última posição possível
+/// ao procurar uma palavra num texto fora do ASCII (`substring_match_non_ascii`), e "spawn"
+/// não era achado em "geração de spawn". O espaço só existe na comparação: nenhuma palavra da
+/// busca tem espaço, então ele nunca casa nem é destacado.
 #[derive(Debug, Clone)]
 pub(crate) struct Haystack {
     pub(crate) text: Box<str>,
@@ -31,7 +35,7 @@ pub(crate) struct Haystack {
 
 impl Haystack {
     pub(crate) fn new(text: &str) -> Self {
-        let chars = (!text.is_ascii()).then(|| text.chars().collect());
+        let chars = (!text.is_ascii()).then(|| text.chars().chain([' ']).collect());
         Self {
             text: text.into(),
             chars,
@@ -233,7 +237,9 @@ mod tests {
     fn haystack_separa_os_caracteres_so_fora_do_ascii() {
         assert!(Haystack::new("spawn").chars.is_none());
         let accented = Haystack::new("geração");
-        assert_eq!(accented.chars.as_deref().map(<[char]>::len), Some(7));
+        let expected: Vec<char> = "geração ".chars().collect();
+        assert_eq!(accented.chars.as_deref(), Some(expected.as_slice()));
+        assert_eq!(&*accented.text, "geração");
         assert!(matches!(
             accented.utf32(),
             nucleo_matcher::Utf32Str::Unicode(_)

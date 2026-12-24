@@ -539,6 +539,22 @@ mod tests {
     }
 
     #[test]
+    fn acha_a_ultima_palavra_de_uma_linha_com_acento() {
+        // acab-45
+        let index = index_with(&[
+            ("config/a.toml", "# geração de spawn\nx = 1\n"),
+            ("notas.txt", "geração de spawn\n"),
+        ]);
+        let found = search(&index, &SearchQuery::new("spawn"));
+        assert_eq!(found.total_hits, 2);
+        for hit in found.groups.iter().flat_map(|group| &group.hits) {
+            let shown = hit.comment.as_ref().or(hit.text.as_ref()).unwrap();
+            assert_eq!(shown.plain(), "geração de spawn");
+            assert_eq!(shown.marked(), ["spawn"]);
+        }
+    }
+
+    #[test]
     fn busca_cancelada_nao_devolve_nada() {
         let many = lines(2_000, "k");
         let index = index_with(&[("config/a.toml", &many)]);

@@ -400,4 +400,44 @@ mod tests {
             [long.as_str()]
         );
     }
+
+    #[test]
+    fn acha_a_palavra_em_qualquer_ponto_de_um_texto_com_acento() {
+        // acab-45: o nucleo-matcher não olha a última posição de um texto fora do ASCII.
+        for (query, text, start) in [
+            ("spawn", "geração de spawn", 11),
+            ("spawn", "geração: spawn no início", 9),
+            ("geracao", "geração de spawn", 0),
+            ("geracao", "geração", 0),
+            ("início", "perto do início", 9),
+        ] {
+            let item = entry(Some("x"), Some(text), None);
+            let found = check(query, &item).unwrap_or_else(|| panic!("{query} em {text}"));
+            let end = start + u32::try_from(query.chars().count()).unwrap();
+            assert_eq!(found.comment, (start..end).collect::<Vec<_>>(), "{text}");
+        }
+        // Uma letra a mais que o texto não casa com o espaço acrescentado.
+        let item = entry(Some("x"), Some("geração"), None);
+        assert!(check("geracaos", &item).is_none());
+    }
+
+    #[test]
+    fn espaco_no_fim_nao_muda_a_comparacao_do_nome_da_chave() {
+        let mut matcher = new_matcher();
+        for key in ["geração", "geração.spawnRate", "mobs.geração", "ç"] {
+            let raw: Vec<char> = key.chars().collect();
+            for query in ["geracao", "gercao", "spwn", "c", "rate", "o"] {
+                let compiled = CompiledQuery::new(query).unwrap();
+                let fuzzy = &compiled.words[0].fuzzy;
+                let (mut plain, mut padded) = (Vec::new(), Vec::new());
+                let before = fuzzy.indices(
+                    nucleo_matcher::Utf32Str::Unicode(&raw),
+                    &mut matcher,
+                    &mut plain,
+                );
+                let after = fuzzy.indices(Haystack::new(key).utf32(), &mut matcher, &mut padded);
+                assert_eq!((after, padded), (before, plain), "{query} em {key}");
+            }
+        }
+    }
 }
