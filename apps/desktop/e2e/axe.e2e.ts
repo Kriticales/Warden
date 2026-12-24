@@ -186,8 +186,17 @@ describe('axe dos E2E: avisos animados (axe.ts)', () => {
     expect(await seriousViolationSummaries()).toEqual([]);
   });
 
-  it('se a tela se mexe em todas as medições, falha dizendo isso', async () => {
-    await noticeDuringRuns(GOOD, 100);
-    expect(await seriousViolationSummaries()).toEqual([expect.stringMatching(/^tela-sem-parar: /)]);
+  it('uma tela que se mexe em 8 medições seguidas e depois para é medida e passa', async () => {
+    await noticeDuringRuns(GOOD, 8);
+    expect(await seriousViolationSummaries()).toEqual([]);
+    await expect($('[data-axe-test]')).toBeDisplayed();
+  });
+
+  it('se a tela se mexe até o fim do prazo, falha dizendo o que se mexeu', async () => {
+    // Uma contagem que não acaba antes do prazo.
+    await noticeDuringRuns(GOOD, Number.MAX_SAFE_INTEGER);
+    expect(await seriousViolationSummaries()).toEqual([
+      expect.stringMatching(/^tela-sem-parar: .*animação em strong/),
+    ]);
   });
 });
