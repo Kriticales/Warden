@@ -9,7 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { GithubStatus, Published, PublishPlan } from '../../lib/ipc/bindings';
+import type { AddResult, GithubStatus, Published, PublishPlan } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
@@ -410,6 +410,61 @@ describe('Publicar versão (T18)', () => {
       within(plan).getByRole<HTMLButtonElement>('button', { name: 'Publicar mesmo assim' })
         .disabled,
     ).toBe(false);
+  });
+
+  it('trocar dois mods seguidos pelo Modrinth: cada linha mostra o próprio resultado', async () => {
+    const swaps = {
+      'mods/jei.pw.toml': deferred<AddResult>(),
+      'mods/jade.pw.toml': deferred<AddResult>(),
+    };
+    const mod = (path: keyof typeof swaps, name: string) => ({
+      path,
+      name,
+      swap: {
+        projectId: name,
+        versionId: 'v1',
+        versionNumber: '1.0.0',
+        fileName: `${name}.jar`,
+        sameFile: true,
+        side: 'both' as const,
+      },
+    });
+    const { backend, user } = await openHistory({
+      github_status: () => publishedStatus(),
+      publish_plan: () =>
+        makePublishPlan({
+          findings: [
+            {
+              kind: 'curseforgeOnly',
+              mods: [mod('mods/jei.pw.toml', 'JEI'), mod('mods/jade.pw.toml', 'Jade')],
+            },
+          ],
+        }),
+      add_apply: (args) => {
+        const { items } = args.request as { items: { replaces: keyof typeof swaps }[] };
+        return items[0] ? swaps[items[0].replaces].promise : null;
+      },
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    const swapButton = (name: string) =>
+      within(plan).queryByRole<HTMLButtonElement>('button', {
+        name: `Trocar ${name} pelo Modrinth`,
+      });
+    await user.click(swapButton('JEI') ?? document.body);
+    await user.click(swapButton('Jade') ?? document.body);
+    // As duas trocas estão em andamento, cada uma na sua linha.
+    expect(swapButton('JEI')?.disabled).toBe(true);
+    expect(swapButton('Jade')?.disabled).toBe(true);
+    swaps['mods/jei.pw.toml'].resolve({ added: [], skipped: [], removed: ['mods/jei.pw.toml'] });
+    await within(plan).findByText(/JEI trocado pelo Modrinth/);
+    expect(swapButton('JEI')).toBeNull();
+    expect(swapButton('Jade')?.disabled).toBe(true);
+    swaps['mods/jade.pw.toml'].fail(makeAppError({ domain: 'http', code: 'NOT_FOUND' }));
+    // A que falhou diz o nome do mod e continua oferecendo a troca.
+    await screen.findByText('Não foi possível trocar Jade');
+    expect(swapButton('Jade')?.disabled).toBe(false);
+    expect(backend.callsOf('add_apply')).toHaveLength(2);
   });
 
   it('GitHub divergente: só publica com a dupla confirmação, para o commit visto', async () => {

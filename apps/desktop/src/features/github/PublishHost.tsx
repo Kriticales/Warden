@@ -14,7 +14,7 @@
  */
 import { Link } from '@tanstack/react-router';
 import { Copy, ExternalLink, Globe, Play, Settings } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -746,77 +746,79 @@ function WarningFinding({
 
 /** A lista de mods de um aviso da CurseForge, com "Trocar pelo Modrinth" onde existe. */
 function ModList({ packId, mods }: { packId: PackId; mods: PublishMod[] }) {
-  const { t } = useTranslation('publicar');
-  const swap = useSwapToModrinth(packId);
-  const [swapped, setSwapped] = useState<ReadonlySet<string>>(new Set());
   return (
     <ul className="publish__mods">
-      {mods.map((mod) => {
-        let detail: ReactNode;
-        if (mod.swap === null) {
-          detail = t('achado.naoExiste');
-        } else if (mod.swap.sameFile) {
-          detail = t('achado.mesmoArquivo');
-        } else {
-          detail = t('achado.outraVersao', {
-            arquivo: mod.swap.fileName,
-            versao: mod.swap.versionNumber,
-          });
-        }
-        const done = swapped.has(mod.path);
-        return (
-          <li key={mod.path} className="publish__mod t-sm">
-            <span>
-              <b>{mod.name}</b>{' '}
-              <span className="t-3">
-                · {done ? t('achado.trocado', { nome: mod.name }) : detail}
-              </span>
-            </span>
-            {mod.swap !== null && !done ? (
-              <Button
-                size="sm"
-                aria-label={t('achado.trocarNome', { nome: mod.name })}
-                loading={swap.isPending && swap.variables.items[0]?.replaces === mod.path}
-                onClick={() => {
-                  const target = mod.swap;
-                  if (target === null) {
-                    return;
-                  }
-                  swap.mutate(
-                    {
-                      items: [
-                        {
-                          source: 'modrinth',
-                          projectId: target.projectId,
-                          versionId: target.versionId,
-                          side: target.side,
-                          replaces: mod.path,
-                        },
-                      ],
-                    },
-                    {
-                      onSuccess: () => {
-                        setSwapped((current) => new Set([...current, mod.path]));
-                        showToast({ kind: 'ok', title: t('achado.trocado', { nome: mod.name }) });
-                      },
-                      onError: (error) => {
-                        showToast({
-                          kind: 'danger',
-                          title: t('achado.trocaFalhou', { nome: mod.name }),
-                          text: appErrorMessage(toAppError(error)),
-                        });
-                      },
-                    },
-                  );
-                }}
-              >
-                {t('achado.trocar')}
-              </Button>
-            ) : null}
-          </li>
-        );
-      })}
+      {mods.map((mod) => (
+        <ModRow key={mod.path} packId={packId} mod={mod} />
+      ))}
     </ul>
+  );
+}
+
+/**
+ * Um mod da lista, com a própria troca: numa mutation só para a lista, a segunda troca tomaria
+ * o lugar da primeira e o resultado dela se perderia.
+ */
+function ModRow({ packId, mod }: { packId: PackId; mod: PublishMod }) {
+  const { t } = useTranslation('publicar');
+  const swap = useSwapToModrinth(packId);
+  const target = mod.swap;
+  const done = swap.isSuccess;
+  let detail: string;
+  if (done) {
+    detail = t('achado.trocado', { nome: mod.name });
+  } else if (target === null) {
+    detail = t('achado.naoExiste');
+  } else if (target.sameFile) {
+    detail = t('achado.mesmoArquivo');
+  } else {
+    detail = t('achado.outraVersao', {
+      arquivo: target.fileName,
+      versao: target.versionNumber,
+    });
+  }
+  return (
+    <li className="publish__mod t-sm">
+      <span>
+        <b>{mod.name}</b> <span className="t-3">· {detail}</span>
+      </span>
+      {target !== null && !done ? (
+        <Button
+          size="sm"
+          aria-label={t('achado.trocarNome', { nome: mod.name })}
+          loading={swap.isPending}
+          onClick={() => {
+            swap.mutate(
+              {
+                items: [
+                  {
+                    source: 'modrinth',
+                    projectId: target.projectId,
+                    versionId: target.versionId,
+                    side: target.side,
+                    replaces: mod.path,
+                  },
+                ],
+              },
+              {
+                onSuccess: () => {
+                  showToast({ kind: 'ok', title: t('achado.trocado', { nome: mod.name }) });
+                },
+                onError: (error) => {
+                  showToast({
+                    kind: 'danger',
+                    title: t('achado.trocaFalhou', { nome: mod.name }),
+                    text: appErrorMessage(toAppError(error)),
+                  });
+                },
+              },
+            );
+          }}
+        >
+          {t('achado.trocar')}
+        </Button>
+      ) : null}
+    </li>
   );
 }
 
