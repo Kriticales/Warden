@@ -27,11 +27,14 @@ use warden_curseforge::CurseforgeClient;
 use warden_export::{
     ExportErrorCode, ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackOptions,
     ServerPackRequest, ServerPackVariant, WaitFuture, analyze_server_pack, export_server_pack,
+    preview,
 };
 use warden_http::{ExpectedHash, HttpClient, HttpConfig, Url};
 use warden_instance::{BlockedFile, DownloadCache, FileOrigin, InstallerJars, Sources};
+use warden_packwiz::hygiene::{gitignore_template, packwizignore_template};
 use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, PackManifest, Side};
 use warden_packwiz_cli::{Packwiz, RunContext};
+use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -109,6 +112,12 @@ pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) {
     let target = root.join(relative);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
     fs::write(target, bytes).unwrap();
+}
+
+/// O `.packwizignore` e o `.gitignore` que o Warden grava em todo pack.
+pub(crate) fn write_controls(root: &Path) {
+    write(root, ".packwizignore", packwizignore_template().as_bytes());
+    write(root, ".gitignore", gitignore_template().as_bytes());
 }
 
 /// Um pack Fabric 1.20.1 com mods dos dois lados, só de servidor, só de cliente, opcional, um
@@ -229,6 +238,9 @@ async fn world() -> Option<World> {
     write(&root, "options.txt", b"fov:90");
     write(&root, "server-overrides/config/a.txt", b"do servidor");
     write(&root, "server-overrides/eula.txt", b"eula=true\n");
+    // Como em todo pack criado, aberto ou importado pelo Warden: o `server-overrides/` fica
+    // fora do índice.
+    write_controls(&root);
 
     let cli = Packwiz::new(binary, temp.join("cache"), temp.join("config.toml"));
     cli.refresh(&root, false, RunContext::new(&CancellationToken::new()))
@@ -376,6 +388,35 @@ pub(crate) fn read_zip(path: &Path) -> BTreeMap<String, Vec<u8>> {
             (file.name().unwrap().into_owned(), bytes)
         })
         .collect()
+}
+
+/// Gera o pacote com mods dentro, com a licença confirmada, e devolve o zip lido.
+async fn embedded_zip(w: &World, source: &ExportSource) -> BTreeMap<String, Vec<u8>> {
+    let manual = Manual {
+        cache: Arc::clone(&w.sources.cache),
+        folder: w.temp.join("Downloads"),
+        calls: AtomicUsize::new(0),
+        names: std::sync::Mutex::new(Vec::new()),
+    };
+    let destination = w.temp.join("servidor.zip");
+    let options = options(ServerPackVariant::Embedded, true);
+    let loader = fabric_download();
+    let staging = w.temp.join("staging");
+    let request = ServerPackRequest {
+        source,
+        ..embedded_request(w, &destination, &options, &loader, &staging, Some(&manual))
+    };
+    export_server_pack(&request, &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    read_zip(&destination)
+}
+
+async fn server_overrides(w: &World, source: &ExportSource) -> usize {
+    analyze_server_pack(&w.root, source, None, &CancellationToken::new())
+        .await
+        .unwrap()
+        .server_overrides
 }
 
 fn names(files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<&str> {
@@ -572,6 +613,125 @@ async fn ca_t19_07_com_mods_dentro_jars_conferidos_download_manual_e_licenca() {
 }
 
 #[tokio::test]
+async fn server_overrides_fica_fora_da_exportacao_nativa() {
+    let Some(w) = world().await else { return };
+    let preview = preview(&w.root, &ExportSource::Current).unwrap();
+    assert!(
+        preview
+            .files
+            .iter()
+            .all(|file| !file.path.starts_with("server-overrides"))
+    );
+}
+
+#[tokio::test]
+async fn server_overrides_de_uma_versao_salva_vem_da_versao() {
+    let Some(w) = world().await else { return };
+    let identity = Identity::for_pack("Ana", None);
+    let when = Moment::new(1_700_000_000, 0);
+    let repo = PackRepo::init(&w.root, InitialPoint::Created, &identity, when).unwrap();
+    write(&w.root, "server-overrides/config/a.txt", b"da versao salva");
+    repo.save_version(&SaveVersion {
+        version: "1.4.2",
+        tag_message: "Primeira",
+        identity: &identity,
+        when,
+        mark_final: false,
+    })
+    .unwrap();
+    // O que muda depois na pasta não entra no pacote da versão.
+    fs::remove_dir_all(w.root.join("server-overrides")).unwrap();
+
+    let saved = ExportSource::Saved {
+        version: "1.4.2".to_owned(),
+    };
+    assert_eq!(server_overrides(&w, &saved).await, 1);
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 0);
+    let files = embedded_zip(&w, &saved).await;
+    assert_eq!(files["config/a.txt"], b"da versao salva");
+}
+
+#[tokio::test]
+async fn server_overrides_vence_o_mod_do_pack_e_nao_leva_lixo_nem_troca_os_scripts() {
+    let Some(w) = world().await else { return };
+    for path in [
+        "config/Thumbs.db",
+        "config/desktop.ini",
+        "config/.DS_Store",
+        "config/antigo.bak",
+        "start.sh",
+        "Start.bat",
+        "user_jvm_args.txt",
+    ] {
+        write(&w.root, &format!("server-overrides/{path}"), b"da pasta");
+    }
+    // O mesmo caminho de um mod do pack e de um mod "Só cliente".
+    write(&w.root, "server-overrides/mods/servidor.jar", b"OUTRO JAR");
+    write(&w.root, "server-overrides/mods/cliente.jar", b"JAR EXTRA");
+    write(&w.root, "server-overrides/server.properties", b"motd=Vale");
+
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 4);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    assert_eq!(
+        names(&files),
+        BTreeSet::from([
+            "config/a.txt",
+            "kubejs/server_scripts/s.js",
+            "mods/bloqueado.jar",
+            "mods/cliente.jar",
+            "mods/local.jar",
+            "mods/opcional.jar",
+            "mods/servidor.jar",
+            "mods/so-servidor.jar",
+            "server.properties",
+            "start.bat",
+            "start.sh",
+            "user_jvm_args.txt",
+        ])
+    );
+    assert_eq!(files["mods/servidor.jar"], b"OUTRO JAR");
+    assert_eq!(files["mods/cliente.jar"], b"JAR EXTRA");
+    assert_eq!(files["server.properties"], b"motd=Vale");
+    for script in ["start.bat", "start.sh", "user_jvm_args.txt"] {
+        assert_ne!(files[script], b"da pasta", "{script}");
+    }
+}
+
+#[tokio::test]
+async fn pack_antigo_com_a_pasta_no_indice_nao_repete_arquivos() {
+    let Some(w) = world().await else { return };
+    // Feito fora do Warden: sem a regra, o `refresh` põe a pasta no índice.
+    fs::remove_file(w.root.join(".packwizignore")).unwrap();
+    w.cli
+        .refresh(&w.root, false, RunContext::new(&CancellationToken::new()))
+        .await
+        .unwrap();
+    let index = fs::read_to_string(w.root.join("index.toml")).unwrap();
+    assert!(index.contains("server-overrides/config/a.txt"), "{index}");
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 1);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    assert_eq!(files["config/a.txt"], b"do servidor");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn link_simbolico_em_server_overrides_e_recusado() {
+    let Some(w) = world().await else { return };
+    let outside = w.temp.join("segredo.txt");
+    fs::write(&outside, b"fora do pack").unwrap();
+    std::os::unix::fs::symlink(&outside, w.root.join("server-overrides/config/b.txt")).unwrap();
+    let error = analyze_server_pack(
+        &w.root,
+        &ExportSource::Current,
+        None,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("link simbólico"), "{error}");
+}
+
+#[tokio::test]
 async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
     let Some(w) = world().await else { return };
     let link =
@@ -648,6 +808,7 @@ async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
         hex_of::<Sha256>(&files["packwiz-installer.jar"]),
         warden_instance::INSTALLER.sha256
     );
+    assert_eq!(files["server-overrides/config/a.txt"], b"do servidor");
     let sh = String::from_utf8(files["start.sh"].clone()).unwrap();
     assert!(sh.contains(link.as_str()));
     assert!(!sh.contains('\r'));

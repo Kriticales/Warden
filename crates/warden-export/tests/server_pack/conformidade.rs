@@ -24,7 +24,7 @@ use warden_packwiz::{Metafile, PackManifest, Side};
 use warden_packwiz_cli::{Packwiz, RunContext};
 use zip::write::SimpleFileOptions;
 
-use super::{externals, hex_of, read_zip, sidecar, write};
+use super::{externals, hex_of, read_zip, sidecar, write, write_controls};
 
 const SERVIDOR: &[u8] = b"MOD-DOS-DOIS-LADOS-DO-LINK";
 const SO_SERVIDOR: &[u8] = b"MOD-SO-DO-SERVIDOR-DO-LINK";
@@ -262,6 +262,7 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         "server-overrides/server.properties",
         properties.as_bytes(),
     );
+    write_controls(&root);
     let cli = Packwiz::new(binary, temp.join("cache"), temp.join("config.toml"));
     let cancel = CancellationToken::new();
     cli.refresh(&root, false, RunContext::new(&cancel))

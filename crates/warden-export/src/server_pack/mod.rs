@@ -21,6 +21,7 @@
 
 mod content;
 mod model;
+mod overrides;
 mod scripts;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,12 +135,17 @@ struct PackPlan {
     minecraft: String,
     loader: Option<(String, String)>,
     refs: Vec<RefItem>,
-    /// Arquivos do índice que não são referência.
+    /// Arquivos do índice que não são referência, mais os de `server-overrides/`.
     files: BTreeMap<String, Vec<u8>>,
 }
 
 impl PackPlan {
-    fn read(files: &BTreeMap<String, Vec<u8>>) -> Result<Self> {
+    /// `files` são os arquivos do índice; `overrides`, os de `server-overrides/`, lidos à parte
+    /// ([`overrides::read`]). Um pack feito fora do Warden pode ter a pasta também no índice.
+    fn read(
+        files: &BTreeMap<String, Vec<u8>>,
+        overrides: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self> {
         let text = std::str::from_utf8(
             files
                 .get(PACK_FILE)
@@ -166,6 +172,7 @@ impl PackPlan {
             refs: content::refs(files)?,
             files: files
                 .iter()
+                .chain(overrides)
                 .filter(|(path, _)| {
                     !path.ends_with(".pw.toml")
                         && !matches!(path.as_str(), PACK_FILE | "index.toml")
@@ -235,6 +242,17 @@ impl PackPlan {
         out
     }
 
+    /// Os caminhos que o `server-overrides/` põe por cima dos do pack.
+    fn override_targets(&self) -> BTreeSet<String> {
+        self.files
+            .keys()
+            .filter_map(|path| match content::place(path) {
+                FilePlace::Override(rest) => Some(rest),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn analysis(&self) -> ServerPackAnalysis {
         let client_only = self.client_only();
         let link_files = self.link_files();
@@ -264,11 +282,7 @@ impl PackPlan {
                 .files
                 .keys()
                 .any(|p| p.starts_with("kubejs/client_scripts/")),
-            server_overrides: self
-                .files
-                .keys()
-                .filter(|p| matches!(content::place(p), FilePlace::Override(_)))
-                .count(),
+            server_overrides: self.override_targets().len(),
             link: ServerPackContents {
                 folders: content::folders(link_files.keys().map(String::as_str)),
                 server_items,
@@ -351,8 +365,8 @@ pub async fn analyze_server_pack(
     sources: Option<&Sources>,
     cancel: &CancellationToken,
 ) -> Result<ServerPackAnalysis> {
-    let files = indexed_files(&SourceReader::open(root, source)?)?;
-    let plan = PackPlan::read(&files)?;
+    let reader = SourceReader::open(root, source)?;
+    let plan = PackPlan::read(&indexed_files(&reader)?, &overrides::read(&reader)?)?;
     let mut analysis = plan.analysis();
     if let Some(sources) = sources {
         match manual_downloads(&plan, sources, cancel).await? {
@@ -428,10 +442,19 @@ fn third_party_count(plan: &PackPlan) -> usize {
     plan.analysis().embedded.third_party
 }
 
+/// O que [`check_request`] conferiu e a geração usa.
+struct Checks<'a> {
+    link: Option<&'a Url>,
+    loader: LoaderKind,
+    /// Os arquivos de `server-overrides/`: a geração usa os mesmos que a confirmação de licença
+    /// contou.
+    overrides: BTreeMap<String, Vec<u8>>,
+}
+
 /// As conferências que dependem só das escolhas e do pack, antes da cópia e dos downloads:
 /// a memória, o destino, a publicação (pelo link), o loader e a confirmação de licença (com
 /// mods dentro).
-fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<(Option<&'a Url>, LoaderKind)> {
+fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<Checks<'a>> {
     let options = request.options;
     if !MEMORY_RANGE.contains(&options.memory_mb) {
         return Err(Error::internal(format!(
@@ -449,10 +472,9 @@ fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<(Option<&'a Url>
         })?),
         ServerPackVariant::Embedded => None,
     };
-    let plan = PackPlan::read(&indexed_files(&SourceReader::open(
-        request.root,
-        request.source,
-    )?)?)?;
+    let reader = SourceReader::open(request.root, request.source)?;
+    let overrides = overrides::read(&reader)?;
+    let plan = PackPlan::read(&indexed_files(&reader)?, &overrides)?;
     let loader = plan.loader_kind().ok_or_else(|| {
         Error::new(
             ExportErrorCode::ServerPackUnsupportedLoader,
@@ -470,7 +492,11 @@ fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<(Option<&'a Url>
             .with_param("count", count.to_string()));
         }
     }
-    Ok((link, loader))
+    Ok(Checks {
+        link,
+        loader,
+        overrides,
+    })
 }
 
 /// Gera o pacote para servidor em `destination` (arquivo novo, fora do pack).
@@ -485,7 +511,11 @@ pub async fn export_server_pack(
     cancel: &CancellationToken,
 ) -> Result<ServerPackResult> {
     let options = request.options;
-    let (link, loader) = check_request(request)?;
+    let Checks {
+        link,
+        loader,
+        overrides,
+    } = check_request(request)?;
     let staged = prepare_stage(
         request.root,
         request.source,
@@ -494,7 +524,7 @@ pub async fn export_server_pack(
         cancel,
     )
     .await?;
-    let plan = PackPlan::read(&staged.files)?;
+    let plan = PackPlan::read(&staged.files, &overrides)?;
     let input = scripts::ScriptInput {
         pack_name: plan.manifest.name.trim(),
         pack_version: plan.manifest.version.trim(),
@@ -509,6 +539,10 @@ pub async fn export_server_pack(
 
     let mut forbidden: BTreeSet<String> =
         plan.client_only().iter().map(|r| r.dest.clone()).collect();
+    // Um arquivo posto de propósito em `server-overrides/` vai, mesmo com o nome de um item
+    // "Só cliente".
+    let override_targets = plan.override_targets();
+    forbidden.retain(|dest| !override_targets.contains(dest));
     let (mut entries, expected_jars) = match options.variant {
         ServerPackVariant::Link => link_entries(&plan, request.installer)?,
         ServerPackVariant::Embedded => {
@@ -604,7 +638,7 @@ fn link_entries(
 }
 
 /// O zip com mods dentro, sem os scripts: os arquivos do servidor com o `server-overrides/`
-/// aplicado e os jars materializados.
+/// aplicado (também por cima de um mod do pack) e os jars materializados.
 fn embedded_entries(
     plan: &PackPlan,
     installed: Vec<InstalledJar>,
@@ -620,7 +654,11 @@ fn embedded_entries(
             },
         );
     }
+    let override_targets = plan.override_targets();
     for jar in installed {
+        if override_targets.contains(&jar.dest) {
+            continue;
+        }
         expected.insert(jar.dest.clone(), jar.expected);
         entries.insert(
             jar.dest,

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use warden_packwiz::{Metafile, PACK_FILE, Side};
 
+use super::scripts::{BOOTSTRAP_JAR, INSTALLER_JAR, JVM_ARGS, START_BAT, START_SH};
 use crate::{Error, ExportErrorCode, Result};
 
 /// Prefixo dos arquivos que valem só no servidor e substituem os do pack.
@@ -40,6 +41,25 @@ const SERVER_PROPERTIES: &str = "server.properties";
 /// O aceite da EULA nunca vai no pacote: quem roda o servidor responde ao script.
 pub(super) const EULA_FILE: &str = "eula.txt";
 
+/// Arquivos que `server-overrides/` nunca troca: o aceite da EULA e os que o Warden gera no
+/// pacote (pelo link, os scripts copiam a pasta por cima a cada vez que o servidor abre).
+const PROTECTED_FILES: [&str; 6] = [
+    EULA_FILE,
+    START_SH,
+    START_BAT,
+    JVM_ARGS,
+    BOOTSTRAP_JAR,
+    INSTALLER_JAR,
+];
+
+/// Se o arquivo da raiz do servidor é um dos [`PROTECTED_FILES`] (o Windows não diferencia
+/// maiúsculas).
+fn is_protected(path: &str) -> bool {
+    PROTECTED_FILES
+        .iter()
+        .any(|name| path.eq_ignore_ascii_case(name))
+}
+
 /// Onde um arquivo do pack (que não é referência) vai parar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FilePlace {
@@ -49,7 +69,8 @@ pub(super) enum FilePlace {
     Client,
     /// De `server-overrides/`: vai para este caminho, por cima do arquivo do pack.
     Override(String),
-    /// Nunca vai (`eula.txt`, os arquivos de controle).
+    /// Nunca vai (`eula.txt`, os arquivos de controle e, em `server-overrides/`, os que o Warden
+    /// gera no pacote).
     Never,
 }
 
@@ -64,7 +85,7 @@ pub(super) fn place(path: &str) -> FilePlace {
         return FilePlace::Never;
     }
     if let Some(rest) = path.strip_prefix(OVERRIDES_DIR) {
-        if rest.is_empty() || rest == EULA_FILE || is_client_path(rest) {
+        if rest.is_empty() || is_protected(rest) || is_client_path(rest) {
             return FilePlace::Never;
         }
         return FilePlace::Override(rest.to_owned());
@@ -206,6 +227,16 @@ mod tests {
         );
         assert_eq!(place("server-overrides/eula.txt"), FilePlace::Never);
         assert_eq!(place("server-overrides/options.txt"), FilePlace::Never);
+        for name in [
+            "start.sh",
+            "Start.bat",
+            "user_jvm_args.txt",
+            "packwiz-installer.jar",
+            "packwiz-installer-bootstrap.jar",
+        ] {
+            let path = format!("server-overrides/{name}");
+            assert_eq!(place(&path), FilePlace::Never, "{path}");
+        }
         assert!(in_link_zip("config/a.toml"));
         assert!(in_link_zip("server.properties"));
         assert!(in_link_zip("kubejs/startup_scripts/a.js"));
