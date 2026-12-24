@@ -31,4 +31,5 @@ No adaptador (`crates/warden-launcher/src/engine/pmc.rs`), para quem já tem uma
 - Uma instalação interrompida pode deixar arquivos `.part` em `shared/`. O motor os ignora, e o download seguinte do mesmo arquivo os reaproveita.
 - Cada instalação abre as bibliotecas sem tamanho para ler o índice do zip. São poucas dezenas de jars, e nada é descompactado.
 - Um jar truncado que estava em uso por um jogo aberto não é apagado no Windows; o Warden registra o aviso e tenta na instalação seguinte.
+- No Minecraft 1.7.2 ou mais antigo, cada asset também aparece em `assets/virtual`, como link físico do mesmo arquivo. Renomear por cima troca só o de `assets/objects`: um asset estragado que é baixado de novo continua estragado em `assets/virtual`. Fica sem conserto porque o Warden começa na 1.7.10, que não usa essa pasta.
 - Quando o autor do portablemc corrigir o download, o patch 0003 sai na atualização (`third_party/portablemc/WARDEN.md`).
