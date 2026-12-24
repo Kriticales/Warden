@@ -493,12 +493,20 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     // exigem IDs do jar para evitar falsos positivos.
     if input.pass == Pass::Complete {
         for category in &catalogs.categories {
-            let matched: Vec<_> = category
+            // Todos os donos de cada membro, uma vez cada: um item pode declarar dois membros (o
+            // Embeddium também se declara `rubidium`) e não disputa com ele mesmo.
+            let present: Vec<_> = category
                 .members
                 .iter()
-                .filter_map(|id| ids.get(id).and_then(|v| v.first().map(|x| x.0)))
+                .filter_map(|id| ids.get(id))
                 .collect();
-            if matched.len() > 1 {
+            let mut paths = HashSet::new();
+            let matched: Vec<_> = present
+                .iter()
+                .flat_map(|owners| owners.iter().map(|(item, _)| *item))
+                .filter(|item| paths.insert(item.path.as_str()))
+                .collect();
+            if present.len() > 1 && matched.len() > 1 {
                 let mut finding = pair_finding(
                     "E_EXCLUSIVE",
                     Severity::Error,
@@ -517,18 +525,31 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
         }
         for conflict in &catalogs.conflicts {
-            let (Some(first), Some(second)) = (
-                ids.get(&conflict.first).and_then(|v| v.first()),
-                ids.get(&conflict.second).and_then(|v| v.first()),
-            ) else {
+            let (Some(firsts), Some(seconds)) =
+                (ids.get(&conflict.first), ids.get(&conflict.second))
+            else {
                 continue;
             };
-            if let Some(min) = &conflict.second_min_version {
-                let Some(version) = second.1 else { continue };
-                if warden_jarmeta::version::flexver::compare(version, min).is_lt() {
-                    continue;
-                }
-            }
+            let in_range = |version: Option<&str>| {
+                conflict.second_min_version.as_ref().is_none_or(|min| {
+                    version.is_some_and(|version| {
+                        warden_jarmeta::version::flexver::compare(version, min).is_ge()
+                    })
+                })
+            };
+            // Dois itens diferentes: o Sodium que fornece `indium` não conflita com ele mesmo.
+            let pair = seconds
+                .iter()
+                .filter(|(_, version)| in_range(*version))
+                .find_map(|(second, _)| {
+                    firsts
+                        .iter()
+                        .find(|(first, _)| first.path != second.path)
+                        .map(|(first, _)| (*first, *second))
+                });
+            let Some((first, second)) = pair else {
+                continue;
+            };
             findings.push(pair_finding(
                 if conflict.severity == "error" {
                     "E_KNOWN_CONFLICT"
@@ -540,13 +561,13 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 } else {
                     Severity::Warning
                 },
-                first.0,
-                second.0,
+                first,
+                second,
                 Evidence::Curated {
                     rule_id: conflict.id.clone(),
                     note: conflict.note.clone(),
                 },
-                jar_ev(second.0, "mod id", &conflict.second),
+                jar_ev(second, "mod id", &conflict.second),
             ));
         }
         for entry in &catalogs.obsolete {

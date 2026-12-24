@@ -202,3 +202,51 @@ fn faixa_que_o_loader_recusa_continua_erro() {
     let wrong = found(neoforge_1211(), vec![newer], "E_LOADERVERSION");
     assert_eq!(wrong.len(), 1, "{wrong:?}");
 }
+
+/// O Embeddium declara também `rubidium`, para os mods que procuram por ele.
+#[test]
+fn embeddium_sozinho_nao_disputa_com_ele_mesmo() {
+    let embeddium = corpus("forge-1.20.1-embeddium");
+    let exclusive = found(forge_1201(), vec![embeddium.clone()], "E_EXCLUSIVE");
+    assert!(exclusive.is_empty(), "{exclusive:?}");
+
+    // Com o Rubidium de verdade no pack, o conflito existe em qualquer ordem.
+    let rubidium = item("rubidium", Loader::Forge);
+    for items in [
+        vec![embeddium.clone(), rubidium.clone()],
+        vec![rubidium, embeddium],
+    ] {
+        let exclusive = found(forge_1201(), items, "E_EXCLUSIVE");
+        assert_eq!(exclusive.len(), 1, "{exclusive:?}");
+        assert_eq!(exclusive[0].items().len(), 2);
+    }
+}
+
+/// O Sodium a partir da 0.6 fornece `indium` (`provides`).
+#[test]
+fn sodium_que_fornece_indium_nao_conflita_com_ele_mesmo() {
+    let mut sodium = item("sodium", Loader::Fabric);
+    let meta = &mut sodium.jar.as_mut().unwrap().mods[0];
+    meta.version = Some("0.8.0+mc1.21.1".into());
+    meta.provides.push("indium".into());
+    let pack = || context(Loader::Fabric, "1.21.1", "0.16.14", 21);
+    let conflict = found(pack(), vec![sodium.clone()], "E_KNOWN_CONFLICT");
+    assert!(conflict.is_empty(), "{conflict:?}");
+
+    let indium = item("indium", Loader::Fabric);
+    for items in [
+        vec![sodium.clone(), indium.clone()],
+        vec![indium.clone(), sodium.clone()],
+    ] {
+        let conflict = found(pack(), items, "E_KNOWN_CONFLICT");
+        assert_eq!(conflict.len(), 1, "{conflict:?}");
+        assert_eq!(conflict[0].items().len(), 2);
+    }
+
+    // Antes da 0.6 os dois são feitos para andar juntos.
+    let meta = &mut sodium.jar.as_mut().unwrap().mods[0];
+    meta.version = Some("0.5.13+mc1.20.1".into());
+    meta.provides.clear();
+    let conflict = found(pack(), vec![sodium, indium], "E_KNOWN_CONFLICT");
+    assert!(conflict.is_empty(), "{conflict:?}");
+}
