@@ -80,5 +80,6 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0077](0077-publicar-o-instalador-da-ci.md) | A Release e a pré-versão publicam o instalador que a CI do `main` já testou, sem repetir o Windows (muda parte da 0075) | dono |
 | [0081](0081-limpeza-usa-a-lixeira.md) | O "Limpar" da higiene manda para a Lixeira do sistema o que o ponto de segurança não guarda; nunca apaga de vez | técnica |
 | [0084](0084-tolerancia-de-versao-do-loader.md) | A análise das versões segue a tolerância do próprio loader (`VersionSupportMatrix`) | técnica |
+| [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
 
 As decisões do dono estão em [SPEC §10](../SPEC.md#10-decisões-do-dono). A escolha do motor do launcher (spike S1) está na ADR-0057.

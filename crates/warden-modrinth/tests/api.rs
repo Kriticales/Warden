@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use warden_core::{CoreErrorCode, DomainCode, DomainError};
+use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError};
 use warden_http::{HttpClient, HttpConfig, ManualTimer};
 use warden_modrinth::{
     DependencyType, Environment, Error, Facets, HashAlgorithm, MetadataCache, ModrinthClient,
@@ -230,6 +230,195 @@ async fn projetos_em_lote_omitem_os_inexistentes() {
     let again = s.client.projects(&ids[..3], None).await.unwrap();
     assert_eq!(again.len(), 3);
     assert_eq!(s.client.request_count(), 1);
+}
+
+/// Espera que nunca vence num teste: o resultado não depende da pressa da máquina.
+const PATIENT: Duration = Duration::from_mins(10);
+
+/// Um projeto mínimo, como a API o devolve.
+fn project_json(id: &str, description: &str) -> Value {
+    json!({
+        "id": id, "slug": format!("slug-{id}"), "project_type": "mod", "title": id,
+        "description": description, "status": "approved", "updated": "2026-09-20T21:27:09Z",
+        "game_versions": ["1.21.1"]
+    })
+}
+
+/// Guarda no cache `count` projetos, vencidos há um dia, e devolve os IDs.
+async fn stale_projects(s: &Setup, count: usize) -> Vec<String> {
+    let ids: Vec<String> = (0..count).map(|n| format!("P{n:07}")).collect();
+    let rows = ids
+        .iter()
+        .map(|id| {
+            let raw = project_json(id, "antiga");
+            (
+                serde_json::from_value(raw.clone()).unwrap(),
+                raw.to_string(),
+            )
+        })
+        .collect();
+    s.client.cache().unwrap().put_projects(rows).await.unwrap();
+    s.now.fetch_add(48 * 60 * 60, Ordering::SeqCst);
+    ids
+}
+
+/// proj-atualizar-5: sem rede, a lista paga no máximo uma rodada de tentativas, não uma por
+/// lote, e a releitura seguinte nenhuma.
+#[tokio::test]
+async fn sem_rede_os_vencidos_custam_uma_rodada_so() {
+    let s = setup().await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&s.server)
+        .await;
+    let ids = stale_projects(&s, 250).await;
+    let client = s.client.clone().with_stale_wait(PATIENT);
+    for _ in 0..2 {
+        let projects = client.projects(&ids, None).await.unwrap();
+        let got: Vec<&String> = projects.iter().map(|p| &p.id).collect();
+        assert_eq!(got, ids.iter().collect::<Vec<_>>());
+        assert_eq!(s.client.request_count(), 1);
+        assert_eq!(s.timer.sleeps().len(), 3);
+    }
+}
+
+/// proj-atualizar-5: com o Modrinth sem responder, o que está guardado sai sem esperar por ele.
+#[tokio::test]
+async fn modrinth_lento_nao_segura_os_vencidos() {
+    let s = setup().await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture("[]").set_delay(Duration::from_secs(600)))
+        .mount(&s.server)
+        .await;
+    let ids = stale_projects(&s, 3).await;
+    // O limite só existe para o teste falhar em vez de travar.
+    let projects = tokio::time::timeout(Duration::from_secs(15), s.client.projects(&ids, None))
+        .await
+        .expect("a lista esperou o Modrinth")
+        .unwrap();
+    assert_eq!(projects.len(), 3);
+}
+
+/// O dado vencido servido com a rede lenta não fica para sempre: a renovação termina sozinha e a
+/// leitura seguinte já traz o novo.
+#[tokio::test]
+async fn vencido_servido_e_renovado_em_segundo_plano() {
+    let s = setup().await;
+    let ids = stale_projects(&s, 1).await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture(
+            &json!([project_json(&ids[0], "nova")]).to_string(),
+        ))
+        .mount(&s.server)
+        .await;
+    let hurried = s.client.clone().with_stale_wait(Duration::ZERO);
+    let before = hurried.projects(&ids, None).await.unwrap();
+    assert_eq!(before[0].description, "antiga");
+    let cache = s.client.cache().unwrap();
+    tokio::time::timeout(PATIENT, async {
+        while !cache.project(&ids[0]).await.unwrap().unwrap().fresh {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let after = hurried.projects(&ids, None).await.unwrap();
+    assert_eq!(after[0].description, "nova");
+    assert_eq!(s.client.request_count(), 1);
+}
+
+/// Com a rede boa, quem pede já recebe o dado novo, e um projeto que a API deixou de devolver
+/// some do resultado mesmo com cópia no cache.
+#[tokio::test]
+async fn com_rede_os_vencidos_vem_renovados() {
+    let s = setup().await;
+    let ids = stale_projects(&s, 2).await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture(
+            &json!([project_json(&ids[0], "nova")]).to_string(),
+        ))
+        .mount(&s.server)
+        .await;
+    let client = s.client.clone().with_stale_wait(PATIENT);
+    for _ in 0..2 {
+        let projects = client.projects(&ids, None).await.unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].description, "nova");
+        assert_eq!(client.request_count(), 1);
+    }
+}
+
+/// Falha de rede só vale por um minuto: depois dela, os vencidos são renovados.
+#[tokio::test]
+async fn volta_a_renovar_os_vencidos_quando_a_rede_volta() {
+    let s = setup().await;
+    let ids = stale_projects(&s, 1).await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(4)
+        .mount(&s.server)
+        .await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture(
+            &json!([project_json(&ids[0], "nova")]).to_string(),
+        ))
+        .mount(&s.server)
+        .await;
+    let client = s.client.clone().with_stale_wait(PATIENT);
+    let offline = client.projects(&ids, None).await.unwrap();
+    assert_eq!(offline[0].description, "antiga");
+    s.now.fetch_add(60, Ordering::SeqCst);
+    let online = client.projects(&ids, None).await.unwrap();
+    assert_eq!(online[0].description, "nova");
+}
+
+/// Os vencidos não escondem uma recusa do Modrinth, a falta de rede para quem não tem cópia no
+/// cache, nem o cancelamento.
+#[tokio::test]
+async fn vencidos_nao_escondem_os_erros() {
+    let s = setup().await;
+    let mut ids = stale_projects(&s, 1).await;
+    let refused = Mock::given(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(400))
+        .mount_as_scoped(&s.server)
+        .await;
+    let client = s.client.clone().with_stale_wait(PATIENT);
+    let error = client.projects(&ids, None).await.unwrap_err();
+    assert_eq!(
+        error.code(),
+        DomainCode::Domain(ModrinthErrorCode::RequestRejected)
+    );
+    drop(refused);
+
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let error = client.projects(&ids, Some(&cancel)).await.unwrap_err();
+    assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+
+    Mock::given(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&s.server)
+        .await;
+    ids.push("semCopia".to_owned());
+    assert!(client.projects(&ids, None).await.unwrap_err().is_offline());
+}
+
+/// f-abrir-pack-mods-2: um ID que a API omite não é pedido de novo a cada releitura.
+#[tokio::test]
+async fn id_omitido_pela_api_nao_e_pedido_a_cada_leitura() {
+    let s = setup().await;
+    Mock::given(path("/v2/projects"))
+        .respond_with(json_fixture("[]"))
+        .mount(&s.server)
+        .await;
+    let ids = vec!["naoExiste".to_owned()];
+    assert!(s.client.projects(&ids, None).await.unwrap().is_empty());
+    assert!(s.client.projects(&ids, None).await.unwrap().is_empty());
+    assert_eq!(s.client.request_count(), 1);
+    // Passados cinco minutos, confere de novo.
+    s.now.fetch_add(5 * 60, Ordering::SeqCst);
+    assert!(s.client.projects(&ids, None).await.unwrap().is_empty());
+    assert_eq!(s.client.request_count(), 2);
 }
 
 /// R7 §9 item 4: o Warden lê o `environment` da **versão**, não só o do projeto.
