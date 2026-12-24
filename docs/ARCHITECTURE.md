@@ -675,7 +675,7 @@ Regras (códigos estáveis):
 | `E_BREAKS` | `breaks` (Fabric), `incompatible` (NeoForge) com o outro mod presente e na faixa. | erro | jar |
 | `W_CONFLICTS` | `conflicts` (Fabric), `discouraged` (NeoForge), `recommends` não satisfeito. | aviso | jar |
 | `W_INCOMPATIBLE_API` | Modrinth `incompatible` ou CurseForge relação 5 com projeto presente. | aviso | API |
-| `E_DUPLICATE_ID` | Mesmo mod id em dois jars. | erro | jar |
+| `E_DUPLICATE_ID` | Mesmo mod id em dois itens do pack. A mesma biblioteca embutida (jar-in-jar) em vários mods não conta: o loader escolhe uma cópia. | erro | jar |
 | `E_DUPLICATE_FILE` | Mesmo hash duas vezes; mesmo projeto por duas fontes. | erro | hash + API |
 | `E_EXCLUSIVE` | Mais de um item na mesma categoria exclusiva (renderizadores; implementações do Lithium; ports do Sodium para 1.12.2; motores de luz). | erro | curada |
 | `E_KNOWN_CONFLICT` / `W_KNOWN_CONFLICT` | Conflito conhecido não declarado (ex.: OptiFine com Sodium/Iris/Embeddium/ModernFix; Indium com Sodium ≥ 0.6). | erro/aviso | curada |

@@ -18,6 +18,8 @@ use crate::pretest::{ApiRelationKind, Input, PackItem, Pass, ReleaseChannel};
 struct SeenMod<'a> {
     item: &'a PackItem,
     meta: &'a ModMetadata,
+    /// O mod do próprio jar, e não uma biblioteca embutida (jar-in-jar).
+    top: bool,
 }
 
 #[allow(clippy::too_many_lines)] // Uma passagem preserva os índices de mods e evidências entre as regras.
@@ -350,7 +352,9 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
             if !fabric_only || connector {
                 let mut local_ids = HashSet::new();
-                for (_, nested) in jar.walk() {
+                // O primeiro de `walk` é o próprio jar; um invólucro (Connector, Kotlin for Forge)
+                // já devolve ali os mods do embutido.
+                for (index, (_, nested)) in jar.walk().into_iter().enumerate() {
                     for meta in nested.effective_mods_for_loader(input.pack.loader) {
                         if matches!(input.pack.loader, Loader::Forge | Loader::NeoForge)
                             && meta.source == DescriptorKind::FabricModJson
@@ -366,7 +370,11 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             continue;
                         }
                         if local_ids.insert(meta.id.as_str()) {
-                            seen.push(SeenMod { item, meta });
+                            seen.push(SeenMod {
+                                item,
+                                meta,
+                                top: index == 0,
+                            });
                         }
                     }
                 }
@@ -453,8 +461,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     .push((m.item, m.meta.version.as_deref()));
             }
         }
+        // Só os mods de cima: a mesma biblioteca embutida em vários mods é normal, e o loader
+        // escolhe uma das cópias.
         let mut declared: HashMap<&str, Vec<&PackItem>> = HashMap::new();
-        for m in &seen {
+        for m in seen.iter().filter(|m| m.top) {
             declared.entry(&m.meta.id).or_default().push(m.item);
         }
         for (id, owners) in &declared {
