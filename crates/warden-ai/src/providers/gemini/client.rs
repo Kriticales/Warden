@@ -187,7 +187,7 @@ fn base_url_from_env() -> Option<String> {
 /// O que um código de erro da API quer dizer para o laço (S-R5-4 §13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
-    /// 503/500: sobrecarga passageira; nova tentativa com espera exponencial.
+    /// 500, 502, 503 ou 504: falha passageira do servidor; nova tentativa com espera exponencial.
     Transient {
         /// O código.
         status: u16,
@@ -231,7 +231,7 @@ pub fn classify(status: u16, body: &str) -> Problem {
         401 | 403 => Problem::KeyInvalid,
         400 if invalid_key || api_status == "UNAUTHENTICATED" => Problem::KeyInvalid,
         429 => rate_limit(&json),
-        500 | 503 => Problem::Transient { status },
+        500 | 502 | 503 | 504 => Problem::Transient { status },
         _ => Problem::Other,
     }
 }
@@ -330,6 +330,11 @@ mod tests {
             classify(503, &real("http_503_alta_demanda")),
             Problem::Transient { status: 503 }
         );
+        // Falha de passagem e tempo estourado no servidor do Google: passageiros, como nos outros
+        // provedores.
+        for status in [500, 502, 504] {
+            assert_eq!(classify(status, ""), Problem::Transient { status });
+        }
         assert_eq!(
             classify(429, &real("http_429_cota_por_minuto_plano_gratuito")),
             Problem::PerMinute {
