@@ -351,6 +351,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 ));
             }
             if !fabric_only || connector {
+                findings.extend(environment_finding(item, &mods));
                 let mut local_ids = HashSet::new();
                 // O primeiro de `walk` é o próprio jar; um invólucro (Connector, Kotlin for Forge)
                 // já devolve ali os mods do embutido.
@@ -642,6 +643,33 @@ fn merge_loader_findings(findings: &mut Vec<Finding>) {
     *findings = merged;
 }
 
+/// Mod de um lado só marcado para o outro. Vale o que declaram os mods do próprio jar: um módulo
+/// embutido só de cliente (a Fabric API tem vários) não muda o lado do item. Com mais de um mod
+/// no jar, todos precisam concordar.
+fn environment_finding(item: &PackItem, mods: &[&ModMetadata]) -> Option<Finding> {
+    let (main, others) = mods.split_first()?;
+    if others.iter().any(|m| m.environment != main.environment) {
+        return None;
+    }
+    let (excerpt, side) = match main.environment {
+        Environment::Client if item.side.on_server() => ("environment: client", SideChoice::Client),
+        Environment::Server if item.side.on_client() => ("environment: server", SideChoice::Server),
+        _ => return None,
+    };
+    Some(
+        single(
+            "W_SIDE",
+            Severity::Warning,
+            item,
+            jar_ev(item, main.source.path(), excerpt),
+        )
+        .with_fix(SuggestedFix::SetSide {
+            item: item_ref(item),
+            side,
+        }),
+    )
+}
+
 #[allow(clippy::too_many_lines)] // As três faixas e as oito relações usam o mesmo contexto do mod.
 fn inspect_mod(
     input: &Input,
@@ -725,34 +753,6 @@ fn inspect_mod(
             }
             out.push(finding);
         }
-    }
-    if meta.environment == Environment::Client && m.item.side.on_server() {
-        out.push(
-            single(
-                "W_SIDE",
-                Severity::Warning,
-                m.item,
-                jar_ev(m.item, meta.source.path(), "environment: client"),
-            )
-            .with_fix(SuggestedFix::SetSide {
-                item: item_ref(m.item),
-                side: SideChoice::Client,
-            }),
-        );
-    }
-    if meta.environment == Environment::Server && m.item.side.on_client() {
-        out.push(
-            single(
-                "W_SIDE",
-                Severity::Warning,
-                m.item,
-                jar_ev(m.item, meta.source.path(), "environment: server"),
-            )
-            .with_fix(SuggestedFix::SetSide {
-                item: item_ref(m.item),
-                side: SideChoice::Server,
-            }),
-        );
     }
     for dep in &meta.dependencies {
         if builtin(&dep.id) || !side_applies(dep.side, &m.item.side) {

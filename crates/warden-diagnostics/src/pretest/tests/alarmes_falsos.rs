@@ -1,7 +1,7 @@
 //! Alarmes falsos das regras: cada caso traz o mod bom que não pode ser acusado e o problema
 //! verdadeiro que continua sendo. Os jars vêm do corpus real da `warden-jarmeta`.
 
-use warden_jarmeta::{DescriptorKind, VersionRange};
+use warden_jarmeta::{DescriptorKind, Environment, VersionRange};
 
 use super::*;
 use crate::{Severity, SuggestedFix};
@@ -249,4 +249,47 @@ fn sodium_que_fornece_indium_nao_conflita_com_ele_mesmo() {
     meta.provides.clear();
     let conflict = found(pack(), vec![sodium, indium], "E_KNOWN_CONFLICT");
     assert!(conflict.is_empty(), "{conflict:?}");
+}
+
+/// A Fabric API vale nos dois lados, com módulos embutidos só de cliente.
+#[test]
+fn modulo_embutido_de_cliente_nao_muda_o_lado_do_mod() {
+    let side = found(
+        fabric_1201(),
+        vec![corpus("fabric-1.20.1-fabric-api")],
+        "W_SIDE",
+    );
+    assert!(side.is_empty(), "{side:?}");
+}
+
+#[test]
+fn mod_so_de_cliente_nos_dois_lados_continua_avisado_uma_vez() {
+    let sodium = corpus("fabric-1.20.1-sodium");
+    let side = found(fabric_1201(), vec![sodium.clone()], "W_SIDE");
+    assert_eq!(side.len(), 1, "{side:?}");
+    assert_eq!(
+        side[0].fixes(),
+        [SuggestedFix::SetSide {
+            item: side[0].items()[0].clone(),
+            side: crate::model::SideChoice::Client,
+        }]
+    );
+    let mut client = sodium;
+    client.side = Side::Client;
+    assert!(found(fabric_1201(), vec![client], "W_SIDE").is_empty());
+}
+
+/// Um jar com dois mods só é de um lado se os dois forem.
+#[test]
+fn jar_com_varios_mods_so_tem_lado_quando_todos_concordam() {
+    let mut item = item("primeiro", Loader::Fabric);
+    let mods = &mut item.jar.as_mut().unwrap().mods;
+    mods[0].environment = Environment::Client;
+    mods.push(meta("segundo", Loader::Fabric));
+    let side = found(fabric_1201(), vec![item.clone()], "W_SIDE");
+    assert!(side.is_empty(), "{side:?}");
+
+    item.jar.as_mut().unwrap().mods[1].environment = Environment::Client;
+    let side = found(fabric_1201(), vec![item], "W_SIDE");
+    assert_eq!(side.len(), 1, "{side:?}");
 }
