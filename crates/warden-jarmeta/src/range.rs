@@ -393,7 +393,7 @@ mod tests {
         for (minecraft, before, first) in [
             ("1.16.4", "35.0.4", "35.0.5"),
             ("1.19.2", "43.0.2", "43.0.3"),
-            ("1.20.1", "47.2.15", "47.2.16"),
+            ("1.20.1", "47.2.14", "47.2.16"),
             ("1.21.1", "52.0.0", "52.0.1"),
         ] {
             let of = |version: &str| LoaderTolerance::of(Loader::Forge, minecraft, version);
@@ -401,6 +401,11 @@ mod tests {
             assert_ne!(of(first), LoaderTolerance::default(), "{first}");
             assert_eq!(of(&format!("{minecraft}-{first}")), of(first));
         }
+        // A ordem é a dos números, não a do texto: a 47.2.9 vem antes da 47.2.16.
+        assert_eq!(
+            LoaderTolerance::of(Loader::Forge, "1.20.1", "47.2.9"),
+            LoaderTolerance::default()
+        );
         // A 1.16.4 não tolera ela mesma: a linha da 35.1.37 é só da 1.16.5.
         assert_eq!(
             LoaderTolerance::of(Loader::Forge, "1.16.4", "35.1.37").loader,
@@ -410,6 +415,35 @@ mod tests {
             LoaderTolerance::of(Loader::Forge, "1.16.5", "36.0.0").loader,
             ["34.1.42", "35.1.37"]
         );
+    }
+
+    /// Sem uma versão do loader que dê para ler, vale só a faixa do mod.
+    #[test]
+    fn versao_do_loader_ilegivel_nao_tolera_nada() {
+        for (loader, minecraft) in [
+            (Loader::Forge, "1.16.5"),
+            (Loader::Forge, "1.20.1"),
+            (Loader::Forge, "1.21.1"),
+            (Loader::NeoForge, "1.21.1"),
+            (Loader::NeoForge, "1.21.8"),
+        ] {
+            for version in ["", "abc"] {
+                assert_eq!(
+                    LoaderTolerance::of(loader, minecraft, version),
+                    LoaderTolerance::default(),
+                    "{loader:?} {minecraft} '{version}'"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn neoforge_1_21_8_tolera_a_1_21_7_desde_a_primeira_beta() {
+        for version in ["21.8.0-beta", "21.8.47"] {
+            let tolerance = LoaderTolerance::of(Loader::NeoForge, "1.21.8", version);
+            assert_eq!(tolerance.minecraft, ["1.21.7"], "{version}");
+            assert_eq!(tolerance.loader, ["21.7.26-beta"], "{version}");
+        }
     }
 
     #[test]
