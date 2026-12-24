@@ -281,6 +281,12 @@ impl PackPlan {
         let embedded_files = self.embedded_files();
         let overrides = self.applied_overrides();
         let server_items = self.refs.iter().filter(|r| r.on_server()).count();
+        // O item trocado pelo `server-overrides/` não vai no zip; quem vai é o da pasta.
+        let embedded_items = self
+            .refs
+            .iter()
+            .filter(|r| r.on_server() && !overrides.contains_key(&r.dest))
+            .count();
         let embedded_locals = embedded_files
             .keys()
             .filter(|p| content::is_third_party_local(p))
@@ -318,8 +324,8 @@ impl PackPlan {
                         .map(String::as_str)
                         .filter(|p| !content::is_third_party_local(p)),
                 ),
-                server_items,
-                third_party: server_items + embedded_locals,
+                server_items: embedded_items,
+                third_party: embedded_items + embedded_locals,
             },
             manual_downloads: Vec::new(),
             curseforge_key_missing: false,

@@ -733,6 +733,29 @@ async fn server_overrides_troca_o_arquivo_do_pack_sem_diferenciar_maiusculas() {
 }
 
 #[tokio::test]
+async fn analise_conta_uma_vez_o_mod_trocado_por_server_overrides() {
+    let Some(w) = world().await else { return };
+    write(&w.root, "server-overrides/mods/Servidor.jar", b"OUTRO JAR");
+    let analysis = analyze_server_pack(
+        &w.root,
+        &ExportSource::Current,
+        None,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    // Só servidor, opcional e o bloqueado; mais o jar local e o da pasta.
+    assert_eq!(analysis.embedded.server_items, 3);
+    assert_eq!(analysis.embedded.third_party, 5);
+    // Pelo link, o installer ainda baixa os quatro.
+    assert_eq!(analysis.link.server_items, 4);
+    // O mesmo número de mods que o zip leva.
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    let jars = files.keys().filter(|path| path.starts_with("mods/"));
+    assert_eq!(jars.count(), analysis.embedded.third_party);
+}
+
+#[tokio::test]
 async fn pack_antigo_com_a_pasta_no_indice_nao_repete_arquivos() {
     let Some(w) = world().await else { return };
     // Feito fora do Warden: sem a regra, o `refresh` põe a pasta no índice.
