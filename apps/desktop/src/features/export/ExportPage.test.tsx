@@ -223,6 +223,47 @@ describe('Exportar (T19)', () => {
     ).toBeDefined();
   });
 
+  it('falha parcial do Limpar: conta e envia só o que ainda falta; Tentar de novo repete a lista', async () => {
+    const user = userEvent.setup();
+    const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
+    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    let left = [backup, saves];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: left, unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => {
+        left = [saves];
+        return ipcError(
+          makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+        );
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Não foi possível mandar saves para a Lixeira.',
+    );
+    // Só o que ainda está na pasta.
+    const paths = () => backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths);
+    const button = within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' });
+    // A mesma lista: com os que já saíram, o Rust ainda corrige o índice se for preciso.
+    await user.click(within(dialog).getByRole('button', { name: 'Tentar de novo' }));
+    await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+    expect(paths()).toEqual([
+      [backup.path, 'saves'],
+      [backup.path, 'saves'],
+    ]);
+    await user.click(button);
+    await waitFor(() => {
+      expect(paths()).toHaveLength(3);
+    });
+    expect(paths()[2]).toEqual(['saves']);
+  });
+
   it('Exportar em .zip: chama export_run com o formato e mostra o resultado com Mostrar o arquivo', async () => {
     const user = userEvent.setup();
     const { backend } = await openExport({

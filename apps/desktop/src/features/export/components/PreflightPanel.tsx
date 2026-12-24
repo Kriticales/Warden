@@ -107,6 +107,25 @@ function HygieneCleanup({
   const [selected, setSelected] = useState<ReadonlySet<string>>(
     () => new Set(items.map((item) => item.path)),
   );
+  // Só o que ainda está na lista: depois de uma falha parcial, `selected` ainda tem o que já saiu.
+  const pending = items.map((item) => item.path).filter((path) => selected.has(path));
+  // A tentativa que falhou, com o que já saiu da pasta (o backend ainda acerta o índice; ADR-0081)
+  // e sem o que foi desmarcado depois.
+  const retry = fix.isError ? fix.variables.paths.filter((path) => selected.has(path)) : [];
+  const clean = (paths: string[]) => {
+    fix.mutate(
+      { packId, paths },
+      {
+        onSuccess: (deleted) => {
+          showToast({
+            kind: 'ok',
+            title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
+          });
+          onDone();
+        },
+      },
+    );
+  };
   return (
     <DialogContent
       size="lg"
@@ -119,31 +138,32 @@ function HygieneCleanup({
           <Button
             variant="primary"
             loading={fix.isPending}
-            disabled={selected.size === 0}
+            disabled={pending.length === 0}
             onClick={() => {
-              fix.mutate(
-                { packId, paths: [...selected] },
-                {
-                  onSuccess: (deleted) => {
-                    showToast({
-                      kind: 'ok',
-                      title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
-                    });
-                    onDone();
-                  },
-                },
-              );
+              clean(pending);
             }}
           >
             {fix.isPending
               ? t('pack.limpando', { ns: 'packs' })
-              : t('pack.limpar', { ns: 'packs', count: selected.size })}
+              : t('pack.limpar', { ns: 'packs', count: pending.length })}
           </Button>
         </>
       }
     >
       <HygieneTable items={items} selected={selected} onSelectedChange={setSelected} />
-      {fix.isError ? <ErrorPanel compact error={fix.error} /> : null}
+      {fix.isError ? (
+        <ErrorPanel
+          compact
+          error={fix.error}
+          {...(retry.length > 0
+            ? {
+                onRetry: () => {
+                  clean(retry);
+                },
+              }
+            : {})}
+        />
+      ) : null}
     </DialogContent>
   );
 }
