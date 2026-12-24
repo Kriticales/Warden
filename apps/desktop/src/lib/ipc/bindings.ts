@@ -7578,8 +7578,8 @@ export type ProjectErrorCode =
 /**  A confirmação para apagar não corresponde ao nome do pack. */
 "TRASH_CONFIRMATION" | 
 /**
- *  A Lixeira do sistema recusou um item da limpeza, que continua na pasta do pack
- *  (parâmetro `path`; ADR-0081).
+ *  A Lixeira do sistema recusou um item da limpeza ou da remoção, que continua na pasta do
+ *  pack (parâmetro `path`; ADR-0081).
  */
 "TRASH_FAILED" | 
 /**  O item pedido não está no inventário do pack. */

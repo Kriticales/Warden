@@ -78,7 +78,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0075](0075-testes-longos-por-necessidade.md) | Os testes longos rodam por necessidade: rede toda semana, E2E e conformidade só com código novo, completo antes de publicar (muda a D9 e parte da 0022) | dono |
 | [0076](0076-compilacao-do-linux-na-vps.md) | O check do Linux (compilação e conferências) roda na VPS do dono; todos os testes, as chaves e o Windows ficam no GitHub (muda parte da 0022) | dono |
 | [0077](0077-publicar-o-instalador-da-ci.md) | A Release e a pré-versão publicam o instalador que a CI do `main` já testou, sem repetir o Windows (muda parte da 0075) | dono |
-| [0081](0081-limpeza-usa-a-lixeira.md) | O "Limpar" da higiene manda para a Lixeira do sistema o que o ponto de segurança não guarda; nunca apaga de vez | técnica |
+| [0081](0081-limpeza-usa-a-lixeira.md) | O "Limpar" da higiene manda para a Lixeira do sistema o que o ponto de segurança não guarda e nunca apaga de vez; o Remover faz o mesmo com o arquivo local que o `.gitignore` do pack exclui | técnica |
 | [0084](0084-tolerancia-de-versao-do-loader.md) | A análise das versões segue a tolerância do próprio loader (`VersionSupportMatrix`) | técnica |
 | [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
 | [0090](0090-modelo-forte-que-nao-atende.md) | Sobrecarga ou limite por minuto que continua no modelo forte do Gemini segue no mais leve, e as novas tentativas param nos 3 minutos (complementa a 0074) | técnica |
