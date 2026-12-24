@@ -198,10 +198,14 @@ describe('a Lixeira recusa um item (project.TRASH_FAILED)', () => {
     ]);
   });
 
-  it('desmarcar o recusado depois da falha o deixa fora da nova tentativa', async () => {
+  it('desmarcar o recusado o deixa fora da nova tentativa, que fecha sem aviso de "0 arquivo"', async () => {
     const user = userEvent.setup();
+    let attempts = 0;
     const { backend, disk } = renderAlert([BACKUP, LOGS], {
       pack_hygiene_fix: () => {
+        attempts += 1;
+        // O que sobrou para repetir já saiu na primeira: o Rust só confere o índice.
+        if (attempts > 1) return [];
         disk.items = [LOGS];
         return ipcError(trashFailed('logs'));
       },
@@ -218,6 +222,8 @@ describe('a Lixeira recusa um item (project.TRASH_FAILED)', () => {
         [BACKUP.path],
       ]);
     });
+    await closed();
+    expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
   });
 
   it('não fecha enquanto limpa, para a falha não se perder, e reabre sem o erro antigo', async () => {

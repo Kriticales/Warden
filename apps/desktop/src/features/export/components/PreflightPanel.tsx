@@ -117,10 +117,13 @@ function HygieneCleanup({
       { packId, paths },
       {
         onSuccess: (deleted) => {
-          showToast({
-            kind: 'ok',
-            title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
-          });
+          // Vazio: o que foi pedido já tinha saído da pasta (nova tentativa depois de uma falha).
+          if (deleted.length > 0) {
+            showToast({
+              kind: 'ok',
+              title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
+            });
+          }
           onDone();
         },
       },

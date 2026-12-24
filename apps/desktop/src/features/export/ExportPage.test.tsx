@@ -264,6 +264,42 @@ describe('Exportar (T19)', () => {
     expect(paths()[2]).toEqual(['saves']);
   });
 
+  it('nova tentativa sem nada a limpar fecha o diálogo sem aviso de "0 arquivo"', async () => {
+    const user = userEvent.setup();
+    const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
+    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    let left = [backup, saves];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: left, unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => {
+        // O que sobrou para repetir já saiu na primeira: o Rust só confere o índice.
+        if (left.length === 1) return [];
+        left = [saves];
+        return ipcError(
+          makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+        );
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+    const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Limpar saves' }));
+    await user.click(retry);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+      [backup.path, 'saves'],
+      [backup.path],
+    ]);
+    expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
+  });
+
   it('Exportar em .zip: chama export_run com o formato e mostra o resultado com Mostrar o arquivo', async () => {
     const user = userEvent.setup();
     const { backend } = await openExport({

@@ -99,10 +99,13 @@ function HygieneCleanup({
     // componente já tenha saído da tela, e o aviso aparece.
     fix.mutateAsync({ packId, paths }).then(
       (deleted) => {
-        showToast({
-          kind: 'ok',
-          title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
-        });
+        // Vazio: o que foi pedido já tinha saído da pasta (nova tentativa depois de uma falha).
+        if (deleted.length > 0) {
+          showToast({
+            kind: 'ok',
+            title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
+          });
+        }
         onDone();
       },
       // O erro aparece no diálogo (`fix.error`).
