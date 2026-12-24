@@ -1195,8 +1195,8 @@ pub(crate) fn send_impl(
     store.save(&conversation).map_err(|error| domain(&error))
 }
 
-/// Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama `ai_conversation_run` em
-/// seguida.
+/// Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama
+/// `ai_conversation_run` em seguida.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn ai_conversation_send(

@@ -104,8 +104,8 @@ export const commands = {
 	 */
 	aiConversationRun: (packId: PackId, conversationId: string) => typedError<null, AppError>(__TAURI_INVOKE("ai_conversation_run", { packId, conversationId })),
 	/**
-	 *  Acrescenta uma pergunta à conversa (sem rede); a interface chama `ai_conversation_run` em
-	 *  seguida.
+	 *  Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama
+	 *  `ai_conversation_run` em seguida.
 	 */
 	aiConversationSend: (packId: PackId, conversationId: string, text: string, mode: 
 /**  "Procurar rápido": o modelo estável mais econômico do provedor e menos consultas. */
@@ -144,7 +144,7 @@ export const commands = {
 	 */
 	aiStandaloneRun: (conversationId: string) => typedError<null, AppError>(__TAURI_INVOKE("ai_standalone_run", { conversationId })),
 	/**
-	 *  Acrescenta uma pergunta à conversa sem pack (sem rede); a interface chama
+	 *  Acrescenta uma pergunta à conversa sem pack, já redigida (sem rede); a interface chama
 	 *  `ai_standalone_run` em seguida.
 	 */
 	aiStandaloneSend: (conversationId: string, text: string, mode: 
