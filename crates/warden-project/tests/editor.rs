@@ -25,6 +25,7 @@ use warden_project::meta::{MetaUpdate, read_meta, update_meta};
 use warden_project::registry::Registry;
 use warden_project::remove::{direct_dependencies, removal_plan, remove};
 use warden_project::side::{SideChoice, set_sides};
+use warden_versioning::{PackRepo, Snapshot};
 
 const SODIUM_PROJECT: &str =
     include_str!("../../warden-modrinth/tests/fixtures/http/2026-10-04-project-sodium.json");
@@ -701,6 +702,63 @@ async fn ca_t06_04_remover_apaga_o_pw_toml_e_a_entrada_do_indice() {
     .await
     .unwrap_err();
     assert_eq!(error.code, Code::ItemNotFound);
+}
+
+/// ARCHITECTURE §11: remover dois ou mais itens guarda antes um ponto de segurança, com o que
+/// ainda não estava em versão nenhuma (como um jar posto à mão).
+#[tokio::test]
+async fn remover_dois_itens_cria_antes_um_ponto_de_seguranca() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli) = real_pack(temp.path(), binary, 3).await;
+    write(&pack, "mods/solto.jar", "conteúdo");
+    let cancel = CancellationToken::new();
+    let repo = PackRepo::open(&pack).unwrap();
+
+    // Um item só fica fora da lista da ARCHITECTURE, mesmo pedido duas vezes.
+    let one = "mods/mod00.pw.toml".to_owned();
+    remove(&pack, &[one.clone(), one], &cli, &cancel)
+        .await
+        .unwrap();
+    assert!(repo.safety_points().unwrap().is_empty());
+
+    let paths = ["mods/mod01.pw.toml".to_owned(), "mods/solto.jar".to_owned()];
+    let removed = remove(&pack, &paths, &cli, &cancel).await.unwrap();
+    assert_eq!(removed, paths);
+    let points = repo.safety_points().unwrap();
+    assert_eq!(points.len(), 1, "{points:?}");
+    assert_eq!(points[0].reason, "antes de remover 2 itens");
+    let kept = repo
+        .files_at(&Snapshot::SafetyPoint(points[0].name.clone()))
+        .unwrap();
+    for path in &paths {
+        assert!(!pack.join(path).exists(), "{path}");
+        assert!(kept.contains(path), "{path} fora do ponto: {kept:?}");
+    }
+}
+
+/// Sem poder guardar o ponto (repositório no meio de um merge), nada é apagado.
+#[tokio::test]
+async fn remover_varios_com_merge_em_andamento_recusa_sem_apagar() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli) = real_pack(temp.path(), binary, 2).await;
+    write(
+        &pack,
+        ".git/MERGE_HEAD",
+        "0123456789abcdef0123456789abcdef01234567\n",
+    );
+    let paths = [
+        "mods/mod00.pw.toml".to_owned(),
+        "mods/mod01.pw.toml".to_owned(),
+    ];
+    let error = remove(&pack, &paths, &cli, &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::ReadOnly);
+    for path in &paths {
+        assert!(pack.join(path).is_file(), "{path}");
+    }
 }
 
 #[tokio::test]

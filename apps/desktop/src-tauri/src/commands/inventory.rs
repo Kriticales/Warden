@@ -248,7 +248,12 @@ pub(crate) async fn items_remove(
 ) -> Result<Vec<String>, AppError> {
     let cli = packwiz(&state)?;
     let removed = remove_impl(&state, &cli, pack_id, &paths).await?;
-    notify_changed(&app, pack_id, vec![PackArea::Inventory]);
+    let mut areas = vec![PackArea::Inventory];
+    if removed.len() > 1 {
+        // Remover vários cria um ponto de segurança, que o Histórico lista.
+        areas.push(PackArea::History);
+    }
+    notify_changed(&app, pack_id, areas);
     Ok(removed)
 }
 

@@ -1236,7 +1236,7 @@ pub async fn apply(
         });
     }
     let safety_point = safety_author
-        .map(|author| create_safety_point(root, author))
+        .map(|author| create_safety_point(root, &SafetyReason::UpdateAll, author))
         .transpose()?;
     tx.commit(packwiz, cancel).await?;
     Ok(AppliedUpdates {
@@ -1303,17 +1303,18 @@ fn new_metafile(
     }
 }
 
-/// O ponto de segurança de "Atualizar todos" (ARCHITECTURE §11). Devolve o nome.
-fn create_safety_point(root: &Path, author: &str) -> Result<String> {
+/// Grava um ponto de segurança do pack (ARCHITECTURE §11) e devolve o nome. Recusa com
+/// [`Code::ReadOnly`] se o repositório está em estado especial.
+pub(crate) fn create_safety_point(
+    root: &Path,
+    reason: &SafetyReason,
+    author: &str,
+) -> Result<String> {
     let repo = PackRepo::open(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     repo.check_writable()
         .map_err(|e| Error::new(Code::ReadOnly, e.to_string()))?;
     let point = repo
-        .create_safety_point(
-            &SafetyReason::UpdateAll,
-            &Identity::for_pack(author, None),
-            Moment::now_utc(),
-        )
+        .create_safety_point(reason, &Identity::for_pack(author, None), Moment::now_utc())
         .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     Ok(point.name)
 }

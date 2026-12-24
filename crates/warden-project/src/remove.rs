@@ -9,11 +9,14 @@ use std::path::Path;
 use serde::Serialize;
 use warden_core::CancellationToken;
 use warden_modrinth::{DependencyType, ModrinthClient};
+use warden_packwiz::read_pack;
 use warden_packwiz_cli::Packwiz;
+use warden_versioning::SafetyReason;
 
 use crate::inventory::{Inventory, InventoryItem, ItemSource, ItemState, modrinth_versions, scan};
 use crate::orphans::OrphanOffer;
 use crate::transaction::PackTransaction;
+use crate::updates::create_safety_point;
 use crate::{Error, ProjectErrorCode as Code, Result};
 
 /// Um item que será removido.
@@ -192,8 +195,11 @@ pub fn removal_plan(
 
 /// Apaga os itens (o `.pw.toml`, o arquivo local indexado ou o arquivo fora do índice) numa
 /// única transação, e o `packwiz refresh` atualiza o índice. Devolve os arquivos apagados.
+/// Com dois ou mais itens, cria antes um ponto de segurança (ARCHITECTURE §11).
 ///
-/// Erro [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário.
+/// Erros: [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário;
+/// [`Code::ReadOnly`] se o repositório do pack não aceita o ponto de segurança agora (merge em
+/// andamento, HEAD destacado). Nos dois casos nada é apagado.
 pub async fn remove(
     root: &Path,
     paths: &[String],
@@ -214,6 +220,11 @@ pub async fn remove(
     let mut tx = PackTransaction::new(root.to_path_buf());
     for file in &files {
         tx.delete(file)?;
+    }
+    if files.len() > 1 {
+        let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
+        let reason = SafetyReason::RemoveItems { count: files.len() };
+        create_safety_point(root, &reason, &pack.pack.value.author)?;
     }
     tx.commit(packwiz, cancel).await
 }
