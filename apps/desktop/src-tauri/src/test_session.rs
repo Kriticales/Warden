@@ -283,6 +283,17 @@ impl TestSessions {
         self.lock().as_ref().map(|active| active.state.clone())
     }
 
+    /// Confere que nada usa a instância do pack: teste em preparação, jogo aberto (sozinho ou
+    /// com o servidor local) ou busca do culpado, que também se registram aqui. A trava do pack
+    /// não responde isso: ela só dura a cópia (ARCHITECTURE §15). Erros:
+    /// `app.GAME_ALREADY_RUNNING`.
+    pub(crate) fn ensure_closed(&self, pack_id: PackId) -> Result<(), AppError> {
+        match self.current().filter(|game| game.pack_id == pack_id) {
+            Some(game) => Err(already_running(&game)),
+            None => Ok(()),
+        }
+    }
+
     /// As linhas do console do teste ativo do pack (vazio sem teste ativo nesse pack).
     pub(crate) fn live_console(&self, pack_id: PackId) -> Vec<ConsoleLine> {
         self.lock()

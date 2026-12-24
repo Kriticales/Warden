@@ -274,11 +274,7 @@ pub(crate) async fn instance_delete_worlds(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<u32, AppError> {
-    if let Some(game) = state.tests.current().filter(|game| game.pack_id == pack_id) {
-        return Err(AppError::new(AppErrorCode::GameAlreadyRunning)
-            .with_param("packId", game.pack_id.to_string())
-            .with_param("packName", game.pack_name));
-    }
+    state.tests.ensure_closed(pack_id)?;
     let saves = InstanceDirs::for_pack(&state.paths, pack_id)
         .game_dir
         .join("saves");

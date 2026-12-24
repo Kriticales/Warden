@@ -173,7 +173,8 @@ pub(crate) fn write_test_settings(
 }
 
 /// "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste.
-/// Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica.
+/// Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica. Recusado com um teste, o
+/// servidor local ou a busca do culpado do pack em andamento (`app.GAME_ALREADY_RUNNING`).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instance_recreate(
@@ -181,8 +182,20 @@ pub(crate) async fn instance_recreate(
     pack_id: PackId,
     keep_worlds: bool,
 ) -> Result<(), AppError> {
+    recreate_impl(&state, pack_id, keep_worlds).await
+}
+
+async fn recreate_impl(
+    state: &AppState,
+    pack_id: PackId,
+    keep_worlds: bool,
+) -> Result<(), AppError> {
     state.packs.get(pack_id).map_err(domain)?;
+    // Antes da trava, para responder na hora (a cópia do pack para o teste pode segurá-la por minutos);
+    // e de novo com ela, porque um teste pode ter começado durante a espera.
+    state.tests.ensure_closed(pack_id)?;
     let _lock = state.locks.write(pack_id).await;
+    state.tests.ensure_closed(pack_id)?;
     let instance = state.paths.instance_dir(pack_id);
     tauri::async_runtime::spawn_blocking(move || recreate_instance(&instance, keep_worlds))
         .await
@@ -234,11 +247,13 @@ fn remove_any(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     use warden_project::registry::PackRecord;
 
     use super::*;
-    use crate::error::ErrorCode;
+    use crate::error::{AppErrorCode, ErrorCode};
+    use crate::events::{GamePhase, GameState};
     use crate::state::tests::test_state;
 
     fn register(state: &AppState, root: &Path) -> PackId {
@@ -436,5 +451,128 @@ mod tests {
         assert!(!instance.exists());
         // Sem instância, não há o que fazer.
         recreate_instance(&instance, false).unwrap();
+    }
+
+    /// Os arquivos que o teste, o servidor local e a busca do culpado usam na instância.
+    const INSTANCE_FILES: [&str; 6] = [
+        "minecraft/mods/jei.jar",
+        "minecraft/config/jei.toml",
+        "minecraft/saves/Mundo de teste/level.dat",
+        "server/server.properties",
+        "state/sessions/2026-12-24_10-00-00/session.json",
+        "state/bisect.json",
+    ];
+
+    fn write_instance(state: &AppState, pack_id: PackId) -> std::path::PathBuf {
+        let instance = state.paths.instance_dir(pack_id);
+        for file in INSTANCE_FILES {
+            let path = instance.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        instance
+    }
+
+    fn missing_files(instance: &Path) -> Vec<&'static str> {
+        INSTANCE_FILES
+            .into_iter()
+            .filter(|file| !instance.join(file).is_file())
+            .collect()
+    }
+
+    fn game(pack_id: PackId, phase: GamePhase) -> GameState {
+        GameState {
+            pack_id,
+            pack_name: "Vale Sereno".into(),
+            state: phase,
+            session_id: None,
+            operation_id: None,
+            profile: None,
+            started_at_ms: 0,
+        }
+    }
+
+    fn assert_refused(result: Result<(), AppError>, pack_id: PackId) {
+        let error = result.expect_err("recriar tem de ser recusado");
+        assert_eq!(error.code, ErrorCode::App(AppErrorCode::GameAlreadyRunning));
+        assert_eq!(error.params["packId"], pack_id.to_string());
+        assert_eq!(error.params["packName"], "Vale Sereno");
+    }
+
+    /// Teste em preparação, jogo aberto (sozinho ou com o servidor local) e busca do culpado
+    /// usam a instância: recriar é recusado e nenhum arquivo some.
+    #[tokio::test]
+    async fn recriar_instancia_e_recusado_com_a_instancia_em_uso() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = register(&state, &dir.path().join("pack"));
+        let instance = write_instance(&state, id);
+
+        for phase in [
+            GamePhase::Preparing,
+            GamePhase::Running,
+            GamePhase::Bisecting,
+        ] {
+            let guard = state
+                .tests
+                .begin(game(id, phase), Arc::new(|_| {}))
+                .unwrap();
+            for keep_worlds in [true, false] {
+                let result = recreate_impl(&state, id, keep_worlds).await;
+                assert_eq!(missing_files(&instance), [""; 0], "{phase:?}");
+                assert_refused(result, id);
+            }
+            drop(guard);
+        }
+
+        // Com o jogo fechado, volta a funcionar.
+        recreate_impl(&state, id, false).await.unwrap();
+        assert!(!instance.exists());
+    }
+
+    /// O jogo de outro pack não usa esta instância.
+    #[tokio::test]
+    async fn recriar_instancia_funciona_com_o_jogo_de_outro_pack_aberto() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = register(&state, &dir.path().join("pack"));
+        let instance = write_instance(&state, id);
+        let _guard = state
+            .tests
+            .begin(game(PackId::new(), GamePhase::Running), Arc::new(|_| {}))
+            .unwrap();
+        recreate_impl(&state, id, true).await.unwrap();
+        assert!(
+            instance
+                .join("minecraft/saves/Mundo de teste/level.dat")
+                .is_file()
+        );
+        assert!(!instance.join("state").exists());
+    }
+
+    /// Um teste que começou enquanto o comando esperava a trava do pack (por exemplo, a cópia
+    /// de outro teste) também impede a remoção.
+    #[tokio::test]
+    async fn recriar_instancia_confere_de_novo_depois_de_esperar_a_trava() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = register(&state, &dir.path().join("pack"));
+        let instance = write_instance(&state, id);
+
+        let copying = state.locks.read(id).await;
+        let mut recreate = Box::pin(recreate_impl(&state, id, false));
+        // A primeira conferência passa (nada aberto) e o comando fica na fila da trava.
+        let waiting =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(recreate.as_mut().poll(cx))).await;
+        assert!(waiting.is_pending());
+        let _guard = state
+            .tests
+            .begin(game(id, GamePhase::Preparing), Arc::new(|_| {}))
+            .unwrap();
+        drop(copying);
+
+        let result = recreate.await;
+        assert_eq!(missing_files(&instance), [""; 0]);
+        assert_refused(result, id);
     }
 }

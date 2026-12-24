@@ -726,7 +726,8 @@ export const commands = {
 	packTestSettingsGet: (packId: PackId) => typedError<TestSettingsView, AppError>(__TAURI_INVOKE("pack_test_settings_get", { packId })),
 	/**
 	 *  "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste.
-	 *  Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica.
+	 *  Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica. Recusado com um teste, o
+	 *  servidor local ou a busca do culpado do pack em andamento (`app.GAME_ALREADY_RUNNING`).
 	 */
 	instanceRecreate: (packId: PackId, keepWorlds: boolean) => typedError<null, AppError>(__TAURI_INVOKE("instance_recreate", { packId, keepWorlds })),
 	/**
