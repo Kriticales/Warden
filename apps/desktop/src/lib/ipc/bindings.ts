@@ -4862,7 +4862,10 @@ export type ImportPendingReason =
 "unknownSide" | 
 /**  Opcional no modpack: entrou opcional e marcado. */
 "optional" | 
-/**  Opcional desligado no modpack: entrou opcional e desmarcado. */
+/**
+ *  Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+ *  entrou opcional e desmarcado.
+ */
 "optionalDisabled" | 
 /**  Veio de `client-overrides/`: entrou para todos. */
 "clientOverride" | 
@@ -4935,7 +4938,10 @@ export type ImportReviewReason =
 "unknownSide" | 
 /**  Opcional no modpack: entra opcional e marcado. */
 "optional" | 
-/**  Opcional desligado no zip da CurseForge. */
+/**
+ *  Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+ *  entra opcional e desmarcado.
+ */
 "optionalDisabled" | 
 /**  Veio de `client-overrides/`: entra para todos. */
 "clientOverride";
