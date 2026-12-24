@@ -35,6 +35,7 @@ import { ANTHROPIC_E2E_KEY, ANTHROPIC_E2E_MODEL } from './mock-server/anthropic'
 import { GEMINI_E2E_KEY } from './mock-server/gemini';
 import { OPENAI_E2E_KEY } from './mock-server/openai';
 import { openOrImport } from './open-or-import';
+import { clickStable } from './steps';
 import { dismissToasts } from './toasts';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
@@ -148,14 +149,6 @@ async function axeAfterToasts(): Promise<string[]> {
 
 async function waitHeading(text: string, timeout = 60_000): Promise<void> {
   await $(`h1*=${text}`).waitForDisplayed({ timeout });
-}
-
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
 }
 
 const keyItem = (kind: string) => $(`[data-testid="chave-${kind}"]`);

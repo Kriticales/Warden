@@ -28,6 +28,7 @@ import { GEMINI_E2E_KEY } from './mock-server/gemini';
 import { OPENAI_E2E_KEY, OPENAI_E2E_MODEL } from './mock-server/openai';
 import { MCLOGS_E2E_ID, PASTEBIN_E2E_ID } from './mock-server/paste';
 import { useProviderFirst } from './keys';
+import { clickStable } from './steps';
 import { dismissToasts } from './toasts';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
@@ -87,14 +88,6 @@ async function screenshot(name: string): Promise<void> {
 
 async function waitHeading(text: string, timeout = 60_000): Promise<void> {
   await $(`h1*=${text}`).waitForDisplayed({ timeout });
-}
-
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
 }
 
 /** Texto completo de um elemento (inclusive o que está fora da tela ou recolhido). */
