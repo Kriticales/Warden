@@ -12,8 +12,12 @@ use crate::{ConfigDocument, MAX_STRUCTURED_BYTES};
 /// 8 MB o arquivo é indexado por linha, como no editor de texto.
 pub(crate) const MAX_INDEXED_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Texto guardado de um valor ou de uma linha (o resto é cortado com "…").
-const MAX_FIELD_CHARS: usize = 300;
+/// Teto do texto guardado de um valor ou de uma linha, e portanto do que a busca enxerga (o
+/// resto é cortado com "…"). Uma lista inteira é um valor só, então o teto fica bem acima
+/// das listas reais (alguns milhares de caracteres) e serve só para um JSON minificado ou uma
+/// linha de megabytes não incharem o índice. O trecho mostrado na tela é recortado à parte
+/// (`matcher::marked`).
+const MAX_FIELD_CHARS: usize = 64 * 1024;
 
 /// Texto guardado de um comentário.
 const MAX_COMMENT_CHARS: usize = 1_000;
@@ -216,7 +220,7 @@ mod tests {
 
     #[test]
     fn textos_longos_sao_cortados() {
-        let long = "x".repeat(400);
+        let long = "x".repeat(MAX_FIELD_CHARS + 100);
         let (_, entries) = extract("notas.txt", long.as_bytes());
         let text = entries[0].text.as_ref().unwrap();
         assert_eq!(text.text.chars().count(), MAX_FIELD_CHARS + 1);
