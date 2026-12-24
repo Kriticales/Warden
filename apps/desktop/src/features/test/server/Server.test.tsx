@@ -439,6 +439,20 @@ describe('resultado por lado (SPEC T27 passo 4; CA-T27-04)', () => {
     expect(clientOnlyText(['Jade'], 1)).toBe('1 mod só de cliente fica de fora: Jade.');
   });
 
+  it.each([
+    ['travou antes do "Done"', 'crashed', null, 'o servidor travou antes de ficar pronto.'],
+    ['ficou pronto e fechou', 'closedNormally', 42, 'o servidor fechou antes.'],
+    ['ficou pronto e travou', 'crashed', 42, 'o servidor fechou antes.'],
+    ['foi encerrado antes do "Done"', 'stoppedByUser', null, 'o servidor fechou antes.'],
+  ] as const)(
+    'jogo que não abriu porque o servidor %s: não contradiz o lado do servidor',
+    (_when, outcome, readyMs, reason) => {
+      expect(gameSideText(makeSide({ game: 'notOpened', outcome, readyMs }))).toBe(
+        `Não abriu: ${reason}`,
+      );
+    },
+  );
+
   it('separa as linhas do servidor das do jogo e as etapas por modo', () => {
     const lines = [
       wardenLine('console.abrindo', {}),
