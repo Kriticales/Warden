@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::Loader;
 use crate::version::fabric::{FabricVersion, VersionPredicate};
 use crate::version::maven::{MavenFlavor, MavenRange};
 
@@ -144,6 +145,16 @@ impl VersionRange {
         }
     }
 
+    /// `true` se a faixa Maven aceita alguma das versões que o loader tolera (um dos campos de
+    /// [`LoaderTolerance`]).
+    #[must_use]
+    pub fn tolerates(&self, versions: &[&str], flavor: MavenFlavor) -> bool {
+        matches!(self, Self::Maven { .. })
+            && versions
+                .iter()
+                .any(|version| self.matches_with(version, flavor) == Ok(true))
+    }
+
     /// `true` se o `mcversion` declarado é da mesma linha do Minecraft que `version` (1.12.1 e
     /// 1.12.2), mesmo em outra correção. Sempre `false` nas faixas que o loader confere.
     #[must_use]
@@ -154,6 +165,37 @@ impl VersionRange {
             return false;
         };
         LegacyRelease::all_in(declared).any(|release| release.minor == target.minor)
+    }
+}
+
+/// Versões que o loader aceita no lugar da instalada quando a faixa do mod recusa a verdadeira.
+///
+/// É a `VersionSupportMatrix` do Forge e do NeoForge (ADR-0084): na 1.21.1, por exemplo, o mod
+/// que declara `[1.21,1.21.1)` carrega. Vale só para as faixas Maven dos descritores deles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LoaderTolerance {
+    /// Outras versões do Minecraft (dependência `minecraft`).
+    pub minecraft: &'static [&'static str],
+    /// Outras versões do loader (dependência `forge` ou `neoforge`).
+    pub loader: &'static [&'static str],
+}
+
+impl LoaderTolerance {
+    /// A tolerância de um loader numa versão do Minecraft; vazia quando ele não tem nenhuma.
+    #[must_use]
+    pub fn of(loader: Loader, minecraft: &str) -> Self {
+        let (minecraft, loader): (&[&str], &[&str]) = match (loader, minecraft) {
+            (Loader::NeoForge, "1.21.1") => (&["1.21"], &["21.0.166"]),
+            (Loader::NeoForge, "1.21.8") => (&["1.21.7"], &["21.7.26-beta"]),
+            (Loader::Forge, "1.16.4" | "1.16.5") => {
+                (&["1.16.3", "1.16.4"], &["34.1.42", "35.1.37"])
+            }
+            (Loader::Forge, "1.19.2") => (&["1.19.1"], &["42.0.9"]),
+            (Loader::Forge, "1.20.1") => (&[], &["47.1.79"]),
+            (Loader::Forge, "1.21.1") => (&["1.21"], &["51.0.33"]),
+            _ => (&[], &[]),
+        };
+        Self { minecraft, loader }
     }
 }
 
@@ -269,6 +311,22 @@ mod tests {
         ] {
             assert!(!accepts(text, version), "{text} em {version}");
         }
+    }
+
+    #[test]
+    fn tolerancia_e_so_da_versao_e_do_loader_certos() {
+        let flavor = MavenFlavor::default();
+        let old = VersionRange::maven("[1.21,1.21.1)");
+        let tolerated = |loader, minecraft| {
+            old.tolerates(LoaderTolerance::of(loader, minecraft).minecraft, flavor)
+        };
+        assert!(tolerated(Loader::NeoForge, "1.21.1"));
+        assert!(tolerated(Loader::Forge, "1.21.1"));
+        assert!(!tolerated(Loader::NeoForge, "1.21.4"));
+        assert!(!tolerated(Loader::Fabric, "1.21.1"));
+        assert!(!VersionRange::fabric("1.21").tolerates(&["1.21"], flavor));
+        // Faixa inválida não é tolerada.
+        assert!(!VersionRange::maven("[1.21").tolerates(&["1.21"], flavor));
     }
 
     #[test]

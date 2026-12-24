@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use warden_jarmeta::{
-    DependencyKind, DescriptorKind, Environment, Loader, MavenFlavor, ModMetadata, Side as JarSide,
-    VersionRange,
+    DependencyKind, DescriptorKind, Environment, Loader, LoaderTolerance, MavenFlavor, ModMetadata,
+    Side as JarSide, VersionRange,
 };
 use warden_packwiz::Side;
 
@@ -634,28 +634,33 @@ fn inspect_mod(
         Loader::NeoForge => MavenFlavor::for_neoforge(&input.pack.loader_version),
         _ => MavenFlavor::default(),
     };
-    for (range, version, rule) in [
+    let tolerance = LoaderTolerance::of(input.pack.loader, &input.pack.minecraft);
+    for (range, version, tolerated, rule) in [
         (
             meta.minecraft.as_ref(),
             for_fabric(
                 &input.pack.minecraft,
                 input.pack.minecraft_release_target.as_deref(),
             ),
+            tolerance.minecraft,
             "E_MCVERSION",
         ),
         (
             meta.loader_version.as_ref(),
             Some(input.pack.loader_version.clone()),
+            tolerance.loader,
             "E_LOADERVERSION",
         ),
         (
             meta.java.as_ref(),
             Some(input.pack.java_major.to_string()),
+            Default::default(),
             "E_JAVA",
         ),
     ] {
         if let (Some(range), Some(version)) = (range, version)
             && matches_range(range, &version, flavor) == Some(false)
+            && !range.tolerates(tolerated, flavor)
         {
             if rule == "E_MCVERSION"
                 && m.item

@@ -163,3 +163,42 @@ fn mcversion_de_outra_linha_continua_erro_e_de_outra_correcao_e_aviso() {
         assert_eq!(wrong[0].severity(), severity, "{text}");
     }
 }
+
+/// JEI, Iris e `XaeroPlus` para NeoForge 1.21.1 declaram `[1.21,1.21.1)`: o loader aceita na
+/// 1.21.1 os mods da 1.21.
+#[test]
+fn faixa_da_1_21_serve_no_neoforge_1_21_1() {
+    for name in ["jei", "iris", "xaeroplus"] {
+        let jar = corpus(&format!("neoforge-1.21.1-{name}"));
+        for rule in ["E_MCVERSION", "E_LOADERVERSION"] {
+            let wrong = found(neoforge_1211(), vec![jar.clone()], rule);
+            assert!(wrong.is_empty(), "{name}: {wrong:?}");
+        }
+    }
+    let mut old = item("antigo", Loader::NeoForge);
+    old.jar.as_mut().unwrap().mods[0].loader_version = Some(VersionRange::maven("[21.0,21.1)"));
+    let wrong = found(neoforge_1211(), vec![old], "E_LOADERVERSION");
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn faixa_que_o_loader_recusa_continua_erro() {
+    let with_range = |range: &str| {
+        let mut item = item("outro", Loader::NeoForge);
+        item.jar.as_mut().unwrap().mods[0].minecraft = Some(VersionRange::maven(range));
+        item
+    };
+    for range in ["[1.20.1]", "[1.21.4,)"] {
+        let wrong = found(neoforge_1211(), vec![with_range(range)], "E_MCVERSION");
+        assert_eq!(wrong.len(), 1, "{range}: {wrong:?}");
+        assert_eq!(wrong[0].severity(), Severity::Error);
+    }
+    // A tolerância é da 1.21.1, não de qualquer versão.
+    let pack = context(Loader::NeoForge, "1.21.4", "21.4.156", 21);
+    let wrong = found(pack, vec![with_range("[1.21,1.21.1)")], "E_MCVERSION");
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    let mut newer = item("novo", Loader::NeoForge);
+    newer.jar.as_mut().unwrap().mods[0].loader_version = Some(VersionRange::maven("[22,)"));
+    let wrong = found(neoforge_1211(), vec![newer], "E_LOADERVERSION");
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+}

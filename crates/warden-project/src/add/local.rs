@@ -339,6 +339,17 @@ fn loader_problem(jar: &JarMetadata, target: &PackTarget) -> Option<Incompatibil
     })
 }
 
+/// As outras versões do Minecraft cujos mods o loader do pack aceita (NeoForge 1.21.1 e a 1.21).
+fn tolerated_minecraft(target: &PackTarget) -> &'static [&'static str] {
+    target
+        .loaders
+        .first()
+        .and_then(|loader| jar_loader(*loader))
+        .map_or(&[], |loader| {
+            warden_jarmeta::LoaderTolerance::of(loader, &target.minecraft).minecraft
+        })
+}
+
 /// O mod principal do jar para o pack: o do loader do pack ou o primeiro.
 fn main_mod<'a>(
     jar: &'a JarMetadata,
@@ -422,6 +433,10 @@ fn read_content(bytes: &[u8], file_name: &str, target: &PackTarget) -> Content {
                 .game_versions
                 .iter()
                 .any(|version| range.matches(version).unwrap_or(true))
+            && !range.tolerates(
+                tolerated_minecraft(target),
+                warden_jarmeta::MavenFlavor::default(),
+            )
         {
             incompatible.push(Incompatibility::Minecraft {
                 accepts: range_text(range),
@@ -1017,12 +1032,14 @@ mod tests {
             "META-INF/neoforge.mods.toml",
             corpus("neoforge-1.21.1-jei/META-INF/neoforge.mods.toml").as_bytes(),
         )]);
-        // O JEI real para NeoForge "1.21.1" declara `[1.21, 1.21.1)`: o mesmo que o diagnóstico
-        // apontaria (`E_MCVERSION`). Num pack 1.21 ele serve.
-        let report = read_content(&neoforge, "jei.jar", &target("1.21", Loader::NeoForge));
-        assert_eq!(report.mod_info.as_ref().unwrap().loaders, ["neoforge"]);
-        assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
-        let report = read_content(&neoforge, "jei.jar", &target("1.21.1", Loader::NeoForge));
+        // O JEI real para NeoForge "1.21.1" declara `[1.21, 1.21.1)`: o loader da 1.21.1 aceita
+        // também os mods da 1.21.
+        for minecraft in ["1.21", "1.21.1"] {
+            let report = read_content(&neoforge, "jei.jar", &target(minecraft, Loader::NeoForge));
+            assert_eq!(report.mod_info.as_ref().unwrap().loaders, ["neoforge"]);
+            assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
+        }
+        let report = read_content(&neoforge, "jei.jar", &target("1.21.4", Loader::NeoForge));
         assert!(matches!(
             report.incompatible[..],
             [Incompatibility::Minecraft { .. }]
