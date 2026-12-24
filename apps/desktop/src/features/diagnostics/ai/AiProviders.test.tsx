@@ -12,7 +12,8 @@
  * - o modo por pergunta (ADR-0064): "Procurar rápido | Procurar a fundo" na Nova conversa e no
  *   campo de pergunta, só no Claude e na OpenAI, indo em `mode` para o backend; no Gemini não
  *   aparece e `mode` vai nulo;
- * - os erros na frase do provedor da conversa.
+ * - os erros na frase do provedor da conversa, sempre com "Tentar de novo": corrigida a chave, a
+ *   cobrança ou o modelo, a mesma conversa continua.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -355,6 +356,77 @@ describe('a conversa e o provedor em que começou (CA-T14-21, CA-T14-24)', () =>
     const alert = screen.getByRole('alert');
     expect(within(alert).getByText(text)).toBeDefined();
     if (provider !== 'gemini') expect(alert.textContent).not.toMatch(/plano gratuito|Google/);
+  });
+
+  it.each([
+    ['KEY_INVALID', failure('KEY_INVALID', { status: '401' })],
+    ['NOT_CONFIGURED', { ...failure('NOT_CONFIGURED', { name: 'openai' }), domain: 'secrets' }],
+    [
+      'PROVIDER_KEY_MISSING',
+      failure('PROVIDER_KEY_MISSING', { provider: 'openai', providerName: 'OpenAI' }),
+    ],
+    ['BILLING', failure('BILLING', { status: '402' })],
+    ['NO_MODEL', failure('NO_MODEL')],
+    [
+      'PROVIDER_NO_MODEL',
+      failure('PROVIDER_NO_MODEL', { provider: 'openai', providerName: 'OpenAI' }),
+    ],
+  ])(
+    'parou por %s: Configurações para corrigir e Tentar de novo para continuar a mesma conversa',
+    async (_code, stopped) => {
+      let answered = false;
+      const { backend, url } = setup({
+        handlers: {
+          ai_conversation_get: () =>
+            makeView({
+              provider: 'openai',
+              summary: makeSummary({ state: answered ? 'answered' : 'failed' }),
+              turns: [answered ? makeTurn() : makeTurn({ answer: null, failure: stopped })],
+            }),
+          // Com o problema corrigido, o backend responde a mesma pergunta.
+          ai_conversation_run: () => {
+            answered = true;
+            return null;
+          },
+        },
+      });
+      await openConversation(url);
+      const alert = screen.getByRole('alert');
+      expect(
+        within(alert).getByRole('link', { name: 'Abrir Configurações' }).getAttribute('href'),
+      ).toBe('/configuracoes/chaves?chave=openai');
+      const user = userEvent.setup();
+      await user.click(within(alert).getByRole('button', { name: 'Tentar de novo' }));
+      await screen.findByRole('article', { name: 'Resposta do Sculk' });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(backend.callsOf('ai_conversation_run')).toHaveLength(1);
+      expect(backend.callsOf('ai_conversation_send')).toHaveLength(0);
+      // Com a resposta, o campo aceita a próxima pergunta.
+      await user.type(screen.getByRole('textbox', { name: 'Pergunte mais ao Sculk' }), 'E agora?');
+      expect(screen.getByRole('button', { name: 'Enviar' }).getAttribute('aria-disabled')).toBe(
+        'false',
+      );
+    },
+  );
+
+  it('pedido recusado pelo provedor: Tentar de novo, como a frase manda, sem o caminho para Configurações', async () => {
+    const { backend, url } = setup({
+      handlers: {
+        ai_conversation_get: () =>
+          makeView({
+            provider: 'openai',
+            summary: makeSummary({ state: 'failed' }),
+            turns: [makeTurn({ answer: null, failure: failure('REJECTED', { status: '400' }) })],
+          }),
+      },
+    });
+    await openConversation(url);
+    const alert = screen.getByRole('alert');
+    expect(within(alert).queryByRole('link', { name: 'Abrir Configurações' })).toBeNull();
+    await userEvent.setup().click(within(alert).getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(backend.callsOf('ai_conversation_run')).toHaveLength(1);
+    });
   });
 });
 

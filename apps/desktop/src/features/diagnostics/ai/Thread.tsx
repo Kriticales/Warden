@@ -735,6 +735,11 @@ function ManualProposal({
   );
 }
 
+/**
+ * O erro que parou a pergunta. "Tentar de novo" aparece em todo erro, mesmo sem `retryable`: a
+ * pergunta sem resposta bloqueia o campo, então este botão é a única forma de continuar a conversa
+ * depois de corrigir a chave, a cobrança ou o modelo.
+ */
 function Failure({
   view,
   turn,
@@ -755,18 +760,18 @@ function Failure({
     code === 'KEY_INVALID' ||
     code === 'NOT_CONFIGURED' ||
     code === 'PROVIDER_KEY_MISSING' ||
-    code === 'NO_MODEL';
+    code === 'BILLING' ||
+    code === 'NO_MODEL' ||
+    code === 'PROVIDER_NO_MODEL';
   return (
     <Alert
       kind="danger"
       title={aiErrorMessage(toAppError(error), view.provider)}
       actions={
         <>
-          {turn.failure.retryable || code === 'QUOTA_EXCEEDED' ? (
-            <Button size="sm" onClick={onRetry}>
-              {t('erro.tentar')}
-            </Button>
-          ) : null}
+          <Button size="sm" onClick={onRetry}>
+            {t('erro.tentar')}
+          </Button>
           {settingsLink ? (
             <Button size="sm" variant="ghost" asChild>
               <Link
