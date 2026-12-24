@@ -34,7 +34,7 @@ use warden_instance::InstanceDirs;
 use warden_project::search::SourceId;
 
 use self::crash::CrashDiagnosis;
-use self::input::{build_input, read_snapshot};
+use self::input::{CheckTarget, build_input, read_snapshot};
 use self::report::{
     CheckPass, DiagnosticsReport, ItemNames, apply_ignored, load_report, read_ignored,
     modrinth_dependency_ids, report_finding, sort_findings, store_report, write_ignored,
@@ -166,15 +166,28 @@ fn now_ms() -> u64 {
         })
 }
 
-/// Confere o pack numa passagem e grava o relatório como o último do pack.
+/// Confere o pack numa passagem, para o próximo teste normal, e grava o relatório como o último
+/// do pack.
 pub(crate) async fn check(
     state: &AppState,
     pack_id: PackId,
     pass: CheckPass,
     operation: Option<&OperationHandle>,
 ) -> Result<DiagnosticsReport, AppError> {
+    let target = CheckTarget::next_test(state, pack_id)?;
+    check_test(state, pack_id, &target, pass, operation).await
+}
+
+/// [`check`] para um teste dado: a pasta, o modo e o perfil dele.
+pub(crate) async fn check_test(
+    state: &AppState,
+    pack_id: PackId,
+    target: &CheckTarget,
+    pass: CheckPass,
+    operation: Option<&OperationHandle>,
+) -> Result<DiagnosticsReport, AppError> {
     let snapshot = read_snapshot(state, pack_id, operation).await?;
-    let built = build_input(state, pack_id, &snapshot, pass.domain()).await?;
+    let built = build_input(state, target, &snapshot, pass.domain()).await?;
     let item_count = snapshot
         .items
         .iter()
@@ -198,13 +211,21 @@ pub(crate) async fn check(
                 Pass::Quick => CheckPass::Quick,
                 Pass::Complete => CheckPass::Complete,
             };
-            let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+            // O índice é sempre o da instância do pack: a limpa do "como o jogador recebe" some
+            // no fim, e o cache dela não serviria a ninguém.
+            let index_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
             let cache_dir = state.paths.cache_dir();
             let input = built.input;
             let root = snapshot.root.clone();
             // Raio-x de mixins (D-10): "alteram o mesmo ponto do jogo", só aviso.
             let xray = (input.pass == Pass::Complete).then(|| {
-                crate::commands::xray::PretestXray::new(state, pack_id, &snapshot.items, &snapshot.root)
+                crate::commands::xray::PretestXray::in_game_dir(
+                    state,
+                    pack_id,
+                    &snapshot.items,
+                    &snapshot.root,
+                    target.game_dir(),
+                )
             });
             let findings = tokio::task::spawn_blocking(move || {
                 let mut findings = warden_diagnostics::pretest::analyze(&input)
@@ -216,8 +237,8 @@ pub(crate) async fn check(
                 }
                 // Passagem completa com a instância pronta: monta (ou confere no cache) o índice
                 // de pacotes e configs de mixin, usado depois pela análise de um travamento.
-                if input.pass == Pass::Complete && game_dir.is_dir() {
-                    let index = build_index(&input, &game_dir, &cache_dir);
+                if input.pass == Pass::Complete && index_dir.is_dir() {
+                    let index = build_index(&input, &index_dir, &cache_dir);
                     tracing::debug!(stats = ?index.stats, "índice dos jars da instância");
                 }
                 Ok::<_, AppError>(findings)

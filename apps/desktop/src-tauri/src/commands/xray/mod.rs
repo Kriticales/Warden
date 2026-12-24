@@ -180,8 +180,20 @@ impl PretestXray {
     /// Os jars do pack, as configs da instância, o cache e o último travamento.
     pub(crate) fn new(state: &AppState, pack_id: PackId, items: &[InventoryItem], root: &Path) -> Self {
         let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+        Self::in_game_dir(state, pack_id, items, root, &game_dir)
+    }
+
+    /// [`PretestXray::new`] com outra pasta do jogo (a instância limpa do "como o jogador
+    /// recebe").
+    pub(crate) fn in_game_dir(
+        state: &AppState,
+        pack_id: PackId,
+        items: &[InventoryItem],
+        root: &Path,
+        game_dir: &Path,
+    ) -> Self {
         Self {
-            jars: pack_jars(items, root, &game_dir),
+            jars: pack_jars(items, root, game_dir),
             config_dir: game_dir.join("config"),
             cache_dir: state.paths.cache_dir(),
             key: pack_id.to_string(),

@@ -611,6 +611,172 @@ async fn java_da_verificacao_e_o_do_perfil_ativo() {
     }
 }
 
+/// Roda a "Verificação final" pelo gancho do Testar, com as pastas, o modo e o perfil do teste
+/// (`None`: o ativo).
+async fn final_check(
+    state: &AppState,
+    pack: PackId,
+    root: &Path,
+    dirs: &InstanceDirs,
+    mode: crate::test_session::TestMode,
+    profile: Option<&str>,
+) -> Result<DiagnosticsReport, AppError> {
+    let profile = crate::test_profiles::resolve(state, pack, profile)?;
+    let hook = crate::test_hooks::registered()
+        .into_iter()
+        .find(|hook| hook.name() == "diagnostics")
+        .unwrap();
+    let operation = state
+        .operations
+        .start(OperationKind::new("test.start"), Some(pack), true);
+    hook.before_launch(&crate::test_hooks::HookContext {
+        state,
+        paths: &state.paths,
+        pack_id: pack,
+        pack_root: root,
+        dirs,
+        mode,
+        profile: &profile,
+        operation: &operation,
+        ignore_pack_errors: false,
+        perf_profile: false,
+    })
+    .await?;
+    Ok(last_report(state, pack)?.unwrap())
+}
+
+/// "Testar como o jogador recebe" instala todos os opcionais e o Crash Assistant numa instância
+/// limpa: a verificação final confere essa pasta, e não a do teste normal com as escolhas do
+/// perfil.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn como_o_jogador_confere_a_instancia_limpa_com_todos_os_opcionais() {
+    use crate::test_session::TestMode;
+
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let sodium = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let crash = url_metafile("crash-assistant", "client", "");
+    let (pack, root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[
+            ("mods/meu-mod.jar", &jar),
+            ("mods/sodium.pw.toml", sodium.as_bytes()),
+            ("mods/crash-assistant.pw.toml", crash.as_bytes()),
+        ],
+    )
+    .await;
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        "[player-tools]\ncrash-assistant = \"mods/crash-assistant.pw.toml\"\n",
+    )
+    .unwrap();
+    let clean = warden_instance::CleanInstance::create(&state.paths.tmp_dir(), "01").unwrap();
+    let mods = clean.dirs().game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let simple = |id: &str| {
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": id, "version": "1.0.0" }))
+    };
+    fs::write(mods.join("meu-mod.jar"), &jar).unwrap();
+    fs::write(mods.join("sodium.jar"), simple("sodium")).unwrap();
+    fs::write(mods.join("crash-assistant.jar"), simple("crash_assistant")).unwrap();
+
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // O teste normal não leva o opcional desligado: a dependência falta mesmo.
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let error = final_check(&state, pack, &root, &dirs, TestMode::Normal, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        crate::error::ErrorCode::App(crate::error::AppErrorCode::TestPackHasErrors)
+    );
+
+    // O Crash Assistant vai ao jogador: sem o jar dele, falta um arquivo e vale a rápida.
+    fs::remove_file(mods.join("crash-assistant.jar")).unwrap();
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+}
+
+/// O teste em andamento segue com o perfil com que começou, mesmo que outro seja o ativo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verificacao_final_usa_o_perfil_do_teste_em_andamento() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let sodium =
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": "sodium", "version": "1.0.0" }));
+    fs::write(dirs.game_dir.join("mods/sodium.jar"), sodium).unwrap();
+    let mut fields = crate::test_profiles::resolve(&state, pack, None)
+        .unwrap()
+        .fields;
+    fields.optionals = Some(BTreeMap::from([(path.to_owned(), true)]));
+    let profile =
+        crate::test_profiles::create_profile(&state, pack, "Com Sodium", fields).unwrap();
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+
+    let mode = crate::test_session::TestMode::Normal;
+    let report = final_check(&state, pack, &root, &dirs, mode, Some(&profile.id))
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(
+        final_check(&state, pack, &root, &dirs, mode, None)
+            .await
+            .is_err(),
+        "no perfil ativo, o Sodium fica desligado"
+    );
+}
+
+/// O link do pack publicado pode entregar um arquivo guardado no pack mais antigo que o da pasta:
+/// no "como o jogador recebe", vale o jar que chegou à instância limpa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn como_o_jogador_le_o_jar_recebido_e_nao_o_da_pasta_do_pack() {
+    use crate::test_session::TestMode;
+
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let simple =
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": "meumod", "version": "0.9.0" }));
+    let (pack, root) =
+        fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &simple)]).await;
+    let clean = warden_instance::CleanInstance::create(&state.paths.tmp_dir(), "02").unwrap();
+
+    // O jogador não recebeu o arquivo: a passagem completa não tem o que ler.
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    // Recebeu um que exige o Sodium, que não está no pack.
+    let mods = clean.dirs().game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("meu-mod.jar"), meu_mod_jar()).unwrap();
+    assert!(
+        final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+            .await
+            .is_err()
+    );
+    assert_complete(&last_report(&state, pack).unwrap().unwrap());
+}
+
 /// Com o índice numa subpasta, as escolhas dos opcionais usam o caminho relativo ao índice (a
 /// chave da materialização) e a marcação do Crash Assistant, o relativo ao pack.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

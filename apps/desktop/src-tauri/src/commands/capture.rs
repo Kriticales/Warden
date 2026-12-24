@@ -424,6 +424,7 @@ mod tests {
         let operation = state
             .operations
             .start(OperationKind::new("test.start"), Some(id), true);
+        let profile = crate::test_profiles::resolve(&state, id, None).unwrap();
         let context = HookContext {
             state: &state,
             paths: &state.paths,
@@ -431,6 +432,7 @@ mod tests {
             pack_root: &root,
             dirs: &dirs,
             mode: TestMode::Normal,
+            profile: &profile,
             operation: &operation,
             ignore_pack_errors: false,
             perf_profile: false,
@@ -542,6 +544,7 @@ mod tests {
         let operation = state
             .operations
             .start(OperationKind::new("test.start"), Some(id), true);
+        let profile = crate::test_profiles::resolve(&state, id, None).unwrap();
         let context = HookContext {
             state: &state,
             paths: &state.paths,
@@ -549,6 +552,7 @@ mod tests {
             pack_root: &root,
             dirs: &dirs,
             mode: TestMode::Normal,
+            profile: &profile,
             operation: &operation,
             ignore_pack_errors: false,
             perf_profile: false,

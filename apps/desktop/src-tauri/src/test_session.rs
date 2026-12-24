@@ -562,6 +562,7 @@ impl Runner<'_> {
             pack_root,
             dirs,
             mode: self.request.mode,
+            profile: &self.profile,
             operation: self.handle,
             ignore_pack_errors: self.request.ignore_pack_errors,
             perf_profile: self.request.mode == TestMode::Performance

@@ -7,7 +7,7 @@
 //! sem aquela parte, e as regras que dependem dela simplesmente não valem para ele. Nada aqui
 //! altera o pack.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use warden_core::PackId;
@@ -28,6 +28,8 @@ use crate::commands::inventory::pack_root;
 use crate::error::AppError;
 use crate::operations::OperationHandle;
 use crate::state::AppState;
+use crate::test_profiles::{ProfileFields, TestProfile};
+use crate::test_session::TestMode;
 
 /// O pack lido para uma passagem.
 pub(crate) struct PackSnapshot {
@@ -45,8 +47,6 @@ pub(crate) struct PackSnapshot {
     pub(crate) items: Vec<InventoryItem>,
     /// O que o diagnóstico usa de cada metafile válido, pelo caminho do item.
     metafiles: HashMap<String, MetafileInfo>,
-    /// Ferramentas do jogador que o teste normal não leva (o Crash Assistant; D16).
-    left_out_tools: BTreeSet<String>,
 }
 
 /// O que o diagnóstico usa de um metafile.
@@ -61,11 +61,81 @@ struct MetafileInfo {
     option: Option<ModOption>,
 }
 
+/// O teste que a verificação confere: a instância que vai abrir, como ela é montada e o perfil.
+pub(crate) struct CheckTarget {
+    dirs: InstanceDirs,
+    mode: TestMode,
+    profile: ProfileFields,
+}
+
+impl CheckTarget {
+    /// O teste em andamento.
+    pub(crate) fn of_test(dirs: &InstanceDirs, mode: TestMode, profile: &TestProfile) -> Self {
+        Self {
+            dirs: dirs.clone(),
+            mode,
+            profile: profile.fields.clone(),
+        }
+    }
+
+    /// O próximo teste normal do pack, com o perfil ativo ("Verificar agora").
+    pub(crate) fn next_test(state: &AppState, pack_id: PackId) -> Result<Self, AppError> {
+        Ok(Self::of_test(
+            &InstanceDirs::for_pack(&state.paths, pack_id),
+            TestMode::Normal,
+            &crate::test_profiles::resolve(state, pack_id, None)?,
+        ))
+    }
+
+    /// A pasta do jogo que vai abrir.
+    pub(crate) fn game_dir(&self) -> &Path {
+        &self.dirs.game_dir
+    }
+
+    /// Se é a instância limpa do "Testar como o jogador recebe", montada pelo packwiz-installer.
+    fn as_player(&self) -> bool {
+        self.mode == TestMode::AsPlayer
+    }
+
+    /// Os opcionais ligados: as escolhas do perfil ou, sem elas, as gravadas na instância. O
+    /// packwiz-installer sem janela (`-g`) liga todos.
+    fn optionals(&self, snapshot: &PackSnapshot) -> Result<OptionalChoices, AppError> {
+        if self.as_player() {
+            let paths = snapshot.metafiles.values();
+            return Ok(OptionalChoices::all_enabled(
+                paths.map(|meta| meta.index_path.as_str()),
+            ));
+        }
+        if let Some(choices) = &self.profile.optionals {
+            return Ok(OptionalChoices {
+                choices: choices.clone(),
+            });
+        }
+        OptionalChoices::load(&self.dirs.state_dir).map_err(|error| AppError::from_domain(&error))
+    }
+
+    /// As ferramentas do jogador que este teste deixa de fora (o Crash Assistant no teste
+    /// normal; D16).
+    fn left_out_tools(&self, root: &Path) -> BTreeSet<String> {
+        let mode = if self.as_player() {
+            PlayerToolsMode::AsPlayer
+        } else {
+            PlayerToolsMode::Normal
+        };
+        warden_instance::player_tools::excluded_paths(root, &mode)
+    }
+}
+
 impl PackSnapshot {
-    /// Se a instância de teste recebe este item: do lado do cliente, sem ser opcional desligado
-    /// nem ferramenta que o teste normal deixa de fora. O mesmo filtro da materialização.
-    fn goes_to_test(&self, item: &InventoryItem, choices: &OptionalChoices) -> bool {
-        if self.left_out_tools.contains(&item.path) {
+    /// Se a instância do teste recebe este item: do lado do cliente, sem ser opcional desligado
+    /// nem ferramenta que o teste deixa de fora. O mesmo filtro da materialização.
+    fn goes_to_test(
+        &self,
+        item: &InventoryItem,
+        choices: &OptionalChoices,
+        left_out_tools: &BTreeSet<String>,
+    ) -> bool {
+        if left_out_tools.contains(&item.path) {
             return false;
         }
         // Arquivo guardado no pack: sem lado nem `[option]`, vai sempre.
@@ -129,8 +199,6 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
     let pack_hash = crate::test_session::pack_tree_hash(&root, &index_file)
         .inspect_err(|error| tracing::warn!(%error, "resumo do pack não calculado"))
         .ok();
-    let left_out_tools =
-        warden_instance::player_tools::excluded_paths(&root, &PlayerToolsMode::Normal);
     Ok(PackSnapshot {
         root,
         pack_hash,
@@ -139,7 +207,6 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
         loader_version: meta.loader_version,
         items,
         metafiles,
-        left_out_tools,
     })
 }
 
@@ -189,11 +256,11 @@ impl Built {
     }
 }
 
-/// Monta a entrada de uma passagem. `None` quando o pack não tem loader conhecido ou versão
+/// Monta a entrada de uma passagem para o teste `target`. `None` quando o pack não tem loader conhecido ou versão
 /// do Minecraft (vanilla: não há regras de mods para conferir).
 pub(crate) async fn build_input(
     state: &AppState,
-    pack_id: PackId,
+    target: &CheckTarget,
     snapshot: &PackSnapshot,
     pass: Pass,
 ) -> Result<Option<Built>, AppError> {
@@ -201,10 +268,9 @@ pub(crate) async fn build_input(
         return Ok(None);
     };
     let loader_version = snapshot.loader_version.clone().unwrap_or_default();
-    // O perfil ativo, o mesmo do Testar: dele saem o Java e os opcionais.
-    let profile = crate::test_profiles::resolve(state, pack_id, None)?.fields;
+    let user_java = target.profile.java.clone();
     let (java_major, minimum_java_major) =
-        java_for(state, profile.java, &minecraft, loader, &loader_version);
+        java_for(state, user_java, &minecraft, loader, &loader_version);
 
     let candidates: Vec<&InventoryItem> =
         snapshot.items.iter().filter(|item| checked(item)).collect();
@@ -213,15 +279,19 @@ pub(crate) async fn build_input(
     let mut pass = pass;
     let mut jars = HashMap::new();
     if pass == Pass::Complete {
-        // Só os mods que a instância de teste recebe: os só de servidor, os opcionais desligados
-        // e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um deles não vale.
-        let choices = optional_choices(state, pack_id, profile.optionals)?;
+        // Só os mods que a instância do teste recebe: os só de servidor e, no teste normal, os
+        // opcionais desligados e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um
+        // deles não vale.
+        let choices = target.optionals(snapshot)?;
+        let left_out = target.left_out_tools(&snapshot.root);
         let expected: Vec<&InventoryItem> = candidates
             .iter()
             .copied()
-            .filter(|item| item.kind == ItemKind::Mod && snapshot.goes_to_test(item, &choices))
+            .filter(|item| {
+                item.kind == ItemKind::Mod && snapshot.goes_to_test(item, &choices, &left_out)
+            })
             .collect();
-        jars = read_pack_jars(state, pack_id, snapshot, &expected).await?;
+        jars = read_pack_jars(target, snapshot, &expected).await?;
 
         // Sem o jar de algum deles (pack nunca testado, mod novo que ainda não foi baixado), a
         // passagem completa daria aquele mod como ausente e acusaria dependências que estão no
@@ -284,36 +354,26 @@ pub(crate) async fn build_input(
     }))
 }
 
-/// As escolhas dos opcionais que o Testar usa: as do perfil ou, sem elas, as gravadas na
-/// instância.
-fn optional_choices(
-    state: &AppState,
-    pack_id: PackId,
-    from_profile: Option<BTreeMap<String, bool>>,
-) -> Result<OptionalChoices, AppError> {
-    if let Some(choices) = from_profile {
-        return Ok(OptionalChoices { choices });
-    }
-    let state_dir = InstanceDirs::for_pack(&state.paths, pack_id).state_dir;
-    OptionalChoices::load(&state_dir).map_err(|error| AppError::from_domain(&error))
-}
-
-/// Os jars dos mods dados: o arquivo guardado no pack ou, para os baixados, a cópia da instância de
-/// teste com o nome do metafile (um mod atualizado tem outro nome e fica sem jar).
+/// Os jars dos mods dados: o arquivo guardado no pack ou, para os baixados, a cópia da instância do
+/// teste com o nome do metafile (um mod atualizado tem outro nome e fica sem jar). No "como o
+/// jogador recebe", só o que chegou à instância limpa: o link pode entregar outra versão do pack.
 async fn read_pack_jars(
-    state: &AppState,
-    pack_id: PackId,
+    target: &CheckTarget,
     snapshot: &PackSnapshot,
     mods: &[&InventoryItem],
 ) -> Result<HashMap<String, JarMetadata>, AppError> {
-    let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+    let game_dir = target.game_dir();
     let paths: Vec<(usize, PathBuf)> = mods
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let mut places = jar_locations(item, &snapshot.root, &game_dir);
-            // O arquivo guardado no pack é a verdade; a cópia da instância pode ser velha.
-            places.reverse();
+            let mut places = jar_locations(item, &snapshot.root, game_dir);
+            if target.as_player() {
+                places.retain(|path| path.starts_with(game_dir));
+            } else {
+                // O arquivo guardado no pack é a verdade; a cópia da instância pode ser velha.
+                places.reverse();
+            }
             existing(&places).map(|(path, _, _)| (index, path.clone()))
         })
         .collect();

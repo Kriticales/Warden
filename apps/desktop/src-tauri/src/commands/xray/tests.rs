@@ -18,11 +18,13 @@ use warden_project::registry::PackRecord;
 use warden_project::transaction::PackTransaction;
 
 use super::*;
-use crate::commands::diagnostics::check;
+use crate::commands::diagnostics::input::CheckTarget;
 use crate::commands::diagnostics::report::CheckPass;
+use crate::commands::diagnostics::{check, check_test};
 use crate::commands::inventory::tests::{packwiz_binary, test_packwiz};
 use crate::error::ErrorCode;
 use crate::state::tests::test_state;
+use crate::test_session::TestMode;
 
 #[allow(dead_code, unreachable_pub, clippy::expect_used, clippy::panic)]
 mod classgen {
@@ -106,6 +108,16 @@ fn setup() -> Option<(tempfile::TempDir, AppState, Packwiz)> {
     let state = test_state(dir.path());
     let cli = test_packwiz(&state, binary);
     Some((dir, state, cli))
+}
+
+/// O `mods/bbb.pw.toml`: opcional, desligado por padrão.
+fn optional_bbb() -> String {
+    format!(
+        "name = \"bbb\"\nfilename = \"bbb.jar\"\nside = \"client\"\n\n\
+         [download]\nurl = \"https://example.com/bbb.jar\"\nhash-format = \"sha512\"\n\
+         hash = \"{}\"\n\n[option]\noptional = true\n",
+        "ab".repeat(64)
+    )
 }
 
 /// Uma sessão do Testar que travou, com o `output.log` dado.
@@ -193,6 +205,39 @@ async fn dois_redirect_no_mesmo_ponto_viram_aviso_que_nao_bloqueia() {
             .join(format!("{pack}.bin"))
             .is_file()
     );
+}
+
+/// No "Testar como o jogador recebe", o aviso lê a instância limpa, que tem o opcional desligado
+/// no teste normal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn como_o_jogador_le_os_mixins_da_instancia_limpa() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let (a, b) = (mixin_jar("aaa", true), mixin_jar("bbb", true));
+    let (pack, _root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[
+            ("mods/aaa.jar", &a),
+            ("mods/bbb.pw.toml", optional_bbb().as_bytes()),
+        ],
+    )
+    .await;
+    let clean = warden_instance::CleanInstance::create(&state.paths.tmp_dir(), "01").unwrap();
+    let mods = clean.dirs().game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("aaa.jar"), &a).unwrap();
+    fs::write(mods.join("bbb.jar"), &b).unwrap();
+    let profile = crate::test_profiles::resolve(&state, pack, None).unwrap();
+    let target = CheckTarget::of_test(clean.dirs(), TestMode::AsPlayer, &profile);
+
+    let report = check_test(&state, pack, &target, CheckPass::Complete, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete);
+    assert_eq!(mixin_findings(&report).len(), 1, "{report:#?}");
 }
 
 /// CA-T14-09 (fim): um travamento cuja pilha cita a config de um deles sobe o risco para alto e
