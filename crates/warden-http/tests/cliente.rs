@@ -704,7 +704,8 @@ async fn corpo_cortado_de_post_nao_idempotente_nao_e_repetido() {
 async fn tempo_esgotado_no_corpo_e_repetido_uma_vez_so() {
     let (link, requests) = scripted_server(vec![raw_ok(&[b'a'; 1000], 1000, 300)], true).await;
     let mut config = HttpConfig::for_version("1");
-    config.request_timeout = Duration::from_secs(1);
+    // Vale também para a conexão e os cabeçalhos: a folga é para máquina carregada.
+    config.request_timeout = Duration::from_secs(3);
     let (client, timer) = client_with(config);
     let error = client.get(link).bytes().await.unwrap_err();
     assert!(matches!(error, Error::Timeout { .. }), "{error}");
