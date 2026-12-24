@@ -6852,6 +6852,7 @@ name = "warden-http"
 version = "1.1.1"
 dependencies = [
  "bytes",
+ "flate2",
  "governor",
  "hex",
  "httpdate",

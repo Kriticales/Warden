@@ -8,6 +8,9 @@
 //!   marcadas com [`Request::idempotent`]), respeitando `Retry-After` e `X-Ratelimit-Reset`.
 //!   Quem lê o corpo inteiro ([`Request::bytes`] e [`Request::json`]) repete também a queda no
 //!   meio do corpo, com o mesmo contador.
+//! - Compressão gzip só em `bytes` e `json`, feita aqui e não pelo recurso `gzip` do `reqwest`:
+//!   os recursos do Cargo se somam, e ele passaria a valer também para os downloads do
+//!   `portablemc`. Downloads e leitura por partes recebem os bytes como o servidor os guarda.
 //! - Redirecionamentos seguidos pelo próprio Warden, um a um: cabeçalhos sensíveis (como o
 //!   `x-api-key` da CurseForge) só seguem para o mesmo site (`*.forgecdn.net` → `*.forgecdn.net`),
 //!   e https nunca cai para http. Isso também permite resolver o destino final **sem** `Range`
@@ -17,10 +20,15 @@
 //!   sensíveis ([`Request::secret_header`]) também não aparecem no `Debug` do `reqwest`.
 
 use std::fmt;
+use std::io::Read as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
+use flate2::read::MultiGzDecoder;
+use reqwest::header::{
+    ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName,
+    HeaderValue, LOCATION, RANGE,
+};
 use reqwest::{Method, StatusCode};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Serialize;
@@ -301,11 +309,17 @@ impl Request {
     /// Manda, exige 2xx e lê o corpo inteiro. O contador de novas tentativas é o mesmo do
     /// [`Request::send_raw`]: o limite vale para a requisição toda.
     async fn receive(&mut self) -> Result<Vec<u8>> {
+        let gzip = self.accept_gzip();
         let mut timed_out = false;
         loop {
             let response = self.send_raw().await?.error_for_status().await?;
             // A resposta é consumida aqui: a vaga do servidor fica livre antes da espera.
-            let error = match response.bytes_limited(self.max_body).await {
+            let result = if gzip && response.is_gzip() {
+                response.gunzip_limited(self.max_body).await
+            } else {
+                response.bytes_limited(self.max_body).await
+            };
+            let error = match result {
                 Ok(body) => return Ok(body),
                 Err(error) => error,
             };
@@ -319,6 +333,19 @@ impl Request {
             tracing::debug!(url = %self.url, %error, "corpo interrompido; nova tentativa");
             self.wait_backoff().await?;
         }
+    }
+
+    /// Pede a resposta comprimida, salvo se quem chamou escolheu a codificação ou pediu uma
+    /// parte (`Range` conta os bytes como o servidor os manda). Só vale para quem lê o corpo
+    /// por [`Request::receive`], que descomprime; downloads e [`Request::send`] recebem os
+    /// bytes crus.
+    fn accept_gzip(&mut self) -> bool {
+        if self.headers.contains_key(ACCEPT_ENCODING) || self.headers.contains_key(RANGE) {
+            return false;
+        }
+        self.headers
+            .insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        true
     }
 
     fn can_retry(&self) -> bool {
@@ -563,6 +590,44 @@ impl Response {
         Ok(body)
     }
 
+    /// O corpo veio comprimido com gzip.
+    fn is_gzip(&self) -> bool {
+        self.headers()
+            .get(CONTENT_ENCODING)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("gzip"))
+    }
+
+    /// Lê e descomprime um corpo gzip. O `limit` vale para os bytes descomprimidos: um corpo
+    /// pequeno que se expande demais também é recusado.
+    async fn gunzip_limited(self, limit: u64) -> Result<Vec<u8>> {
+        let host = self.host.clone();
+        let url = self.request_url.to_string();
+        // O que não comprime cresce um pouco no gzip (cabeçalhos do formato e dos blocos).
+        let compressed_limit = limit.saturating_add(limit / 1024 + 1024);
+        let too_large = |host, url| Error::ResponseTooLarge { host, url, limit };
+        let compressed = match self.bytes_limited(compressed_limit).await {
+            Err(Error::ResponseTooLarge { .. }) => return Err(too_large(host, url)),
+            other => other?,
+        };
+        let mut body = Vec::new();
+        if compressed.is_empty() {
+            return Ok(body);
+        }
+        let decoder = MultiGzDecoder::new(compressed.as_slice());
+        if let Err(error) = decoder.take(limit.saturating_add(1)).read_to_end(&mut body) {
+            return Err(Error::InvalidResponse {
+                host,
+                url,
+                reason: format!("gzip inválido: {error}"),
+            });
+        }
+        if body.len() as u64 > limit {
+            return Err(too_large(host, url));
+        }
+        Ok(body)
+    }
+
     /// Exige 2xx; caso contrário, o erro do código (com o começo do corpo nos detalhes,
     /// exceto da CurseForge).
     pub async fn error_for_status(mut self) -> Result<Self> {
@@ -611,6 +676,17 @@ impl Response {
             match self.chunk().await {
                 Ok(Some(chunk)) => body.extend_from_slice(&chunk),
                 _ => break,
+            }
+        }
+        if self.is_gzip() {
+            let compressed = std::mem::take(&mut body);
+            let decoder = MultiGzDecoder::new(compressed.as_slice());
+            // O corpo pode ter sido cortado no limite acima: vale o que deu para descomprimir.
+            if let Err(error) = decoder
+                .take(ERROR_BODY_EXCERPT as u64)
+                .read_to_end(&mut body)
+            {
+                tracing::debug!(url = %self.request_url, %error, "corpo de erro descomprimido em parte");
             }
         }
         body.truncate(ERROR_BODY_EXCERPT);

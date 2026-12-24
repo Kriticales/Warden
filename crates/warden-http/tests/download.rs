@@ -15,8 +15,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use warden_core::{DomainCode, DomainError, NoProgress, Progress, ProgressSink};
 use warden_http::{
-    DownloadRequest, Error, HeaderName, HttpClient, HttpConfig, HttpErrorCode, ManualTimer, Url,
-    part_path,
+    DownloadRequest, Error, HeaderName, HttpClient, HttpConfig, HttpErrorCode, ManualTimer,
+    RangeOptions, RemoteFile, Url, part_path,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::{curseforge_fingerprint, hash_bytes};
@@ -520,4 +520,43 @@ async fn cancelado_deixa_o_part_para_retomar() {
         .unwrap_err();
     assert!(matches!(error, Error::Cancelled), "{error}");
     assert!(!destination.exists());
+}
+
+/// http-catalog-2: a compressão é só das consultas. Num arquivo, ela mudaria o tamanho, o
+/// `Range` e o que vai para o `.part`.
+#[tokio::test]
+async fn downloads_e_leitura_por_partes_nao_pedem_compressao() {
+    let data = Arc::new(payload());
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(NoRange)
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists("range"))
+        .respond_with(partial(Arc::clone(&data)))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (client, _) = client();
+    let whole = DownloadRequest::new(url(&server.uri(), "/a"), dir.path().join("a"));
+    client.download(&whole, &NoProgress, None).await.unwrap();
+    let resumed = DownloadRequest::new(url(&server.uri(), "/b"), dir.path().join("b"));
+    fs::write(part_path(&resumed.destination), &data[..10]).unwrap();
+    client.download(&resumed, &NoProgress, None).await.unwrap();
+    // Só interessam os cabeçalhos do pedido: o mock não entende a faixa `bytes=-N`.
+    let options = RangeOptions::default();
+    let _ = RemoteFile::open(&client, url(&server.uri(), "/c"), options, None).await;
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().any(|r| r.url.path() == "/c"));
+    for request in requests {
+        let accepted = request.headers.get("accept-encoding");
+        assert!(accepted.is_none(), "{} pediu {accepted:?}", request.url);
+    }
 }

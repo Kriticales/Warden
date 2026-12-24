@@ -6,6 +6,7 @@
 // (o `clippy.toml` só os libera dentro das funções `#[test]`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -708,4 +709,160 @@ async fn tempo_esgotado_no_corpo_e_repetido_uma_vez_so() {
     assert!(matches!(error, Error::Timeout { .. }), "{error}");
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// Servidor que só responde a quem aceita gzip, com `body` como corpo já comprimido.
+async fn gzip_server(body: Vec<u8>) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(path("/x"))
+        .and(header("accept-encoding", "gzip"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-encoding", "gzip")
+                .set_body_bytes(body),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+/// http-catalog-2: as consultas pedem gzip e leem a resposta comprimida.
+#[tokio::test]
+async fn consultas_pedem_gzip_e_descomprimem_a_resposta() {
+    let value = json!({"versoes": vec!["1.21.1"; 5000]});
+    let plain = serde_json::to_vec(&value).unwrap();
+    let server = gzip_server(gzip(&plain)).await;
+    let (client, _) = client();
+    let read: serde_json::Value = client.get(url(&server, "/x")).json().await.unwrap();
+    assert_eq!(read, value);
+    assert_eq!(client.get(url(&server, "/x")).bytes().await.unwrap(), plain);
+}
+
+#[tokio::test]
+async fn limite_do_corpo_vale_para_os_bytes_descomprimidos() {
+    // 1 MB de zeros cabe em cerca de 1 KB comprimido.
+    let bomb = gzip(&vec![0_u8; 1_000_000]);
+    assert!(bomb.len() < 2048);
+    let server = gzip_server(bomb).await;
+    let (client, timer) = client();
+    let request = client.get(url(&server, "/x"));
+    let error = request.max_body(999_999).bytes().await.unwrap_err();
+    assert!(
+        matches!(error, Error::ResponseTooLarge { limit: 999_999, .. }),
+        "{error}"
+    );
+    assert!(timer.sleeps().is_empty());
+    let request = client.get(url(&server, "/x"));
+    let body = request.max_body(1_000_000).bytes().await.unwrap();
+    assert_eq!(body.len(), 1_000_000);
+
+    // Conteúdo pequeno cresce ao ser comprimido: o tamanho comprimido não conta.
+    let small = gzip(b"abc");
+    assert!(small.len() > 3);
+    let server = gzip_server(small).await;
+    let request = client.get(url(&server, "/x"));
+    assert_eq!(request.max_body(3).bytes().await.unwrap(), b"abc");
+}
+
+#[tokio::test]
+async fn gzip_estragado_e_resposta_invalida_e_nao_se_repete() {
+    let whole = gzip(&b"conteudo ".repeat(100));
+    let truncated = whole[..whole.len() - 4].to_vec();
+    let mut bad_crc = whole.clone();
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 0xff;
+    for body in [b"nao e gzip".to_vec(), truncated, bad_crc] {
+        let server = gzip_server(body).await;
+        let (client, timer) = client();
+        let error = client.get(url(&server, "/x")).bytes().await.unwrap_err();
+        assert!(matches!(error, Error::InvalidResponse { .. }), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        assert!(timer.sleeps().is_empty());
+    }
+    // Corpo vazio marcado como gzip (resposta sem conteúdo) é só um corpo vazio.
+    let server = gzip_server(Vec::new()).await;
+    let (client, _) = client();
+    assert!(
+        client
+            .get(url(&server, "/x"))
+            .bytes()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// O começo do corpo de erro vai para "Detalhes técnicos": comprimido, seria ilegível.
+#[tokio::test]
+async fn corpo_de_erro_comprimido_aparece_legivel() {
+    // O segundo passa do trecho lido mesmo comprimido: o gzip chega cortado.
+    let long: String = (0..20_000)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(gzip(long.as_bytes()).len() > 10_000);
+    for text in ["facets inválidos", &long] {
+        let server = MockServer::start().await;
+        Mock::given(path("/x"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .insert_header("content-encoding", "gzip")
+                    .set_body_bytes(gzip(text.as_bytes())),
+            )
+            .mount(&server)
+            .await;
+        let (client, _) = client();
+        let error = client.get(url(&server, "/x")).bytes().await.unwrap_err();
+        let Error::UnexpectedStatus {
+            body: Some(body), ..
+        } = error
+        else {
+            panic!("{error}");
+        };
+        assert!(!body.is_empty() && text.starts_with(&body), "{body}");
+    }
+}
+
+/// Quem lê a resposta crua (`send`), pede um pedaço (`Range`) ou escolhe a codificação recebe
+/// os bytes como o servidor mandou.
+#[tokio::test]
+async fn gzip_so_e_pedido_quando_o_warden_descomprime() {
+    let server = MockServer::start().await;
+    Mock::given(path("/x"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let (client, _) = client();
+    client.get(url(&server, "/x")).send().await.unwrap();
+    client
+        .get(url(&server, "/x"))
+        .header(
+            HeaderName::from_static("range"),
+            "bytes=0-1".parse().unwrap(),
+        )
+        .bytes()
+        .await
+        .unwrap();
+    for request in server.received_requests().await.unwrap() {
+        assert!(!request.headers.contains_key("accept-encoding"));
+    }
+
+    let compressed = gzip(b"cru");
+    let server = gzip_server(compressed.clone()).await;
+    let body = client
+        .get(url(&server, "/x"))
+        .header(
+            HeaderName::from_static("accept-encoding"),
+            "gzip".parse().unwrap(),
+        )
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(body, compressed);
 }
