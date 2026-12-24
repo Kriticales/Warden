@@ -6,7 +6,6 @@
 import { Suspense, lazy, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DiffView } from '../../../components/common/DiffView';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { Button } from '../../../components/ui/button';
@@ -18,6 +17,8 @@ import type {
 } from '../../../lib/ipc/bindings';
 import { Choice } from '../../settings/components/fields';
 import { useCaptureTexts } from '../api';
+import { canCombine } from '../model';
+import { SideDiff } from './SideDiff';
 
 // O editor (CodeMirror) só carrega quando a pessoa escolhe "Editar e combinar".
 const MergeEditorDialog = lazy(() =>
@@ -61,8 +62,11 @@ export function ConflictItem({
   const edited = choice.kind === 'edited' ? choice.text : null;
   const outdatedText = outdated?.kind === 'edited' ? outdated.text : null;
 
+  const notText = texts.isSuccess && !canCombine(view.file, texts.data);
+  const canEdit = texts.isSuccess && !notText;
+
   const openEditor = (initial: string | null) => {
-    if (!texts.isSuccess) return;
+    if (!texts.isSuccess || notText) return;
     setEditing({
       texts: texts.data,
       initial,
@@ -80,15 +84,19 @@ export function ConflictItem({
           <ErrorPanel compact error={texts.error} />
         ) : (
           <div className="grid-2">
-            <DiffView
-              file={t('conflito.noPack')}
-              before={texts.data.base ?? ''}
-              after={texts.data.pack ?? ''}
+            <SideDiff
+              title={t('conflito.noPack')}
+              base={texts.data.base}
+              baseExisted={view.file.beforeSha256 !== null}
+              now={texts.data.pack}
+              exists={texts.data.packSha256 !== null}
             />
-            <DiffView
-              file={t('conflito.noJogo')}
-              before={texts.data.base ?? ''}
-              after={texts.data.instance ?? ''}
+            <SideDiff
+              title={t('conflito.noJogo')}
+              base={texts.data.base}
+              baseExisted={view.file.beforeSha256 !== null}
+              now={texts.data.instance}
+              exists={view.file.afterSha256 !== null}
             />
           </div>
         )}
@@ -127,9 +135,9 @@ export function ConflictItem({
             <Choice
               name={name}
               title={t('conflito.editar')}
-              desc={t('conflito.editarDesc')}
+              desc={notText ? t('conflito.editarSemTexto') : t('conflito.editarDesc')}
               checked={choice.kind === 'edited'}
-              disabled={!texts.isSuccess}
+              disabled={!canEdit}
               onSelect={() => {
                 openEditor(null);
               }}
@@ -138,10 +146,12 @@ export function ConflictItem({
         </fieldset>
         {outdatedText !== null ? (
           <div className="t-sm row row--wrap">
-            <p className="t-warn">{t('conflito.combinadoAntigo')}</p>
+            <p className="t-warn">
+              {notText ? t('conflito.combinadoSemTexto') : t('conflito.combinadoAntigo')}
+            </p>
             <Button
               variant="link"
-              disabled={!texts.isSuccess}
+              disabled={!canEdit}
               onClick={() => {
                 openEditor(outdatedText);
               }}
@@ -157,6 +167,7 @@ export function ConflictItem({
             <span>{t('conflito.combinado')}</span>
             <Button
               variant="link"
+              disabled={!canEdit}
               onClick={() => {
                 openEditor(edited);
               }}
@@ -169,7 +180,7 @@ export function ConflictItem({
       {editing ? (
         <Suspense fallback={<LoadingState inline label={t('conflito.carregando')} />}>
           <MergeEditorDialog
-            path={path}
+            file={view.file}
             texts={editing.texts}
             initial={editing.initial}
             outdated={editing.initial !== null && editing.outdated}

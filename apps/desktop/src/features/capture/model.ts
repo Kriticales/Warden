@@ -15,7 +15,9 @@ import type {
   CaptureFileView,
   CaptureGroup,
   CaptureResolution,
+  CaptureTexts,
   CaptureView,
+  CapturedFile,
 } from '../../lib/ipc/bindings';
 
 /** O que a pessoa escolheu para um arquivo, e sobre qual versão do pack. */
@@ -70,6 +72,16 @@ export function isConflict(view: CaptureFileView): boolean {
   return (
     view.conflict !== null && (view.file.group === 'packConfig' || view.file.group === 'generated')
   );
+}
+
+/**
+ * Se "Editar e combinar" é possível: o lado que existe no pack e no jogo tem de ser texto. Sem
+ * isso o editor abriria vazio e gravaria um arquivo vazio no pack.
+ */
+export function canCombine(file: CapturedFile, texts: CaptureTexts): boolean {
+  const packIsText = texts.packSha256 === null || texts.pack !== null;
+  const gameIsText = file.afterSha256 === null || texts.instance !== null;
+  return packIsText && gameIsText;
 }
 
 export function groupsOf(view: CaptureView): Groups {

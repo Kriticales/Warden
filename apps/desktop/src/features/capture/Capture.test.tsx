@@ -423,6 +423,55 @@ describe('conflito de três vias (CA-T15-05)', () => {
         ?.resolution,
     ).toEqual({ kind: 'edited', text: texts().pack });
   });
+
+  const NOT_TEXT = 'Este arquivo não é texto: a diferença não pode ser mostrada.';
+  const NO_BASE =
+    'O Warden não guardou o texto deste arquivo no início do teste: a diferença não pode ser mostrada.';
+
+  it.each([
+    ['pack', { pack: null }],
+    ['jogo', { instance: null }],
+  ])('sem texto no lado do %s, "Editar e combinar" fica desligado', async (_side, missing) => {
+    const { url } = setup(conflict, { capture_texts: () => ({ ...texts(), ...missing }) });
+    const block = await openResult(url);
+    expect(await within(block).findAllByText(NOT_TEXT)).toHaveLength(1);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    expect(edit).toHaveProperty('disabled', true);
+    expect(
+      within(block).getByText('Este arquivo não é texto: não dá para combinar no editor.'),
+    ).toBeDefined();
+    // As outras escolhas continuam valendo.
+    expect(within(block).getByRole('radio', { name: /Usar a do jogo/ })).toHaveProperty(
+      'disabled',
+      false,
+    );
+  });
+
+  it('arquivo apagado no pack não é "sem texto": dá para editar e a diferença aparece', async () => {
+    const { url } = setup(conflict, {
+      capture_texts: () => ({ ...texts(), pack: null, packSha256: null }),
+    });
+    const block = await openResult(url);
+    await waitFor(() => {
+      expect(within(block).getByRole('radio', { name: /Editar e combinar/ })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
+    expect(within(block).queryByText(NOT_TEXT)).toBeNull();
+  });
+
+  it('sem a versão do início do teste, a tela e o editor dizem isso em vez de "tudo acrescentado"', async () => {
+    const { url } = setup(conflict, { capture_texts: () => ({ ...texts(), base: null }) });
+    const block = await openResult(url);
+    expect(await within(block).findAllByText(NO_BASE)).toHaveLength(2);
+    expect(within(block).queryByText('Adicionada:')).toBeNull();
+    await userEvent.setup().click(within(block).getByRole('radio', { name: /Editar e combinar/ }));
+    const editor = await screen.findByRole('dialog', {
+      name: 'Editar e combinar: config/create-common.toml',
+    });
+    expect(within(editor).getByText(NO_BASE)).toBeDefined();
+  });
 });
 
 describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são os mesmos', () => {
@@ -577,6 +626,43 @@ describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são 
       resolution: { kind: 'edited', text: 'a = 2\n' },
       expectedPackSha256: 'pack-2',
     });
+  });
+
+  it('depois de combinar, o arquivo do pack deixa de ser texto: não dá para reabrir o editor', async () => {
+    let capture = conflicted('pack-1');
+    let texts: Record<string, string | null> = textsOf('a = 2\n', 'pack-1');
+    const { backend, url } = setup(() => capture, { capture_texts: () => texts });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    await waitFor(() => {
+      expect(edit).toHaveProperty('disabled', false);
+    });
+    await user.click(edit);
+    await user.click(await screen.findByRole('button', { name: 'Usar este texto' }));
+    const reopen = await within(block).findByRole('button', { name: 'Abrir o editor de novo' });
+    expect(reopen).toHaveProperty('disabled', false);
+
+    // Os textos relidos já dizem que não é texto, mas a captura ainda é a de antes.
+    texts = { ...texts, pack: null, packSha256: 'pack-2' };
+    await externalChange(backend, () => {
+      expect(edit).toHaveProperty('disabled', true);
+    });
+    expect(within(block).getByRole('button', { name: 'Abrir o editor de novo' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+
+    // Com a captura nova, a combinação deixa de valer e também não reabre.
+    capture = conflicted('pack-2');
+    await externalChange(backend, () => {
+      expect(
+        within(block).getByRole('button', { name: 'Abrir o texto combinado antes' }),
+      ).toHaveProperty('disabled', true);
+    });
+    expect(
+      within(block).getByText(/essa combinação não vale mais\. O arquivo não é texto agora/),
+    ).toBeDefined();
   });
 
   it('o pack muda com o editor aberto: o texto feito sobre a versão antiga não é aceito', async () => {

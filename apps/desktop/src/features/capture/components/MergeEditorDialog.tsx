@@ -9,12 +9,13 @@ import { useTranslation } from 'react-i18next';
 import { DiffView } from '../../../components/common/DiffView';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
-import type { CaptureTexts } from '../../../lib/ipc/bindings';
+import type { CaptureTexts, CapturedFile } from '../../../lib/ipc/bindings';
 import { CodeEditor } from '../../configs/components/CodeEditor';
 import { languageOf } from '../../configs/model';
+import { SideDiff } from './SideDiff';
 
 export interface MergeEditorDialogProps {
-  path: string;
+  file: CapturedFile;
   texts: CaptureTexts;
   /** Texto já combinado antes (reabrir o editor). */
   initial: string | null;
@@ -25,7 +26,7 @@ export interface MergeEditorDialogProps {
 }
 
 export function MergeEditorDialog({
-  path,
+  file,
   texts,
   initial,
   outdated,
@@ -33,6 +34,7 @@ export function MergeEditorDialog({
   onCancel,
 }: MergeEditorDialogProps) {
   const { t } = useTranslation('captura');
+  const { path } = file;
   const start = initial ?? texts.pack ?? texts.instance ?? '';
   const [text, setText] = useState(start);
   const shownText = useDeferredValue(text);
@@ -81,10 +83,12 @@ export function MergeEditorDialog({
           {outdated ? (
             <DiffView file={t('editor.mudaNoPack')} before={texts.pack ?? ''} after={shownText} />
           ) : null}
-          <DiffView
-            file={t('conflito.noJogo')}
-            before={texts.base ?? ''}
-            after={texts.instance ?? ''}
+          <SideDiff
+            title={t('conflito.noJogo')}
+            base={texts.base}
+            baseExisted={file.beforeSha256 !== null}
+            now={texts.instance}
+            exists={file.afterSha256 !== null}
           />
         </div>
       </DialogContent>

@@ -83,10 +83,13 @@ export const captura = {
     juntarDesc: 'As chaves mudadas são diferentes: dá para ficar com as duas.',
     editar: 'Editar e combinar',
     editarDesc: 'Abre o editor com as três versões.',
+    editarSemTexto: 'Este arquivo não é texto: não dá para combinar no editor.',
     combinado: 'Combinado à mão: o texto do editor vai para o pack.',
     reabrir: 'Abrir o editor de novo',
     combinadoAntigo:
       'O arquivo mudou no pack depois que você combinou o texto, e essa combinação não vale mais. Abra o texto de antes para conferir com o pack de agora, ou escolha outra opção.',
+    combinadoSemTexto:
+      'O arquivo mudou no pack depois que você combinou o texto, e essa combinação não vale mais. O arquivo não é texto agora: escolha outra opção.',
     reabrirAntigo: 'Abrir o texto combinado antes',
   },
   editor: {
@@ -104,6 +107,8 @@ export const captura = {
     titulo: 'Diferença de texto: {{path}}',
     descricao: 'Antes: no início do teste. Depois: quando o jogo fechou.',
     semTexto: 'Este arquivo não é texto: a diferença não pode ser mostrada.',
+    semInicio:
+      'O Warden não guardou o texto deste arquivo no início do teste: a diferença não pode ser mostrada.',
     fechar: 'Fechar',
   },
   acoes: {
