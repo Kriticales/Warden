@@ -83,5 +83,6 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
 | [0090](0090-modelo-forte-que-nao-atende.md) | Sobrecarga ou limite por minuto que continua no modelo forte do Gemini segue no mais leve, e as novas tentativas param nos 3 minutos (complementa a 0074) | técnica |
 | [0140](0140-download-do-motor-com-nome-provisorio.md) | Emenda do portablemc: o download grava em `.part` e só o arquivo inteiro ganha o nome final; biblioteca truncada de antes é baixada de novo (complementa a 0057 e a 0062) | técnica |
+| [0150](0150-aviso-durante-a-primeira-leitura.md) | Aviso de mudança que chega durante a primeira leitura de uma tela é repetido quando ela termina (`WardenQueryClient`) | técnica |
 
 As decisões do dono estão em [SPEC §10](../SPEC.md#10-decisões-do-dono). A escolha do motor do launcher (spike S1) está na ADR-0057.

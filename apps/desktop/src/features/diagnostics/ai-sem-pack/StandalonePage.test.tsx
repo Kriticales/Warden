@@ -11,9 +11,16 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { AiPreview, AiProvider, ErrorCode, SecretsStatus } from '../../../lib/ipc/bindings';
+import type {
+  AiConversationSummary,
+  AiConversationView,
+  AiPreview,
+  AiProvider,
+  ErrorCode,
+  SecretsStatus,
+} from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { ipcError, mockBackend, type Handler } from '../../../test/backend';
+import { deferred, ipcError, mockBackend, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import {
@@ -366,6 +373,50 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
     await waitFor(() => {
       expect(screen.queryByText('Sculk lendo…')).toBeNull();
     });
+  });
+
+  it('dados atuais: a resposta que fica pronta durante a primeira leitura da conversa aparece (não para em "Sculk lendo…")', async () => {
+    const view = linkView();
+    const firstRead = deferred<AiConversationView>();
+    let reads = 0;
+    let summary: AiConversationSummary = { ...LINK_SUMMARY, title: null, state: 'running' };
+    const backend = setup({
+      ai_standalone_list: () => [summary],
+      ai_standalone_get: () => {
+        reads += 1;
+        return reads === 1 ? firstRead.promise : view;
+      },
+    });
+    renderApp(`/analisar-log/${CONVERSATION_ID}`);
+    const aside = await screen.findByRole(
+      'complementary',
+      { name: 'Conversas' },
+      { timeout: 10_000 },
+    );
+    expect(await within(aside).findByText('Lendo')).toBeDefined();
+    await waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    // A resposta é gravada e o aviso chega; a lista prova que ele foi tratado.
+    summary = LINK_SUMMARY;
+    await backend.emit('ai-standalone-updated', { conversationId: CONVERSATION_ID });
+    expect(await within(aside).findByText('Respondida')).toBeDefined();
+    expect(reads).toBe(1);
+    // Só agora chega a primeira leitura, com o retrato de antes da resposta.
+    firstRead.resolve({
+      ...view,
+      summary: { ...LINK_SUMMARY, title: null, state: 'running' },
+      live: { kind: 'thinking' },
+      turns: view.turns.map((turn) => ({ ...turn, answer: null })),
+    });
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'O jogo travou num NoSuchMethodError.',
+      }),
+    ).toBeDefined();
+    expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    expect(reads).toBe(2);
   });
 
   it.each([

@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider, type RouterHistory } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { TooltipProvider } from '../components/ui/tooltip';
+import { WardenQueryClient } from '../lib/ipc/query-client';
 import { createAppRouter } from './router';
 
 interface AppProps {
@@ -19,9 +20,11 @@ interface AppProps {
  * internet (SPEC §7), e quem precisa dela devolve o próprio erro. No modo padrão (`online`), a
  * biblioteca as deixaria em pausa, sem erro, até a conexão voltar. Com `always`, ela deixa de
  * reler as consultas velhas quando a conexão volta; por isso o `refetchOnReconnect` explícito.
+ *
+ * É um `WardenQueryClient`: aviso de mudança que chega durante a primeira leitura não se perde.
  */
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  return new WardenQueryClient({
     defaultOptions: {
       queries: { retry: false, networkMode: 'always', refetchOnReconnect: true },
       mutations: { networkMode: 'always' },

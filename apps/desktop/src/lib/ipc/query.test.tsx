@@ -151,6 +151,135 @@ describe('useCommandMutation', () => {
   });
 });
 
+describe('invalidação durante a primeira leitura (ADR-0150)', () => {
+  const KEY = ['app', 'conversa'] as const;
+
+  /** Leituras que só terminam quando o teste manda, uma por chamada. */
+  function heldReads(count: number) {
+    const reads = Array.from({ length: count }, () => deferred<CommandResult<string>>());
+    const read = vi.fn<() => Promise<CommandResult<string>>>();
+    for (const held of reads) read.mockImplementationOnce(() => held.promise);
+    return {
+      read,
+      finish: (index: number, data: string) => {
+        reads[index]?.resolve({ status: 'ok', data });
+      },
+      fail: (index: number) => {
+        reads[index]?.resolve({ status: 'error', error: makeAppError() });
+      },
+    };
+  }
+
+  it('o dado velho que chega depois do aviso é relido, uma vez só para vários avisos', async () => {
+    const { client, wrapper } = wrapperWith();
+    const { read, finish } = heldReads(3);
+    const { result } = renderHook(() => useQuery(commandQuery(KEY, read)), { wrapper });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    const reread = Promise.all([
+      client.invalidateQueries({ queryKey: ['app'] }),
+      client.invalidateQueries({ queryKey: KEY }),
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+    finish(0, 'velho');
+    await waitFor(() => {
+      expect(result.current.data).toBe('velho');
+    });
+    finish(1, 'novo');
+    await waitFor(() => {
+      expect(result.current.data).toBe('novo');
+    });
+    await act(() => reread);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(client.getQueryState(KEY)).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+  });
+
+  it('vale também na nova tentativa depois de um erro, ainda sem dado', async () => {
+    const { client, wrapper } = wrapperWith();
+    const { read, finish, fail } = heldReads(3);
+    const { result } = renderHook(() => useQuery(commandQuery(KEY, read)), { wrapper });
+    fail(0);
+    await waitFor(() => {
+      expect(result.current.isError).toBe(true);
+    });
+    act(() => {
+      void result.current.refetch();
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    void client.invalidateQueries({ queryKey: KEY });
+    finish(1, 'velho');
+    finish(2, 'novo');
+    await waitFor(() => {
+      expect(result.current.data).toBe('novo');
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('a primeira leitura que falha depois do aviso também é refeita', async () => {
+    const { client, wrapper } = wrapperWith();
+    const { read, finish, fail } = heldReads(2);
+    const { result } = renderHook(() => useQuery(commandQuery(KEY, read)), { wrapper });
+    void client.invalidateQueries({ queryKey: KEY });
+    fail(0);
+    finish(1, 'novo');
+    await waitFor(() => {
+      expect(result.current.data).toBe('novo');
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('tela fechada no meio da primeira leitura: o dado fica vencido e é relido ao reabrir', async () => {
+    const { client, wrapper } = wrapperWith();
+    const { read, finish } = heldReads(2);
+    const options = { ...commandQuery(KEY, read), staleTime: Infinity };
+    const first = renderHook(() => useQuery(options), { wrapper });
+    first.unmount();
+    await client.invalidateQueries({ queryKey: KEY });
+    finish(0, 'velho');
+    await waitFor(() => {
+      expect(client.getQueryState(KEY)).toMatchObject({ data: 'velho', isInvalidated: true });
+    });
+    // Sem tela, ninguém relê; só a marca fica.
+    expect(read).toHaveBeenCalledTimes(1);
+    finish(1, 'novo');
+    const second = renderHook(() => useQuery(options), { wrapper });
+    await waitFor(() => {
+      expect(second.result.current.data).toBe('novo');
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('a mutation que espera a releitura só termina com o dado novo', async () => {
+    const { wrapper } = wrapperWith();
+    const { read, finish } = heldReads(2);
+    const { result } = renderHook(
+      () => ({
+        query: useQuery(commandQuery(KEY, read)),
+        mutation: useCommandMutation(() => ok('gravado'), { invalidates: [KEY] }),
+      }),
+      { wrapper },
+    );
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(result.current.mutation.isPending).toBe(true);
+    });
+    finish(0, 'velho');
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+    expect(result.current.query.data).toBe('velho');
+    expect(result.current.mutation.isPending).toBe(true);
+    finish(1, 'novo');
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(result.current.query.data).toBe('novo');
+  });
+});
+
 describe('sem internet (evento `offline` da janela)', () => {
   afterEach(() => {
     onlineManager.setOnline(true);
