@@ -26,6 +26,9 @@
 //!   mesmo modelo. A próxima pergunta volta ao modelo da conversa.
 //! - A mesma troca vale quando nenhuma requisição estoura, mas a soma das rodadas da pergunta
 //!   passa de 3 min ([`Limits::strong_model_wait`]; ADR-0074).
+//! - E vale quando a sobrecarga ou o limite por minuto do modelo da conversa continua depois das
+//!   novas tentativas, ou quando a próxima só sairia depois desses 3 min (ADR-0090). Sem modelo
+//!   mais leve, as novas tentativas vão até o fim e o erro sai como sempre.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -353,24 +356,19 @@ impl Engine<'_> {
                 }
             };
             let request = self.request(&model, &conversation.messages, mode);
-            let sent = match self.send(conversation, &request).await {
+            let sent = match self.send(conversation, &request, started).await {
                 Ok(sent) => sent,
-                Err(error @ (Error::QuotaExceeded { .. } | Error::Timeout { .. })) => {
-                    let Some(lighter) = lighter_than(conversation, &model) else {
+                Err(error) => {
+                    let (Some(reason), Some(lighter)) =
+                        (switch_reason(&error), lighter_than(conversation, &model))
+                    else {
                         return Err(error);
                     };
-                    // A cota diária do modelo acabou, ou ele não respondeu no tempo-limite: esta
-                    // pergunta segue no mais leve.
-                    let reason = if matches!(error, Error::Timeout { .. }) {
-                        FallbackReason::Timeout
-                    } else {
-                        FallbackReason::Quota
-                    };
+                    // O modelo da conversa não atende agora: esta pergunta segue no mais leve.
                     self.switch_model(conversation, &mut model, lighter, reason)
                         .await;
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             let content = match sent {
                 Sent::Reply(reply) => reply.message,
@@ -576,8 +574,21 @@ impl Engine<'_> {
 
     /// Manda uma requisição com as novas tentativas dos erros temporários e as esperas do
     /// limite por minuto. Devolve as respostas que o provedor leu (usáveis ou malformadas).
-    async fn send(&self, conversation: &mut Conversation, request: &ChatRequest) -> Result<Sent> {
+    /// `started` é quando a pergunta começou: com um modelo mais leve conhecido, não há nova
+    /// tentativa que só sairia depois de [`Limits::strong_model_wait`] (ADR-0090).
+    async fn send(
+        &self,
+        conversation: &mut Conversation,
+        request: &ChatRequest,
+        started: Duration,
+    ) -> Result<Sent> {
         let model = request.model.clone();
+        let has_lighter = lighter_than(conversation, &model).is_some();
+        let too_late = |wait: Duration| {
+            has_lighter
+                && (self.timer.now() + wait).saturating_sub(started)
+                    >= self.limits.strong_model_wait
+        };
         let mut transient = 0;
         let mut waits = 0;
         loop {
@@ -603,9 +614,7 @@ impl Engine<'_> {
                     conversation.usage.add(usage);
                     return Ok(Sent::Malformed(reason));
                 }
-                Err(Failure::Network(warden_http::Error::Timeout { .. }))
-                    if lighter_than(conversation, &model).is_some() =>
-                {
+                Err(Failure::Network(warden_http::Error::Timeout { .. })) if has_lighter => {
                     // Tempo-limite com um modelo mais leve conhecido: sem novas tentativas no
                     // mesmo modelo, o laço troca de modelo (D-15b).
                     return Err(Error::Timeout {
@@ -613,13 +622,20 @@ impl Engine<'_> {
                     });
                 }
                 Err(failure) if failure.is_temporary() => {
-                    if transient >= self.limits.transient_retries {
+                    let late = too_late(backoff_wait(transient + 1));
+                    if late || transient >= self.limits.transient_retries {
                         return Err(match failure {
                             Failure::Network(warden_http::Error::Timeout { .. }) => {
                                 Error::Timeout {
                                     seconds: self.provider.timeout().as_secs(),
                                 }
                             }
+                            // Conexões que caem até acabar a espera da pergunta: para o laço é
+                            // demora, e ele troca de modelo. Sem ela, é falta de internet, que
+                            // também pararia o mais leve.
+                            Failure::Network(_) if late => Error::Timeout {
+                                seconds: self.limits.strong_model_wait.as_secs(),
+                            },
                             other => other.into_error(&model),
                         });
                     }
@@ -627,28 +643,28 @@ impl Engine<'_> {
                     self.backoff(transient).await?;
                 }
                 Err(Failure::PerMinute { wait }) => {
-                    if waits >= self.limits.rate_waits {
+                    let wait = wait + Duration::from_secs(1);
+                    if waits >= self.limits.rate_waits || too_late(wait) {
                         return Err(Error::RateLimited { waits });
                     }
                     waits += 1;
                     self.observer.live(LiveStatus::WaitingPerMinute {
-                        seconds: wait.as_secs() + 1,
+                        seconds: wait.as_secs(),
                     });
-                    self.sleep(wait + Duration::from_secs(1)).await?;
+                    self.sleep(wait).await?;
                 }
                 Err(failure) => return Err(failure.into_error(&model)),
             }
         }
     }
 
-    /// Espera exponencial: 2, 4, 8, 16 s.
+    /// Espera a nova tentativa, com o aviso na tela.
     async fn backoff(&self, attempt: u32) -> Result<()> {
         self.observer.live(LiveStatus::Retrying {
             attempt,
             of: self.limits.transient_retries,
         });
-        let seconds = 1u64 << attempt.min(6);
-        self.sleep(Duration::from_secs(seconds)).await
+        self.sleep(backoff_wait(attempt)).await
     }
 
     async fn sleep(&self, duration: Duration) -> Result<()> {
@@ -656,6 +672,23 @@ impl Engine<'_> {
             () = self.cancel.cancelled() => Err(Error::Cancelled),
             () = self.timer.sleep(duration) => Ok(()),
         }
+    }
+}
+
+/// A espera antes da nova tentativa `attempt`: 2, 4, 8, 16 s.
+fn backoff_wait(attempt: u32) -> Duration {
+    Duration::from_secs(1u64 << attempt.min(6))
+}
+
+/// O motivo da troca para o mais leve quando o modelo da conversa falha com `error` (`None`: a
+/// troca não ajudaria, a pergunta para com o erro).
+fn switch_reason(error: &Error) -> Option<FallbackReason> {
+    match error {
+        Error::QuotaExceeded { .. } => Some(FallbackReason::Quota),
+        Error::Timeout { .. } => Some(FallbackReason::Timeout),
+        Error::Unavailable { .. } => Some(FallbackReason::Overloaded),
+        Error::RateLimited { .. } => Some(FallbackReason::PerMinute),
+        _ => None,
     }
 }
 

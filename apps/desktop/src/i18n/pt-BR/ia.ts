@@ -278,6 +278,9 @@ export const ia = {
   troca: {
     quota: 'O limite diário do modelo mais forte acabou; esta resposta usou o mais leve.',
     timeout: 'O modelo mais forte demorou demais para responder; esta resposta usou o mais leve.',
+    overloaded: 'O modelo mais forte estava sobrecarregado; esta resposta usou o mais leve.',
+    perMinute:
+      'O modelo mais forte continuou no limite por minuto; esta resposta usou o mais leve.',
   },
   faltaChave: {
     texto:
@@ -416,6 +419,14 @@ export const ia = {
       'O modelo mais forte demorou demais para responder; {{count}} resposta usou o mais leve ({{modelo}}).',
     timeout_other:
       'O modelo mais forte demorou demais para responder; {{count}} respostas usaram o mais leve ({{modelo}}).',
+    overloaded_one:
+      'O modelo mais forte estava sobrecarregado; {{count}} resposta usou o mais leve ({{modelo}}).',
+    overloaded_other:
+      'O modelo mais forte estava sobrecarregado; {{count}} respostas usaram o mais leve ({{modelo}}).',
+    perMinute_one:
+      'O modelo mais forte continuou no limite por minuto; {{count}} resposta usou o mais leve ({{modelo}}).',
+    perMinute_other:
+      'O modelo mais forte continuou no limite por minuto; {{count}} respostas usaram o mais leve ({{modelo}}).',
     planoGratuito:
       'No plano gratuito, o Google pode usar o conteúdo enviado para melhorar os produtos dele.',
     apagar: 'Apagar esta conversa',

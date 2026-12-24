@@ -243,6 +243,30 @@ describe('a conversa e o provedor em que começou (CA-T14-21, CA-T14-24)', () =>
     expect(within(side).queryByText(/O limite diário do modelo mais forte acabou/)).toBeNull();
   });
 
+  it.each([
+    ['overloaded', 'O modelo mais forte estava sobrecarregado'],
+    ['perMinute', 'O modelo mais forte continuou no limite por minuto'],
+  ] as const)('ADR-0090 (tela): a troca por %s diz o motivo dela', async (reason, why) => {
+    const { url } = setup({
+      handlers: {
+        ai_conversation_get: () =>
+          makeView({
+            model: 'gemini-9.1-flash',
+            turns: [makeTurn({ fallbackModel: 'gemini-9.1-flash-lite', fallbackReason: reason })],
+          }),
+      },
+    });
+    await openConversation(url);
+    const notice = screen.getByText(`${why}; esta resposta usou o mais leve.`, { exact: false });
+    expect(closestOf(notice, 'article').textContent).toContain('gemini-9.1-flash-lite');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Detalhes/ }));
+    const side = screen.getByRole('complementary', { name: 'Detalhes' });
+    expect(
+      within(side).getByText(`${why}; 1 resposta usou o mais leve (gemini-9.1-flash-lite).`),
+    ).toBeDefined();
+  });
+
   it('sem a chave do provedor da conversa: pede essa chave e leva a Configurações', async () => {
     const { url } = setup({
       provider: 'gemini',

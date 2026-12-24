@@ -23,7 +23,10 @@ use warden_ai::conversation::{AnswerVia, Conversation, FallbackReason};
 use warden_ai::engine::{Engine, Limits, LiveStatus, Observer};
 use warden_ai::evidence::{ClaimStatus, EvidenceStatus};
 use warden_ai::providers::gemini::{GeminiClient, translate};
-use warden_ai::providers::{Message, http_config};
+use warden_ai::providers::{
+    AiProvider, ChatRequest, ChatResponse, Failure, Message, ModelChoices, Provider, ToolResult,
+    http_config,
+};
 use warden_ai::schema::ROUND_LIMIT_MESSAGE;
 use warden_ai::tools::{AiPermissions, NOT_ALLOWED, ToolRegistry};
 use warden_ai::{AiErrorCode, Error};
@@ -966,6 +969,240 @@ async fn retomar_pergunta_que_trocou_continua_no_mais_leve() {
         ]
     );
     assert!(conv.turns[0].answer.is_some());
+}
+
+/// Uma conversa com o Flash e o Flash-Lite em que os `refusals` primeiros pedidos voltam com o
+/// erro real `name`, cada um depois de `each` no relógio do laço; os outros são respondidos.
+async fn setup_with_refusals(
+    name: &'static str,
+    each: Duration,
+    refusals: usize,
+) -> (Setup, Conversation) {
+    let timer = ManualTimer::new();
+    let clock = timer.clone();
+    let mut setup = Setup::new(Box::new(move |n, _| {
+        if n < refusals {
+            clock.advance(each);
+            real_error(name)
+        } else {
+            respond(&simple_answer())
+        }
+    }))
+    .await;
+    setup.client = setup.gemini.client(&timer);
+    setup.timer = timer;
+    let mut conv = conversation(AiPermissions::default());
+    conv.model = "gemini-3.8-flash".into();
+    conv.fallback_model = Some("gemini-3.5-flash-lite".into());
+    (setup, conv)
+}
+
+/// A pergunta respondida pelo Flash-Lite depois de `strong` pedidos iguais ao Flash.
+fn assert_answered_by_lite(
+    setup: &Setup,
+    conv: &Conversation,
+    strong: usize,
+    reason: FallbackReason,
+) {
+    let mut expected = vec!["gemini-3.8-flash"; strong];
+    expected.push("gemini-3.5-flash-lite");
+    assert_eq!(models_sent(&setup.gemini), expected);
+    let raw = setup.gemini.raw();
+    assert!(
+        raw.iter().all(|body| *body == raw[0]),
+        "a mesma requisição, com o histórico intacto"
+    );
+    let turn = &conv.turns[0];
+    assert!(turn.failure.is_none());
+    assert!(turn.answer.is_some());
+    assert_eq!(
+        turn.fallback_model.as_deref(),
+        Some("gemini-3.5-flash-lite")
+    );
+    assert_eq!(turn.fallback_reason, Some(reason));
+    assert_eq!(
+        conv.model, "gemini-3.8-flash",
+        "a conversa continua no Flash"
+    );
+}
+
+#[tokio::test]
+async fn sobrecarga_repetida_troca_para_o_mais_leve_depois_das_novas_tentativas() {
+    // ADR-0090: cinco 503 seguidos do Flash terminavam em erro com o Flash-Lite livre.
+    let (setup, mut conv) = setup_with_refusals("http_503_alta_demanda", Duration::ZERO, 5).await;
+    setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+    assert_answered_by_lite(&setup, &conv, 5, FallbackReason::Overloaded);
+    assert_eq!(
+        setup.sleeps(),
+        [2, 4, 8, 16],
+        "o Flash ainda tem as 4 vezes"
+    );
+    let saved = serde_json::to_value(&conv).unwrap();
+    assert_eq!(saved["turns"][0]["fallbackReason"], "overloaded");
+}
+
+#[tokio::test]
+async fn limite_por_minuto_repetido_troca_para_o_mais_leve() {
+    let (setup, mut conv) =
+        setup_with_refusals("http_429_cota_por_minuto_plano_gratuito", Duration::ZERO, 5).await;
+    setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+    assert_answered_by_lite(&setup, &conv, 5, FallbackReason::PerMinute);
+    assert_eq!(setup.sleeps(), [39; 4]);
+    let saved = serde_json::to_value(&conv).unwrap();
+    assert_eq!(saved["turns"][0]["fallbackReason"], "perMinute");
+}
+
+#[tokio::test]
+async fn novas_tentativas_no_modelo_forte_param_nos_3_minutos() {
+    // Cada 503 leva 100 s: o segundo chega aos 202 s, e o próximo pedido já é do mais leve.
+    let (setup, mut conv) =
+        setup_with_refusals("http_503_alta_demanda", Duration::from_secs(100), 2).await;
+    setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+    assert_answered_by_lite(&setup, &conv, 2, FallbackReason::Overloaded);
+    assert_eq!(setup.sleeps(), [2]);
+
+    // Aos 159 s, esperar mais 39 s passaria dos 3 min: a troca acontece sem essa espera.
+    let (setup, mut conv) = setup_with_refusals(
+        "http_429_cota_por_minuto_plano_gratuito",
+        Duration::from_secs(60),
+        2,
+    )
+    .await;
+    setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+    assert_answered_by_lite(&setup, &conv, 2, FallbackReason::PerMinute);
+    assert_eq!(setup.sleeps(), [39]);
+}
+
+#[tokio::test]
+async fn sem_modelo_mais_leve_as_novas_tentativas_nao_param_nos_3_minutos() {
+    let (setup, mut conv) =
+        setup_with_refusals("http_503_alta_demanda", Duration::from_secs(100), 5).await;
+    conv.fallback_model = None;
+    let error = setup.engine().ask(&mut conv, "?".into()).await.unwrap_err();
+    assert_eq!(error.code(), DomainCode::Domain(AiErrorCode::Unavailable));
+    assert_eq!(models_sent(&setup.gemini), ["gemini-3.8-flash"; 5]);
+    assert_eq!(setup.sleeps(), [2, 4, 8, 16]);
+    assert_eq!(conv.turns[0].fallback_reason, None);
+}
+
+/// Um provedor em que a conexão com o Flash cai depois de `each`; o resto vai para o simulado.
+struct DroppedFlash<'a> {
+    inner: &'a GeminiClient,
+    /// Aponta para uma porta sem servidor.
+    broken: GeminiClient,
+    timer: ManualTimer,
+    each: Duration,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Provider for DroppedFlash<'_> {
+    fn id(&self) -> AiProvider {
+        self.inner.id()
+    }
+
+    fn timeout(&self) -> Duration {
+        Provider::timeout(self.inner)
+    }
+
+    async fn generate(
+        &self,
+        request: &ChatRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ChatResponse, Failure> {
+        self.asked.lock().unwrap().push(request.model.clone());
+        if request.model != "gemini-3.8-flash" {
+            return self.inner.generate(request, cancel).await;
+        }
+        self.timer.advance(self.each);
+        self.broken.generate(request, cancel).await
+    }
+
+    async fn count_tokens(
+        &self,
+        request: &ChatRequest,
+        cancel: &CancellationToken,
+    ) -> Result<Option<u64>, Failure> {
+        self.inner.count_tokens(request, cancel).await
+    }
+
+    async fn models(&self) -> warden_ai::Result<ModelChoices> {
+        self.inner.models().await
+    }
+
+    fn tool_result_text(&self, result: &ToolResult) -> String {
+        self.inner.tool_result_text(result)
+    }
+}
+
+/// Uma pergunta com a conexão do Flash caindo depois de `each`: o resultado, a conversa e os
+/// modelos pedidos.
+async fn ask_with_dropped_flash(
+    each: Duration,
+) -> (warden_ai::Result<()>, Conversation, Vec<String>) {
+    let setup = Setup::new(Box::new(|_, _| respond(&simple_answer()))).await;
+    let http = HttpClient::with_timer(
+        HttpConfig::for_version("9.9.9"),
+        Arc::new(ManualTimer::new()),
+    )
+    .unwrap();
+    let key = secrecy::SecretString::from(support::FAKE_KEY);
+    let provider = DroppedFlash {
+        inner: &setup.client,
+        broken: GeminiClient::with_base_url(http, "http://127.0.0.1:1", key).unwrap(),
+        timer: setup.timer.clone(),
+        each,
+        asked: Mutex::default(),
+    };
+    let engine = Engine {
+        provider: &provider,
+        ..setup.engine()
+    };
+    let mut conv = conversation(AiPermissions::default());
+    conv.model = "gemini-3.8-flash".into();
+    conv.fallback_model = Some("gemini-3.5-flash-lite".into());
+    let result = engine.ask(&mut conv, "?".into()).await;
+    let asked = provider.asked.lock().unwrap().clone();
+    (result, conv, asked)
+}
+
+#[tokio::test]
+async fn queda_de_conexao_so_troca_quando_passam_os_3_minutos() {
+    // Sem internet o mais leve também não responderia: as novas tentativas e o erro de sempre.
+    let (result, conv, asked) = ask_with_dropped_flash(Duration::ZERO).await;
+    assert!(matches!(result, Err(Error::Http(_))), "{result:?}");
+    assert_eq!(asked, ["gemini-3.8-flash"; 5]);
+    assert_eq!(conv.turns[0].fallback_reason, None);
+
+    // Quedas demoradas somando 3 min: é a espera da pergunta que acabou (ADR-0074).
+    let (result, conv, asked) = ask_with_dropped_flash(Duration::from_secs(100)).await;
+    result.unwrap();
+    assert_eq!(
+        asked,
+        [
+            "gemini-3.8-flash",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite"
+        ]
+    );
+    assert_eq!(conv.turns[0].fallback_reason, Some(FallbackReason::Timeout));
+}
+
+#[tokio::test]
+async fn sobrecarga_tambem_no_mais_leve_termina_no_erro_sem_outra_troca() {
+    let setup = Setup::new(Box::new(|_, _| real_error("http_503_alta_demanda"))).await;
+    let mut conv = conversation(AiPermissions::default());
+    conv.model = "gemini-3.8-flash".into();
+    conv.fallback_model = Some("gemini-3.5-flash-lite".into());
+    let error = setup.engine().ask(&mut conv, "?".into()).await.unwrap_err();
+    assert_eq!(error.code(), DomainCode::Domain(AiErrorCode::Unavailable));
+    let models = models_sent(&setup.gemini);
+    assert_eq!(models[..5], ["gemini-3.8-flash"; 5]);
+    assert_eq!(models[5..], ["gemini-3.5-flash-lite"; 5]);
+    assert_eq!(
+        conv.turns[0].fallback_reason,
+        Some(FallbackReason::Overloaded)
+    );
 }
 
 #[tokio::test]

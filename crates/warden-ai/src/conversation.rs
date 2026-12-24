@@ -254,8 +254,8 @@ pub struct ConversationTurn {
     /// O erro que interrompeu (a conversa continua guardada).
     pub failure: Option<TurnFailure>,
     /// O modelo mais leve que respondeu esta pergunta porque a cota diária do modelo da conversa
-    /// acabou no meio dela, ou porque ele estourou o tempo-limite (a tela avisa; ADR-0060,
-    /// complemento de 19/10/2026).
+    /// acabou no meio dela, ou porque ele não atendeu ([`FallbackReason`]; a tela avisa;
+    /// ADR-0060, complemento de 19/10/2026).
     #[serde(default)]
     #[specta(optional)]
     pub fallback_model: Option<String>,
@@ -298,6 +298,11 @@ pub enum FallbackReason {
     /// O modelo da conversa demorou demais: estourou o tempo-limite numa requisição (D-15b) ou
     /// a soma das rodadas da pergunta passou de 3 min (ADR-0074).
     Timeout,
+    /// O modelo da conversa continuou sobrecarregado (500, 502, 503 ou 504) depois das novas
+    /// tentativas (ADR-0090).
+    Overloaded,
+    /// O limite por minuto do modelo da conversa continuou depois das esperas (ADR-0090).
+    PerMinute,
 }
 
 /// O corpo exato de uma requisição que voltou com resposta.

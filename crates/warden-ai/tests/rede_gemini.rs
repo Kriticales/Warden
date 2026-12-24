@@ -272,10 +272,11 @@ async fn rede_d04_conversa_completa_com_o_modelo_padrao() {
         Ok(Ok(())) => {
             assert_answer(turn);
             if turn.fallback_reason != Some(FallbackReason::Timeout) {
-                // O modelo padrão respondeu, ou a cota diária dele acabou (troca aceita, D-15b).
-                if turn.fallback_reason == Some(FallbackReason::Quota) {
+                // O modelo padrão respondeu, ou o Google não o atendeu: cota diária (D-15b),
+                // sobrecarga ou limite por minuto (ADR-0090). A troca é aceita.
+                if let Some(reason) = turn.fallback_reason {
                     eprintln!(
-                        "{INCONCLUSIVE}: a cota diária do {model} acabou; quem respondeu foi o mais leve"
+                        "{INCONCLUSIVE}: o Google não atendeu o {model} ({reason:?}); quem respondeu foi o mais leve"
                     );
                 }
                 return;
