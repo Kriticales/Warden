@@ -352,10 +352,11 @@ fn parse_fml_events(text: &str, acc: &mut Accumulator) {
 }
 
 /// `[18Oct2026 00:41:42.240] [thread/NIVEL] [logger/MARCADOR]: mensagem` (Forge 1.13+ e
-/// NeoForge, `debug.log`).
+/// NeoForge, `debug.log`). O mês segue o idioma da JVM (`out.`, `янв.`, `10月`, `thg 10`), então
+/// entre o dia e o ano vale qualquer texto que não feche o colchete.
 static TRACE_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r"^\[\d{1,2}[A-Za-z]{3}\d{4} (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)\.(?P<ms>\d{3})\] \[(?P<thread>.+?)/(?P<level>[A-Z]+)\] \[[^\]]*\]: (?P<msg>.*)$",
+        r"^\[\d{1,2}[^\]]+\d{4} (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)\.(?P<ms>\d{3})\] \[(?P<thread>.+?)/(?P<level>[A-Z]+)\] \[[^\]]*\]: (?P<msg>.*)$",
     )
     .ok()
 });
@@ -595,6 +596,29 @@ mod tests {
         assert_eq!(timings.mods[1].phases[1].phase, "FMLCommonSetupEvent");
         assert_eq!(timings.mods[1].phases[1].ms, 120);
         assert_eq!(timings.game_and_loader_ms, 500);
+    }
+
+    #[test]
+    fn trace_le_o_mes_no_idioma_do_java() {
+        // O Forge e o NeoForge escrevem `ddMMMyyyy` no idioma da JVM: com o Java 9 em diante o
+        // mês em pt-BR sai com ponto, em russo com outro alfabeto, em japonês começa com dígito
+        // e em vietnamita tem espaço.
+        for date in [
+            "18Oct2026",
+            "18out.2026",
+            "04mai.2026",
+            "02янв.2026",
+            "1810月2026",
+            "18thg 102026",
+        ] {
+            let log = format!(
+                "[{date} 00:41:42.240] [modloading-worker-0/TRACE] [x/LOADING]: Loading mod instance alfa of type a.Alfa\n\
+                 [{date} 00:41:42.640] [modloading-worker-0/TRACE] [x/LOADING]: Loaded mod instance alfa of type a.Alfa\n"
+            );
+            let timings = parse(TimingSource::Trace, &log, "logs/debug.log");
+            assert_eq!(timings.status, TimingStatus::Measured, "{date}");
+            assert_eq!(timings.mods_ms, 400, "{date}");
+        }
     }
 
     #[test]
