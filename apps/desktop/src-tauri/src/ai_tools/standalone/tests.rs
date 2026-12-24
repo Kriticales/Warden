@@ -21,8 +21,8 @@ use super::{
     parse_link, registry,
 };
 use crate::ai_tools::tests::{
-    PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, last_user_text, no_conclusion,
-    set_player, setup,
+    OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE, PERSONAL_QUESTION, Setup,
+    assert_clean, assert_markers, calls, last_user_text, no_conclusion, set_player, setup,
 };
 use crate::commands::ai::{
     AiStandalonePreviewRequest, AiStandaloneSource, provider_set_impl, remember_pick,
@@ -595,6 +595,34 @@ async fn perguntas_sem_pack_vao_e_ficam_guardadas_sem_dados_pessoais() {
     assert!(last_user_text(&sent[0]).contains(&note), "{note}");
     assert_markers(&view.turns[1].question);
     assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// O consentimento e a nota guardada de uma conversa sobre um link com `log`.
+async fn link_preview_and_note(setup: &Setup, log: &str, note: &str) -> (String, String) {
+    let paste = MockServer::start().await;
+    Mock::given(path("/1/raw/abc123"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(log))
+        .mount(&paste)
+        .await;
+    use_bases(&paste);
+    let mut first = request("https://mclo.gs/abc123");
+    first.note = Some(note.to_owned());
+    let preview = standalone_preview_impl(&setup.state, first).await.unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    (preview.text, view.note.unwrap())
+}
+
+/// O log revela um jogador que não é o das Configurações, numa linha que não entra no trecho.
+#[tokio::test]
+async fn nome_que_so_o_log_do_link_revela_some_do_que_a_pessoa_contou() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let (text, note) = link_preview_and_note(&setup, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE).await;
+    assert!(!text.contains("Outro_Nome"), "{text}");
+    assert!(text.contains(OTHER_PLAYER_CLEAN), "{text}");
+    assert_eq!(note, OTHER_PLAYER_CLEAN);
 }
 
 /// "Tentar de novo" com outro motivo de falha: a pergunta mostra o de agora.

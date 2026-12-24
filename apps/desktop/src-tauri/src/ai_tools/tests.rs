@@ -29,9 +29,9 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::PackTools;
 use crate::commands::ai::{
-    AiConversationState, AiPreviewRequest, AiSource, GeminiKeyTester, delete_impl, get_impl,
-    list_impl, preview_impl, provider_set_impl, remember_pick, run_impl, send_impl, settings_view,
-    start_impl,
+    AiConversationState, AiPreview, AiPreviewRequest, AiSource, GeminiKeyTester, delete_impl,
+    get_impl, list_impl, preview_impl, provider_set_impl, remember_pick, run_impl, send_impl,
+    settings_view, start_impl,
 };
 use crate::commands::secrets::SecretTester as _;
 use crate::state::AppState;
@@ -620,6 +620,12 @@ const PERSONAL_DATA: [&str; 6] = [
     KEY,
 ];
 
+/// Um log em que só a primeira linha, sem erro, diz o nome do jogador.
+pub(in crate::ai_tools) const OTHER_PLAYER_LOG: &str = "[21:10:02] [main/INFO]: Setting user: Outro_Nome\n\
+     [21:14:07] [main/ERROR]: java.lang.NoSuchMethodError: getPositionVec\n";
+pub(in crate::ai_tools) const OTHER_PLAYER_NOTE: &str = "o Outro_Nome caiu";
+pub(in crate::ai_tools) const OTHER_PLAYER_CLEAN: &str = "o <jogador> caiu";
+
 /// Nenhum dado de [`PERSONAL_QUESTION`] aparece em `text`.
 pub(in crate::ai_tools) fn assert_clean(what: &str, text: &str) {
     for secret in PERSONAL_DATA {
@@ -798,6 +804,53 @@ async fn o_que_a_pessoa_contou_fica_guardado_como_foi_enviado() {
     let note = view.note.unwrap();
     assert_markers(&note);
     assert!(last_user_text(&generated(&setup.seen)[0]).contains(&note));
+}
+
+/// O consentimento de um log do computador com `log`, para o que a pessoa contou em `note`.
+async fn local_file_preview(setup: &Setup, log: &str, note: &str) -> AiPreview {
+    let file = setup.dir.path().join("latest.log");
+    fs::write(&file, log).unwrap();
+    let pick = remember_pick(&setup.state, file).unwrap();
+    preview_impl(
+        &setup.state,
+        setup.pack,
+        AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::LocalFile { token: pick.token },
+            note: Some(note.to_owned()),
+            mode: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// O que a conversa começada com `preview` guarda como "o que a pessoa contou".
+async fn stored_note(setup: &Setup, preview: &AiPreview) -> String {
+    let id = start_impl(
+        &setup.state,
+        setup.pack,
+        &preview.preview_id,
+        AiPermissions::default(),
+    )
+    .unwrap();
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    view.note.unwrap()
+}
+
+/// O log revela um jogador que não é o das Configurações, numa linha que não entra no trecho.
+#[tokio::test]
+async fn nome_que_so_o_log_do_computador_revela_some_do_que_a_pessoa_contou() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let preview = local_file_preview(&setup, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE).await;
+    assert!(!preview.text.contains("Outro_Nome"), "{}", preview.text);
+    assert!(
+        preview.text.contains(OTHER_PLAYER_CLEAN),
+        "{}",
+        preview.text
+    );
+    assert_eq!(stored_note(&setup, &preview).await, OTHER_PLAYER_CLEAN);
 }
 
 #[tokio::test]

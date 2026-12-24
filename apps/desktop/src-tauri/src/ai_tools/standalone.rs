@@ -313,6 +313,8 @@ pub(crate) fn build_initial(
     subject: Subject,
     note: Option<&str>,
 ) -> Initial {
+    // Um nome que só o log cru revela some também do resto do texto e do que a pessoa contou.
+    let redactor = redactor.learning_from(&subject.raw);
     let redacted = redactor.redact(&subject.raw).text;
     let lines = redacted.lines().count();
     let (what, session) = match &subject.origin {
@@ -357,7 +359,7 @@ pub(crate) fn build_initial(
         text,
         "\nUse search_log e read_log com session_id \"{session}\" para ler o log. Para procurar issues parecidas no GitHub (se a busca estiver liberada), use search_mod_issues com o slug do mod no Modrinth (como sodium) no lugar do mod_id."
     );
-    let (text, note) = redact_whole(redactor, &text, note);
+    let (text, note) = redact_whole(&redactor, &text, note);
     Initial {
         text,
         note,

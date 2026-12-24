@@ -173,8 +173,14 @@ pub(crate) async fn build(
         }
     }
 
-    let (origin, local_log) = subject_section(tools, subject, &mut text).await?;
-    let (text, note) = redact_whole(&tools.redactor, &text, note);
+    // Um nome que só o log cru revela some também do resto do texto e do que a pessoa contou.
+    let learned = match &subject {
+        Subject::LocalFile { raw, .. } => Some(tools.redactor.learning_from(raw)),
+        Subject::Session { .. } | Subject::PackOnly => None,
+    };
+    let redactor = learned.as_ref().unwrap_or(&tools.redactor);
+    let (origin, local_log) = subject_section(tools, redactor, subject, &mut text).await?;
+    let (text, note) = redact_whole(redactor, &text, note);
     Ok(Initial {
         text,
         note,
@@ -186,6 +192,7 @@ pub(crate) async fn build(
 /// A parte "Analisar: …" do texto, a origem gravada e o log do computador redigido.
 async fn subject_section(
     tools: &PackTools<'_>,
+    redactor: &Redactor,
     subject: Subject,
     text: &mut String,
 ) -> Result<(ConversationOrigin, Option<String>), AppError> {
@@ -231,7 +238,7 @@ async fn subject_section(
             )
         }
         Subject::LocalFile { file_name, raw } => {
-            let redacted = tools.redactor.redact(&raw).text;
+            let redacted = redactor.redact(&raw).text;
             let lines = redacted.lines().count();
             let _ = writeln!(
                 text,
