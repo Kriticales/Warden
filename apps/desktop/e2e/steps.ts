@@ -37,8 +37,10 @@ export async function clickStable(element: ReturnType<typeof $>): Promise<void> 
  * Espera a página de Mods de um pack recém-aberto parar de mudar de lugar: a lista (enquanto ela
  * carrega, o cabeçalho da seção é outro elemento) e, se a pasta `pack` leva um `options.txt`, a
  * faixa das configs pessoais (ADR-0067). A faixa vem de outra consulta, pode chegar depois da
- * lista e empurra a página inteira para baixo: um clique calculado antes dela cai na faixa e se
- * perde. O alvo parado (`clickStable`) não basta: antes de a faixa chegar, ele também está parado.
+ * lista e empurra a página inteira para baixo: um clique calculado antes dela pode cair na faixa e
+ * se perder. É a explicação provável dos cliques em Adicionar perdidos na CI (achado ci-e2e-1), não
+ * reproduzida: se o clique voltar a se perder, procure outras causas também. O alvo parado
+ * (`clickStable`) não basta: antes de a faixa chegar, ele também está parado.
  */
 export async function waitModsSettled(pack: string): Promise<void> {
   await $('h1=Mods').waitForDisplayed({ timeout: 30_000 });
