@@ -134,14 +134,25 @@ async function openConsent(): Promise<ReturnType<typeof $>> {
   return dialog;
 }
 
-/** O título da conversa aberta (a coluna do meio). */
-async function waitTitle(text: string, timeout = 60_000): Promise<void> {
-  await $('section.sculk__chat').$(`h2*=${text}`).waitForDisplayed({ timeout });
+/**
+ * O título da conversa aberta (a coluna do meio). O prazo é menor que o do caso (60 s, no
+ * `wdio.conf.ts`), para a falha dizer qual espera parou.
+ */
+async function waitTitle(text: string, timeout = 30_000): Promise<void> {
+  await $('section.sculk__chat')
+    .$(`h2*=${text}`)
+    .waitForDisplayed({
+      timeout,
+      timeoutMsg: `o título "${text}" não apareceu na conversa aberta`,
+    });
 }
 
 /** Espera a resposta do Sculk (o rodapé "O Sculk pode errar…"). */
 async function waitAnswer(): Promise<void> {
-  await $('.ai__foot*=O Sculk pode errar').waitForDisplayed({ timeout: 60_000 });
+  await $('.ai__foot*=O Sculk pode errar').waitForDisplayed({
+    timeout: 30_000,
+    timeoutMsg: 'a resposta do Sculk não apareceu na conversa aberta',
+  });
 }
 
 function standaloneRows() {
