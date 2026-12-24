@@ -313,6 +313,15 @@ fn classes_com_cabecalho_ruim_ou_curto_sao_ignoradas() {
     );
     assert_eq!(meta.class_version.map(|v| v.major), Some(52));
     assert_eq!(meta.max_class_version.map(|v| v.major), Some(65));
+    // O `module-info.class` da raiz não é código do mod: o Java 8 nem o lê.
+    let meta = read(
+        &JarBuilder::new()
+            .class("a/A.class", 52)
+            .class("module-info.class", 53)
+            .build(),
+    );
+    assert_eq!(meta.class_version.map(|v| v.major), Some(52));
+    assert_eq!(meta.max_class_version, None);
 }
 
 #[test]

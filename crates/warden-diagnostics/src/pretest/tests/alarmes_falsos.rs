@@ -2,7 +2,7 @@
 //! verdadeiro que continua sendo. Os jars vêm do corpus real da `warden-jarmeta`.
 
 use super::*;
-use crate::Severity;
+use crate::{Severity, SuggestedFix};
 
 /// Um item com os metadados reais de um jar do corpus (`forge-1.20.1-create`).
 fn corpus(name: &str) -> PackItem {
@@ -40,6 +40,14 @@ fn forge_1201() -> PackContext {
 
 fn fabric_1201() -> PackContext {
     context(Loader::Fabric, "1.20.1", "0.16.14", 17)
+}
+
+fn forge_1122() -> PackContext {
+    context(Loader::Forge, "1.12.2", "14.23.5.2860", 8)
+}
+
+fn neoforge_1211() -> PackContext {
+    context(Loader::NeoForge, "1.21.1", "21.1.252", 21)
 }
 
 /// Os achados de uma regra na passagem completa.
@@ -85,4 +93,33 @@ fn mod_duas_vezes_no_pack_continua_duplicado() {
         assert_eq!(duplicates.len(), 1, "{name}: {duplicates:?}");
         assert_eq!(duplicates[0].severity(), Severity::Error);
     }
+}
+
+/// O JEI da 1.12.2 é Java 8 com uma classe perdida do Java 21.
+#[test]
+fn classe_perdida_mais_nova_nao_exige_outro_java() {
+    let jei = corpus("forge-1.12.2-jei");
+    let jar = jei.jar.as_ref().unwrap();
+    assert_eq!(jar.class_version.map(|v| v.major), Some(52));
+    assert_eq!(jar.max_class_version.map(|v| v.major), Some(65));
+    let java = found(forge_1122(), vec![jei], "E_JAVA");
+    assert!(java.is_empty(), "{java:?}");
+}
+
+#[test]
+fn mod_compilado_para_java_mais_novo_continua_erro() {
+    let mut new = item("novo", Loader::NeoForge);
+    new.jar.as_mut().unwrap().class_version = Some(ClassVersion {
+        major: 65,
+        minor: 0,
+    });
+    let mut pack = neoforge_1211();
+    pack.java_major = 17;
+    let java = found(pack, vec![new], "E_JAVA");
+    assert_eq!(java.len(), 1, "{java:?}");
+    assert_eq!(java[0].severity(), Severity::Error);
+    assert_eq!(
+        java[0].fixes(),
+        [SuggestedFix::ChangeJava { major: Some(21) }]
+    );
 }

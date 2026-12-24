@@ -386,7 +386,8 @@ fn loader_services<R: Read + Seek>(zip: &ZipArchive<R>) -> Vec<String> {
 }
 
 /// Versões de classe entre as primeiras `max` classes fora de `META-INF/versions/`: a
-/// predominante (mais frequente; no empate, a maior) e a maior.
+/// predominante (mais frequente; no empate, a maior) e a maior. O `module-info.class` da raiz não
+/// conta: não é código do mod, e o Java 8 nem o lê.
 fn class_versions<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     max: usize,
@@ -400,6 +401,7 @@ fn class_versions<R: Read + Seek>(
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("class"))
                         && !name.starts_with("META-INF/versions/")
+                        && name.as_ref() != "module-info.class"
                 })
         })
         .take(max)

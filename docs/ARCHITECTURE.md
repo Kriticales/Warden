@@ -681,7 +681,7 @@ Regras (códigos estáveis):
 | `E_KNOWN_CONFLICT` / `W_KNOWN_CONFLICT` | Conflito conhecido não declarado (ex.: OptiFine com Sodium/Iris/Embeddium/ModernFix; Indium com Sodium ≥ 0.6). | erro/aviso | curada |
 | `W_OBSOLETE` | Mod obsoleto para a versão (Starlight/Phosphor em ≥ 1.20, LazyDFU em ≥ 1.19.4, Embeddium/Rubidium/Oculus em NeoForge ≥ 1.21, projeto arquivado). | aviso | curada + API |
 | `W_SIDE` | Mod só de cliente marcado `both`/`server`, ou o contrário. | aviso | jar + API |
-| `E_JAVA` | Java escolhido incompatível com MC/loader, ou classes do jar mais novas que o Java escolhido, ou `javaVersion`/`depends.java` do mod. | erro | jar + catálogo |
+| `E_JAVA` | Java escolhido incompatível com MC/loader, ou jar compilado para um Java mais novo que o escolhido (a versão predominante das classes; uma classe perdida mais nova não conta), ou `javaVersion`/`depends.java` do mod. | erro | jar + catálogo |
 | `I_PRERELEASE` | Versão `alpha`/`beta` em uso. | informação | API |
 | `I_LEGACY_COREMOD` | Coremod/tweaker em 1.7.10/1.12.2. | informação | MANIFEST |
 | `I_PACK_FORMAT` | `pack_format` de resource pack incompatível com a versão. | informação | zip |

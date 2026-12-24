@@ -379,9 +379,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     }
                 }
             }
+            // A versão predominante, para a qual o mod foi compilado. A máxima pode ser só uma
+            // classe esquecida no build, que o Java nunca carrega (JEI da 1.12.2).
             if let Some(major) = jar
-                .max_class_version
-                .or(jar.class_version)
+                .class_version
                 .and_then(warden_jarmeta::ClassVersion::java_feature_version)
                 && major > input.pack.java_major
             {
