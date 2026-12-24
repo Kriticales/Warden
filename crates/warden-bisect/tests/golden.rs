@@ -454,3 +454,76 @@ fn saida_do_processo() {
     let mut watcher = RoundWatcher::new(slow);
     assert_eq!(watcher.tick(1_000), Some(Decision::Timeout));
 }
+
+/// O veredito de uma rodada do modo assistido em que o processo saiu sozinho, com ou sem ter
+/// entrado no mundo antes.
+fn assisted_exit(entered: bool, exit_code: Option<i32>, crash_report: Option<&str>) -> Verdict {
+    let mut assisted = config("1.20.1", Loader::Fabric, Goal::World);
+    assisted.assisted = true;
+    let mut watcher = RoundWatcher::new(assisted);
+    if entered {
+        assert!(watcher.quick_play_file(
+            r#"[{"type":"singleplayer","id":"Warden","name":"Warden","lastPlayedTime":"2026-10-02T17:00:00Z","gamemode":"survival"}]"#,
+            40_000,
+        ));
+        assert!(watcher.take_question(), "o jogo entrou e não perguntou");
+    }
+    let Decision::Failed(failure) = watcher.exit(exit_code, crash_report, 90_000) else {
+        panic!("a saída do processo não virou falha");
+    };
+    judge_failure(
+        &failure,
+        None,
+        &Symptom::Assisted,
+        &mut Target::default(),
+        &BTreeSet::new(),
+        &NoLookup,
+    )
+}
+
+/// Modo assistido (SPEC T25): só o jogo que trava marca a rodada sem perguntar. Fechar a janela
+/// (código 0, sem crash report) não diz se o problema aconteceu: a rodada não conta.
+#[test]
+fn modo_assistido_fechar_o_jogo_nao_conta_como_aconteceu() {
+    for entered in [true, false] {
+        assert_eq!(
+            assisted_exit(entered, Some(0), None),
+            Verdict::UserSkip,
+            "fechou o jogo (entrou no mundo: {entered})"
+        );
+        // Queda nativa, morto pelo sistema (sem código) e crash report com código 0: travou.
+        for (exit_code, report) in [
+            (Some(-1), None),
+            (Some(-1_073_741_819), None),
+            (None, None),
+            (Some(0), Some("---- Minecraft Crash Report ----\n// x")),
+        ] {
+            assert_eq!(
+                assisted_exit(entered, exit_code, report),
+                Verdict::FailedSame,
+                "travou (entrou no mundo: {entered}, código: {exit_code:?})"
+            );
+        }
+    }
+}
+
+/// Nos outros modos nada muda: o jogo que fecha sozinho ao abrir, mesmo com código 0, é o
+/// problema procurado.
+#[test]
+fn trava_ao_abrir_com_codigo_0_continua_sendo_o_problema() {
+    let mut watcher = RoundWatcher::new(config("1.20.1", Loader::Fabric, Goal::Menu));
+    let Decision::Failed(failure) = watcher.exit(Some(0), None, 9_000) else {
+        panic!("a saída do processo não virou falha");
+    };
+    assert_eq!(
+        judge_failure(
+            &failure,
+            None,
+            &Symptom::CrashOnOpen,
+            &mut Target::default(),
+            &BTreeSet::new(),
+            &NoLookup,
+        ),
+        Verdict::FailedSame
+    );
+}

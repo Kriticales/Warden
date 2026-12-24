@@ -11,6 +11,8 @@
 //!   qualquer uma das duas igual basta.
 //! - Na rodada 0 ainda não há assinatura: a primeira falha no momento escolhido pelo usuário
 //!   ("trava ao abrir", "ao entrar no mundo", a linha do log) vira o alvo.
+//! - No modo assistido, o jogo que trava é [`Verdict::FailedSame`] sem perguntar; o que só fechou
+//!   ([`Failure::closed_normally`]) antes da resposta é [`Verdict::UserSkip`] (não conta).
 
 use std::collections::BTreeSet;
 
@@ -128,9 +130,14 @@ pub fn judge_failure(
     if let Some((from, to)) = inferred(failure, enabled, lookup) {
         return Verdict::Inferred { from, to };
     }
-    // Modo assistido: o jogo travou sozinho, a rodada é marcada sem perguntar.
+    // Modo assistido: o jogo travou sozinho, a rodada é marcada sem perguntar. Fechado
+    // normalmente, só a pessoa sabe se o problema aconteceu: sem a resposta, não conta.
     if *symptom == Symptom::Assisted {
-        return Verdict::FailedSame;
+        return if failure.closed_normally() {
+            Verdict::UserSkip
+        } else {
+            Verdict::FailedSame
+        };
     }
     if target.signature.is_none() && target.crash_hash.is_none() {
         if !fits_symptom(symptom, failure) {
