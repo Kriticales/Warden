@@ -7,6 +7,7 @@
  * - CA-T12-03: arquivo alterado fora do Warden → aviso com Recarregar, Ver diferenças e
  *   Sobrescrever, e nada é gravado sem escolha;
  * - guarda de alterações não salvas ao trocar de arquivo e de seção;
+ * - o que foi digitado fica na tela quando a releitura falha ou o arquivo muda de lugar;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
@@ -58,6 +59,8 @@ interface Options {
   readOnly?: Record<string, ConfigContent['readOnly']>;
   /** A primeira leitura de `config_tree` falha. */
   treeErrorOnce?: boolean;
+  /** Enquanto devolver `true`, `config_overview` falha. */
+  overviewFails?: () => boolean;
   /** `config_write` falha com um erro que não é de alteração por fora. */
   writeError?: boolean;
   /** Chaves diferentes entre o teste e o pack, por arquivo (`config_compare`). */
@@ -86,11 +89,14 @@ function openConfigs(path: string, options: Options = {}) {
       truncated: false,
     };
   };
-  const { backend, url } = editorBackend({
+  const { backend, row, url } = editorBackend({
     pack: { loader: options.loader ?? 'forge', minecraft: options.minecraft ?? '1.20.1' },
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: options.diff ?? true }),
       config_overview: async (args) => {
+        if (options.overviewFails?.()) {
+          return ipcError(makeAppError(undefined, { detail: 'disco' }));
+        }
         const overview = await overviewFromTree(tree, args.packId);
         return {
           ...overview,
@@ -140,7 +146,12 @@ function openConfigs(path: string, options: Options = {}) {
         }
         const disk = disks[args.origin as 'pack' | 'instance'] ?? {};
         const file = disk[args.path as string];
-        if (!file || file.hash !== args.expectedHash) {
+        if (!file) {
+          return ipcError(
+            makeAppError({ domain: 'project', code: 'CONFIG_NOT_FOUND' }, { detail: 'sumiu' }),
+          );
+        }
+        if (file.hash !== args.expectedHash) {
           return ipcError(makeAppError({ domain: 'project', code: 'FILE_CHANGED_ON_DISK' }));
         }
         const text = args.text as string;
@@ -153,7 +164,10 @@ function openConfigs(path: string, options: Options = {}) {
     },
   });
   renderApp(`${url}/configs${path}`);
-  return { backend, disks, url };
+  /** O vigia avisa que as configs do pack mudaram por fora: a seção relê tudo. */
+  const changedOutside = () =>
+    act(() => backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: true }));
+  return { backend, disks, url, changedOutside };
 }
 
 const CREATE = 'config/create-common.toml';
@@ -443,6 +457,126 @@ describe('Configs (T12)', () => {
     await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
     await screen.findByRole('textbox', { name: 'Conteúdo de config/outro.toml' });
     expect(backend.callsOf('config_write')).toHaveLength(0);
+  });
+
+  describe('releitura com alterações não salvas', () => {
+    const TYPED = '\nmeu = 1';
+
+    async function expectTyped() {
+      expect((await editorText()).textContent).toContain('meu = 1');
+      expect(screen.getByText(/ainda não salvas?/)).toBeDefined();
+    }
+
+    it('o arquivo sumiu do disco: o texto continua, com o aviso; Descartar mostra o erro', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+        diff: false,
+      });
+      await type(TYPED);
+      const { [CREATE]: gone, ...rest } = disks.pack ?? {};
+      disks.pack = rest;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+
+      // Salvar não tem onde gravar: o erro aparece e o texto fica.
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('Não foi possível salvar create-common.toml.');
+      await expectTyped();
+
+      // O arquivo volta: o aviso sai e o texto é o mesmo.
+      if (gone) disks.pack = { ...rest, [CREATE]: gone };
+      await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+      await waitFor(() => {
+        expect(screen.queryByText(/Não foi possível reler este arquivo/)).toBeNull();
+      });
+      await expectTyped();
+
+      // Sem nada digitado, o arquivo que sumiu mostra o erro no lugar do editor.
+      disks.pack = rest;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await user.click(screen.getByRole('button', { name: 'Desfazer as alterações' }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: 'Desfazer as alterações' }));
+      await screen.findByText(`Não foi possível abrir ${CREATE}.`);
+    });
+
+    it('a lista não pôde ser relida: o texto continua, com o aviso', async () => {
+      let fails = false;
+      const { changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        overviewFails: () => fails,
+      });
+      await type(TYPED);
+      fails = true;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler a lista de configs/);
+      await expectTyped();
+    });
+
+    it('arquivo do pack que passa a existir no teste: o editor fica no pack até salvar', async () => {
+      const user = userEvent.setup();
+      const { backend, disks, changedOutside } = openConfigs(
+        `?origem=instancia&arquivo=${CREATE}`,
+        {
+          pack: { [CREATE]: entry(CREATE_TEXT) },
+          instance: { 'config/outro.toml': entry('b = 1\n') },
+          diff: false,
+        },
+      );
+      await type(TYPED);
+      disks.instance = { ...disks.instance, [CREATE]: entry('# do teste\n') };
+      const before = backend.callsOf('config_overview').length;
+      await changedOutside();
+      await waitFor(() => {
+        expect(backend.callsOf('config_overview').length).toBeGreaterThan(before);
+      });
+      await expectTyped();
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('create-common.toml salvo.');
+      expect(backend.callsOf('config_write')[0]?.args.origin).toBe('pack');
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}${TYPED}`);
+      // Sem nada a perder, a vista volta a mostrar o arquivo do teste.
+      await waitFor(async () => {
+        expect((await editorText()).textContent).toContain('# do teste');
+      });
+    });
+
+    it('no Comparar, o arquivo que ganha cópia no teste não troca o editor', async () => {
+      const { backend, disks, changedOutside } = openConfigs(`?origem=comparar&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        instance: { 'config/outro.toml': entry('b = 1\n') },
+      });
+      await type(TYPED);
+      disks.instance = { ...disks.instance, [CREATE]: entry('# do teste\n') };
+      const before = backend.callsOf('config_overview').length;
+      await changedOutside();
+      await waitFor(() => {
+        expect(backend.callsOf('config_overview').length).toBeGreaterThan(before);
+      });
+      await expectTyped();
+    });
+
+    it('instância de teste recriada: o texto do arquivo do teste continua', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?origem=instancia&arquivo=${CREATE}`, {
+        pack: { 'config/outro.toml': entry('b = 1\n') },
+        instance: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      await type(TYPED);
+      disks.instance = null;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+
+      // Sair para outro arquivo continua pedindo confirmação, e então a tela segue.
+      await user.click(screen.getByRole('treeitem', { name: /outro\.toml/ }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await screen.findByText('Ainda não existe uma instância de teste');
+    });
   });
 
   it('mostra os avisos do Forge, do NeoForge, do serverconfig e do options.txt', async () => {

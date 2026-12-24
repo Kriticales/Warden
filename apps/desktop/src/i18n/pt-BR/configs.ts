@@ -270,6 +270,12 @@ export const configs = {
     texto: 'O arquivo volta ao texto que está salvo. O que você escreveu desde então se perde.',
     confirmar: 'Desfazer as alterações',
   },
+  releitura: {
+    arquivo:
+      'Não foi possível reler este arquivo no disco. O que você digitou continua aqui, sem salvar.',
+    lista:
+      'Não foi possível reler a lista de configs. O que você digitou continua aqui, sem salvar.',
+  },
   sair: {
     titulo: 'Sair sem salvar?',
     texto: '{{arquivo}} tem alterações que ainda não foram salvas.',
