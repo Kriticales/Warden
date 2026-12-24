@@ -614,7 +614,7 @@ mod tests {
         };
         let mods = mods_dir(&state, id);
         forge_jar(&mods.join("mod-0-1.0.0.jar"), "novo", &[], Some("[47.2,)"));
-        forge_jar(&mods.join("mod-1-1.0.0.jar"), "antigo", &[], Some("[47.1,47.2)"));
+        forge_jar(&mods.join("mod-1-1.0.0.jar"), "antigo", &[], Some("[47.1,47.1.50)"));
         // mod-2 sem jar: não verificado.
         let inventory = warden_project::inventory::inventory(&root, None).await.unwrap();
         let check = check_loader(&state, id, &root, &inventory, "47.1.3").await.unwrap();
@@ -652,6 +652,32 @@ mod tests {
             .filter(|(a, b)| a != b)
             .collect();
         assert_eq!(diff, [("forge = \"47.2.0\"", "forge = \"47.1.3\"")]);
+    }
+
+    /// ADR-0084: o Forge da 1.20.1 aceita no lugar da versão instalada quem aceita a 47.1.79.
+    /// `[47.1,47.2)` carrega na 47.2.0, então trocar de versão não conserta nem mantém quebrado
+    /// esse mod; `[47.1,47.1.50)` não contém a 47.1.79 e continua acusado.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loader_nao_acusa_a_faixa_que_o_forge_tolera() {
+        let Some((_dir, state, id, root, _cli)) = setup().await else {
+            return;
+        };
+        let mods = mods_dir(&state, id);
+        forge_jar(&mods.join("mod-0-1.0.0.jar"), "tolerado", &[], Some("[47.1,47.2)"));
+        forge_jar(&mods.join("mod-1-1.0.0.jar"), "recusado", &[], Some("[47.1,47.1.50)"));
+        let inventory = warden_project::inventory::inventory(&root, None).await.unwrap();
+        let names = |issues: &[LoaderIssue]| -> Vec<String> {
+            issues.iter().map(|i| i.name.clone()).collect()
+        };
+
+        let down = check_loader(&state, id, &root, &inventory, "47.1.3").await.unwrap();
+        assert_eq!(names(&down.fixes), ["Mod 1"]);
+        assert!(down.breaks.is_empty() && down.still_broken.is_empty());
+
+        let up = check_loader(&state, id, &root, &inventory, "47.3.0").await.unwrap();
+        assert_eq!(names(&up.still_broken), ["Mod 1"]);
+        assert!(up.breaks.is_empty() && up.fixes.is_empty());
+        assert_eq!(up.checked, 2);
     }
 
     /// NeoForge: a faixa vem do `neoforge.mods.toml` (dependência `neoforge`, `type =
