@@ -65,8 +65,11 @@ export interface Groups {
 /** Grupos com caixa de marcar (os outros só informam ou oferecem adicionar pelo Adicionar). */
 const SELECTABLE: readonly CaptureGroup[] = ['packConfig', 'worldConfig', 'generated'];
 
+/** Arquivo com as duas versões para escolher (o conflito do `options.txt` aparece em cada chave). */
 export function isConflict(view: CaptureFileView): boolean {
-  return view.conflict !== null && view.file.group === 'packConfig';
+  return (
+    view.conflict !== null && (view.file.group === 'packConfig' || view.file.group === 'generated')
+  );
 }
 
 export function groupsOf(view: CaptureView): Groups {

@@ -4,7 +4,8 @@
 //! agora, "instância" = o arquivo do jogo agora. Há conflito quando a config mudou no jogo **e** o
 //! arquivo do pack é diferente da base: foi editado com o jogo aberto, ou o teste já começou com
 //! uma versão antiga dele (`preserve = true`, ou config salva depois da cópia do pack). Nos dois
-//! casos, trazer o arquivo do jogo apagaria a edição do pack. A tela mostra as três versões com
+//! casos, trazer o arquivo do jogo apagaria a edição do pack. Também há conflito quando o arquivo
+//! que o jogo criou passou a existir no pack com outro conteúdo. A tela mostra as três versões com
 //! "Manter a do pack", "Usar a do jogo", "Juntar as duas" (quando as chaves mudadas são
 //! diferentes) e "Editar e combinar".
 //!
@@ -120,13 +121,17 @@ pub fn capture_view(dirs: &InstanceDirs, pack_root: &Path) -> Result<Option<Capt
     }))
 }
 
-/// O conflito de uma config do pack (ou do `options.txt` do pack).
+/// O conflito de uma config do pack, do `options.txt` do pack ou de um arquivo criado no jogo que
+/// também existe no pack.
 fn conflict(
     blobs: &BlobStore,
     baseline: Option<&Baseline>,
     file: &CapturedFile,
     pack_now: Option<&[u8]>,
 ) -> Result<Option<CaptureConflict>, Error> {
+    if file.group == CaptureGroup::Generated {
+        return Ok(generated_conflict(file, pack_now));
+    }
     if !matches!(file.group, CaptureGroup::PackConfig | CaptureGroup::Options) {
         return Ok(None);
     }
@@ -191,6 +196,18 @@ fn conflict(
         pack_values,
         mergeable,
     }))
+}
+
+/// Arquivo que não veio do pack, mas que o pack também tem agora (posto lá com o jogo aberto, por
+/// exemplo): trazer o do jogo apagaria o do pack. As duas versões não partiram do mesmo arquivo,
+/// então não há valores para comparar nem como juntar.
+fn generated_conflict(file: &CapturedFile, pack_now: Option<&[u8]>) -> Option<CaptureConflict> {
+    let now_sha = Some(sha256_hex(pack_now?));
+    let differs = now_sha != file.after_sha256 && now_sha != file.before_sha256;
+    differs.then(|| CaptureConflict {
+        pack_values: Vec::new(),
+        mergeable: false,
+    })
 }
 
 /// "Juntar as duas" de um arquivo da captura.

@@ -5,6 +5,7 @@ import { OPTIONS, SESSION, fileView, makeCapture } from './capture.fixtures';
 import {
   NO_CHOICES,
   buildRequest,
+  groupsOf,
   requestCount,
   resolveSelection,
   type Choices,
@@ -56,6 +57,22 @@ describe('seleção da captura', () => {
     expect(selection.options.renderDistance).toBe(false);
     expect(selection.files['config/a.toml']?.resolution).toEqual({ kind: 'keepPack' });
     expect(buildRequest(view, selection).files).toEqual([]);
+  });
+
+  it('config criada pelo jogo que também está no pack é conflito e começa em "Manter a do pack"', () => {
+    const file = fileView(
+      { path: 'config/novo.toml', group: 'generated', change: 'added', selected: false },
+      { conflict: { packValues: [], mergeable: false } },
+    );
+    const view = makeCapture({ files: [file] });
+    const groups = groupsOf(view);
+    expect(groups.conflicts).toEqual([file]);
+    expect(groups.byGroup.generated).toEqual([]);
+    const selection = resolveSelection(view, NO_CHOICES);
+    expect(selection.files).toEqual({
+      'config/novo.toml': { resolution: { kind: 'keepPack' }, outdated: null },
+    });
+    expect(requestCount(buildRequest(view, selection))).toBe(0);
   });
 });
 

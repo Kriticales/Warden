@@ -619,6 +619,57 @@ async fn sem_conflito_quando_o_pack_tem_os_mesmos_valores_da_instancia() {
     }
 }
 
+/// acab-16: a config que o jogo criou e que também foi posta no pack durante o teste é conflito,
+/// a não ser que trazer não apague nada: o pack não tem o arquivo, tem o mesmo do jogo, ou tem o
+/// mesmo que o jogo tinha no início do teste.
+#[tokio::test]
+async fn config_criada_pelo_jogo_que_tambem_esta_no_pack_e_conflito() {
+    let lab = Lab::new(&base_pack()).await;
+    // Já existia na instância, sem ter vindo do pack.
+    lab.play_write("config/antiga.toml", b"a = 1\n");
+    lab.play_write("config/do-inicio.toml", b"a = 1\n");
+    lab.baseline();
+    lab.play_write("config/antiga.toml", b"a = 2\n");
+    lab.play_write("config/do-inicio.toml", b"a = 2\n");
+    lab.play_write("config/diferente.toml", b"a = 2\n");
+    lab.play_write("config/igual.toml", b"a = 2\n");
+    lab.play_write("config/so-no-jogo.toml", b"a = 2\n");
+    for (name, text) in [
+        ("antiga", "a = 5\n"),
+        ("do-inicio", "a = 1\n"),
+        ("diferente", "a = 5\n"),
+        ("igual", "a = 2\n"),
+    ] {
+        fs::write(lab.pack.join(format!("config/{name}.toml")), text).unwrap();
+    }
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<(usize, bool)>> = view
+        .files
+        .iter()
+        .map(|file| {
+            assert_eq!(file.file.group, CaptureGroup::Generated);
+            assert!(!file.file.selected);
+            let conflict = file.conflict.as_ref();
+            (
+                file.file.path.as_str(),
+                conflict.map(|conflict| (conflict.pack_values.len(), conflict.mergeable)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([
+            ("config/antiga.toml", Some((0, false))),
+            ("config/diferente.toml", Some((0, false))),
+            ("config/do-inicio.toml", None),
+            ("config/igual.toml", None),
+            ("config/so-no-jogo.toml", None),
+        ])
+    );
+    assert!(!view.needs_review);
+}
+
 #[tokio::test]
 async fn sem_conflito_quando_so_o_jogo_mudou() {
     let lab = Lab::new(&base_pack()).await;

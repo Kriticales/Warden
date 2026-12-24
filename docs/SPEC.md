@@ -801,7 +801,7 @@ Sempre ignorados: `logs/`, `crash-reports/`, `saves/` (exceto serverconfig acima
 
 **Cada arquivo:** diferença por valor (chave: antes → depois) e **Ver diferença de texto**.
 
-**Conflito:** se o mesmo arquivo também mudou no pack desde o início do teste (ou o teste já começou com uma versão antiga dele), mostra as três versões (início do teste, pack agora, instância agora) com **Manter a do pack**, **Usar a da instância** e **Editar e combinar**.
+**Conflito:** se o mesmo arquivo também mudou no pack desde o início do teste (ou o teste já começou com uma versão antiga dele, ou o jogo criou um arquivo que também foi posto no pack), mostra as três versões (início do teste, pack agora, instância agora) com **Manter a do pack**, **Usar a da instância** e **Editar e combinar**.
 
 **Ações:** **Trazer selecionados para o pack** (grava, atualiza o índice e confirma onde as mudanças foram parar: "aparecem em Alterações não salvas", com **Salvar versão** e **Continuar editando**); **Descartar** (no próximo teste a instância volta a ter os arquivos do pack); **Decidir depois** (o cabeçalho mostra "Mudanças do teste para revisar"). Testar de novo com mudanças não revisadas pergunta antes: "Revisar agora", "Descartar e testar", "Cancelar".
 
