@@ -186,7 +186,7 @@ pub struct LoaderTolerance {
 impl LoaderTolerance {
     /// A tolerância de uma versão do loader (`47.2.0`, ou `1.20.1-47.2.0`) numa versão do
     /// Minecraft; vazia quando ele não tem nenhuma. Cada linha vale a partir da versão do loader
-    /// que a trouxe: o Forge 47.2.15 ainda recusa o que o 47.2.16 aceita.
+    /// que a trouxe: o Forge 47.2.14 ainda recusa o que o 47.2.16 aceita.
     #[must_use]
     pub fn of(loader: Loader, minecraft: &str, loader_version: &str) -> Self {
         let (since, minecraft, loader): (&str, &[&str], &[&str]) = match (loader, minecraft) {
@@ -387,7 +387,8 @@ mod tests {
         assert!(!VersionRange::maven("[1.21").tolerates(&["1.21"], flavor));
     }
 
-    /// A última versão do Forge sem a linha e a primeira com ela (changelog e jars do Forge).
+    /// A última versão publicada do Forge sem a linha e a primeira com ela, conferidas na classe
+    /// `VersionSupportMatrix` dos jars do Maven.
     #[test]
     fn tolerancia_comeca_na_versao_do_loader_que_a_trouxe() {
         for (minecraft, before, first) in [

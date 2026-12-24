@@ -298,7 +298,7 @@ fn etiqueta_tolerada_nao_esconde_o_erro_do_jar() {
 fn tolerancia_do_forge_1_20_1_comeca_na_47_2_16() {
     let mut old = item("antigo", Loader::Forge);
     old.jar.as_mut().unwrap().mods[0].loader_version = Some(VersionRange::maven("[47.1,47.2)"));
-    for (loader_version, expected) in [("47.2.0", 1), ("47.2.15", 1), ("47.2.16", 0), ("47.4.0", 0)]
+    for (loader_version, expected) in [("47.2.0", 1), ("47.2.14", 1), ("47.2.16", 0), ("47.4.0", 0)]
     {
         let pack = context(Loader::Forge, "1.20.1", loader_version, 17);
         let wrong = found(pack, vec![old.clone()], "E_LOADERVERSION");
