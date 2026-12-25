@@ -22,9 +22,10 @@ import { SourceMark } from '../../../add/common/text';
 import { loaderName } from '../../lib/pack-list';
 import { useInitialOffer } from './api';
 import {
-  defaultChoice,
+  fromOffer,
   type InitialChoice,
   NO_INITIAL,
+  PROVISIONAL,
   selectable,
   withKit,
   withKitProject,
@@ -49,11 +50,15 @@ export function InitialModsStep({ minecraft, loader, choice, onChange }: Initial
   const offer = useInitialOffer(minecraft, loader);
   const kits = useKits(minecraft, loader);
 
-  // A escolha nasce com o padrão da oferta; sem oferta (vanilla, sem internet), sem nada.
+  // A escolha nasce com o padrão da oferta; no vanilla, sem nada. Sem internet, também sem nada,
+  // mas provisória: quando a oferta chegar (Tentar de novo, ou voltar à etapa), o padrão entra.
   useEffect(() => {
-    if (choice !== null) return;
-    if (loader === null || offer.isError) onChange(NO_INITIAL);
-    else if (offer.data) onChange(defaultChoice(offer.data));
+    if (loader === null || offer.isError) {
+      if (choice === null) onChange(loader === null ? NO_INITIAL : PROVISIONAL);
+    } else if (offer.data) {
+      const next = fromOffer(choice, offer.data);
+      if (next !== choice) onChange(next);
+    }
   }, [choice, loader, offer.isError, offer.data, onChange]);
 
   if (loader === null) {

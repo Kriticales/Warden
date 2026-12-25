@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   defaultChoice,
+  fromOffer,
   hasWork,
   NO_INITIAL,
+  PROVISIONAL,
   selectable,
   toRequest,
   toolNames,
@@ -34,6 +36,19 @@ describe('mods iniciais', () => {
     expect(hasWork(choice)).toBe(false);
     expect(toRequest(choice)).toBeNull();
     expect(toRequest(NO_INITIAL)).toBeNull();
+  });
+
+  it('escolha provisória: a oferta traz o padrão e mantém o kit; a da pessoa não muda', () => {
+    const kit = withKit(PROVISIONAL, FABRIC_KIT);
+    expect(toRequest(kit)).toEqual({ tools: [], kit: kit.kit });
+    expect(fromOffer(null, FABRIC_OFFER)).toEqual(defaultChoice(FABRIC_OFFER));
+    expect(fromOffer(kit, FABRIC_OFFER)).toEqual({
+      tools: ['spark', 'crash-assistant'],
+      kit: kit.kit,
+    });
+    const chosen = withTool(PROVISIONAL, 'spark', false);
+    expect(chosen).toEqual({ tools: [], kit: null });
+    expect(fromOffer(chosen, FABRIC_OFFER)).toBe(chosen);
   });
 
   it('marcar duas vezes não repete a ferramenta', () => {

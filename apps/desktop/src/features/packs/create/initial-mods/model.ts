@@ -17,10 +17,18 @@ export interface InitialChoice {
   tools: string[];
   /** Kit de desempenho escolhido, com os mods que continuam marcados. */
   kit: KitChoice | null;
+  /**
+   * A oferta não chegou: ninguém escolheu as ferramentas ainda. O padrão entra no lugar quando
+   * ela chegar (`fromOffer`).
+   */
+  provisional?: true;
 }
 
 /** Nenhuma ferramenta e nenhum kit (quem não consulta, ou desmarcou tudo). */
 export const NO_INITIAL: InitialChoice = { tools: [], kit: null };
+
+/** A escolha enquanto a oferta está em erro: deixa seguir sem os mods, sem valer como decisão. */
+export const PROVISIONAL: InitialChoice = { ...NO_INITIAL, provisional: true };
 
 /** Se o item pode ser marcado (a CurseForge desligada ou a falta de versão desabilitam). */
 export function selectable(item: OfferItem): boolean {
@@ -35,10 +43,19 @@ export function defaultChoice(offer: InitialOffer): InitialChoice {
   };
 }
 
-/** Liga ou desliga uma ferramenta. */
+/**
+ * A escolha depois que a oferta chega: a provisória (ou nenhuma) vira o padrão, com o kit que já
+ * foi escolhido. O que a pessoa escolheu com a oferta na tela não muda.
+ */
+export function fromOffer(choice: InitialChoice | null, offer: InitialOffer): InitialChoice {
+  if (choice !== null && choice.provisional !== true) return choice;
+  return { ...defaultChoice(offer), kit: choice?.kit ?? null };
+}
+
+/** Liga ou desliga uma ferramenta: a escolha deixa de ser provisória. */
 export function withTool(choice: InitialChoice, id: string, on: boolean): InitialChoice {
   const rest = choice.tools.filter((tool) => tool !== id);
-  return { ...choice, tools: on ? [...rest, id] : rest };
+  return { tools: on ? [...rest, id] : rest, kit: choice.kit };
 }
 
 /** Escolhe um kit (com os itens marcados por padrão) ou tira o kit (`null`). */

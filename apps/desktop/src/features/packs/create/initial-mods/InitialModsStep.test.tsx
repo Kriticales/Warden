@@ -184,11 +184,104 @@ describe('etapa Mods iniciais', () => {
       await screen.findByText('Não foi possível consultar os mods iniciais agora'),
     ).toBeDefined();
     await waitFor(() => {
-      expect(seen.at(-1)).toEqual({ tools: [], kit: null });
+      expect(seen.at(-1)).toEqual({ tools: [], kit: null, provisional: true });
     });
     online = true;
     await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
     expect(await screen.findByRole('checkbox', { name: 'Adicionar spark' })).toBeDefined();
+    // Como na primeira consulta: as duas ferramentas vêm marcadas.
+    await waitFor(() => {
+      expect(seen.at(-1)).toEqual({ tools: ['spark', 'crash-assistant'], kit: null });
+    });
+  });
+
+  it('sem internet: o kit escolhido continua quando a oferta chega, e desmarcar vale', async () => {
+    const user = userEvent.setup();
+    let online = false;
+    const seen: (InitialChoice | null)[] = [];
+    mockBackend({
+      initial_mods_offer: () => (online ? FABRIC_OFFER : ipcError(offerError())),
+      kits_list: () => [FABRIC_KIT],
+    });
+    renderWithProviders(
+      <Harness
+        minecraft="1.21.1"
+        loader="fabric"
+        onChoice={(choice) => {
+          seen.push(choice);
+        }}
+      />,
+    );
+    const retry = await screen.findByRole('button', { name: 'Tentar de novo' });
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Adicionar o kit Desempenho para Fabric 1.21 em diante',
+      }),
+    );
+    const kit = {
+      id: 'fabric-moderno',
+      projects: ['AANobbMI', 'gvQqBUqZ', 'uXXizFIs', '5ZwdcRci'],
+    };
+    expect(seen.at(-1)?.kit).toEqual(kit);
+    online = true;
+    await user.click(retry);
+    await waitFor(() => {
+      expect(seen.at(-1)).toEqual({ tools: ['spark', 'crash-assistant'], kit });
+    });
+    await user.click(screen.getByRole('checkbox', { name: 'Adicionar spark' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Adicionar Crash Assistant' }));
+    expect(seen.at(-1)).toEqual({ tools: [], kit });
+  });
+
+  it('sem internet: sair da etapa e voltar com a oferta no ar marca as ferramentas', async () => {
+    const user = userEvent.setup();
+    let online = false;
+    mockBackend({
+      initial_mods_offer: () => (online ? FABRIC_OFFER : ipcError(offerError())),
+      kits_list: () => [],
+    });
+    function Wizard() {
+      const [choice, setChoice] = useState<InitialChoice | null>(null);
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
+            Trocar de etapa
+          </button>
+          {open ? (
+            <InitialModsStep
+              minecraft="1.21.1"
+              loader="fabric"
+              choice={choice}
+              onChange={setChoice}
+            />
+          ) : null}
+        </>
+      );
+    }
+    renderWithProviders(<Wizard />);
+    await screen.findByText('Não foi possível consultar os mods iniciais agora');
+    const toggle = screen.getByRole('button', { name: 'Trocar de etapa' });
+    await user.click(toggle);
+    online = true;
+    await user.click(toggle);
+    const box = await screen.findByRole('checkbox', { name: 'Adicionar spark' });
+    await waitFor(() => {
+      expect(box).toHaveProperty('checked', true);
+    });
+    // Escolha feita com a oferta na tela não volta ao padrão ao sair e voltar.
+    await user.click(box);
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(await screen.findByRole('checkbox', { name: 'Adicionar spark' })).toHaveProperty(
+      'checked',
+      false,
+    );
   });
 
   it('vanilla: não consulta nada e explica', async () => {
