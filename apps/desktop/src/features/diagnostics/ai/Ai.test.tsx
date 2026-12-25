@@ -1450,6 +1450,28 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     expect(backend.callsOf('ai_conversation_delete')[0]?.args.conversationId).toBe(CONVERSATION_ID);
   });
 
+  it('quando não dá para apagar, o aviso diz o que houve; a conversa continua aberta e o botão volta', async () => {
+    const { url } = setup({
+      ai_conversation_delete: () =>
+        ipcError(
+          makeAppError({ domain: 'core', code: 'IO' }, { params: { path: 'conversa.json' } }),
+        ),
+    });
+    await openConversation(url);
+    const user = userEvent.setup();
+    await user.click(detailsButton());
+    await user.click(within(drawer()).getByRole('button', { name: 'Apagar esta conversa' }));
+    await user.click(within(drawer()).getByRole('button', { name: 'Apagar conversa' }));
+    expect(
+      await screen.findByText(/Não foi possível ler ou gravar um arquivo em conversa\.json/),
+    ).toBeDefined();
+    expect(within(drawer()).getByRole('button', { name: 'Apagar conversa' })).toBeDefined();
+    expect(
+      screen.getByRole('heading', { level: 2, name: makeSummary().title ?? '' }),
+    ).toBeDefined();
+    expect(screen.queryByText('Conversa apagada.')).toBeNull();
+  });
+
   it('apagar uma das conversas leva à próxima da lista e a lista é relida sem a apagada', async () => {
     const OTHER = '01K7BBBBBBBBBBBBBBBBBBBBBB';
     let list = [

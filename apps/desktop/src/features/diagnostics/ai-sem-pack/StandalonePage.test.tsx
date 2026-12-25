@@ -590,6 +590,28 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
       conversationId: CONVERSATION_ID,
     });
   });
+
+  it('quando não dá para apagar a conversa sem pack, o aviso diz o que houve e ela continua aberta', async () => {
+    setup({
+      ai_standalone_delete: () =>
+        ipcError(
+          makeAppError({ domain: 'core', code: 'IO' }, { params: { path: 'conversa.json' } }),
+        ),
+    });
+    await openConversation();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Detalhes/ }));
+    const drawer = screen.getByRole('complementary', { name: 'Detalhes' });
+    await user.click(within(drawer).getByRole('button', { name: 'Apagar esta conversa' }));
+    await user.click(within(drawer).getByRole('button', { name: 'Apagar conversa' }));
+    expect(
+      await screen.findByText(/Não foi possível ler ou gravar um arquivo em conversa\.json/),
+    ).toBeDefined();
+    expect(within(drawer).getByRole('button', { name: 'Apagar conversa' })).toBeDefined();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'O jogo travou num NoSuchMethodError.' }),
+    ).toBeDefined();
+  });
 });
 
 function closestListItem(element: HTMLElement): HTMLElement {

@@ -19,7 +19,9 @@ import { useTranslation } from 'react-i18next';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
+import { showToast } from '../../../components/ui/toast';
 import type { AiConversationView } from '../../../lib/ipc/bindings';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { formatBytes } from '../../../lib/format';
 import { formatWhen } from '../../test/text';
 import { providerName } from '../../settings/ai/providers';
@@ -238,7 +240,9 @@ export function DetailsDrawer({
                 loading={deleting}
                 onClick={() => {
                   setDeleting(true);
-                  onDelete().catch(() => {
+                  onDelete().catch((error: unknown) => {
+                    // No aviso, e não aqui: se só o log ficou, a conversa sai da tela com a gaveta.
+                    showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
                     setDeleting(false);
                   });
                 }}
