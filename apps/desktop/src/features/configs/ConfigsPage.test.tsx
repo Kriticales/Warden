@@ -11,13 +11,15 @@
  * - o que foi digitado fica na tela quando a releitura falha ou o arquivo muda de lugar;
  * - fechar a janela com alterações não salvas pergunta antes (salvar, descartar ou continuar);
  * - voltar para a janela com Alt+Tab relê o arquivo e a comparação abertos, sem reler a lista;
+ * - mover o cursor (ou trazer um arquivo no Comparar) não compara os textos de novo;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
 import { mockWindows } from '@tauri-apps/api/mocks';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import type {
   ConfigComparison,
@@ -25,15 +27,26 @@ import type {
   ConfigFile,
   GameState,
   KeyDifference,
+  PlacedConfig,
 } from '../../lib/ipc/bindings';
+import type * as DiffModule from '../../lib/diff';
+import { diffLines } from '../../lib/diff';
 import { appErrorMessage } from '../../lib/ipc/errors';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
-import { renderApp } from '../../test/render';
+import { renderApp, renderWithProviders } from '../../test/render';
 import { editorBackend, overviewFromTree } from '../pack-editor/testing';
 import { makeSettings } from '../settings/testing';
 import { makeGame } from '../test/test.fixtures';
+import type { PlaceActions } from './places/actions';
+import { CompareView } from './places/CompareView';
+
+// A conta das linhas é a de verdade; só dá para contar quantas vezes ela roda.
+vi.mock('../../lib/diff', async (importOriginal) => {
+  const original = await importOriginal<typeof DiffModule>();
+  return { ...original, diffLines: vi.fn(original.diffLines) };
+});
 
 // O painel Detalhes abre sozinho em janelas largas (o jsdom começa com 1024 px).
 window.innerWidth = 1440;
@@ -365,6 +378,38 @@ describe('Configs (T12)', () => {
     await user.click(screen.getByRole('button', { name: 'Salvar' }));
     await screen.findByText('create-common.toml salvo.');
     expect(backend.callsOf('config_write')).toHaveLength(1);
+  });
+
+  it('mover o cursor não compara o arquivo de novo; o rodapé conta as linhas digitadas', async () => {
+    const user = userEvent.setup();
+    openConfigs(`?arquivo=${CREATE}`, { pack: { [CREATE]: entry(CREATE_TEXT) }, diff: false });
+    await screen.findByRole('textbox', { name: /^Conteúdo de / }, { timeout: 10_000 });
+    await type('# um');
+    await screen.findByText('1 linha alterada, ainda não salva');
+    // As marcas do editor chegam com um pequeno atraso: depois delas, nada mais falta comparar.
+    await waitFor(() => {
+      expect(document.querySelectorAll('.cm-changed')).toHaveLength(1);
+    });
+    const textbox = await editorText();
+    const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor') ?? textbox);
+    if (!view) throw new Error('editor do CodeMirror não encontrado');
+    vi.mocked(diffLines).mockClear();
+    for (let position = 1; position <= 20; position += 1) {
+      act(() => {
+        view.dispatch({ selection: { anchor: position } });
+      });
+    }
+    expect(screen.getByText(/linha 3, coluna 1/)).toBeDefined();
+    expect(diffLines).not.toHaveBeenCalled();
+
+    // A contagem acompanha o texto e some na hora ao salvar.
+    await type('\n# dois');
+    await screen.findByText('2 linhas alteradas, ainda não salvas');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+    await screen.findByText('Sem alterações');
+    expect(screen.queryByText(/ainda não salv/)).toBeNull();
+    await type('\n# três');
+    await screen.findByText('1 linha alterada, ainda não salva');
   });
 
   it('Ctrl+S grava uma vez só, dentro do editor e fora dele', async () => {
@@ -1532,6 +1577,55 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
 
       await screen.findByText('1 diferença entre o seu teste local e o pack.');
     });
+  });
+
+  it('Comparar sem leitura por chave: marca as linhas e não compara de novo ao trazer', async () => {
+    const user = userEvent.setup();
+    const file: PlacedConfig = {
+      path: 'config/lista.txt',
+      place: 'pack',
+      inPack: true,
+      inTest: true,
+      size: 6,
+      modifiedAtMs: null,
+      binary: false,
+      differs: true,
+      differences: 1,
+      byKey: false,
+      bringable: true,
+    };
+    const comparison: ConfigComparison = {
+      path: file.path,
+      byKey: false,
+      keys: [],
+      lines: 1,
+      packText: 'a\nb\nc\n',
+      testText: 'a\nB\nc\n',
+    };
+    function Compare() {
+      const [busy, setBusy] = useState<string | null>(null);
+      const actions: PlaceActions = {
+        bring: setBusy,
+        revert: setBusy,
+        busy,
+        markPersonal: () => undefined,
+        unmarkPersonal: () => undefined,
+        dialogs: null,
+      };
+      return <CompareView file={file} comparison={comparison} actions={actions} />;
+    }
+    renderWithProviders(<Compare />);
+    const marked = () => [...document.querySelectorAll('.is-diff')].map((line) => line.textContent);
+    expect(marked()).toEqual(['2B\n', '2b\n']);
+    vi.mocked(diffLines).mockClear();
+    const bring = screen.getByRole('button', { name: 'Trazer para o pack' });
+    await user.click(bring);
+    expect(screen.getByRole('button', { name: 'Voltar ao do pack' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(marked()).toEqual(['2B\n', '2b\n']);
+    expect(diffLines).not.toHaveBeenCalled();
   });
 
   it('Comparar de um arquivo que ficou igual não mostra as diferenças de antes', async () => {

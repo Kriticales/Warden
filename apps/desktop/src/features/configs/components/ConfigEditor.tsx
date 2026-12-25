@@ -24,6 +24,7 @@ import type { EditorView } from '@codemirror/view';
 import { Info, RotateCcw, Save, Search, TriangleAlert } from 'lucide-react';
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -427,7 +428,16 @@ export function ConfigEditor({
     [pending, saving, saveNow, requestLine, addonView],
   );
 
-  const changedLines = pending ? changedLineNumbers(base.text, text).length : 0;
+  // Compara o arquivo inteiro: só quando o texto muda (nunca pelo cursor) e sem segurar a tecla.
+  // O valor adiado pode ser de antes da mudança: a primeira tecla conta o texto novo, e texto igual
+  // ao salvo (gravou, descartou) é zero na hora.
+  const deferred = useDeferredValue(text);
+  const counted = deferred === base.text ? text : deferred;
+  const countedLines = useMemo(
+    () => changedLineNumbers(base.text, counted).length,
+    [base.text, counted],
+  );
+  const changedLines = text === base.text ? 0 : countedLines;
   const notices = noticesFor({ path: file.path, origin, loader, minecraft });
   const writeError =
     write.isError && !isChangedOnDisk(write.error) && commandError(write.error) !== null

@@ -6,6 +6,7 @@
  * diferentes marcadas.
  */
 import { ArrowLeft, ArrowRight, Monitor, Package, Users } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/button';
@@ -28,7 +29,9 @@ function differentLines(other: string, text: string): Set<number> {
   );
 }
 
-function TextColumn({ text, marked, label }: { text: string; marked: Set<number>; label: string }) {
+/** Um dos dois textos, com as linhas que o outro lado (`other`) não tem marcadas. */
+function TextColumn({ text, other, label }: { text: string; other: string; label: string }) {
+  const marked = useMemo(() => differentLines(other, text), [other, text]);
   return (
     <pre className="cmp__code" aria-label={label}>
       {text.split('\n').map((line, index) => (
@@ -160,12 +163,12 @@ export function CompareView({ file, comparison, actions }: CompareViewProps) {
         <div className="cmp__texts">
           <TextColumn
             text={comparison.testText ?? ''}
-            marked={differentLines(comparison.packText ?? '', comparison.testText ?? '')}
+            other={comparison.packText ?? ''}
             label={t('comparar.teste')}
           />
           <TextColumn
             text={comparison.packText ?? ''}
-            marked={differentLines(comparison.testText ?? '', comparison.packText ?? '')}
+            other={comparison.testText ?? ''}
             label={t('comparar.pack')}
           />
         </div>
