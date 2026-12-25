@@ -16,6 +16,21 @@ O `cargo xtask setup` compilava do código-fonte cada ferramenta do cargo. Sem c
 - Para dizer a versão, o executável baixado recebe só `PATH`, `HOME` e `SystemRoot`: o teste de rede roda com as chaves da CurseForge e da IA no ambiente, e elas não podem chegar a ele.
 - O executável novo é gravado ao lado e troca de nome no fim. Se o antigo estiver em uso no Windows, o setup avisa e o mantém.
 
+## Exceção: quem ainda recebe as chaves
+
+Duas das ferramentas baixadas prontas ainda rodam com as chaves do `.env` no ambiente, porque são elas que as repassam ao que executam:
+
+- **`cargo-nextest`**, na 2ª etapa do `cargo xtask test-network`, no PC e no job "Linux · testes de rede" do `testes-longos.yml`. Os testes de rede precisam das chaves. A 1ª etapa, que compila, roda sem elas.
+- **`cargo-tauri`**, no `cargo xtask dev`, só no PC. O app em desenvolvimento usa a chave do ambiente quando o cofre de teste não tem nenhuma.
+
+Isso já acontecia antes desta mudança. **O que mudou foi a origem do programa que as recebe:** antes, compilado aqui do código publicado no crates.io. Agora, o executável pronto que o projeto publica no GitHub. Se esse executável já saiu do projeto com código malicioso, ele pode ler as chaves.
+
+A proteção é a versão e o SHA-256 fixados no xtask. O arquivo baixado é conferido antes de ser instalado e executado pela primeira vez. Depois disso, o setup só confere a versão do que já está instalado (ou veio do cache da CI), não o SHA-256 de novo.
+
+Nos outros comandos e jobs, o xtask não põe as chaves no ambiente das ferramentas. Mas elas herdam o do terminal: quem exportar as chaves ali as entrega também ao `cargo-deny`, ao `cargo-llvm-cov` e ao `cargo-about`. Por isso, as chaves ficam só no `.env`.
+
+Fora das ferramentas do cargo, o Java e o packwiz-installer baixados para os testes de rede também herdam as chaves, sem precisar delas. Já era assim e esta decisão não muda isso.
+
 ## Alternativas consideradas
 
 - **`taiki-e/install-action`:** só serve na CI, e é mais uma ação de terceiros; o PC continuaria compilando.
