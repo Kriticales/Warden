@@ -17,8 +17,9 @@ use std::fs;
 use common::{TestPack, at, git_status, identity, raw};
 use warden_core::{DomainError as _, fault};
 use warden_packwiz::Side;
+use warden_packwiz::hygiene::gitignore_template;
 use warden_versioning::{
-    Error, PackRepo, RestoreTarget, SAFETY_REF_PREFIX, SafetyReason, SaveVersion,
+    Error, PackRepo, RestoreTarget, SAFETY_REF_PREFIX, SafetyReason, SaveVersion, Snapshot,
 };
 
 fn save(repo: &PackRepo, version: &str, minutes: i64) {
@@ -504,4 +505,119 @@ fn ponto_de_seguranca_avulso_nao_mexe_em_nada() {
     assert!(git_status(&pack).contains(&"config/rascunho.toml".to_owned()));
     assert_eq!(repo.safety_point(&first.name).unwrap(), first);
     assert_eq!(repo.safety_points().unwrap().len(), 2);
+}
+
+/// O `.gitignore` que o Warden gera, sem as linhas em `rules` (um pack antigo ou importado).
+fn gitignore_without(rules: &[&str]) -> Vec<u8> {
+    let template = gitignore_template();
+    for rule in rules {
+        assert!(template.lines().any(|line| line == *rule), "{rule}");
+    }
+    template
+        .lines()
+        .filter(|line| !rules.contains(line))
+        .flat_map(|line| [line, "\n"])
+        .collect::<String>()
+        .into_bytes()
+}
+
+fn recover(repo: &PackRepo, point: &str, minutes: i64) -> warden_versioning::RestoreReport {
+    repo.restore(
+        &RestoreTarget::SafetyPoint(point.to_owned()),
+        &identity(),
+        at(minutes),
+    )
+    .unwrap()
+}
+
+/// Conteúdo de um arquivo guardado num ponto de segurança.
+fn kept(repo: &PackRepo, point: &str, path: &str) -> Option<Vec<u8>> {
+    repo.read_file_at(&Snapshot::SafetyPoint(point.to_owned()), path)
+        .unwrap()
+}
+
+/// versioning-4: a 1.0.0 é de antes da regra `/saves/`. Voltar para ela e recuperar o estado
+/// anterior não tira os mundos da pasta nem os copia para dentro do `.git`.
+#[test]
+fn recuperar_nao_tira_o_que_o_gitignore_do_destino_ignora() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", &gitignore_without(&["/saves/"]));
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.write("config/a.toml", b"a = 2\n");
+    save(&repo, "1.1.0", 2);
+    pack.write("saves/Mundo/level.dat", b"mundo do dono");
+    let before = pack.hashes();
+
+    let back = restore(&repo, "1.0.0", 3).unwrap();
+    assert_eq!(pack.read("saves/Mundo/level.dat"), b"mundo do dono");
+    // Um arquivo novo que a regra não cobre continua saindo (a árvore fica exata).
+    pack.write("config/novo.toml", b"novo = true\n");
+    let recovered = recover(&repo, &back.safety_point.name, 4);
+
+    assert_eq!(recovered.deleted, ["config/novo.toml"]);
+    assert_eq!(pack.hashes(), before);
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    let point = &recovered.safety_point.name;
+    assert_eq!(kept(&repo, point, "saves/Mundo/level.dat"), None);
+    assert_eq!(
+        kept(&repo, point, "config/novo.toml").as_deref(),
+        Some(b"novo = true\n".as_slice())
+    );
+    let blob = git2::Oid::hash_object(git2::ObjectType::Blob, b"mundo do dono").unwrap();
+    assert!(
+        !raw(&pack).odb().unwrap().exists(blob),
+        "o mundo foi copiado para dentro do .git"
+    );
+}
+
+/// versioning-4: o destino tem um arquivo no lugar de uma pasta com arquivos que ele ignora.
+/// O que não foi guardado não sai: a volta falha e tudo fica como estava.
+#[test]
+fn arquivo_no_lugar_de_uma_pasta_com_ignorados_do_destino_desfaz_tudo() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let mut rules = gitignore_template().into_bytes();
+    rules.extend_from_slice(b"/dados/\n");
+    pack.write(".gitignore", &rules);
+    pack.write("config/a.toml", b"a = 2\n");
+    pack.write("dados", b"agora e um arquivo\n");
+    save(&repo, "1.1.0", 2);
+    restore(&repo, "1.0.0", 3).unwrap();
+    pack.write("dados/mundo.dat", b"mundo");
+    let before = full_state(&pack, &repo);
+
+    let error = restore(&repo, "1.1.0", 4).unwrap_err();
+
+    assert!(matches!(error, Error::Core(_)), "{error}");
+    assert_eq!(full_state(&pack, &repo), before);
+}
+
+/// versioning-4: um arquivo que o destino tem, mesmo coberto pelas regras dele, é guardado e
+/// trocado como qualquer outro (CA-T17-01).
+#[test]
+fn arquivo_do_destino_coberto_pelas_regras_dele_e_guardado_e_trocado() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", &gitignore_without(&["*.bak"]));
+    pack.write("config/a.bak", b"da 1.0.0\n");
+    save(&repo, "1.0.0", 1);
+    // A regra entra, mas o arquivo continua no histórico.
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.write("config/a.bak", b"da 1.1.0\n");
+    save(&repo, "1.1.0", 2);
+    let version_2 = pack.hashes();
+    pack.remove("config/a.bak");
+    save(&repo, "1.2.0", 3);
+    restore(&repo, "1.0.0", 4).unwrap();
+    pack.write("config/a.bak", b"editado\n");
+
+    let report = restore(&repo, "1.1.0", 5).unwrap();
+
+    assert_eq!(pack.hashes(), version_2);
+    assert_eq!(
+        kept(&repo, &report.safety_point.name, "config/a.bak").as_deref(),
+        Some(b"editado\n".as_slice())
+    );
 }

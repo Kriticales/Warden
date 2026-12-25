@@ -5,7 +5,8 @@
 //! 2. Grava um ponto de segurança com a pasta como está (é por ele que o estado anterior pode
 //!    ser recuperado depois).
 //! 3. Calcula as operações: apagar o que não existe no destino e gravar o que falta ou
-//!    difere. Arquivos excluídos pelo `.gitignore` (e fora do histórico) não são tocados.
+//!    difere. Arquivos excluídos pelo `.gitignore` da pasta ou pelo da raiz do destino (e fora
+//!    do histórico e do destino) não são guardados nem tocados.
 //! 4. **Preparação:** grava o conteúdo novo de cada arquivo numa pasta de preparação na raiz
 //!    do pack (`.warden-restore-<pid>-<n>.warden-tmp`, no mesmo disco), com `fsync`. Uma falha
 //!    aqui não mudou nada no pack.
@@ -136,12 +137,12 @@ impl PackRepo {
             .ctx("ler o commit de destino")?
             .tree_id();
 
-        let current_tree = self.snapshot_tree()?;
+        let wanted = self.tree_files(target_tree)?;
+        let current_tree = self.snapshot_tree_for_restore(&wanted)?;
         let safety_point =
             self.create_safety_point_from_tree(current_tree, &reason, identity, when)?;
 
         let current = self.tree_files(current_tree)?;
-        let wanted = self.tree_files(target_tree)?;
         let ops = self.plan(&current, &wanted)?;
 
         let mut transaction = Transaction {

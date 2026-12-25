@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use git2::{Delta, DiffOptions, FileMode, ObjectType, Oid, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{
+    Delta, DiffOptions, FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, GitContext as _, Result};
@@ -136,6 +138,72 @@ impl PackRepo {
     /// que o `.gitignore` não exclui, mais os que já estão no histórico), sem mexer no índice
     /// nem em nenhuma referência. Base dos pontos de segurança.
     pub(crate) fn snapshot_tree(&self) -> Result<Oid> {
+        self.write_snapshot(&self.unsaved_changes()?)
+    }
+
+    /// Como [`Self::snapshot_tree`], para o ponto de segurança de uma restauração. `wanted` são
+    /// os arquivos do destino.
+    ///
+    /// Fica de fora o que o `.gitignore` do destino exclui e não está nem no HEAD nem no
+    /// destino: um mundo que só a versão atual do `.gitignore` deixa à mostra não é do pack. A
+    /// restauração só apaga e troca o que está nesta árvore, então ele também não sai da pasta.
+    pub(crate) fn snapshot_tree_for_restore(
+        &self,
+        wanted: &BTreeMap<String, TreeFile>,
+    ) -> Result<Oid> {
+        let mut changes = self.unsaved_changes()?;
+        self.drop_ignored_by_target(&mut changes, wanted)?;
+        self.write_snapshot(&changes)
+    }
+
+    /// Tira de `changes` os arquivos novos, fora do destino, que o `.gitignore` da raiz do
+    /// destino exclui.
+    fn drop_ignored_by_target(
+        &self,
+        changes: &mut Vec<FileChange>,
+        wanted: &BTreeMap<String, TreeFile>,
+    ) -> Result<()> {
+        let Some(file) = wanted.get(".gitignore") else {
+            return Ok(());
+        };
+        let blob = self
+            .repo
+            .find_blob(file.oid)
+            .ctx("ler o .gitignore da versão")?;
+        let rules = String::from_utf8_lossy(blob.content());
+        // Como a libgit2 ao ler o arquivo do disco: sem a marca de UTF-8 e até o primeiro NUL.
+        let rules = rules.trim_start_matches('\u{feff}');
+        let rules = rules.split('\0').next().unwrap_or_default();
+        // As regras em memória valem para o repositório aberto inteiro; noutra abertura do mesmo
+        // repositório, elas somem com ela e nunca alcançam o histórico.
+        let target = Repository::open(self.repo.path()).ctx("abrir o repositório")?;
+        target
+            .add_ignore_rule(rules)
+            .ctx("ler o .gitignore da versão")?;
+        let mut kept = Vec::with_capacity(changes.len());
+        for change in changes.drain(..) {
+            // `is_path_ignored` também olha os `.gitignore` do disco: só conta o que passou a
+            // ser ignorado por causa das regras do destino.
+            let ignored = change.kind == FileChangeKind::Added
+                && !wanted.contains_key(&change.path)
+                && target
+                    .is_path_ignored(&change.path)
+                    .ctx("ler as regras do .gitignore")?
+                && !self
+                    .repo
+                    .is_path_ignored(&change.path)
+                    .ctx("ler as regras do .gitignore")?;
+            if !ignored {
+                kept.push(change);
+            }
+        }
+        *changes = kept;
+        Ok(())
+    }
+
+    /// Grava a árvore do HEAD com as mudanças de `changes` (a pasta do pack em relação ao HEAD),
+    /// lendo os conteúdos do disco.
+    fn write_snapshot(&self, changes: &[FileChange]) -> Result<Oid> {
         let head_tree = self.head_tree_id()?;
         let base_id = if let Some(id) = head_tree {
             id
@@ -147,7 +215,6 @@ impl PackRepo {
                 .ctx("gravar a árvore vazia")?
         };
         let base = self.repo.find_tree(base_id).ctx("ler a árvore do HEAD")?;
-        let changes = self.diff(head_tree.map_or(Side::Empty, Side::Tree), Side::WorkingTree)?;
         if changes.is_empty() {
             return Ok(base.id());
         }
@@ -155,7 +222,7 @@ impl PackRepo {
         // mesma atualização, então as remoções vêm antes.
         let mut removals = git2::build::TreeUpdateBuilder::new();
         let mut upserts = git2::build::TreeUpdateBuilder::new();
-        for change in &changes {
+        for change in changes {
             match change.kind {
                 FileChangeKind::Deleted => {
                     removals.remove(change.path.as_str());
