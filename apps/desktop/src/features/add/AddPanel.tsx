@@ -36,6 +36,7 @@ import { Icon } from '../../components/ui/icon';
 import { Segmented } from '../../components/ui/segmented';
 import { cn } from '../../lib/cn';
 import type {
+  AddChoice,
   AddResult,
   HashMatch,
   LinkTarget,
@@ -57,7 +58,14 @@ import {
   searchFilters,
   type UserFilters,
 } from './common/FiltersColumn';
-import { isInPack, knownSources, mergePages, pageWarnings, sourceLabel } from './common/model';
+import {
+  isInPack,
+  knownSources,
+  mergePages,
+  pageWarnings,
+  refKey,
+  sourceLabel,
+} from './common/model';
 import { type PackTarget, SourceLegend, useTargetText } from './common/text';
 import { WarningAlert } from './common/WarningAlert';
 import type { LinkPick } from './curseforge/api';
@@ -76,7 +84,7 @@ import { LocalFilesPanel } from './local/LocalFilesPanel';
 import { ModpackPanel } from './modpacks/ModpackPanel';
 import { ModpackRow } from './modpacks/ModpackRow';
 import { Preview } from './preview/Preview';
-import { readViewMode, saveViewMode, type ViewMode } from './results/model';
+import { readViewMode, saveViewMode, type ViewMode, withoutProjects } from './results/model';
 import { ResultsView, type ResultsViewProps } from './results/ResultsView';
 import { choicesOf, SelectionBar } from './results/SelectionBar';
 import './common/add.css';
@@ -164,6 +172,12 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     [inventory.data],
   );
 
+  // Um marcado que entrou no pack por outro caminho (um kit, uma dependência) não tem mais caixa.
+  const waiting = useMemo(
+    () => [...selected.values()].filter((result) => !isInPack(result, inventoryKeys)),
+    [selected, inventoryKeys],
+  );
+
   const toggle = useCallback((result: SearchResult) => {
     setSelected((now) => {
       const next = new Map(now);
@@ -182,15 +196,33 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     setRequest({ choices: choicesOf(items), titles: items.map((result) => result.title) });
   };
 
-  const onAdded = (result: AddResult) => {
-    setAdded((count) => count + result.added.length);
+  const changeKind = (next: ProjectKind) => {
     setSelected(new Map());
+    setCurrent(null);
+    // As categorias são de cada tipo: trocar o tipo volta os filtros ao começo.
+    setFilters(NO_FILTERS);
+    onKindChange(next);
+  };
+
+  // O que entrou (ou já estava) sai dos marcados, com o que foi escolhido e deixado de fora no
+  // diálogo; os outros continuam marcados.
+  const countAdded = (result: AddResult, choices: readonly AddChoice[] = []) => {
+    setAdded((count) => count + result.added.length);
+    const done = new Set([
+      ...choices.map(refKey),
+      ...result.added.map((item) => item.key),
+      ...result.skipped,
+    ]);
+    setSelected((now) => withoutProjects(now, done));
+  };
+
+  const onAdded = (result: AddResult) => {
+    countAdded(result, request?.choices);
     setRequest(null);
   };
 
   const onLinkProject = (found: LinkTarget) => {
-    if (found.kind !== kind) onKindChange(found.kind);
-    setSelected(new Map());
+    if (found.kind !== kind) changeKind(found.kind);
     setLinkPick(null);
     if (linkUrl !== null) setLinkProject({ url: linkUrl, projectId: found.projectId });
     setCurrent(resultOfLink(found));
@@ -205,8 +237,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   };
 
   const onModrinthProject = (found: ModrinthLinkTarget) => {
-    if (found.kind !== kind) onKindChange(found.kind);
-    setSelected(new Map());
+    if (found.kind !== kind) changeKind(found.kind);
     setCurrent(resultOfModrinthLink(found));
   };
 
@@ -225,10 +256,6 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     });
   };
 
-  const onFilesAdded = (result: AddResult) => {
-    setAdded((count) => count + result.added.length);
-  };
-
   // A lista de arquivos ocupa o lugar dos resultados: o detalhe aberto fecha.
   const openLocal = (files: LocalFilesDropped) => {
     setCurrent(null);
@@ -238,14 +265,6 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   useDroppedFiles((dropped) => {
     if (dropped.files.length > 0 || dropped.ignored > 0) openLocal(dropped);
   });
-
-  const changeKind = (next: ProjectKind) => {
-    setSelected(new Map());
-    setCurrent(null);
-    // As categorias são de cada tipo: trocar o tipo volta os filtros ao começo.
-    setFilters(NO_FILTERS);
-    onKindChange(next);
-  };
 
   const modpackOpen = modpacks && current !== null;
 
@@ -436,7 +455,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
               ignored={local.ignored}
               target={target}
               onReference={onReference}
-              onAdded={onFilesAdded}
+              onAdded={countAdded}
               onBack={() => {
                 setLocal(null);
               }}
@@ -460,7 +479,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
               url={linkUrl}
               target={target}
               onReference={onReference}
-              onAdded={onFilesAdded}
+              onAdded={countAdded}
               onBack={() => {
                 setText('');
               }}
@@ -483,9 +502,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
               onSeeMore={(sort) => {
                 setFilters({ ...filters, sort });
               }}
-              onAdded={(result) => {
-                setAdded((count) => count + result.added.length);
-              }}
+              onAdded={countAdded}
             />
           ) : search.isPending ? (
             <ResultsSkeleton />
@@ -535,15 +552,15 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
             </>
           )}
         </div>
-        {selected.size > 0 ? (
+        {waiting.length > 0 ? (
           <SelectionBar
             packId={packId}
-            selected={[...selected.values()]}
+            selected={waiting}
             onClear={() => {
               setSelected(new Map());
             }}
             onAdd={() => {
-              openDialog([...selected.values()]);
+              openDialog(waiting);
             }}
           />
         ) : null}

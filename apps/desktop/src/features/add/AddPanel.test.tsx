@@ -5,7 +5,7 @@
  * itens (CA-T08-11, lado da interface), aviso de fonte indisponível com "Tentar de novo" e erro
  * da busca.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -301,6 +301,68 @@ describe('página Adicionar', () => {
     ).toBeDefined();
     expect(backend.callsOf('add_plan')[0]?.args.request).toEqual({
       items: [{ source: 'modrinth', projectId: 'mOgUt4GM', versionId: 'SMxNOGZ6' }],
+    });
+  });
+
+  it('adicionar pelo detalhe tira dos marcados só o que entrou', async () => {
+    const { url, backend } = setup({
+      add_plan: () => makePlan({ nodes: [makeNode()] }),
+      add_apply: (): AddResult => ({
+        added: [{ key: 'modrinth:mOgUt4GM', title: 'Mod Menu', path: 'mods/modmenu.pw.toml' }],
+        skipped: [],
+        removed: [],
+      }),
+    });
+    await openAndSearch({ url, backend }, 'mod');
+    const list = await results();
+    for (const name of ['Mod Menu', 'AppleSkin']) {
+      await userEvent.click(
+        within(list).getByRole('checkbox', { name: `Marcar ${name} para adicionar` }),
+      );
+    }
+    await userEvent.click(within(list).getByRole('button', { name: 'Mod Menu' }));
+    const preview = await screen.findByRole('complementary', {
+      name: 'Pré-visualização: Mod Menu',
+    });
+    await userEvent.click(
+      await within(preview).findByRole('button', { name: 'Adicionar ao pack' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Adicionar 1 item' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(
+      await screen.findByRole('link', { name: 'Voltar para Mods · 1 adicionado' }),
+    ).toBeDefined();
+    const bar = screen.getByRole('region', { name: 'Itens marcados' });
+    expect(bar.textContent).toContain('1 marcado · AppleSkin');
+  });
+
+  it('um marcado que entrou no pack por outro caminho sai da barra', async () => {
+    let inventory = makeInventory([SODIUM_ITEM]);
+    const { url, backend, row } = setup({
+      inventory_list: () => inventory,
+      add_plan: () => makePlan({ nodes: [makeNode()] }),
+    });
+    await openAndSearch({ url, backend }, 'mod');
+    const list = await results();
+    for (const name of ['Mod Menu', 'AppleSkin']) {
+      await userEvent.click(
+        within(list).getByRole('checkbox', { name: `Marcar ${name} para adicionar` }),
+      );
+    }
+    const bar = screen.getByRole('region', { name: 'Itens marcados' });
+    expect(bar.textContent).toContain('2 marcados · Mod Menu e AppleSkin');
+    inventory = makeInventory([
+      SODIUM_ITEM,
+      { ...SODIUM_ITEM, key: 'modrinth:mOgUt4GM', name: 'Mod Menu', path: 'mods/modmenu.pw.toml' },
+    ]);
+    await act(() =>
+      backend.emit('pack-changed', { packId: row.id, areas: ['inventory'], external: false }),
+    );
+    await waitFor(() => {
+      expect(bar.textContent).toContain('1 marcado · AppleSkin');
     });
   });
 

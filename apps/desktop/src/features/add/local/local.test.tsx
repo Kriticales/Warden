@@ -23,7 +23,16 @@ import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
-import { makeNode, makePage, makePlan, makePreview, makeVersions } from '../add.fixtures';
+import {
+  APPLESKIN,
+  CATEGORIES,
+  makeNode,
+  makePage,
+  makePlan,
+  makePreview,
+  makeVersions,
+  MODMENU,
+} from '../add.fixtures';
 
 const FABRIC = { minecraft: '1.21.1', loader: 'fabric', loaderVersion: '0.16.5' };
 const FORGE = { minecraft: '1.20.1', loader: 'forge', loaderVersion: '47.3.0' };
@@ -388,6 +397,73 @@ describe('links colados no campo único', () => {
         .callsOf('search_projects')
         .every((call) => !JSON.stringify(call.args).includes('modrinth.com')),
     ).toBe(true);
+  });
+
+  it('link de projeto do mesmo tipo não mexe nos marcados', async () => {
+    const { url, backend } = setup(FABRIC, {
+      search_projects: () => makePage([MODMENU, APPLESKIN]),
+      add_plan: () => makePlan({ nodes: [makeNode()] }),
+      add_link_modrinth: (): ModrinthLinkTarget => ({
+        projectId: 'AANobbMI',
+        title: 'Sodium',
+        kind: 'mod',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    await paste('mod');
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: 'Marcar AppleSkin para adicionar' },
+        { timeout: 5000 },
+      ),
+    );
+    await paste('https://modrinth.com/mod/sodium');
+    await waitFor(
+      () => {
+        expect(backend.callsOf('project_details')).not.toHaveLength(0);
+      },
+      { timeout: 10_000 },
+    );
+    expect(screen.getByRole('region', { name: 'Itens marcados' }).textContent).toContain(
+      '1 marcado · AppleSkin',
+    );
+  });
+
+  it('link de outro tipo volta os filtros ao começo: a busca seguinte não leva a categoria', async () => {
+    const { url, backend } = setup(FABRIC, {
+      discover_categories: () => CATEGORIES,
+      add_link_modrinth: (): ModrinthLinkTarget => ({
+        projectId: 'R6NEzAwj',
+        title: 'Complementary',
+        kind: 'shader',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('button', { name: 'Magia' }));
+    await paste('https://modrinth.com/shader/complementary-reimagined');
+    // O projeto do link abre no detalhe (a troca de tipo não o fecha).
+    await waitFor(
+      () => {
+        expect(backend.callsOf('project_details').at(-1)?.args).toMatchObject({
+          projectId: 'R6NEzAwj',
+        });
+      },
+      { timeout: 10_000 },
+    );
+    await paste('luz');
+    await waitFor(
+      () => {
+        expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+          query: 'luz',
+          kind: 'shader',
+          category: null,
+        });
+      },
+      { timeout: 5000 },
+    );
   });
 
   it('arquivos soltos fecham a pré-visualização aberta', async () => {
