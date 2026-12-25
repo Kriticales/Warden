@@ -154,6 +154,7 @@ Base de 4 px: `--space-1` (4) a `--space-16` (64): 4, 8, 12, 16, 20, 24, 32, 40,
 | Barra do app | `--size-topbar` | 56 px |
 | Cabeçalho do pack | `--size-pack-header` | 76 px (mais a faixa de avisos, quando há) |
 | Menu de seções | `--size-section-menu` | 208 px |
+| Menu de Configurações | `--size-settings-menu` | 252 px (nomes mais longos, com um dado curto ao lado) |
 | Cabeçalho de página | `--size-page-head` | 56 px (cresce quando as ações descem de linha) |
 | Rodapé | `--size-statusbar` | 30 px |
 | Painel lateral | `--size-drawer` | 440 px |

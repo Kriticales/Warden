@@ -25,6 +25,7 @@ export function SettingsFrame({
   children: ReactNode;
 }) {
   const { t } = useTranslation('configuracoes');
+  const sub = t(`menu.subtitulos.${page}`);
   return (
     <section className="spage" aria-labelledby={`pagina-${page}`}>
       <div className="spage__head">
@@ -32,7 +33,10 @@ export function SettingsFrame({
           {icon ? <Icon icon={icon} className="icon--ai" /> : null}
           <span id={`pagina-${page}`}>{t(`menu.paginas.${page}`)}</span>
         </PageTitle>
-        <p className="spage__sub">{t(`menu.subtitulos.${page}`)}</p>
+        {/* Em janelas estreitas ele é cortado com reticências: inteiro na dica, como no `PageHead`. */}
+        <p className="spage__sub" title={sub}>
+          {sub}
+        </p>
         {tools}
       </div>
       <div className="spage__body">{children}</div>

@@ -588,7 +588,7 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 
 /* Menu lateral de páginas (Configurações; esboço bug-01): nome em Manrope, um dado curto à
    direita (contador ou texto) e um rodapé fixo. O item atual fica afundado, com a barra ciana. */
-.sidenav { flex: none; display: flex; flex-direction: column; width: var(--size-section-menu); min-height: 0; background: var(--color-surface-1); border-right: var(--border-thin) solid var(--color-border); }
+.sidenav { flex: none; display: flex; flex-direction: column; width: var(--size-settings-menu); min-height: 0; background: var(--color-surface-1); border-right: var(--border-thin) solid var(--color-border); }
 .sidenav__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-3) 0; }
 .sidenav__item {
   position: relative; display: grid; grid-template-columns: var(--size-icon-md) minmax(0, 1fr) auto; align-items: center; gap: var(--space-3);
