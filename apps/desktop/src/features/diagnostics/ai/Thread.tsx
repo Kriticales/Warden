@@ -77,6 +77,16 @@ export function consultDomId(conversationId: string, turn: number, step: number)
   return `tc-${conversationId}-${String(turn)}-${String(step)}`;
 }
 
+/** Id de uma pergunta na página (Detalhes e a rolagem ao enviar levam até ela). */
+export function questionDomId(conversationId: string, turn: number): string {
+  return `me-${conversationId}-${String(turn)}`;
+}
+
+/** Id da resposta de uma pergunta na página (a rolagem quando ela chega). */
+export function answerDomId(conversationId: string, turn: number): string {
+  return `ai-${conversationId}-${String(turn)}`;
+}
+
 /** Id do Texto inicial na página. */
 export function initialDomId(conversationId: string): string {
   return `att-${conversationId}`;
@@ -94,6 +104,15 @@ function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {
   }
 }
 
+/** Destaca o elemento por um instante. */
+function flash(element: HTMLElement): void {
+  // Reinicia a animação do destaque no quadro seguinte.
+  element.classList.remove('is-flash');
+  requestAnimationFrame(() => {
+    element.classList.add('is-flash');
+  });
+}
+
 /** Abre uma consulta (e o bloco dela), rola até ela, destaca e põe o foco no resumo. */
 export function revealConsult(domId: string): void {
   const item = document.getElementById(domId);
@@ -101,11 +120,7 @@ export function revealConsult(domId: string): void {
   const group = item.parentElement?.closest('details');
   if (group instanceof HTMLDetailsElement) group.open = true;
   item.open = true;
-  // Reinicia a animação do destaque no quadro seguinte.
-  item.classList.remove('is-flash');
-  requestAnimationFrame(() => {
-    item.classList.add('is-flash');
-  });
+  flash(item);
   scrollTo(item, 'center');
   item.querySelector('summary')?.focus({ preventScroll: true });
 }
@@ -117,6 +132,15 @@ export function revealInitial(domId: string): void {
   item.open = true;
   scrollTo(item, 'start');
   item.querySelector('summary')?.focus({ preventScroll: true });
+}
+
+/** Rola até uma pergunta, destaca e põe o foco nela. */
+export function revealQuestion(domId: string): void {
+  const item = document.getElementById(domId);
+  if (!item) return;
+  flash(item);
+  scrollTo(item, 'start');
+  item.focus({ preventScroll: true });
 }
 
 /** Copiar para a área de transferência, com o aviso. */
@@ -214,7 +238,7 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
       </div>
       {view.turns.map((turn, index) => (
         <Fragment key={`${String(index)}-${String(turn.askedAtMs)}`}>
-          <MeMessage view={view} turn={turn} first={index === 0} />
+          <MeMessage view={view} turn={turn} index={index} />
           <AiMessage
             packId={packId}
             view={view}
@@ -233,17 +257,23 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
 function MeMessage({
   view,
   turn,
-  first,
+  index,
 }: {
   view: AiConversationView;
   turn: ConversationTurn;
-  first: boolean;
+  index: number;
 }) {
   const { t } = useTranslation('ia');
+  const first = index === 0;
   const text = first ? (view.note ?? `${symptomLabel(view.summary.symptom)}.`) : turn.question;
   const bytes = byteLength(turn.question);
   return (
-    <article className="msg msg--me" aria-label={t('conversa.suaMensagem')}>
+    <article
+      className="msg msg--me"
+      id={questionDomId(view.summary.id, index)}
+      tabIndex={-1}
+      aria-label={t('conversa.suaMensagem')}
+    >
       <div className="msg__head">
         <span>{t('conversa.voce')}</span>
         <span className="msg__meta">{formatTime(turn.askedAtMs)}</span>
@@ -298,7 +328,12 @@ function AiMessage({
       ? []
       : answer.checked.proposals.filter((proposal) => proposal.discarded === null);
   return (
-    <article className="msg msg--ai" aria-label={t('conversa.mensagemSculk')} aria-busy={!!live}>
+    <article
+      className="msg msg--ai"
+      id={answerDomId(view.summary.id, index)}
+      aria-label={t('conversa.mensagemSculk')}
+      aria-busy={!!live}
+    >
       <div className="msg__head">
         <Icon icon={Sparkles} size="sm" />
         <span>{t('conversa.sculk')}</span>

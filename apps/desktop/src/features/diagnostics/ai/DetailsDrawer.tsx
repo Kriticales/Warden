@@ -25,7 +25,14 @@ import { formatWhen } from '../../test/text';
 import { providerName } from '../../settings/ai/providers';
 import { modesUsed, turnModel, type ConversationNotice } from './status';
 import { byteLength, stepLabel, tokensLabel } from './text';
-import { consultDomId, initialDomId, revealConsult, revealInitial } from './Thread';
+import {
+  consultDomId,
+  initialDomId,
+  questionDomId,
+  revealConsult,
+  revealInitial,
+  revealQuestion,
+} from './Thread';
 
 /** Id da gaveta (o botão Detalhes a controla). */
 export const DRAWER_ID = 'sculk-detalhes';
@@ -105,6 +112,7 @@ export function DetailsDrawer({
       bytes: byteLength(turn.question),
       go: () => {
         if (turnIndex === 0) revealInitial(initialDomId(view.summary.id));
+        else revealQuestion(questionDomId(view.summary.id, turnIndex));
       },
     });
     turn.steps.forEach((step, stepIndex) => {

@@ -256,6 +256,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A pergunta aonde Detalhes levou. */
+.msg--me:focus-visible > .bubble {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.msg--me.is-flash > .bubble {
+  animation: sculk-flash 1400ms var(--ease-out);
+}
 .att {
   width: max-content;
   max-width: 100%;
@@ -464,15 +472,12 @@ code.req {
 .tc.is-flash > summary {
   animation: sculk-flash 1400ms var(--ease-out);
 }
+/* Sem o passo final: cada elemento termina na aparência dele. */
 @keyframes sculk-flash {
   0%,
   30% {
     background: var(--color-primary-soft);
     box-shadow: inset 0 0 0 1px var(--color-primary-line);
-  }
-  100% {
-    background: transparent;
-    box-shadow: none;
   }
 }
 .sculk .claims {
@@ -946,7 +951,8 @@ code.req {
 }
 @media (prefers-reduced-motion: reduce) {
   .sculk__drawer,
-  .tc.is-flash > summary {
+  .tc.is-flash > summary,
+  .msg--me.is-flash > .bubble {
     animation: none;
   }
 }

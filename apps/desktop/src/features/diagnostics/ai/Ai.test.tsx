@@ -1134,6 +1134,22 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     });
   });
 
+  it('Tudo o que foi enviado: clicar numa pergunta seguinte leva o foco até ela na conversa', async () => {
+    const view = makeView({
+      turns: [makeTurn(), makeTurn({ question: 'E se eu voltar o Create?', steps: [] })],
+    });
+    const { url } = setup({ ai_conversation_get: () => view });
+    await openConversation(url);
+    const user = userEvent.setup();
+    await user.click(detailsButton());
+    await user.click(
+      within(drawer()).getByRole('button', { name: /^Você: E se eu voltar o Create\?/ }),
+    );
+    const question = screen.getAllByRole('article', { name: 'Sua mensagem' })[1];
+    expect(question?.textContent).toContain('E se eu voltar o Create?');
+    expect(document.activeElement).toBe(question);
+  });
+
   it('o X fecha a gaveta e o botão Detalhes a abre e fecha', async () => {
     const { url } = setup();
     await openConversation(url);
