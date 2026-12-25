@@ -87,7 +87,7 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 | 21 | argumentos do jogo e do servidor simulados (`test_session/fake.rs`, `FakeServer`) | arquivo de apoio dos testes; não existe na versão final |
 | 22 | `labels_for`, em `config_form`, depois da guarda | jars de `mods/`, só para os rótulos do formulário; no pior caso falta um rótulo |
 | 23 | `identify` e `still_holds` (`warden-project/src/open.rs`), durante `pack_import` | o `project.toml` e a existência do `pack.toml` na pasta de um pack **já registrado**, para saber se a pasta aberta é uma cópia ou o pack que mudou de lugar. Não vale o motivo do 20, e a condição não é cumprida por inteiro: o que leu decide o identificador gravado na pasta aberta e o registro local. Fica como exceção conhecida: a leitura é curta e, na dúvida, a pasta aberta é tratada como cópia, sem tirar o original da lista |
-| 24 | a captura do fim do Testar (`after_exit`, em `test_hooks/capture.rs`), **só** depois de esperar a leitura por 3 s | `pack.toml` e índice, para saber a pasta do índice e as configs com `preserve`. Não cumpre a condição por inteiro: a captura fica gravada na instância. Fica como exceção conhecida porque a sessão só é gravada depois dela, e uma escrita longa (a publicação) a faria se perder ao fechar o Warden. No pior caso, os dois arquivos são de instantes diferentes e uma config com `preserve` que só foi reformatada volta, na instância, ao texto do início do teste. Trazer para o pack relê o pack com a escrita |
+| 24 | a captura do fim do Testar (`after_exit`, em `test_hooks/capture.rs`), **só** depois de esperar a leitura por 3 s | `pack.toml` e índice, para saber a pasta do índice e as configs com `preserve`. Não cumpre a condição por inteiro: a captura fica gravada na instância. Fica como exceção conhecida porque a sessão só é gravada depois dela, e uma escrita longa (a publicação) a faria se perder ao fechar o Warden. No pior caso, os dois arquivos são de instantes diferentes, ou um deles está ilegível, e a captura roda sem a pasta do índice (`pack.toml` ilegível) e sem `preserve` (qualquer um dos dois). Uma config com `preserve` que só foi reformatada volta, então, na instância, ao texto do início do teste; e, com o índice em subpasta, o destino gravado para o `options.txt` que não veio do pack sai sem ela. Trazer para o pack relê o pack com a escrita, mas usa esse destino |
 
 Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia de mudanças. Só conferem que o caminho existe ou recebem avisos do sistema.
 
@@ -161,6 +161,7 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - Envio que chegou ao GitHub e perdeu a resposta: a prévia mostra que o GitHub mudou; publicar de novo registra sem reenviar.
 - A busca do culpado retomada depois de o pack mudar usa a lista de itens salva.
 - Nada no tipo da `PackTransaction` prova que a guarda está na mão.
+- O prazo do leitor 24 vale só para a captura. Se o jogo trava, a análise do travamento (`crash::diagnose`) lê o pack antes dela, com a trava e sem prazo; no teste com perfil de desempenho, o resumo por mod (`Owners::read`) faz o mesmo. Nesses dois casos, uma escrita longa ainda prende o fim do teste, e a sessão se perde se o Warden for fechado.
 
 ### 13. Alternativas descartadas
 

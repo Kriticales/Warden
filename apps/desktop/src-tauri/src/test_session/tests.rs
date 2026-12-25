@@ -339,6 +339,8 @@ async fn um_jogo_por_vez() {
 
 /// Uma escrita longa no pack (uma publicação enviando ao GitHub) não prende o fim do teste:
 /// "Fechar o Warden" ainda encontra a sessão gravada, com a captura, dentro do `QUIT_WAIT`.
+/// Vale para o jogo que fecha sem travar e sem perfil de desempenho: nesses dois casos, outros
+/// ganchos ainda esperam a trava sem prazo (ADR-0078, item 12).
 ///
 /// O relógio do Tokio só anda sozinho com tudo parado, e só no `current_thread`: os limites
 /// vencem na ordem certa sem ninguém esperar de verdade.

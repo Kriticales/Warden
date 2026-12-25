@@ -82,7 +82,8 @@ impl TestHooks for CaptureHooks {
         let dirs = context.dirs.clone();
         // Sem o cancelamento: "Parar" já cancelou a operação, e a captura não pode se perder.
         // A espera tem limite: uma escrita longa (a publicação) prenderia o fim do teste, e a
-        // sessão se perderia ao fechar o Warden (ADR-0078, item 6, leitor 24).
+        // sessão se perderia ao fechar o Warden (ADR-0078, item 6, leitor 24). O limite é só da
+        // captura: a análise do travamento e o perfil de desempenho esperam sem prazo (item 12).
         let lock = tokio::time::timeout(LOCK_WAIT, context.state.locks.read(context.pack_id)).await;
         if lock.is_err() {
             tracing::warn!(
