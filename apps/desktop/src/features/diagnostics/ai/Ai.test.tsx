@@ -756,6 +756,57 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     );
   });
 
+  /** O que o provedor recebeu de uma consulta: direto (Gemini) ou como JSON dentro de texto. */
+  const directSent = (id: string) => JSON.stringify({ response: { itens: [{ id, texto: 'x' }] } });
+  const nestedSent = (id: string) =>
+    JSON.stringify({ content: JSON.stringify({ itens: [{ id, texto: 'x' }] }) });
+  const LOG_LINE = `log:${SESSION_ID}/output.log#L1234`;
+
+  it.each([
+    ['linha do log, no Gemini', directSent, `${LOG_LINE}5`, LOG_LINE],
+    ['linha do log, na OpenAI e no Claude', nestedSent, `${LOG_LINE}5`, LOG_LINE],
+    ['mod, no Gemini', directSent, 'mod:create-addon', 'mod:create'],
+    ['mod, na OpenAI e no Claude', nestedSent, 'mod:create-addon', 'mod:create'],
+  ])(
+    'o selo não confunde a evidência com outra que começa igual (%s)',
+    async (_name, sentOf, longer, cited) => {
+      const step = (callId: string, from: number, id: string): typeof CRASH_STEP => ({
+        ...CRASH_STEP,
+        callId,
+        args: JSON.stringify({ from, session_id: SESSION_ID, to: from + 60 }),
+        sent: sentOf(id),
+      });
+      const checked = makeChecked({
+        claims: [
+          {
+            statement: 'O Create está na lista.',
+            status: 'verified',
+            mods: [],
+            unknownMods: [],
+            evidence: [{ id: cited, quote: 'x', status: 'valid', sourceText: 'x' }],
+          },
+        ],
+      });
+      const view = makeView({
+        turns: [
+          makeTurn({
+            steps: [step('call_1', 5000, longer), step('call_2', 1200, cited)],
+            answer: makeAnswer({ checked }),
+          }),
+        ],
+      });
+      const { url } = setup({ ai_conversation_get: () => view });
+      await openConversation(url);
+      const group = closestDetails(screen.getByText('O Sculk consultou 2 coisas'));
+      const [wrong, right] = [...group.querySelectorAll<HTMLDetailsElement>('details.tc')];
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /^Evidência conferida/ }));
+      expect(right?.open).toBe(true);
+      expect(wrong?.open).toBe(false);
+    },
+  );
+
   it('CA-T14-19: com o medidor baixo, a tela diz baixa mesmo se o Sculk declarou alta', async () => {
     const view = makeView({
       turns: [

@@ -179,6 +179,15 @@ export function RawBlock({
   );
 }
 
+/**
+ * Se o texto enviado traz exatamente este id. O id é sempre um texto JSON inteiro: vem entre aspas
+ * (Gemini) ou entre aspas escapadas, quando o resultado vai como JSON dentro de texto (OpenAI e
+ * Claude). Sem as aspas, `…#L1234` casaria com `…#L12345`, e `mod:create` com `mod:create-addon`.
+ */
+function citesId(sent: string, id: string): boolean {
+  return sent.includes(`"${id}"`) || sent.includes(`"${id}\\"`);
+}
+
 export interface ThreadProps {
   packId: PackId | null;
   view: AiConversationView;
@@ -193,7 +202,7 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
   const locate = (evidenceId: string): string | null => {
     for (const [turnIndex, turn] of view.turns.entries()) {
       for (const [stepIndex, step] of turn.steps.entries()) {
-        if (step.sent.includes(evidenceId)) return consultDomId(id, turnIndex, stepIndex);
+        if (citesId(step.sent, evidenceId)) return consultDomId(id, turnIndex, stepIndex);
       }
     }
     return null;
