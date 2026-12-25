@@ -192,9 +192,11 @@ function ModsList({
   const [errorOf, setErrorOf] = useState<InventoryItem | null>(null);
   const [updating, setUpdating] = useState<InventoryItem[] | null>(null);
   const updates = useUpdatesReport(packId);
-  const setSide = useSetSide(packId);
+  // Só as funções `mutate` são estáveis (o objeto da mutation é novo a cada renderização): as linhas
+  // dependem delas para não serem redesenhadas todas a cada tecla ou caixa marcada.
+  const { mutate: setSide, isPending: sideBusy } = useSetSide(packId);
   const include = useIncludeOutside(packId);
-  const openFile = useOpenItemFile(packId);
+  const { mutate: openFile } = useOpenItemFile(packId);
 
   const items = inventory.items;
   const counts = useMemo(() => countByKind(items), [items]);
@@ -235,7 +237,7 @@ function ModsList({
   // que o app mostra para toda escrita no pack (T22).
   const changeSide = useCallback(
     (paths: string[], side: SideChoice) => {
-      setSide.mutate({ paths, side });
+      setSide({ paths, side });
     },
     [setSide],
   );
@@ -253,7 +255,7 @@ function ModsList({
   }, []);
   const onOpenFile = useCallback(
     (path: string) => {
-      openFile.mutate(path, {
+      openFile(path, {
         onError: () => {
           showToast({ kind: 'danger', title: t('mods.acoesInvalido.abrirFalhou') });
         },
@@ -355,7 +357,7 @@ function ModsList({
       {chosen.length > 0 ? (
         <SelectionBar
           items={chosen}
-          busy={setSide.isPending}
+          busy={sideBusy}
           onSide={(side) => {
             changeSide(
               chosen.filter((item) => item.sideEditable).map((item) => item.path),
@@ -428,7 +430,7 @@ function ModsList({
                   item={item}
                   rowIndex={rowIndex}
                   selected={selected.has(item.path)}
-                  sideBusy={setSide.isPending}
+                  sideBusy={sideBusy}
                   onToggle={toggle}
                   onOpen={onOpenItem}
                   onSide={onRowSide}

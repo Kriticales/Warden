@@ -86,6 +86,12 @@ describe('frases dos achados', () => {
     expect(problemsByPath([ignored]).size).toBe(0);
   });
 
+  it('ui-pack-editor-5: o mapa de problemas é montado uma vez por relatório', () => {
+    const findings = [MISSING_DEP, WRONG_SIDE];
+    expect(problemsByPath(findings)).toBe(problemsByPath(findings));
+    expect(problemsByPath([MISSING_DEP]).size).toBe(1);
+  });
+
   it('"há quanto tempo"', () => {
     const now = Date.UTC(2026, 9, 13, 12, 0, 0);
     expect(formatAgo(now - 10_000, now)).toBe('há pouco');

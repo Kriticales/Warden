@@ -1,16 +1,27 @@
 /**
- * Lista de Mods (SPEC T06; CA-T06-05): as linhas dos grupos virtualizados quando algo acima
- * deles muda de altura. No app inteiro, com o backend simulado.
+ * Lista de Mods (SPEC T06; CA-T06-05): o que é redesenhado a cada clique e as linhas dos grupos
+ * virtualizados quando algo acima deles muda de altura. No app inteiro, com o backend simulado.
  */
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MAIN_ID } from '../../../app/layout/focus';
+import type * as PixelArt from '../../../components/common/PixelArt';
 import { renderApp } from '../../../test/render';
 import { makeInventory, makeItem } from '../editor.fixtures';
 import { editorBackend } from '../testing';
 import { ROW_HEIGHT } from './ItemGroupTable';
+
+/** Os itens cuja linha foi desenhada, na ordem: cada linha desenha o seu ícone uma vez. */
+const drawn = vi.hoisted((): string[] => []);
+vi.mock('../../../components/common/PixelArt', async (original) => ({
+  ...(await original<typeof PixelArt>()),
+  NameTile: ({ seed }: { seed: string }) => {
+    drawn.push(seed);
+    return null;
+  },
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -25,6 +36,21 @@ async function openMods(url: string) {
 }
 
 describe('lista de Mods', () => {
+  it('ui-pack-editor-5: marcar uma caixa redesenha só a linha dela', async () => {
+    const { url } = editorBackend({
+      inventory: makeInventory(names('Mod', 20).map((name) => makeItem({ name }))),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Selecionar Mod 007' });
+    drawn.length = 0;
+    await user.click(box);
+    await waitFor(() => {
+      expect(box.checked).toBe(true);
+    });
+    expect(drawn).toEqual(['Mod 007']);
+  });
+
   it('ui-pack-editor-2: recolher e abrir Mods não deixa o grupo de baixo em branco', async () => {
     const packs = names('Pacote', 150).map((name) =>
       makeItem({
