@@ -77,7 +77,8 @@ pub(crate) async fn uses_network<T: Debug + Send + 'static>(
     command: impl Future<Output = T> + Send + 'static,
 ) -> Result<(), Failure> {
     let wait = (format!("{method} {path}"), gate.reached(method, path));
-    waits_unlocked(locks, gate, pack, wait, command).await
+    // Na pilha, o comando ocuparia espaço nos dois futuros.
+    Box::pin(waits_unlocked(locks, gate, pack, wait, command)).await
 }
 
 /// Molde A para outra espera, como a de uma pessoa: `reached` termina quando o comando chega a
