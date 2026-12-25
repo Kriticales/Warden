@@ -9,7 +9,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { AddResult, SearchPage } from '../../lib/ipc/bindings';
+import type { AddResult, SearchCursor, SearchPage } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
@@ -87,6 +87,31 @@ async function openAndSearch(app: { url: string; backend: MockBackend }, query: 
 /** O grupo dos resultados da busca ("Resultados para “mod”"). */
 function results() {
   return screen.findByRole('rowgroup', { name: /^Resultados/ }, { timeout: 5000 });
+}
+
+/** O cursor da página que começa em `offset`. */
+function cursorAt(offset: number): SearchCursor {
+  return { offsets: [{ source: 'modrinth', offset, done: false }] };
+}
+
+/** O cursor pedido por uma chamada de `search_projects`. */
+function cursorOf(args: Record<string, unknown> | undefined): SearchCursor | null {
+  return (args?.request as { cursor?: SearchCursor | null } | undefined)?.cursor ?? null;
+}
+
+/** Sem internet: a busca responde com o erro da fonte. */
+function searchDown(): never {
+  return ipcError(
+    makeAppError(
+      { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+      { params: { source: 'Modrinth' }, retryable: true },
+    ),
+  );
+}
+
+/** O aviso de que os mods do pack mudaram: a busca é relida. */
+function inventoryChange(url: string) {
+  return { packId: url.split('/').at(-1), areas: ['inventory'], external: true };
 }
 
 describe('página Adicionar', () => {
@@ -414,5 +439,64 @@ describe('página Adicionar', () => {
         includeIncompatible: true,
       });
     });
+  });
+
+  it('falha na próxima página: a lista fica, com o erro no fim; "Tentar de novo" pede só ela', async () => {
+    const next = cursorAt(20);
+    let offline = true;
+    const { url, backend } = setup({
+      search_projects: (args) => {
+        if (!cursorOf(args)) return makePage([MODMENU, APPLESKIN], { next });
+        return offline ? searchDown() : makePage([IRIS]);
+      },
+    });
+    await openAndSearch({ url, backend }, 'mod');
+    const list = await results();
+    await userEvent.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    expect(await screen.findByText('Não foi possível carregar mais itens.')).toBeDefined();
+    expect(within(list).getByRole('button', { name: 'Mod Menu' }).isConnected).toBe(true);
+    expect(within(list).getByRole('button', { name: 'AppleSkin' }).isConnected).toBe(true);
+    // Sem a sentinela, a rolagem não repete sozinha o pedido que falhou.
+    expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull();
+
+    offline = false;
+    const before = backend.callsOf('search_projects').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    expect(await within(list).findByRole('button', { name: 'Iris' })).toBeDefined();
+    const retried = backend.callsOf('search_projects').slice(before);
+    expect(retried.map((call) => cursorOf(call.args))).toEqual([next]);
+    expect(screen.queryByText('Não foi possível carregar mais itens.')).toBeNull();
+  });
+
+  it('releitura com erro: a lista fica, com o erro no fim, e "Tentar de novo" refaz a busca', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      search_projects: () => (offline ? searchDown() : makePage([MODMENU], { next: cursorAt(20) })),
+    });
+    await openAndSearch({ url, backend }, 'mod');
+    const list = await results();
+    offline = true;
+    await backend.emit('pack-changed', inventoryChange(url));
+    expect(await screen.findByText('Não foi possível buscar agora.')).toBeDefined();
+    expect(within(list).getByRole('button', { name: 'Mod Menu' }).isConnected).toBe(true);
+
+    offline = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    expect(await screen.findByRole('button', { name: 'Carregar mais' })).toBeDefined();
+    expect(screen.queryByText('Não foi possível buscar agora.')).toBeNull();
+    expect(cursorOf(backend.callsOf('search_projects').at(-1)?.args)).toBeNull();
+  });
+
+  it('releitura com erro sem nenhum resultado: continua dizendo que nada foi encontrado, com o erro', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      search_projects: () => (offline ? searchDown() : makePage([])),
+    });
+    await openAndSearch({ url, backend }, 'xyz');
+    expect(await screen.findByText('Nada encontrado para “xyz”')).toBeDefined();
+    offline = true;
+    await backend.emit('pack-changed', inventoryChange(url));
+    expect(await screen.findByText('Não foi possível buscar agora.')).toBeDefined();
+    expect(screen.getByText('Nada encontrado para “xyz”')).toBeDefined();
   });
 });

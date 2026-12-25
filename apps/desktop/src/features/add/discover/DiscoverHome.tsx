@@ -61,31 +61,37 @@ export function DiscoverHome({
     ) : null;
 
   if (home.isPending) return <HomeSkeleton />;
-  if (home.isError) {
-    return (
-      <ErrorPanel
-        title={t('inicio.erro')}
-        error={home.error}
-        onRetry={() => {
-          void home.refetch();
-        }}
-      />
-    );
-  }
-  const { popular, updated, popularTotal, updatedTotal, warnings } = home.data;
-  const warningAlerts = warnings.map((warning) => (
-    <WarningAlert
-      key={`${warning.source}:${warning.reason}`}
-      warning={warning}
+  const failure = (compact: boolean) => (
+    <ErrorPanel
+      compact={compact}
+      title={t('inicio.erro')}
+      error={home.error}
       onRetry={() => {
         void home.refetch();
       }}
     />
-  ));
+  );
+  if (home.data === undefined) return failure(false);
+  const { popular, updated, popularTotal, updatedTotal, warnings } = home.data;
+  // Uma releitura que falha não apaga as listas: o erro aparece junto dos avisos.
+  const alerts = (
+    <>
+      {home.isError && !home.isFetching ? failure(true) : null}
+      {warnings.map((warning) => (
+        <WarningAlert
+          key={`${warning.source}:${warning.reason}`}
+          warning={warning}
+          onRetry={() => {
+            void home.refetch();
+          }}
+        />
+      ))}
+    </>
+  );
   if (popular.length === 0 && updated.length === 0) {
     return (
       <div className="stack">
-        {warningAlerts}
+        {alerts}
         <EmptyState
           compact
           glyph="search"
@@ -98,7 +104,7 @@ export function DiscoverHome({
   }
   return (
     <div className="stack" role="region" aria-label={t('inicio.rotulo')}>
-      {warningAlerts}
+      {alerts}
       <ResultsView
         {...results}
         groups={[

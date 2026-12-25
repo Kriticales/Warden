@@ -67,6 +67,23 @@ export function ModpackPanel(props: ModpackPanelProps) {
   const source = ref?.source ?? 'modrinth';
   const projectId = ref?.projectId ?? '';
   const contents = useModpackContents(props.packId, source, projectId);
+  // Uma releitura que falha não apaga a lista nem os marcados: o erro aparece acima dela.
+  const failure =
+    contents.isError && !contents.isFetching ? (
+      <ErrorPanel
+        compact
+        title={contents.data === undefined ? t('painel.erro') : t('painel.erroAtualizar')}
+        error={contents.error}
+        {...(toAppError(contents.error).retryable
+          ? {
+              onRetry: () => {
+                void contents.refetch();
+              },
+            }
+          : {})}
+        actions={<PageButton url={pageOf(contents.error)} />}
+      />
+    ) : null;
   const opener = useRef<Element | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -105,23 +122,10 @@ export function ModpackPanel(props: ModpackPanelProps) {
         </Button>
       </div>
 
+      {failure}
       {contents.isPending ? (
         <LoadingState label={t('painel.carregando')} />
-      ) : contents.isError ? (
-        <ErrorPanel
-          compact
-          title={t('painel.erro')}
-          error={contents.error}
-          {...(toAppError(contents.error).retryable
-            ? {
-                onRetry: () => {
-                  void contents.refetch();
-                },
-              }
-            : {})}
-          actions={<PageButton url={pageOf(contents.error)} />}
-        />
-      ) : (
+      ) : contents.data === undefined ? null : (
         <Contents {...props} contents={contents.data} />
       )}
     </aside>

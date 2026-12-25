@@ -384,6 +384,40 @@ describe('Tipo = Modpacks', () => {
     });
   });
 
+  it('releitura com erro: a lista e os marcados ficam, com o erro junto', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      modpack_contents: () =>
+        offline
+          ? ipcError(
+              makeAppError(
+                { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+                { params: { source: 'Modrinth' }, retryable: true },
+              ),
+            )
+          : makeContents(),
+    });
+    const panel = await openCreatePlus(url);
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: 'Selecionar Jade' }));
+    offline = true;
+    await backend.emit('pack-changed', {
+      packId: url.split('/').at(-1),
+      areas: ['inventory'],
+      external: true,
+    });
+    expect(
+      await within(panel).findByText('Não foi possível atualizar a lista de mods.'),
+    ).toBeDefined();
+    const jade = within(panel).getByRole<HTMLInputElement>('checkbox', { name: 'Selecionar Jade' });
+    expect(jade.checked).toBe(true);
+    offline = false;
+    await userEvent.click(within(panel).getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(within(panel).queryByText('Não foi possível atualizar a lista de mods.')).toBeNull();
+    });
+    expect(jade.isConnected && jade.checked).toBe(true);
+  });
+
   it('"Fechar o modpack" volta os filtros e devolve o foco a quem abriu', async () => {
     const { url } = setup();
     const list = await openModpacks(url);

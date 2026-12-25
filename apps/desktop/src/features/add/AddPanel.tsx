@@ -286,6 +286,11 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     !showHome &&
     (search.isPending || (search.isFetching && !search.isFetchingNextPage));
 
+  // Uma falha com páginas já carregadas (a página seguinte, ou uma releitura) não apaga a lista:
+  // aparece no fim dela, no lugar de "Carregar mais", e some enquanto a nova tentativa corre.
+  const failedWithResults = search.isError && search.data !== undefined && !search.isFetching;
+  const nextPageFailed = search.isFetchNextPageError;
+
   // A Lista e os Cartões mostram as mesmas coisas, do mesmo jeito.
   const resultsProps: Omit<ResultsViewProps, 'groups'> = {
     view,
@@ -523,7 +528,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
             />
           ) : search.isPending ? (
             <ResultsSkeleton />
-          ) : search.isError ? (
+          ) : search.data === undefined ? (
             <ErrorPanel
               title={t('erro')}
               error={search.error}
@@ -531,18 +536,18 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                 void search.refetch();
               }}
             />
-          ) : results.length === 0 ? (
-            <EmptyResults
-              query={query}
-              target={target}
-              includeIncompatible={filters.includeIncompatible}
-              onShowIncompatible={() => {
-                setFilters({ ...filters, includeIncompatible: true });
-              }}
-            />
           ) : (
             <>
-              {modpacks ? (
+              {results.length === 0 ? (
+                <EmptyResults
+                  query={query}
+                  target={target}
+                  includeIncompatible={filters.includeIncompatible}
+                  onShowIncompatible={() => {
+                    setFilters({ ...filters, includeIncompatible: true });
+                  }}
+                />
+              ) : modpacks ? (
                 <ul className="dlist" aria-label={t('resultado.lista')}>
                   {results.map((result) => (
                     <ModpackRow
@@ -559,13 +564,24 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                   groups={[{ key: 'resultados', title: groupTitle, items: results, total: null }]}
                 />
               )}
-              <MoreResults
-                hasMore={search.hasNextPage}
-                loading={search.isFetchingNextPage}
-                onMore={() => {
-                  if (!search.isFetchingNextPage) void search.fetchNextPage();
-                }}
-              />
+              {failedWithResults ? (
+                <ErrorPanel
+                  compact
+                  title={nextPageFailed ? t('resultado.erroMais') : t('erro')}
+                  error={search.error}
+                  onRetry={() => {
+                    void (nextPageFailed ? search.fetchNextPage() : search.refetch());
+                  }}
+                />
+              ) : results.length > 0 ? (
+                <MoreResults
+                  hasMore={search.hasNextPage}
+                  loading={search.isFetchingNextPage}
+                  onMore={() => {
+                    if (!search.isFetchingNextPage) void search.fetchNextPage();
+                  }}
+                />
+              ) : null}
             </>
           )}
         </div>

@@ -228,6 +228,36 @@ describe('início da descoberta', () => {
     expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
   });
 
+  it('releitura do início com erro: as listas ficam, com o erro junto', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      discover_home: () =>
+        offline
+          ? ipcError(
+              makeAppError(
+                { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+                { params: { source: 'Modrinth' }, retryable: true },
+              ),
+            )
+          : makeHome(),
+    });
+    await openAdd(url);
+    await group('Populares');
+    offline = true;
+    await backend.emit('pack-changed', {
+      packId: url.split('/').at(-1),
+      areas: ['inventory'],
+      external: true,
+    });
+    expect(await screen.findByText('Não foi possível montar o início agora.')).toBeDefined();
+    expect(namesIn(await group('Populares'))).toEqual(['Sodium', 'Mod Menu']);
+    offline = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Não foi possível montar o início agora.')).toBeNull();
+    });
+  });
+
   it('"Kits de desempenho" (P1-18) no início de mods: "Adicionar kit" abre o diálogo de dependências', async () => {
     const { url, backend } = setup({
       kits_list: () => [FABRIC_KIT],
