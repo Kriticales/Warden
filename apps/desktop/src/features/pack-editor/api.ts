@@ -84,7 +84,8 @@ export function useTestSettings(packId: PackId, enabled = true) {
 /** O que muda o inventário também muda a linha do pack (alterações não salvas). */
 function inventoryChanged(packId: PackId) {
   return {
-    invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    announcedKeys: [queryKeys.packArea(packId, 'inventory')],
+    invalidates: [packsKeys.row(packId), packsKeys.list],
   } as const;
 }
 

@@ -93,7 +93,8 @@ export function useAddPlan(packId: PackId, choices: readonly AddChoice[] | null,
 /** Grava os itens confirmados; o inventário e a linha do pack são relidos em segundo plano. */
 export function useAddApply(packId: PackId) {
   return useCommandMutation((request: AddApplyRequest) => commands.addApply(packId, request), {
-    invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    announcedKeys: [queryKeys.packArea(packId, 'inventory')],
+    invalidates: [packsKeys.row(packId), packsKeys.list],
     // A área tem a busca e as prévias abertas, que vão à internet: relidas em segundo plano.
     waitForInvalidation: false,
   });

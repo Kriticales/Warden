@@ -151,6 +151,111 @@ describe('useCommandMutation', () => {
   });
 });
 
+describe('chaves que o comando avisa por `pack-changed` (`announcedKeys`)', () => {
+  const AREA = ['pack', 'p1', 'inventory'] as const;
+
+  /** Uma consulta já lida, cada releitura presa até o teste liberar, e a mutation que avisa. */
+  function announcedWrite(command: () => Promise<CommandResult<string>>) {
+    const { client, wrapper } = wrapperWith();
+    const rereads = [deferred<CommandResult<string>>(), deferred<CommandResult<string>>()] as const;
+    const read = vi
+      .fn<() => Promise<CommandResult<string>>>()
+      .mockImplementationOnce(() => ok('velho'))
+      .mockImplementationOnce(() => rereads[0].promise)
+      .mockImplementationOnce(() => rereads[1].promise);
+    const { result } = renderHook(
+      () => ({
+        query: useQuery(commandQuery(AREA, read)),
+        mutation: useCommandMutation(command, { announcedKeys: [AREA] }),
+      }),
+      { wrapper },
+    );
+    /** O que a raiz do app faz ao ouvir o evento. */
+    const event = () => client.invalidateQueries({ queryKey: AREA });
+    return { client, result, read, rereads, event };
+  }
+
+  it('evento antes da resposta: uma releitura só, e a mutation termina com o dado novo', async () => {
+    const answer = deferred<CommandResult<string>>();
+    const { result, read, rereads, event } = announcedWrite(() => answer.promise);
+    await waitFor(() => {
+      expect(result.current.query.data).toBe('velho');
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(result.current.mutation.isPending).toBe(true);
+    });
+    act(() => {
+      void event();
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      answer.resolve({ status: 'ok', data: 'gravado' });
+      await answer.promise;
+    });
+    expect(result.current.mutation.isPending).toBe(true);
+    rereads[0].resolve({ status: 'ok', data: 'novo' });
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(result.current.query.data).toBe('novo');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('evento depois da resposta: a leitura de antes da gravação é descartada e fica o dado novo', async () => {
+    const { result, read, rereads, event } = announcedWrite(() => ok('gravado'));
+    await waitFor(() => {
+      expect(result.current.query.data).toBe('velho');
+    });
+    // Leitura começada antes da gravação (a janela voltou ao foco, por exemplo).
+    act(() => {
+      void result.current.query.refetch();
+    });
+    await act(async () => {
+      result.current.mutation.mutate(undefined);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      void event();
+      rereads[0].resolve({ status: 'ok', data: 'de antes da gravação' });
+      await rereads[0].promise;
+    });
+    rereads[1].resolve({ status: 'ok', data: 'novo' });
+    await waitFor(() => {
+      expect(result.current.query.data).toBe('novo');
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.query.isFetching).toBe(false);
+  });
+
+  it('em erro o comando não avisa: a leitura em andamento é descartada e refeita', async () => {
+    const appError = makeAppError({ domain: 'core', code: 'IO' });
+    const { result, read, rereads } = announcedWrite(() =>
+      Promise.resolve({ status: 'error', error: appError }),
+    );
+    await waitFor(() => {
+      expect(result.current.query.data).toBe('velho');
+    });
+    act(() => {
+      void result.current.query.refetch();
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(3);
+    });
+    rereads[1].resolve({ status: 'ok', data: 'novo' });
+    await waitFor(() => {
+      expect(result.current.mutation.isError).toBe(true);
+    });
+    expect(result.current.query.data).toBe('novo');
+  });
+});
+
 describe('invalidação durante a primeira leitura (ADR-0150)', () => {
   const KEY = ['app', 'conversa'] as const;
 

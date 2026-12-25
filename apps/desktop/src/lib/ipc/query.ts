@@ -30,6 +30,9 @@ export function commandQuery<T, K extends QueryKey>(
   });
 }
 
+/** Aproveita a leitura em andamento, em vez de descartá-la e começar outra. */
+const JOIN_READING = { cancelRefetch: false } as const;
+
 /** Opções de `useCommandMutation`, sem `mutationFn` (vem do comando). */
 export type CommandMutationOptions<T, V> = Omit<
   UseMutationOptions<T, CommandError, V>,
@@ -37,6 +40,13 @@ export type CommandMutationOptions<T, V> = Omit<
 > & {
   /** Chaves a invalidar quando a mutation termina, com sucesso ou erro. */
   invalidates?: readonly QueryKey[];
+  /**
+   * Chaves de área que o comando já avisa por `pack-changed` quando dá certo; ficam só aqui, fora
+   * de `invalidates`. O evento começa a releitura e a mutation se junta a ela, em vez de descartá-la
+   * e ler tudo de novo. Em erro o comando pode não ter avisado: vale a invalidação comum. Só para
+   * comando que emite o evento: sem ele, ficaria na tela uma leitura começada antes da gravação.
+   */
+  announcedKeys?: readonly QueryKey[];
   /**
    * A mutation só termina depois de as consultas invalidadas serem relidas (padrão). `false` relê
    * em segundo plano: para quando há consultas de rede entre elas (a busca de Adicionar), que não
@@ -47,13 +57,14 @@ export type CommandMutationOptions<T, V> = Omit<
 
 /**
  * Mutation de um comando. O erro é sempre `CommandError` (com `appError`); as chaves de
- * `invalidates` são invalidadas ao terminar, e a releitura faz parte da espera (salvo
- * `waitForInvalidation: false`).
+ * `invalidates` e `announcedKeys` são invalidadas ao terminar, e a releitura faz parte da espera
+ * (salvo `waitForInvalidation: false`).
  */
 export function useCommandMutation<T, V>(
   command: (variables: V) => Promise<CommandResult<T>>,
   {
     invalidates = [],
+    announcedKeys = [],
     waitForInvalidation = true,
     onSettled,
     ...options
@@ -64,9 +75,15 @@ export function useCommandMutation<T, V>(
     ...options,
     mutationFn: async (variables) => unwrap(await command(variables)),
     onSettled: async (...args) => {
-      const reread = Promise.all(
-        invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      );
+      const [, error] = args;
+      const reread = Promise.all([
+        ...invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        ...announcedKeys.map((queryKey) =>
+          error === null
+            ? queryClient.invalidateQueries({ queryKey }, JOIN_READING)
+            : queryClient.invalidateQueries({ queryKey }),
+        ),
+      ]);
       if (waitForInvalidation) await reread;
       await onSettled?.(...args);
     },

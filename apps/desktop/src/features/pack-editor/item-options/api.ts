@@ -26,7 +26,8 @@ export const optionKeys = {
 
 function packWritten(packId: PackId) {
   return {
-    invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    announcedKeys: [queryKeys.packArea(packId, 'inventory')],
+    invalidates: [packsKeys.row(packId), packsKeys.list],
   } as const;
 }
 
