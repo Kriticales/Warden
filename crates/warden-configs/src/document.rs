@@ -1,6 +1,6 @@
 //! Documento de config: os bytes originais, a árvore e as edições mínimas.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -149,16 +149,27 @@ impl ConfigDocument {
         self.apply_inner(edits, false)
     }
 
-    fn locate(&self, path: &KeyPath) -> Result<(usize, &ConfigEntry)> {
-        let found = self
-            .tree
+    /// Posição, na árvore, da última entrada de cada caminho (seções incluídas): a mesma que
+    /// [`get`](Self::get) acha, para quem procura muitos caminhos de uma vez.
+    pub(crate) fn last_positions(&self) -> HashMap<&KeyPath, usize> {
+        self.tree
             .entries
             .iter()
             .enumerate()
-            .rev()
-            .find(|(_, entry)| &entry.path == path);
-        let (index, entry) =
-            found.ok_or_else(|| ConfigError::PathNotFound { path: path.clone() })?;
+            .map(|(position, entry)| (&entry.path, position))
+            .collect()
+    }
+
+    /// A entrada de `path`; `last` são as [`last_positions`](Self::last_positions).
+    fn locate(
+        &self,
+        last: &HashMap<&KeyPath, usize>,
+        path: &KeyPath,
+    ) -> Result<(usize, &ConfigEntry)> {
+        let (index, entry) = last
+            .get(path)
+            .and_then(|&index| Some((index, self.tree.entries.get(index)?)))
+            .ok_or_else(|| ConfigError::PathNotFound { path: path.clone() })?;
         if entry.kind == EntryKind::Section {
             return Err(ConfigError::NotEditable {
                 path: path.clone(),
@@ -169,6 +180,7 @@ impl ConfigDocument {
     }
 
     fn apply_inner(&self, edits: &[ConfigEdit], force: bool) -> Result<Self> {
+        let last = self.last_positions();
         let mut seen = HashSet::new();
         // Os valores inteiros e a versão que troca só os itens das listas que permitem isso.
         let mut replacements = Vec::new();
@@ -181,7 +193,7 @@ impl ConfigDocument {
                     path: edit.path.clone(),
                 });
             }
-            let (index, entry) = self.locate(&edit.path)?;
+            let (index, entry) = self.locate(&last, &edit.path)?;
             let style = self.styles.get(index).unwrap_or(&EditStyle::Section);
             let rendered = formats::render(
                 self.format(),
@@ -462,6 +474,24 @@ mod tests {
             ],
         );
         assert_eq!(out, "a=1\nb=true\na=x\n");
+    }
+
+    /// configs-7: no `.cfg` uma chave e uma categoria podem ter o mesmo caminho; vale a última
+    /// ocorrência, seja qual for.
+    #[test]
+    fn chave_e_secao_com_o_mesmo_caminho_vale_a_ultima() {
+        let edit = [ConfigEdit::new(key(&["g", "x"]), ConfigValue::Integer(2))];
+        let section_last = doc(
+            ConfigFormat::LegacyCfg,
+            "g {\n    I:x=1\n    x {\n        I:y=1\n    }\n}\n",
+        );
+        assert!(matches!(
+            section_last.apply(&edit),
+            Err(ConfigError::NotEditable { .. })
+        ));
+        let text = "g {\n    x {\n        I:y=1\n    }\n    I:x=1\n}\n";
+        let key_last = doc(ConfigFormat::LegacyCfg, text);
+        assert_eq!(edited(&key_last, &edit), text.replace("I:x=1", "I:x=2"));
     }
 
     #[test]

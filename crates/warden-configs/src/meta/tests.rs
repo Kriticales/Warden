@@ -690,3 +690,14 @@ fn chave_malformada_nao_rele_o_arquivo_por_chave() {
     );
     assert!(parses <= 12, "{parses} leituras do arquivo");
 }
+
+/// configs-7: chave repetida aparece uma vez, no lugar e com o valor da última ocorrência.
+#[test]
+fn chave_repetida_mostra_so_a_ultima() {
+    let form = form("config/x.properties", "a=1\nb=2\na=3\nc=4\na=5\nb=6\n");
+    let shown: Vec<(&str, u32)> = fields(&form)
+        .iter()
+        .map(|field| (field.key.as_str(), field.line))
+        .collect();
+    assert_eq!(shown, [("c", 4), ("a", 5), ("b", 6)]);
+}

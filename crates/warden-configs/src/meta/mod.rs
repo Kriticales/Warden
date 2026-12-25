@@ -433,9 +433,9 @@ fn items(document: &ConfigDocument, path: &str, labels: Option<&ConfigLang>) -> 
         .filter(|entry| matches!(entry.path.last(), Some(PathSegment::Index(_))))
         .map(|entry| KeyPath(entry.path.segments()[..entry.path.len() - 1].to_vec()))
         .collect();
+    let last = document.last_positions();
     let mut out = Vec::new();
     let mut collapsed: Option<KeyPath> = None;
-    let mut seen = HashSet::new();
     for (position, entry) in tree.entries.iter().enumerate() {
         if let Some(prefix) = &collapsed {
             if entry.path.starts_with(prefix) {
@@ -473,11 +473,7 @@ fn items(document: &ConfigDocument, path: &str, labels: Option<&ConfigLang>) -> 
             continue;
         }
         // Chave repetida (`.properties`, `options.txt`): vale a última, a que o jogo lê.
-        let repeated = tree
-            .entries
-            .get(position + 1..)
-            .is_some_and(|rest| rest.iter().any(|later| later.path == entry.path));
-        if repeated || !seen.insert(entry.path.clone()) {
+        if last.get(&entry.path) != Some(&position) {
             continue;
         }
         out.push(field_item(entry, tree, text, path, labels));
