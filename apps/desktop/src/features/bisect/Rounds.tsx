@@ -206,6 +206,7 @@ export function RoundsTable({ packId, view }: { packId: PackId; view: BisectView
       </div>
       <RoundLogDialog
         packId={packId}
+        searchId={view.id}
         round={log}
         onClose={() => {
           setLog(null);
@@ -255,15 +256,17 @@ function RoundRow({
 
 function RoundLogDialog({
   packId,
+  searchId,
   round,
   onClose,
 }: {
   packId: PackId;
+  searchId: string;
   round: number | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation('buscaDoCulpado');
-  const log = useRoundLog(packId, round);
+  const log = useRoundLog(packId, searchId, round);
   const title = t('log.titulo', { rodada: round ?? 0 });
   return (
     <Dialog
