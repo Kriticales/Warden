@@ -10,6 +10,8 @@
 //!   segunda, só se a primeira gravou alguma ferramenta do jogador, grava a config inicial do
 //!   Crash Assistant e a tabela `[player-tools]` de `.warden/project.toml`. Se a segunda falhar,
 //!   os mods já gravados ficam no pack (válido), sem a marcação de ferramenta e sem a config.
+//!   Quem segura a trava do pack chama as etapas, cada uma só disco ou só rede (ADR-0078):
+//!   [`PackState::read`], [`fetch_initial`] e [`write_initial`].
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -20,10 +22,10 @@ use warden_core::CancellationToken;
 use warden_packwiz::Loader;
 use warden_packwiz_cli::Packwiz;
 
-use crate::add::plan::{AddPlanRequest, NodeRole, PlanNode, add_plan};
+use crate::add::plan::{AddPlanRequest, NodeRole, PackState, PlanNode, plan_from};
 use crate::add::{
-    AddApplyRequest, AddChoice, AddSources, AddedItem, ApplyItem, ChannelPolicy, SourceProject,
-    SourceVersion,
+    AddApplyRequest, AddChoice, AddSources, AddedItem, ApplyItem, ChannelPolicy, ReadyAdd,
+    SourceProject, SourceVersion, fetch_added, write_added,
 };
 use crate::player_tools::{
     self, CRASH_ASSISTANT_CONFIG, PROJECT_FILE, PlayerTool, ROLE_CRASH_ASSISTANT,
@@ -493,7 +495,8 @@ pub struct InitialModsResult {
 /// volta como erro, com os itens da primeira já gravados no pack.
 ///
 /// Erros: os do plano e da gravação ([`Code::SearchSourceUnavailable`] quando o Modrinth não
-/// responde, e nada é gravado) e [`Code::InvalidInput`] com ferramenta ou kit desconhecido.
+/// responde e [`Code::PackChangedMeanwhile`] se o que a operação usou mudou durante as consultas;
+/// nos dois, nada é gravado) e [`Code::InvalidInput`] com ferramenta ou kit desconhecido.
 pub async fn apply(
     root: &Path,
     sources: &AddSources,
@@ -502,14 +505,37 @@ pub async fn apply(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<InitialModsResult> {
-    let target = PackTarget::read(root)?;
-    let loader = target
+    let ready = fetch_initial(PackState::read(root)?, sources, policy, request, cancel).await?;
+    write_initial(root, ready, packwiz, cancel).await
+}
+
+/// Os mods iniciais prontos para gravar.
+#[derive(Debug)]
+pub struct ReadyInitial {
+    /// `None`: nenhum item escolhido serve para o pack.
+    add: Option<ReadyAdd>,
+    choices: Vec<(AddChoice, Wanted)>,
+    left_out: Vec<String>,
+    /// Versão com que entra o Crash Assistant, se foi escolhido.
+    crash_assistant_version: Option<String>,
+}
+
+/// As consultas de [`apply`]: só rede. `pack` é o pack já lido, a única leitura da operação: o
+/// plano e a conferência da gravação partem dela.
+pub async fn fetch_initial(
+    pack: PackState,
+    sources: &AddSources,
+    policy: ChannelPolicy,
+    request: &InitialModsRequest,
+    cancel: &CancellationToken,
+) -> Result<ReadyInitial> {
+    let loader = pack
+        .target
         .loaders
         .first()
         .copied()
         .ok_or_else(|| Error::new(Code::UnsupportedLoader, "pack sem loader"))?;
-    let minecraft = target.minecraft.clone();
-    let wanted = wanted_items(&minecraft, loader.key(), request)?;
+    let wanted = wanted_items(&pack.target.minecraft, loader.key(), request)?;
     let mut left_out = Vec::new();
     let mut choices: Vec<(AddChoice, Wanted)> = Vec::new();
     for item in wanted {
@@ -527,15 +553,15 @@ pub async fn apply(
         }
     }
     if choices.is_empty() {
-        return Ok(InitialModsResult {
-            added: Vec::new(),
+        return Ok(ReadyInitial {
+            add: None,
+            choices,
             left_out,
-            crash_assistant_config: false,
-            player_tools: Vec::new(),
+            crash_assistant_version: None,
         });
     }
-    let plan = add_plan(
-        root,
+    let plan = plan_from(
+        pack.clone(),
         sources,
         policy,
         &AddPlanRequest {
@@ -570,33 +596,46 @@ pub async fn apply(
         });
     }
     if apply_items.is_empty() {
-        return Ok(InitialModsResult {
-            added: Vec::new(),
+        return Ok(ReadyInitial {
+            add: None,
+            choices,
             left_out,
-            crash_assistant_config: false,
-            player_tools: Vec::new(),
+            crash_assistant_version: None,
         });
     }
-    let result = crate::add::add_apply(
-        root,
-        sources,
-        &AddApplyRequest { items: apply_items },
-        packwiz,
-        cancel,
-    )
-    .await?;
-    let marked = mark_player_tools(
-        root,
-        &choices,
-        &result.added,
-        role_version(&choices, &plan.nodes, ROLE_CRASH_ASSISTANT),
-        packwiz,
-        cancel,
-    )
-    .await?;
-    Ok(InitialModsResult {
-        added: result.added,
+    let request = AddApplyRequest { items: apply_items };
+    let add = fetch_added(pack, sources, &request, cancel).await?;
+    let crash_assistant_version =
+        role_version(&choices, &plan.nodes, ROLE_CRASH_ASSISTANT).map(str::to_owned);
+    Ok(ReadyInitial {
+        add: Some(add),
+        choices,
         left_out,
+        crash_assistant_version,
+    })
+}
+
+/// A gravação de [`apply`]: só disco, as duas transações. Quem chama segura a mesma trava de
+/// escrita nas duas.
+pub async fn write_initial(
+    root: &Path,
+    ready: ReadyInitial,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<InitialModsResult> {
+    let (added, marked) = match &ready.add {
+        Some(add) => {
+            let added = write_added(root, add, packwiz, cancel).await?.added;
+            let version = ready.crash_assistant_version.as_deref();
+            let marked =
+                mark_player_tools(root, &ready.choices, &added, version, packwiz, cancel).await?;
+            (added, marked)
+        }
+        None => (Vec::new(), Marked::default()),
+    };
+    Ok(InitialModsResult {
+        added,
+        left_out: ready.left_out,
         crash_assistant_config: marked.config,
         player_tools: marked.roles,
     })
@@ -682,6 +721,7 @@ fn wanted_items(
     Ok(wanted)
 }
 
+#[derive(Default)]
 struct Marked {
     config: bool,
     roles: Vec<String>,
@@ -709,10 +749,7 @@ async fn mark_player_tools(
         }
     }
     if tools.is_empty() {
-        return Ok(Marked {
-            config: false,
-            roles: Vec::new(),
-        });
+        return Ok(Marked::default());
     }
     let current = std::fs::read_to_string(root.join(PROJECT_FILE))
         .map_err(|e| Error::new(Code::InvalidPack, format!("{PROJECT_FILE}: {e}")))?;

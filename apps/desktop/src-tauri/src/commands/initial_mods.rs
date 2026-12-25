@@ -3,9 +3,9 @@
 //! - `initial_mods_offer`: a etapa "Mods iniciais" do Criar pack para um Minecraft e um loader
 //!   (antes de o pack existir).
 //! - `initial_mods_apply`: o ponto único, depois do "Pack criado", em duas transações seguidas
-//!   sob a mesma trava do pack: os itens marcados pelo mesmo caminho de "Adicionar" (`add_plan` +
-//!   `add_apply`, todos ou nenhum) e, depois, a config inicial do Crash Assistant e as
-//!   ferramentas do jogador.
+//!   sob a mesma escrita do pack, pega depois das consultas às lojas: os itens marcados pelo
+//!   mesmo caminho de "Adicionar" (todos ou nenhum) e, depois, a config inicial do Crash
+//!   Assistant e as ferramentas do jogador.
 //! - `kits_list`: os kits de desempenho que servem ao loader e à versão (dados embutidos, sem
 //!   rede). Aplicar um kit num pack existente passa pelo `add_plan`/`add_apply` e pelo diálogo
 //!   de dependências da P1-09.
@@ -16,7 +16,10 @@
 use tauri::{AppHandle, State};
 use warden_catalog::Loader;
 use warden_core::{CancellationToken, PackId};
-use warden_project::initial_mods::{InitialModsRequest, InitialModsResult, InitialOffer};
+use warden_project::add::plan::PackState;
+use warden_project::initial_mods::{
+    InitialModsRequest, InitialModsResult, InitialOffer, fetch_initial, write_initial,
+};
 use warden_project::kits::Kit;
 
 use crate::commands::add::{add_sources, channel_policy};
@@ -76,28 +79,42 @@ pub(crate) async fn initial_mods_apply(
     pack_id: PackId,
     request: InitialModsRequest,
 ) -> Result<InitialModsResult, AppError> {
-    let cli = packwiz(&state)?;
-    let handle = state.operations.start(APPLY, Some(pack_id), false);
-    let result = async {
-        let _lock = state.locks.write_for(pack_id, &handle).await;
-        let root = pack_root(&state, pack_id)?;
-        warden_project::initial_mods::apply(
-            &root,
-            &add_sources(&state),
-            channel_policy(&state),
-            &request,
-            &cli,
-            handle.token(),
-        )
-        .await
-        .map_err(domain)
-    }
-    .await;
-    let result = handle.finish(result)?;
+    let result = apply_impl(&state, pack_id, &request).await?;
     if !result.added.is_empty() {
         notify_changed(&app, pack_id, vec![PackArea::Inventory, PackArea::Configs]);
     }
     Ok(result)
+}
+
+/// A gravação dos mods iniciais.
+pub(crate) async fn apply_impl(
+    state: &AppState,
+    pack_id: PackId,
+    request: &InitialModsRequest,
+) -> Result<InitialModsResult, AppError> {
+    let cli = packwiz(state)?;
+    let handle = state.operations.start(APPLY, Some(pack_id), false);
+    let result = async {
+        let pack = {
+            let _lock = state.locks.read_for(pack_id, &handle).await;
+            PackState::read(&pack_root(state, pack_id)?).map_err(domain)?
+        };
+        let ready = fetch_initial(
+            pack,
+            &add_sources(state),
+            channel_policy(state),
+            request,
+            handle.token(),
+        )
+        .await
+        .map_err(domain)?;
+        let _lock = state.locks.write_for(pack_id, &handle).await;
+        write_initial(&pack_root(state, pack_id)?, ready, &cli, handle.token())
+            .await
+            .map_err(domain)
+    }
+    .await;
+    handle.finish(result)
 }
 
 /// Os kits de desempenho do loader e da versão do Minecraft (nenhum para vanilla ou para uma

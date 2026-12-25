@@ -26,21 +26,21 @@ use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_project::add::AddSource;
 use warden_project::add::curseforge::CurseforgeAdd;
 use warden_project::add::link_curseforge::{
-    CurseforgeLink, LinkError, LinkTarget, import_file_link, import_project_file,
-    parse_link, resolve_project,
+    CurseforgeLink, LinkError, LinkStage, LinkTarget, parse_link, project_file,
+    resolve_project,
 };
 use warden_project::search::curseforge::CurseforgeSearch;
 use warden_project::search::{
     ActiveSource, ProjectPreview, SearchSource, SourceFailure, SourceId, SourcePage, SourceQuery,
     SourceWarningReason,
 };
-use warden_packwiz_cli::Packwiz;
+use warden_packwiz_cli::{CurseForgeTarget, Packwiz};
 use warden_project::{ProjectErrorCode, Result as ProjectResult};
 use warden_secrets::SecretKind;
 
 use crate::commands::inventory::{pack_root, packwiz};
 use crate::error::AppError;
-use crate::operations::OperationKind;
+use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
 
 /// "Ler o link da CurseForge" (cópia do pack e `packwiz curseforge add`).
@@ -204,6 +204,11 @@ fn domain(error: warden_project::Error) -> AppError {
 /// §17.1); em release, sempre a API oficial.
 pub(crate) fn link_packwiz(state: &AppState) -> Result<Packwiz, AppError> {
     let packwiz = packwiz(state)?;
+    // A CurseForge simulada dos testes, como em [`client`].
+    #[cfg(test)]
+    if let Some(base) = state.tests.curseforge_base.as_deref() {
+        return Ok(packwiz.with_curseforge_api(base.trim_end_matches('/')));
+    }
     #[cfg(debug_assertions)]
     if let Some(base) = std::env::var(warden_curseforge::BASE_URL_ENV)
         .ok()
@@ -219,6 +224,30 @@ fn link_error(error: LinkError) -> AppError {
         LinkError::Project(error) => domain(error),
         LinkError::Packwiz(error) => AppError::from_domain(&error),
     }
+}
+
+/// Lê o arquivo pelo packwiz numa cópia do pack. A trava só cobre a cópia: o packwiz usa a rede.
+async fn read_link(
+    state: &AppState,
+    pack_id: PackId,
+    key: &SecretString,
+    target: &CurseForgeTarget,
+    operation: &OperationHandle,
+) -> Result<LinkTarget, AppError> {
+    let packwiz = link_packwiz(state)?;
+    let copied = {
+        let _lock = state.locks.read_cancellable(pack_id, operation).await?;
+        let root = pack_root(state, pack_id)?;
+        let staging = state.paths.staging_dir(operation.id());
+        LinkStage::copy(&root, &staging, operation.token())
+            .await
+            .map_err(link_error)?
+    };
+    copied
+        .import(&packwiz, Some(key), target, operation.token())
+        .await
+        .map(|imported| imported.target())
+        .map_err(link_error)
 }
 
 /// Lê o link da CurseForge colado no campo único e diz o que ele aponta.
@@ -237,7 +266,16 @@ pub(crate) async fn curseforge_link_resolve(
     pack_id: PackId,
     url: String,
 ) -> Result<LinkTarget, AppError> {
-    let link = parse_link(&url).ok_or_else(|| {
+    resolve_impl(&state, pack_id, &url).await
+}
+
+/// O corpo de [`curseforge_link_resolve`].
+pub(crate) async fn resolve_impl(
+    state: &AppState,
+    pack_id: PackId,
+    url: &str,
+) -> Result<LinkTarget, AppError> {
+    let link = parse_link(url).ok_or_else(|| {
         domain(
             warden_project::Error::new(
                 ProjectErrorCode::InvalidInput,
@@ -246,32 +284,20 @@ pub(crate) async fn curseforge_link_resolve(
             .param("field", "link"),
         )
     })?;
-    let key = stored_key(&state)?.ok_or_else(|| {
+    let key = stored_key(state)?.ok_or_else(|| {
         AppError::from_domain(&warden_curseforge::Error::KeyMissing)
     })?;
     let operation = state.operations.start(LINK, Some(pack_id), true);
     let result = async {
         match &link {
             CurseforgeLink::Project { .. } => {
-                resolve_project(&client(&state, key)?, &link, operation.token())
+                resolve_project(&client(state, key)?, &link, operation.token())
                     .await
                     .map_err(domain)
             }
             CurseforgeLink::File { .. } => {
-                let _lock = state.locks.read_for(pack_id, &operation).await;
-                let root = pack_root(&state, pack_id)?;
-                let staging = state.paths.staging_dir(operation.id());
-                import_file_link(
-                    &root,
-                    &staging,
-                    &link_packwiz(&state)?,
-                    Some(&key),
-                    url.trim(),
-                    operation.token(),
-                )
-                .await
-                .map(|imported| imported.target())
-                .map_err(link_error)
+                let target = CurseForgeTarget::Url(url.trim().to_owned());
+                read_link(state, pack_id, &key, &target, &operation).await
             }
         }
     }
@@ -298,26 +324,23 @@ pub(crate) async fn curseforge_link_import(
     project_id: String,
     file_id: String,
 ) -> Result<LinkTarget, AppError> {
-    let key = stored_key(&state)?.ok_or_else(|| {
+    import_impl(&state, pack_id, &project_id, &file_id).await
+}
+
+/// O corpo de [`curseforge_link_import`].
+pub(crate) async fn import_impl(
+    state: &AppState,
+    pack_id: PackId,
+    project_id: &str,
+    file_id: &str,
+) -> Result<LinkTarget, AppError> {
+    let key = stored_key(state)?.ok_or_else(|| {
         AppError::from_domain(&warden_curseforge::Error::KeyMissing)
     })?;
     let operation = state.operations.start(LINK, Some(pack_id), true);
     let result = async {
-        let _lock = state.locks.read_for(pack_id, &operation).await;
-        let root = pack_root(&state, pack_id)?;
-        let staging = state.paths.staging_dir(operation.id());
-        import_project_file(
-            &root,
-            &staging,
-            &link_packwiz(&state)?,
-            Some(&key),
-            &project_id,
-            &file_id,
-            operation.token(),
-        )
-        .await
-        .map(|imported| imported.target())
-        .map_err(link_error)
+        let target = project_file(project_id, file_id).map_err(domain)?;
+        read_link(state, pack_id, &key, &target, &operation).await
     }
     .await;
     let result = if operation.is_cancelled() {

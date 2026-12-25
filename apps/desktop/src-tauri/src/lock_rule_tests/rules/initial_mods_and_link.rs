@@ -1,44 +1,25 @@
 //! Os mods iniciais e o link colado da CurseForge.
 
-use crate::lock_rule_tests::{Phase, Row, Rule};
+use crate::lock_rule_tests::{Phase, Row, Rule, case};
 
 pub(super) const ROWS: &[Row] = &[
     (
         "curseforge_link_import",
-        Rule::Phases(&[Phase::Pending {
-            phase: "importar o arquivo com o packwiz",
-            package: "mods-iniciais-e-link",
-            failing: None,
-        }]),
+        Rule::Phases(&[Phase::Proven(case!(initial_mods_and_link::import_link))]),
     ),
     (
         "curseforge_link_resolve",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "importar o link de arquivo com o packwiz",
-                package: "mods-iniciais-e-link",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "buscar o projeto do link, sem a trava; falta o caso",
-                package: "mods-iniciais-e-link",
-                failing: None,
-            },
+            Phase::Proven(case!(initial_mods_and_link::resolve_file_link)),
+            Phase::Proven(case!(initial_mods_and_link::resolve_project_link)),
         ]),
     ),
     (
         "initial_mods_apply",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "montar o plano nas lojas",
-                package: "mods-iniciais-e-link",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "buscar os projetos e as versões escolhidas",
-                package: "mods-iniciais-e-link",
-                failing: None,
-            },
+            Phase::Proven(case!(initial_mods_and_link::plan)),
+            Phase::Proven(case!(initial_mods_and_link::versions_to_write)),
+            Phase::Proven(case!(initial_mods_and_link::apply_to_the_end)),
         ]),
     ),
 ];
