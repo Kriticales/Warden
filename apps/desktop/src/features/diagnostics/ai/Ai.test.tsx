@@ -305,6 +305,70 @@ describe('Sensor Sculk: seção (T14)', () => {
     });
   });
 
+  it('a sessão pedida fora da lista (mais de 20 testes depois) aparece em "Começar pelo" com o nome dela, uma vez só', async () => {
+    const { backend, url } = setup();
+    renderApp(`${url}/ia?sessao=2026-08-15_09-05-00`);
+    const dialog = await screen.findByRole(
+      'dialog',
+      { name: /Começar uma conversa com o Sculk\?/ },
+      { timeout: 10_000 },
+    );
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    const select = await screen.findByLabelText<HTMLSelectElement>('Começar pelo');
+    const shown = () => select.selectedOptions[0]?.textContent;
+    expect(shown()).toBe('Teste de 15/08 às 09:05');
+    // Trocar e voltar: a sessão pedida continua na lista.
+    await user.selectOptions(select, 'pack');
+    expect(shown()).toBe('Só o pack, sem log');
+    await user.selectOptions(select, 'Teste de 15/08 às 09:05');
+    await user.click(screen.getByRole('button', { name: 'Começar conversa' }));
+    await screen.findByRole('dialog');
+    expect(backend.callsOf('ai_conversation_preview').at(-1)?.args.request).toMatchObject({
+      source: { kind: 'session', sessionId: '2026-08-15_09-05-00' },
+    });
+  });
+
+  it('a sessão pedida que está na lista, ou é o último travamento, não se repete em "Começar pelo"', async () => {
+    const { url } = setup();
+    renderApp(`${url}/ia?sessao=${SESSION_ID}`);
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 10_000 });
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    const select = await screen.findByLabelText<HTMLSelectElement>('Começar pelo');
+    const values = [...select.options].map((option) => option.value);
+    expect(values).toEqual([
+      'ultimo',
+      `sessao:${SESSION_ID}`,
+      'sessao:2026-10-02_19-40-00',
+      'arquivo',
+      'pack',
+    ]);
+    expect(select.selectedOptions[0]?.textContent).toMatch(/^Teste de .*\(travou\)$/);
+  });
+
+  it('a lista de testes que não abre mostra o erro; Tentar de novo a lê e o consentimento abre sozinho', async () => {
+    let broken = true;
+    const { url } = setup({
+      ai_sources_list: () =>
+        broken ? ipcError(makeAppError({ domain: 'core', code: 'TIMEOUT' })) : makeSources(),
+    });
+    renderApp(`${url}/ia?sessao=2026-10-02_19-40-00`);
+    expect(
+      await screen.findByText(
+        'Não foi possível ler os testes deste pack.',
+        {},
+        { timeout: 10_000 },
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    broken = false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    expect(
+      await screen.findByRole('dialog', { name: /Começar uma conversa com o Sculk\?/ }),
+    ).toBeDefined();
+    expect(screen.queryByText('Não foi possível ler os testes deste pack.')).toBeNull();
+  });
+
   it('enquanto a conversa começa, Esc e Cancelar não fecham o consentimento; o erro aparece nele', async () => {
     const starting = deferred<never>();
     const { url } = setup({ ai_conversation_start: () => starting.promise });

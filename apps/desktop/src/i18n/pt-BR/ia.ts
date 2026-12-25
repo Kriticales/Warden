@@ -108,6 +108,7 @@ export const ia = {
       arquivoDica: '{{tamanho}}.',
       pack: 'Só o pack, sem log',
       dica: 'O texto passa pela limpeza de dados pessoais antes de ir para o Sculk.',
+      erro: 'Não foi possível ler os testes deste pack.',
     },
     nota: 'Conte o que aconteceu',
     opcional: '(opcional)',
