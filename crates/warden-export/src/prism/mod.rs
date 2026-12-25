@@ -29,7 +29,7 @@ pub use model::{
 };
 use plan::{PackPlan, RefItem, RefSource, curseforge_cdn_url, mrpack_loader_key};
 
-use crate::native::{ExportSource, SourceReader, check_destination, indexed_files, prepare_stage};
+use crate::native::{ExportSource, Staged, check_destination, prepare_stage, read_source};
 use crate::{Error, ExportErrorCode, Result};
 
 /// Etapa de resolução dos arquivos (rótulo no catálogo da interface).
@@ -237,15 +237,24 @@ fn untrusted_count(plan: &PackPlan) -> usize {
 
 /// O que a geração vai fazer: contagens, mods bloqueados (com a troca possível) e arquivos de
 /// terceiros que pedem confirmação. Só lê o pack e consulta Modrinth e CurseForge; não baixa
-/// arquivos nem escreve nada.
+/// arquivos nem escreve nada. É [`read_source`] seguida de [`analyze_prism_files`].
 pub async fn analyze_prism(
     root: &Path,
     source: &ExportSource,
     services: &PrismServices,
     cancel: &CancellationToken,
 ) -> Result<PrismAnalysis> {
-    let files = indexed_files(&SourceReader::open(root, source)?)?;
-    let plan = PackPlan::read(&files, false)?;
+    analyze_prism_files(&read_source(root, source)?, services, cancel).await
+}
+
+/// A análise a partir dos arquivos já lidos por [`read_source`]: consulta as lojas e não volta
+/// ao pack.
+pub async fn analyze_prism_files(
+    files: &BTreeMap<String, Vec<u8>>,
+    services: &PrismServices,
+    cancel: &CancellationToken,
+) -> Result<PrismAnalysis> {
+    let plan = PackPlan::read(files, false)?;
     let (blocked, key_missing) = match find_blocked(services, &plan, cancel).await {
         Ok(blocked) => (blocked, false),
         Err(error) if error.is_code(ExportErrorCode::PrismCurseforgeKeyMissing) => {
@@ -478,6 +487,8 @@ async fn build_entries(
 /// a distribuição dos mods da CurseForge; resolve `sha1`, `sha512` e tamanho de cada arquivo pelo
 /// cache de downloads (baixando o que faltar); monta o zip determinístico; valida o resultado e
 /// só então grava o arquivo. Qualquer falha deixa o destino como estava.
+///
+/// É [`stage_prism`] (as duas primeiras) seguida de [`finish_prism`].
 #[allow(clippy::too_many_arguments)] // Mesmo desenho de `export`: cada parâmetro é um serviço.
 pub async fn export_prism(
     root: &Path,
@@ -490,13 +501,49 @@ pub async fn export_prism(
     progress: &dyn ProgressSink,
     cancel: &CancellationToken,
 ) -> Result<PrismResult> {
+    let staged = stage_prism(root, source, destination, staging_parent, packwiz, cancel).await?;
+    finish_prism(staged, services, options, progress, cancel).await
+}
+
+/// A cópia do pack pronta para virar a instância, com o destino já conferido. Apaga a pasta
+/// temporária ao sair de escopo.
+pub struct StagedPrism {
+    copy: Staged,
+    destination: PathBuf,
+}
+
+/// Confere o destino e copia o pack para `staging_parent`. Só disco: é a etapa que precisa da
+/// trava do pack (ADR-0078).
+pub async fn stage_prism(
+    root: &Path,
+    source: &ExportSource,
+    destination: &Path,
+    staging_parent: &Path,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<StagedPrism> {
     check_destination(root, destination, false)?;
-    let staged = prepare_stage(root, source, staging_parent, packwiz, cancel).await?;
+    Ok(StagedPrism {
+        copy: prepare_stage(root, source, staging_parent, packwiz, cancel).await?,
+        destination: destination.to_path_buf(),
+    })
+}
+
+/// Consulta as lojas, baixa o que falta no cache, monta o arquivo a partir da cópia, confere e
+/// grava no destino. Não volta ao pack: mudá-lo nesse meio-tempo não muda o arquivo.
+pub async fn finish_prism(
+    staged: StagedPrism,
+    services: &PrismServices,
+    options: &PrismOptions,
+    progress: &dyn ProgressSink,
+    cancel: &CancellationToken,
+) -> Result<PrismResult> {
+    let StagedPrism { copy, destination } = staged;
     debug_assert!(
-        staged.dir.path().is_dir(),
+        copy.dir.path().is_dir(),
         "a cópia de staging vive até o fim"
     );
-    let plan = PackPlan::read(&staged.files, true)?;
+    let plan = PackPlan::read(&copy.files, true)?;
 
     let locals = plan.third_party_locals();
     if !locals.is_empty() && !options.confirm_local_files {
@@ -566,9 +613,9 @@ pub async fn export_prism(
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    write_new(destination, &bytes)?;
+    write_new(&destination, &bytes)?;
     Ok(PrismResult {
-        path: destination.to_path_buf(),
+        path: destination,
         bytes: bytes.len() as u64,
         sha256: hex::encode(Sha256::digest(&bytes)),
         files: checked.files,

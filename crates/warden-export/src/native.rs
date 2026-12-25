@@ -249,6 +249,12 @@ pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Ve
     Ok(files)
 }
 
+/// Os arquivos do pack que uma exportação leva (`pack.toml`, `index.toml` e os do índice), por
+/// caminho relativo e já lidos: quem analisa a partir daqui não volta ao pack.
+pub fn read_source(root: &Path, source: &ExportSource) -> Result<BTreeMap<String, Vec<u8>>> {
+    indexed_files(&SourceReader::open(root, source)?)
+}
+
 /// Lê a prévia sem escrever no pack nem no cache.
 pub fn preview(root: &Path, source: &ExportSource) -> Result<ExportPreview> {
     let reader = SourceReader::open(root, source)?;
