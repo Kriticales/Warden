@@ -5,7 +5,8 @@
  * `initial`. `ref` expõe os comandos que a barra do editor chama.
  *
  * `extensions` (o editor de scripts, C-07) fica num `Compartment`: trocar a lista reconfigura
- * o editor sem recriá-lo nem perder o que foi digitado.
+ * o editor sem recriá-lo nem perder o que foi digitado. O que elas guardam no estado (IDs e linhas
+ * com erro) nasce vazio em cada editor criado: `onViewReady` avisa quem precisa reenviar.
  */
 import { openSearchPanel } from '@codemirror/search';
 import { Compartment, type Extension } from '@codemirror/state';
@@ -50,6 +51,8 @@ export interface CodeEditorProps {
   ariaLabel: string;
   onChange: (text: string) => void;
   onCursor: (line: number, column: number) => void;
+  /** Um `EditorView` novo foi criado (arquivo aberto, ou relido do disco). */
+  onViewReady?: () => void;
   /**
    * Põe o cursor na linha (no começo, ou na coluna pedida), centralizada, e o foco no editor;
    * uma vez por pedido.
@@ -87,6 +90,7 @@ export function CodeEditor({
   ariaLabel,
   onChange,
   onCursor,
+  onViewReady,
   goTo = null,
   onGoTo,
   extensions,
@@ -97,12 +101,12 @@ export function CodeEditor({
   const extra = useRef(new Compartment());
   const extensionsRef = useRef<Extension>(extensions ?? []);
   // Os callbacks mudam a cada render; o editor chama sempre a versão mais nova.
-  const callbacks = useRef({ onChange, onCursor, onGoTo });
+  const callbacks = useRef({ onChange, onCursor, onViewReady, onGoTo });
   const savedRef = useRef(saved);
   const compareRef = useRef(compareTo);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    callbacks.current = { onChange, onCursor, onGoTo };
+    callbacks.current = { onChange, onCursor, onViewReady, onGoTo };
     savedRef.current = saved;
     compareRef.current = compareTo;
   });
@@ -147,6 +151,7 @@ export function CodeEditor({
     });
     view.current = editor;
     mark();
+    callbacks.current.onViewReady?.();
     return () => {
       clearTimeout(timer.current);
       editor.destroy();

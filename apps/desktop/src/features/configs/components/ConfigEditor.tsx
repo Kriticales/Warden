@@ -78,6 +78,8 @@ export interface EditorAddonApi {
   /** Leva o cursor à linha (e coluna) pelo `goTo` do editor de texto. */
   goTo: (line: number, column?: number) => void;
   view: () => EditorView | null;
+  /** Muda a cada `EditorView` criado: o que foi enviado ao anterior precisa ir de novo. */
+  viewVersion: number;
 }
 
 /** Ponto de extensão do editor (o editor de scripts, C-07). */
@@ -369,7 +371,8 @@ export function ConfigEditor({
       setFallback(null);
       setEditorMode(next);
     },
-    [flush],
+    // `setFallback` não muda; o lint do compilador do React pede a dependência escrita.
+    [flush, setFallback],
   );
   // Estáveis: mudar a função refaria todas as linhas do formulário.
   const openAsText = useCallback(
@@ -423,9 +426,17 @@ export function ConfigEditor({
   }, []);
 
   const addonView = useCallback(() => editor.current?.view() ?? null, []);
+  const [viewVersion, setViewVersion] = useState(0);
   const api = useMemo<EditorAddonApi>(
-    () => ({ dirty: pending, saving, save: saveNow, goTo: requestLine, view: addonView }),
-    [pending, saving, saveNow, requestLine, addonView],
+    () => ({
+      dirty: pending,
+      saving,
+      save: saveNow,
+      goTo: requestLine,
+      view: addonView,
+      viewVersion,
+    }),
+    [pending, saving, saveNow, requestLine, addonView, viewVersion],
   );
 
   // Compara o arquivo inteiro: só quando o texto muda (nunca pelo cursor) e sem segurar a tecla.
@@ -646,6 +657,9 @@ export function ConfigEditor({
           onChange={setText}
           onCursor={(line, column) => {
             setCursor({ line, column });
+          }}
+          onViewReady={() => {
+            setViewVersion((version) => version + 1);
           }}
           goTo={lineTarget}
           onGoTo={setAppliedLine}

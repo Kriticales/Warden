@@ -56,7 +56,10 @@ interface FeedProps {
   options: readonly IdOption[];
 }
 
-/** Leva ao editor aberto os IDs do autocompletar e as linhas com erro. */
+/**
+ * Leva ao editor aberto os IDs do autocompletar e as linhas com erro. `api` muda quando o editor é
+ * recriado (`viewVersion`; o arquivo relido do disco, por exemplo), e tudo vai de novo.
+ */
 function EditorFeed({ api, extensions, lines, options }: FeedProps) {
   const key = lines.join(',');
   useEffect(() => {

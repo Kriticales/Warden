@@ -42,6 +42,7 @@ import { editorBackend } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
 import { makeGame } from '../../test/test.fixtures';
 import { useTestStore } from '../../test/store';
+import { setEditorMode } from '../form/model';
 
 const RECEITAS = 'kubejs/server_scripts/receitas.js';
 const TAGS = 'kubejs/server_scripts/tags.js';
@@ -192,6 +193,11 @@ function openScript(search: string, options: Options = {}) {
         if (origin === 'pack') packTexts[hashOf(origin, path)] = args.text as string;
         return { hash: hashOf(origin, path), size: 1, changed: true };
       },
+      // Script não tem formulário: abre como texto, com o motivo.
+      config_form: () => ({
+        availability: { kind: 'textOnly', reason: { code: 'unsupportedFormat' } },
+        items: [],
+      }),
       // Como `warden_scripts::sync::copy_to_instance`.
       scripts_copy_to_instance: (args) => {
         atCopy.push({
@@ -244,7 +250,15 @@ function openScript(search: string, options: Options = {}) {
     useTestStore.setState({ game: makeGame(row.id, options.game) });
   }
   renderApp(`${url}/configs${search}`);
-  return { backend, disks, row, atCopy };
+  /** Outro programa grava um script do pack, e o vigia avisa. */
+  const editOutside = (path: string, text: string) => {
+    disks.pack = { ...disks.pack, [path]: text };
+    hashes[`pack:${path}`] = (hashes[`pack:${path}`] ?? 0) + 1;
+    return act(() =>
+      backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: true }),
+    );
+  };
+  return { backend, disks, row, atCopy, editOutside };
 }
 
 function copy(): ReloadRoute {
@@ -272,6 +286,7 @@ async function waitToast(text: string): Promise<void> {
 
 beforeEach(() => {
   useTestStore.setState({ game: null, runs: {}, packChanged: {} });
+  setEditorMode('text');
 });
 
 describe('editor de scripts (T26)', () => {
@@ -366,6 +381,56 @@ describe('editor de scripts (T26)', () => {
     await user.click(within(panel).getByRole('button', { name: 'tags.js, linha 3, coluna 5' }));
     await view(TAGS);
     await screen.findByText(/linha 3, coluna 5/);
+  });
+
+  it('CA-T26-02: script relido do disco mantém a marca de erro e os IDs do autocompletar', async () => {
+    const { editOutside } = openScript(`?arquivo=${RECEITAS}`, {
+      problems: { problems: [problem(RECEITAS, 16, 'erro')], logs: [], live: false },
+    });
+    const marks = () => document.querySelectorAll('.cm-line.cm-script-error');
+    await view();
+    await waitFor(() => {
+      expect(marks()).toHaveLength(1);
+    });
+
+    await editOutside(RECEITAS, `${RECEITAS_TEXT}// pelo VS Code\n`);
+    await screen.findByText('// pelo VS Code', undefined, { timeout: 10_000 });
+    await waitFor(() => {
+      expect(marks()).toHaveLength(1);
+    });
+    expect(marks()[0]?.textContent).toContain('copper_ingott');
+
+    const editor = await view();
+    act(() => {
+      const end = editor.state.doc.length;
+      const typed = "'minecraft:copper_";
+      editor.dispatch({
+        changes: { from: end, insert: typed },
+        selection: { anchor: end + typed.length },
+      });
+      startCompletion(editor);
+    });
+    const list = await screen.findByRole('listbox', {}, { timeout: 5000 });
+    expect(list.textContent).toContain('minecraft:copper_ingot');
+  });
+
+  it('CA-T26-02: no modo Formulário, o segundo script aberto também tem a linha marcada', async () => {
+    const user = userEvent.setup();
+    setEditorMode('form');
+    openScript(`?arquivo=${RECEITAS}`, {
+      problems: {
+        problems: [problem(RECEITAS, 16, 'erro'), problem(TAGS, 3, 'outro erro')],
+        logs: [],
+        live: false,
+      },
+    });
+    await view();
+    await user.click(await screen.findByRole('button', { name: 'tags.js, linha 3' }));
+    await view(TAGS);
+    await waitFor(() => {
+      const marks = [...document.querySelectorAll('.cm-line.cm-script-error')];
+      expect(marks.map((line) => line.textContent)).toEqual(['c']);
+    });
   });
 
   it('CA-T26-04: com o KubeJS 6 e só o cliente aberto, mostra o comando com Copiar', async () => {
