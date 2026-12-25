@@ -1062,7 +1062,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **Detector:** `warden_core::lock_watch`, só com `debug_assertions`, registra `LOCK_HELD_WHILE_WAITING` no log quando quem está com a trava avisa que vai esperar a rede ou pede a mesma trava. Quem cria tarefas que usam a rede avisa antes do `spawn`.
   - **Histórico, Salvar versão e prévia de publicar:** cumprem a regra. O Salvar versão consulta o Modrinth antes de pedir a escrita e com ela só mexe em disco e git.
   - **Conferência do pack, versão do loader, busca de projetos, arquivos locais e o que mudou no teste:** cumprem a regra.
-  - **Lista de mods, detalhes e plano de remover:** ainda consultam o Modrinth ou a CurseForge com a leitura na mão.
+  - **Lista de mods, detalhes e plano de remover:** cumprem a regra. Leem o pack do disco com a trava, soltam e só então completam os itens no Modrinth ou na CurseForge; o plano de remover só consulta as dependências dos mods sem jar na instância.
   - **Grafo, raio-x, busca do culpado e a proposta de mudar o lado:** cumprem a regra. Leem o pack só do disco; o grafo consulta o Modrinth depois de soltar a trava, pelas dependências dos mods sem jar na instância.
   - **Teste da regra:** `lock_rule_tests`, na `warden-app`, prende a rede de um comando num servidor local e exige que o pack continue livre.
   - **Atualizações:** cumprem a regra. A verificação relê o pack antes de guardar o relatório: item removido sai, item em outra versão aproveita o relatório guardado ou volta a "Não verificado", e, se o Minecraft ou o loader mudou, consulta de novo uma vez. Aplicar grava e marca os itens como em dia com a escrita na mão, então uma verificação que termina depois não desfaz o que foi aplicado.

@@ -25,8 +25,8 @@ use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz_cli::Packwiz;
 use warden_project::ProjectErrorCode;
-use warden_project::details::ItemDetails;
-use warden_project::inventory::Inventory;
+use warden_project::details::{ItemDetails, fetch_details, read_details};
+use warden_project::inventory::{Inventory, enrich_inventory, read_inventory};
 use warden_project::remove::RemovalPlan;
 use warden_project::side::SideChoice;
 use warden_project::transaction::PackTransaction;
@@ -133,11 +133,20 @@ pub(crate) async fn inventory_list(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<Inventory, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::inventory::inventory(&root, Some(&state.modrinth))
-        .await
-        .map_err(domain)
+    inventory_list_impl(&state, pack_id).await
+}
+
+pub(crate) async fn inventory_list_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<Inventory, AppError> {
+    let mut inventory = {
+        let _lock = state.locks.read(pack_id).await;
+        read_inventory(&pack_root(state, pack_id)?).map_err(domain)?
+    };
+    // Sem a trava: com ela na mão não há rede (ADR-0078).
+    enrich_inventory(&mut inventory, &state.modrinth).await;
+    Ok(inventory)
 }
 
 /// Detalhes de um item (painel lateral). `path`: o caminho do item na lista.
@@ -148,18 +157,22 @@ pub(crate) async fn item_details(
     pack_id: PackId,
     path: String,
 ) -> Result<ItemDetails, AppError> {
-    let curseforge = curseforge(&state)?;
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::details::item_details(
-        &root,
-        &path,
-        Some(&state.modrinth),
-        Some(&curseforge),
-        None,
-    )
-    .await
-    .map_err(domain)
+    item_details_impl(&state, pack_id, &path).await
+}
+
+pub(crate) async fn item_details_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<ItemDetails, AppError> {
+    let curseforge = curseforge(state)?;
+    let mut details = {
+        let _lock = state.locks.read(pack_id).await;
+        read_details(&pack_root(state, pack_id)?, path).map_err(domain)?
+    };
+    // Sem a trava: com ela na mão não há rede (ADR-0078).
+    fetch_details(&mut details, Some(&state.modrinth), Some(&curseforge), None).await;
+    Ok(details)
 }
 
 /// Muda o lado de um ou vários itens: uma escrita só, com um único `packwiz refresh`.
@@ -213,22 +226,23 @@ pub(crate) async fn items_remove_plan(
     remove_plan_impl(&state, pack_id, &paths).await
 }
 
-/// A trava de leitura é pega uma vez só, aqui; as consultas do grafo recebem o que foi lido
-/// com ela (pedir a mesma trava de novo trava se uma escrita entrar na fila no meio).
+/// Lê o pack com a trava e a solta antes das consultas do grafo, que recebem o que foi lido e
+/// podem usar a rede pelas dependências dos mods sem jar na instância (ADR-0078).
 pub(crate) async fn remove_plan_impl(
     state: &AppState,
     pack_id: PackId,
     paths: &[String],
 ) -> Result<RemovalPlan, AppError> {
     ensure_paths(paths)?;
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(state, pack_id)?;
-    let inventory = warden_project::inventory::inventory(&root, Some(&state.modrinth))
-        .await
-        .map_err(domain)?;
-    let loader = warden_project::meta::read_meta(&root)
-        .map_err(domain)?
-        .loader;
+    let (root, inventory, loader) = {
+        let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
+        let inventory = read_inventory(&root).map_err(domain)?;
+        let loader = warden_project::meta::read_meta(&root)
+            .map_err(domain)?
+            .loader;
+        (root, inventory, loader)
+    };
     let (affected, orphans) = crate::commands::versions_change::removal_queries(
         state,
         pack_id,

@@ -380,8 +380,9 @@ fn range_text(range: &VersionRange) -> Option<String> {
 /// e as dependências que ficam sem uso, pelo grafo da D-07. Itens fora do grafo (resource
 /// packs, shaders, arquivos inválidos) não têm dependentes.
 ///
-/// Não pede a trava do pack: quem chama já está com a de leitura e passa o que leu com ela
-/// (`root`, `inventory` e o `loader` do `pack.toml`).
+/// Não pede a trava do pack, e quem chama já a soltou: pode consultar o Modrinth pelas
+/// dependências dos mods sem jar na instância (ADR-0078). `root`, `inventory` e o `loader` do
+/// `pack.toml` são o que foi lido com ela.
 pub(crate) async fn removal_queries(
     state: &AppState,
     pack_id: PackId,
@@ -722,10 +723,10 @@ mod tests {
         assert!(after.contains("minecraft = \"1.21.1\""));
     }
 
-    /// A trava do pack não é reentrante: o `RwLock` do Tokio é justo, então uma escrita que
-    /// entra na fila enquanto o "Remover" está com a leitura passa na frente de uma segunda
-    /// leitura do mesmo comando, e as duas esperariam uma pela outra para sempre. O plano de
-    /// remover pega a trava uma vez só: termina, e a escrita entra depois.
+    /// O plano de remover lê o pack com a trava, solta e só então consulta o Modrinth: uma escrita
+    /// pedida nesse meio-tempo termina com a rede ainda presa. Depois dela o plano também termina,
+    /// sem pedir a trava de novo: ela não é reentrante, e uma escrita na fila entre duas leituras
+    /// do mesmo comando travaria os dois para sempre.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn plano_de_remover_nao_trava_com_escrita_na_fila() {
         const LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -744,47 +745,26 @@ mod tests {
                 crate::commands::inventory::remove_plan_impl(&state, id, &paths).await
             })
         };
-        // O comando está com a trava de leitura, esperando o Modrinth.
         tokio::time::timeout(LIMIT, arrived)
             .await
             .expect("o plano de remover não consultou o Modrinth")
             .unwrap();
 
-        // Uma escrita no mesmo pack (atualizar, adicionar, fixar versão) entra na fila.
-        let write = {
-            let state = std::sync::Arc::clone(&state);
-            tokio::spawn(async move {
-                drop(state.locks.write(id).await);
-            })
-        };
-        // Espera a escrita estar mesmo na fila: com ela esperando, uma leitura nova não entra.
-        tokio::time::timeout(LIMIT, async {
-            loop {
-                let mut read = Box::pin(state.locks.read(id));
-                let entered = std::future::poll_fn(|context| {
-                    std::task::Poll::Ready(std::future::Future::poll(read.as_mut(), context).is_ready())
-                })
-                .await;
-                if !entered {
-                    break;
-                }
-                drop(read);
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("a escrita não entrou na fila");
+        // O Modrinth continua preso: uma escrita no mesmo pack (atualizar, adicionar) termina.
+        drop(
+            tokio::time::timeout(LIMIT, state.locks.write(id))
+                .await
+                .expect("a escrita esperou a rede do plano de remover"),
+        );
 
         release.send(()).unwrap();
         let plan = tokio::time::timeout(LIMIT, plan)
             .await
-            .expect("o plano de remover travou com uma escrita na fila (trava pedida duas vezes)")
+            .expect("o plano de remover não terminou depois da rede")
             .unwrap()
             .unwrap();
         assert_eq!(plan.targets.len(), 1);
-        tokio::time::timeout(LIMIT, write)
-            .await
-            .expect("a escrita não entrou depois do plano")
-            .unwrap();
+        // Nem rede com a trava na mão, nem a mesma trava pedida duas vezes.
+        assert_eq!(warden_core::lock_watch::violations_of(id), []);
     }
 }
