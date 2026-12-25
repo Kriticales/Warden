@@ -1,10 +1,11 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider, type RouterHistory } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { TooltipProvider } from '../components/ui/tooltip';
 import { WardenQueryClient } from '../lib/ipc/query-client';
 import { createAppRouter } from './router';
+import { installWindowFocus } from './window-focus';
 
 interface AppProps {
   /** Histórico do roteador; os testes usam um em memória. */
@@ -36,6 +37,7 @@ export function createQueryClient(): QueryClient {
 export function App({ history, queryClient: givenClient }: AppProps) {
   const [queryClient] = useState(() => givenClient ?? createQueryClient());
   const [router] = useState(() => createAppRouter(queryClient, history));
+  useEffect(() => installWindowFocus(queryClient), [queryClient]);
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>

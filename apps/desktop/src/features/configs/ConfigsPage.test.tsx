@@ -10,6 +10,7 @@
  *   quando o editor vai mudar;
  * - o que foi digitado fica na tela quando a releitura falha ou o arquivo muda de lugar;
  * - fechar a janela com alterações não salvas pergunta antes (salvar, descartar ou continuar);
+ * - voltar para a janela com Alt+Tab relê o arquivo e a comparação abertos, sem reler a lista;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
@@ -1474,6 +1475,62 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       if (!main) throw new Error('sem a coluna do meio');
       await user.click(within(main).getByRole('button', { name: 'Ver no teste local' }));
       expect((await editorText()).textContent).toContain('fov:90');
+    });
+  });
+
+  describe('voltar para a janela com Alt+Tab', () => {
+    /** Só o `focus` da janela: ela nunca ficou escondida, então não há `visibilitychange`. */
+    const comeBack = () => {
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+    };
+
+    // O vigia não cobre os scripts da instância de teste: só a volta à janela os relê.
+    const SCRIPT = 'kubejs/server_scripts/receitas.js';
+    const openScript = () =>
+      openConfigs(`?origem=instancia&arquivo=${SCRIPT}`, {
+        instance: { [SCRIPT]: entry('// antes\n') },
+      });
+
+    it('mostra o arquivo que mudou por fora, sem reler a lista inteira', async () => {
+      const { backend, disks } = openScript();
+      await screen.findByText('// antes', {}, { timeout: 10_000 });
+      const lists = backend.callsOf('config_overview').length;
+
+      disks.instance = { [SCRIPT]: entry('// depois\n') };
+      comeBack();
+
+      await waitFor(async () => {
+        expect((await editorText()).textContent).toContain('// depois');
+      });
+      expect(backend.callsOf('config_overview')).toHaveLength(lists);
+    });
+
+    it('com texto não salvo, avisa que o arquivo mudou e não perde o texto', async () => {
+      const { disks } = openScript();
+      await type('// meu');
+
+      disks.instance = { [SCRIPT]: entry('// depois\n') };
+      comeBack();
+
+      await screen.findByText('Este arquivo foi alterado fora do Warden.');
+      expect((await editorText()).textContent).toContain('// meu');
+    });
+
+    it('atualiza a comparação aberta entre o teste e o pack', async () => {
+      const differences = { [DH]: DH_KEYS };
+      tested(`?origem=comparar&arquivo=${DH}`, { differences });
+      await screen.findByText(
+        '2 diferenças entre o seu teste local e o pack.',
+        {},
+        { timeout: 10_000 },
+      );
+
+      differences[DH] = DH_KEYS.slice(0, 1);
+      comeBack();
+
+      await screen.findByText('1 diferença entre o seu teste local e o pack.');
     });
   });
 

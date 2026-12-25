@@ -2,12 +2,15 @@
  * Dados da seção Configs (ARCHITECTURE §18): a lista de arquivos (`config_tree`), o conteúdo de
  * um arquivo (`config_read`) e a gravação (`config_write`).
  *
- * Regra do disco como verdade: a lista e o arquivo são relidos ao abrir a seção e ao voltar
- * para a janela (um arquivo mudado por fora aparece sem reiniciar o app); a gravação não faz
- * atualização otimista, só põe o resultado confirmado no cache.
+ * Regra do disco como verdade: a lista e o arquivo são relidos ao abrir a seção e quando a janela
+ * escondida reaparece; o arquivo aberto, também a cada volta com Alt+Tab (um arquivo mudado por
+ * fora aparece sem reiniciar o app). A lista abre todas as configs, então ali ela conta com os
+ * avisos dos vigias (`pack-changed`). A gravação não faz atualização otimista, só põe o resultado
+ * confirmado no cache.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { READ_ON_WINDOW_FOCUS } from '../../app/window-focus';
 import {
   commands,
   type ConfigContent,
@@ -28,7 +31,7 @@ export const configsKeys = {
     [...queryKeys.packArea(packId, 'configs'), origin, 'file', path] as const,
 };
 
-/** Sempre relido do disco ao abrir a seção e ao voltar para a janela. */
+/** Sempre relido do disco ao abrir a seção e quando a janela escondida reaparece. */
 const fromDisk = {
   staleTime: 0,
   refetchOnMount: 'always',
@@ -48,6 +51,7 @@ export function useConfigFile(packId: PackId, origin: ConfigOrigin, path: string
       commands.configRead(packId, origin, path ?? ''),
     ),
     ...fromDisk,
+    meta: READ_ON_WINDOW_FOCUS,
     enabled: path !== null,
   });
 }

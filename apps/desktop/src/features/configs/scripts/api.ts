@@ -7,13 +7,15 @@
  *   minuto.
  * - `scripts_problems` e `scripts_reload_route` dependem do teste: a chave leva a situação do
  *   jogo deste pack, e cada mudança (abriu, fechou) os relê. Com o KubeJS 7 e o jogo aberto, os
- *   erros vêm ao vivo e são relidos a cada poucos segundos.
+ *   erros vêm ao vivo e são relidos a cada poucos segundos. Voltar para a janela também relê os
+ *   erros.
  * - Recarregar relê os erros (o jogo acabou de rodar os scripts de novo).
  * - Copiar um script salvo no pack para a instância de teste relê tudo o que mostra a instância:
  *   a lista e os arquivos de Configs (origem Instância) e "O que mudou durante o teste".
  */
 import { useQuery } from '@tanstack/react-query';
 
+import { READ_ON_WINDOW_FOCUS } from '../../../app/window-focus';
 import { commands, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
@@ -67,6 +69,7 @@ export function useScriptProblems(packId: PackId, enabled: boolean, live: boolea
     enabled,
     staleTime: 0,
     refetchOnWindowFocus: 'always',
+    meta: READ_ON_WINDOW_FOCUS,
     refetchInterval: live && game === 'running' ? LIVE_PROBLEMS_INTERVAL_MS : false,
   });
 }

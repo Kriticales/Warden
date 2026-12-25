@@ -11,6 +11,7 @@
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
+import { READ_ON_WINDOW_FOCUS } from '../../../app/window-focus';
 import { commands, type ConfigForm, type FormEdit, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
@@ -64,6 +65,7 @@ export function usePreserve(packId: PackId, path: string, enabled: boolean) {
     ...commandQuery(formKeys.preserve(packId, path), () => commands.configPreserve(packId, path)),
     staleTime: 0,
     refetchOnWindowFocus: 'always',
+    meta: READ_ON_WINDOW_FOCUS,
     enabled,
   });
 }
