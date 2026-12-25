@@ -9,9 +9,49 @@
 .mods-selbar {
   margin-bottom: var(--space-3);
 }
-.toolbar .inputwrap {
-  /* 240 px: busca e os quatro filtros cabem numa linha em 1280 px. */
-  width: calc(var(--space-16) * 3.75);
+
+/*
+ * Mods (Lista e Grafo; ADR-0200): as medidas seguem a largura da seção (`@container mods`), não a
+ * da janela, porque o menu do pack fica aberto ao lado.
+ */
+.modlist {
+  container: mods / inline-size;
+}
+/* Uma linha só: a busca ocupa a sobra, e Ver como fica no fim. Um filtro com valor comprido corta
+   com reticências (inteiro na dica) em vez de empurrar os outros para baixo. */
+.modbar {
+  flex-wrap: nowrap;
+}
+.modbar .inputwrap {
+  flex: 1 1 calc(var(--space-16) * 2.5);
+  width: auto;
+  min-width: calc(var(--space-16) * 2.5);
+}
+.modbar__group {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.modbar .select {
+  /* A caixa tem a largura do valor escolhido, não a da opção mais comprida. */
+  field-sizing: content;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.modbar__group > .btn,
+.modbar__label,
+.viewas {
+  flex: none;
+  white-space: nowrap;
+}
+.viewas {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 
 /* Botão Testar provisório (L-04 traz o real): sem o pulso do sensor enquanto não testa. */
@@ -36,6 +76,97 @@
 .modlist__spacer {
   padding: 0;
   border: 0;
+}
+/* Colunas fixas: alinhadas de um grupo para o outro e paradas enquanto a lista rola (só as linhas
+   à vista existem). O nome fica com a sobra. */
+.modtable {
+  table-layout: fixed;
+}
+.modtable__ver {
+  width: calc(var(--space-16) * 4);
+}
+.modtable__source {
+  width: calc(var(--space-16) * 2.25);
+}
+.modtable__side {
+  width: calc(var(--space-16) * 3);
+}
+/* Linha compacta: `ROW_HEIGHT` (`ItemGroupTable.tsx`) é esta altura. */
+.modtable .modrow td {
+  height: var(--space-12);
+  padding-block: var(--space-1);
+}
+.modrow__titles {
+  flex: 1 1 auto;
+}
+.modrow__title,
+.modrow__ver {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.modrow__desc {
+  max-width: none;
+}
+/* A versão nova inteira está na dica do botão Atualizar, ao lado. */
+.modrow__update > .t-mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* O valor começa na linha do título da coluna, e a seta fica no fim dela. */
+.modrow .select--sm {
+  width: calc(100% + var(--space-2));
+  margin-left: calc(-1 * var(--space-2));
+}
+/* O nome do grupo não repete a letra em pixel do título da tela, logo acima. */
+.modlist .listgroup__toggle {
+  font-family: var(--font-ui);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0;
+  text-shadow: none;
+}
+@container mods (max-width: 1060px) {
+  .modtable__ver {
+    width: calc(var(--space-16) * 3);
+  }
+  .modtable__side {
+    width: calc(var(--space-16) * 2.75);
+  }
+  /* Limpar filtros só com o ícone: o nome continua para o leitor de tela e na dica. */
+  .modbar__clear > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* Janela estreita: a busca numa linha inteira; os filtros e Ver como na de baixo. */
+@container mods (max-width: 920px) {
+  .modbar {
+    flex-wrap: wrap;
+  }
+  .modbar .inputwrap,
+  .modbar__group {
+    flex: 1 1 100%;
+  }
+  .modtable__ver {
+    width: calc(var(--space-16) * 2.75);
+  }
+  .modtable__source {
+    width: calc(var(--space-16) * 2);
+  }
+  .modtable__side {
+    width: calc(var(--space-16) * 2.625);
+  }
+  .viewas__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .modrow__badtile {
   display: grid;

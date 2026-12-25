@@ -21,10 +21,10 @@ import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
  */
 export const VIRTUALIZE_FROM = 40;
 /**
- * Altura de uma linha comum, medida no app (`docs/DESEMPENHO.md`, CA-T06-05): o conteúdo passa dos
- * 52 px de `.modrow td`, que valem como mínimo.
+ * Altura de uma linha comum: a de `.modtable .modrow td` (`editor.css`). O conteúdo (nome e
+ * descrição) cabe nela; com o selo de atualização a linha passa 1 px, e com **Atualizar**, 11 px.
  */
-export const ROW_HEIGHT = 57;
+export const ROW_HEIGHT = 48;
 /** Linhas a mais renderizadas acima e abaixo da área visível. */
 const OVERSCAN = 12;
 
@@ -76,13 +76,13 @@ export function ItemGroupTable({
           <Icon icon={ChevronDown} />
           {title}
         </button>
-        <span className="t-3 t-sm">{items.length}</span>
+        <span className="count">{items.length}</span>
       </div>
       <div id={bodyId} hidden={collapsed}>
         {collapsed ? null : (
           <div className="tablewrap">
             <table
-              className="table"
+              className="table modtable"
               aria-label={t('mods.tabela.legenda', { grupo: title })}
               aria-rowcount={items.length + 1}
             >
@@ -113,9 +113,9 @@ export function ItemGroupTable({
                       {t('mods.tabela.nome')} <Icon icon={ArrowUpDown} size="sm" />
                     </button>
                   </th>
-                  <th>{t('mods.tabela.versao')}</th>
-                  <th>{t('mods.tabela.fonte')}</th>
-                  <th>
+                  <th className="modtable__ver">{t('mods.tabela.versao')}</th>
+                  <th className="modtable__source">{t('mods.tabela.fonte')}</th>
+                  <th className="modtable__side">
                     <Tooltip content={t('mods.tabela.ladoDica')}>
                       <button type="button" className="modlist__hint">
                         {t('mods.tabela.lado')}

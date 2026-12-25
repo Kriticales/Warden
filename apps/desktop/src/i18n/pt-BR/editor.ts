@@ -81,6 +81,8 @@ export const editor = {
     incluir: 'Incluir no pack',
     incluindo: 'Incluindo…',
     filtros: {
+      rotulo: 'Busca e filtros',
+      grupo: 'Filtros e exibição',
       verComo: 'Ver como',
       lista: 'Lista',
       grafo: 'Grafo',

@@ -9,7 +9,7 @@
  * (`features/pack-editor/graph`, D-11), com o mesmo painel de detalhes e os mesmos diálogos.
  */
 import { Link } from '@tanstack/react-router';
-import { Plus, Search } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,8 +26,6 @@ import type {
   Inventory,
   InventoryItem,
   ItemKind,
-  ItemSide,
-  ItemSource,
   PackId,
   SideChoice,
 } from '../../../lib/ipc/bindings';
@@ -42,12 +40,11 @@ import { loaderName } from '../../packs/lib/pack-list';
 import { useIncludeOutside, useInventory, useOpenItemFile, useSetSide } from '../api';
 import { ItemDrawer } from '../details/ItemDrawer';
 import { GraphView } from '../graph/GraphView';
-import { ViewAs, type ModsView } from '../graph/ViewAs';
+import type { ModsView } from '../graph/ViewAs';
 import { ItemGroupTable } from './ItemGroupTable';
 import {
   countByKind,
   groupByKind,
-  hasFilters,
   matches,
   NO_FILTERS,
   selectedItems,
@@ -55,6 +52,7 @@ import {
   type ModsFilters,
 } from './model';
 import { ModRow } from './ModRow';
+import { ModsToolbar } from './ModsToolbar';
 import { RemoveDialog } from './RemoveDialog';
 import { SelectionBar } from './SelectionBar';
 
@@ -347,7 +345,7 @@ function ModsList({
           setUpdating(updatable);
         }}
       />
-      <Toolbar
+      <ModsToolbar
         filters={filters}
         onChange={setFilters}
         items={items}
@@ -450,18 +448,20 @@ function ModsList({
   return (
     <>
       <ModsHead packId={packId} summary={summary} />
-      {view === 'grafo' ? (
-        <GraphView
-          packId={packId}
-          items={items}
-          center={center}
-          onCenter={onCenter}
-          onView={onView}
-          onOpenItem={onOpenItem}
-        />
-      ) : (
-        listBody
-      )}
+      <div className="modlist">
+        {view === 'grafo' ? (
+          <GraphView
+            packId={packId}
+            items={items}
+            center={center}
+            onCenter={onCenter}
+            onView={onView}
+            onOpenItem={onOpenItem}
+          />
+        ) : (
+          listBody
+        )}
+      </div>
       <ItemDrawer
         packId={packId}
         item={detailItem ?? null}
@@ -538,127 +538,4 @@ function summaryText(t: EditorT, counts: Record<ItemKind, number>): string {
       ? (parts[0] ?? '')
       : `${parts.slice(0, -1).join(', ')}${t('mods.e')}${parts[parts.length - 1] ?? ''}`;
   return t('mods.resumo', { count: total, detalhe: detail });
-}
-
-const KINDS: readonly ItemKind[] = ['mod', 'resourcePack', 'shader', 'other'];
-const SOURCES: readonly ItemSource[] = ['modrinth', 'curseforge', 'url', 'local'];
-const SIDES: readonly ItemSide[] = ['both', 'client', 'server'];
-const SHOW: readonly ModsFilters['show'][] = ['all', 'problems', 'updates', 'pinned', 'optional'];
-
-/** Busca e filtros (SPEC T06: caixas de seleção, nunca abas) e "Ver como: Lista · Grafo". */
-function Toolbar({
-  filters,
-  onChange,
-  items,
-  updatableCount,
-  onView,
-}: {
-  filters: ModsFilters;
-  onChange: (filters: ModsFilters) => void;
-  items: readonly InventoryItem[];
-  updatableCount: number;
-  onView: (view: ModsView) => void;
-}) {
-  const { t } = useTranslation('editor');
-  const { t: tUpdates } = useTranslation('atualizacoes');
-  const problems = items.filter((item) => item.state !== 'ok').length;
-  const pinned = items.filter((item) => item.pinned).length;
-  const optional = items.filter((item) => item.optional).length;
-  return (
-    <div className="toolbar" role="search">
-      <ViewAs view="lista" onChange={onView} />
-      <div className="inputwrap">
-        <Icon icon={Search} />
-        <input
-          className="input"
-          type="search"
-          value={filters.search}
-          placeholder={t('mods.filtros.buscar')}
-          aria-label={t('mods.filtros.buscar')}
-          onChange={(event) => {
-            onChange({ ...filters, search: event.target.value });
-          }}
-        />
-      </div>
-      <select
-        className="select"
-        aria-label={t('mods.filtros.tipo')}
-        value={filters.kind ?? ''}
-        onChange={(event) => {
-          onChange({ ...filters, kind: KINDS.find((k) => k === event.target.value) ?? null });
-        }}
-      >
-        <option value="">{t('mods.filtros.tipoTodos')}</option>
-        {KINDS.map((kind) => (
-          <option key={kind} value={kind}>
-            {t(`mods.grupos.${kind}`)}
-          </option>
-        ))}
-      </select>
-      <select
-        className="select"
-        aria-label={t('mods.filtros.fonte')}
-        value={filters.source ?? ''}
-        onChange={(event) => {
-          onChange({ ...filters, source: SOURCES.find((s) => s === event.target.value) ?? null });
-        }}
-      >
-        <option value="">{t('mods.filtros.fonteTodas')}</option>
-        {SOURCES.map((source) => (
-          <option key={source} value={source}>
-            {t(`mods.fonte.${source}`)}
-          </option>
-        ))}
-      </select>
-      <select
-        className="select"
-        aria-label={t('mods.filtros.lado')}
-        value={filters.side ?? ''}
-        onChange={(event) => {
-          onChange({ ...filters, side: SIDES.find((s) => s === event.target.value) ?? null });
-        }}
-      >
-        <option value="">{t('mods.filtros.ladoTodos')}</option>
-        {SIDES.map((side) => (
-          <option key={side} value={side}>
-            {t(`mods.lado.${side}`)}
-          </option>
-        ))}
-      </select>
-      <select
-        className="select"
-        aria-label={t('mods.filtros.mostrar')}
-        value={filters.show}
-        onChange={(event) => {
-          const show = SHOW.find((value) => value === event.target.value);
-          onChange({ ...filters, show: show ?? NO_FILTERS.show });
-        }}
-      >
-        {SHOW.map((show) => (
-          <option key={show} value={show}>
-            {show === 'all'
-              ? t('mods.filtros.mostrarTudo')
-              : show === 'problems'
-                ? t('mods.filtros.mostrarProblemas', { count: problems })
-                : show === 'updates'
-                  ? tUpdates('filtro', { count: updatableCount })
-                  : show === 'pinned'
-                    ? t('mods.filtros.mostrarFixados', { count: pinned })
-                    : t('mods.filtros.mostrarOpcionais', { count: optional })}
-          </option>
-        ))}
-      </select>
-      {hasFilters(filters) ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            onChange(NO_FILTERS);
-          }}
-        >
-          {t('mods.filtros.limpar')}
-        </Button>
-      ) : null}
-    </div>
-  );
 }
