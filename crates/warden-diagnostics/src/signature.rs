@@ -90,7 +90,8 @@ use crate::postcrash::{
 /// do `latest.log` (`registry_element=…`).
 /// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
 /// entra; o começo de registro é reconhecido com o mês em qualquer idioma; frames de camadas com
-/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos e o Kotlin for Forge conta como loader;
+/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos, o Kotlin for Forge conta como loader e
+/// as bibliotecas `kotlinx` como biblioteca;
 /// o frame nativo de um método compilado traz o método em todo Java (`J 4321% c2 …`) e a queda
 /// nativa lida do `output.log` tem o mesmo frame da lida do `hs_err`.
 pub const SIGNATURE_VERSION: u32 = 7;
@@ -289,7 +290,7 @@ const GAME_PACKAGES: [&str; 8] = [
 
 /// Pacotes de bibliotecas, do Java e de launchers: não são de mod nem dizem onde o jogo
 /// quebrou (o frame da queda pula estes).
-const LIBRARY_PACKAGES: [&str; 39] = [
+const LIBRARY_PACKAGES: [&str; 40] = [
     "java.",
     "javax.",
     "jdk.",
@@ -304,6 +305,7 @@ const LIBRARY_PACKAGES: [&str; 39] = [
     "it.unimi.",
     "org.objectweb.",
     "kotlin.",
+    "kotlinx.",
     "scala.",
     "org.slf4j.",
     "oshi.",
@@ -3105,6 +3107,33 @@ java.lang.ArithmeticException: / by zero
                 false
             ))
         );
+        // As bibliotecas `kotlinx` vêm com ele: a exceção sai delas, mas o frame é o do mod.
+        let crash = |frame: &str| {
+            format!(
+                "---- Minecraft Crash Report ----
+Description: Initializing game
+
+kotlinx.serialization.json.internal.JsonDecodingException: Unexpected JSON token at offset 0
+\tat LAYER PLUGIN/thedarkcolour.kotlinforforge@4.12.0/kotlinx.serialization.json.internal.JsonExceptionsKt.JsonDecodingException(JsonExceptions.kt:24) ~[kfflang-4.12.0.jar%23210!/:4.12.0]
+\tat TRANSFORMER/{frame}
+\tat TRANSFORMER/minecraft@1.20.1/net.minecraft.client.main.Main.main(Main.java:182)
+"
+            )
+        };
+        let sign = |frame: &str| {
+            of(&[source(
+                "crash-reports/crash.txt",
+                SourceKind::CrashReport,
+                &crash(frame),
+            )])
+        };
+        let alpha =
+            sign("alpha@1.0/com.alpha.Config.ler(Config.kt:10) ~[alpha-1.0.jar%23211!/:1.0]");
+        let beta =
+            sign("beta@1.0/com.beta.Ajustes.abrir(Ajustes.kt:7) ~[beta-1.0.jar%23212!/:1.0]");
+        assert_eq!(alpha.frame.as_deref(), Some("com.alpha.Config.ler"));
+        assert_eq!(beta.frame.as_deref(), Some("com.beta.Ajustes.abrir"));
+        assert_ne!(alpha.hash, beta.hash);
     }
 
     #[test]
