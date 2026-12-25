@@ -7,7 +7,7 @@
  * `SecretsStatus` e `KeysOverview` (o final `••••xxxx` e o último teste; ARCHITECTURE §14). Elas
  * ficam sempre no cofre do sistema (ADR-0069).
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import {
   commands,
@@ -54,6 +54,15 @@ export function useKeysOverview() {
   return useQuery(keysOverviewQuery);
 }
 
+/**
+ * As buscas de Adicionar guardam por 5 minutos o aviso de chave da CurseForge que falta ou foi
+ * recusada: a chave mudou, elas são pedidas de novo quando a tela voltar. Sem esperar a
+ * releitura, que usa a internet e não pode segurar o Salvar.
+ */
+function refreshPackSearches(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: ['pack'] });
+}
+
 /** Tenta de novo levar as chaves do `.env` antigo para o cofre (ADR-0069). */
 export function useRetryKeysMigration() {
   const queryClient = useQueryClient();
@@ -64,6 +73,10 @@ export function useRetryKeysMigration() {
         queryClient.invalidateQueries({ queryKey: settingsKeys.secrets, exact: true }),
         queryClient.invalidateQueries({ queryKey: AI_APP_KEY }),
       ]);
+    },
+    // A chave da CurseForge pode estar entre as que foram para o cofre.
+    onSettled: () => {
+      refreshPackSearches(queryClient);
     },
   });
 }
@@ -95,6 +108,7 @@ export function useChoosePacksDir() {
 
 function useSecretsMutation<V>(
   command: (variables: V) => ReturnType<typeof commands.secretsStatus>,
+  kindOf: (variables: V) => SecretKind,
 ) {
   const queryClient = useQueryClient();
   return useCommandMutation(command, {
@@ -114,17 +128,24 @@ function useSecretsMutation<V>(
         queryClient.invalidateQueries({ queryKey: settingsKeys.secrets }),
         queryClient.invalidateQueries({ queryKey: AI_APP_KEY }),
       ]),
+    onSettled: (_status, _error, variables) => {
+      if (kindOf(variables) === 'curseforge') refreshPackSearches(queryClient);
+    },
   });
 }
 
 export function useSetSecret() {
-  return useSecretsMutation(({ kind, value }: { kind: SecretKind; value: string }) =>
-    commands.secretsSet(kind, value),
+  return useSecretsMutation(
+    ({ kind, value }: { kind: SecretKind; value: string }) => commands.secretsSet(kind, value),
+    ({ kind }) => kind,
   );
 }
 
 export function useRemoveSecret() {
-  return useSecretsMutation((kind: SecretKind) => commands.secretsRemove(kind));
+  return useSecretsMutation(
+    (kind: SecretKind) => commands.secretsRemove(kind),
+    (kind) => kind,
+  );
 }
 
 /**
@@ -132,8 +153,12 @@ export function useRemoveSecret() {
  * conversas novas (ADR-0070): relê a visão das chaves e a IA ao terminar, dando certo ou não.
  */
 export function useTestSecret() {
+  const queryClient = useQueryClient();
   return useCommandMutation((kind: SecretKind) => commands.secretsTest(kind), {
     invalidates: [settingsKeys.overview, AI_APP_KEY],
+    onSettled: (_result, _error, kind) => {
+      if (kind === 'curseforge') refreshPackSearches(queryClient);
+    },
   });
 }
 
