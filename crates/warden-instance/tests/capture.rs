@@ -1141,6 +1141,7 @@ struct Stuck {
 }
 
 #[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)] // Mesma assinatura da versão do Linux.
 impl Stuck {
     /// Sem `FILE_SHARE_DELETE`; os outros ainda podem ler (`FILE_SHARE_READ`).
     fn undeletable(path: &Path) -> Option<Self> {
