@@ -259,15 +259,8 @@ impl ServerLink {
                 }
             }
         };
-        let ready_ms = self.ready_ms.or(report.ready_ms);
-        let outcome = match exit.outcome {
-            // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
-            Outcome::StoppedByUser if stop.forced => Outcome::ClosedNormally,
-            // Sair sozinho antes do "Done" é travar, mesmo com código 0: no Fabric, o `Main` do
-            // servidor registra a exceção do mod e retorna, sem crash report.
-            Outcome::ClosedNormally if ready_ms.is_none() => Outcome::Crashed,
-            outcome => outcome,
-        };
+        let (outcome, ready_ms) =
+            server_outcome(exit.outcome, stop.forced, self.ready_ms, report.ready_ms);
         let crash = if outcome == Outcome::Crashed {
             Some(
                 diagnose_crash(
@@ -307,6 +300,27 @@ impl ServerLink {
         }
         outcome
     }
+}
+
+/// Como o servidor fechou e quando ficou pronto. O "Done" vale tanto visto por quem esperava
+/// (`awaited_ready_ms`) quanto só pela leitura (`pumped_ready_ms`), quando a saída veio logo
+/// depois e tomou o lugar dele no `watch`.
+fn server_outcome(
+    exit: Outcome,
+    stop_forced: bool,
+    awaited_ready_ms: Option<u64>,
+    pumped_ready_ms: Option<u64>,
+) -> (Outcome, Option<u64>) {
+    let ready_ms = awaited_ready_ms.or(pumped_ready_ms);
+    let outcome = match exit {
+        // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
+        Outcome::StoppedByUser if stop_forced => Outcome::ClosedNormally,
+        // Sair sozinho antes do "Done" é travar, mesmo com código 0: no Fabric, o `Main` do
+        // servidor registra a exceção do mod e retorna, sem crash report.
+        Outcome::ClosedNormally if ready_ms.is_none() => Outcome::Crashed,
+        outcome => outcome,
+    };
+    (outcome, ready_ms)
 }
 
 /// A linha do Warden com o fim do servidor.

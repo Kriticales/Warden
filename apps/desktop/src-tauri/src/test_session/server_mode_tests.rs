@@ -354,7 +354,8 @@ async fn servidor_encerrado_pelo_warden_antes_do_done_nao_travou() {
 }
 
 /// O `watch` só guarda o último valor: com o "Done" e a saída lidos em seguida, quem espera vê
-/// só a saída. O relatório da leitura guarda o "Done", e a saída com 0 não vira travamento.
+/// só a saída. O relatório da leitura guarda o "Done"; o que ele muda no resultado está em
+/// `resultado_do_servidor_considera_o_done_da_espera_e_o_da_leitura`.
 #[tokio::test]
 async fn done_seguido_da_saida_nao_perde_o_pronto() {
     let dir = tempfile::tempdir().unwrap();
@@ -372,6 +373,41 @@ async fn done_seguido_da_saida_nao_perde_o_pronto() {
     let report = pump(events, Arc::new(tests), Arc::new(|_| {}), 0, ready_tx).await;
     assert_eq!(*ready_rx.borrow(), Readiness::Exited);
     assert_eq!(report.ready_ms, Some(42));
+}
+
+/// A decisão do fim do servidor, em tabela. Não usa o servidor simulado: nele, a espera quase
+/// sempre vê o "Done" antes da saída, e o caso em que só a leitura o viu não seria exercitado.
+#[test]
+fn resultado_do_servidor_considera_o_done_da_espera_e_o_da_leitura() {
+    use Outcome::{ClosedNormally, Crashed, StoppedByUser};
+    // (saída, parada à força, "Done" da espera, "Done" da leitura) => (resultado, pronto em)
+    let cases = [
+        // Saiu sozinho com 0: sem o "Done" travou; com ele, visto por qualquer um dos dois, não.
+        ((ClosedNormally, false, None, None), (Crashed, None)),
+        (
+            (ClosedNormally, false, None, Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        (
+            (ClosedNormally, false, Some(42), Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        // Parado pelo Warden: à força "fechou normalmente"; antes do "Done", não travou.
+        (
+            (StoppedByUser, true, Some(42), Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        ((StoppedByUser, false, None, None), (StoppedByUser, None)),
+        // Travou depois do "Done": continua travado.
+        ((Crashed, false, Some(42), Some(42)), (Crashed, Some(42))),
+    ];
+    for ((exit, forced, awaited, pumped), expected) in cases {
+        assert_eq!(
+            server_outcome(exit, forced, awaited, pumped),
+            expected,
+            "saída {exit:?}, à força {forced}, espera {awaited:?}, leitura {pumped:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
