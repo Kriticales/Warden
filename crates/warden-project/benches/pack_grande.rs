@@ -14,6 +14,9 @@
 //! - **Atualizar índice** (300 mods + 500 configs, < 5 s): `packwiz refresh` pelo sidecar, com
 //!   uma config alterada antes de cada vez. Sem o sidecar compilado (`cargo xtask setup`), essa
 //!   medida é pulada com aviso.
+//! - **Cópia do pack para o link da CurseForge** (sem meta própria na SPEC; referência: < 1 s): o
+//!   que o `curseforge add` lê (`Staging::for_add`) ao lado da cópia inteira, que a conformidade
+//!   ainda usa.
 //!
 //! `cargo bench -p warden-project` (o resumo com mediana e pior caso sai no `stderr`).
 
@@ -39,7 +42,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use warden_core::{CancellationToken, PackId};
 use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient, Project, Version};
-use warden_packwiz_cli::{Packwiz, RunContext};
+use warden_packwiz_cli::{Packwiz, RunContext, Staging};
 use warden_project::registry::{PackRecord, Registry};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 
@@ -351,11 +354,47 @@ fn atualizar_indice(c: &mut Criterion) {
     grupo.finish();
 }
 
+fn copiar_para_o_link(c: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_grande::gerar(&dir.path().join("pack"), &pack_grande::Opcoes::default());
+    let destino = dir.path().join("copia");
+    let cancel = CancellationToken::new();
+    // A cópia é apagada no fim de cada medida, como no app.
+    let minima = || {
+        Staging::for_add(&pack.raiz, &destino, &cancel)
+            .unwrap()
+            .file_count()
+    };
+    let inteira = || {
+        Staging::copy_from(&pack.raiz, &destino)
+            .unwrap()
+            .file_count()
+    };
+    // Os metafiles, o `pack.toml` e o índice.
+    assert_eq!(minima(), pack_grande::MODS + 2);
+    assert!(inteira() >= pack_grande::MODS + pack_grande::CONFIGS + 2);
+
+    let mut grupo = c.benchmark_group("copia-para-o-link");
+    grupo.sample_size(10);
+    for (medida, operacao) in [
+        (
+            "link da CurseForge: cópia só do que o packwiz lê",
+            &minima as &dyn Fn() -> usize,
+        ),
+        ("link da CurseForge: cópia do pack inteiro", &inteira),
+    ] {
+        medida::resumir(medida, Duration::from_secs(1), || (), |()| operacao());
+        grupo.bench_function(medida, |b| b.iter(operacao));
+    }
+    grupo.finish();
+}
+
 criterion_group!(
     benches,
     meus_packs,
     abrir_pack,
     lista_de_configs,
-    atualizar_indice
+    atualizar_indice,
+    copiar_para_o_link
 );
 criterion_main!(benches);

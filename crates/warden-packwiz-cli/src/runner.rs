@@ -387,10 +387,9 @@ impl Packwiz {
                 file_id: *file_id,
             },
         };
-        let is_metafile = |path: &str| path.ends_with(METAFILE_SUFFIX);
-        let before = snapshot(pack_dir, is_metafile)?;
+        let before = metafile_hashes(pack_dir).await?;
         let output = self.run_checked(pack_dir, &command, key, ctx).await?;
-        let after = snapshot(pack_dir, is_metafile)?;
+        let after = metafile_hashes(pack_dir).await?;
         match added_metafiles(pack_dir, target, &before, &after) {
             Ok(metafiles) => Ok(AddReport { metafiles, output }),
             Err(reason) => Err(postcondition(&command, reason, &output)),
@@ -760,6 +759,14 @@ pub(crate) fn verify_index(pack_dir: &Path, build: bool) -> std::result::Result<
         }
     }
     Ok(index)
+}
+
+/// Os hashes dos metafiles do pack, lidos fora das threads do runtime.
+async fn metafile_hashes(pack_dir: &Path) -> Result<BTreeMap<String, String>> {
+    let dir = pack_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || snapshot(&dir, |path| path.ends_with(METAFILE_SUFFIX)))
+        .await
+        .map_err(|error| Error::Internal(format!("leitura dos metafiles: {error}")))?
 }
 
 /// Os metafiles que atendem ao pedido, entre dois retratos: os novos ou alterados (todos

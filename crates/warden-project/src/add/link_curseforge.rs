@@ -315,14 +315,65 @@ async fn import(
     target: &CurseForgeTarget,
     cancel: &CancellationToken,
 ) -> Result<ImportedLink, LinkError> {
-    let staging = Staging::copy_from(root, staging_dir)?;
-    let report = packwiz
-        .curseforge_add(staging.path(), target, key, RunContext::new(cancel))
-        .await?;
-    imported(staging.path(), &report.metafiles).map_err(LinkError::Project)
+    LinkStage::copy(root, staging_dir, cancel)
+        .await?
+        .import(packwiz, key, target, cancel)
+        .await
 }
 
-/// O primeiro `.pw.toml` da CurseForge entre os que o packwiz criou.
+/// A leitura de um link em duas etapas: a cópia, que lê o pack, e o packwiz, que usa a rede e só
+/// mexe na cópia.
+struct LinkStage {
+    staging: Staging,
+}
+
+impl LinkStage {
+    /// Copia do pack o que o `curseforge add` lê. Volta só com a cópia terminada ou, no
+    /// cancelamento, parada e apagada: quem chama não pode abandonar a espera e reusar a pasta.
+    async fn copy(
+        root: &Path,
+        staging_dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Self, LinkError> {
+        let (root, dest) = (root.to_path_buf(), staging_dir.to_path_buf());
+        let cancel = cancel.clone();
+        let staging = blocking(move || Staging::for_add(&root, &dest, &cancel)).await??;
+        Ok(Self { staging })
+    }
+
+    /// Roda o packwiz na cópia, lê o que ele escreveu e apaga a cópia.
+    async fn import(
+        self,
+        packwiz: &Packwiz,
+        key: Option<&SecretString>,
+        target: &CurseForgeTarget,
+        cancel: &CancellationToken,
+    ) -> Result<ImportedLink, LinkError> {
+        let staging = self.staging;
+        let report = packwiz
+            .curseforge_add(staging.path(), target, key, RunContext::new(cancel))
+            .await;
+        blocking(move || {
+            let result = report
+                .map_err(LinkError::Packwiz)
+                .and_then(|report| Ok(imported(staging.path(), &report.metafiles)?));
+            drop(staging);
+            result
+        })
+        .await?
+    }
+}
+
+/// Roda trabalho de disco fora das threads do runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> crate::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| Error::new(Code::Internal, e.to_string()))
+}
+
+/// O primeiro `.pw.toml` da CurseForge entre os que atendem ao pedido.
 fn imported(staging: &Path, metafiles: &[String]) -> crate::Result<ImportedLink> {
     let internal = |detail: String| Error::new(Code::Internal, detail);
     for relative in metafiles {

@@ -1273,7 +1273,7 @@ async fn metafile_da_curseforge_tem_o_formato_do_packwiz() {
 // --- Link da CurseForge -----------------------------------------------------------------
 
 mod link {
-    use warden_core::{DomainCode, DomainError as _};
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
     use warden_packwiz_cli::PackwizCliErrorCode;
     use warden_project::add::link_curseforge::{
         CurseforgeLink, LinkError, import_file_link, import_project_file, parse_link,
@@ -1620,6 +1620,83 @@ mod link {
             before
         );
         assert_conforming(&root).await;
+    }
+
+    /// A cópia leva os metafiles do índice: o packwiz vê que a dependência já está no pack e não
+    /// a consulta na rede. Uma config que o comando não lê não muda o resultado (packwiz-3).
+    #[tokio::test]
+    async fn dependencia_que_ja_esta_no_pack_nao_e_consultada_pelo_packwiz() {
+        const LIBRARY: u64 = 500_001;
+        let curseforge = MockServer::start().await;
+        let mut files = jei_files();
+        files[0]["dependencies"] = json!([{"modId": LIBRARY, "relationType": 3}]);
+        curseforge_mock(&curseforge, vec![jei_project()], files).await;
+        let temp = tempfile::tempdir().unwrap();
+        let Some(cli) = real_packwiz(temp.path(), &curseforge) else {
+            return;
+        };
+        let root = temp.path().join("pack");
+        pack(&root, "1.20.1", Loader::Forge);
+        write(
+            &root,
+            "mods/lib.pw.toml",
+            &format!(
+                "name = \"Lib\"\nfilename = \"lib.jar\"\nside = \"both\"\n\n[download]\n\
+                 hash-format = \"sha1\"\nhash = \"{JEI_NEW_SHA1}\"\nmode = \"metadata:curseforge\"\n\n\
+                 [update]\n[update.curseforge]\nfile-id = 7\nproject-id = {LIBRARY}\n"
+            ),
+        );
+        let cancel = CancellationToken::new();
+        cli.refresh(&root, false, RunContext::new(&cancel))
+            .await
+            .unwrap();
+        write(&root, "config/fora-do-indice.txt", "x");
+        let imported = import_project_file(
+            &root,
+            &temp.path().join("copia"),
+            &cli,
+            Some(&key()),
+            &CF_JEI.to_string(),
+            &JEI_NEW.to_string(),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(imported.file_id, JEI_NEW.to_string());
+        let requests = curseforge.received_requests().await.unwrap();
+        assert!(!requested(&requests, "/v1/mods"), "{requests:?}");
+    }
+
+    /// Cancelado antes ou durante a cópia do pack: para ali, sem chegar ao packwiz (que aqui nem
+    /// existe) e sem deixar a cópia (packwiz-3).
+    #[tokio::test]
+    async fn cancelar_na_copia_do_pack_nao_chega_ao_packwiz() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("pack");
+        pack(&root, "1.20.1", Loader::Forge);
+        let cli = Packwiz::new(
+            temp.path().join("nao-existe"),
+            temp.path().join("cache"),
+            temp.path().join("config.toml"),
+        );
+        let staging = temp.path().join("copia");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = import_file_link(
+            &root,
+            &staging,
+            &cli,
+            Some(&key()),
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/1",
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        let LinkError::Packwiz(error) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+        assert!(!staging.exists());
     }
 
     /// O packwiz não acha o arquivo: o erro dele chega, e nada fica no pack.
