@@ -170,7 +170,7 @@ jobs:
           # Só a imagem do GitHub tem esta lista; a máquina própria segue sem trocar de espelho.
           espelhos=/etc/apt/apt-mirrors.txt
           for tentativa in 1 2; do
-            if baixar_com_prazo; then
+            if PRAZO_PACOTES=$([ "$tentativa" = 1 ] && echo 0.2 || echo 150) baixar_com_prazo; then
               # Já está tudo baixado: aqui só instala.
               sudo "${instalar[@]}" "${pacotes[@]}"
               exit 0
