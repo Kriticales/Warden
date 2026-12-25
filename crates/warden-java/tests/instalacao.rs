@@ -905,3 +905,68 @@ async fn cancelar_a_atualizacao_no_meio_mantem_o_java_antigo_e_nao_deixa_sobra()
     assert_eq!(env.runtimes.installed().unwrap(), vec![old17.clone()]);
     assert_eq!(env.runtime_dir_entries(), vec![old17.id.to_string()]);
 }
+
+/// O que o Adoptium responde para o Java mais novo de um major, sem publicar nada.
+async fn latest_answers(server: &MockServer, major: u32, response: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v3/assets/latest/{major}/hotspot")))
+        .respond_with(response)
+        .mount(server)
+        .await;
+}
+
+/// O Adoptium responde qual é o Java 21 mais novo, mas o pacote (GitHub Releases) dá 503.
+async fn publish_latest_21_with_broken_package(server: &MockServer) {
+    let (name, bytes) = jre_package(21, "21.0.12.1+1", "jdk-21.0.12.1+1-jre");
+    let link = format!("{}/fora/{name}", server.uri());
+    let item = latest_item(
+        &JavaVersion::new(21, 0, 12, 1, 1),
+        "jdk-21.0.12.1+1",
+        &name,
+        &link,
+        &bytes,
+    );
+    let answer = ResponseTemplate::new(200).set_body_json(serde_json::json!([item]));
+    latest_answers(server, 21, answer).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/fora/{name}")))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn pacote_do_temurin_fora_do_ar_usa_o_runtime_da_mojang() {
+    let server = MockServer::start().await;
+    publish_latest_21_with_broken_package(&server).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let runtime = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.source, RuntimeSource::Mojang);
+    assert_eq!(env.runtime_dir_entries(), vec![runtime.id.to_string()]);
+}
+
+#[tokio::test]
+async fn pacotes_das_duas_fontes_fora_do_ar_dao_o_erro_do_adoptium() {
+    let server = MockServer::start().await;
+    // O índice da Mojang responde; quem falha é o manifesto dela.
+    Mock::given(method("GET"))
+        .and(path("/mojang/manifest.json"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    publish_latest_21_with_broken_package(&server).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let error = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.params()["source"], "Adoptium");
+    assert!(env.runtime_dir_entries().is_empty());
+}

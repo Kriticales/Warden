@@ -3,8 +3,8 @@
 //!
 //! - [`JavaRuntimes::choose`]: a política com os Javas instalados ([`crate::policy`]).
 //! - [`JavaRuntimes::ensure`]: devolve o Java que atende ao requisito, instalando se faltar:
-//!   Temurin pelo Adoptium; se o Adoptium estiver fora do ar ou não publicar aquele Java, o
-//!   runtime da Mojang.
+//!   Temurin pelo Adoptium; se o Adoptium (ou o servidor dos pacotes dele) estiver fora do ar
+//!   ou não publicar aquele Java, o runtime da Mojang.
 //! - [`JavaRuntimes::check_updates`]: para cada Java instalado, procura a atualização mais
 //!   nova do mesmo major (respeitando o teto, como o "8 ≤ u312"), instala e marca o antigo
 //!   como substituído; o antigo é removido quando nenhum jogo o usa
@@ -354,27 +354,32 @@ impl JavaRuntimes {
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
         progress.stage(stages::RESOLVE, "java:etapa.resolve");
-        match self.find_temurin(requirement, cancel).await {
-            Ok(build) => {
-                self.install_temurin(&build, requirement, progress, cancel)
-                    .await
+        // A consulta e o pacote vêm de servidores diferentes (API do Adoptium e GitHub
+        // Releases): a falha de qualquer um dos dois leva à alternativa.
+        let temurin = async {
+            let build = self.find_temurin(requirement, cancel).await?;
+            self.install_temurin(&build, requirement, progress, cancel)
+                .await
+        }
+        .await;
+        let error = match temurin {
+            Err(error) if error.is_source_failure() => error,
+            result => return result,
+        };
+        tracing::warn!(%error, major = requirement.major, "Adoptium falhou; tentando o runtime da Mojang");
+        let mojang = async {
+            let component = self.find_mojang(requirement, cancel).await?;
+            self.install_mojang(&component, requirement, progress, cancel)
+                .await
+        }
+        .await;
+        match mojang {
+            // Sem alternativa: o erro que vale é o do Adoptium (a fonte padrão).
+            Err(mojang) if mojang.is_source_failure() => {
+                tracing::warn!(error = %mojang, "runtime da Mojang também falhou");
+                Err(error)
             }
-            Err(error) if error.is_source_failure() => {
-                tracing::warn!(%error, major = requirement.major, "Adoptium falhou; tentando o runtime da Mojang");
-                match self.find_mojang(requirement, cancel).await {
-                    Ok(component) => {
-                        self.install_mojang(&component, requirement, progress, cancel)
-                            .await
-                    }
-                    // Sem alternativa: o erro que vale é o do Adoptium (a fonte padrão).
-                    Err(mojang) if mojang.is_source_failure() => {
-                        tracing::warn!(error = %mojang, "runtime da Mojang também falhou");
-                        Err(error)
-                    }
-                    Err(mojang) => Err(mojang),
-                }
-            }
-            Err(error) => Err(error),
+            result => result,
         }
     }
 
