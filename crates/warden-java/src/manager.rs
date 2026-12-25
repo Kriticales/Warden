@@ -626,8 +626,9 @@ impl JavaRuntimes {
     }
 
     /// "Procurar atualizações do Java": para cada Java instalado e não substituído, instala a
-    /// atualização mais nova do mesmo major e da mesma fonte (respeitando o teto) e marca o
-    /// antigo como substituído; depois remove os substituídos que nenhum jogo está usando.
+    /// atualização mais nova do mesmo major (respeitando o teto; o Java da Mojang dá lugar ao
+    /// Temurin) e marca o antigo como substituído; depois remove os substituídos que nenhum
+    /// jogo está usando.
     pub async fn check_updates(
         &self,
         progress: &dyn ProgressSink,
@@ -705,7 +706,9 @@ impl JavaRuntimes {
         Ok(report)
     }
 
-    /// Instala a versão mais nova do canal, se for mais nova que `runtime`.
+    /// Instala a versão mais nova do canal, se for mais nova que `runtime`. O Java da Mojang só
+    /// entra quando o Adoptium falha: o Temurin mais novo tem preferência sobre a atualização
+    /// da própria Mojang.
     async fn update_one(
         &self,
         runtime: &InstalledRuntime,
@@ -715,24 +718,49 @@ impl JavaRuntimes {
     ) -> Result<Option<InstalledRuntime>> {
         match runtime.source {
             RuntimeSource::Temurin => {
-                let build = self.find_temurin(requirement, cancel).await?;
-                if build.version <= runtime.version {
-                    return Ok(None);
-                }
-                self.install_temurin(&build, requirement, progress, cancel)
+                self.newer_temurin(runtime, requirement, progress, cancel)
                     .await
-                    .map(Some)
             }
             RuntimeSource::Mojang => {
+                let temurin = match self
+                    .newer_temurin(runtime, requirement, progress, cancel)
+                    .await
+                {
+                    Ok(Some(new)) => return Ok(Some(new)),
+                    Err(error) if !error.is_source_failure() => return Err(error),
+                    result => result,
+                };
                 let component = self.find_mojang(requirement, cancel).await?;
                 if component.version <= runtime.version {
-                    return Ok(None);
+                    return match temurin {
+                        // O Adoptium não publica este Java: a Mojang é a única fonte.
+                        Err(Error::NoBuild { .. }) => Ok(None),
+                        // Fora do ar, não dá para dizer que o Java está em dia.
+                        result => result,
+                    };
                 }
                 self.install_mojang(&component, requirement, progress, cancel)
                     .await
                     .map(Some)
             }
         }
+    }
+
+    /// Instala o Temurin mais novo que atende, se for mais novo que `runtime`.
+    async fn newer_temurin(
+        &self,
+        runtime: &InstalledRuntime,
+        requirement: JavaRequirement,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<Option<InstalledRuntime>> {
+        let build = self.find_temurin(requirement, cancel).await?;
+        if build.version <= runtime.version {
+            return Ok(None);
+        }
+        self.install_temurin(&build, requirement, progress, cancel)
+            .await
+            .map(Some)
     }
 
     fn mark_superseded(&self, old: &RuntimeId, new: &RuntimeId) -> Result<()> {

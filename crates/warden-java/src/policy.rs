@@ -269,7 +269,8 @@ const fn source_rank(source: RuntimeSource) -> u8 {
 }
 
 /// O Java escolhido pelo usuário: o mesmo id ou, se ele foi trocado por uma atualização e
-/// removido, o mais novo da mesma fonte e do mesmo major.
+/// removido, o mais novo da mesma fonte e do mesmo major. Sem outro da mesma fonte, vale o
+/// Temurin do mesmo major: é por ele que a atualização troca o Java da Mojang.
 fn resolve_user_choice<'a>(
     id: &RuntimeId,
     installed: &'a [InstalledRuntime],
@@ -278,10 +279,13 @@ fn resolve_user_choice<'a>(
         return Some(runtime);
     }
     let (source, major) = id.source_and_major()?;
-    installed
-        .iter()
-        .filter(|runtime| runtime.source == source && runtime.version.major == major)
-        .max_by(|a, b| a.version.cmp(&b.version))
+    let newest_from = |source: RuntimeSource| {
+        installed
+            .iter()
+            .filter(|runtime| runtime.source == source && runtime.version.major == major)
+            .max_by(|a, b| a.version.cmp(&b.version))
+    };
+    newest_from(source).or_else(|| newest_from(RuntimeSource::Temurin))
 }
 
 /// O que acompanha a escolha do usuário numa versão que a política não sabe decidir. O major

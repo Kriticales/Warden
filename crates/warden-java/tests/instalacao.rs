@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use comum::{env, fixture, jre_package, latest_item, platform, sha256};
+use comum::{Env, env, fixture, jre_package, latest_item, platform, sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use warden_core::{CancellationToken, DomainCode, DomainError, NoProgress, PackId};
 use warden_java::{
-    Error, JavaChoiceReason, JavaChoiceRequest, JavaErrorCode, JavaRequirement, JavaVersion,
-    LoaderKind, PackJavaInput, RuntimeSource,
+    Error, InstalledRuntime, JavaChoiceReason, JavaChoiceRequest, JavaErrorCode, JavaRequirement,
+    JavaVersion, LoaderKind, PackJavaInput, RuntimeSource,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -969,4 +969,90 @@ async fn pacotes_das_duas_fontes_fora_do_ar_dao_o_erro_do_adoptium() {
         .unwrap_err();
     assert_eq!(error.params()["source"], "Adoptium");
     assert!(env.runtime_dir_entries().is_empty());
+}
+
+/// Instala o Java 21 da Mojang porque o Adoptium está fora do ar e esvazia o servidor.
+async fn with_mojang_21(server: &MockServer) -> (Env, InstalledRuntime) {
+    latest_answers(server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(server), &no_mojang(server));
+    let runtime = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.source, RuntimeSource::Mojang);
+    server.reset().await;
+    (env, runtime)
+}
+
+#[tokio::test]
+async fn procurar_atualizacoes_troca_o_java_da_mojang_pelo_temurin() {
+    let server = MockServer::start().await;
+    let (env, mojang) = with_mojang_21(&server).await;
+    publish_latest(&server, 21, "21.0.12.1+1", "jdk-21.0.12.1+1").await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let cancel = CancellationToken::new();
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(report.up_to_date.is_empty(), "{report:?}");
+    assert_eq!(report.updated.len(), 1);
+    assert_eq!(report.updated[0].from, mojang.id);
+    assert_eq!(report.updated[0].to.source, RuntimeSource::Temurin);
+    assert!(report.updated[0].old_removed);
+    let installed = env.runtimes.installed().unwrap();
+    assert_eq!(installed, vec![report.updated[0].to.clone()]);
+
+    // Na próxima procura, nada a trocar.
+    let again = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(again.updated.is_empty());
+    assert_eq!(again.up_to_date, vec![installed[0].id.clone()]);
+}
+
+#[tokio::test]
+async fn java_da_mojang_com_o_adoptium_fora_do_ar_nao_conta_como_em_dia() {
+    let server = MockServer::start().await;
+    let (env, mojang) = with_mojang_21(&server).await;
+    let cancel = CancellationToken::new();
+    // A Mojang não tem nada mais novo e o Adoptium não respondeu: não dá para dizer "em dia".
+    latest_answers(&server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.failed, vec![mojang.id.clone()], "{report:?}");
+    assert_eq!(env.runtimes.installed().unwrap(), vec![mojang.clone()]);
+
+    // O Adoptium respondeu que não publica este Java: vale a Mojang, e ele está em dia.
+    server.reset().await;
+    latest_answers(&server, 21, ResponseTemplate::new(404)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.up_to_date, vec![mojang.id.clone()]);
+
+    // Com o Adoptium fora do ar, a atualização da própria Mojang ainda é instalada.
+    server.reset().await;
+    latest_answers(&server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.8").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.updated.len(), 1);
+    assert_eq!(report.updated[0].to.source, RuntimeSource::Mojang);
+    assert_eq!(report.updated[0].to.version.security, 8);
 }

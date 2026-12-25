@@ -556,6 +556,23 @@ fn escolha_do_usuario_vale_fora_da_tabela() {
 }
 
 #[test]
+fn escolha_de_um_java_da_mojang_sobrevive_a_troca_pelo_temurin() {
+    let mojang21 = runtime(RuntimeSource::Mojang, "21.0.7");
+    let newer_mojang21 = runtime(RuntimeSource::Mojang, "21.0.8");
+    let temurin21 = runtime(RuntimeSource::Temurin, "21.0.12.1+1");
+    let mut request = JavaChoiceRequest::automatic("1.20.1", Forge, Some("47.4.10"));
+    request.user_choice = Some(mojang21.id);
+    // A atualização trocou o Java da Mojang pelo Temurin do mesmo major.
+    let choice = choose(&request, table(), std::slice::from_ref(&temurin21)).unwrap();
+    assert_eq!(choice.reason, JavaChoiceReason::UserChoice);
+    assert_eq!(choice.runtime.unwrap().id, temurin21.id);
+    // Com outro da mesma fonte instalado, ele tem preferência.
+    let installed = [temurin21, newer_mojang21.clone()];
+    let choice = choose(&request, table(), &installed).unwrap();
+    assert_eq!(choice.runtime.unwrap().id, newer_mojang21.id);
+}
+
+#[test]
 fn automatico_acha_o_java_instalado() {
     let installed = vec![runtime(RuntimeSource::Temurin, "21.0.12.1+1")];
     let choice = choose(
