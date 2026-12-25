@@ -105,6 +105,8 @@ pub fn parse_link(text: &str) -> Option<CurseforgeLink> {
     let class = class_by_path(segments.next()?)?;
     let slug = segments.next()?.to_owned();
     match (segments.next(), segments.next(), segments.next()) {
+        // A aba com a lista completa de arquivos.
+        (Some("files"), Some("all"), None) => Some(CurseforgeLink::Project { class, slug }),
         (Some("files" | "download"), Some(id), None) => Some(CurseforgeLink::File {
             class,
             slug,
@@ -374,6 +376,8 @@ mod tests {
             "https://curseforge.com/minecraft/mc-mods/jei?utm=1#x",
             "https://legacy.curseforge.com/minecraft/mc-mods/jei",
             "https://www.curseforge.com/minecraft/mc-mods/jei/files",
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/all",
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/all?page=1&pageSize=20",
             "https://www.curseforge.com/minecraft/mc-mods/jei/relations/dependencies",
         ] {
             assert_eq!(
