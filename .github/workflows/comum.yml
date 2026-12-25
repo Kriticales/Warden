@@ -227,8 +227,9 @@ jobs:
           # `.cargo/config.toml` e as variáveis `CARGO*`, `RUST*` e do compilador C do workflow.
           # Mudou o que os comandos compilam (opções, etapas, o xtask) sem mudar nada disso? Suba o
           # número (v1, v2...). Se foi num job só, basta trocar o `cache-key` dele.
-          # `v0-rust` é o padrão da ação, por extenso: os caches que a `main` já tem valem.
-          prefix-key: v0-rust
+          # v1: o xtask deixou de passar as variáveis do `cargo run` ao cargo que ele chama, e
+          # os caches v0 foram gravados com elas.
+          prefix-key: v1-rust
           shared-key: ${{ inputs.cache-key }}
           save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache }}
           # As ferramentas têm cache próprio, com chave pelas versões fixadas.
