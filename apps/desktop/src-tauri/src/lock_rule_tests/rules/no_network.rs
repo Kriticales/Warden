@@ -1,7 +1,7 @@
 //! Os comandos sem rede ou sem trava, e as propostas que não usam rede.
 //! Os que ainda não foram conferidos um a um estão com [`TO_CHECK`].
 
-use crate::lock_rule_tests::{Phase, Row, Rule};
+use crate::lock_rule_tests::{Phase, Proof, Row, Rule, case};
 
 /// Ainda não conferido.
 const TO_CHECK: Rule = Rule::Phases(&[Phase::Pending {
@@ -21,7 +21,15 @@ pub(super) const ROWS: &[Row] = &[
         "add_link_modrinth",
         Rule::NoLock("consulta o link no Modrinth; do pack, só confere que a pasta existe"),
     ),
-    ("add_local_apply", TO_CHECK),
+    (
+        "add_local_apply",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/add_local.rs, add_local_apply: sob a escrita, só warden_project::add::add_local_apply, que lê o pack e os arquivos escolhidos e grava; a procura pelo hash nas lojas é de add_local_inspect",
+            ),
+        },
+    ),
     (
         "add_local_choose_files",
         Rule::NoLock("abre o diálogo de arquivos; do pack, só confere que a pasta existe"),
@@ -224,27 +232,83 @@ pub(super) const ROWS: &[Row] = &[
         "initial_mods_offer",
         Rule::NoLock("consulta as lojas antes de criar o pack"),
     ),
-    ("instance_optional_choices_get", TO_CHECK),
+    (
+        "instance_optional_choices_get",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/item_options.rs, instance_optional_choices_get: optional_items só chama scan (inventory.rs); OptionalChoices::load lê o arquivo das escolhas da instância",
+            ),
+        },
+    ),
     ("instance_recreate", TO_CHECK),
     (
         "instance_reveal_folder",
         Rule::NoLock("só abre a pasta da instância"),
     ),
-    ("instance_set_optional_choices", TO_CHECK),
+    (
+        "instance_set_optional_choices",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/item_options.rs, instance_set_optional_choices: optional_items só chama scan (inventory.rs); OptionalChoices::save grava o arquivo das escolhas da instância",
+            ),
+        },
+    ),
     (
         "instance_worlds_list",
         Rule::NoLock("lista os mundos da instância"),
     ),
-    ("inventory_include_outside", TO_CHECK),
+    (
+        "inventory_include_outside",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/inventory.rs, inventory_include_outside: sob a escrita, só PackTransaction::commit, sem mudanças",
+            ),
+        },
+    ),
     (
         "item_open_file",
         Rule::NoLock("só confere que o arquivo existe e o abre no programa padrão"),
     ),
-    ("item_option_get", TO_CHECK),
-    ("item_set_optional", TO_CHECK),
-    ("items_remove", TO_CHECK),
-    ("items_set_pinned", TO_CHECK),
-    ("items_set_side", TO_CHECK),
+    (
+        "item_option_get",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/item_options.rs, item_option_get: warden_project::optional::option_of só chama scan (inventory.rs), que lê o índice e os metafiles",
+            ),
+        },
+    ),
+    (
+        "item_set_optional",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::set_optional)),
+        },
+    ),
+    (
+        "items_remove",
+        Rule::NoNetwork {
+            reason: "git, packwiz refresh (sem rede) e a Lixeira do sistema",
+            proof: Proof::Case(case!(no_network::remove_items)),
+        },
+    ),
+    (
+        "items_set_pinned",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::set_pinned)),
+        },
+    ),
+    (
+        "items_set_side",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::set_side)),
+        },
+    ),
     (
         "java_choice",
         Rule::NoLock("só os Javas do computador; não recebe pack"),
