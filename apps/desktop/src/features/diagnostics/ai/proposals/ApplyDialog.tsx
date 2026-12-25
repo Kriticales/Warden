@@ -5,7 +5,8 @@
  * ajustes do teste antes e depois). Nada é gravado até o botão **Aplicar** do diálogo, que manda
  * o `token` do que foi mostrado: se o pack mudou no meio, nada é gravado e o erro diz para
  * revisar de novo. Enquanto grava, o diálogo não fecha: a gravação não tem volta no meio, e o erro
- * dela aparece aqui.
+ * dela aparece aqui. Aplicada, os botões do cartão somem com o diálogo: o aviso sai pela mutation
+ * (que não depende do diálogo) e o foco vai para onde `returnFocusTo` disser.
  */
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +27,8 @@ export interface ApplyDialogProps {
   proposal: Proposal;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Quem recebe o foco quando o botão que abriu já saiu da tela. */
+  returnFocusTo: () => HTMLElement | null;
 }
 
 export function ApplyDialog({
@@ -34,9 +37,12 @@ export function ApplyDialog({
   proposal,
   open,
   onOpenChange,
+  returnFocusTo,
 }: ApplyDialogProps) {
   const { t } = useTranslation('iaPropostas');
-  const apply = useApplyProposal(packId, conversationId);
+  const apply = useApplyProposal(packId, conversationId, () => {
+    showToast({ kind: 'ok', title: t('avisos.aplicada') });
+  });
   // Aplicar relê tudo do pack, e a diferença de uma proposta já aplicada daria erro num sucesso:
   // a consulta para enquanto grava (fica a diferença mostrada) e volta se a gravação falhar.
   const review = useProposalReview(
@@ -57,6 +63,7 @@ export function ApplyDialog({
     >
       <DialogContent
         size="lg"
+        returnFocusTo={returnFocusTo}
         title={t('dialogo.titulo')}
         description={data && !data.changesPack ? t('dialogo.subSemPack') : t('dialogo.sub')}
         footer={
@@ -78,7 +85,6 @@ export function ApplyDialog({
                   { proposalId: proposal.id, token: data.token },
                   {
                     onSuccess: () => {
-                      showToast({ kind: 'ok', title: t('avisos.aplicada') });
                       apply.reset();
                       onOpenChange(false);
                     },

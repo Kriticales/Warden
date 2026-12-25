@@ -9,10 +9,12 @@
  *   fluxo começa.
  * - Aplicada: a etiqueta diz quando e se houve ponto de segurança, com **Testar agora** e
  *   **Desfazer** (volta ao ponto de segurança, com confirmação). Descartada: nada foi gravado.
+ * - Decidida, os botões somem: o foco de quem decidiu vai para o título do cartão. Uma decisão que
+ *   chega por evento não mexe no foco.
  * - Enquanto o Sculk responde nesta conversa, os botões esperam (a decisão grava na conversa).
  */
 import { Check, Play, Target, Undo2, Wrench } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '../../../../components/common/ConfirmDialog';
@@ -100,6 +102,17 @@ function ProposalCard({
   const state = proposal.state;
   const evidence = proposal.evidence.filter((item) => item.status === 'valid');
   const kind = proposal.change.kind;
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** Descartada por este cartão (e não por um evento). */
+  const discardedHere = useRef(false);
+  useEffect(() => {
+    if (state.state === 'pending' || !discardedHere.current) return;
+    discardedHere.current = false;
+    // O botão que tinha o foco saiu da tela. Se a pessoa já foi para outro lugar, fica lá.
+    if (document.activeElement === null || document.activeElement === document.body) {
+      heading.current?.focus();
+    }
+  }, [state.state]);
   return (
     <section
       className={cn(
@@ -113,7 +126,7 @@ function ProposalCard({
       <div className="proposal__head">
         <Icon icon={kind === 'startBisect' ? Target : Wrench} />
         <span className="proposal__kind">{t('cartoes.rotulo')}</span>
-        <h3 className="proposal__title" id={titleId}>
+        <h3 className="proposal__title" id={titleId} ref={heading} tabIndex={-1}>
           {title}
         </h3>
         {state.state === 'applied' ? (
@@ -153,6 +166,10 @@ function ProposalCard({
           busy={busy}
           origin={origin}
           symptom={symptom}
+          onDiscarding={(discarding) => {
+            discardedHere.current = discarding;
+          }}
+          returnFocusTo={() => heading.current}
         />
       ) : null}
       {state.state === 'applied' &&
@@ -172,11 +189,19 @@ function PendingActions({
   busy,
   origin,
   symptom,
-}: Omit<ProposalCardsProps, 'proposals'> & { proposal: Proposal; title: string }) {
+  onDiscarding,
+  returnFocusTo,
+}: Omit<ProposalCardsProps, 'proposals'> & {
+  proposal: Proposal;
+  title: string;
+  /** A pessoa clicou em Descartar (`true`) ou o descarte falhou (`false`). */
+  onDiscarding: (discarding: boolean) => void;
+  /** Quem recebe o foco quando os botões saem da tela. */
+  returnFocusTo: () => HTMLElement | null;
+}) {
   const { t } = useTranslation('iaPropostas');
   const [applying, setApplying] = useState(false);
   const [bisecting, setBisecting] = useState(false);
-  const discard = useDiscardProposal(packId, conversationId);
   const accept = useApplyProposal(packId, conversationId);
   const game = useGame();
   const start = useTestStore((store) => store.start);
@@ -191,6 +216,15 @@ function PendingActions({
   const failed = (error: unknown) => {
     showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
   };
+  const discard = useDiscardProposal(packId, conversationId, {
+    onDiscarded: () => {
+      showToast({ kind: 'info', title: t('avisos.descartada') });
+    },
+    onFailed: (error) => {
+      onDiscarding(false);
+      failed(error);
+    },
+  });
 
   const main =
     kind === 'runTest' ? (
@@ -247,12 +281,8 @@ function PendingActions({
           loading={discard.isPending}
           aria-label={t('acoes.descartarRotulo', { titulo: title })}
           onClick={() => {
-            discard.mutate(proposal.id, {
-              onSuccess: () => {
-                showToast({ kind: 'info', title: t('avisos.descartada') });
-              },
-              onError: failed,
-            });
+            onDiscarding(true);
+            discard.mutate(proposal.id);
           }}
         >
           {discard.isPending ? t('acoes.descartando') : t('acoes.descartar')}
@@ -269,6 +299,7 @@ function PendingActions({
           proposal={proposal}
           open={applying}
           onOpenChange={setApplying}
+          returnFocusTo={returnFocusTo}
         />
       ) : null}
       {kind === 'startBisect' ? (

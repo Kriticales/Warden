@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { commands, type PackId } from '../../../../lib/ipc/bindings';
 import { queryKeys } from '../../../../lib/ipc/keys';
+import type { CommandError } from '../../../../lib/ipc/result';
 import { commandQuery, useCommandMutation } from '../../../../lib/ipc/query';
 import { packsKeys } from '../../../packs/api';
 import { aiKeys } from '../api';
@@ -44,17 +45,36 @@ export function appliedInvalidates(packId: PackId) {
   return [queryKeys.pack(packId), packsKeys.list] as const;
 }
 
-export function useApplyProposal(packId: PackId, conversationId: string) {
+/**
+ * Aplica (ou aceita) uma proposta. `onApplied` roda assim que a gravação termina, mesmo que quem
+ * pediu já tenha saído da tela: a conversa relida troca os botões pelo estado antes de as outras
+ * releituras acabarem.
+ */
+export function useApplyProposal(packId: PackId, conversationId: string, onApplied?: () => void) {
   return useCommandMutation(
     ({ proposalId, token }: { proposalId: string; token: string }) =>
       commands.aiProposalApply(packId, conversationId, proposalId, token),
-    { invalidates: appliedInvalidates(packId) },
+    {
+      invalidates: appliedInvalidates(packId),
+      onSuccess: () => {
+        onApplied?.();
+      },
+    },
   );
 }
 
-export function useDiscardProposal(packId: PackId, conversationId: string) {
+/** Descarta uma proposta. Os avisos rodam mesmo que o cartão já tenha saído da tela. */
+export function useDiscardProposal(
+  packId: PackId,
+  conversationId: string,
+  on: { onDiscarded: () => void; onFailed: (error: CommandError) => void },
+) {
   return useCommandMutation(
     (proposalId: string) => commands.aiProposalDiscard(packId, conversationId, proposalId),
-    { invalidates: [aiKeys.conversation(packId, conversationId), aiKeys.list(packId)] },
+    {
+      invalidates: [aiKeys.conversation(packId, conversationId), aiKeys.list(packId)],
+      onSuccess: on.onDiscarded,
+      onError: on.onFailed,
+    },
   );
 }

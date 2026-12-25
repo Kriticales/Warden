@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import type {
   AiConversationView,
+  Inventory,
   Proposal,
   ProposalApplied,
   ProposalReview,
@@ -23,6 +24,7 @@ import { deferred, ipcError, type Handler } from '../../../../test/backend';
 import { makeAppError } from '../../../../test/factories';
 import { renderApp } from '../../../../test/render';
 import { makePlan } from '../../../bisect/bisect.fixtures';
+import { makeInventory } from '../../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../../pack-editor/testing';
 import { fakeAiHandlers } from '../../../settings/ai/testing';
 import { CONVERSATION_ID, makeSummary, makeTurn, makeView } from '../ai.fixtures';
@@ -177,7 +179,7 @@ async function openConversation(url: string) {
 
 describe('Propostas do Sculk (D-14)', () => {
   it('CA-T14-12: nada muda até Aplicar; Aplicar mostra a diferença e grava o que foi mostrado; o pack é relido; axe', async () => {
-    const { backend, url } = setup([makeProposal()]);
+    const { backend, url } = decidable();
     const card = await openConversation(url);
     expect(
       within(card).getByText('Trens longos passam do limite e travam o servidor.'),
@@ -219,7 +221,10 @@ describe('Propostas do Sculk (D-14)', () => {
         expect(count).toBeGreaterThan(before[index] ?? 0);
       });
     });
-    expect(document.activeElement).toBe(apply);
+    // O botão que abriu sumiu com a decisão: o foco vai para o título do cartão.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
     expect(backend.callsOf('ai_proposal_discard')).toHaveLength(0);
   });
 
@@ -283,6 +288,60 @@ describe('Propostas do Sculk (D-14)', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
     expect(backend.callsOf('ai_proposal_review')).toHaveLength(1);
+  });
+
+  it('com a lista de Mods demorando, o aviso de aplicada aparece e o foco fica no título do cartão', async () => {
+    const inventory = deferred<Inventory>();
+    let slow = false;
+    const { url } = decidable({
+      inventory_list: () => (slow ? inventory.promise : makeInventory()),
+    });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    const dialog = await openApply(user, card);
+    slow = true;
+    await user.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    await within(card).findByText(/^Aplicada/);
+    expect(await screen.findAllByText('Proposta aplicada.')).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
+    inventory.resolve(makeInventory());
+  });
+
+  it('com a lista de conversas demorando, o aviso de descartada aparece e o foco fica no título do cartão', async () => {
+    const list = deferred<never[]>();
+    let slow = false;
+    const { url } = decidable({
+      ai_conversations_list: () => (slow ? list.promise : [makeSummary({ pendingProposals: 1 })]),
+    });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    slow = true;
+    await user.click(within(card).getByRole('button', { name: /^Descartar a proposta/ }));
+    await within(card).findByText('Descartada');
+    expect(await screen.findAllByText('Proposta descartada.')).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
+    list.resolve([]);
+  });
+
+  it('a proposta decidida por um evento, sem ação aqui, não puxa o foco', async () => {
+    let proposal = makeProposal();
+    const { backend, row, url } = setup([proposal], {
+      ai_conversation_get: () => makeView({ proposals: [proposal] }),
+    });
+    const card = await openConversation(url);
+    const focused = document.activeElement;
+    proposal = APPLIED;
+    await backend.emit('ai-conversation-updated', {
+      packId: row.id,
+      conversationId: CONVERSATION_ID,
+    });
+    await within(card).findByText(/^Aplicada/);
+    expect(document.activeElement).toBe(focused);
+    expect(screen.queryByText('Proposta aplicada.')).toBeNull();
   });
 
   it('Descartar não abre a diferença nem aplica', async () => {
