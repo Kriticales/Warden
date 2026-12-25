@@ -19,7 +19,7 @@ O E2E era o job mais demorado da CI do Linux: os 46 arquivos rodam um de cada ve
 | `app-nao-pagina`, `axe` | a tela em que os arquivos anteriores deixam o app | 1 |
 | `smoke` | o app configurado pelo `settings` | 3 |
 
-O `test` é um caso à parte: procura a sua instância pela primeira pasta de `instances/`, e a primeira pode ser a que outro arquivo deixou. Com a lista inteira é a do `console-grouped`; na fatia 3, a do `server`. As duas têm o que ele confere, mas o certo é ele achar a própria pelo `packs.json`, como o `server` e o `scripts` já fazem.
+**Fraqueza que já existia, no `test`:** ele confere a primeira pasta de `instances/`, que nem sempre é a dele. Com a lista inteira, é a que o `console-grouped` deixou; na fatia 3, a do `server`. As duas têm o que ele procura, então a parte de disco do CA-T13-03 (o mod tirado sai da instância, o mundo fica) passa sem provar nada, com ou sem fatias. O conserto (achar a própria pasta pelo `packs.json`, como o `server` e o `scripts`) é do teste, não da CI, e vem em mudança separada. Que o `test` passa na fatia 3 é conclusão da leitura do código: quem confirma são as execuções da CI.
 
 As fatias mudam de lugar quando entram arquivos. Ao mudar o número de fatias ou acrescentar muitos arquivos, confira a tabela.
 
