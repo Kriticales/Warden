@@ -71,6 +71,37 @@ const theLog = () => screen.getByRole('log', { name: 'Console do jogo' });
 const shownSeqs = () =>
   [...theLog().querySelectorAll<HTMLElement>('[data-seq]')].map((node) => Number(node.dataset.seq));
 
+/** Rola o log até `top` px, como o navegador faz. */
+function scrollLog(top: number) {
+  const log = theLog();
+  log.scrollTop = top;
+  fireEvent.scroll(log);
+}
+
+/** O texto da mensagem da linha `seq`, que precisa estar no DOM. */
+function messageText(seq: number): Node {
+  const node = theLog().querySelector(`[data-seq="${String(seq)}"] .console__msg`)?.firstChild;
+  if (!node) throw new Error(`a linha ${String(seq)} não está no DOM`);
+  return node;
+}
+
+/** Seleciona de uma linha até outra, na direção em que o mouse foi arrastado. */
+function select(anchorSeq: number, focusSeq: number) {
+  document.getSelection()?.setBaseAndExtent(messageText(anchorSeq), 2, messageText(focusSeq), 5);
+  fireEvent(document, new Event('selectionchange'));
+}
+
+/** Leva o fim da seleção até a linha `seq`, sem mexer em onde ela começou. */
+function extendSelection(seq: number) {
+  document.getSelection()?.extend(messageText(seq), 5);
+  fireEvent(document, new Event('selectionchange'));
+}
+
+const lineText = (seq: number) =>
+  `19:53:26 [INFO] [minecraft/Minecraft] Linha ${String(seq)} do jogo`;
+const linesText = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => lineText(from + i)).join('\n');
+
 /**
  * O jsdom não mede elementos (`offsetHeight` é 0). A lista virtualizada precisa da altura do
  * log (600 px nos testes) e da de cada linha medida (20 px).
@@ -90,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.getSelection()?.removeAllRanges();
   vi.restoreAllMocks();
 });
 
@@ -222,6 +254,52 @@ describe('Console', () => {
     expect(writeText).toHaveBeenCalledWith('Erro');
     expect(await screen.findByText('Seleção copiada.')).toBeDefined();
     selection?.removeAllRanges();
+  });
+
+  it('"Copiar seleção" leva o trecho inteiro, mesmo com o começo já fora da tela', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText } });
+    renderConsole({ lines: manyLines(1000), state: 'ended' });
+    select(10, 12);
+    scrollLog(5800);
+    // Só as pontas da seleção ficam no DOM além do que está na tela.
+    expect(shownSeqs().length).toBeLessThan(150);
+    extendSelection(300);
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar seleção' }));
+    expect(writeText).toHaveBeenCalledWith(linesText(10, 300));
+  });
+
+  it('Ctrl+C com a seleção feita de baixo para cima também leva o trecho inteiro', () => {
+    renderConsole({ lines: manyLines(1000), state: 'ended' });
+    scrollLog(5800);
+    select(300, 299);
+    scrollLog(0);
+    extendSelection(10);
+    const setData = vi.fn();
+    fireEvent.copy(theLog(), { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith('text/plain', linesText(10, 300));
+  });
+
+  it('se o começo da seleção já saiu do console, copia o que ainda existe dela', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText } });
+    const { rerenderWith } = renderConsole({ lines: manyLines(30) });
+    select(5, 20);
+    rerenderWith({ lines: manyLines(30, 11) });
+    fireEvent(document, new Event('selectionchange'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar seleção' }));
+    expect(writeText).toHaveBeenCalledWith(linesText(11, 20));
+  });
+
+  it('desfeita a seleção, as pontas dela deixam o DOM', () => {
+    renderConsole({ lines: manyLines(1000), state: 'ended' });
+    select(10, 12);
+    scrollLog(5800);
+    expect(shownSeqs()).toContain(10);
+    document.getSelection()?.removeAllRanges();
+    fireEvent(document, new Event('selectionchange'));
+    expect(shownSeqs()).not.toContain(10);
+    expect(screen.getByRole('button', { name: 'Copiar seleção' })).toHaveProperty('disabled', true);
   });
 
   it('pausado, conta as linhas novas; "Ir para o fim" retoma', () => {

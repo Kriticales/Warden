@@ -12,7 +12,12 @@
  * Com `grouped` (a sessão do teste), o seletor "Mostrar" troca a lista por "Agrupado por mod"
  * ou "Só problemas" (D-09, `console-grouped/`); o modo linha a linha continua igual.
  */
-import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
+import {
+  defaultRangeExtractor,
+  measureElement,
+  useVirtualizer,
+  type Range,
+} from '@tanstack/react-virtual';
 import { ChevronDown, Copy, Download, Pause, Play, Search, Square, TextSelect } from 'lucide-react';
 import {
   useCallback,
@@ -50,6 +55,13 @@ import {
   type ConsoleRow,
   type LevelFilter,
 } from './filter';
+import {
+  indexOfSeq,
+  selectedText,
+  selectionEnds,
+  selectionInside,
+  type SelectionEnds,
+} from './selection';
 
 import './console.css';
 
@@ -123,46 +135,6 @@ function countAfter(lines: readonly ConsoleLine[], seq: number): number {
   return count;
 }
 
-/**
- * O texto da seleção dentro do log. Dentro de uma mensagem só, o trecho selecionado; pegando
- * mais de uma coluna ou linha, as linhas inteiras ("14:20:05 [INFO] [origem] mensagem"), uma
- * por linha, porque as colunas coladas pelo navegador ficariam ilegíveis.
- */
-function selectedText(logElement: HTMLElement, rows: readonly ConsoleRow[]): string {
-  const selection = document.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    return '';
-  }
-  const raw = selection.toString();
-  const range = selection.getRangeAt(0);
-  const container = range.commonAncestorContainer;
-  const element = container instanceof Element ? container : container.parentElement;
-  if (element?.closest('.console__msg')) {
-    return raw;
-  }
-  const bySeq = new Map(rows.map((row) => [String(row.line.seq), row.line]));
-  const picked: string[] = [];
-  for (const node of logElement.querySelectorAll<HTMLElement>('[data-seq]')) {
-    const line = bySeq.get(node.dataset.seq ?? '');
-    if (line && selection.containsNode(node, true)) {
-      picked.push(consoleLineAsText(line));
-    }
-  }
-  return picked.length > 0 ? picked.join('\n') : raw;
-}
-
-/** A seleção atual está dentro do log? */
-function selectionInside(logElement: HTMLElement | null): boolean {
-  const selection = document.getSelection();
-  if (!logElement || !selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    return false;
-  }
-  return (
-    selection.toString() !== '' &&
-    logElement.contains(selection.getRangeAt(0).commonAncestorContainer)
-  );
-}
-
 export function Console({
   lines,
   state,
@@ -186,6 +158,9 @@ export function Console({
   /** `null` acompanhando. */
   const [pausedAt, setPausedAt] = useState<PausedLog | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
+  /** As linhas das pontas da seleção: ficam montadas, para a seleção sobreviver à rolagem. */
+  const [selected, setSelected] = useState<SelectionEnds | null>(null);
+  const selectedRef = useRef<SelectionEnds | null>(null);
 
   // Fora do jogo aberto não há pausa: ao fechar (ou abrir de novo), a pausa some.
   const [shownState, setShownState] = useState(state);
@@ -215,7 +190,13 @@ export function Console({
 
   useEffect(() => {
     const update = () => {
+      const before = selectedRef.current;
+      const ends = selectionEnds(logRef.current, before);
       setHasSelection(selectionInside(logRef.current));
+      if (ends?.first !== before?.first || ends?.last !== before?.last) {
+        selectedRef.current = ends;
+        setSelected(ends);
+      }
     };
     document.addEventListener('selectionchange', update);
     return () => {
@@ -239,12 +220,12 @@ export function Console({
     );
   };
   const copySelection = () => {
-    const text = logRef.current ? selectedText(logRef.current, rows) : '';
+    const text = logRef.current ? selectedText(logRef.current, rows, selectedRef.current) : '';
     if (text) void copy(text, t('console.selecaoCopiada'));
   };
   // Ctrl+C no log copia como "Copiar seleção" (linhas inteiras e legíveis).
   const onCopy = (event: ClipboardEvent<HTMLDivElement>) => {
-    const text = selectedText(event.currentTarget, rows);
+    const text = selectedText(event.currentTarget, rows, selectedRef.current);
     if (text) {
       event.clipboardData.setData('text/plain', text);
       event.preventDefault();
@@ -396,6 +377,7 @@ export function Console({
           logRef={logRef}
           name={name}
           rows={rows}
+          selected={selected}
           empty={shownLines.length === 0 ? t('console.vazio') : t('console.semResultado')}
           query={deferredQuery}
           following={following}
@@ -421,6 +403,8 @@ interface ConsoleLogProps {
   logRef: RefObject<HTMLDivElement | null>;
   name: string;
   rows: readonly ConsoleRow[];
+  /** As pontas da seleção de texto, que ficam no DOM mesmo fora da tela. */
+  selected: SelectionEnds | null;
   /** Texto quando não há linha para mostrar. */
   empty: string;
   query: string;
@@ -439,6 +423,7 @@ function ConsoleLog({
   logRef,
   name,
   rows,
+  selected,
   empty,
   query,
   following,
@@ -453,6 +438,16 @@ function ConsoleLog({
   // A troca desta função faz o virtualizador refazer as medidas de todas as linhas: ela só muda
   // com `rows`. E tem de mudar com `rows`: no teto, o total de linhas é sempre o mesmo.
   const getItemKey = useCallback((index: number) => rows[index]?.line.seq ?? index, [rows]);
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const shown = defaultRangeExtractor(range);
+      if (!selected) return shown;
+      const ends = [indexOfSeq(rows, selected.first), indexOfSeq(rows, selected.last)];
+      const indexes = new Set([...shown, ...ends.filter((index) => index !== -1)]);
+      return [...indexes].sort((a, b) => a - b);
+    },
+    [rows, selected],
+  );
 
   // O TanStack Virtual devolve funções que o React Compiler não memoiza; este componente fica
   // fora da compilação, o que é o esperado para a lista virtualizada.
@@ -465,6 +460,7 @@ function ConsoleLog({
     paddingStart: LOG_PADDING,
     paddingEnd: LOG_PADDING,
     getItemKey,
+    rangeExtractor,
     // Escondido (fora da tela), o navegador mede 0: a estimativa evita desenhar tudo de uma vez.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) || ROW_ESTIMATE,
