@@ -4,8 +4,8 @@
 //! A "foto" tem, para cada arquivo da pasta do jogo fora da lista de ignorados
 //! ([`CaptureIgnore`], `data/capture-ignore.txt`): tamanho, data de modificação e SHA-256. O
 //! conteúdo dos arquivos de texto de até [`MAX_TEXT_BYTES`] em `config/`, `defaultconfigs/`,
-//! `kubejs/`, `scripts/`, nas opções da raiz (`options.txt`…) e em `saves/*/serverconfig/` fica
-//! guardado em `state/baseline/blobs/`, endereçado pelo SHA-256: é a versão "antes" das
+//! `kubejs/`, `scripts/`, nas opções da raiz (`options.txt`…), nos ajustes de shader
+//! (`shaderpacks/*.txt`) e em `saves/*/serverconfig/` fica guardado em `state/baseline/blobs/`, endereçado pelo SHA-256: é a versão "antes" das
 //! diferenças por valor e a base do conflito de três vias.
 //!
 //! Também fica registrado o arquivo **do pack** de cada config que veio do pack (pelo
@@ -27,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use warden_configs::ConfigFormat;
 use warden_core::atomic_write;
 use warden_packwiz::{PACK_FILE, PackIndex, PackManifest, PackwizIgnore, clean_path};
 
@@ -265,12 +266,37 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Se o conteúdo do arquivo é guardado (texto de config, opções, scripts, config de mundo).
+/// Se o conteúdo do arquivo é guardado (texto de config, opções, scripts, ajustes de shader,
+/// config de mundo).
 #[must_use]
 pub(crate) fn keeps_text(relative: &str) -> bool {
     TEXT_ROOT_FILES.contains(&relative)
         || TEXT_DIRS.iter().any(|dir| relative.starts_with(dir))
+        || is_shader_settings(relative)
         || world_config_rest(relative).is_some()
+}
+
+/// Se são os ajustes de um shader: `shaderpacks/<nome do shader>.txt`, que o Iris e o `OptiFine`
+/// gravam ao lado do shader. O que está dentro da pasta de um shader não conta.
+#[must_use]
+pub(crate) fn is_shader_settings(relative: &str) -> bool {
+    relative.strip_prefix("shaderpacks/").is_some_and(|name| {
+        !name.contains('/')
+            && Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+    })
+}
+
+/// O formato de uma config da instância, para comparar e juntar por valor. É o de
+/// [`ConfigFormat::detect`], mais os ajustes de shader: o nome (`.txt`) não diz o formato, que é o
+/// de um `.properties`.
+#[must_use]
+pub(crate) fn config_format(relative: &str, bytes: &[u8]) -> Option<ConfigFormat> {
+    if is_shader_settings(relative) {
+        return Some(ConfigFormat::Properties);
+    }
+    ConfigFormat::detect(Path::new(relative), bytes)
 }
 
 /// `saves/<mundo>/serverconfig/<resto>` → `<resto>`.
@@ -660,6 +686,11 @@ mod tests {
         assert!(keeps_text("kubejs/server_scripts/a.js"));
         assert!(keeps_text("scripts/a.zs"));
         assert!(keeps_text("saves/Mundo/serverconfig/a.toml"));
+        assert!(keeps_text("shaderpacks/BSL v8.zip.txt"));
+        assert!(keeps_text("shaderpacks/BSL.TXT"));
+        assert!(!keeps_text("shaderpacks/BSL.zip"));
+        assert!(!keeps_text("shaderpacks/BSL/leia-me.txt"));
+        assert!(!keeps_text("resourcepacks/notas.txt"));
         assert!(!keeps_text("mods/a.jar"));
         assert!(!keeps_text("servers.dat"));
         assert!(!keeps_text("saves/Mundo/datapacks/a.zip"));

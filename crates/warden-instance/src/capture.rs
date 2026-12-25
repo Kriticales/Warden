@@ -28,14 +28,14 @@ use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use warden_configs::{ConfigFormat, SemanticChange, compare};
+use warden_configs::{SemanticChange, compare};
 use warden_core::{atomic_write, remove_file_with_retry, resolve_inside};
 use warden_packwiz::clean_path;
 
 use crate::baseline::{
     BASELINE_DIR, Baseline, BlobStore, CaptureIgnore, FileState, MAX_TEXT_BYTES, PackLayout,
-    hash_file, instance_path, keeps_text, now_ms, pack_layout, read_pack_file, scan, sha256_hex,
-    state_path, world_config_rest,
+    config_format, hash_file, instance_path, is_shader_settings, keeps_text, now_ms, pack_layout,
+    read_pack_file, scan, sha256_hex, state_path, world_config_rest,
 };
 use crate::error::Error;
 use crate::manifest::{EntryOrigin, Manifest};
@@ -503,7 +503,7 @@ impl Collector<'_> {
 
         if file.change == CaptureChange::Modified
             && let Some((old, new)) = both
-            && let Some(format) = ConfigFormat::detect(Path::new(&file.path), new)
+            && let Some(format) = config_format(&file.path, new)
             && let Ok(diff) = compare(format, old, new)
         {
             if diff.is_same_values() {
@@ -658,8 +658,12 @@ fn folder_item(path: &str) -> Option<FolderItem> {
 }
 
 /// Grupo de um item que nunca é copiado: jar em `mods/`, arquivo em `resourcepacks/` ou
-/// `shaderpacks/`, datapack em arquivo único.
+/// `shaderpacks/`, datapack em arquivo único. Os ajustes de um shader (`shaderpacks/<nome>.txt`)
+/// são uma config como as outras.
 fn item_group(path: &str) -> Option<CaptureGroup> {
+    if is_shader_settings(path) {
+        return None;
+    }
     let parts: Vec<&str> = path.split('/').collect();
     match parts.as_slice() {
         ["mods", name] if name.to_ascii_lowercase().ends_with(".jar") => Some(CaptureGroup::Mod),
@@ -1203,6 +1207,11 @@ mod tests {
         );
         assert_eq!(
             item_group("shaderpacks/b.zip"),
+            Some(CaptureGroup::Resource)
+        );
+        assert_eq!(item_group("shaderpacks/b.zip.txt"), None);
+        assert_eq!(
+            item_group("resourcepacks/notas.txt"),
             Some(CaptureGroup::Resource)
         );
         assert_eq!(

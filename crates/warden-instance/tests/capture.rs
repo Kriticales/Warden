@@ -1310,3 +1310,93 @@ fn take_all(lab: &Lab, files: &[&str]) -> CaptureApplyRequest {
         expected_options_sha256: None,
     }
 }
+
+const SHADER: &str = "shaderpacks/BSL v8.zip.txt";
+/// Como o Iris e o `OptiFine` gravam: chave=valor, com a data num comentário.
+const SHADER_SETTINGS: &str = "#Tue Dec 01 10:00:00 BRT 2026\nSHADOW=1\nBLOOM=true\n";
+
+/// instance-10: os ajustes de um shader que vieram do pack aparecem como config do pack, com a
+/// diferença por valor, e descartar os devolve ao pack.
+#[tokio::test]
+async fn ajustes_de_shader_do_pack_aparecem_e_descartar_os_devolve() {
+    let lab = Lab::new(&base_pack().with_file(SHADER, SHADER_SETTINGS)).await;
+    lab.baseline();
+    lab.play_write(
+        SHADER,
+        b"#Fri Dec 25 20:00:00 BRT 2026\nSHADOW=3\nBLOOM=true\n",
+    );
+    let capture = lab.capture();
+    assert_eq!(paths(&capture), [(SHADER, CaptureGroup::PackConfig)]);
+    let file = &capture.files[0];
+    assert!(file.selected && file.text);
+    assert_eq!(file.pack_path.as_deref(), Some(SHADER));
+    assert_eq!(file.values.len(), 1);
+    assert_eq!(file.values[0].key, "SHADOW");
+    assert_eq!(file.values[0].before.as_deref(), Some("\"1\""));
+    assert_eq!(file.values[0].after.as_deref(), Some("\"3\""));
+    assert!(capture.needs_review());
+    assert!(lab.materialize_needs_review().await);
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert_eq!(restored, [SHADER]);
+    assert!(!lab.materialize_needs_review().await);
+}
+
+/// instance-10: o jogo regrava o arquivo com outra data e outra ordem; os valores são os mesmos.
+#[tokio::test]
+async fn ajustes_de_shader_so_com_a_data_nova_nao_aparecem() {
+    let lab = Lab::new(&base_pack().with_file(SHADER, SHADER_SETTINGS)).await;
+    lab.baseline();
+    lab.play_write(
+        SHADER,
+        b"#Fri Dec 25 20:00:00 BRT 2026\nBLOOM=true\nSHADOW=1\n",
+    );
+    let capture = lab.capture();
+    assert!(capture.files.is_empty(), "{:?}", paths(&capture));
+    assert_eq!(capture.reformatted, 1);
+    assert!(!lab.materialize_needs_review().await);
+}
+
+/// instance-10: os ajustes de um shader novo são um arquivo criado no jogo; o shader em si e o
+/// que está dentro dele continuam como item que nunca é copiado.
+#[tokio::test]
+async fn ajustes_de_shader_novos_sao_arquivo_gerado() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write("shaderpacks/Novo.zip", b"PK\x03\x04zip");
+    lab.play_write("shaderpacks/Novo.zip.txt", b"SHADOW=2\n");
+    lab.play_write("shaderpacks/Pasta/leia-me.txt", b"oi\n");
+    lab.play_write("resourcepacks/notas.txt", b"oi\n");
+    let capture = lab.capture();
+    assert_eq!(
+        paths(&capture),
+        [
+            ("resourcepacks/notas.txt", CaptureGroup::Resource),
+            ("shaderpacks/Novo.zip", CaptureGroup::Resource),
+            ("shaderpacks/Pasta", CaptureGroup::Resource),
+            ("shaderpacks/Novo.zip.txt", CaptureGroup::Generated),
+        ]
+    );
+    assert!(!capture.files[3].selected && capture.files[3].text);
+}
+
+/// instance-10: o pack e o jogo mudaram chaves diferentes dos ajustes: dá para juntar.
+#[tokio::test]
+async fn ajustes_de_shader_mudados_dos_dois_lados_podem_ser_juntados() {
+    let lab = Lab::new(&base_pack().with_file(SHADER, SHADER_SETTINGS)).await;
+    lab.baseline();
+    lab.play_write(SHADER, b"#outra data\nSHADOW=3\nBLOOM=true\n");
+    let edited = SHADER_SETTINGS.replace("BLOOM=true", "BLOOM=false");
+    fs::write(lab.pack.join(SHADER), &edited).unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflict = view.files[0].conflict.clone().expect("conflito");
+    assert!(conflict.mergeable);
+    assert_eq!(conflict.pack_values[0].key, "BLOOM");
+    let mut request = take_all(&lab, &[SHADER]);
+    request.files[0].resolution = CaptureResolution::Merge;
+    let plan = plan_apply(&lab.instance, &lab.pack, &request).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&plan.writes[SHADER]),
+        edited.replace("SHADOW=1", "SHADOW=3")
+    );
+}

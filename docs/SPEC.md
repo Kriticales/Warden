@@ -794,9 +794,9 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 
 | Grupo | Exemplos | Pré-seleção |
 |---|---|---|
-| Configs alterados que vieram do pack | `config/sodium-options.json` | marcado |
+| Configs alterados que vieram do pack, inclusive os ajustes de shader (`shaderpacks/<shader>.txt`) | `config/sodium-options.json`, `shaderpacks/BSL.zip.txt` | marcado |
 | Configs pessoais (`options.txt`, `optionsof.txt`, `optionsshaders.txt`, minimapa Xaero) | `renderDistance`, teclas `key_*`, `lang`, `guiScale` | nunca aparecem como candidatos: ficam só neste computador e voltam em todo teste (T12, ADR-0067) |
-| Arquivos novos gerados pelo jogo/mods | configs criados na primeira execução | desmarcado, grupo recolhido |
+| Arquivos novos gerados pelo jogo/mods | configs criados na primeira execução, ajustes de um shader que não vieram do pack | desmarcado, grupo recolhido |
 | Configs de mundo (`saves/<mundo>/serverconfig/`) | `create-server.toml` | desmarcado; destino proposto: `defaultconfigs/` |
 | Mods colocados/removidos manualmente na pasta da instância | um `.jar` novo em `mods/` | nunca copiado; o Warden identifica pelo hash e oferece **Adicionar ao pack** pelo fluxo normal (T08) |
 | Resource packs e shaders novos | `resourcepacks/x.zip` | desmarcado; oferece adicionar pelo fluxo normal |

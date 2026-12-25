@@ -28,7 +28,9 @@ use warden_configs::{
 };
 use warden_core::resolve_inside;
 
-use crate::baseline::{Baseline, BlobStore, PackStart, instance_path, read_pack_file, sha256_hex};
+use crate::baseline::{
+    Baseline, BlobStore, PackStart, config_format, instance_path, read_pack_file, sha256_hex,
+};
 use crate::capture::{
     CaptureChange, CaptureError, CaptureGroup, CaptureStatus, CaptureValue, CapturedFile,
     load_capture, option_values, text_of, value_change,
@@ -158,7 +160,7 @@ fn conflict(
         Some(sha) => blobs.get(sha)?,
         None => None,
     };
-    let format = ConfigFormat::detect(Path::new(&file.path), pack_now.unwrap_or_default());
+    let format = config_format(&file.path, pack_now.unwrap_or_default());
     // Sem o texto dos dois lados, ou com um arquivo que não dá para ler, não há como dizer que os
     // valores são os mesmos: fica o conflito.
     let diff = match (format, base.as_deref(), pack_now) {
@@ -264,7 +266,7 @@ fn merge_bytes(
     let (Some(base), Some(instance)) = (blobs.get(before)?, blobs.get(after)?) else {
         return Ok(None);
     };
-    let Some(format) = ConfigFormat::detect(Path::new(&file.path), pack) else {
+    let Some(format) = config_format(&file.path, pack) else {
         return Ok(None);
     };
     Ok(merge(format, &base, &instance, pack))
