@@ -412,6 +412,39 @@ describe('Console agrupado', () => {
     expect(await axeComponent(document.body)).toHaveNoViolations();
   });
 
+  it('rolar a lista não percorre de novo todas as linhas', async () => {
+    let reads = 0;
+    const problems = Array.from({ length: 2000 }, (_, i) => {
+      return Object.defineProperty(item({ text: `Problema ${String(i)}` }), 'id', {
+        get: () => {
+          reads += 1;
+          return i;
+        },
+      });
+    });
+    renderGrouped(
+      {},
+      {
+        console_grouped: (args: { request: unknown }) => ({
+          ...groupedView(args.request as GroupedRequest),
+          problems,
+          problemsTotal: problems.length,
+        }),
+      },
+    );
+    fireEvent.change(await showSelect(), { target: { value: 'problems' } });
+    const region = await screen.findByRole('region', {
+      name: 'Erros, avisos e stack traces do console',
+    });
+    await within(region).findByText('Problema 0');
+    expect(reads).toBeGreaterThanOrEqual(2000);
+    reads = 0;
+    region.scrollTop = 10_000;
+    fireEvent.scroll(region);
+    expect(within(region).getByText('Problema 505')).toBeDefined();
+    expect(reads).toBeLessThan(1_000);
+  });
+
   it('sem nada fora do teto, nenhum aviso', async () => {
     renderGrouped();
     fireEvent.change(await showSelect(), { target: { value: 'grouped' } });

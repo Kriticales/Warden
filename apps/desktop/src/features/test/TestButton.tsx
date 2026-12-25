@@ -39,7 +39,7 @@ import {
 } from './menu-items';
 import { useTestProfiles } from './profiles/api';
 import { DEFAULT_PROFILE, shortProfileName } from './profiles/text';
-import { isActive, useGame, useTestRun, useTestStore } from './store';
+import { useGame, useTestStore } from './store';
 
 export type TestButtonState = 'ready' | 'preparing' | 'running' | 'bisecting';
 
@@ -59,7 +59,9 @@ export function TestButton({ packId, pack }: HeaderSlotProps) {
   const { t } = useTranslation('teste');
   const { t: tBisect } = useTranslation('buscaDoCulpado');
   const game = useGame();
-  const run = useTestRun(packId);
+  // Só o que o botão mostra: o teste inteiro muda a cada lote do console.
+  const runStatus = useTestStore((store) => store.runs[packId]?.status);
+  const progress = useTestStore((store) => store.runs[packId]?.progress);
   const start = useTestStore((store) => store.start);
   const openTest = useOpenTest();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -75,12 +77,9 @@ export function TestButton({ packId, pack }: HeaderSlotProps) {
       : here.state === 'running'
         ? 'running'
         : 'preparing'
-    : isActive(run)
-      ? run?.status === 'running'
-        ? 'running'
-        : 'preparing'
+    : runStatus === 'preparing' || runStatus === 'running'
+      ? runStatus
       : 'ready';
-  const progress = run?.progress;
   const percent = progress?.total ? Math.min(100, (progress.current / progress.total) * 100) : null;
 
   const onMain = () => {

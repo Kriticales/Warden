@@ -276,6 +276,24 @@ describe('Console', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Linha 4 do jogo'));
   });
 
+  it('desenhar de novo sem linhas novas não percorre as 50.000 linhas', () => {
+    let reads = 0;
+    const lines = manyLines(50_000).map((line) => {
+      const { seq } = line;
+      return Object.defineProperty(line, 'seq', {
+        get: () => {
+          reads += 1;
+          return seq;
+        },
+      });
+    });
+    renderConsole({ lines });
+    reads = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar rolagem' }));
+    expect(screen.getByText('Rolagem pausada')).toBeDefined();
+    expect(reads).toBeLessThan(2_000);
+  });
+
   it('rolar para cima com a roda pausa; "Retomar rolagem" também retoma', () => {
     renderConsole({ lines: manyLines(100) });
     const log = theLog();

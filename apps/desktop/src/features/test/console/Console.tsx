@@ -15,6 +15,7 @@
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, Copy, Download, Pause, Play, Search, Square, TextSelect } from 'lucide-react';
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useId,
@@ -449,6 +450,10 @@ function ConsoleLog({
   const dragging = useRef(false);
   const opened = useRef(false);
 
+  // A troca desta função faz o virtualizador refazer as medidas de todas as linhas: ela só muda
+  // com `rows`. E tem de mudar com `rows`: no teto, o total de linhas é sempre o mesmo.
+  const getItemKey = useCallback((index: number) => rows[index]?.line.seq ?? index, [rows]);
+
   // O TanStack Virtual devolve funções que o React Compiler não memoiza; este componente fica
   // fora da compilação, o que é o esperado para a lista virtualizada.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -459,7 +464,7 @@ function ConsoleLog({
     overscan: OVERSCAN,
     paddingStart: LOG_PADDING,
     paddingEnd: LOG_PADDING,
-    getItemKey: (index) => rows[index]?.line.seq ?? index,
+    getItemKey,
     // Escondido (fora da tela), o navegador mede 0: a estimativa evita desenhar tudo de uma vez.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) || ROW_ESTIMATE,

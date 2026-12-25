@@ -3,8 +3,15 @@
  * menu ▾, tela do teste (preparação, jogo aberto, resultado), sessões anteriores, um jogo por
  * vez e fechar o Warden com o jogo aberto. Os critérios estão no nome de cada teste.
  */
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+} from '@tanstack/react-router';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -16,11 +23,12 @@ import type {
 } from '../../lib/ipc/bindings';
 import { deferred, ipcError, type Handler } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
-import { renderApp } from '../../test/render';
+import { renderApp, renderWithProviders } from '../../test/render';
 import { axePage } from '../../test/axe';
 import { makeTestSettingsView } from '../pack-editor/editor.fixtures';
 import { editorBackend } from '../pack-editor/testing';
-import { useTestStore } from './store';
+import { applyEvent, useTestStore } from './store';
+import { TestButton } from './TestButton';
 import {
   gameLine,
   makeGame,
@@ -106,6 +114,42 @@ describe('botão Testar do cabeçalho (CA-T13-08)', () => {
     expect(
       screen.getByText('Abrindo o jogo: 1.20.1 Forge 47.3.0, Java 17, 6 GB de memória.'),
     ).toBeDefined();
+  });
+
+  it('linhas novas no console, com o jogo já aberto, não desenham o cabeçalho de novo', async () => {
+    const { row } = withGame('running');
+    act(() => {
+      useTestStore.getState().adoptLiveConsole(row.id, []);
+    });
+    const onRender = vi.fn();
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => (
+          <Profiler id="testar" onRender={onRender}>
+            <TestButton packId={row.id} pack={row} />
+          </Profiler>
+        ),
+      }),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    });
+    renderWithProviders(<RouterProvider router={router} />);
+    const send = (event: OperationEvent) => {
+      act(() => {
+        useTestStore.setState((store) => {
+          const run = store.runs[row.id];
+          return run ? { runs: { ...store.runs, [row.id]: applyEvent(run, event) } } : {};
+        });
+      });
+    };
+    send({ type: 'console', lines: [gameLine('Primeira', { seq: 1 })] });
+    await screen.findByRole('button', { name: 'Jogo aberto: ver teste' });
+    onRender.mockClear();
+
+    for (let seq = 2; seq <= 21; seq += 1) {
+      send({ type: 'console', lines: [gameLine('Mais uma', { seq })] });
+    }
+    expect(useTestStore.getState().runs[row.id]?.lines).toHaveLength(21);
+    expect(onRender).not.toHaveBeenCalled();
   });
 
   it('"Ver último teste" no menu ▾ abre o resultado da última sessão, com "Por que travou" (CA-T13-06)', async () => {

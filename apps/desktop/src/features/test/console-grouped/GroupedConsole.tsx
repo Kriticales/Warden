@@ -15,7 +15,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Copy, ExternalLink } from 'lucide-react';
-import { useMemo, useRef, useState, type JSX } from 'react';
+import { useCallback, useMemo, useRef, useState, type JSX } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/button';
@@ -57,6 +57,20 @@ type Row =
   | { kind: 'item'; item: ItemView; group: string | null }
   | { kind: 'more'; key: string | null; remaining: number }
   | { kind: 'hidden'; count: number };
+
+/** A chave estável de uma linha da lista. */
+function rowKey(row: Row): string {
+  switch (row.kind) {
+    case 'group':
+      return `g:${row.row.group.key}`;
+    case 'item':
+      return `i:${String(row.item.id)}`;
+    case 'more':
+      return `m:${row.key ?? ''}`;
+    case 'hidden':
+      return `h:${String(row.count)}`;
+  }
+}
 
 export function GroupedConsole({
   packId,
@@ -216,18 +230,6 @@ export function GroupedConsole({
             );
         }
       }}
-      rowKey={(row) => {
-        switch (row.kind) {
-          case 'group':
-            return `g:${row.row.group.key}`;
-          case 'item':
-            return `i:${String(row.item.id)}`;
-          case 'more':
-            return `m:${row.key ?? ''}`;
-          case 'hidden':
-            return `h:${String(row.count)}`;
-        }
-      }}
     />
   );
 }
@@ -238,13 +240,20 @@ interface GroupedListProps {
   empty: string | null;
   loading: boolean;
   renderRow: (row: Row) => JSX.Element;
-  rowKey: (row: Row) => string;
 }
 
 /** A lista virtualizada (linhas com altura medida pelo navegador). */
-function GroupedList({ label, rows, empty, loading, renderRow, rowKey }: GroupedListProps) {
+function GroupedList({ label, rows, empty, loading, renderRow }: GroupedListProps) {
   const { t } = useTranslation('console');
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Só muda com `rows`: a troca desta função faz o virtualizador refazer todas as medidas.
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return row ? rowKey(row) : index;
+    },
+    [rows],
+  );
   // O TanStack Virtual devolve funções que o React Compiler não memoiza; este componente fica
   // fora da compilação, o que é o esperado para a lista virtualizada.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -253,10 +262,7 @@ function GroupedList({ label, rows, empty, loading, renderRow, rowKey }: Grouped
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (rows[index]?.kind === 'group' ? HEAD_ESTIMATE : ROW_ESTIMATE),
     overscan: 12,
-    getItemKey: (index) => {
-      const row = rows[index];
-      return row ? rowKey(row) : index;
-    },
+    getItemKey,
     // Escondido (fora da tela), o navegador mede 0: a estimativa evita desenhar tudo de uma vez.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) || ROW_ESTIMATE,
