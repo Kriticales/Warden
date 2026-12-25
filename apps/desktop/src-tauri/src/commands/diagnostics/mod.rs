@@ -5,7 +5,7 @@
 //!   também a verificação automática ao abrir a seção. Aparece nas Tarefas como "Verificar o
 //!   pack" ([`CHECK`]).
 //! - `diagnostics_report_get`: o último relatório, com os ignorados e a marca "ficou velho"
-//!   (o pack mudou depois dele).
+//!   (o pack, o Java ou os opcionais do teste mudaram depois dele).
 //! - `diagnostics_ignore`: "Ignorar este aviso neste pack" (grava em `.warden/project.toml`).
 //! - `diagnostics_crash_get`: "Por que travou" de uma sessão do Testar.
 //! - `diagnostics_dependency_find`: a correção "Adicionar dependência": o projeto da fonte
@@ -36,7 +36,7 @@ use warden_project::search::SourceId;
 use self::crash::CrashDiagnosis;
 use self::input::{CheckTarget, build_input, read_snapshot};
 use self::report::{
-    CheckPass, DiagnosticsReport, ItemNames, apply_ignored, load_report, read_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, apply_ignored, load_stored, read_ignored,
     modrinth_dependency_ids, report_finding, sort_findings, store_report, write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
@@ -44,6 +44,7 @@ use crate::error::AppError;
 use crate::events::PackArea;
 use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
+use crate::test_session::TestMode;
 
 /// Tipo da tarefa "Verificar o pack" (seção Problemas).
 pub(crate) const CHECK: OperationKind = OperationKind::new("diagnostics.check");
@@ -174,7 +175,7 @@ pub(crate) async fn check(
     pass: CheckPass,
     operation: Option<&OperationHandle>,
 ) -> Result<DiagnosticsReport, AppError> {
-    let target = CheckTarget::next_test(state, pack_id)?;
+    let target = CheckTarget::next_test(state, pack_id, TestMode::Normal)?;
     check_test(state, pack_id, &target, pass, operation).await
 }
 
@@ -186,6 +187,8 @@ pub(crate) async fn check_test(
     pass: CheckPass,
     operation: Option<&OperationHandle>,
 ) -> Result<DiagnosticsReport, AppError> {
+    // Antes de ler o resto: uma escolha mudada no meio da verificação deixa o relatório velho.
+    let setup = target.setup()?;
     let snapshot = read_snapshot(state, pack_id, operation).await?;
     let built = build_input(state, target, &snapshot, pass.domain()).await?;
     let item_count = snapshot
@@ -268,7 +271,7 @@ pub(crate) async fn check_test(
     };
     sort_findings(&mut report.findings);
     apply_ignored(&mut report.findings, &read_ignored(&snapshot.root));
-    store_report(state.paths.data_dir(), pack_id, &report);
+    store_report(state.paths.data_dir(), pack_id, &report, Some(setup));
     // A nota de Meus packs acompanha a verificação, mesmo quando o pré-teste barra o teste (D-08).
     crate::commands::health::refresh_logged(state, pack_id);
     tracing::info!(
@@ -305,12 +308,29 @@ async fn dependency_names(
 /// O último relatório, com os ignorados de agora e a marca de velho.
 fn last_report(state: &AppState, pack_id: PackId) -> Result<Option<DiagnosticsReport>, AppError> {
     let root = pack_root(state, pack_id)?;
-    let Some(mut report) = load_report(state.paths.data_dir(), pack_id) else {
+    let Some(stored) = load_stored(state.paths.data_dir(), pack_id) else {
         return Ok(None);
     };
+    let mut report = stored.report;
     apply_ignored(&mut report.findings, &read_ignored(&root));
-    report.stale = report.pack_hash.is_none() || report.pack_hash != current_pack_hash(&root);
+    report.stale = report.pack_hash.is_none()
+        || report.pack_hash != current_pack_hash(&root)
+        || stored
+            .setup
+            .is_some_and(|setup| setup_changed(state, pack_id, &setup));
     Ok(Some(report))
+}
+
+/// Se o próximo teste no mesmo modo, com o perfil ativo, usaria outro Java ou outras escolhas de
+/// opcionais. Ajustes ilegíveis contam como mudança: verificar de novo mostra o erro deles.
+fn setup_changed(state: &AppState, pack_id: PackId, checked: &CheckSetup) -> bool {
+    match CheckTarget::next_test(state, pack_id, checked.mode).and_then(|target| target.setup()) {
+        Ok(current) => current != *checked,
+        Err(error) => {
+            tracing::warn!(code = %error.code, "ajustes do teste ilegíveis; relatório dado como velho");
+            true
+        }
+    }
 }
 
 /// O resumo do pack agora (o mesmo do Testar: `pack.toml` e o índice; também da nota de

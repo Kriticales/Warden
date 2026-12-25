@@ -23,6 +23,7 @@ use warden_project::dedup::{CrossIdentity, same_across};
 use warden_project::inventory::{InventoryItem, ItemKind, ItemSource, ItemState};
 use warden_project::search::SourceId;
 
+use super::report::CheckSetup;
 use crate::commands::graph::{existing, jar_locations, read_jars};
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
@@ -78,11 +79,15 @@ impl CheckTarget {
         }
     }
 
-    /// O próximo teste normal do pack, com o perfil ativo ("Verificar agora").
-    pub(crate) fn next_test(state: &AppState, pack_id: PackId) -> Result<Self, AppError> {
+    /// O próximo teste do pack num modo, com o perfil ativo ("Verificar agora": o normal).
+    pub(crate) fn next_test(
+        state: &AppState,
+        pack_id: PackId,
+        mode: TestMode,
+    ) -> Result<Self, AppError> {
         Ok(Self::of_test(
             &InstanceDirs::for_pack(&state.paths, pack_id),
-            TestMode::Normal,
+            mode,
             &crate::test_profiles::resolve(state, pack_id, None)?,
         ))
     }
@@ -97,21 +102,38 @@ impl CheckTarget {
         self.mode == TestMode::AsPlayer
     }
 
-    /// Os opcionais ligados: as escolhas do perfil ou, sem elas, as gravadas na instância. O
+    /// As escolhas dos opcionais: as do perfil ou, sem elas, as gravadas na instância. `None`: o
     /// packwiz-installer sem janela (`-g`) liga todos.
-    fn optionals(&self, snapshot: &PackSnapshot) -> Result<OptionalChoices, AppError> {
+    fn choices(&self) -> Result<Option<OptionalChoices>, AppError> {
         if self.as_player() {
-            let paths = snapshot.metafiles.values();
-            return Ok(OptionalChoices::all_enabled(
-                paths.map(|meta| meta.index_path.as_str()),
-            ));
+            return Ok(None);
         }
         if let Some(choices) = &self.profile.optionals {
-            return Ok(OptionalChoices {
+            return Ok(Some(OptionalChoices {
                 choices: choices.clone(),
-            });
+            }));
         }
-        OptionalChoices::load(&self.dirs.state_dir).map_err(|error| AppError::from_domain(&error))
+        OptionalChoices::load(&self.dirs.state_dir)
+            .map(Some)
+            .map_err(|error| AppError::from_domain(&error))
+    }
+
+    /// Os opcionais ligados neste teste.
+    fn optionals(&self, snapshot: &PackSnapshot) -> Result<OptionalChoices, AppError> {
+        Ok(self.choices()?.unwrap_or_else(|| {
+            let paths = snapshot.metafiles.values();
+            OptionalChoices::all_enabled(paths.map(|meta| meta.index_path.as_str()))
+        }))
+    }
+
+    /// O que o resultado usa deste teste e fica fora do pack, para saber se o relatório ficou
+    /// velho.
+    pub(crate) fn setup(&self) -> Result<CheckSetup, AppError> {
+        Ok(CheckSetup {
+            mode: self.mode,
+            java: self.profile.java.clone(),
+            optionals: self.choices()?.map(|optionals| optionals.choices),
+        })
     }
 
     /// As ferramentas do jogador que este teste deixa de fora (o Crash Assistant no teste

@@ -4,13 +4,16 @@
  *
  * Regra do disco como verdade: sem atualização otimista. As escritas do pack invalidam a área
  * do inventário (e a linha do pack, que mostra as alterações não salvas); as escolhas da
- * instância não mudam o pack e só invalidam a própria query.
+ * instância não mudam o pack: invalidam a própria query, o relatório de Problemas (a verificação
+ * confere os opcionais ligados) e a nota de saúde.
  */
 import { useQuery } from '@tanstack/react-query';
 
 import { commands, type OptionSettings, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import { diagnosticsKeys } from '../../diagnostics/api';
+import { healthKeys } from '../../diagnostics/health/api';
 import { packsKeys } from '../../packs/api';
 
 export const optionKeys = {
@@ -62,6 +65,12 @@ export function useOptionalChoices(packId: PackId, enabled = true) {
 export function useSetOptionalChoices(packId: PackId) {
   return useCommandMutation(
     (choices: Record<string, boolean>) => commands.instanceSetOptionalChoices(packId, choices),
-    { invalidates: [optionKeys.choices(packId)] },
+    {
+      invalidates: [
+        optionKeys.choices(packId),
+        diagnosticsKeys.report(packId),
+        healthKeys.pack(packId),
+      ],
+    },
   );
 }

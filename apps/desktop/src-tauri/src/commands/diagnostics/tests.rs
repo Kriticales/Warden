@@ -611,6 +611,98 @@ async fn java_da_verificacao_e_o_do_perfil_ativo() {
     }
 }
 
+/// Se o relatório gravado ficou velho.
+fn is_stale(state: &AppState, pack: PackId) -> bool {
+    last_report(state, pack).unwrap().unwrap().stale
+}
+
+/// Cria um perfil com os campos do Padrão mudados por `change` e o torna o ativo.
+fn activate_profile(
+    state: &AppState,
+    pack: PackId,
+    name: &str,
+    change: impl FnOnce(&mut crate::test_profiles::ProfileFields),
+) {
+    let mut fields = crate::test_profiles::resolve(state, pack, Some("default"))
+        .unwrap()
+        .fields;
+    change(&mut fields);
+    let profile = crate::test_profiles::create_profile(state, pack, name, fields).unwrap();
+    crate::test_profiles::select_profile(state, pack, &profile.id).unwrap();
+}
+
+/// O relatório depende dos opcionais ligados no teste, que ficam fora do pack: mudar a escolha
+/// da instância, ou trocar para um perfil com outra, deixa o relatório velho. Desfazer a mudança
+/// ou verificar de novo o deixa valendo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mudar_um_opcional_do_teste_deixa_o_relatorio_velho() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+
+    let mut choices = warden_instance::OptionalChoices::default();
+    choices.set(path, true);
+    choices.save(&dirs.state_dir).unwrap();
+    assert!(is_stale(&state, pack), "opcional ligado na instância");
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+
+    activate_profile(&state, pack, "Sem Sodium", |fields| {
+        fields.optionals = Some(BTreeMap::from([(path.to_owned(), false)]));
+    });
+    assert!(is_stale(&state, pack), "opcional desligado no perfil ativo");
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+    assert!(!is_stale(&state, pack), "de volta ao perfil conferido");
+}
+
+/// O relatório também depende do Java do perfil ativo; o que não muda o resultado (a memória)
+/// não o deixa velho.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mudar_o_java_do_teste_deixa_o_relatorio_velho() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+
+    activate_profile(&state, pack, "Mais memória", |fields| {
+        fields.memory = crate::settings::TestMemory::Fixed { mb: 4096 };
+    });
+    assert!(!is_stale(&state, pack), "só a memória mudou");
+
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert!(is_stale(&state, pack));
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+}
+
+/// Relatório de uma versão anterior, sem o registro dos ajustes do teste: não fica velho só por
+/// isso (o pack continua o mesmo).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relatorio_antigo_sem_os_ajustes_do_teste_continua_valendo() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+
+    // O arquivo da versão anterior é o relatório como a interface o recebe.
+    let file = super::report::reports_dir(state.paths.data_dir()).join(format!("{pack}.json"));
+    fs::write(&file, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert_eq!(last_report(&state, pack).unwrap(), Some(report));
+}
+
 /// Roda a "Verificação final" pelo gancho do Testar, com as pastas, o modo e o perfil do teste
 /// (`None`: o ativo).
 async fn final_check(
@@ -691,8 +783,23 @@ async fn como_o_jogador_confere_a_instancia_limpa_com_todos_os_opcionais() {
     assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
     assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
 
-    // O teste normal não leva o opcional desligado: a dependência falta mesmo.
+    // O relatório vale para o modo dele: as escolhas dos opcionais, que esse modo ignora, não o
+    // deixam velho; o Java do perfil, sim.
+    assert!(!report.stale);
     let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let mut choices = warden_instance::OptionalChoices::default();
+    choices.set("mods/sodium.pw.toml", true);
+    choices.save(&dirs.state_dir).unwrap();
+    assert!(!is_stale(&state, pack));
+    warden_instance::OptionalChoices::default()
+        .save(&dirs.state_dir)
+        .unwrap();
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert!(is_stale(&state, pack));
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+
+    // O teste normal não leva o opcional desligado: a dependência falta mesmo.
     let error = final_check(&state, pack, &root, &dirs, TestMode::Normal, None)
         .await
         .unwrap_err();
