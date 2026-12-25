@@ -367,6 +367,30 @@ describe('Busca em todas as configs com "Só o que mudou do padrão" (C-05 + C-0
     expect(screen.getByRole('treeitem', { name: /chunks/ })).toBeDefined();
     expect(await axePage(document.body)).toHaveNoViolations();
   });
+
+  it('se a lista dos alterados falha, o filtro avisa em vez de contar 0', async () => {
+    const user = userEvent.setup();
+    let broken = true;
+    const { url } = setup({
+      config_search: (args) =>
+        broken && args.onlyChanged
+          ? ipcError(makeAppError(undefined, { detail: 'disco' }))
+          : answer(args),
+    });
+    renderApp(`${url}/configs`);
+    await screen.findByRole('treeitem', { name: /chunks/ }, { timeout: 10_000 });
+    const filter = screen.getByRole('button', { name: /Só o que mudou do padrão/ });
+    await user.click(filter);
+    await screen.findByText('Não foi possível listar o que mudou do padrão.');
+    expect(filter.textContent).toBe('Só o que mudou do padrão');
+    expect(screen.queryByText('Nenhum arquivo com esses filtros.')).toBeNull();
+    expect(await axePage(document.body)).toHaveNoViolations();
+
+    broken = false;
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await screen.findByRole('treeitem', { name: /chunks/ });
+    expect(filter.textContent).toContain('1');
+  });
 });
 
 describe('Restaurar padrão em Problemas (T14, CA-T14-10)', () => {

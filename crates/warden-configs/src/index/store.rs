@@ -159,12 +159,15 @@ impl ConfigIndex {
             truncated: false,
             mods: Vec::new(),
         };
-        // Sem texto, só o filtro "Só o que mudou do padrão" lista alguma coisa: todas as chaves
-        // alteradas.
+        // Sem texto, só o filtro "Só o que mudou do padrão" lista alguma coisa: todos os arquivos
+        // com chave alterada, com uma chave de amostra cada um. Os limites são da lista de
+        // resultados na tela; aqui, cortar esconderia arquivos do filtro (CA-T12-09).
         let compiled = CompiledQuery::new(&query.text);
-        if compiled.is_none() && !query.only_changed {
-            return Some(results);
-        }
+        let (max_hits, max_hits_per_file) = match (&compiled, query.only_changed) {
+            (Some(_), _) => (query.max_hits, query.max_hits_per_file),
+            (None, true) => (usize::MAX, 1),
+            (None, false) => return Some(results),
+        };
         let mut matcher = new_matcher();
         let mut mods: BTreeMap<&str, u32> = BTreeMap::new();
         let mut scored: Vec<Scored<'_>> = Vec::new();
@@ -215,7 +218,7 @@ impl ConfigIndex {
                 hits,
             })
             .collect();
-        let mut budget = query.max_hits;
+        let mut budget = max_hits;
         for (_, path, file, mut hits) in scored {
             let total = u32::try_from(hits.len()).unwrap_or(u32::MAX);
             results.total_hits = results.total_hits.saturating_add(total);
@@ -226,7 +229,7 @@ impl ConfigIndex {
             }
             // Os melhores do arquivo, mostrados na ordem das linhas.
             hits.sort_by(|a, b| b.1.score.cmp(&a.1.score).then(a.0.line.cmp(&b.0.line)));
-            let keep = hits.len().min(query.max_hits_per_file).min(budget);
+            let keep = hits.len().min(max_hits_per_file).min(budget);
             if keep < hits.len() {
                 results.truncated = true;
             }
@@ -489,6 +492,30 @@ mod tests {
             .flat_map(|g| g.hits.iter().map(|h| h.changed))
             .collect();
         assert_eq!(marked.iter().filter(|c| **c).count(), 2);
+    }
+
+    #[test]
+    fn so_o_filtro_lista_todos_os_arquivos_alterados() {
+        // CA-T12-09 (ui-configs-7): sem texto, o filtro mostra os arquivos alterados. Os limites
+        // da busca (500 resultados, 50 por arquivo) não podem esconder nenhum.
+        let text = lines(60, "# Default: 99\nchave");
+        let paths: Vec<String> = (10..22).map(|n| format!("config/mod{n}.toml")).collect();
+        let files: Vec<(&str, &str)> = paths
+            .iter()
+            .map(|path| (path.as_str(), text.as_str()))
+            .collect();
+        let index = index_with(&files);
+        let found = search(&index, &SearchQuery::new("").only_changed(true));
+        let listed: Vec<&str> = found.groups.iter().map(|g| g.path.as_str()).collect();
+        assert_eq!(listed, paths);
+        // Uma chave de amostra por arquivo, com o total de verdade.
+        assert!(
+            found
+                .groups
+                .iter()
+                .all(|g| (g.hits.len(), g.total) == (1, 60))
+        );
+        assert_eq!((found.total_hits, found.total_files), (720, 12));
     }
 
     #[test]

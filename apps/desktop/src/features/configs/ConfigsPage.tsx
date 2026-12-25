@@ -203,10 +203,12 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     asked.line === undefined ? null : { line: asked.line, request: asked.request };
 
   // "Mudou do padrão": os arquivos com alguma chave diferente do padrão (pelo índice da busca).
+  // `null` enquanto não se sabe (sem resposta ou com erro): nunca "nenhum mudou".
   const changed = useConfigSearch(packId, searchOrigin, '', null, true, true);
+  const changedGroups = changed.isError ? undefined : changed.data?.results?.groups;
   const changedPaths = useMemo(
-    () => new Set((changed.data?.results?.groups ?? []).map((group) => group.path)),
-    [changed.data],
+    () => (changedGroups ? new Set(changedGroups.map((group) => group.path)) : null),
+    [changedGroups],
   );
 
   // As alterações não salvas do editor aberto; a referência é para a guarda ler o valor atual.
@@ -300,7 +302,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   });
   const groups = groupFiles(filtered, view);
   const onlyTestCount = files.filter((entry) => entry.place === 'test').length;
-  const changedCount = files.filter((entry) => changedPaths.has(entry.path)).length;
+  const changedCount = changedPaths
+    ? files.filter((entry) => changedPaths.has(entry.path)).length
+    : null;
   const filtering = onlyChanged || (onlyDiffers && view !== 'pack');
 
   const go = (next: View, nextPath: string | null = path, line?: number) => {
@@ -639,7 +643,20 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               {overview.data.truncated ? (
                 <p className="ctree__note">{t('arvore.cortada', { max: '20.000' })}</p>
               ) : null}
-              {filtering && filtered.length === 0 ? (
+              {onlyChanged && changedPaths === null ? (
+                changed.isError ? (
+                  <ErrorPanel
+                    compact
+                    title={t('filtros.mudouErro')}
+                    error={changed.error}
+                    onRetry={() => {
+                      void changed.refetch();
+                    }}
+                  />
+                ) : (
+                  <LoadingState label={t('carregando')} />
+                )
+              ) : filtering && filtered.length === 0 ? (
                 <p className="ctree__note">{t('filtros.nenhum')}</p>
               ) : (
                 <PlacesTree

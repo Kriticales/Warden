@@ -29,6 +29,7 @@ export const configs = {
     difereCurto: 'Diferente do pack',
     difereDica: 'Só arquivos em que o teste local está diferente do pack',
     nenhum: 'Nenhum arquivo com esses filtros.',
+    mudouErro: 'Não foi possível listar o que mudou do padrão.',
   },
   grupos: {
     pack: 'No pack',

@@ -155,7 +155,8 @@ pub struct SearchQuery {
     /// "Só deste mod": só os arquivos com este id.
     pub mod_id: Option<String>,
     /// "Só o que mudou do padrão" (C-06): só as chaves diferentes do padrão que o arquivo
-    /// informa. Com o texto vazio, lista todas elas.
+    /// informa. Com o texto vazio, lista todos os arquivos que têm alguma, sem os limites
+    /// abaixo: um resultado por arquivo, com o `total` dele.
     pub only_changed: bool,
     /// Máximo de resultados devolvidos ao todo.
     pub max_hits: usize,

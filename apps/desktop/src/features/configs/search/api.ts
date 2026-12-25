@@ -67,8 +67,8 @@ export const searchKeys = {
 /**
  * Busca `query` (já com a espera da última tecla) na origem. Busca vazia só prepara o índice
  * e devolve a situação dele (a tela chama ao abrir), a não ser com "Só o que mudou do padrão"
- * (C-06), que então lista todas as chaves alteradas. Enquanto a próxima resposta não chega, a
- * anterior continua na tela.
+ * (C-06), que então lista todos os arquivos com chave alterada (um resultado de cada, com o
+ * total). Enquanto a próxima resposta não chega, a anterior continua na tela.
  */
 export function useConfigSearch(
   packId: PackId,
