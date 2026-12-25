@@ -165,7 +165,9 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
    direita. O `border-image` leva a linha de baixo aos dois lados da área principal (que corta a
    sobra) sem tirar o título da coluna de conteúdo. Falta de espaço: o resumo encolhe primeiro
    (largura 0 que cresce); se título e ações ainda não couberem, as ações descem de linha, e com um
-   título que ocupa a linha toda o resumo também. */
+   título que ocupa a linha toda o resumo também.
+   Aqui e no nome das seções do menu o corte é `overflow: clip`, não `hidden`: na tela é igual, mas o
+   WebDriver do WebKitGTK (E2E) devolve vazio o texto de um elemento com `hidden`. */
 .pagehead {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
   min-height: var(--size-page-head); padding-block: var(--space-2); margin-bottom: var(--space-5);
@@ -179,7 +181,7 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
 .pagehead__title--sans { font-family: var(--font-ui); font-weight: var(--font-weight-extrabold); letter-spacing: 0; text-shadow: none; }
 .pagehead__line .pagehead__title { min-width: 0; overflow-wrap: anywhere; }
 .pagehead__sub { margin-top: var(--space-1); color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--text-sm--line-height); max-width: 80ch; }
-.pagehead__line .pagehead__sub { flex: 1 1 0; width: 0; min-width: var(--space-16); max-width: none; margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pagehead__line .pagehead__sub { flex: 1 1 0; width: 0; min-width: var(--space-16); max-width: none; margin-top: 0; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }
 .pagehead__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; margin-left: auto; }
 .back-link { margin-bottom: var(--space-2); }
 .pagehead > .back-link { flex: 1 0 100%; margin-bottom: 0; }
@@ -571,7 +573,7 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
   height: 44px; padding: 0 var(--space-3); color: var(--color-text-2); text-decoration: none;
 }
 .secmenu__item .icon { grid-row: 1; color: var(--color-text-3); }
-.secmenu__name { grid-column: 2; font-family: var(--font-display); font-weight: var(--font-weight-medium); font-size: var(--text-md); line-height: var(--text-md--line-height); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.secmenu__name { grid-column: 2; font-family: var(--font-display); font-weight: var(--font-weight-medium); font-size: var(--text-md); line-height: var(--text-md--line-height); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); white-space: nowrap; overflow: clip; text-overflow: ellipsis; }
 .secmenu__item .count { grid-column: 3; grid-row: 1; }
 .secmenu__item:hover, .secmenu__item.is-hover { background: var(--color-surface-2); color: var(--color-text); }
 .secmenu__item:hover .icon { color: var(--color-text-2); }
