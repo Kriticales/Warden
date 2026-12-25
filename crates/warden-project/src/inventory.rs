@@ -173,17 +173,25 @@ pub(crate) fn item_not_found(path: &str) -> Error {
 
 /// Monta o inventário. Só falha se o `pack.toml` não puder ser lido ([`Code::InvalidPack`]);
 /// metafile inválido, índice ilegível e falta de internet nunca derrubam a lista.
+///
+/// Quem segura a trava do pack não passa o cliente: chama [`read_inventory`] com ela e
+/// [`enrich_inventory`] depois de soltá-la (ADR-0078).
 pub async fn inventory(root: &Path, modrinth: Option<&ModrinthClient>) -> Result<Inventory> {
-    let mut scan = scan(root)?;
+    let mut inventory = read_inventory(root)?;
     if let Some(client) = modrinth {
-        enrich(&mut scan.inventory.items, client).await;
+        enrich_inventory(&mut inventory, client).await;
     }
-    for item in &mut scan.inventory.items {
-        if item.version.is_none() {
-            item.version = item.file_name.as_deref().map(readable_file_version);
-        }
+    Ok(inventory)
+}
+
+/// O inventário só com o que está no disco: a versão é o nome do arquivo, sem resumo nem ícone.
+/// Falha como [`inventory`].
+pub fn read_inventory(root: &Path) -> Result<Inventory> {
+    let mut inventory = scan(root)?.inventory;
+    for item in &mut inventory.items {
+        item.version = item.file_name.as_deref().map(readable_file_version);
     }
-    Ok(scan.inventory)
+    Ok(inventory)
 }
 
 /// Lê o pack do disco: índice, metafiles e arquivos fora do índice.
@@ -452,8 +460,10 @@ fn local_item(path: &str, kind: ItemKind, state: ItemState) -> InventoryItem {
     }
 }
 
-/// Acrescenta versão legível, resumo e ícone aos itens do Modrinth. Nunca falha.
-async fn enrich(items: &mut [InventoryItem], client: &ModrinthClient) {
+/// Completa os itens do Modrinth com o número da versão, o resumo e o ícone (cache primeiro).
+/// Usa a rede e não lê o pack. Nunca falha: o que não vier fica como [`read_inventory`] deixou.
+pub async fn enrich_inventory(inventory: &mut Inventory, client: &ModrinthClient) {
+    let items = &mut inventory.items;
     let is_modrinth =
         |item: &InventoryItem| item.source == ItemSource::Modrinth && item.state == ItemState::Ok;
     let project_ids: Vec<String> = items
@@ -487,7 +497,8 @@ async fn enrich(items: &mut [InventoryItem], client: &ModrinthClient) {
     }
 }
 
-/// Projetos do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
+/// Projetos do Modrinth pelo ID: cliente (cache primeiro); sem rede, ou se ela falhou há pouco,
+/// só o cache.
 pub(crate) async fn modrinth_projects(
     client: &ModrinthClient,
     ids: &[String],
@@ -495,16 +506,19 @@ pub(crate) async fn modrinth_projects(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let projects = match client.projects(ids, None).await {
-        Ok(projects) => projects,
-        Err(_) => match client.cache() {
-            Some(cache) => cache
-                .projects(ids)
-                .await
-                .map(|found| found.into_iter().map(|cached| cached.value).collect())
-                .unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.projects(ids, None).await.ok()
+    };
+    let projects = match (answer, client.cache()) {
+        (Some(projects), _) => projects,
+        (None, Some(cache)) => cache
+            .projects(ids)
+            .await
+            .map(|found| found.into_iter().map(|cached| cached.value).collect())
+            .unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     projects
         .into_iter()
@@ -512,7 +526,8 @@ pub(crate) async fn modrinth_projects(
         .collect()
 }
 
-/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
+/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, ou se ela falhou há pouco,
+/// só o cache.
 pub(crate) async fn modrinth_versions(
     client: &ModrinthClient,
     ids: &[String],
@@ -520,12 +535,15 @@ pub(crate) async fn modrinth_versions(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let versions = match client.versions(ids, None).await {
-        Ok(versions) => versions,
-        Err(_) => match client.cache() {
-            Some(cache) => cache.versions(ids, false).await.unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.versions(ids, None).await.ok()
+    };
+    let versions = match (answer, client.cache()) {
+        (Some(versions), _) => versions,
+        (None, Some(cache)) => cache.versions(ids, false).await.unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     versions
         .into_iter()

@@ -9,10 +9,12 @@
 //!
 //! O relatório fica só em memória: a CurseForge não permite guardar as respostas (SPEC T10) e o
 //! do Modrinth é refeito em duas requisições. Finos: validam, pegam a trava do pack e chamam a
-//! `warden-project`.
+//! `warden-project`. A trava só fica presa nas etapas de disco, nunca durante as consultas
+//! (ADR-0078).
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,13 +23,16 @@ use tauri::{AppHandle, State};
 use warden_core::{CancellationToken, PackId};
 use warden_project::ProjectErrorCode;
 use warden_project::updates::{
-    AppliedUpdates, ModUpdateReport, UpdateContext, UpdatePlan, UpdateSelection,
+    AppliedUpdates, CheckBase, CheckTarget, ModUpdateReport, UpdateContext, UpdatePlan,
+    UpdateSelection, fetch_updates, read_check, read_plan, read_updates, reconcile, run_check,
+    run_plan, write_updates,
 };
 
 use super::inventory::{curseforge, notify_changed, pack_root, packwiz};
 use crate::error::AppError;
 use crate::events::PackArea;
-use crate::operations::OperationKind;
+use crate::locks::PackReadGuard;
+use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
 
 /// "Verificar atualizações" pedido pelo usuário.
@@ -38,6 +43,8 @@ pub(crate) const APPLY: OperationKind = OperationKind::new("updates.apply");
 #[derive(Debug)]
 struct Cached {
     report: ModUpdateReport,
+    /// O Minecraft e os loaders da consulta: o relatório só vale para eles.
+    target: CheckTarget,
     at: Instant,
 }
 
@@ -59,15 +66,44 @@ impl UpdateReports {
         reports.get(&pack).map(|cached| cached.at.elapsed())
     }
 
-    fn put(&self, pack: PackId, report: ModUpdateReport) {
+    /// O último relatório e o alvo com que foi feito.
+    fn checked(&self, pack: PackId) -> Option<(ModUpdateReport, CheckTarget)> {
+        let reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        reports
+            .get(&pack)
+            .map(|cached| (cached.report.clone(), cached.target.clone()))
+    }
+
+    /// Guarda o relatório de uma verificação, acertado com o pack de agora ([`reconcile`]), e o
+    /// devolve. Quem chama segura a trava do pack desde a leitura de `now`: uma gravação entre as
+    /// duas deixaria aqui um relatório velho.
+    fn put(&self, pack: PackId, report: ModUpdateReport, now: &CheckBase) -> ModUpdateReport {
         let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = reports
+            .get(&pack)
+            .filter(|cached| cached.target == *now.target())
+            .map(|cached| &cached.report);
+        let report = reconcile(report, now, previous);
         reports.insert(
             pack,
             Cached {
-                report,
+                report: report.clone(),
+                target: now.target().clone(),
                 at: Instant::now(),
             },
         );
+        report
+    }
+
+    /// Esquece o relatório se ele não é do Minecraft e dos loaders de agora (`now`).
+    fn discard_outdated(&self, pack: PackId, now: &CheckTarget) {
+        let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        if reports
+            .get(&pack)
+            .is_some_and(|cached| cached.target != *now)
+        {
+            reports.remove(&pack);
+        }
     }
 
     fn update(&self, pack: PackId, change: impl FnOnce(&mut ModUpdateReport)) {
@@ -120,6 +156,14 @@ pub(crate) async fn updates_check(
     pack_id: PackId,
     trigger: CheckTrigger,
 ) -> Result<Option<ModUpdateReport>, AppError> {
+    check_impl(&state, pack_id, trigger).await
+}
+
+pub(crate) async fn check_impl(
+    state: &AppState,
+    pack_id: PackId,
+    trigger: CheckTrigger,
+) -> Result<Option<ModUpdateReport>, AppError> {
     let settings = state.settings.get();
     if trigger == CheckTrigger::Auto
         && !auto_check_due(
@@ -129,39 +173,65 @@ pub(crate) async fn updates_check(
     {
         return Ok(state.update_reports.get(pack_id));
     }
-    let curseforge = curseforge(&state)?;
+    let curseforge = curseforge(state)?;
     let handle = (trigger == CheckTrigger::Manual)
         .then(|| state.operations.start(CHECK, Some(pack_id), true));
-    let result = async {
-        let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
-        let token = handle
-            .as_ref()
-            .map_or_else(CancellationToken::new, |handle| handle.token().clone());
-        let context = UpdateContext {
-            modrinth: &state.modrinth,
-            curseforge: Some(&curseforge),
-            prereleases: settings.show_prerelease_versions,
-        };
-        let report = warden_project::updates::check(&root, &context, Some(&token))
-            .await
-            .map_err(domain)?;
+    let context = UpdateContext {
+        modrinth: &state.modrinth,
+        curseforge: Some(&curseforge),
+        prereleases: settings.show_prerelease_versions,
+    };
+    let result = check_pack(state, pack_id, &context, handle.as_ref()).await;
+    let report = match handle {
+        Some(handle) => handle.finish(result),
+        None => result,
+    }?;
+    // "Manutenção" da nota de saúde usa as datas das versões (D-08).
+    crate::commands::health::refresh_logged(state, pack_id);
+    Ok(Some(report))
+}
+
+/// Quantas vezes a verificação consulta quando o Minecraft ou o loader muda durante a consulta.
+const CHECK_ROUNDS: usize = 2;
+
+/// Lê o pack, consulta sem a trava e guarda o relatório acertado com o pack relido.
+async fn check_pack(
+    state: &AppState,
+    pack_id: PackId,
+    context: &UpdateContext<'_>,
+    handle: Option<&OperationHandle>,
+) -> Result<ModUpdateReport, AppError> {
+    let token = handle.map_or_else(CancellationToken::new, |handle| handle.token().clone());
+    let mut base = {
+        let _lock = read_lock(state, pack_id, handle).await?;
+        read_check(&pack_root(state, pack_id)?).map_err(domain)?
+    };
+    for _ in 0..CHECK_ROUNDS {
+        let report = run_check(&base, context, Some(&token)).await;
         // Cancelada, a verificação deixaria tudo em "Não foi possível verificar": não guarda.
         if token.is_cancelled() {
             return Err(AppError::cancelled());
         }
-        Ok(report)
+        let _lock = read_lock(state, pack_id, handle).await?;
+        let now = read_check(&pack_root(state, pack_id)?).map_err(domain)?;
+        if now.target() == base.target() {
+            return Ok(state.update_reports.put(pack_id, report, &now));
+        }
+        base = now;
     }
-    .await;
-    let result = match handle {
-        Some(handle) => handle.finish(result),
-        None => result,
-    };
-    let report = result?;
-    state.update_reports.put(pack_id, report.clone());
-    // "Manutenção" da nota de saúde usa as datas das versões (D-08).
-    crate::commands::health::refresh_logged(&state, pack_id);
-    Ok(Some(report))
+    Err(AppError::new(ProjectErrorCode::PackChangedMeanwhile))
+}
+
+/// A trava de leitura da verificação: a manual aparece em Tarefas e pode ser cancelada na espera.
+async fn read_lock(
+    state: &AppState,
+    pack_id: PackId,
+    handle: Option<&OperationHandle>,
+) -> Result<PackReadGuard, AppError> {
+    match handle {
+        Some(handle) => state.locks.read_cancellable(pack_id, handle).await,
+        None => Ok(state.locks.read(pack_id).await),
+    }
 }
 
 /// A revisão de um ou mais itens com atualização disponível.
@@ -172,18 +242,26 @@ pub(crate) async fn updates_plan(
     pack_id: PackId,
     paths: Vec<String>,
 ) -> Result<UpdatePlan, AppError> {
-    let report = report_for(&state, pack_id)?;
-    let curseforge = curseforge(&state)?;
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
+    plan_impl(&state, pack_id, &paths).await
+}
+
+pub(crate) async fn plan_impl(
+    state: &AppState,
+    pack_id: PackId,
+    paths: &[String],
+) -> Result<UpdatePlan, AppError> {
+    let (report, _) = report_for(state, pack_id)?;
+    let curseforge = curseforge(state)?;
+    let base = {
+        let _lock = state.locks.read(pack_id).await;
+        read_plan(&pack_root(state, pack_id)?, &report, paths).map_err(domain)?
+    };
     let context = UpdateContext {
         modrinth: &state.modrinth,
         curseforge: Some(&curseforge),
         prereleases: state.settings.get().show_prerelease_versions,
     };
-    warden_project::updates::plan(&root, &report, &paths, &context, None)
-        .await
-        .map_err(domain)
+    Ok(run_plan(&base, &context, None).await)
 }
 
 /// Atualiza os itens escolhidos para as versões que a revisão mostrou. Com mais de um item,
@@ -196,16 +274,41 @@ pub(crate) async fn updates_apply(
     pack_id: PackId,
     selections: Vec<UpdateSelection>,
 ) -> Result<AppliedUpdates, AppError> {
+    let applied = apply_impl(&state, pack_id, &selections).await?;
+    notify_changed(&app, pack_id, vec![PackArea::Inventory]);
+    Ok(applied)
+}
+
+pub(crate) async fn apply_impl(
+    state: &AppState,
+    pack_id: PackId,
+    selections: &[UpdateSelection],
+) -> Result<AppliedUpdates, AppError> {
     if selections.is_empty() {
         return Err(AppError::new(ProjectErrorCode::InvalidInput).with_param("field", "selections"));
     }
-    let report = report_for(&state, pack_id)?;
-    let cli = packwiz(&state)?;
-    let curseforge = curseforge(&state)?;
+    let (report, target) = report_for(state, pack_id)?;
+    let cli = packwiz(state)?;
+    let curseforge = curseforge(state)?;
     let handle = state.operations.start(APPLY, Some(pack_id), false);
+    let context = UpdateContext {
+        modrinth: &state.modrinth,
+        curseforge: Some(&curseforge),
+        prereleases: state.settings.get().show_prerelease_versions,
+    };
     let result = async {
+        let base = {
+            let _lock = state.locks.read_for(pack_id, &handle).await;
+            let root = pack_root(state, pack_id)?;
+            read_updates(&root, &report, &target, selections)
+                .inspect_err(|_| discard_outdated(state, pack_id, &root))
+                .map_err(domain)?
+        };
+        let ready = fetch_updates(base, &context, handle.token())
+            .await
+            .map_err(domain)?;
         let _lock = state.locks.write_for(pack_id, &handle).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         let author = (selections.len() > 1)
             .then(|| {
                 warden_packwiz::read_pack(&root)
@@ -213,42 +316,291 @@ pub(crate) async fn updates_apply(
                     .map_err(|e| AppError::from_domain(&e))
             })
             .transpose()?;
-        let context = UpdateContext {
-            modrinth: &state.modrinth,
-            curseforge: Some(&curseforge),
-            prereleases: state.settings.get().show_prerelease_versions,
-        };
-        warden_project::updates::apply(
-            &root,
-            &report,
-            &selections,
-            &context,
-            author.as_deref(),
-            &cli,
-            handle.token(),
-        )
-        .await
-        .map_err(domain)
+        let written = write_updates(&root, &ready, author.as_deref(), &cli, handle.token()).await;
+        discard_outdated(state, pack_id, &root);
+        let applied = written.map_err(domain)?;
+        // Com a escrita na mão: uma verificação que termina depois lê o pack já atualizado e
+        // aproveita daqui os itens que ela consultou na versão antiga.
+        state
+            .update_reports
+            .update(pack_id, |report| report.mark_applied(&applied.updated));
+        Ok(applied)
     }
     .await;
-    let applied = handle.finish(result)?;
-    state
-        .update_reports
-        .update(pack_id, |report| report.mark_applied(&applied.updated));
-    notify_changed(&app, pack_id, vec![PackArea::Inventory]);
-    Ok(applied)
+    handle.finish(result)
 }
 
-fn report_for(state: &AppState, pack_id: PackId) -> Result<ModUpdateReport, AppError> {
-    state.update_reports.get(pack_id).ok_or_else(|| {
+/// Esquece o relatório guardado se o pack já é de outro Minecraft ou loader. Quem chama segura a
+/// trava do pack. Um `pack.toml` ilegível não diz nada sobre o relatório: ele fica.
+fn discard_outdated(state: &AppState, pack_id: PackId, root: &Path) {
+    if let Ok(now) = CheckTarget::read(root) {
+        state.update_reports.discard_outdated(pack_id, &now);
+    }
+}
+
+fn report_for(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<(ModUpdateReport, CheckTarget), AppError> {
+    state.update_reports.checked(pack_id).ok_or_else(|| {
         // Sem verificação feita, não há o que revisar: a interface verifica primeiro.
         AppError::new(ProjectErrorCode::InvalidInput).with_param("field", "report")
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use warden_packwiz::{Loader, PackManifest};
+    use warden_project::inventory::ItemSource;
+    use warden_project::updates::{NewVersion, UpdateChannel, UpdateItem, UpdateStatus};
+
     use super::*;
+    use crate::lock_rule_tests::gate::{Answer, NetGate};
+    use crate::lock_rule_tests::support::{case_state, pack_with_mods};
+
+    /// Só para o teste não ficar preso com o defeito.
+    const LIMIT: Duration = Duration::from_secs(20);
+    /// O mod de [`pack_with_mods`], na versão `VERS0000`.
+    pub(crate) const MOD: &str = "mods/mod-0.pw.toml";
+    pub(crate) const INSTALLED: (&str, &str) = ("POST", "/v2/version_files");
+    pub(crate) const NEWEST: (&str, &str) = ("POST", "/v2/version_files/update");
+    pub(crate) const VERSIONS: (&str, &str) = ("GET", "/v2/versions");
+
+    /// Uma versão do mod, com uma dependência obrigatória que o pack não tem.
+    fn version(id: &str, number: &str, date: &str) -> Value {
+        json!({
+            "id": id, "project_id": "PROJ0000", "name": number, "version_number": number,
+            "version_type": "release", "game_versions": ["1.20.1"], "loaders": ["fabric"],
+            "date_published": date, "changelog": "Notas",
+            "files": [{
+                "hashes": { "sha1": "1".repeat(40), "sha512": "cd".repeat(64) },
+                "url": format!("https://cdn.modrinth.com/data/PROJ0000/{id}.jar"),
+                "filename": format!("mod-0-{number}.jar"), "primary": true, "size": 10
+            }],
+            "dependencies": [{ "project_id": "PROJ9999", "dependency_type": "required" }]
+        })
+    }
+
+    pub(crate) fn installed() -> Value {
+        json!({ "ab".repeat(64): version("VERS0000", "1.0.0", "2026-01-01T00:00:00Z") })
+    }
+
+    pub(crate) fn newest() -> Value {
+        json!({ "ab".repeat(64): version("VNEW0000", "1.1.0", "2026-03-01T00:00:00Z") })
+    }
+
+    pub(crate) fn versions() -> Value {
+        json!([version("VNEW0000", "1.1.0", "2026-03-01T00:00:00Z")])
+    }
+
+    pub(crate) fn answer(gate: &NetGate, (method, path): (&str, &str), body: &Value) {
+        gate.answer(method, path, Answer::json(body));
+    }
+
+    /// Guarda o relatório de uma verificação que achou a `VNEW0000`, sem passar pela rede (e sem
+    /// deixar a versão no cache).
+    pub(crate) fn save_report(state: &AppState, pack: PackId) {
+        let item = UpdateItem {
+            key: "modrinth:PROJ0000".into(),
+            path: MOD.into(),
+            name: "Mod 0".into(),
+            source: ItemSource::Modrinth,
+            status: UpdateStatus::Available,
+            current_id: Some("VERS0000".into()),
+            current: Some("1.0.0".into()),
+            current_published: None,
+            new_version: Some(NewVersion {
+                id: "VNEW0000".into(),
+                number: "1.1.0".into(),
+                channel: UpdateChannel::Release,
+                published: Some("2026-03-01T00:00:00Z".into()),
+            }),
+            reason: None,
+            detail: None,
+        };
+        let report = ModUpdateReport {
+            checked_at: "2026-10-06T17:01:00Z".into(),
+            items: vec![item],
+            available: 1,
+        };
+        let now = read_check(&pack_root(state, pack).unwrap()).unwrap();
+        state.update_reports.put(pack, report, &now);
+    }
+
+    pub(crate) fn selection() -> Vec<UpdateSelection> {
+        vec![UpdateSelection {
+            path: MOD.into(),
+            to_version_id: "VNEW0000".into(),
+        }]
+    }
+
+    async fn setup() -> (TempDir, NetGate, Arc<AppState>, PackId) {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        let state = case_state(dir.path(), &gate);
+        let pack = pack_with_mods(&state, dir.path(), 1);
+        (dir, gate, Arc::new(state), pack)
+    }
+
+    fn set_minecraft(root: &Path, version: &str) {
+        let mut manifest = PackManifest::new("Vale", version);
+        manifest.set_loader_version(Loader::Fabric, "0.16.10");
+        std::fs::write(root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    }
+
+    type Running<T> = tokio::task::JoinHandle<Result<T, AppError>>;
+
+    fn check(
+        state: &Arc<AppState>,
+        pack: PackId,
+        trigger: CheckTrigger,
+    ) -> Running<Option<ModUpdateReport>> {
+        let state = Arc::clone(state);
+        tokio::spawn(async move { check_impl(&state, pack, trigger).await })
+    }
+
+    fn apply(state: &Arc<AppState>, pack: PackId) -> Running<AppliedUpdates> {
+        let state = Arc::clone(state);
+        tokio::spawn(async move { apply_impl(&state, pack, &selection()).await })
+    }
+
+    async fn end<T>(running: Running<T>) -> Result<T, AppError> {
+        tokio::time::timeout(LIMIT, running)
+            .await
+            .expect("a operação ficou presa")
+            .unwrap()
+    }
+
+    async fn reached(gate: &NetGate, (method, path): (&str, &str)) {
+        tokio::time::timeout(LIMIT, gate.reached(method, path))
+            .await
+            .expect("a operação não chegou à rede");
+    }
+
+    fn assert_updated(report: &ModUpdateReport) {
+        let item = report.item(MOD).unwrap();
+        assert_eq!(item.status, UpdateStatus::UpToDate);
+        assert_eq!(item.current_id.as_deref(), Some("VNEW0000"));
+        assert_eq!(report.available, 0);
+    }
+
+    /// Duas verificações começadas antes do Atualizar terminam depois dele: o item não volta a
+    /// aparecer com atualização.
+    #[tokio::test]
+    async fn atualizar_durante_a_verificacao_nao_volta_atras() {
+        let (_dir, gate, state, pack) = setup().await;
+        answer(&gate, INSTALLED, &installed());
+        answer(&gate, VERSIONS, &versions());
+        let auto = check(&state, pack, CheckTrigger::Auto);
+        reached(&gate, NEWEST).await;
+        let manual = check(&state, pack, CheckTrigger::Manual);
+        tokio::time::timeout(LIMIT, async {
+            while gate.requests().len() < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a verificação manual não chegou à rede");
+
+        save_report(&state, pack);
+        end(apply(&state, pack)).await.unwrap();
+        answer(&gate, NEWEST, &newest());
+        for running in [auto, manual] {
+            assert_updated(&end(running).await.unwrap().unwrap());
+        }
+        assert_updated(&state.update_reports.get(pack).unwrap());
+    }
+
+    #[tokio::test]
+    async fn verificacao_que_termina_durante_o_atualizar_tambem_fica_em_dia() {
+        let (_dir, gate, state, pack) = setup().await;
+        answer(&gate, INSTALLED, &installed());
+        answer(&gate, NEWEST, &newest());
+        save_report(&state, pack);
+        let applying = apply(&state, pack);
+        reached(&gate, VERSIONS).await;
+        let report = end(check(&state, pack, CheckTrigger::Manual)).await;
+        assert_eq!(report.unwrap().unwrap().available, 1);
+        answer(&gate, VERSIONS, &versions());
+        end(applying).await.unwrap();
+        assert_updated(&state.update_reports.get(pack).unwrap());
+    }
+
+    /// O Minecraft mudou durante a consulta: a resposta é do Minecraft antigo, e a verificação
+    /// consulta de novo, uma vez só.
+    #[tokio::test]
+    async fn minecraft_que_muda_durante_a_verificacao_consulta_de_novo_uma_vez() {
+        for (changes, ok) in [(1, true), (2, false)] {
+            let (_dir, gate, state, pack) = setup().await;
+            let root = pack_root(&state, pack).unwrap();
+            answer(&gate, INSTALLED, &installed());
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            gate.answer_with(NEWEST.0, NEWEST.1, move |_| {
+                let count = asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                if count <= changes {
+                    set_minecraft(&root, &format!("1.21.{count}"));
+                }
+                Answer::json(&newest())
+            });
+            let result = end(check(&state, pack, CheckTrigger::Manual)).await;
+            let games: Vec<Value> = gate
+                .requests()
+                .iter()
+                .filter(|request| request.path == NEWEST.1)
+                .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+                .map(|body| body["game_versions"][0].clone())
+                .collect();
+            assert_eq!(games, ["1.20.1", "1.21.1"]);
+            if ok {
+                assert_eq!(result.unwrap().unwrap().available, 1);
+            } else {
+                assert_eq!(result.unwrap_err().code, ProjectErrorCode::PackChangedMeanwhile.into());
+                assert!(state.update_reports.get(pack).is_none());
+            }
+        }
+    }
+
+    /// Recusado, o Atualizar joga fora o relatório do Minecraft antigo, mas não o de uma
+    /// verificação nova que terminou nesse meio-tempo.
+    #[tokio::test]
+    async fn atualizar_recusado_so_descarta_o_relatorio_do_minecraft_antigo() {
+        for check_again in [false, true] {
+            let (_dir, gate, state, pack) = setup().await;
+            answer(&gate, INSTALLED, &installed());
+            answer(&gate, NEWEST, &newest());
+            save_report(&state, pack);
+            let applying = apply(&state, pack);
+            reached(&gate, VERSIONS).await;
+            set_minecraft(&pack_root(&state, pack).unwrap(), "1.21.1");
+            let fresh = if check_again {
+                end(check(&state, pack, CheckTrigger::Manual)).await.unwrap()
+            } else {
+                None
+            };
+            answer(&gate, VERSIONS, &versions());
+            let error = end(applying).await.unwrap_err();
+            assert_eq!(error.code, ProjectErrorCode::PackChangedMeanwhile.into());
+            assert_eq!(state.update_reports.get(pack), fresh);
+        }
+    }
+
+    /// A conferência barata: relatório de outro Minecraft é recusado antes da internet.
+    #[tokio::test]
+    async fn relatorio_de_outro_minecraft_e_recusado_sem_usar_a_rede() {
+        let (_dir, gate, state, pack) = setup().await;
+        save_report(&state, pack);
+        set_minecraft(&pack_root(&state, pack).unwrap(), "1.21.1");
+        // Com o defeito, o pedido não fica preso até o tempo-limite.
+        answer(&gate, VERSIONS, &versions());
+        let error = end(apply(&state, pack)).await.unwrap_err();
+        assert_eq!(error.code, ProjectErrorCode::PackChangedExternally.into());
+        assert!(gate.requests().is_empty(), "{}", gate.summary());
+        assert!(state.update_reports.get(pack).is_none());
+    }
 
     fn report() -> ModUpdateReport {
         ModUpdateReport {
@@ -276,11 +628,16 @@ mod tests {
 
     #[test]
     fn relatorios_ficam_por_pack_e_aceitam_ajuste() {
+        let dir = tempfile::tempdir().unwrap();
+        set_minecraft(dir.path(), "1.20.1");
+        let index = warden_packwiz::PackIndex::default().to_toml_string();
+        std::fs::write(dir.path().join("index.toml"), index).unwrap();
+        let now = read_check(dir.path()).unwrap();
         let reports = UpdateReports::default();
         let (a, b) = (PackId::new(), PackId::new());
         assert!(reports.get(a).is_none());
         assert!(reports.age(a).is_none());
-        reports.put(a, report());
+        reports.put(a, report(), &now);
         assert!(reports.get(a).is_some());
         assert!(reports.get(b).is_none());
         assert!(

@@ -69,6 +69,40 @@ async function currentPage(): Promise<string> {
   );
 }
 
+/** Os nomes do menu lateral que não cabem na coluna deles (até 1 px é arredondamento). */
+async function cutMenuNames(): Promise<string[]> {
+  // O dado curto ao lado do nome tira espaço dele e chega depois da primeira pintura.
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () =>
+          document.fonts.status === 'loaded' &&
+          ['sensor-sculk', 'armazenamento', 'sobre'].every((page) =>
+            document.querySelector(`nav.sidenav a[href$="/${page}"] .sidenav__meta`),
+          ),
+      ),
+    { timeout: 30_000, timeoutMsg: 'os dados curtos do menu de Configurações não apareceram' },
+  );
+  return browser.execute(() =>
+    [...document.querySelectorAll('nav.sidenav .sidenav__name')]
+      .filter((name) => name.scrollWidth - name.clientWidth > 1)
+      .map(
+        (name) =>
+          `${name.textContent}: ${String(name.scrollWidth)} em ${String(name.clientWidth)} px`,
+      ),
+  );
+}
+
+/** Quantos pixels o título da página está fora do alinhamento com `selector`. */
+async function titleOffset(selector: string): Promise<number> {
+  await $(selector).waitForDisplayed();
+  return browser.execute((target) => {
+    const left = (query: string) =>
+      document.querySelector(query)?.getBoundingClientRect().left ?? Number.NaN;
+    return Math.abs(left('.spage__title') - left(target));
+  }, selector);
+}
+
 /** Pasta de configuração do app de teste (`WARDEN_DATA_ROOT/config`). */
 function configDir(): string {
   const root = process.env.WARDEN_E2E_DATA_ROOT;
@@ -143,6 +177,8 @@ describe('primeira execução e Configurações', () => {
       'Armazenamento',
       'Sobre o Warden',
     ]);
+    expect(await cutMenuNames()).toEqual([]);
+    expect(await titleOffset('.srow__title')).toBeLessThanOrEqual(1);
     expect(await currentPage()).toContain('Geral');
     await screenshot('05-geral');
     expect(await seriousViolationSummaries()).toEqual([]);
@@ -174,6 +210,7 @@ describe('primeira execução e Configurações', () => {
     await expect($('div.vault')).toHaveText(expect.stringMatching(/[Cc]ofre do (sistema|Windows)/));
     const html = await browser.execute(() => document.documentElement.outerHTML);
     expect(html.includes(FAKE_KEY)).toBe(false);
+    expect(await titleOffset('.vault > .icon')).toBeLessThanOrEqual(1);
     await screenshot('07-chaves');
     expect(await seriousViolationSummaries()).toEqual([]);
   });

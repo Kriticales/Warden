@@ -37,12 +37,12 @@ export function markOf(verdict: Verdict): RoundMark {
   }
 }
 
-/** A palavra de uma marca. */
+/** A palavra de uma marca (a legenda e as rodadas sem veredito). */
 export function markWord(mark: RoundMark): string {
   return t(`marca.${mark}`);
 }
 
-/** A palavra do veredito, mais precisa que a da marca na tabela. */
+/** A palavra do veredito (a trilha e a tabela), mais precisa que a da marca. */
 export function verdictWord(verdict: Verdict): string {
   switch (verdict.kind) {
     case 'passed':

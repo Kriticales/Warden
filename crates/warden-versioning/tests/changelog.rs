@@ -311,6 +311,86 @@ fn resource_packs_shaders_locais_configs_e_ajustes() {
     );
 }
 
+const MIB: usize = 1024 * 1024;
+
+/// Itens do changelog resumidos: tipo de mudança, categoria, origem e caminho.
+fn summary(changes: &ChangeSet) -> Vec<(ItemChangeKind, ItemCategory, ChangeSource, &str)> {
+    changes
+        .items
+        .iter()
+        .map(|item| (item.kind, item.category, item.source, item.path.as_str()))
+        .collect()
+}
+
+/// Arquivos locais maiores que o limite de leitura dos metafiles (4 MiB) entram no changelog,
+/// no aviso sobre mundos e na sugestão de versão (versioning-2, f-versoes-exportar-1).
+#[test]
+fn arquivos_locais_grandes_adicionados_e_removidos_aparecem() {
+    let (pack, repo) = base_pack();
+    pack.write("mods/grande.jar", &vec![1; 5 * MIB]);
+    pack.write("resourcepacks/grande.zip", &vec![2; 5 * MIB]);
+    pack.write("shaderpacks/grande.zip", &vec![3; 5 * MIB]);
+    let expected = |kind| {
+        [
+            (ItemCategory::Mod, "mods/grande.jar"),
+            (ItemCategory::ResourcePack, "resourcepacks/grande.zip"),
+            (ItemCategory::Shader, "shaderpacks/grande.zip"),
+        ]
+        .map(|(category, path)| (kind, category, ChangeSource::Local, path))
+    };
+    let changes = repo.changes_since_last_version(&names()).unwrap();
+    assert_eq!(summary(&changes), expected(ItemChangeKind::Added));
+    let facts = ChangeFacts::from_changes(&changes, |_| false);
+    let suggestion = suggest_version(Some(&semver("1.0.0")), "", &facts).unwrap();
+    assert_eq!(suggestion.bump, Some(Bump::Minor));
+
+    save(&repo, "1.1.0", 2);
+    pack.remove("mods/grande.jar");
+    pack.remove("resourcepacks/grande.zip");
+    pack.remove("shaderpacks/grande.zip");
+    let changes = repo.changes_since_last_version(&names()).unwrap();
+    assert_eq!(summary(&changes), expected(ItemChangeKind::Removed));
+    assert_eq!(changes.removed_world_mods().count(), 1);
+    let facts = ChangeFacts::from_changes(&changes, |_| false);
+    let suggestion = suggest_version(Some(&semver("1.1.0")), "", &facts).unwrap();
+    assert_eq!(suggestion.bump, Some(Bump::Major));
+    assert!(render_entry("2.0.0", "d", "", &changes).contains(WORLD_REMOVAL_WARNING));
+}
+
+#[test]
+fn arquivo_local_grande_trocado_no_mesmo_caminho_e_atualizacao() {
+    let (pack, repo) = base_pack();
+    let updated = [(
+        ItemChangeKind::Updated,
+        ItemCategory::Mod,
+        ChangeSource::Local,
+        "mods/grande.jar",
+    )];
+    pack.write("mods/grande.jar", &vec![1; 3 * MIB]);
+    save(&repo, "1.1.0", 2);
+
+    // De abaixo para acima do limite, contra a pasta do pack.
+    pack.write("mods/grande.jar", &vec![2; 5 * MIB]);
+    let changes = repo.changes_since_last_version(&names()).unwrap();
+    assert_eq!(summary(&changes), updated);
+    assert_eq!(changes.removed_world_mods().count(), 0);
+
+    // Os dois lados acima do limite, contra a pasta e entre versões salvas.
+    save(&repo, "1.2.0", 3);
+    pack.write("mods/grande.jar", &vec![3; 6 * MIB]);
+    let changes = repo.changes_since_last_version(&names()).unwrap();
+    assert_eq!(summary(&changes), updated);
+    save(&repo, "1.3.0", 4);
+    let changes = repo
+        .changes(
+            &Snapshot::Version("1.2.0".into()),
+            &Snapshot::Version("1.3.0".into()),
+            &names(),
+        )
+        .unwrap();
+    assert_eq!(summary(&changes), updated);
+}
+
 #[test]
 fn metafile_renomeado_com_versao_nova_e_atualizacao_e_sem_versao_nova_nao_aparece() {
     let (pack, repo) = base_pack();

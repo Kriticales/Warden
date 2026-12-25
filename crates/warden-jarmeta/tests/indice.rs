@@ -300,6 +300,44 @@ fn jar_multi_loader_usa_o_descritor_do_loader_do_pack() {
     );
 }
 
+/// A mesma config declarada nos descritores dos dois loaders: vale a declaração do loader do pack,
+/// embora o `fabric.mod.json` seja lido primeiro.
+#[test]
+fn config_declarada_nos_dois_loaders_sai_com_o_mod_do_loader_do_pack() {
+    let jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            fabric_with_mixins("meu-mod", "1.0", &["comum.mixins.json"], &[]),
+        )
+        .file(
+            "META-INF/neoforge.mods.toml",
+            "modLoader=\"javafml\"\nloaderVersion=\"[4,)\"\nlicense=\"x\"\n\
+             [[mods]]\nmodId=\"meu_mod\"\n[[mixins]]\nconfig=\"comum.mixins.json\"\n",
+        )
+        .file("comum.mixins.json", "{}")
+        .class("meu/Main.class", 65)
+        .build();
+    for (loader, id, declared_in) in [
+        (
+            Loader::NeoForge,
+            "meu_mod",
+            DescriptorKind::NeoForgeModsToml,
+        ),
+        (Loader::Fabric, "meu-mod", DescriptorKind::FabricModJson),
+        // O Quilt também lê o `fabric.mod.json`.
+        (Loader::Quilt, "meu-mod", DescriptorKind::FabricModJson),
+    ] {
+        let pack = PackIndex::new(vec![index("mods/meu.pw.toml", &jar)], Some(loader));
+        let owner = pack.mixin_owner("comum.mixins.json").unwrap();
+        assert_eq!(owner.owner.mod_id, Some(id), "{loader:?}");
+        assert_eq!(owner.declared_in, declared_in, "{loader:?}");
+        // A consulta por classe do mesmo jar dá o mesmo mod.
+        let class = pack.class_owner("meu.Main").unwrap();
+        assert_eq!(class.owner().unwrap().mod_id, Some(id), "{loader:?}");
+        assert_eq!(pack.mixin_owners("comum.mixins.json"), [owner]);
+    }
+}
+
 #[test]
 fn biblioteca_sem_mod_fica_com_o_mod_do_item_e_artefato_identifica_copias() {
     let library = |version: &str| {

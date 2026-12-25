@@ -34,6 +34,34 @@ O portablemc 5.0.5 pede o `zip` 6 com as funções padrão, que têm avisos de s
 
 O teste `crates/warden-launcher/tests/nativas_do_motor.rs` cobre a extração das nativas e o jar com compressão desconhecida (sem o patch, pânico), sem rede. A leitura dos instaladores do Forge e do NeoForge é conferida pela matriz de rede, `crates/warden-launcher/tests/rede_matriz.rs`.
 
+### `0003-download-com-nome-provisorio.patch`
+
+O portablemc grava cada download direto no nome final. Fechar o Warden no meio da instalação deixava um arquivo pela metade com nome de pronto, e uma biblioteca sem tamanho nem SHA-1 (as do Fabric e do Forge antigo, que só têm `url`) é aceita só por existir: ela nunca mais era baixada, e o jogo caía ao abrir. O patch muda `download_entry` (`src/download.rs`): grava em `<arquivo>.part`, confere, e só então renomeia. Detalhes e motivo de cada escolha: [ADR-0140](../../docs/decisions/0140-download-do-motor-com-nome-provisorio.md).
+
+O teste `crates/warden-launcher/tests/download_do_motor.rs` mata a instalação no meio do download, com um servidor local, e exige que a seguinte termine com a biblioteca inteira. Sem o patch, ela fica pela metade.
+
+Correção a propor ao autor do portablemc (o Warden não abriu a issue): a mesma do patch.
+
+### `0004-rede-com-tempo-limite.patch`
+
+O cliente HTTP do portablemc não tem limite de tempo: um servidor que para de mandar dados sem fechar a conexão prendia a instalação para sempre, e com ela todas as seguintes. O patch dá 10 s para conectar e 30 s sem receber dados (`src/http.rs`), e faz o lote de downloads desistir do resto quando 40 arquivos seguidos esgotam o tempo (`src/download.rs`). `portablemc::shorten_read_timeout` encurta o limite só nos testes automáticos. Motivos: [ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md).
+
+O teste `crates/warden-launcher/tests/download_do_motor.rs` usa um servidor local que se cala. Sem o patch, o motor não volta.
+
+### `0005-processor-do-forge-com-prazo.patch`
+
+Cada processor do instalador do Forge e do NeoForge rodava sem prazo: um travado prendia a instalação e todas as seguintes. O patch dá 10 minutos a cada um; depois disso, encerra o processo e devolve `InstallerProcessorStuck` ([ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md)). O texto desse erro não pode parecer erro de rede ("timed out"), porque o adaptador reconhece a falta de internet pelo texto. O patch também tira do processor as variáveis `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` e `JDK_JAVA_OPTIONS` do sistema.
+
+O teste `crates/warden-launcher/tests/processor_do_motor.rs` roda a função do patch (`portablemc::process::output_with_limit`) com o Java falso. O processor dentro do instalador não tem teste automático, como no patch 0001.
+
+### `0006-json-da-versao-inteiro.patch`
+
+O JSON da versão do loader era gravado direto no nome final, e a falha da última escrita (disco cheio) era ignorada. Um cortado impedia aquele loader de abrir, porque o motor só pede de novo o que falta. O patch grava em `<arquivo>.part`, com `sync_all`, e só depois renomeia, com a mesma função do patch 0003 ([ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md)).
+
+O teste `crates/warden-launcher/tests/ficha_do_motor.rs` enche o disco (`/dev/full`, no Linux). Sem o patch, a falha é dada como sucesso.
+
+Correção a propor ao autor do portablemc (o Warden não abriu as issues): as mesmas dos patches 0004 a 0006.
+
 ## Como atualizar o portablemc
 
 Uma versão nova do portablemc passa pela matriz L-05 (ADR-0057). Para trocar a cópia: baixar o crate novo (`cargo fetch` com a versão nova no `Cargo.toml`, sem o `[patch]`), copiar os arquivos acima para esta pasta, regravar `ORIGINAL.sha256` a partir do crate baixado (`sha256sum` dos arquivos, caminhos relativos), aplicar cada patch com `git apply` (refazendo o que não aplicar) e atualizar esta página e o `THIRD_PARTY.md`. Se o autor corrigir o problema de um patch, o patch sai.

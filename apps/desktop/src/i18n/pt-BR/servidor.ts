@@ -109,6 +109,7 @@ export const servidor = {
     jogoEntrou: 'Entrou no servidor.',
     jogoNaoEntrou: 'Abriu, mas não entrou no servidor.',
     jogoNaoAbriu: 'Não abriu: o servidor travou antes de ficar pronto.',
+    jogoNaoAbriuFechou: 'Não abriu: o servidor fechou antes.',
     jogoSo: 'Não abriu (Só o servidor).',
     verConsole: 'Ver console do servidor',
     ocultarConsole: 'Ocultar console do servidor',

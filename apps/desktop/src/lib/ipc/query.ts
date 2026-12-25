@@ -30,6 +30,9 @@ export function commandQuery<T, K extends QueryKey>(
   });
 }
 
+/** Aproveita a leitura em andamento, em vez de descartá-la e começar outra. */
+const JOIN_READING = { cancelRefetch: false } as const;
+
 /** Opções de `useCommandMutation`, sem `mutationFn` (vem do comando). */
 export type CommandMutationOptions<T, V> = Omit<
   UseMutationOptions<T, CommandError, V>,
@@ -37,22 +40,62 @@ export type CommandMutationOptions<T, V> = Omit<
 > & {
   /** Chaves a invalidar quando a mutation termina, com sucesso ou erro. */
   invalidates?: readonly QueryKey[];
+  /**
+   * Chaves de área que o comando já avisa por `pack-changed` quando dá certo; ficam só aqui, fora
+   * de `invalidates`. O evento começa a releitura e a mutation se junta a ela, em vez de descartá-la
+   * e ler tudo de novo. Em erro o comando pode não ter avisado: vale a invalidação comum. Só para
+   * comando que emite o evento: sem ele, ficaria na tela uma leitura começada antes da gravação.
+   */
+  announcedKeys?: readonly QueryKey[];
+  /**
+   * A mutation só termina depois de as consultas invalidadas serem relidas (padrão). `false` relê
+   * em segundo plano: para quando há consultas de rede entre elas (a busca de Adicionar), que não
+   * podem segurar uma gravação que já terminou. Uma lista de chaves (exatas) espera só essas
+   * consultas e relê as outras em segundo plano: para um controle que mostra o valor lido por elas.
+   */
+  waitForInvalidation?: boolean | readonly QueryKey[];
 };
 
 /**
  * Mutation de um comando. O erro é sempre `CommandError` (com `appError`); as chaves de
- * `invalidates` são invalidadas ao terminar.
+ * `invalidates` e `announcedKeys` são invalidadas ao terminar, e a releitura faz parte da espera
+ * (`waitForInvalidation` muda o que se espera).
  */
 export function useCommandMutation<T, V>(
   command: (variables: V) => Promise<CommandResult<T>>,
-  { invalidates = [], onSettled, ...options }: CommandMutationOptions<T, V> = {},
+  {
+    invalidates = [],
+    announcedKeys = [],
+    waitForInvalidation = true,
+    onSettled,
+    ...options
+  }: CommandMutationOptions<T, V> = {},
 ) {
   const queryClient = useQueryClient();
   return useMutation<T, CommandError, V>({
     ...options,
     mutationFn: async (variables) => unwrap(await command(variables)),
     onSettled: async (...args) => {
-      await Promise.all(invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+      const [, error] = args;
+      const reread = Promise.all([
+        ...invalidates.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        ...announcedKeys.map((queryKey) =>
+          error === null
+            ? queryClient.invalidateQueries({ queryKey }, JOIN_READING)
+            : queryClient.invalidateQueries({ queryKey }),
+        ),
+      ]);
+      if (waitForInvalidation === true) {
+        await reread;
+      } else if (waitForInvalidation !== false) {
+        // Pela invalidação, e não por `refetchQueries`: durante a primeira leitura, só ela espera
+        // a repetição (ADR-0150). `exact`, porque uma chave pode ser o começo de outras.
+        await Promise.all(
+          waitForInvalidation.map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey, exact: true }, JOIN_READING),
+          ),
+        );
+      }
       await onSettled?.(...args);
     },
   });

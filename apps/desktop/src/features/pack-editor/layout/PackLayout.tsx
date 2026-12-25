@@ -8,8 +8,13 @@
  * Largura: a coluna da seção fica centralizada; listas e grades (Mods) declaram
  * `staticData: { contentWidth: 'wide' }` para aproveitar telas largas (HANDOFF §5), e as telas em
  * colunas (Configs, Adicionar) declaram `full` para ocupar a janela toda.
+ *
+ * Pack que fica indisponível com a tela aberta (`pack.toml` ilegível, pasta sumida, erro ao
+ * reler): o aviso ocupa a tela, mas a moldura e a seção continuam montadas, escondidas. O que foi
+ * digitado e não salvo vive no estado da seção: desmontá-la o apagaria sem perguntar.
  */
 import { Outlet, useMatches } from '@tanstack/react-router';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AppPage } from '../../../app/layout/AppPage';
@@ -60,15 +65,24 @@ export function PackLayout({ packId }: { packId: PackId }) {
   usePackWatch(packId);
   const back = { to: '/packs', label: t('cabecalho.voltar') } as const;
 
+  // A última linha boa deste pack: a moldura só existe depois que ele abriu uma vez.
+  const ready = pack.isSuccess && pack.data.status === 'ready' ? pack.data : null;
+  const [lastReady, setLastReady] = useState(ready);
+  if (ready !== null && ready !== lastReady) {
+    setLastReady(ready);
+  }
+  const framed = ready ?? (lastReady?.id === packId ? lastReady : null);
+  const away = ready === null;
+
+  let notice: ReactNode = null;
   if (pack.isPending) {
-    return (
+    notice = (
       <AppPage back={back}>
         <LoadingState label={t('cabecalho.carregando')} />
       </AppPage>
     );
-  }
-  if (pack.isError) {
-    return (
+  } else if (pack.isError) {
+    notice = (
       <AppPage back={back}>
         <ErrorPanel
           title={t('cabecalho.erro')}
@@ -79,24 +93,32 @@ export function PackLayout({ packId }: { packId: PackId }) {
         />
       </AppPage>
     );
+  } else if (away) {
+    notice = <UnavailablePack pack={pack.data} />;
   }
-  if (pack.data.status !== 'ready') {
-    return <UnavailablePack pack={pack.data} />;
-  }
+
+  // O aviso e a moldura têm sempre o mesmo lugar na árvore: se a posição do `<Outlet />` mudasse,
+  // o React remontaria a seção. Só o `<main>` à vista leva o id.
   return (
     <>
-      <PackHeader pack={pack.data} />
-      <div className="packbody">
-        <SectionMenu packId={packId} compact={compact} />
-        <main className={mainClass(width)} id={MAIN_ID} tabIndex={-1}>
-          {/* ADR-0067: o pack ainda leva o options.txt (ou outra config pessoal)? Pergunta antes,
-              dentro da área principal: o menu do pack não muda de lugar quando a faixa chega. */}
-          <PersonalMigration packId={packId} />
-          <div className={contentClass(width)}>
-            <Outlet />
+      {notice}
+      {framed ? (
+        <>
+          <PackHeader pack={framed} hidden={away} />
+          <div className="packbody" hidden={away}>
+            <SectionMenu packId={packId} compact={compact} />
+            <main className={mainClass(width)} id={away ? undefined : MAIN_ID} tabIndex={-1}>
+              {/* ADR-0067: o pack ainda leva o options.txt (ou outra config pessoal)? Pergunta
+                  antes, dentro da área principal: o menu do pack não muda de lugar quando a faixa
+                  chega. */}
+              <PersonalMigration packId={packId} />
+              <div className={contentClass(width)}>
+                <Outlet />
+              </div>
+            </main>
           </div>
-        </main>
-      </div>
+        </>
+      ) : null}
     </>
   );
 }

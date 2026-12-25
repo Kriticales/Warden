@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use secrecy::SecretString;
 use warden_core::CancellationToken;
 use warden_http::{HttpClient, HttpConfig};
-use warden_versioning::github::{GithubClient, GithubEndpoints, RepoRef};
+use warden_versioning::github::{GithubClient, GithubEndpoints, RepoRef, http_config};
 use warden_versioning::publish::{PublishRequest, publish};
 
 use super::common::{TestPack, at, identity};
@@ -40,7 +40,7 @@ async fn rede_ca_t18_01_primeira_publicacao_numa_conta_de_teste() {
         return;
     };
     let client = GithubClient::new(
-        HttpClient::new(HttpConfig::default()).unwrap(),
+        HttpClient::new(http_config(HttpConfig::default())).unwrap(),
         GithubEndpoints::official(),
         SecretString::from(token),
     );

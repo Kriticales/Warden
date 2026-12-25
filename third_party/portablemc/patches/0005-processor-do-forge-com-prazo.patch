@@ -1,0 +1,172 @@
+Warden: cada processor do instalador do Forge e do NeoForge tem 10 minutos (ADR-0110).
+
+O portablemc 5.0.5 espera o processor sem prazo: um travado prendia a instalação para sempre.
+`process::output_with_limit` faz o papel do `Command::output`, lê as duas saídas ao mesmo tempo e
+encerra o processo no fim do prazo; `try_install` devolve então `InstallerProcessorStuck`.
+
+As variáveis do sistema que mudam as opções de qualquer Java (`_JAVA_OPTIONS`,
+`JAVA_TOOL_OPTIONS` e `JDK_JAVA_OPTIONS`) não chegam ao processor.
+
+O teste é `crates/warden-launcher/tests/processor_do_motor.rs`.
+
+diff --git a/src/forge/mod.rs b/src/forge/mod.rs
+index 78da97ab..c65ea180 100644
+--- a/src/forge/mod.rs
++++ b/src/forge/mod.rs
+@@ -11,18 +11,23 @@ use std::iter::FusedIterator;
+ use std::fmt::Write;
+ use std::{env, fs};
+ use std::fs::File;
++use std::time::Duration;
+ 
+ use crate::moj::{self, FetchExclude, HandlerInto as _};
+ use crate::download::{self, Batch, EntryErrorKind};
+ use crate::base::{self, Game, LIBRARIES_URL};
+ use crate::maven::{Gav, MetadataParser};
+ use crate::path::{PathBufExt, PathExt};
++use crate::process::output_with_limit;
+ 
+ use zip::ZipArchive;
+ 
+ use elsa::sync::FrozenMap;
+ 
+ 
++/// Warden: how long each installer processor can run, not the whole installation.
++const PROCESSOR_LIMIT: Duration = Duration::from_secs(10 * 60);
++
+ /// An installer that supports Forge and NeoForge mod loaders.
+ #[derive(Debug, Clone)]
+ pub struct Installer {
+@@ -420,6 +425,13 @@ pub enum Error {
+         name: Gav,
+         output: Box<Output>,
+     },
++    /// Warden: a processor was still running after the limit and has been killed. The message
++    /// must not look like a network error, there is no typed error for these.
++    #[error("installer processor {name} did not finish within {} min and was stopped", limit.as_secs() / 60)]
++    InstallerProcessorStuck {
++        name: Gav,
++        limit: Duration,
++    },
+     #[error("installer processor output corrupted")]
+     InstallerProcessorCorrupted {
+         name: Gav,
+@@ -1158,9 +1170,17 @@ fn try_install(
+                     command.creation_flags(0x0800_0000);
+                 }
+ 
+-                let output = command.output()
++                // Warden: a stuck processor must not block the installation forever.
++                let output = output_with_limit(&mut command, PROCESSOR_LIMIT)
+                     .map_err(|e| base::Error::new_io(e, format!("spawn: {}", jvm_file.display())))?;
+ 
++                let Some(output) = output else {
++                    return Err(Error::InstallerProcessorStuck {
++                        name: processor.jar.clone(),
++                        limit: PROCESSOR_LIMIT,
++                    });
++                };
++
+                 if !output.status.success() {
+                     return Err(Error::InstallerProcessorFailed {
+                         name: processor.jar.clone(),
+diff --git a/src/lib.rs b/src/lib.rs
+index b866f590..4d593741 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -19,6 +19,7 @@ pub mod fabric;
+ pub mod forge;
+ 
+ // Warden: see each item.
++pub mod process;
+ pub use http::shorten_read_timeout;
+ 
+ 
+diff --git a/src/process.rs b/src/process.rs
+new file mode 100644
+index 00000000..bae05c8e
+--- /dev/null
++++ b/src/process.rs
+@@ -0,0 +1,82 @@
++//! Warden: run the Java processes of an installation with a time limit.
++
++use std::io::{self, Read};
++use std::process::{Child, Command, Output, Stdio};
++use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
++use std::thread;
++use std::time::{Duration, Instant};
++
++
++/// Run the command to its end and return its output, like [`Command::output`], but kill it
++/// and return none if it's still running, or holding its output, after the given limit. The 
++/// environment variables that change the options of any Java are removed.
++pub fn output_with_limit(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
++
++    let deadline = Instant::now() + limit;
++
++    // The user's options would win over the ones of the command, a memory limit for example.
++    for name in ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"] {
++        command.env_remove(name);
++    }
++
++    let mut child = command
++        .stdin(Stdio::null())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .spawn()?;
++
++    let res = wait_output(&mut child, deadline);
++    if !matches!(res, Ok(Some(_))) {
++        // The original result matters more, and killing an already exited process is fine.
++        let _ = child.kill();
++        let _ = child.wait();
++    }
++
++    res
++
++}
++
++/// Read both outputs and wait for the exit, returning none past the deadline.
++fn wait_output(child: &mut Child, deadline: Instant) -> io::Result<Option<Output>> {
++
++    // Both are read at the same time because the process blocks when a pipe is full.
++    let stdout = read_in_background(child.stdout.take())?;
++    let stderr = read_in_background(child.stderr.take())?;
++
++    let Some(stdout) = receive(&stdout, deadline)? else { return Ok(None) };
++    let Some(stderr) = receive(&stderr, deadline)? else { return Ok(None) };
++
++    // The process usually exits as soon as its outputs are closed.
++    loop {
++        if let Some(status) = child.try_wait()? {
++            return Ok(Some(Output { status, stdout, stderr }));
++        } else if Instant::now() >= deadline {
++            return Ok(None);
++        }
++        thread::sleep(Duration::from_millis(10));
++    }
++
++}
++
++/// Read the pipe to its end in another thread. It's not joined past the deadline: a child of 
++/// the killed process may still hold the pipe, the thread then ends with it.
++fn read_in_background(pipe: Option<impl Read + Send + 'static>) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
++    let (tx, rx) = mpsc::channel();
++    thread::Builder::new().spawn(move || {
++        let mut buf = Vec::new();
++        let res = match pipe {
++            Some(mut pipe) => pipe.read_to_end(&mut buf).map(|_| buf),
++            None => Ok(buf),
++        };
++        let _ = tx.send(res);
++    })?;
++    Ok(rx)
++}
++
++fn receive(rx: &Receiver<io::Result<Vec<u8>>>, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
++    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
++        Ok(res) => res.map(Some),
++        Err(RecvTimeoutError::Timeout) => Ok(None),
++        Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("output reader stopped")),
++    }
++}

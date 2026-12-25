@@ -9,9 +9,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
 use warden_core::CancellationToken;
+use warden_core::lock_watch::{self, Wait};
 use warden_http::{HttpClient, Url};
 
 use crate::cache::{Cached, MetadataCache};
@@ -20,6 +24,7 @@ use crate::model::{
     CategoryTag, GameVersionTag, HashAlgorithm, LoaderTag, Project, SearchResults, Version,
 };
 use crate::query::{HashesBody, SearchQuery, UpdateBody, UpdateFilter, VersionFilter, json_list};
+use crate::renewal::Renewals;
 
 /// Endereço da API.
 pub const DEFAULT_BASE_URL: &str = "https://api.modrinth.com/v2/";
@@ -35,6 +40,10 @@ pub const ID_BATCH: usize = 100;
 /// limite; 1000 cobre um pack grande numa requisição só.
 pub const HASH_BATCH: usize = 1000;
 
+/// Quanto [`ModrinthClient::projects`] espera a renovação dos projetos vencidos antes de
+/// devolver o que está no cache. Com a rede boa, a resposta chega antes.
+pub const STALE_WAIT: Duration = Duration::from_secs(1);
+
 /// Cliente do Modrinth. Barato de clonar.
 #[derive(Debug, Clone)]
 pub struct ModrinthClient {
@@ -42,6 +51,8 @@ pub struct ModrinthClient {
     base: Url,
     cache: Option<MetadataCache>,
     requests: Arc<AtomicU64>,
+    renewals: Arc<Renewals>,
+    stale_wait: Duration,
 }
 
 impl ModrinthClient {
@@ -68,7 +79,16 @@ impl ModrinthClient {
             base,
             cache,
             requests: Arc::new(AtomicU64::new(0)),
+            renewals: Arc::default(),
+            stale_wait: STALE_WAIT,
         })
+    }
+
+    /// Troca o [`STALE_WAIT`] (testes: o resultado não pode depender da pressa da máquina).
+    #[must_use]
+    pub fn with_stale_wait(mut self, wait: Duration) -> Self {
+        self.stale_wait = wait;
+        self
     }
 
     /// Endereço da API em uso.
@@ -87,6 +107,24 @@ impl ModrinthClient {
     #[must_use]
     pub fn request_count(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    /// Se o Modrinth deixou de responder há menos de um minuto a um pedido em lote (de projetos
+    /// ou de versões) e não respondeu a mais nada depois. Quem só mostra o que está guardado
+    /// pergunta antes de pedir, para não pagar outra rodada de tentativas (ADR-0130). Sem cache,
+    /// é sempre falso.
+    #[must_use]
+    pub fn failed_recently(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| self.renewals.failed_recently(cache.now()))
+    }
+
+    /// Anota a falha, se for de rede.
+    fn note_failure(&self, error: &Error) {
+        if let Some(cache) = self.cache.as_ref().filter(|_| error.is_offline()) {
+            self.renewals.failed(cache.now());
+        }
     }
 
     fn endpoint(&self, path: &str, params: &[(&str, String)]) -> Result<Url> {
@@ -114,6 +152,7 @@ impl ModrinthClient {
         }
         self.requests.fetch_add(1, Ordering::Relaxed);
         let raw: serde_json::Value = request.json().await?;
+        self.renewals.answered();
         Ok((decode(raw.clone())?, raw))
     }
 
@@ -129,6 +168,7 @@ impl ModrinthClient {
         }
         self.requests.fetch_add(1, Ordering::Relaxed);
         let raw: serde_json::Value = request.json().await?;
+        self.renewals.answered();
         Ok((decode(raw.clone())?, raw))
     }
 
@@ -138,6 +178,7 @@ impl ModrinthClient {
         query: &SearchQuery,
         cancel: Option<&CancellationToken>,
     ) -> Result<SearchResults> {
+        lock_watch::waiting(Wait::Network, "modrinth.search");
         let url = self.endpoint("search", &query.to_params())?;
         Ok(self.get_json(url, cancel).await?.0)
     }
@@ -149,6 +190,7 @@ impl ModrinthClient {
         id_or_slug: &str,
         cancel: Option<&CancellationToken>,
     ) -> Result<Project> {
+        lock_watch::waiting(Wait::Network, "modrinth.project");
         let cached = self.cached_project(id_or_slug).await;
         if let Some(cached) = cached.as_ref().filter(|cached| cached.fresh) {
             return Ok(cached.value.clone());
@@ -169,24 +211,27 @@ impl ModrinthClient {
 
     /// Projetos pelos IDs ou slugs (`GET /projects?ids=`), em lotes, com cache de 24 h. A API
     /// omite os que não existem: o resultado pode ter menos itens que o pedido (compare pelos
-    /// IDs). Sem rede, devolve os do cache.
+    /// IDs).
+    ///
+    /// Os vencidos são renovados numa tarefa à parte, e quem pediu espera por ela no máximo
+    /// [`STALE_WAIT`]: se o Modrinth demora ou não responde, vem o que está no cache, e a
+    /// renovação segue para a próxima leitura (ADR-0130). Um ID sem cópia no cache depende da
+    /// rede, e a falha dela é erro.
     pub async fn projects(
         &self,
         ids: &[String],
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Project>> {
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.projects");
+        }
         let ids = unique(ids);
         let mut found: HashMap<String, Project> = HashMap::new();
         let mut stale: HashMap<String, Project> = HashMap::new();
-        let mut missing = Vec::new();
+        let mut stale_ids: Vec<String> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
         // O cache numa ida só (A-04): a lista de Mods pede centenas de projetos de uma vez.
-        let mut cached: HashMap<String, Cached<Project>> = match &self.cache {
-            Some(cache) => cache_read(cache.projects_by_key(&ids).await)
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-            None => HashMap::new(),
-        };
+        let mut cached = self.cached_projects(&ids).await;
         for id in &ids {
             match cached.remove(id) {
                 Some(cached) if cached.fresh => {
@@ -194,42 +239,117 @@ impl ModrinthClient {
                 }
                 Some(cached) => {
                     stale.insert(id.clone(), cached.value);
-                    missing.push(id.clone());
+                    stale_ids.push(id.clone());
                 }
                 None => missing.push(id.clone()),
             }
         }
+        if let Some(cache) = &self.cache {
+            let now = cache.now();
+            self.renewals.retain_known(&mut stale_ids, now);
+            self.renewals.retain_known(&mut missing, now);
+        }
+        // Começa antes da busca dos que faltam: as duas correm juntas.
+        let renewal = self.start_renewal(&stale_ids);
         for batch in missing.chunks(ID_BATCH) {
-            let url = self.endpoint("projects", &[("ids", json_list(batch))])?;
-            match self.get_json::<Vec<Project>>(url, cancel).await {
-                Ok((projects, raw)) => {
-                    let raw_jsons = raw_items(&raw);
-                    let rows: Vec<(Project, String)> =
-                        projects.iter().cloned().zip(raw_jsons).collect();
-                    self.store_projects(rows).await;
-                    for project in projects {
-                        let key = batch
-                            .iter()
-                            .find(|id| **id == project.id || id.eq_ignore_ascii_case(&project.slug))
-                            .cloned()
-                            .unwrap_or_else(|| project.id.clone());
-                        found.insert(key, project);
-                    }
-                }
-                Err(error)
-                    if error.is_offline() && batch.iter().all(|id| stale.contains_key(id)) =>
-                {
-                    tracing::warn!(%error, "Modrinth indisponível; usando projetos do cache");
-                    for id in batch {
-                        if let Some(project) = stale.remove(id) {
-                            found.insert(id.clone(), project);
-                        }
-                    }
-                }
-                Err(error) => return Err(error),
+            found.extend(self.fetch_projects(batch, cancel).await?);
+        }
+        if !stale_ids.is_empty() {
+            let waiting = self.wait_renewal(renewal, &stale_ids);
+            match cancel {
+                Some(cancel) => cancel
+                    .run_until_cancelled(waiting)
+                    .await
+                    .ok_or(Error::Http(warden_http::Error::Cancelled))??,
+                None => waiting.await?,
             }
+            for (id, cached) in self.cached_projects(&stale_ids).await {
+                stale.insert(id, cached.value);
+            }
+            // Um vencido que a API acabou de omitir não existe mais.
+            if let Some(cache) = &self.cache {
+                self.renewals.retain_known(&mut stale_ids, cache.now());
+            }
+            found.extend(
+                stale_ids
+                    .into_iter()
+                    .filter_map(|id| stale.remove_entry(&id)),
+            );
         }
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    }
+
+    /// Pede um lote de projetos e guarda a resposta: cada ID pedido com o seu projeto, sem os
+    /// que a API omitiu.
+    async fn fetch_projects(
+        &self,
+        batch: &[String],
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Vec<(String, Project)>> {
+        let url = self.endpoint("projects", &[("ids", json_list(batch))])?;
+        let (projects, raw) = self
+            .get_json::<Vec<Project>>(url, cancel)
+            .await
+            .inspect_err(|error| self.note_failure(error))?;
+        let rows = projects.iter().cloned().zip(raw_items(&raw)).collect();
+        self.store_projects(rows).await;
+        let mut found = Vec::with_capacity(batch.len());
+        let mut omitted = Vec::new();
+        for id in batch {
+            match projects
+                .iter()
+                .find(|project| *id == project.id || id.eq_ignore_ascii_case(&project.slug))
+            {
+                Some(project) => found.push((id.clone(), project.clone())),
+                None => omitted.push(id.clone()),
+            }
+        }
+        if let Some(cache) = &self.cache {
+            self.renewals.omit(omitted, cache.now());
+        }
+        Ok(found)
+    }
+
+    /// Começa a renovar, em segundo plano, os projetos vencidos que ainda não estão sendo
+    /// renovados. A tarefa não usa o cancelamento de quem pediu: a resposta serve a todos.
+    fn start_renewal(&self, stale: &[String]) -> Option<JoinHandle<Result<()>>> {
+        let cache = self.cache.as_ref()?;
+        let now = Instant::now();
+        let deadline = now.checked_add(self.stale_wait).unwrap_or(now);
+        let claim = self.renewals.claim(stale, cache.now(), deadline)?;
+        let client = self.clone();
+        Some(tokio::spawn(async move {
+            for batch in claim.ids().chunks(ID_BATCH) {
+                // Sem rede, os lotes seguintes falhariam do mesmo jeito, cada um com a sua
+                // rodada de tentativas: ficam para a próxima leitura.
+                if let Err(error) = client.fetch_projects(batch, None).await {
+                    tracing::warn!(%error, "projetos do Modrinth não renovados; vale o cache");
+                    return Err(error);
+                }
+            }
+            Ok(())
+        }))
+    }
+
+    /// Espera a renovação desses IDs, a começada aqui e as de outros pedidos, até o prazo. Falta
+    /// de rede não é erro (vale o cache); outra falha, se chegar a tempo, é.
+    async fn wait_renewal(
+        &self,
+        started: Option<JoinHandle<Result<()>>>,
+        stale: &[String],
+    ) -> Result<()> {
+        if let Some(started) = started {
+            // Passado o prazo, a tarefa continua: soltar o `JoinHandle` não a derruba.
+            match timeout(self.stale_wait, started).await {
+                Ok(Ok(Err(error))) if !error.is_offline() => return Err(error),
+                Ok(Err(error)) => {
+                    return Err(Error::Internal(format!("renovação dos projetos: {error}")));
+                }
+                Ok(Ok(_)) | Err(_) => {}
+            }
+        }
+        self.renewals.wait(stale).await;
+        Ok(())
     }
 
     /// Versões de um projeto (`GET /project/{id}/version`), filtradas no servidor. As versões
@@ -240,6 +360,7 @@ impl ModrinthClient {
         filter: &VersionFilter,
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Version>> {
+        lock_watch::waiting(Wait::Network, "modrinth.project_versions");
         let url = self.endpoint(
             &format!("project/{}/version", encode_segment(id_or_slug)),
             &filter.to_params(),
@@ -260,6 +381,7 @@ impl ModrinthClient {
     /// Versão pelo ID (`GET /version/{id}`), com as notas. Versões não vencem no cache. Erro:
     /// [`Error::VersionNotFound`].
     pub async fn version(&self, id: &str, cancel: Option<&CancellationToken>) -> Result<Version> {
+        lock_watch::waiting(Wait::Network, "modrinth.version");
         if let Some(cache) = &self.cache
             && let Some(version) = cache_read(cache.versions(&[id.to_owned()], true).await)
                 .and_then(|mut versions| versions.pop())
@@ -291,6 +413,9 @@ impl ModrinthClient {
         ids: &[String],
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Version>> {
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.versions");
+        }
         let ids = unique(ids);
         let mut found: HashMap<String, Version> = HashMap::new();
         if let Some(cache) = &self.cache
@@ -309,7 +434,10 @@ impl ModrinthClient {
             .collect();
         for batch in missing.chunks(ID_BATCH) {
             let url = self.endpoint("versions", &[("ids", json_list(batch))])?;
-            let (versions, raw) = self.get_json::<Vec<Version>>(url, cancel).await?;
+            let (versions, raw) = self
+                .get_json::<Vec<Version>>(url, cancel)
+                .await
+                .inspect_err(|error| self.note_failure(error))?;
             self.store_versions(&versions, &raw, true).await;
             found.extend(
                 versions
@@ -328,6 +456,9 @@ impl ModrinthClient {
         algorithm: HashAlgorithm,
         cancel: Option<&CancellationToken>,
     ) -> Result<HashMap<String, Version>> {
+        if !hashes.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.version_files");
+        }
         let hashes = unique_lowercase(hashes);
         let mut result = HashMap::new();
         for batch in hashes.chunks(HASH_BATCH) {
@@ -355,6 +486,9 @@ impl ModrinthClient {
         filter: &UpdateFilter,
         cancel: Option<&CancellationToken>,
     ) -> Result<HashMap<String, Version>> {
+        if !hashes.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.version_files_update");
+        }
         let hashes = unique_lowercase(hashes);
         let mut result = HashMap::new();
         for batch in hashes.chunks(HASH_BATCH) {
@@ -377,6 +511,7 @@ impl ModrinthClient {
 
     /// Loaders (`GET /tag/loader`), com cache de 24 h.
     pub async fn loaders(&self, cancel: Option<&CancellationToken>) -> Result<Vec<LoaderTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.loader");
         self.tag("loader", cancel).await
     }
 
@@ -385,11 +520,13 @@ impl ModrinthClient {
         &self,
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<GameVersionTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.game_version");
         self.tag("game_version", cancel).await
     }
 
     /// Categorias (`GET /tag/category`), com cache de 24 h.
     pub async fn categories(&self, cancel: Option<&CancellationToken>) -> Result<Vec<CategoryTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.category");
         self.tag("category", cancel).await
     }
 
@@ -430,6 +567,16 @@ impl ModrinthClient {
     async fn cached_project(&self, id_or_slug: &str) -> Option<Cached<Project>> {
         let cache = self.cache.as_ref()?;
         cache_read(cache.project(id_or_slug).await).flatten()
+    }
+
+    async fn cached_projects(&self, ids: &[String]) -> HashMap<String, Cached<Project>> {
+        match &self.cache {
+            Some(cache) => cache_read(cache.projects_by_key(ids).await)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            None => HashMap::new(),
+        }
     }
 
     async fn store_projects(&self, rows: Vec<(Project, String)>) {

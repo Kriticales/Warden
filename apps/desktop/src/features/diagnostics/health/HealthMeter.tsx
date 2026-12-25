@@ -1,13 +1,14 @@
 /**
  * A nota de saúde (`health()` do design system): no topo de Problemas, o número grande, a faixa
  * com ícone e palavra, os blocos e o aviso fixo; na coluna de Meus packs, número, ícone e
- * palavra numa linha. A barra tem 20 blocos (um a cada 5 pontos). A faixa nunca é só cor: o ícone e a palavra dizem o mesmo. Sem nota
+ * palavra num selo ao lado do número. A barra tem 20 blocos (um a cada 5 pontos). A faixa nunca é só cor: o ícone e a palavra dizem o mesmo. Sem nota
  * ("sem dados"), o número vira "—".
  */
 import { CircleCheck, CircleHelp, CircleX, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
+import { cn } from '../../../lib/cn';
 import type { HealthBand } from '../../../lib/ipc/bindings';
 
 /** A nota a mostrar (`null`: sem dados). */
@@ -19,12 +20,12 @@ export interface HealthValue {
 /** Blocos da barra (um a cada 5 pontos). */
 const BLOCKS = 20;
 
-const BANDS: Record<HealthBand | 'none', { css: string; icon: LucideIcon }> = {
-  great: { css: 'great', icon: CircleCheck },
-  good: { css: 'good', icon: CircleCheck },
-  attention: { css: 'warn', icon: TriangleAlert },
-  critical: { css: 'bad', icon: CircleX },
-  none: { css: 'none', icon: CircleHelp },
+const BANDS: Record<HealthBand | 'none', { css: string; tag: string | null; icon: LucideIcon }> = {
+  great: { css: 'great', tag: 'tag--ok', icon: CircleCheck },
+  good: { css: 'good', tag: 'tag--ok', icon: CircleCheck },
+  attention: { css: 'warn', tag: 'tag--warn', icon: TriangleAlert },
+  critical: { css: 'bad', tag: 'tag--danger', icon: CircleX },
+  none: { css: 'none', tag: null, icon: CircleHelp },
 };
 
 /** A palavra da faixa ("Crítico", "Sem dados"). */
@@ -52,8 +53,10 @@ export function HealthMeter({
     return (
       <span className={`health health--sm health--${band.css}`}>
         <span className="health__num">{number}</span>
-        <Icon icon={band.icon} size="sm" />
-        <span className="health__lbl">{label}</span>
+        <span className={cn('tag', band.tag)} title={label}>
+          <Icon icon={band.icon} />
+          <span className="health__lbl">{label}</span>
+        </span>
       </span>
     );
   }

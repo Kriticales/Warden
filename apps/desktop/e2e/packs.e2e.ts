@@ -265,10 +265,14 @@ describe('Meus packs, Criar pack e Abrir pack', () => {
   it('lista os dois packs com versões e o menu ⋯', async () => {
     await backToList();
     await expect($$('tr.packrow')).toBeElementsArrayOfSize(2);
-    await expect($('tr.packrow*=Vale Sereno')).toHaveText(
+    // `innerText`: o `getText` do driver do WebKitGTK omite todo elemento com `overflow: hidden`
+    // que só tem texto (o nome e as versões, cortados com reticências), embora ele apareça.
+    await expect($('tr.packrow*=Vale Sereno')).toHaveElementProperty(
+      'innerText',
       expect.stringContaining('Minecraft 1.20.1 · Forge'),
     );
-    await expect($('tr.packrow*=Pack Antigo')).toHaveText(
+    await expect($('tr.packrow*=Pack Antigo')).toHaveElementProperty(
+      'innerText',
       expect.stringContaining('Minecraft 1.20.1 · NeoForge 47.1.106'),
     );
     await screenshot('08-meus-packs');

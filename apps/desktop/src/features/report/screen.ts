@@ -13,9 +13,14 @@ type ScreenKey =
   | 'meusPacks'
   | 'criarPack'
   | 'abrirPack'
+  | 'importar'
+  | 'analisarLog'
   | 'pack'
   | 'mods'
   | 'adicionar'
+  | 'configs'
+  | 'problemas'
+  | 'sculk'
   | 'historico'
   | 'exportar'
   | 'testar';
@@ -28,10 +33,17 @@ const SCREENS: Readonly<Record<string, ScreenKey>> = {
   '/configuracoes/$pagina': 'configuracoes',
   '/': 'meusPacks',
   '/packs/': 'meusPacks',
+  '/packs/importar': 'importar',
+  '/analisar-log': 'analisarLog',
+  '/analisar-log/$conversaId': 'analisarLog',
   '/packs/$packId': 'pack',
   '/packs/$packId/': 'pack',
   '/packs/$packId/mods': 'mods',
   '/packs/$packId/adicionar': 'adicionar',
+  '/packs/$packId/configs': 'configs',
+  '/packs/$packId/problemas': 'problemas',
+  '/packs/$packId/ia': 'sculk',
+  '/packs/$packId/ia/$conversaId': 'sculk',
   '/packs/$packId/historico': 'historico',
   '/packs/$packId/exportar': 'exportar',
   '/packs/$packId/teste': 'testar',

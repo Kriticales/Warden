@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createQueryClient } from '../../app/App';
+import { createAppRouter } from '../../app/router';
 import i18n from '../../i18n';
 import type {
   ProblemReportInput,
@@ -637,5 +639,22 @@ describe('peças do relato', () => {
     ).toBe('Meus packs › Abrir ou importar');
     expect(screenOf([{ routeId: '/outra', params: {} }], t).screen).toBe('Tela não identificada');
     expect(screenOf([], t).screen).toBe('Tela não identificada');
+  });
+
+  it('toda rota do app tem nome: nenhuma sai como "Tela não identificada"', () => {
+    const t = i18n.getFixedT('pt-BR', 'relato');
+    const screenFor = (routeId: string) => screenOf([{ routeId, params: {} }], t).screen;
+    const routes = Object.keys(createAppRouter(createQueryClient()).routesById).filter(
+      (routeId) => routeId !== '__root__',
+    );
+    expect(routes).toContain('/packs/$packId/mods');
+    expect(routes.filter((routeId) => screenFor(routeId) === 'Tela não identificada')).toEqual([]);
+    expect(screenFor('/packs/$packId/configs')).toBe('Pack › Configs');
+    expect(screenFor('/packs/$packId/problemas')).toBe('Pack › Problemas');
+    expect(screenFor('/packs/$packId/ia')).toBe('Pack › Sensor Sculk');
+    expect(screenFor('/packs/$packId/ia/$conversaId')).toBe('Pack › Sensor Sculk');
+    expect(screenFor('/packs/importar')).toBe('Meus packs › Importar modpack');
+    expect(screenFor('/analisar-log')).toBe('Analisar um log');
+    expect(screenFor('/analisar-log/$conversaId')).toBe('Analisar um log');
   });
 });

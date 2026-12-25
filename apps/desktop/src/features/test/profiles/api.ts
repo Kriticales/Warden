@@ -5,7 +5,8 @@
  * perfil invalida o prefixo inteiro, e assim tudo o que mostra os ajustes do teste fica atual
  * de uma vez (o botão Testar com o perfil ativo, o menu ▾, o diálogo, o "Este teste" da tela
  * do teste e a memória da instância do Prism). O que muda os ajustes por outro caminho
- * (Recriar instância) também invalida o prefixo.
+ * (Recriar instância) também invalida o prefixo. O relatório de Problemas e a nota de saúde são
+ * relidos junto: a verificação do pack confere os opcionais e o Java do perfil ativo.
  */
 import { useQuery } from '@tanstack/react-query';
 
@@ -15,7 +16,13 @@ import {
   type ProfileFields,
   type TestProfile,
 } from '../../../lib/ipc/bindings';
-import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import {
+  commandQuery,
+  useCommandMutation,
+  type CommandMutationOptions,
+} from '../../../lib/ipc/query';
+import { diagnosticsKeys } from '../../diagnostics/api';
+import { healthKeys } from '../../diagnostics/health/api';
 import { editorKeys } from '../../pack-editor/api';
 
 export const profileKeys = {
@@ -31,9 +38,15 @@ export function useTestProfiles(packId: PackId, enabled = true) {
   });
 }
 
-/** Invalida tudo o que mostra os ajustes do teste do pack. */
+/** Invalida tudo o que mostra os ajustes do teste do pack ou depende deles. */
 function changed(packId: PackId) {
-  return { invalidates: [editorKeys.testSettings(packId)] } as const;
+  return {
+    invalidates: [
+      editorKeys.testSettings(packId),
+      diagnosticsKeys.report(packId),
+      healthKeys.pack(packId),
+    ],
+  } as const;
 }
 
 export function useCreateProfile(packId: PackId) {
@@ -58,11 +71,18 @@ export function useDeleteProfile(packId: PackId) {
   );
 }
 
-export function useSelectProfile(packId: PackId) {
-  return useCommandMutation(
-    (id: string) => commands.testProfileSelect(packId, id),
-    changed(packId),
-  );
+/**
+ * Troca o perfil em uso. O `onError` daqui é da mutation e vale mesmo que quem a chamou já tenha
+ * saído da tela (o menu ▾ fecha no clique); o de `mutate` não.
+ */
+export function useSelectProfile(
+  packId: PackId,
+  options: Pick<CommandMutationOptions<null, string>, 'onError'> = {},
+) {
+  return useCommandMutation((id: string) => commands.testProfileSelect(packId, id), {
+    ...changed(packId),
+    ...options,
+  });
 }
 
 export function useSaveProfiles(packId: PackId) {

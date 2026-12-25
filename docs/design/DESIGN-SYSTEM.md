@@ -120,7 +120,7 @@ Estados desabilitados usam `text-3` sobre `surface-1` (7,24:1): continuam legív
 
 | Família | Token | Uso |
 |---|---|---|
-| **Pixelify Sans** | `--font-display` | Títulos curtos de tela e de painel, nome do pack, menu de seções, Testar, números grandes |
+| **Pixelify Sans** | `--font-display` | Títulos curtos de tela e de painel, nome do pack no cabeçalho dele, menu de seções, Testar, números grandes |
 | **Manrope** | `--font-ui` | Todo o texto de leitura, botões, campos, tabelas, títulos de diálogo |
 | **IBM Plex Mono** | `--font-mono` | Console, versões, caminhos, configs, diff |
 
@@ -129,7 +129,7 @@ Escala (desktop denso, base 14 px):
 | Token | Tamanho / altura | Uso |
 |---|---|---|
 | `2xs` | 11/14 | Selos em caixa alta (`ERRO`, `AVISO`) e rótulos de seção do bloco da IA |
-| `xs` | 12/16 | Metadados, legendas, descrição do menu |
+| `xs` | 12/16 | Metadados, legendas |
 | `sm` | 13/18 | Tabelas, descrições, texto de ajuda |
 | `base` | 14/20 | Corpo do app |
 | `md` | 16/22 | Itens do menu de seções e grupos (pixel) |
@@ -153,7 +153,9 @@ Base de 4 px: `--space-1` (4) a `--space-16` (64): 4, 8, 12, 16, 20, 24, 32, 40,
 | Altura de controle | `--size-control-sm/md/lg` | 28 / 36 / 48 px |
 | Barra do app | `--size-topbar` | 56 px |
 | Cabeçalho do pack | `--size-pack-header` | 76 px (mais a faixa de avisos, quando há) |
-| Menu de seções | `--size-section-menu` | 252 px (236 abaixo de 1180 px) |
+| Menu de seções | `--size-section-menu` | 208 px |
+| Menu de Configurações | `--size-settings-menu` | 252 px (nomes mais longos, com um dado curto ao lado) |
+| Cabeçalho de página | `--size-page-head` | 56 px (cresce quando as ações descem de linha) |
 | Rodapé | `--size-statusbar` | 30 px |
 | Painel lateral | `--size-drawer` | 440 px |
 | Diálogos | `--size-dialog-sm/md/lg` | 480 / 600 / 780 px |
@@ -242,12 +244,12 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | Selo de lado | Cliente e servidor, Só cliente, Só servidor, desconhecido | — | “Ambos”, “side” |
 | Badge de estado | Erro, Aviso, Info, OK, P1 | — | Estado só com cor |
 | Contador | Menu de seções e botões | neutro, perigo (há erro), aviso (não salvas) | Contador “0” |
-| **Linha de mod** | Lista de Mods (densa, 2 linhas) | padrão, hover, selecionada, erro, aviso, atualização disponível, verificando, recém-adicionada, arquivo inválido, fora do índice, carregando | Cartões em grade |
+| **Linha de mod** | Lista de Mods (densa, 2 linhas, 48 px, colunas fixas; o que corta fica inteiro na dica) | padrão, hover, selecionada, erro, aviso, atualização disponível, verificando, recém-adicionada, arquivo inválido, fora do índice, carregando | Cartões em grade |
 | Barra de seleção | Quando há itens marcados | — | Ações em lote escondidas |
 | **Cabeçalho do pack** | Topo de toda tela do pack | padrão, com aviso, testando, jogo aberto, nada para salvar | Menu de navegação aqui |
-| **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores | Esconder a descrição; reordenar |
+| **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores; descrição na dica e na descrição acessível | Item sem descrição na dica; reordenar |
 | Barra do app e rodapé | Nível do app; Tarefas no rodapé | rodapé ocioso, ocupado, com falha | Menu lateral no nível do app |
-| Linha de pack | Meus packs | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
+| Linha de pack | Meus packs, na largura toda; nome em Manrope negrito, situação em selos, pack que não abre com selo, motivo e ações na mesma linha (ADR-0170) | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
 | Cartão de pack | Resumo de UM pack (abrir existente, criar pack) | — | Vários cartões em grade |
 | **Barra de progresso em blocos** | Downloads, verificação, exportação | determinada, indeterminada, esperando você, erro, concluída, pequena | Spinner para tarefa longa |
 | **Etapas** | Teste (5 etapas), assistentes | em andamento, esperando você, erro, concluído | Etapas clicáveis |
@@ -276,7 +278,7 @@ Na galeria, grupo “Funções avançadas (D4)”. Mesmas regras de sempre: só 
 
 | Componente | Quando usar | Estados mostrados | Evite |
 |---|---|---|---|
-| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com item ignorado riscado | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
+| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena: a nota e a faixa num selo) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com item ignorado riscado | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
 | **Rodadas da busca** (`rounds`, `suspects`) | No lugar das 5 etapas, quando a tela do teste está buscando o culpado | travou igual, passou, travou diferente (não conta), tempo esgotado, em andamento, pausada, esperando você, ainda não | Resultado só na cor; barra de progresso de 0 a 100% (o número de rodadas é estimado) |
 | **Mensagem de conversa** (`chatMsg`) | Conversa com a IA | sua, da IA | Balões arredondados de app de mensagem |
 | **Bloco “Enviado à IA”** (`toolCall`) | Cada consulta da IA, com o texto exato | recolhido, aberto, em andamento, erro; variante “Enviado ao GitHub” | Resumir o que foi enviado em vez de mostrar |
@@ -340,12 +342,12 @@ Seguem a Alternativa A aprovada (ver `ESTRUTURA.md`):
 
 - **Nível do app:** barra do app (marca, onde você está, Configurações), conteúdo, rodapé com Tarefas. Sem menu lateral.
 - **Nível do pack:** cabeçalho fixo (← Meus packs, nome com “Editar informações”, Minecraft · loader · versão, Salvar versão · N alterações, ▶ Testar ▾); menu de 6 seções à esquerda; conteúdo; rodapé. Os **avisos do momento** (mudanças do teste para revisar, pack mudou durante o teste) ficam numa faixa dentro do cabeçalho, logo abaixo da linha principal, e só aparecem quando existem (ver §8).
-- **Cabeçalho de página:** título curto em pixel, uma linha dizendo o que há ali, ações à direita. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
+- **Cabeçalho de página:** uma faixa no topo da área principal, com título curto em pixel, o resumo ao lado, ações à direita e uma linha embaixo que atravessa a área toda (ADR-0160). Sem espaço, o resumo é cortado com reticências (inteiro na dica) e, se ainda faltar, as ações descem de linha. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
 - **Teste:** é um modo, não uma seção (nenhum item do menu acende). Título, etapas sempre visíveis, conteúdo da etapa.
-- **Larguras:** de 1024 a 1180 px o menu de seções vai para 236 px, a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela).
+- **Larguras:** de 1024 a 1180 px a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela). Com a seção Mods em até 920 px, a busca fica na linha de cima dos filtros (ADR-0200).
 - **Página de descoberta (D4):** tela cheia dentro do pack, menu de seções recolhido para ícones, três colunas (filtros, resultados, pré-visualização). A pré-visualização é uma página rolável com índice de âncoras, não abas. Com um modpack aberto, os filtros saem e o painel do modpack cresce. Seleção múltipla com barra fixa “Adicionar N ao pack”.
 - **Busca do culpado (D4):** modo da tela do teste. Título “Buscando o mod culpado”, trilha de rodadas no lugar das etapas, “Agora: rodada N” em destaque, tabela das rodadas e coluna com os suspeitos. O botão do cabeçalho vira “Buscando o culpado: ver progresso” e o rodapé mostra a tarefa.
-- **Conversa com a IA (D4):** página de detalhe da seção ✦ Diagnóstico com IA (“← Conversas”), mensagens à esquerda e um resumo da conversa à direita (modelo, tokens, o que a IA pode ler). Campo “Perguntar mais” no fim.
+- **Sensor Sculk (ADR-0064 e ADR-0180):** menu do pack aberto; cabeçalho de página com “Nova conversa” à direita; embaixo, em colunas de borda a borda, a lista de conversas, a conversa (ou a conversa nova) com o campo de pergunta no fim, e a gaveta “Detalhes”, que empurra a conversa. Só o cabeçalho da tela usa título em pixel; os das colunas são em Manrope. “Analisar um log”, fora do pack, é a mesma tela sem o menu.
 - **Teste com servidor (D4):** mesma tela do teste, com a etapa “Preparar o servidor”, “Mostrando: Servidor · Jogo” sobre o console e a linha de comando do servidor.
 - **Verificações do pack (1.2):** painel logo abaixo da saúde, em Problemas, com uma linha por verificação e o link “Ver” para a página de detalhe (“← Problemas”). Os achados que pedem ação também aparecem na lista de Problemas, com o selo “1.2”.
 - **Páginas de detalhe da 1.2:** Segurança dos mods, Manutenção dos mods, Itens repetidos entre mods e Travamento de um jogador (em Problemas) e Desempenho entre versões (no Histórico). Título curto em pixel com o selo “1.2”, uma linha de explicação, a linha “quando foi verificado” com “Verificar agora”, e a lista agrupada com os problemas primeiro. O aviso honesto “não é um antivírus” fica sempre no topo da página de segurança.
@@ -407,7 +409,7 @@ Feita com a skill `design:design-critique` sobre capturas reais das telas, com q
 
 ### 8.2 O que ficou de propósito
 
-- **Originalidade.** Nenhum hero, nenhum botão Jogar gigante embaixo, nenhuma arte de mundo atrás do conteúdo, nenhum trilho só de ícones: a organização é de ferramenta (cabeçalho fixo + menu com descrições + tabelas). O que é “de Minecraft” está nos detalhes feitos sob medida: fonte pixel com sombra dura, degrau de pixel, chanfro de bloco, slot afundado no item ativo, camada de sculk na borda do cabeçalho, antenas no Testar, progresso em blocos, radio e visto em pixel. O Testar grande no canto superior direito lembra um botão Jogar de launcher, mas é exigência da estrutura e tem forma própria (antenas, pulso de sensor, estados de teste).
+- **Originalidade.** Nenhum hero, nenhum botão Jogar gigante embaixo, nenhuma arte de mundo atrás do conteúdo, nenhum trilho só de ícones: a organização é de ferramenta (cabeçalho fixo + menu com nomes e contadores + tabelas). O que é “de Minecraft” está nos detalhes feitos sob medida: fonte pixel com sombra dura, degrau de pixel, chanfro de bloco, slot afundado no item ativo, camada de sculk na borda do cabeçalho, antenas no Testar, progresso em blocos, radio e visto em pixel. O Testar grande no canto superior direito lembra um botão Jogar de launcher, mas é exigência da estrutura e tem forma própria (antenas, pulso de sensor, estados de teste).
 - **“Cara de IA”.** Sem gradientes, sem vidro fosco, sem cartões iguais em grade, sem emojis, sem cantos arredondados, sem textos de marketing. O brilho existe em quatro lugares, todos com significado: Testar pronto, seção atual, item selecionado e progresso.
 - **“Editar informações” como ícone de lápis** ao lado do nome do pack, com tooltip: em 1024 px não cabe o texto sem empurrar o Testar. Ver §10.
 

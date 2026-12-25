@@ -529,6 +529,50 @@ fn escolha_do_usuario_prevalece_e_sobrevive_a_atualizacao() {
 }
 
 #[test]
+fn escolha_do_usuario_vale_fora_da_tabela() {
+    // Uma versão mais nova que a tabela: o automático não sabe decidir, mas a escolha manda.
+    let java25 = runtime(RuntimeSource::Temurin, "25.0.4.1+1");
+    let mut request = JavaChoiceRequest::automatic("27.1", Fabric, Some("0.19.5"));
+    request.user_choice = Some(java25.id.clone());
+    let choice = choose(&request, table(), std::slice::from_ref(&java25)).unwrap();
+    assert_eq!(choice.reason, JavaChoiceReason::UserChoice);
+    assert_eq!(choice.major, 25);
+    assert_eq!(choice.runtime.unwrap().id, java25.id);
+    assert!(!choice.user_choice_unavailable);
+    // Nada no lugar do automático diz que a versão é antiga nem pergunta "Por que não o N?".
+    assert_eq!(choice.automatic.reason, JavaChoiceReason::NewestAvailable);
+    assert!(!choice.automatic.is_older_than_newest());
+    assert!(choice.automatic.rule_id.is_none());
+
+    // Sem escolha, ou com um Java que não está instalado, o erro continua.
+    for user_choice in [None, Some(java25.id)] {
+        request.user_choice = user_choice;
+        let error = choose(&request, table(), &[]).unwrap_err();
+        assert!(matches!(
+            error,
+            warden_java::Error::VersionRequirementUnknown { .. }
+        ));
+    }
+}
+
+#[test]
+fn escolha_de_um_java_da_mojang_sobrevive_a_troca_pelo_temurin() {
+    let mojang21 = runtime(RuntimeSource::Mojang, "21.0.7");
+    let newer_mojang21 = runtime(RuntimeSource::Mojang, "21.0.8");
+    let temurin21 = runtime(RuntimeSource::Temurin, "21.0.12.1+1");
+    let mut request = JavaChoiceRequest::automatic("1.20.1", Forge, Some("47.4.10"));
+    request.user_choice = Some(mojang21.id);
+    // A atualização trocou o Java da Mojang pelo Temurin do mesmo major.
+    let choice = choose(&request, table(), std::slice::from_ref(&temurin21)).unwrap();
+    assert_eq!(choice.reason, JavaChoiceReason::UserChoice);
+    assert_eq!(choice.runtime.unwrap().id, temurin21.id);
+    // Com outro da mesma fonte instalado, ele tem preferência.
+    let installed = [temurin21, newer_mojang21.clone()];
+    let choice = choose(&request, table(), &installed).unwrap();
+    assert_eq!(choice.runtime.unwrap().id, newer_mojang21.id);
+}
+
+#[test]
 fn automatico_acha_o_java_instalado() {
     let installed = vec![runtime(RuntimeSource::Temurin, "21.0.12.1+1")];
     let choice = choose(

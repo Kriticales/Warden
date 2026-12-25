@@ -16,6 +16,7 @@ import { Steps } from '../../../components/common/Steps';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { showToast } from '../../../components/ui/toast';
+import { cn } from '../../../lib/cn';
 import { formatTime } from '../../../lib/format';
 import { commands, type PackRow } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
@@ -44,15 +45,22 @@ export function gameLine(pack: PackRow): string {
     : minecraft;
 }
 
-/** O indicador de etapas. */
-export function TestSteps({ run }: { run: TestRun }) {
+/**
+ * O indicador de etapas: uma faixa ou, com `side`, um painel com título e as etapas em lista, uma
+ * embaixo da outra.
+ */
+export function TestSteps({ run, side = false }: { run: TestRun; side?: boolean }) {
   const { t } = useTranslation('teste');
   const steps = stepsFor(run.request);
   const current = currentStep(run.stagesSeen, run.status === 'running', steps);
-  return (
-    <div className="test-steps">
-      <Steps items={steps.map(stepLabel)} current={current} label={t('etapas.rotulo')} />
+  const list = <Steps items={steps.map(stepLabel)} current={current} label={t('etapas.rotulo')} />;
+  return side ? (
+    <div className="panel test-steps--side">
+      <h2 className="panel__title panel__title--sans">{t('etapas.rotulo')}</h2>
+      {list}
     </div>
+  ) : (
+    <div className="test-steps">{list}</div>
   );
 }
 
@@ -114,23 +122,25 @@ export function PrepareView({ run, pack }: { run: TestRun; pack: PackRow }) {
           </Button>
         }
       />
-      <TestSteps run={run} />
-      {manual.length > 0 ? (
-        <ManualDownloads packId={run.packId} items={manual} />
-      ) : (
-        <div className="prep">
-          <div className="panel panel--strong stack">
-            <ProgressBar
-              value={percent}
-              label={label}
-              meta={progress ? progressText(progress) : undefined}
-            />
-            <Warnings run={run} />
-            <p className="t-sm t-3">{t('preparo.primeiraVez')}</p>
-          </div>
+      <div className={cn('prep', manual.length > 0 && 'prep--manual')}>
+        <TestSteps run={run} side />
+        <div className="stack">
+          {manual.length > 0 ? (
+            <ManualDownloads packId={run.packId} items={manual} />
+          ) : (
+            <div className="panel panel--strong stack">
+              <ProgressBar
+                value={percent}
+                label={label}
+                meta={progress ? progressText(progress) : undefined}
+              />
+              <Warnings run={run} />
+              <p className="t-sm t-3">{t('preparo.primeiraVez')}</p>
+            </div>
+          )}
           <ThisTest pack={pack} />
         </div>
-      )}
+      </div>
     </>
   );
 }
@@ -180,7 +190,9 @@ function ThisTest({ pack }: { pack: PackRow }) {
             ? userJava
               ? t('esteTeste.javaEscolhido', { major: choice.data.major })
               : t('esteTeste.javaAuto', { major: choice.data.major })
-            : '…'}
+            : choice.isError || profiles.isError
+              ? t('esteTeste.javaErro')
+              : '…'}
         </dd>
         <dt>{t('esteTeste.memoria')}</dt>
         <dd>{memory?.mode === 'fixed' ? formatMemory(memory.mb) : t('esteTeste.memoriaAuto')}</dd>

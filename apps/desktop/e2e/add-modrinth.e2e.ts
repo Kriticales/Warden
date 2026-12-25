@@ -23,6 +23,7 @@ import { $, $$, browser, expect } from '@wdio/globals';
 
 import { seriousViolationSummaries } from './axe';
 import { openOrImport } from './open-or-import';
+import { openAddPage } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -138,11 +139,9 @@ describe('Adicionar pelo Modrinth (P1-09)', () => {
     await $('[role="dialog"]').$('h2=Abrir pack').waitForDisplayed();
     await $('button=Abrir pack').click();
     await $('h1=Fixture Fabric').waitForDisplayed({ timeout: 60_000 });
-    await $('h1=Mods').waitForDisplayed();
     await $('tr.modrow*=Lithium').waitForDisplayed({ timeout: 30_000 });
 
-    await $('a=Adicionar').click();
-    await $('h1=Adicionar ao pack').waitForDisplayed();
+    await openAddPage(PACK);
     expect(await $('.secmenu--compact').isExisting()).toBe(true);
     expect(await $('body').getText()).toContain('Minecraft 1.21.1 com Fabric');
   });

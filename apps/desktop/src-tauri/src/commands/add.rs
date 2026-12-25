@@ -8,7 +8,8 @@
 //! - `add_apply`: grava os itens confirmados numa única transação (um `packwiz refresh`),
 //!   na fila de escrita do pack, e avisa a interface com `pack-changed`.
 //!
-//! Finos: validam a entrada, pegam a trava do pack e chamam a `warden-project`.
+//! Finos: validam a entrada, pegam a trava do pack e chamam a `warden-project`. A trava só fica
+//! presa nas etapas de disco, nunca durante a internet (ADR-0078).
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::sync::Arc;
@@ -17,12 +18,15 @@ use tauri::{AppHandle, State};
 use warden_core::{CancellationToken, PackId};
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, PackState};
-use warden_project::add::{AddApplyRequest, AddResult, AddSources, ChannelPolicy};
+use warden_project::add::{
+    AddApplyRequest, AddResult, AddSources, ChannelPolicy, check_added, fetch_added,
+};
 use warden_project::search::modrinth::ModrinthSearch;
 use warden_project::search::{
     ActiveSource, ProjectPreview, ProjectVersions, SearchPage, SearchRequest, SourceId,
 };
 
+use crate::ai_tools::proposals::create_point;
 use crate::commands::add_curseforge;
 use crate::commands::inventory::{notify_changed, pack_root, packwiz};
 use crate::error::AppError;
@@ -154,14 +158,26 @@ pub(crate) async fn add_plan(
     pack_id: PackId,
     request: AddPlanRequest,
 ) -> Result<AddPlan, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::add::plan::add_plan(
-        &root,
-        &add_sources(&state),
-        channel_policy(&state),
-        &request,
-        &CancellationToken::new(),
+    plan_impl(&state, pack_id, &request, &CancellationToken::new()).await
+}
+
+/// O plano de "Adicionar" (também o das propostas da IA).
+pub(crate) async fn plan_impl(
+    state: &AppState,
+    pack_id: PackId,
+    request: &AddPlanRequest,
+    cancel: &CancellationToken,
+) -> Result<AddPlan, AppError> {
+    let pack = {
+        let _lock = state.locks.read(pack_id).await;
+        PackState::read(&pack_root(state, pack_id)?).map_err(domain)?
+    };
+    warden_project::add::plan::plan_from(
+        pack,
+        &add_sources(state),
+        channel_policy(state),
+        request,
+        cancel,
     )
     .await
     .map_err(domain)
@@ -183,20 +199,44 @@ pub(crate) async fn add_apply(
     Ok(result)
 }
 
-/// A gravação de "Adicionar" (também a das propostas da IA, D-14).
+/// A gravação de "Adicionar".
 pub(crate) async fn apply_impl(
     state: &AppState,
     pack_id: PackId,
     request: &AddApplyRequest,
 ) -> Result<AddResult, AppError> {
+    let (result, _) = apply_with_point(state, pack_id, request, None).await?;
+    Ok(result)
+}
+
+/// [`apply_impl`] com um ponto de segurança, se `proposal` diz o que a proposta da IA muda (D-14).
+/// Ele nasce depois da conferência, na mesma escrita: um pedido recusado, ou sem nada a gravar, não
+/// deixa ponto no Histórico. Devolve também o nome dele.
+pub(crate) async fn apply_with_point(
+    state: &AppState,
+    pack_id: PackId,
+    request: &AddApplyRequest,
+    proposal: Option<String>,
+) -> Result<(AddResult, Option<String>), AppError> {
     let cli = packwiz(state)?;
     let handle = state.operations.start(APPLY, Some(pack_id), false);
     let result = async {
+        let pack = {
+            let _lock = state.locks.read_for(pack_id, &handle).await;
+            PackState::read(&pack_root(state, pack_id)?).map_err(domain)?
+        };
+        let ready = fetch_added(pack, &add_sources(state), request, handle.token())
+            .await
+            .map_err(domain)?;
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let root = pack_root(state, pack_id)?;
-        warden_project::add::add_apply(&root, &add_sources(state), request, &cli, handle.token())
-            .await
-            .map_err(domain)
+        let checked = check_added(&root, &ready).map_err(domain)?;
+        let point = match proposal {
+            Some(what) if !checked.is_empty() => Some(create_point(root, what).await?),
+            _ => None,
+        };
+        let added = checked.commit(&cli, handle.token()).await.map_err(domain)?;
+        Ok((added, point))
     }
     .await;
     handle.finish(result)

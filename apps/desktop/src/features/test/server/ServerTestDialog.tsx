@@ -158,6 +158,13 @@ function OptionsStep({
   const navigate = useNavigate();
   // L-12: o perfil de desempenho no servidor (só com o jogo).
   const [performance, setPerformance] = useState(false);
+  // As opções esperam a primeira conta, que diz se falta aceitar a EULA. Depois de uma troca, ficam
+  // no lugar enquanto a conta nova é lida (ou falha): quem usa o teclado não perde o foco.
+  const [switched, setSwitched] = useState(false);
+  const choose = (value: boolean) => {
+    setSwitched(true);
+    setWithGame(value);
+  };
   const data = plan.data;
   const memory = data?.memory;
   const supported = data?.loaderSupported ?? true;
@@ -192,31 +199,6 @@ function OptionsStep({
       memory.freeMb === null ? t('opcoes.livreDesconhecida') : formatMemory(memory.freeMb);
     body = (
       <>
-        <fieldset className="m-0 border-0 p-0">
-          <legend className="sr-only">{t('opcoes.como')}</legend>
-          <div className="choice-list">
-            <Choice
-              name={RADIO_NAME}
-              title={t('opcoes.comJogo')}
-              badge={<span className="tag tag--ok">{t('opcoes.recomendado')}</span>}
-              desc={t('opcoes.comJogoDesc')}
-              checked={withGame}
-              onSelect={() => {
-                setWithGame(true);
-              }}
-            />
-            <Choice
-              name={RADIO_NAME}
-              title={t('opcoes.so')}
-              desc={t('opcoes.soDesc')}
-              checked={!withGame}
-              onSelect={() => {
-                setWithGame(false);
-              }}
-            />
-          </div>
-        </fieldset>
-        <ServerPerfOption checked={performance} withGame={withGame} onChange={setPerformance} />
         <dl className="kv">
           <dt>{t('opcoes.memoria')}</dt>
           <dd>{sum}</dd>
@@ -265,6 +247,35 @@ function OptionsStep({
         </>
       }
     >
+      {data || switched ? (
+        <>
+          <fieldset className="m-0 border-0 p-0">
+            <legend className="sr-only">{t('opcoes.como')}</legend>
+            <div className="choice-list">
+              <Choice
+                name={RADIO_NAME}
+                title={t('opcoes.comJogo')}
+                badge={<span className="tag tag--ok">{t('opcoes.recomendado')}</span>}
+                desc={t('opcoes.comJogoDesc')}
+                checked={withGame}
+                onSelect={() => {
+                  choose(true);
+                }}
+              />
+              <Choice
+                name={RADIO_NAME}
+                title={t('opcoes.so')}
+                desc={t('opcoes.soDesc')}
+                checked={!withGame}
+                onSelect={() => {
+                  choose(false);
+                }}
+              />
+            </div>
+          </fieldset>
+          <ServerPerfOption checked={performance} withGame={withGame} onChange={setPerformance} />
+        </>
+      ) : null}
       {body}
     </DialogContent>
   );

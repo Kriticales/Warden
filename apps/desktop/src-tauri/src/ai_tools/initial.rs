@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use warden_ai::conversation::{AiSymptom, ConversationOrigin, PackSnapshot};
+use warden_diagnostics::Redactor;
 use warden_launcher::outcome::Outcome;
 
 use super::read::read_log_text;
@@ -48,6 +49,9 @@ pub(crate) enum Subject {
 pub(crate) struct Initial {
     /// O texto exato que vai à IA.
     pub(crate) text: String,
+    /// O que a pessoa contou, redigido como em `text` (é o que a conversa guarda e a tela
+    /// mostra).
+    pub(crate) note: Option<String>,
     /// A origem gravada na conversa.
     pub(crate) origin: ConversationOrigin,
     /// O log do computador redigido (as ferramentas de log leem dele).
@@ -118,6 +122,22 @@ async fn tool_text(tools: &PackTools<'_>, name: &str, args: &serde_json::Value) 
     )
 }
 
+/// O texto inicial inteiro redigido de novo no fim (ele revela nomes que um pedaço sozinho não
+/// revela) e, com os mesmos nomes, o que a pessoa contou. Os marcadores que os pedaços já
+/// redigidos trazem ficam como estão.
+pub(super) fn redact_whole(
+    redactor: &Redactor,
+    text: &str,
+    note: Option<&str>,
+) -> (String, Option<String>) {
+    let text = text.trim_end();
+    let redactor = redactor.learning_from(text);
+    (
+        redactor.redact_again(text),
+        note.map(|note| redactor.redact_again(note)),
+    )
+}
+
 /// Monta o texto inicial.
 pub(crate) async fn build(
     tools: &PackTools<'_>,
@@ -154,12 +174,17 @@ pub(crate) async fn build(
         }
     }
 
-    let (origin, local_log) = subject_section(tools, subject, &mut text).await?;
-    // Tudo redigido de novo no fim (o texto inteiro revela nomes que um pedaço sozinho não
-    // revela).
-    let text = tools.redactor.redact(text.trim_end()).text;
+    // Um nome que só o log cru revela some também do resto do texto e do que a pessoa contou.
+    let learned = match &subject {
+        Subject::LocalFile { raw, .. } => Some(tools.redactor.learning_from(raw)),
+        Subject::Session { .. } | Subject::PackOnly => None,
+    };
+    let redactor = learned.as_ref().unwrap_or(&tools.redactor);
+    let (origin, local_log) = subject_section(tools, redactor, subject, &mut text).await?;
+    let (text, note) = redact_whole(redactor, &text, note);
     Ok(Initial {
         text,
+        note,
         origin,
         local_log,
     })
@@ -168,6 +193,7 @@ pub(crate) async fn build(
 /// A parte "Analisar: …" do texto, a origem gravada e o log do computador redigido.
 async fn subject_section(
     tools: &PackTools<'_>,
+    redactor: &Redactor,
     subject: Subject,
     text: &mut String,
 ) -> Result<(ConversationOrigin, Option<String>), AppError> {
@@ -213,7 +239,7 @@ async fn subject_section(
             )
         }
         Subject::LocalFile { file_name, raw } => {
-            let redacted = tools.redactor.redact(&raw).text;
+            let redacted = redactor.redact(&raw).text;
             let lines = redacted.lines().count();
             let _ = writeln!(
                 text,

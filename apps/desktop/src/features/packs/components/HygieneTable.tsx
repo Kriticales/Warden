@@ -1,12 +1,13 @@
 /**
  * Verificação de higiene (T04, passo 3): "N arquivos não deveriam ir para quem joga o pack",
- * com caminho, tamanho e motivo de cada um e caixas já marcadas. Quem chama decide o que
- * "Limpar" e "Agora não" fazem.
+ * com caminho, tamanho, motivo e caixa de cada um. Quem chama guarda o que está marcado (o padrão
+ * sai de `startsUnchecked`) e decide o que "Limpar" e "Agora não" fazem.
  */
 import { useTranslation } from 'react-i18next';
 
 import type { HygieneFinding } from '../../../lib/ipc/bindings';
 import { formatBytes } from '../../../lib/format';
+import { startsUnchecked } from '../lib/hygiene';
 import { causeText } from '../lib/pack-list';
 
 export interface HygieneTableProps {
@@ -83,6 +84,9 @@ export function HygieneTable({ items, selected, onSelectedChange }: HygieneTable
           </tbody>
         </table>
       </div>
+      {items.some(startsUnchecked) ? (
+        <p className="t-sm t-2 mt-3">{t('abrir.higiene.pessoais')}</p>
+      ) : null}
       <p className="t-sm t-3 mt-3">{t('abrir.higiene.seguranca')}</p>
     </section>
   );

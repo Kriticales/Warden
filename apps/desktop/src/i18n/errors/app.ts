@@ -16,6 +16,8 @@ export const app: ErrorPhrases<AppErrorCode> = {
   NO_GAME_RUNNING: 'Não há jogo aberto neste pack. Ele pode ter fechado agora há pouco.',
   TEST_INSTANCE_CHANGED:
     'Arquivos do pack mudaram na instância de teste durante o teste anterior e seriam substituídos pela versão do pack: {{files}}. Substitua para testar, ou copie antes o que quiser guardar.',
+  TEST_PACK_KEEPS_CHANGING:
+    'O pack não parou de mudar enquanto o Warden baixava os mods. Espere as outras tarefas deste pack terminarem e tente de novo.',
   TEST_LOADER_UNSUPPORTED:
     'O Warden não testa packs com {{loader}}. Use Forge, NeoForge ou Fabric.',
   TEST_SESSION_NOT_FOUND:

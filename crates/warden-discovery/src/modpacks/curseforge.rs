@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use warden_core::CancellationToken;
 use warden_curseforge::{CurseforgeClient, File, FileIndex, Mod};
-use warden_project::add::curseforge::loader_types;
+use warden_project::add::curseforge::{kind_of, loader_types};
 use warden_project::dedup::Identity;
 use warden_project::search::curseforge::hit_compatible;
 use warden_project::search::{PackTarget, ProjectKind, SourceId};
@@ -245,6 +245,7 @@ fn store_mod(pack: &PackView<'_>, project: &Mod, file_id: u64, file: Option<&Fil
         pack,
         SourceId::Curseforge,
         &project_id,
+        kind_of(project.class_id),
         identity,
         sha1.as_deref(),
         hit_compatible(project, ProjectKind::Mod, pack.target),

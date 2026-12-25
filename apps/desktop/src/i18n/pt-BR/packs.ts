@@ -63,7 +63,7 @@ export const packs = {
     ilegiveisTexto: 'Os outros packs não são afetados.',
   },
   linha: {
-    pastaSumiu: 'Pasta não encontrada: {{path}}',
+    pastaSumiu: 'Pasta não encontrada',
     pastaSumiuMotivo: 'Foi movida ou apagada fora do Warden.',
     ilegivel: 'Não foi possível ler este pack',
     ilegivelMotivo: 'O pack.toml tem um erro ou não pôde ser lido.',
@@ -242,7 +242,10 @@ export const packs = {
       motivo: 'Motivo',
       pasta: 'pasta',
       noIndice: 'vai para os jogadores',
-      seguranca: 'Antes de limpar, o Warden guarda um ponto de segurança. Nada some sem volta.',
+      pessoais:
+        'Mundos (saves) e capturas de tela (screenshots) vêm desmarcados, porque são arquivos seus. Marque se quiser limpar também.',
+      seguranca:
+        'Antes de limpar, o Warden guarda um ponto de segurança. O que o histórico do pack não guarda, como mundos e capturas de tela, vai para a Lixeira do sistema.',
       agoraNao: 'Agora não',
       limparEAbrir_one: 'Limpar {{count}} arquivo e abrir',
       limparEAbrir_other: 'Limpar {{count}} arquivos e abrir',
@@ -266,9 +269,13 @@ export const packs = {
     abrirLeitura: 'Abrir só para leitura',
     copia:
       'Este pack é uma cópia de outro da lista e ganhou um identificador novo. Os dois têm testes separados.',
+    movido:
+      'Este pack já estava na lista e mudou de lugar: a pasta antiga não tem mais este pack. O Warden passou a usar esta pasta. Se este pack era publicado no GitHub, a pasta nova continua ligada ao mesmo repositório.',
     obrigatorias: 'Linhas acrescentadas ao .packwizignore: {{linhas}}',
-    limpos_one: '{{count}} arquivo limpo. O ponto de segurança está no Histórico.',
-    limpos_other: '{{count}} arquivos limpos. O ponto de segurança está no Histórico.',
+    limpos_one:
+      '{{count}} arquivo limpo. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+    limpos_other:
+      '{{count}} arquivos limpos. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
     limpezaFalhou: 'O pack foi aberto, mas a limpeza não terminou.',
     abrirMesmoAssim: 'Abrir o pack',
     feito: '“{{name}}” está em Meus packs.',

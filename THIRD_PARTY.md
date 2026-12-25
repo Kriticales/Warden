@@ -51,7 +51,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `md-5` | 0.10.6 | MIT OR Apache-2.0 | `warden-packwiz` | Hash `md5` (CurseForge sem `sha1`). |
 | `hex` | 0.4.3 | MIT OR Apache-2.0 | `warden-packwiz` | Hashes em hexadecimal minúsculo, como o packwiz grava. |
 | `jsonc-parser` | 0.34.0 | MIT | `warden-configs` | Leitura de JSON, JSONC e JSON5 com posições e comentários (ADR-0013). |
-| `zip` | 9.0.5 | MIT | `warden-jarmeta` | Leitura de jars sem extrair (só `deflate`, via `flate2` + `zlib-rs`). Entrou na 8.6.0; passou para a 9.0.4 na FIX-ZIP (RUSTSEC-2026-0367, 0368 e 0369) e para a 9.0.5 na FIX-DEPS (RUSTSEC-2026-0548). O `portablemc` usa a mesma versão, pelo patch 0002 da cópia dele (ADR-0072). |
+| `zip` | 9.0.5 | MIT | `warden-jarmeta`, `warden-launcher` | Leitura de jars sem extrair (só `deflate`, via `flate2` + `zlib-rs`). Entrou na 8.6.0; passou para a 9.0.4 na FIX-ZIP (RUSTSEC-2026-0367, 0368 e 0369) e para a 9.0.5 na FIX-DEPS (RUSTSEC-2026-0548). O `portablemc` usa a mesma versão, pelo patch 0002 da cópia dele (ADR-0072). |
 | `insta` | 1.49.0 | Apache-2.0 | `warden-jarmeta` (testes) | Dourados do corpus de jars (QUALITY §4.1). |
 | `ureq` | 3.4.2 | MIT OR Apache-2.0 | `warden-jarmeta`, `warden-mixin` (testes) | Download dos jars reais nos testes de rede (`rede_*`). |
 | `reqwest` | 0.13.5 | MIT OR Apache-2.0 | `warden-http` | Cliente HTTP (ARCHITECTURE §17), sem os recursos padrão: só `rustls-no-provider` (o TLS é montado pela `warden-http`). Mesma versão que o Tauri já usa. |
@@ -71,7 +71,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `encoding_rs` | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | `warden-diagnostics` | Recuo para Windows-1252 nas linhas de log que não são UTF-8 (ARCHITECTURE §7.4) e variantes de codificação dos nomes na redação (D-02). |
 | `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | `warden-diagnostics` | Formas NFC/NFD dos nomes com acento na redação de dados pessoais (D-02). |
 | `quick-xml` | 0.42.0 | MIT | `warden-catalog` | Leitura do `maven-metadata.xml` do Forge (lista de versões). Mesma versão que já vinha pelo `plist` do Tauri. |
-| `flate2` | 1.1.10 | MIT OR Apache-2.0 | `warden-java` | Descompressão do `.tar.gz` do Temurin no Linux (já vinha como dependência do `zip`). |
+| `flate2` | 1.1.10 | MIT OR Apache-2.0 | `warden-java`, `warden-http` | Descompressão do `.tar.gz` do Temurin no Linux e das respostas gzip das APIs (já vinha como dependência do `zip`). |
 | `tar` | 0.4.46 | MIT OR Apache-2.0 | `warden-java` | Leitura do `.tar.gz` do Temurin no Linux, sem os atributos estendidos (`xattr`). |
 | `portablemc` | =5.0.5 | Apache-2.0 | `warden-launcher` | Motor do launcher: instala Minecraft, bibliotecas, assets e loaders (Fabric, Quilt, Forge, NeoForge) e devolve a linha de comando (S1; ADR-0057). Versão exata. |
 | `notify` | 8.2.0 | CC0-1.0 | `warden-instance`, `warden-project`, `warden-configs` | Observar a pasta Downloads nos downloads manuais da CurseForge (L-06, P1) e vigiar a pasta do pack aberto para recarregar quando outro programa a altera (A-05). A espera entre eventos é a do próprio vigia (sem o `notify-debouncer-full`): só importa quando o arquivo para de mudar. Na `warden-configs` (C-05): observar a pasta da origem para o índice da busca em todas as configs se atualizar sozinho, com a espera do último aviso feita pelo próprio índice. |
@@ -80,6 +80,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `criterion` | 0.8.2 | Apache-2.0 OR MIT | `warden-packwiz`, `warden-project`, `warden-configs`, `warden-jarmeta`, `warden-diagnostics`, `warden-export` (benchmarks) | Medições de desempenho com o pack grande (A-04; SPEC §8), em `cargo bench`. Sem as funções padrão (`rayon`, `plotters`): só a medida e o relatório no terminal. Os benchmarks também usam `sha2` e `zip` (já registrados) como dependências de desenvolvimento, para gerar o pack e os jars sintéticos. |
 | `prost` | 0.14.4 | Apache-2.0 | `warden-perf` | Leitura dos perfis do spark (`.sparkprofile`, `.sparkheap`; protobuf) no "Testar com perfil de desempenho" (L-12; ARCHITECTURE §7.7). O código das mensagens é gerado uma vez pelo `prost-build` a partir dos `.proto` do spark e fica no repositório (`crates/warden-perf/src/spark/generated.rs`), sem `protoc` no build. Traz o `prost-derive` (Apache-2.0) com `itertools` e `either` (MIT OR Apache-2.0). |
 | `webview2-com` | 0.39.1 | MIT | `warden-app` (Windows) | O app se comporta como app, não como página (B1-C, ADR-0063): desliga os atalhos de navegador e o preenchimento automático do WebView2 e filtra o menu de contexto do Edge. A mesma versão que o `wry` do Tauri já usa. |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | `warden-project` | Consultas simultâneas e em ordem às fontes ao montar o plano de "Adicionar" (`StreamExt::buffered`), na mesma tarefa. Sem os recursos padrão (só `std`). Mesma versão que o Tauri e o `reqwest` já usam. |
 
 ## Ferramentas instaladas por `cargo xtask setup` (crates.io, `cargo install --locked`)
 
@@ -184,7 +185,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 
 | Origem | Versão | Licença | Para quê |
 |---|---|---|---|
-| [theorzr/portablemc](https://github.com/theorzr/portablemc) | 5.0.5 do crates.io (commit `99fdead`), cópia em [`third_party/portablemc/`](third_party/portablemc/WARDEN.md) | Apache-2.0 ([`third_party/portablemc/LICENSE`](third_party/portablemc/LICENSE)) | O mesmo motor do launcher da seção "Crates Rust", trocado pela cópia no `[patch.crates-io]` do `Cargo.toml` com os patches de [`third_party/portablemc/patches/`](third_party/portablemc/patches/): o Java da instalação roda sem janela de console no Windows ([ADR-0062](docs/decisions/0062-emenda-do-portablemc-java-sem-janela.md)). |
+| [theorzr/portablemc](https://github.com/theorzr/portablemc) | 5.0.5 do crates.io (commit `99fdead`), cópia em [`third_party/portablemc/`](third_party/portablemc/WARDEN.md) | Apache-2.0 ([`third_party/portablemc/LICENSE`](third_party/portablemc/LICENSE)) | O mesmo motor do launcher da seção "Crates Rust", trocado pela cópia no `[patch.crates-io]` do `Cargo.toml` com os patches de [`third_party/portablemc/patches/`](third_party/portablemc/patches/): o Java da instalação roda sem janela de console no Windows ([ADR-0062](docs/decisions/0062-emenda-do-portablemc-java-sem-janela.md)), os jars são lidos com o `zip` 9 ([ADR-0072](docs/decisions/0072-portablemc-com-zip-9.md)), o download só dá o nome final ao arquivo inteiro ([ADR-0140](docs/decisions/0140-download-do-motor-com-nome-provisorio.md)) e a instalação tem prazos e grava o JSON do loader por inteiro ([ADR-0110](docs/decisions/0110-instalacao-do-motor-com-prazo.md)). |
 
 ## Comportamento portado (reescrito em Rust a partir da leitura, sem cópia literal)
 

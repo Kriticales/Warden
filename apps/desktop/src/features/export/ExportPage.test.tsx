@@ -3,16 +3,28 @@
  * (CA-T19-01 e CA-T19-02) é provada no Rust (`warden-export`) e no E2E; aqui ficam a tela, os
  * alertas, "Excluir do pack", a limpeza da higiene (CA-T19-03) e o fluxo de Exportar.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ExportPreview, PreviewFile } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError, makeHygieneFinding, makeOperation, nextPackId } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
+import type * as Model from './model';
+import { buildTree, canExclude } from './model';
+
+// As contas de verdade, com um contador: provam o que a tela refaz.
+vi.mock('./model', async (importOriginal) => {
+  const model = await importOriginal<typeof Model>();
+  return {
+    ...model,
+    buildTree: vi.fn(model.buildTree),
+    canExclude: vi.fn(model.canExclude),
+  };
+});
 
 function file(path: string, overrides: Partial<PreviewFile> = {}): PreviewFile {
   const reference = path.endsWith('.pw.toml');
@@ -176,6 +188,57 @@ describe('Exportar (T19)', () => {
     });
   });
 
+  it('pasta fechada não monta as linhas dos arquivos; abrir mostra todas', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 300 }, (_, n) => file(`config/opcao-${String(n)}.toml`));
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          files: [file('index.toml'), file('pack.toml'), file('servers.dat'), ...many],
+          folders: [{ path: 'config', files: 300, bytes: 300 * 2048 }],
+        }),
+    });
+    const tree = screen.getByRole('region', { name: '3. O que vai no pack' });
+    // Só o arquivo solto na raiz, que começa aberta; a contagem da pasta fechada não muda.
+    expect(tree.querySelectorAll('li')).toHaveLength(1);
+    expect(tree.textContent).toContain('config/300 arquivos');
+
+    await user.click(within(tree).getByText('config/'));
+    expect(await within(tree).findByText('opcao-299.toml')).toBeDefined();
+    // Os 300 arquivos, "Excluir a pasta" e o solto na raiz.
+    expect(tree.querySelectorAll('li')).toHaveLength(302);
+
+    await user.click(within(tree).getByText('config/'));
+    await waitFor(() => {
+      expect(tree.querySelectorAll('li')).toHaveLength(1);
+    });
+  });
+
+  it('abrir e fechar o diálogo Excluir não refaz a árvore nem as linhas', async () => {
+    const user = userEvent.setup();
+    const options = file('options.txt', { alerts: [{ kind: 'looseRootFile' }] });
+    await openExport({
+      export_preview: () =>
+        makePreview({ files: [file('index.toml'), file('pack.toml'), options] }),
+    });
+    const tree = screen.getByRole('region', { name: '3. O que vai no pack' });
+    const name = 'Excluir do pack: options.txt';
+    const button = within(tree).getByRole('button', { name });
+
+    vi.mocked(buildTree).mockClear();
+    vi.mocked(canExclude).mockClear();
+    await user.click(button);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Excluir do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(buildTree).not.toHaveBeenCalled();
+    expect(canExclude).not.toHaveBeenCalled();
+    // Dica do próprio navegador: um Tooltip por linha pesa num pack grande.
+    expect(button.title).toBe(name);
+  });
+
   it('CA-T19-03: crash-reports/x.txt aparece na higiene e some depois de Limpar', async () => {
     const user = userEvent.setup();
     let cleaned = false;
@@ -221,6 +284,180 @@ describe('Exportar (T19)', () => {
         'Nenhum arquivo que não deveria ir para quem joga (registros, cópias de segurança, caches).',
       ),
     ).toBeDefined();
+  });
+
+  it('falha parcial do Limpar: conta e envia só o que ainda falta; Tentar de novo repete a lista', async () => {
+    const user = userEvent.setup();
+    const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
+    let left = [backup, crashes];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: left, unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => {
+        left = [crashes];
+        return ipcError(
+          makeAppError(
+            { domain: 'project', code: 'TRASH_FAILED' },
+            { params: { path: 'crash-reports' } },
+          ),
+        );
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Não foi possível mandar crash-reports para a Lixeira.',
+    );
+    // Só o que ainda está na pasta.
+    const paths = () => backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths);
+    const button = within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' });
+    // A mesma lista: com os que já saíram, o Rust ainda corrige o índice se for preciso.
+    await user.click(within(dialog).getByRole('button', { name: 'Tentar de novo' }));
+    await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+    expect(paths()).toEqual([
+      [backup.path, 'crash-reports'],
+      [backup.path, 'crash-reports'],
+    ]);
+    await user.click(button);
+    await waitFor(() => {
+      expect(paths()).toHaveLength(3);
+    });
+    expect(paths()[2]).toEqual(['crash-reports']);
+  });
+
+  it('nova tentativa sem nada a limpar fecha o diálogo sem aviso de "0 arquivo"', async () => {
+    const user = userEvent.setup();
+    const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
+    let left = [backup, crashes];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: left, unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => {
+        // O que sobrou para repetir já saiu na primeira: o Rust só confere o índice.
+        if (left.length === 1) return [];
+        left = [crashes];
+        return ipcError(
+          makeAppError(
+            { domain: 'project', code: 'TRASH_FAILED' },
+            { params: { path: 'crash-reports' } },
+          ),
+        );
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+    const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Limpar crash-reports' }));
+    await user.click(retry);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+      [backup.path, 'crash-reports'],
+      [backup.path],
+    ]);
+    expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
+  });
+
+  it('não fecha a limpeza no meio, para a falha da Lixeira aparecer, e reabre sem o erro antigo', async () => {
+    const user = userEvent.setup();
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
+    const fix = deferred<string[]>();
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: [crashes], unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => fix.promise,
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' }));
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+    const cancel = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancelar' });
+    expect(cancel.disabled).toBe(true);
+    await user.click(cancel);
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+
+    act(() => {
+      fix.fail(
+        makeAppError(
+          { domain: 'project', code: 'TRASH_FAILED' },
+          { params: { path: 'crash-reports' } },
+        ),
+      );
+    });
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Não foi possível mandar crash-reports para a Lixeira.');
+    // Nesta seção o erro fica abaixo da tabela.
+    const table = within(dialog).getByRole('table');
+    expect(table.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // Com a falha à vista, fecha normalmente.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    expect(within(reopened).queryByRole('alert')).toBeNull();
+  });
+
+  it('CA-T04-07: mundos e capturas de tela vêm desmarcados e só saem se a pessoa marcar', async () => {
+    const user = userEvent.setup();
+    const hygiene = [
+      makeHygieneFinding({ path: 'config/create.toml.bak' }),
+      makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false }),
+      makeHygieneFinding({ path: 'screenshots', isDir: true, inIndex: false }),
+    ];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({ preflight: { hygiene, unsavedChanges: false, diagnosticErrors: null } }),
+      pack_hygiene_fix: ({ paths }) => paths,
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    const checkbox = (path: string) =>
+      within(dialog).getByRole<HTMLInputElement>('checkbox', { name: `Limpar ${path}` });
+    expect(checkbox('saves').checked).toBe(false);
+    expect(checkbox('screenshots').checked).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' })).toBeDefined();
+
+    await user.click(checkbox('saves'));
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/create.toml.bak', 'saves'],
+      ]);
+    });
+  });
+
+  it('CA-T04-07: só com mundos na lista, o botão Limpar fica desligado e sem contagem', async () => {
+    const user = userEvent.setup();
+    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: [saves], unsavedChanges: false, diagnosticErrors: null },
+        }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: /^Limpar/ });
+    expect(button.textContent).toBe('Limpar');
+    expect(button.disabled).toBe(true);
   });
 
   it('Exportar em .zip: chama export_run com o formato e mostra o resultado com Mostrar o arquivo', async () => {

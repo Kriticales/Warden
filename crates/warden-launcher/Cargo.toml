@@ -6,8 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Java falso, só para os testes das emendas do `portablemc` (ADR-0062 e ADR-0072).
-# Não entra no app: a `warden-app` depende só da biblioteca.
+# Java falso, só para os testes das emendas do `portablemc` (ADR-0062, ADR-0072 e
+# ADR-0140). Não entra no app: a `warden-app` depende só da biblioteca.
 [[bin]]
 name = "java-fake"
 path = "src/bin/java_fake.rs"
@@ -34,6 +34,8 @@ specta-typescript.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tracing.workspace = true
+# Confere se o jar já baixado de uma biblioteca sem tamanho nem SHA-1 está inteiro (ADR-0140).
+zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Job Object: "Parar jogo" e fechar o Warden encerram o jogo e todos os filhos
@@ -60,8 +62,6 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 warden-http.workspace = true
 warden-catalog.workspace = true
 warden-instance.workspace = true
-# Jars de nativas do teste da emenda do `zip` do `portablemc` (ADR-0072).
-zip.workspace = true
 
 [lints]
 workspace = true

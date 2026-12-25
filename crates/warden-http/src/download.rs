@@ -11,7 +11,9 @@
 //!    `Range`. Servidor que ignora o `Range` (200), recusa a faixa (416) ou responde 404 a ela
 //!    faz o download recomeçar do zero.
 //! 4. No fim: murmur2 da CurseForge sobre o `.part`, conferência do tamanho e dos hashes
-//!    esperados e só então a renomeação para o destino. Se não conferir, o `.part` é apagado.
+//!    esperados e só então a renomeação para o destino. Se não conferir, o `.part` é apagado; se
+//!    o começo vinha de outra sessão (que pode ter se estragado no disco), o download é refeito
+//!    do zero uma única vez.
 
 use std::fs;
 use std::io;
@@ -25,7 +27,7 @@ use url::Url;
 use warden_core::{CancellationToken, Progress, ProgressSink, rename_with_retry};
 use warden_packwiz::HashFormat;
 
-use crate::client::{HttpClient, Response, backoff, host_of, is_transient_error};
+use crate::client::{HttpClient, Response, backoff, host_of, is_transient_error, same_site};
 use crate::error::{Error, Result};
 use crate::hashes::{ExpectedHash, FileHashes, StreamHasher};
 use crate::limiter::cancellable;
@@ -145,6 +147,15 @@ pub struct Downloaded {
 struct PartState {
     hasher: StreamHasher,
     written: u64,
+    /// O começo veio de um `.part` de outra sessão, que pode ter se estragado no disco.
+    leftover: bool,
+}
+
+/// `.part` completo, ainda sem conferir.
+struct Fetched {
+    state: PartState,
+    final_url: Url,
+    resumed_from: u64,
 }
 
 impl HttpClient {
@@ -167,6 +178,35 @@ impl HttpClient {
             .iter()
             .any(|hash| hash.format == HashFormat::Md5);
         let mut state = read_existing_part(&part, with_md5).await?;
+        loop {
+            // No heap, para o estado do download não ir embutido no de todos os que o esperam.
+            let fetched =
+                Box::pin(self.fetch_part(request, &part, state, with_md5, progress, cancel))
+                    .await?;
+            let leftover = fetched.state.leftover;
+            match Box::pin(finish(request, &part, fetched)).await {
+                Err(error @ (Error::HashMismatch { .. } | Error::SizeMismatch { .. }))
+                    if leftover =>
+                {
+                    tracing::info!(url = %request.url, %error, ".part de outra sessão não confere; baixando do zero");
+                    // Sem `leftover`, a próxima volta devolve o erro.
+                    state = restart(&part, with_md5)?;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// Completa o `.part` a partir de `state`, com novas tentativas e retomada.
+    async fn fetch_part(
+        &self,
+        request: &DownloadRequest,
+        part: &Path,
+        mut state: PartState,
+        with_md5: bool,
+        progress: &dyn ProgressSink,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Fetched> {
         let mut resolved: Option<Url> = None;
         let mut attempt: u32 = 0;
         let mut resumed_from = 0;
@@ -178,12 +218,12 @@ impl HttpClient {
                     // O `.part` já está completo (sobrou de uma sessão interrompida no fim).
                     break resolved.clone().unwrap_or_else(|| request.url.clone());
                 }
-                state = restart(&part, with_md5)?;
+                state = restart(part, with_md5)?;
                 continue;
             }
             let ranged = offset > 0 && !ranges_refused;
             if offset > 0 && !ranged {
-                state = restart(&part, with_md5)?;
+                state = restart(part, with_md5)?;
             }
             let url = if !ranged {
                 request.url.clone()
@@ -196,8 +236,15 @@ impl HttpClient {
                 resolved = Some(url.clone());
                 url
             };
+            // A parte é pedida direto no endereço final: se ele for de outro site, os cabeçalhos
+            // com segredo não vão junto (como no redirecionamento seguido).
+            let trusted = same_site(&request.url, &url);
             let mut http = self.get(url);
-            http.headers.extend(request.headers.clone());
+            for (name, value) in &request.headers {
+                if trusted || !value.is_sensitive() {
+                    http.headers.append(name, value.clone());
+                }
+            }
             http.timeout = None;
             http.cancel = cancel.cloned();
             if ranged {
@@ -222,7 +269,7 @@ impl HttpClient {
                 tracing::info!(url = %request.url, status = status.as_u16(), "retomada recusada; recomeçando");
                 ranges_refused = true;
                 if status == StatusCode::OK {
-                    state = restart(&part, with_md5)?;
+                    state = restart(part, with_md5)?;
                 } else {
                     drop(response);
                     continue;
@@ -236,7 +283,7 @@ impl HttpClient {
                 resumed_from = state.written;
             }
             match self
-                .stream_body(&mut response, &part, &mut state, request, progress)
+                .stream_body(&mut response, part, &mut state, request, progress)
                 .await
             {
                 Ok(()) => break response.final_url().clone(),
@@ -250,7 +297,11 @@ impl HttpClient {
                 Err(error) => return Err(error),
             }
         };
-        finish(request, &part, state, final_url, resumed_from).await
+        Ok(Fetched {
+            state,
+            final_url,
+            resumed_from,
+        })
     }
 
     async fn stream_body(
@@ -313,13 +364,12 @@ impl HttpClient {
 }
 
 /// Murmur2, conferência do tamanho e dos hashes e renomeação do `.part` para o destino.
-async fn finish(
-    request: &DownloadRequest,
-    part: &Path,
-    state: PartState,
-    final_url: Url,
-    resumed_from: u64,
-) -> Result<Downloaded> {
+async fn finish(request: &DownloadRequest, part: &Path, fetched: Fetched) -> Result<Downloaded> {
+    let Fetched {
+        state,
+        final_url,
+        resumed_from,
+    } = fetched;
     let size = state.written;
     let part_for_hash = part.to_path_buf();
     let murmur2 = tokio::task::spawn_blocking(move || {
@@ -375,11 +425,17 @@ async fn read_existing_part(part: &Path, with_md5: bool) -> Result<PartState> {
                 let written = hasher
                     .update_from(&mut file)
                     .map_err(|e| Error::io("ler", &path, e))?;
-                Ok(PartState { hasher, written })
+                Ok(PartState {
+                    hasher,
+                    written,
+                    leftover: written > 0,
+                })
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok(PartState { hasher, written: 0 })
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(PartState {
+                hasher,
+                written: 0,
+                leftover: false,
+            }),
             Err(error) => Err(Error::io("abrir", &path, error)),
         }
     })
@@ -397,6 +453,7 @@ fn restart(part: &Path, with_md5: bool) -> Result<PartState> {
     Ok(PartState {
         hasher: StreamHasher::new(with_md5),
         written: 0,
+        leftover: false,
     })
 }
 

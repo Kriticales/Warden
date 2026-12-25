@@ -5,10 +5,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use warden_core::CancellationToken;
@@ -22,7 +22,8 @@ use warden_project::ProjectErrorCode as Code;
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, DuplicateMatch, NodeRole, add_plan};
 use warden_project::add::{
-    AddApplyRequest, AddChoice, AddSources, ApplyItem, ChannelPolicy, add_apply,
+    AddApplyRequest, AddChoice, AddSource, AddSources, ApplyItem, ChannelPolicy, DependencyKind,
+    SourceDependency, SourceProject, SourceVersion, VersionChannel, add_apply,
 };
 use warden_project::search::modrinth::ModrinthSearch;
 use warden_project::search::{
@@ -1173,4 +1174,269 @@ async fn loader_estrito_neoforge_1201_aceita_forge_mas_depois_do_neoforge() {
     let api = sodium_with(vec![forge]).await;
     let plan = plan_of(&api, temp.path(), &[SODIUM]).await;
     assert_eq!(node(&plan, SODIUM).version_id, "forgeNew");
+}
+
+// --- O plano de muitos itens, contra uma fonte de mentira ----------------------------------
+
+/// Quantas consultas de versões o plano faz ao mesmo tempo, no máximo.
+const AT_ONCE: usize = 4;
+
+/// O que a [`FakeSource`] viu nas consultas de versões de um projeto.
+#[derive(Default)]
+struct Seen {
+    /// Projetos consultados, na ordem.
+    asked: Vec<String>,
+    active: usize,
+    /// O maior número de consultas ao mesmo tempo.
+    peak: usize,
+}
+
+/// Uma fonte em memória, com as dependências de cada projeto (`exata:<projeto>` pede a versão
+/// exata). Cada consulta de versões cede a vez algumas vezes antes de responder: as que o plano
+/// põe para andar juntas se encontram, sem depender do relógio.
+#[derive(Default)]
+struct FakeSource {
+    dependencies: HashMap<String, Vec<String>>,
+    without_version: HashSet<String>,
+    unknown: HashSet<String>,
+    seen: Mutex<Seen>,
+}
+
+impl FakeSource {
+    fn needs(mut self, project: &str, dependencies: &[&str]) -> Self {
+        self.dependencies.insert(
+            project.into(),
+            dependencies.iter().map(|&id| id.to_owned()).collect(),
+        );
+        self
+    }
+
+    fn version(&self, project: &str) -> SourceVersion {
+        let dependency = |id: &String| {
+            let (project, version) = match id.strip_prefix("exata:") {
+                Some(project) => (project, Some(format!("v-{project}"))),
+                None => (id.as_str(), None),
+            };
+            SourceDependency {
+                project_id: Some(project.to_owned()),
+                version_id: version,
+                kind: DependencyKind::Required,
+            }
+        };
+        SourceVersion {
+            source: SourceId::Modrinth,
+            id: format!("v-{project}"),
+            project_id: project.into(),
+            number: "1.0.0".into(),
+            channel: VersionChannel::Release,
+            published: String::new(),
+            game_versions: vec!["1.21.1".into()],
+            loaders: vec!["fabric".into()],
+            file: None,
+            side: SideChoice::Both,
+            side_note: None,
+            dependencies: self
+                .dependencies
+                .get(project)
+                .into_iter()
+                .flatten()
+                .map(dependency)
+                .collect(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AddSource for FakeSource {
+    fn id(&self) -> SourceId {
+        SourceId::Modrinth
+    }
+
+    async fn projects(
+        &self,
+        ids: &[String],
+        _cancel: &CancellationToken,
+    ) -> warden_project::Result<Vec<SourceProject>> {
+        Ok(ids
+            .iter()
+            .filter(|id| !self.unknown.contains(*id))
+            .map(|id| SourceProject {
+                source: SourceId::Modrinth,
+                id: id.clone(),
+                slug: id.clone(),
+                title: format!("Mod {id}"),
+                summary: String::new(),
+                kind: Some(ProjectKind::Mod),
+                icon_url: None,
+                side: None,
+            })
+            .collect())
+    }
+
+    async fn compatible_versions(
+        &self,
+        project: &SourceProject,
+        _target: &PackTarget,
+        _cancel: &CancellationToken,
+    ) -> warden_project::Result<Vec<SourceVersion>> {
+        {
+            let mut seen = self.seen.lock().unwrap();
+            seen.asked.push(project.id.clone());
+            seen.active += 1;
+            seen.peak = seen.peak.max(seen.active);
+        }
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        self.seen.lock().unwrap().active -= 1;
+        if self.without_version.contains(&project.id) {
+            return Ok(Vec::new());
+        }
+        Ok(vec![self.version(&project.id)])
+    }
+
+    async fn versions(
+        &self,
+        ids: &[String],
+        _cancel: &CancellationToken,
+    ) -> warden_project::Result<Vec<SourceVersion>> {
+        Ok(ids
+            .iter()
+            .filter_map(|id| Some(self.version(id.strip_prefix("v-")?)))
+            .collect())
+    }
+
+    async fn versions_by_sha1(
+        &self,
+        _hashes: &[String],
+        _cancel: &CancellationToken,
+    ) -> warden_project::Result<HashMap<String, SourceVersion>> {
+        Ok(HashMap::new())
+    }
+
+    fn metafile(
+        &self,
+        _project: &SourceProject,
+        _version: &SourceVersion,
+        _side: SideChoice,
+    ) -> warden_project::Result<Metafile> {
+        unreachable!("o plano não grava")
+    }
+}
+
+/// O plano destes itens com a fonte de mentira, num pack vazio.
+async fn fake_plan(source: &Arc<FakeSource>, items: Vec<AddChoice>) -> AddPlan {
+    let temp = tempfile::tempdir().unwrap();
+    pack(temp.path(), "1.21.1", Loader::Fabric, &[]);
+    add_plan(
+        temp.path(),
+        &AddSources::new().with(source.clone()),
+        ChannelPolicy::default(),
+        &AddPlanRequest { items },
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
+fn planned(plan: &AddPlan) -> Vec<&str> {
+    plan.nodes.iter().map(|n| n.project_id.as_str()).collect()
+}
+
+/// proj-add-6 e f-adicionar-3: as versões dos escolhidos são consultadas até 4 ao mesmo tempo, e
+/// o plano sai na ordem do pedido, com os que ficaram de fora também na ordem.
+#[tokio::test]
+async fn escolhidos_consultam_as_versoes_ao_mesmo_tempo_na_ordem_do_pedido() {
+    let ids: Vec<String> = (0..12).map(|i| format!("m{i}")).collect();
+    let source = Arc::new(FakeSource {
+        without_version: HashSet::from(["m3".to_owned()]),
+        unknown: HashSet::from(["m7".to_owned()]),
+        ..FakeSource::default()
+    });
+    let plan = fake_plan(&source, ids.iter().map(|id| choice(id)).collect()).await;
+
+    let expected: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !["m3", "m7"].contains(id))
+        .collect();
+    assert_eq!(planned(&plan), expected);
+    let missing: Vec<&str> = plan.missing.iter().map(|m| m.key.as_str()).collect();
+    assert_eq!(missing, ["modrinth:m3", "modrinth:m7"]);
+    let seen = source.seen.lock().unwrap();
+    assert_eq!(seen.asked.len(), 11, "{:?}", seen.asked);
+    assert_eq!(seen.peak, AT_ONCE);
+}
+
+/// proj-add-6 e f-adicionar-3: as dependências de um nível também, cada uma consultada uma vez
+/// só; a pedida com versão exata não é consultada. Pais, papéis e ordem não mudam.
+#[tokio::test]
+async fn dependencias_consultam_as_versoes_ao_mesmo_tempo_uma_vez_cada() {
+    let source = Arc::new(FakeSource {
+        without_version: HashSet::from(["semversao".to_owned()]),
+        ..FakeSource::default()
+            .needs(
+                "a",
+                &["l0", "l1", "comum", "l2", "exata:fixa", "semversao", "a"],
+            )
+            .needs("b", &["comum", "l3", "a", "semversao", "l4"])
+    });
+    // Os escolhidos vêm com a versão: só as dependências são consultadas.
+    let chosen = |id: &str| AddChoice {
+        version_id: Some(format!("v-{id}")),
+        ..choice(id)
+    };
+    let plan = fake_plan(&source, vec![chosen("a"), chosen("b")]).await;
+
+    assert_eq!(
+        planned(&plan),
+        ["a", "b", "l0", "l1", "comum", "l2", "fixa", "l3", "l4"]
+    );
+    let parents = ["modrinth:a", "modrinth:b"];
+    assert_eq!(node(&plan, "comum").required_by, parents);
+    assert_eq!(node(&plan, "a").required_by, ["modrinth:b"]);
+    assert_eq!(plan.missing.len(), 1, "{:#?}", plan.missing);
+    assert_eq!(plan.missing[0].key, "modrinth:semversao");
+    assert_eq!(plan.missing[0].required_by, parents);
+    let seen = source.seen.lock().unwrap();
+    assert_eq!(
+        seen.asked,
+        ["l0", "l1", "comum", "l2", "semversao", "l3", "l4"]
+    );
+    assert_eq!(seen.peak, AT_ONCE);
+}
+
+/// f-adicionar-6: o limite de itens do plano protege de cadeias defeituosas da fonte; os
+/// escolhidos não contam. Com 200 marcados, a biblioteca que um deles exige ainda entra.
+#[tokio::test]
+async fn duzentos_escolhidos_ainda_trazem_as_bibliotecas() {
+    let source = Arc::new(FakeSource::default().needs("m199", &["biblioteca"]));
+    let items = (0..200)
+        .map(|i| AddChoice {
+            version_id: Some(format!("v-m{i}")),
+            ..choice(&format!("m{i}"))
+        })
+        .collect();
+    let plan = fake_plan(&source, items).await;
+
+    assert_eq!(plan.nodes.len(), 201);
+    let library = node(&plan, "biblioteca");
+    assert_eq!(library.role, NodeRole::Required);
+    assert_eq!(library.required_by, ["modrinth:m199"]);
+}
+
+/// A proteção continua: passadas 200 dependências, os níveis seguintes ficam de fora.
+#[tokio::test]
+async fn dependencias_demais_param_no_limite() {
+    let libraries: Vec<String> = (0..200).map(|i| format!("l{i}")).collect();
+    let needed: Vec<&str> = libraries.iter().map(String::as_str).collect();
+    let source = Arc::new(
+        FakeSource::default()
+            .needs("a", &needed)
+            .needs("l0", &["funda"]),
+    );
+    let plan = fake_plan(&source, vec![choice("a")]).await;
+
+    assert_eq!(plan.nodes.len(), 201);
+    assert!(!planned(&plan).contains(&"funda"));
 }

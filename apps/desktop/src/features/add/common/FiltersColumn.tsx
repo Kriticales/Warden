@@ -85,7 +85,7 @@ export interface FiltersColumnProps {
   kind: ProjectKind;
   filters: UserFilters;
   onChange: (filters: UserFilters) => void;
-  /** Fontes conhecidas: o filtro Fonte só aparece com mais de uma. */
+  /** Fontes ligadas: o filtro Fonte só aparece com mais de uma, ou para desfazer a escolhida. */
   sources: readonly SourceId[];
 }
 
@@ -105,7 +105,7 @@ export function FiltersColumn({ kind, filters, onChange, sources }: FiltersColum
           variant="ghost"
           disabled={!changed}
           onClick={() => {
-            onChange({ ...NO_FILTERS, sort: filters.sort });
+            onChange(NO_FILTERS);
           }}
         >
           {t('filtros.limpar')}
@@ -179,7 +179,7 @@ export function FiltersColumn({ kind, filters, onChange, sources }: FiltersColum
             </label>
           </div>
         </section>
-        {sources.length > 1 ? (
+        {sources.length > 1 || filters.source !== NO_FILTERS.source ? (
           <section className="fsec">
             <h3 className="fsec__t" id={`${id}-fonte`}>
               {t('filtros.fonte')}

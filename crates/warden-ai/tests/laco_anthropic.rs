@@ -861,6 +861,61 @@ async fn respostas_com_problema_viram_nova_tentativa_e_depois_erro() {
 }
 
 #[tokio::test]
+async fn resposta_cortada_ou_recusada_nao_vale_como_final() {
+    // A API avisa que uma chamada parada por estes motivos pode chegar como objeto parcial
+    // válido; na reserva, o texto pode ser um JSON inteiro de uma resposta recusada.
+    let mut partial = simple_answer();
+    partial["resumo"] = json!("Resposta que parou no meio do caminho");
+    for stop in ["max_tokens", "refusal", "schema_enforcement_failed"] {
+        for reserve in [false, true] {
+            let cut = partial.clone();
+            let setup = Setup::new(Box::new(move |n, _| match n {
+                0 if reserve => text("Vou responder em texto."),
+                0 => ok(
+                    vec![
+                        thinking(),
+                        json!({ "type": "tool_use", "id": "toolu_cortada", "name": "responder", "input": cut }),
+                    ],
+                    stop,
+                ),
+                1 if reserve => ok(
+                    vec![json!({ "type": "text", "text": cut.to_string() })],
+                    stop,
+                ),
+                _ if reserve => text(&simple_answer().to_string()),
+                _ => respond(&simple_answer()),
+            }))
+            .await;
+            let mut conv = conversation();
+            setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+            let requests = setup.claude.requests();
+            assert_eq!(requests.len(), if reserve { 3 } else { 2 }, "{stop}");
+            let summary = &conv.turns[0].answer.as_ref().unwrap().checked.summary;
+            assert_eq!(json!(summary), simple_answer()["resumo"], "{stop}");
+            let history = serde_json::to_string(&conv.messages).unwrap();
+            assert!(!history.contains("parou no meio"), "{stop}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn texto_cortado_numa_rodada_de_ferramentas_ainda_leva_a_reserva() {
+    let setup = Setup::new(Box::new(|n, _| match n {
+        0 => ok(
+            vec![json!({ "type": "text", "text": "O travamento é do" })],
+            "max_tokens",
+        ),
+        _ => text(&simple_answer().to_string()),
+    }))
+    .await;
+    let mut conv = conversation();
+    setup.engine().ask(&mut conv, "?".into()).await.unwrap();
+    let requests = setup.claude.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["tool_choice"]["type"], "none");
+}
+
+#[tokio::test]
 async fn modelos_pela_regra_com_paginas_e_contagem_de_tokens() {
     let setup = Setup::new(Box::new(|_, _| unreachable!())).await;
     let choices = setup.client.models().await.unwrap();

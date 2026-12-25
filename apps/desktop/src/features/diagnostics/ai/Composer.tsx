@@ -40,7 +40,7 @@ export function Composer({
   initialMode: SearchMode;
   sending: boolean;
   error: unknown;
-  /** Manda a pergunta; resolve quando foi aceita (o campo esvazia). */
+  /** Manda a pergunta; resolve quando foi aceita (o texto enviado sai do campo). */
   onSend: (text: string, mode: SearchMode | null) => Promise<unknown>;
   placeholder?: string | undefined;
 }) {
@@ -72,7 +72,8 @@ export function Composer({
     if (!ready) return;
     onSend(text, modes ? mode : null)
       .then(() => {
-        setText('');
+        // O que foi escrito depois do Enter fica: só sai o texto enviado.
+        setText((current) => (current === text ? '' : current));
       })
       .catch(() => {
         // O erro aparece logo abaixo do campo.

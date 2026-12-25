@@ -327,3 +327,50 @@ fn comparacao_entre_formatacoes_diferentes_do_mesmo_conteudo() {
     let c = b"{\"a\": 1, \"b\": [2, 1], \"c\": {\"d\": \"x\"}}";
     assert_eq!(compare(ConfigFormat::Json, a, c).unwrap().changes.len(), 1);
 }
+
+/// configs-8: `\n` escrito numa linha continua numa linha, também dentro de lista.
+#[test]
+fn toml_quebra_escapada_continua_numa_linha() {
+    let toml = ConfigFormat::Toml;
+    let text = "m = \"a\\nb\"\r\nn = 1\r\n";
+    assert_eq!(
+        edit(toml, text, key(&["m"]), s("a\nc")),
+        "m = \"a\\nc\"\r\nn = 1\r\n"
+    );
+    // Aspas, barra e caracteres de controle (inclusive os de U+007F a U+009F) voltam iguais.
+    let tricky = s("\"x\\\r\n\t\u{8}\u{c}\u{1}\u{7f}\u{85}'é");
+    let out = edit(toml, text, key(&["m"]), tricky.clone());
+    assert_eq!(out.lines().count(), 2);
+    let read = ConfigDocument::parse(toml, out.as_bytes()).unwrap();
+    assert_eq!(read.get(&key(&["m"])).unwrap().value, Some(tricky));
+
+    let list = "l = [\"a\\nb\", \"c\"]\n";
+    let new_list = ConfigValue::List(vec![s("a\nd"), s("c"), s("e\nf")]);
+    assert_eq!(
+        edit(toml, list, key(&["l"]), new_list.clone()),
+        "l = [\"a\\nd\", \"c\", \"e\\nf\"]\n"
+    );
+    assert_eq!(
+        edit(toml, "l = []\n", key(&["l"]), new_list),
+        "l = [\"a\\nd\", \"c\", \"e\\nf\"]\n"
+    );
+
+    // O que já era de várias linhas continua assim.
+    let block = "m = \"\"\"\na\nb\"\"\"\n";
+    assert_eq!(
+        edit(toml, block, key(&["m"]), s("a\nc")),
+        "m = \"\"\"\na\nc\"\"\"\n"
+    );
+}
+
+/// t-entrada-hostil-4: cada categoria guarda o caminho inteiro, então o aninhamento tem teto.
+#[test]
+fn cfg_com_categorias_aninhadas_demais_e_recusado() {
+    let nested = |levels: usize| format!("{}{}", "a{\n".repeat(levels), "}\n".repeat(levels));
+    let parse = |text: &str| ConfigDocument::parse(ConfigFormat::LegacyCfg, text.as_bytes());
+    assert_eq!(parse(&nested(64)).unwrap().tree().entries.len(), 64);
+    match parse(&nested(65)) {
+        Err(ConfigError::Parse { line, .. }) => assert_eq!(line, 65),
+        other => panic!("esperava erro de leitura, veio {other:?}"),
+    }
+}

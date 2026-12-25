@@ -20,11 +20,17 @@
 .packs-banner {
   margin-bottom: var(--space-3);
 }
-.packrow__sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
+/* A lista usa a largura toda (ADR-0170). O nome fica com um terço da tabela e as outras colunas
+   dividem o resto; quando falta espaço, é o nome que encolhe (`max-width: 0` deixa a célula
+   cortar o texto em vez de alargar a tabela). */
+.packs-table :is(th, td):first-child {
+  width: 34%;
+  max-width: 0;
+}
+/* A tela inteira é uma coluna `full`, que não tem altura mínima: sem packs, o convite precisa
+   dela para ficar no meio da área. */
+.content--full:has(> .empty--center) {
+  min-height: 100%;
 }
 
 /* Criar pack (diálogo): as etapas no alto, separadas da etapa atual por uma linha. A largura

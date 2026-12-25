@@ -54,6 +54,9 @@ export const ModRow = memo(function ModRow({
   const { t } = useTranslation('editor');
   const invalid = item.state === 'invalid';
   const label = invalid ? (item.fileName ?? item.path) : item.name;
+  // O que a coluna pode cortar com reticências fica inteiro na dica.
+  const title = invalid ? item.path : item.name;
+  const description = rowDescription(item, t);
   return (
     <tr
       className={cn(
@@ -77,7 +80,8 @@ export const ModRow = memo(function ModRow({
           />
         </label>
       </td>
-      <td>
+      {/* O arquivo inválido não tem versão, fonte nem lado: o erro usa a linha inteira. */}
+      <td colSpan={invalid ? 4 : undefined}>
         <div className="modrow__name">
           {invalid ? (
             <span className="tile modrow__badtile" aria-hidden="true">
@@ -91,11 +95,12 @@ export const ModRow = memo(function ModRow({
               <button
                 type="button"
                 className="modrow__title"
+                title={title}
                 onClick={() => {
                   onOpen(item.path);
                 }}
               >
-                {invalid ? item.path : item.name}
+                {title}
               </button>
               <ItemMarks item={item} />
               <ProblemMark path={item.path} />
@@ -122,44 +127,52 @@ export const ModRow = memo(function ModRow({
                 </span>
               ) : null}
             </span>
-            <span className="modrow__desc">{rowDescription(item, t)}</span>
+            <span className="modrow__desc" title={description}>
+              {description}
+            </span>
           </div>
         </div>
       </td>
-      <td>
-        <span className="modrow__ver">
-          {item.version ?? (invalid ? '' : t('mods.tabela.semVersao'))}
-        </span>
-        {onUpdate ? <RowUpdate item={item} update={update} onUpdate={onUpdate} /> : null}
-      </td>
-      <td>{invalid ? null : <SourceTag source={item.source} />}</td>
-      <td>
-        {item.sideEditable ? (
-          <select
-            className="select select--sm"
-            aria-label={t('mods.tabela.ladoDe', { name: item.name })}
-            value={item.side}
-            disabled={sideBusy}
-            onChange={(event) => {
-              const side = SIDE_CHOICES.find((choice) => choice === event.target.value);
-              if (side) onSide(item.path, side);
-            }}
-          >
-            {item.side === 'unknown' ? (
-              <option value={UNKNOWN_SIDE} disabled>
-                {t('mods.lado.unknown')}
-              </option>
-            ) : null}
-            {SIDE_CHOICES.map((side) => (
-              <option key={side} value={side}>
-                {t(`mods.lado.${side}`)}
-              </option>
-            ))}
-          </select>
-        ) : invalid ? null : (
-          <span className="t-xs t-3">{t(`mods.lado.${item.side}`)}</span>
-        )}
-      </td>
+      {invalid ? null : (
+        <>
+          <td>
+            <span className="modrow__ver" title={item.version ?? undefined}>
+              {item.version ?? t('mods.tabela.semVersao')}
+            </span>
+            {onUpdate ? <RowUpdate item={item} update={update} onUpdate={onUpdate} /> : null}
+          </td>
+          <td>
+            <SourceTag source={item.source} />
+          </td>
+          <td>
+            {item.sideEditable ? (
+              <select
+                className="select select--sm"
+                aria-label={t('mods.tabela.ladoDe', { name: item.name })}
+                value={item.side}
+                disabled={sideBusy}
+                onChange={(event) => {
+                  const side = SIDE_CHOICES.find((choice) => choice === event.target.value);
+                  if (side) onSide(item.path, side);
+                }}
+              >
+                {item.side === 'unknown' ? (
+                  <option value={UNKNOWN_SIDE} disabled>
+                    {t('mods.lado.unknown')}
+                  </option>
+                ) : null}
+                {SIDE_CHOICES.map((side) => (
+                  <option key={side} value={side}>
+                    {t(`mods.lado.${side}`)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="t-xs t-3">{t(`mods.lado.${item.side}`)}</span>
+            )}
+          </td>
+        </>
+      )}
     </tr>
   );
 });

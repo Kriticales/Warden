@@ -128,6 +128,46 @@ async function typeAtEnd(text: string): Promise<void> {
   await browser.keys(text.split(''));
 }
 
+/**
+ * A barra do editor aberto, com o arquivo alterado: quanto do nome do arquivo fica cortado e a
+ * distância, na vertical, do centro do Salvar ao do par Formulário/Texto e ao do botão logo antes
+ * dele, Desfazer as alterações (as alturas são diferentes, então o topo não serve para saber se
+ * estão na mesma linha). Mede depois de as fontes carregarem.
+ */
+async function editorBar(): Promise<{
+  nameCut: number;
+  saveToMode: number;
+  saveToDiscard: number;
+} | null> {
+  return browser.execute(async () => {
+    await document.fonts.ready;
+    const bar = document.querySelector('.cfg-editor > .cfg-edhead');
+    const name = bar?.querySelector('.cfg-edhead__name');
+    const mode = bar?.querySelector('.segmented');
+    const save = bar?.querySelector('.btn--primary');
+    const discard = save?.previousElementSibling;
+    if (!name || !mode || !save || !discard) return null;
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return {
+      nameCut: name.scrollWidth - name.clientWidth,
+      saveToMode: Math.abs(middle(save) - middle(mode)),
+      saveToDiscard: Math.abs(middle(save) - middle(discard)),
+    };
+  });
+}
+
+/** Muda a largura da janela e espera a página ficar com ela. */
+async function resizeTo(width: number): Promise<void> {
+  await browser.setWindowSize(width, 860);
+  await browser.waitUntil(
+    async () => Math.abs((await browser.execute(() => window.innerWidth)) - width) <= 20,
+    { timeout: 10_000, timeoutMsg: `a janela não chegou a ${String(width)} px de largura` },
+  );
+}
+
 async function waitToast(text: string): Promise<void> {
   let seen = '';
   await browser.waitUntil(
@@ -208,6 +248,23 @@ describe('Configs (C-02; T12)', () => {
     const before = readFileSync(CONFIG, 'utf8');
     await typeAtEnd('nova=1');
     await expect($('.editor__foot')).toHaveText(expect.stringContaining('ainda não salva'));
+    // Com Detalhes aberto e todos os botões na barra (Desfazer as alterações só existe agora), o
+    // nome aparece inteiro e o Salvar fica na mesma linha dos outros botões.
+    await expect($('.cfgx--det')).toBeDisplayed();
+    await expect($('button=Desfazer as alterações')).toBeDisplayed();
+    const bar = await editorBar();
+    expect(bar).not.toBeNull();
+    expect(bar?.nameCut).toBeLessThanOrEqual(1);
+    expect(bar?.saveToMode).toBeLessThanOrEqual(3);
+    // Na largura com que o app abre, o par Formulário/Texto sobe para o lado do nome; o Salvar
+    // continua com os outros botões, e não sozinho numa linha.
+    await resizeTo(1280);
+    await expect($('.cfgx--det')).toBeDisplayed();
+    const opening = await editorBar();
+    expect(opening).not.toBeNull();
+    expect(opening?.nameCut).toBeLessThanOrEqual(1);
+    expect(opening?.saveToDiscard).toBeLessThanOrEqual(3);
+    await resizeTo(1366);
     await $('button=Salvar').click();
     const dialog = $('[role="dialog"]*=Salvar exemplo.properties?');
     await dialog.waitForDisplayed();

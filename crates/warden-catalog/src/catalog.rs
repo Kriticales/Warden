@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use warden_core::CancellationToken;
+use warden_core::lock_watch::{self, Wait};
 use warden_http::{HttpClient, Url};
 
 use crate::cache::CatalogCache;
@@ -285,6 +286,7 @@ impl Catalog {
         id: &str,
         cancel: Option<&CancellationToken>,
     ) -> Result<VersionJson> {
+        lock_watch::waiting(Wait::Network, "catalog.version_json");
         let mut loaded = self.manifest(Refresh::IfStale, cancel).await?;
         if loaded.value.entry(id).is_none() && !loaded.from_source {
             // Versão lançada depois do manifesto guardado.
@@ -442,6 +444,8 @@ impl Catalog {
         cancel: Option<&CancellationToken>,
         parse: fn(&[u8]) -> std::result::Result<T, String>,
     ) -> Result<Loaded<T>> {
+        // Antes do cache: com ele cheio, a rede não é usada, mas o defeito é o mesmo (ADR-0078).
+        lock_watch::waiting(Wait::Network, "catalog.list");
         let cached = match self.cache.document(document.key()).await {
             Ok(cached) => cached,
             Err(error) => {

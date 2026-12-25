@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use comum::{env, fixture, jre_package, latest_item, platform, sha256};
+use comum::{Env, env, fixture, jre_package, latest_item, platform, sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use warden_core::{CancellationToken, DomainCode, DomainError, NoProgress, PackId};
 use warden_java::{
-    Error, JavaChoiceReason, JavaChoiceRequest, JavaErrorCode, JavaRequirement, JavaVersion,
-    LoaderKind, PackJavaInput, RuntimeSource,
+    Error, InstalledRuntime, JavaChoiceReason, JavaChoiceRequest, JavaErrorCode, JavaRequirement,
+    JavaVersion, LoaderKind, PackJavaInput, RuntimeSource,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -558,9 +558,8 @@ async fn sem_nenhuma_fonte_o_erro_e_o_do_adoptium() {
     assert!(env.runtime_dir_entries().is_empty());
 }
 
-#[tokio::test]
-async fn forge_1165_antigo_instala_o_java_8_ate_312() {
-    let server = MockServer::start().await;
+/// Publica o Java 8 até o 8u312 (o canal com teto do Forge 1.16.5 antigo).
+async fn publish_java8_up_to_312(server: &MockServer) {
     // A resposta real do endpoint de intervalo (8u312 e 8u302), com o link apontando para cá.
     let mut releases: serde_json::Value = serde_json::from_str(&fixture(&format!(
         "2026-10-05-adoptium-version-8-ate-312-{}-x64-jre.json",
@@ -579,13 +578,19 @@ async fn forge_1165_antigo_instala_o_java_8_ate_312() {
     Mock::given(method("GET"))
         .and(path("/v3/assets/version/%5B8.0.0%2C8.0.313%29"))
         .respond_with(ResponseTemplate::new(200).set_body_json(releases))
-        .mount(&server)
+        .mount(server)
         .await;
     Mock::given(method("GET"))
         .and(path(format!("/dl/{name}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
-        .mount(&server)
+        .mount(server)
         .await;
+}
+
+#[tokio::test]
+async fn forge_1165_antigo_instala_o_java_8_ate_312() {
+    let server = MockServer::start().await;
+    publish_java8_up_to_312(&server).await;
     let env = env(&base(&server), &no_mojang(&server));
     let request = JavaChoiceRequest::automatic("1.16.5", LoaderKind::Forge, Some("36.2.25"));
     let choice = env.runtimes.choose(&request).unwrap();
@@ -904,4 +909,307 @@ async fn cancelar_a_atualizacao_no_meio_mantem_o_java_antigo_e_nao_deixa_sobra()
     assert!(matches!(error, Error::Cancelled), "{error:?}");
     assert_eq!(env.runtimes.installed().unwrap(), vec![old17.clone()]);
     assert_eq!(env.runtime_dir_entries(), vec![old17.id.to_string()]);
+}
+
+/// O que o Adoptium responde para o Java mais novo de um major, sem publicar nada.
+async fn latest_answers(server: &MockServer, major: u32, response: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v3/assets/latest/{major}/hotspot")))
+        .respond_with(response)
+        .mount(server)
+        .await;
+}
+
+/// O Adoptium responde qual é o Java 21 mais novo, mas o pacote (GitHub Releases) dá 503.
+async fn publish_latest_21_with_broken_package(server: &MockServer) {
+    let (name, bytes) = jre_package(21, "21.0.12.1+1", "jdk-21.0.12.1+1-jre");
+    let link = format!("{}/fora/{name}", server.uri());
+    let item = latest_item(
+        &JavaVersion::new(21, 0, 12, 1, 1),
+        "jdk-21.0.12.1+1",
+        &name,
+        &link,
+        &bytes,
+    );
+    let answer = ResponseTemplate::new(200).set_body_json(serde_json::json!([item]));
+    latest_answers(server, 21, answer).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/fora/{name}")))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(server)
+        .await;
+}
+
+/// Quantas vezes o Java mais novo de um major foi consultado no Adoptium.
+async fn latest_lookups(server: &MockServer, major: u32) -> usize {
+    let wanted = format!("/v3/assets/latest/{major}/hotspot");
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == wanted)
+        .count()
+}
+
+#[tokio::test]
+async fn pacote_do_temurin_fora_do_ar_usa_o_runtime_da_mojang() {
+    let server = MockServer::start().await;
+    publish_latest_21_with_broken_package(&server).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let runtime = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.source, RuntimeSource::Mojang);
+    assert_eq!(env.runtime_dir_entries(), vec![runtime.id.to_string()]);
+}
+
+#[tokio::test]
+async fn pacotes_das_duas_fontes_fora_do_ar_dao_o_erro_do_adoptium() {
+    let server = MockServer::start().await;
+    // O índice da Mojang responde; quem falha é o manifesto dela.
+    Mock::given(method("GET"))
+        .and(path("/mojang/manifest.json"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    publish_latest_21_with_broken_package(&server).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let error = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.params()["source"], "Adoptium");
+    assert!(env.runtime_dir_entries().is_empty());
+}
+
+/// Instala o Java 21 da Mojang porque o Adoptium está fora do ar e esvazia o servidor.
+async fn with_mojang_21(server: &MockServer) -> (Env, InstalledRuntime) {
+    latest_answers(server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(server), &no_mojang(server));
+    let runtime = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.source, RuntimeSource::Mojang);
+    server.reset().await;
+    (env, runtime)
+}
+
+#[tokio::test]
+async fn procurar_atualizacoes_troca_o_java_da_mojang_pelo_temurin() {
+    let server = MockServer::start().await;
+    let (env, mojang) = with_mojang_21(&server).await;
+    publish_latest(&server, 21, "21.0.12.1+1", "jdk-21.0.12.1+1").await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let cancel = CancellationToken::new();
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(report.up_to_date.is_empty(), "{report:?}");
+    assert_eq!(report.updated.len(), 1);
+    assert_eq!(report.updated[0].from, mojang.id);
+    assert_eq!(report.updated[0].to.source, RuntimeSource::Temurin);
+    assert!(report.updated[0].old_removed);
+    let installed = env.runtimes.installed().unwrap();
+    assert_eq!(installed, vec![report.updated[0].to.clone()]);
+
+    // Na próxima procura, nada a trocar.
+    let again = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(again.updated.is_empty());
+    assert_eq!(again.up_to_date, vec![installed[0].id.clone()]);
+}
+
+#[tokio::test]
+async fn java_da_mojang_com_o_adoptium_fora_do_ar_nao_conta_como_em_dia() {
+    let server = MockServer::start().await;
+    let (env, mojang) = with_mojang_21(&server).await;
+    let cancel = CancellationToken::new();
+    // A Mojang não tem nada mais novo e o Adoptium não respondeu: não dá para dizer "em dia".
+    latest_answers(&server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.failed, vec![mojang.id.clone()], "{report:?}");
+    assert_eq!(env.runtimes.installed().unwrap(), vec![mojang.clone()]);
+
+    // O Adoptium respondeu que não publica este Java: vale a Mojang, e ele está em dia.
+    server.reset().await;
+    latest_answers(&server, 21, ResponseTemplate::new(404)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.up_to_date, vec![mojang.id.clone()]);
+
+    // Com o Adoptium fora do ar, a atualização da própria Mojang ainda é instalada.
+    server.reset().await;
+    latest_answers(&server, 21, ResponseTemplate::new(503)).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.8").await;
+    let report = env
+        .runtimes
+        .check_updates(&NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.updated.len(), 1);
+    assert_eq!(report.updated[0].to.source, RuntimeSource::Mojang);
+    assert_eq!(report.updated[0].to.version.security, 8);
+}
+
+/// Instala só o 8u312, com o teto do Forge 1.16.5 antigo.
+async fn with_java8_312(server: &MockServer) -> (Env, InstalledRuntime) {
+    publish_java8_up_to_312(server).await;
+    let env = env(&base(server), &no_mojang(server));
+    let capped = JavaRequirement {
+        major: 8,
+        max_update: Some(312),
+    };
+    let runtime = env
+        .runtimes
+        .ensure(capped, &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.version.security, 312);
+    (env, runtime)
+}
+
+/// Um pack de Java 8 sem teto (Forge 1.12.2).
+fn forge_1122() -> JavaChoiceRequest {
+    JavaChoiceRequest::automatic("1.12.2", LoaderKind::Forge, Some("14.23.5.2860"))
+}
+
+#[tokio::test]
+async fn java_8_com_teto_nao_serve_de_vez_aos_packs_sem_teto() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    publish_latest(&server, 8, "8u504-b01", "jdk8u504-b01").await;
+    let cancel = CancellationToken::new();
+
+    // Quem escolheu o 8u312 à mão continua com ele, sem consulta à internet.
+    let mut chosen = forge_1122();
+    chosen.user_choice = Some(java312.id.clone());
+    let choice = env.runtimes.choose(&chosen).unwrap();
+    let kept = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(kept.id, java312.id);
+    assert_eq!(latest_lookups(&server, 8).await, 0);
+
+    // No automático, o pack recebe a atualização mais nova.
+    let choice = env.runtimes.choose(&forge_1122()).unwrap();
+    let newest = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(newest.version.security, 504);
+    assert_eq!(newest.update_cap, None);
+
+    // O Forge 1.16.5 antigo continua no 8u312.
+    let old = JavaChoiceRequest::automatic("1.16.5", LoaderKind::Forge, Some("36.2.25"));
+    let choice = env.runtimes.choose(&old).unwrap();
+    let same = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(same.id, java312.id);
+}
+
+#[tokio::test]
+async fn sem_o_adoptium_o_java_8_com_teto_serve_e_a_consulta_nao_se_repete() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    latest_answers(&server, 8, ResponseTemplate::new(503)).await;
+    let mut lookups = Vec::new();
+    for _ in 0..2 {
+        let choice = env.runtimes.choose(&forge_1122()).unwrap();
+        let runtime = env
+            .runtimes
+            .ensure_choice(&choice, &NoProgress, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(runtime.id, java312.id);
+        lookups.push(latest_lookups(&server, 8).await);
+    }
+    assert!(lookups[0] > 0);
+    assert_eq!(lookups[0], lookups[1], "consultou de novo no mesmo uso");
+}
+
+#[tokio::test]
+async fn adoptium_que_nao_responde_nao_segura_o_teste_com_java_instalado() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    let silent = ResponseTemplate::new(200).set_delay(Duration::from_secs(600));
+    latest_answers(&server, 8, silent).await;
+    let cancel = CancellationToken::new();
+    // O limite largo só separa "desistiu logo" dos 30 s por tentativa do cliente HTTP.
+    let runtime = tokio::time::timeout(
+        Duration::from_secs(25),
+        env.runtimes.ensure(req(8), &NoProgress, &cancel),
+    )
+    .await
+    .expect("a consulta ao Adoptium segurou o teste")
+    .unwrap();
+    assert_eq!(runtime.id, java312.id);
+}
+
+#[tokio::test]
+async fn cancelar_as_atualizacoes_na_espera_da_trava_vale_na_hora() {
+    let server = MockServer::start().await;
+    // O teste de um pack segura a trava de instalação enquanto o Adoptium demora.
+    let slow = ResponseTemplate::new(503).set_delay(Duration::from_secs(2));
+    latest_answers(&server, 21, slow).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let service = env.runtimes.clone();
+    let install = tokio::spawn(async move {
+        service
+            .ensure(req(21), &NoProgress, &CancellationToken::new())
+            .await
+    });
+    while latest_lookups(&server, 21).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let cancel = CancellationToken::new();
+    let check = env.runtimes.check_updates(&NoProgress, &cancel);
+    tokio::pin!(check);
+    tokio::select! {
+        biased;
+        result = &mut check => panic!("não esperou a trava: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    cancel.cancel();
+    let error = check.await.unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert!(
+        !install.is_finished(),
+        "o cancelamento só valeu depois da instalação do outro teste"
+    );
+    // A instalação em andamento não foi afetada.
+    assert_eq!(
+        install.await.unwrap().unwrap().source,
+        RuntimeSource::Mojang
+    );
 }

@@ -161,7 +161,9 @@ static RECORD_START: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
         r"^(?:\s*<log4j:Event\b",
         r"|\[\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\]",
-        r"|\[\d{2}[A-Za-z]{3}\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?\]",
+        // O mês segue o idioma do Java (`Oct`, `out.`, `янв.`, `10月`, `thg 10`): entre o dia e o
+        // ano vale qualquer texto que não feche o colchete.
+        r"|\[\d{1,2}[^\]]+\d{4} \d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]",
         r"|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}",
         r"|#@!@#",
         r")"
@@ -337,6 +339,12 @@ mod tests {
         for line in [
             "[12:00:01] [main/INFO]: x",
             "[04Oct2026 19:53:33.123] [main/INFO] [cpw/]: x",
+            // O mês segue o idioma do Java (pt-BR, francês, russo, japonês, vietnamita).
+            "[04out.2026 19:53:33.123] [main/INFO] [cpw/]: x",
+            "[06févr.2026 19:53:33.123] [main/INFO] [cpw/]: x",
+            "[02янв.2026 19:53:33.123] [main/INFO] [cpw/]: x",
+            "[1810月2026 19:53:33.123] [main/INFO] [cpw/]: x",
+            "[18thg 102026 19:53:33.123] [main/INFO] [cpw/]: x",
             "2026-10-04 19:42:36,564 main WARN x",
             "#@!@# Game crashed!",
         ] {
@@ -346,11 +354,13 @@ mod tests {
             }]);
             assert!(clean[0].record_start, "{line}");
         }
-        let clean = clean_lines(&[RawLine {
-            number: 1,
-            text: "\tat x".to_owned(),
-        }]);
-        assert!(!clean[0].record_start);
+        for line in ["\tat x", "[2026] x", "[1.21,] 2026 19:53:33"] {
+            let clean = clean_lines(&[RawLine {
+                number: 1,
+                text: line.to_owned(),
+            }]);
+            assert!(!clean[0].record_start, "{line}");
+        }
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //!   thread dedicada, e o progresso volta por um canal.
 //! - O único ponto de cancelamento do motor é antes do lote de downloads
 //!   (`DownloadResources`). Cancelar responde na hora; a thread termina o lote em segundo
-//!   plano, segurando a trava de instalação para a próxima esperar.
+//!   plano, segurando a trava de instalação para a próxima esperar. Se o Warden fechar nesse
+//!   meio-tempo, o arquivo pela metade fica com o nome `.part` (ADR-0140).
+//! - A trava sempre volta: o motor desiste de um servidor calado e de um processor do Forge que
+//!   não termina (ADR-0110).
 //! - Versão exata do loader sempre (`LoaderVersion::Name`, `forge::Version::Name`): sem ela o
 //!   motor consulta o meta do loader a cada abertura (S-R5-3 §13).
 //! - Correções automáticas do motor que mexem em autenticação ou rede ficam desligadas
@@ -13,6 +16,7 @@
 //!   troca pelos de verdade ([`crate::command`]).
 
 use std::fs;
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -20,6 +24,7 @@ use portablemc::{base, fabric, forge, moj};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use warden_core::{CancellationToken, Progress, ProgressSink, error_chain};
+use zip::result::ZipError;
 
 use super::logging;
 use super::{EngineDirs, LauncherEngine, stages};
@@ -235,6 +240,8 @@ struct Bridge {
     cancel: CancellationToken,
     cancelled_here: bool,
     hierarchy: Vec<String>,
+    /// Pasta das bibliotecas, onde [`remove_broken_libraries`] procura.
+    libraries_dir: PathBuf,
 }
 
 impl Bridge {
@@ -250,6 +257,12 @@ impl Bridge {
             E::LoadedHierarchy { hierarchy } => {
                 self.hierarchy = hierarchy.iter().map(|v| v.name().to_owned()).collect();
                 self.send(EngineMessage::Stage(stages::VERIFY));
+            }
+            E::FilterLibraries { libraries } => {
+                forget_legacy_forge_download(&self.libraries_dir, libraries);
+            }
+            E::LoadedLibraries { libraries } => {
+                remove_broken_libraries(&self.libraries_dir, libraries);
             }
             E::DownloadResources { cancel } => {
                 if self.cancel.is_cancelled() {
@@ -273,6 +286,79 @@ impl Bridge {
         if let moj::Event::Base(event) = event {
             self.base(event);
         }
+    }
+}
+
+/// Apaga as bibliotecas já baixadas que não abrem como zip, entre as que não têm tamanho nem
+/// SHA-1 (Fabric e Forge antigo): nelas o motor só confere se o arquivo existe. Até a
+/// ADR-0140, um download interrompido podia deixar uma pela metade com o nome final. Roda
+/// antes da conferência do motor, que baixa de novo a que faltar.
+fn remove_broken_libraries(libraries_dir: &Path, libraries: &[base::LoadedLibrary]) {
+    for library in libraries {
+        // Um caminho próprio (`path`) só vem com `downloads`; aqui o caminho sai do nome.
+        let (Some(download), None) = (&library.download, &library.path) else {
+            continue;
+        };
+        if download.size.is_some() || !matches!(library.name.extension(), "jar" | "zip") {
+            continue;
+        }
+        remove_if_broken(&libraries_dir.join(library.name.file()));
+    }
+}
+
+/// Tira o endereço do jar principal do Forge antigo (o da 1.7.10) quando ele falta ou não abre
+/// como zip. Esse jar sai de dentro do instalador, mas o motor anota nele um endereço que não o
+/// serve: baixar falharia em toda tentativa. Sem endereço, o motor dá por falta dele
+/// (`LibraryNotFound`) e reinstala o Forge (ADR-0140). Roda antes de
+/// [`remove_broken_libraries`], que ignora biblioteca sem endereço.
+fn forget_legacy_forge_download(libraries_dir: &Path, libraries: &mut [base::LoadedLibrary]) {
+    for library in libraries {
+        let (Some(download), None) = (&library.download, &library.path) else {
+            continue;
+        };
+        let is_forge =
+            library.name.group() == "net.minecraftforge" && library.name.artifact() == "forge";
+        // O Forge novo traz o tamanho: o motor confere e baixa sozinho.
+        if !is_forge || download.size.is_some() {
+            continue;
+        }
+        let file = libraries_dir.join(library.name.file());
+        remove_if_broken(&file);
+        // Se o quebrado não pôde ser apagado, ele continua lá e nada muda.
+        if !file.is_file() {
+            library.download = None;
+        }
+    }
+}
+
+/// Apaga o jar que não abre como zip, para o motor recolocá-lo.
+fn remove_if_broken(file: &Path) {
+    if !is_broken_zip(file) {
+        return;
+    }
+    match warden_core::remove_file_with_retry(file) {
+        Ok(()) => tracing::warn!(
+            file = %file.display(),
+            "biblioteca incompleta apagada; o motor vai recolocá-la"
+        ),
+        Err(error) => tracing::warn!(
+            file = %file.display(),
+            %error,
+            "biblioteca incompleta não pôde ser apagada"
+        ),
+    }
+}
+
+/// Se o arquivo existe, pode ser lido e não é um zip inteiro. O índice do zip fica no fim do
+/// arquivo, então um pela metade não abre. Falha de leitura não prova nada: fica como está.
+fn is_broken_zip(file: &Path) -> bool {
+    let Ok(reader) = fs::File::open(file) else {
+        return false;
+    };
+    match zip::ZipArchive::new(BufReader::new(reader)) {
+        Err(ZipError::InvalidArchive(_)) => true,
+        Err(ZipError::Io(error)) => error.kind() == io::ErrorKind::UnexpectedEof,
+        _ => false,
     }
 }
 
@@ -424,8 +510,46 @@ fn is_cancel(error: &base::Error) -> bool {
     matches!(error, base::Error::DownloadResourcesCancelled { .. })
 }
 
-/// A instalação, dentro da thread do motor.
-fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game, RawError> {
+/// O nome da versão do loader em `versions/`, como o motor a chama. `None` no vanilla.
+fn loader_version_id(job: &Job) -> Option<String> {
+    let minecraft = job.spec.minecraft.as_str();
+    let name = &job.loader_name;
+    match &job.spec.loader {
+        LoaderSpec::Vanilla => None,
+        LoaderSpec::Fabric { version } => Some(format!("fabric-{minecraft}-{version}")),
+        LoaderSpec::Quilt { version } => Some(format!("quilt-{minecraft}-{version}")),
+        LoaderSpec::Forge { .. } => Some(format!("forge-{name}")),
+        LoaderSpec::NeoForge { .. } => Some(format!("neoforge-{name}")),
+    }
+}
+
+/// Apaga o JSON da versão que não é um JSON inteiro. O motor só pede de novo o que falta: um
+/// cortado (de antes da ADR-0110) impediria esse loader de abrir para sempre. Falha de leitura
+/// não prova nada: fica como está.
+fn remove_broken_version_json(versions: &Path, id: &str) {
+    let file = versions.join(id).join(format!("{id}.json"));
+    let Ok(content) = fs::read(&file) else {
+        return;
+    };
+    let Err(cause) = serde_json::from_slice::<serde::de::IgnoredAny>(&content) else {
+        return;
+    };
+    match warden_core::remove_file_with_retry(&file) {
+        Ok(()) => tracing::warn!(
+            file = %file.display(),
+            %cause,
+            "JSON do loader estragado apagado; o motor vai pedi-lo de novo"
+        ),
+        Err(error) => tracing::warn!(
+            file = %file.display(),
+            %error,
+            "JSON do loader estragado não pôde ser apagado"
+        ),
+    }
+}
+
+/// Deixa o armazenamento pronto para o motor. Só com a trava de instalação na mão.
+fn prepare(job: &Job) -> std::result::Result<(), RawError> {
     // O motor canoniza estas pastas no fim e falha se alguma não existir (por exemplo
     // `libraries/` numa instalação sem nenhuma biblioteca a baixar).
     for dir in [
@@ -438,6 +562,15 @@ fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game
     ] {
         fs::create_dir_all(dir).map_err(|error| failure(FailureKind::Files, &error))?;
     }
+    if let Some(id) = loader_version_id(job) {
+        remove_broken_version_json(&job.dirs.versions, &id);
+    }
+    Ok(())
+}
+
+/// A instalação, dentro da thread do motor.
+fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game, RawError> {
+    prepare(job)?;
     let minecraft = job.spec.minecraft.as_str().to_owned();
     match &job.spec.loader {
         LoaderSpec::Vanilla => {
@@ -660,11 +793,17 @@ impl LauncherEngine for PortableMcEngine {
             .name("warden-launcher-install".into())
             .spawn(move || {
                 let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                // Cancelado enquanto esperava a vez: não há o que instalar.
+                if thread_cancel.is_cancelled() {
+                    let _ = done.send((Err(RawError::Cancelled), job));
+                    return;
+                }
                 let mut bridge = Bridge {
                     sender,
                     cancel: thread_cancel,
                     cancelled_here: false,
                     hierarchy: Vec::new(),
+                    libraries_dir: job.dirs.libraries.clone(),
                 };
                 let outcome = run_install(&job, &mut bridge).map(|game| RawInstall {
                     game,
@@ -762,7 +901,17 @@ mod tests {
         assert!(looks_like_network(
             "A connection attempt failed (os error 10060)"
         ));
+        // O texto do `reqwest` quando o servidor se cala (ADR-0110).
+        assert!(looks_like_network(
+            "internal: error decoding response body\ncausa: operation timed out"
+        ));
         assert!(!looks_like_network("installer processor execution failed"));
+        // Um processor que não terminou não é falta de internet.
+        let stuck = forge::Error::InstallerProcessorStuck {
+            name: "net.minecraftforge:binarypatcher:1.1.1".parse().unwrap(),
+            limit: std::time::Duration::from_mins(10),
+        };
+        assert!(!looks_like_network(&error_chain(&stuck)));
     }
 
     #[test]
@@ -837,6 +986,276 @@ mod tests {
             translate(RawError::Cancelled, &spec, java),
             Error::Cancelled
         ));
+    }
+
+    /// Uma biblioteca que o motor baixa, sem caminho próprio nem SHA-1.
+    fn library(name: &str, size: Option<u32>) -> base::LoadedLibrary {
+        base::LoadedLibrary {
+            name: name.parse().unwrap(),
+            path: None,
+            download: Some(base::LibraryDownload {
+                url: "https://exemplo.invalid/biblioteca.jar".into(),
+                size,
+                sha1: None,
+            }),
+            natives: false,
+        }
+    }
+
+    /// Um jar inteiro.
+    fn whole_jar() -> Vec<u8> {
+        use std::io::Write as _;
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(
+            "warden/Classe.class",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&b"classe ".repeat(500)).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A ponte de uma instalação, sem ninguém ouvindo o progresso.
+    fn bridge(libraries_dir: &Path) -> Bridge {
+        let (sender, _messages) = mpsc::unbounded_channel();
+        Bridge {
+            sender,
+            cancel: CancellationToken::new(),
+            cancelled_here: false,
+            hierarchy: Vec::new(),
+            libraries_dir: libraries_dir.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn biblioteca_truncada_sem_tamanho_e_apagada_antes_de_instalar() {
+        let whole = whole_jar();
+        let cut = &whole[..whole.len() / 2];
+
+        // (biblioteca, conteúdo no disco, se deve continuar lá)
+        let mut local = library("warden:local:1", None);
+        local.download = None;
+        let cases = [
+            (library("warden:cortada:1", None), cut, false),
+            (library("warden:vazia:1", None), &[][..], false),
+            (library("warden:inteira:1", None), &whole[..], true),
+            // Com tamanho, o motor confere sozinho; sem endereço, não há de onde baixar de novo.
+            (library("warden:com-tamanho:1", Some(9)), cut, true),
+            (local, cut, true),
+            // Só o que o Java abre como zip entra na conferência.
+            (library("warden:texto:1@txt", None), b"texto", true),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (library, content, _) in &cases {
+            let file = dir.path().join(library.name.file());
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+        // Uma que ainda não foi baixada não atrapalha.
+        let mut libraries: Vec<_> = cases.iter().map(|(library, ..)| library.clone()).collect();
+        libraries.push(library("warden:ausente:1", None));
+
+        bridge(dir.path()).base(base::Event::LoadedLibraries {
+            libraries: &libraries,
+        });
+
+        for (library, _, kept) in &cases {
+            assert_eq!(
+                dir.path().join(library.name.file()).is_file(),
+                *kept,
+                "{}",
+                library.name
+            );
+        }
+    }
+
+    /// A biblioteca principal do Forge antigo.
+    const LEGACY_FORGE: &str = "net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10";
+
+    #[test]
+    fn jar_principal_do_forge_antigo_quebrado_ou_ausente_fica_sem_endereco() {
+        let whole = whole_jar();
+        let cut = &whole[..whole.len() / 2];
+        let mut own_path = library(LEGACY_FORGE, None);
+        own_path.path = Some("outro/forge.jar".into());
+        // (biblioteca, conteúdo no disco, se continua no disco, se continua com endereço)
+        let cases = [
+            (library(LEGACY_FORGE, None), Some(cut), false, false),
+            (library(LEGACY_FORGE, None), None, false, false),
+            (library(LEGACY_FORGE, None), Some(&whole[..]), true, true),
+            // O Forge novo traz o tamanho, e o motor confere sozinho.
+            (library(LEGACY_FORGE, Some(9)), Some(cut), true, true),
+            (own_path, Some(cut), true, true),
+            // As outras têm de onde baixar (ver `remove_broken_libraries`).
+            (library("warden:cortada:1", None), Some(cut), true, true),
+            (library("warden:ausente:1", None), None, false, true),
+        ];
+        for (index, (library, content, on_disk, downloadable)) in cases.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(library.name.file());
+            if let Some(content) = content {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, content).unwrap();
+            }
+            let mut libraries = vec![library];
+            bridge(dir.path()).base(base::Event::FilterLibraries {
+                libraries: &mut libraries,
+            });
+            assert_eq!(libraries.len(), 1, "caso {index}");
+            assert_eq!(file.is_file(), on_disk, "caso {index}: arquivo");
+            assert_eq!(
+                libraries[0].download.is_some(),
+                downloadable,
+                "caso {index}: endereço"
+            );
+        }
+    }
+
+    /// O motor só reinstala o Forge quando a própria instalação devolve `LibraryNotFound` da
+    /// biblioteca principal; uma falha de download encerra ali.
+    #[test]
+    fn motor_da_por_falta_do_jar_do_forge_antigo_quebrado_em_vez_de_baixar() {
+        struct Adapter(Bridge);
+        impl base::Handler for Adapter {
+            fn on_event(&mut self, event: base::Event<'_>) {
+                self.0.base(event);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let version = dir.path().join("versions/forge-teste");
+        fs::create_dir_all(&version).unwrap();
+        // O endereço recusa a conexão: baixar daqui sempre falha, como no repositório de verdade.
+        let metadata = serde_json::json!({
+            "id": "forge-teste",
+            "mainClass": "warden.Falsa",
+            "libraries": [{ "name": LEGACY_FORGE, "url": "http://127.0.0.1:1/" }],
+        });
+        fs::write(version.join("forge-teste.json"), metadata.to_string()).unwrap();
+        fs::write(version.join("forge-teste.jar"), b"").unwrap();
+        let libraries = dir.path().join("libraries");
+        let jar = libraries.join(library(LEGACY_FORGE, None).name.file());
+        fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        let whole = whole_jar();
+        fs::write(&jar, &whole[..whole.len() / 2]).unwrap();
+
+        let mut installer = base::Installer::new("forge-teste");
+        installer
+            .set_main_dir(dir.path())
+            .set_jvm_policy(base::JvmPolicy::Static(dir.path().join("java-ausente")));
+        let error = installer.install(Adapter(bridge(&libraries))).unwrap_err();
+        assert!(
+            matches!(&error, base::Error::LibraryNotFound { name } if name.as_str() == LEGACY_FORGE),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn ficha_cortada_do_loader_e_apagada_para_o_motor_pedir_de_novo() {
+        let whole = br#"{"id":"x","libraries":[]}"#;
+        let fabric = LoaderSpec::Fabric {
+            version: "0.19.5".into(),
+        };
+        let forge = LoaderSpec::Forge {
+            version: "47.4.10".into(),
+        };
+        let neoforge = LoaderSpec::NeoForge {
+            version: "47.1.106".into(),
+        };
+        let quilt = LoaderSpec::Quilt {
+            version: "0.29.0".into(),
+        };
+        // (loader, nome para o motor, versão no disco, conteúdo, se deve continuar lá)
+        let cases = [
+            (&fabric, "", "fabric-1.20.1-0.19.5", &whole[..10], false),
+            (&fabric, "", "fabric-1.20.1-0.19.5", &[][..], false),
+            // O que uma queda de energia deixa: o tamanho certo, com o conteúdo zerado.
+            (&fabric, "", "fabric-1.20.1-0.19.5", &[0; 26][..], false),
+            (&fabric, "", "fabric-1.20.1-0.19.5", &whole[..], true),
+            (&quilt, "", "quilt-1.20.1-0.29.0", &whole[..10], false),
+            (
+                &forge,
+                "1.20.1-47.4.10",
+                "forge-1.20.1-47.4.10",
+                &whole[..10],
+                false,
+            ),
+            (
+                &neoforge,
+                "1.20.1-47.1.106",
+                "neoforge-1.20.1-47.1.106",
+                &whole[..10],
+                false,
+            ),
+            // Só a versão pedida: a do Minecraft o motor confere sozinho, e outra não é deste teste.
+            (&fabric, "", "1.20.1", &whole[..10], true),
+            (&fabric, "", "fabric-1.20.1-0.19.4", &whole[..10], true),
+            (&LoaderSpec::Vanilla, "", "1.20.1", &whole[..10], true),
+        ];
+        for (index, (loader, loader_name, id, content, kept)) in cases.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let job = Job {
+                dirs: EngineDirs::under(dir.path()),
+                spec: GameSpec::new("1.20.1", loader.clone()).unwrap(),
+                loader_name: loader_name.into(),
+                java: "java".into(),
+            };
+            let file = dir.path().join(format!("versions/{id}/{id}.json"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, content).unwrap();
+            prepare(&job).unwrap();
+            assert_eq!(file.is_file(), kept, "caso {index}: {id}");
+            // Sem ficha nenhuma, nada a fazer.
+            fs::remove_dir_all(file.parent().unwrap()).unwrap();
+            prepare(&job).unwrap();
+        }
+    }
+
+    #[test]
+    fn pedido_cancelado_na_fila_nao_instala_quando_a_vez_dele_chega() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let engine = PortableMcEngine::new(EngineDirs::under(&shared), None);
+        let spec = GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap();
+        let java = JavaRuntime {
+            java: dir.path().join("java-ausente"),
+            launcher: dir.path().join("java-ausente"),
+            major: 17,
+        };
+        let cancel = CancellationToken::new();
+        let install_lock = Arc::clone(&engine.install_lock);
+        // Outra instalação está com a vez.
+        let busy = install_lock.lock().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut install =
+                std::pin::pin!(engine.install(&spec, &java, &warden_core::NoProgress, &cancel));
+            // A primeira volta cria a thread, que fica na fila.
+            tokio::select! {
+                biased;
+                result = &mut install => panic!("terminou sem ter a vez: {result:?}"),
+                () = std::future::ready(()) => {}
+            }
+            cancel.cancel();
+            assert!(matches!(install.await, Err(Error::Cancelled)));
+        });
+        drop(busy);
+        // A thread da fila solta a cópia dela da trava ao terminar; sobram a do motor e a daqui.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while Arc::strong_count(&install_lock) > 2 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a thread da fila não terminou"
+            );
+            std::thread::yield_now();
+        }
+        assert!(
+            !shared.exists(),
+            "o pedido cancelado mexeu no armazenamento"
+        );
     }
 
     #[derive(Default)]

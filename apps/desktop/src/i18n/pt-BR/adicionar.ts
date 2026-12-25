@@ -119,6 +119,7 @@ export const adicionar = {
     iconeDe: 'Ícone de {{name}}',
     carregarMais: 'Carregar mais',
     carregandoMais: 'Carregando mais…',
+    erroMais: 'Não foi possível carregar mais itens.',
     rolarCarrega: 'Rolar carrega mais 20.',
     resultadosPara: 'Resultados para “{{query}}”',
     nadaComFiltros: 'Nada encontrado com esses filtros.',

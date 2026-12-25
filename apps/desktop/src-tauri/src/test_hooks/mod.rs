@@ -48,6 +48,7 @@ use crate::error::AppError;
 use crate::events::OperationEvent;
 use crate::operations::OperationHandle;
 use crate::state::AppState;
+use crate::test_profiles::TestProfile;
 use crate::test_session::TestMode;
 
 /// O teste em andamento, como os ganchos o veem.
@@ -65,6 +66,8 @@ pub(crate) struct HookContext<'a> {
     pub(crate) dirs: &'a InstanceDirs,
     /// O modo do teste.
     pub(crate) mode: TestMode,
+    /// O perfil do teste (Java, opcionais…): o pedido ou o ativo quando o teste começou.
+    pub(crate) profile: &'a TestProfile,
     /// A operação do teste: etapas, progresso, avisos e cancelamento.
     pub(crate) operation: &'a OperationHandle,
     /// "Testar mesmo assim": os erros do pré-teste não interrompem o teste (D-03).

@@ -70,12 +70,20 @@ export function useAutoCheckUpdates(packId: PackId) {
   }, [packId, queryClient]);
 }
 
-export function useUpdatePlan(packId: PackId, paths: readonly string[] | null) {
+/**
+ * A revisão de um conjunto de itens. Com `paused` ela não é relida: aplicar invalida o inventário,
+ * e o backend recusa revisar o que acabou de ser atualizado. O que já foi lido continua na tela.
+ */
+export function useUpdatePlan(
+  packId: PackId,
+  paths: readonly string[] | null,
+  { paused = false }: { paused?: boolean } = {},
+) {
   return useQuery({
     ...commandQuery(updatesKeys.plan(packId, paths ?? []), () =>
       commands.updatesPlan(packId, [...(paths ?? [])]),
     ),
-    enabled: paths !== null && paths.length > 0,
+    enabled: !paused && paths !== null && paths.length > 0,
     staleTime: 0,
     gcTime: 0,
   });

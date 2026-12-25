@@ -11,7 +11,10 @@
 //!   incompatível (`breaks`), conflito (`conflicts`) e **inferida** (busca do culpado ou log,
 //!   guardada por pack em [`InferredStore`]). Um mod que `provides` outro id satisfaz as
 //!   dependências desse id; um mod embutido satisfaz as dependências de quem o traz e, se
-//!   outro item precisa daquele id, a ligação vai para o item que o embute.
+//!   outro item precisa daquele id, a ligação vai para o item que o embute. Num pack Forge ou
+//!   NeoForge, o que um mod Fabric pede (Sinytra Connector) é procurado pelo id normalizado
+//!   ([`normalize_id`]): as duas grafias são o mesmo mod, e `fabric` é a Fabric API.
+//!   A Fabric API original, que o Connector descarta, não satisfaz ninguém: só a Forgified.
 //! - **Ciclos** de dependência formam um só nó ([`Graph::cycles`]); as consultas tratam os
 //!   membros de um ciclo como um grupo.
 //!
@@ -41,6 +44,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use build::{builtin, original_fabric_api, runs_through_connector, walk_kept};
 pub use focus::{FocusEdge, FocusNode, FocusReport, MAX_FOCUS_DEPTH};
 pub use inferred::{InferredEdge, InferredSource, InferredStore};
 pub use query::{
@@ -54,6 +58,26 @@ use serde::{Deserialize, Serialize};
 use warden_jarmeta::{JarMetadata, Loader};
 
 use crate::pretest::PackItem;
+
+/// O id como o Sinytra Connector compara: minúsculas, `-` = `_` (`fabric-api` = `fabric_api`).
+#[must_use]
+pub fn normalize_id(id: &str) -> String {
+    id.trim().to_ascii_lowercase().replace('-', "_")
+}
+
+/// O id normalizado da Fabric API, a original e a Forgified.
+pub(crate) const FABRIC_API: &str = "fabric_api";
+
+/// A chave de um id para o que um mod Fabric pede com o Sinytra Connector: o [`normalize_id`],
+/// com `fabric` (o nome antigo da Fabric API, que a original e a Forgified também declaram em
+/// `provides`) como `fabric_api`.
+pub(crate) fn connector_key(id: &str) -> String {
+    let id = normalize_id(id);
+    if id == "fabric" {
+        return FABRIC_API.to_owned();
+    }
+    id
+}
 
 /// Tipo de uma ligação entre itens.
 #[derive(

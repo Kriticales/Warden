@@ -124,6 +124,88 @@ async fn run(
     (gemini, conv, calls)
 }
 
+/// Uma consulta e, na rodada seguinte, as propostas junto com a `responder` (`answer`).
+fn proposals_with_answer(answer: Value) -> support::Script {
+    Box::new(move |n, _| match n {
+        0 => calls(&[("get_crash_report", json!({ "session_id": "s3" }))]),
+        _ => calls(&[
+            (
+                "propose_update_mod",
+                json!({ "mod_id": "railways", "motivo": "A versão nova acompanha o Create 6.",
+                        "evidencias": [{ "id": "crash:s3", "citacao": "railways$tickBogeys" }] }),
+            ),
+            ("list_mods", json!({})),
+            (
+                "propose_remove_mod",
+                json!({ "mod_id": "create", "motivo": "Inventado.",
+                        "evidencias": [{ "id": "crash:s3", "citacao": "Create quebrou tudo" }] }),
+            ),
+            ("responder", answer.clone()),
+        ]),
+    })
+}
+
+#[tokio::test]
+async fn proposta_na_rodada_da_resposta_final_vira_cartao() {
+    let github = MockServer::start().await;
+    let no_findings = json!({ "resumo": "Atualizar o Steam 'n' Rails deve resolver.", "achados": [],
+                              "propostas": [], "semConclusao": false });
+    // Com achados e sem: nos dois casos a resposta vale de primeira.
+    for answer in [simple_answer(), no_findings] {
+        let script = proposals_with_answer(answer);
+        let (gemini, conv, tool_calls) = run(script, AiPermissions::default(), &github).await;
+        assert_eq!(gemini.requests().len(), 2, "sem novo pedido");
+        assert!(conv.turns[0].answer.is_some());
+        assert_eq!(conv.proposals.len(), 1);
+        assert_eq!(conv.proposals[0].state, ProposalState::Pending);
+        // As propostas viram passos com o resultado verdadeiro; a consulta não é feita.
+        let steps: Vec<(&str, bool)> = conv.turns[0]
+            .steps
+            .iter()
+            .map(|step| (step.name.as_str(), step.ok))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("get_crash_report", true),
+                ("propose_update_mod", true),
+                ("propose_remove_mod", false)
+            ]
+        );
+        assert_eq!(tool_calls, ["get_crash_report"]);
+        // Todas as chamadas têm resposta no histórico, na ordem.
+        let results = &conv.messages.last().unwrap().results;
+        let contents: Vec<String> = results.iter().map(|r| r.content.to_string()).collect();
+        assert_eq!(contents.len(), 4);
+        assert!(contents[0].contains("ainda não foi aplicada"));
+        assert!(contents[1].contains("não executada"));
+        assert!(contents[2].contains("AI_PROPOSAL_NO_EVIDENCE"));
+        assert!(contents[3].contains("\"ok\":true"));
+    }
+}
+
+#[tokio::test]
+async fn resposta_vazia_com_proposta_repete_sem_deixar_nada_para_tras() {
+    let github = MockServer::start().await;
+    let first = proposals_with_answer(
+        json!({ "resumo": "...", "achados": [], "propostas": [], "semConclusao": false }),
+    );
+    let second = proposals_with_answer(simple_answer());
+    let script: support::Script = Box::new(move |n, request| {
+        if n < 2 {
+            first(n, request)
+        } else {
+            second(n, request)
+        }
+    });
+    let (gemini, conv, _) = run(script, AiPermissions::default(), &github).await;
+    let requests = gemini.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1]["contents"], requests[2]["contents"]);
+    assert_eq!(conv.proposals.len(), 1);
+    assert_eq!(conv.turns[0].steps.len(), 3, "cada passo uma vez só");
+}
+
 fn allowed(request: &Value) -> Vec<String> {
     request["toolConfig"]["functionCallingConfig"]["allowedFunctionNames"]
         .as_array()

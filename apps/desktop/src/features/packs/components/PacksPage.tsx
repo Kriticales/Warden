@@ -3,7 +3,8 @@
  * nome, versão do Minecraft e loader, versão do pack, último teste, alterações não salvas e a
  * data da última alteração; Abrir e o menu ⋯ (Mostrar na pasta, Remover da lista, Apagar
  * pack…). Linhas especiais para pasta não encontrada (Localizar…) e pack ilegível (Ver
- * detalhes). A coluna Saúde (D-08) mostra a última nota guardada de cada pack.
+ * detalhes). A coluna Saúde (D-08) mostra a última nota guardada de cada pack. A lista ocupa a
+ * largura toda da janela (ADR-0170).
  *
  * A lista vem do registro (`packs_list`) sem rodar diagnóstico; nada aqui escreve na pasta de
  * um pack, exceto "Apagar pack", que só manda a pasta para a Lixeira depois de digitar o nome.
@@ -200,7 +201,7 @@ export function PacksPage({ search, onSearch }: PacksPageProps) {
   }
 
   return (
-    <AppPage width="wide">
+    <AppPage width="full">
       {body}
       {search.criar ? (
         <CreatePackWizard onClose={closeDialog} returnFocusTo={() => createRef.current} />
@@ -288,7 +289,7 @@ function PackList({ rows }: { rows: PackRow[] }) {
         />
       ) : (
         <div className="tablewrap">
-          <table className="table">
+          <table className="table packs-table">
             <caption className="sr-only">{t('lista.legenda')}</caption>
             <TableHead />
             <tbody>
@@ -344,7 +345,7 @@ function LoadingTable() {
         <Skeleton shape="btn" width="300px" />
       </div>
       <div className="tablewrap">
-        <table className="table" aria-busy="true">
+        <table className="table packs-table" aria-busy="true">
           <caption className="sr-only">{t('lista.lendo')}</caption>
           <TableHead />
           <tbody>
