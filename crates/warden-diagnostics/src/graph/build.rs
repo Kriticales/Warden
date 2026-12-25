@@ -244,17 +244,15 @@ struct ProviderIndex {
 }
 
 impl ProviderIndex {
-    /// Quem satisfaz a relação: o id exato e, só para o que um mod do Connector pede e ninguém
-    /// tem, o normalizado.
+    /// Quem satisfaz a relação: os donos do id exato ou, para o que um mod do Connector pede, os
+    /// de todas as grafias dele (as duas podem estar no pack ao mesmo tempo).
     fn providers(&self, decl: &Declared) -> &[Provider] {
-        self.exact
-            .get(&decl.id.to_ascii_lowercase())
-            .or_else(|| {
-                decl.connector
-                    .then(|| self.normalized.get(&normalize_id(&decl.id)))
-                    .flatten()
-            })
-            .map_or(&[][..], Vec::as_slice)
+        let known = if decl.connector {
+            self.normalized.get(&normalize_id(&decl.id))
+        } else {
+            self.exact.get(&decl.id.to_ascii_lowercase())
+        };
+        known.map_or(&[][..], Vec::as_slice)
     }
 }
 
@@ -275,7 +273,13 @@ fn provider_index(items: &[ItemNode], aliases_of: &[Vec<Vec<String>>]) -> Provid
                     index.exact.entry(key.to_ascii_lowercase()).or_default(),
                     index.normalized.entry(normalize_id(key)).or_default(),
                 ] {
-                    if !known.contains(&provider) {
+                    // Um mod que também `provides` a outra grafia do próprio id é um fornecedor só.
+                    let same = |other: &Provider| {
+                        other.item == provider.item
+                            && other.mod_id == provider.mod_id
+                            && other.embedded == provider.embedded
+                    };
+                    if !known.iter().any(same) {
                         known.push(provider.clone());
                     }
                 }

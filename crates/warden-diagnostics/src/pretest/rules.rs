@@ -56,22 +56,21 @@ impl<'a> Owners<'a> {
     }
 
     /// Quem atende a dependência no lado dela. `connector`: o pedido vem de um mod Fabric no
-    /// Forge ou no NeoForge; se ninguém tem o id exato, vale o normalizado (a Forgified Fabric
-    /// API se chama `fabric_api`, e os mods Fabric pedem `fabric-api`).
+    /// Forge ou no NeoForge, onde vale o id normalizado (a Forgified Fabric API se chama
+    /// `fabric_api`, e os mods Fabric pedem `fabric-api`). As duas grafias podem estar no pack ao
+    /// mesmo tempo: a cópia embutida num mod Fabric e a biblioteca nativa.
     fn serving(&self, dep: &Dependency, connector: bool) -> Vec<Owner<'a>> {
-        let on_side = |owners: Option<&Vec<Owner<'a>>>| -> Vec<Owner<'a>> {
-            owners
-                .into_iter()
-                .flatten()
-                .filter(|owner| side_applies(dep.side, &owner.item.side))
-                .copied()
-                .collect()
+        let owners = if connector {
+            self.normalized.get(&normalize_id(&dep.id))
+        } else {
+            self.exact.get(&dep.id.to_lowercase())
         };
-        let exact = on_side(self.exact.get(&dep.id.to_lowercase()));
-        if exact.is_empty() && connector {
-            return on_side(self.normalized.get(&normalize_id(&dep.id)));
-        }
-        exact
+        owners
+            .into_iter()
+            .flatten()
+            .filter(|owner| side_applies(dep.side, &owner.item.side))
+            .copied()
+            .collect()
     }
 }
 

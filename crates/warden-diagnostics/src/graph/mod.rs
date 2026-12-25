@@ -12,8 +12,8 @@
 //!   guardada por pack em [`InferredStore`]). Um mod que `provides` outro id satisfaz as
 //!   dependências desse id; um mod embutido satisfaz as dependências de quem o traz e, se
 //!   outro item precisa daquele id, a ligação vai para o item que o embute. Num pack Forge ou
-//!   NeoForge, o que um mod Fabric pede (Sinytra Connector) e ninguém tem com o id exato é
-//!   procurado de novo pelo id normalizado ([`normalize_id`]).
+//!   NeoForge, o que um mod Fabric pede (Sinytra Connector) é procurado pelo id normalizado
+//!   ([`normalize_id`]): as duas grafias são o mesmo mod.
 //! - **Ciclos** de dependência formam um só nó ([`Graph::cycles`]); as consultas tratam os
 //!   membros de um ciclo como um grupo.
 //!

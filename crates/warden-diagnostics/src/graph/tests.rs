@@ -229,6 +229,56 @@ fn mod_fabric_no_neoforge_com_a_dependencia_embutida() {
     assert_eq!(report.depends_on[0].state, DependsOnState::Own);
 }
 
+/// A biblioteca nativa e a cópia que outro mod Fabric embute, com o nome Fabric, são o mesmo mod
+/// para o Connector: qualquer uma serve.
+#[test]
+fn mod_fabric_no_neoforge_com_a_biblioteca_nativa_e_uma_copia_embutida() {
+    let mut host = fabric_item("host", &[]);
+    host.jar
+        .as_mut()
+        .unwrap()
+        .nested
+        .push(warden_jarmeta::NestedJar {
+            path: "META-INF/jars/lib.jar".into(),
+            declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+            jarjar: None,
+            metadata: fabric_item("minha-lib", &[]).jar.map(Box::new),
+        });
+    let graph = Graph::build(&input(vec![
+        host,
+        item("minha_lib", &[]),
+        fabric_item("user", &["minha-lib"]),
+    ]));
+    let user = graph.dependents(&[path("user")]).unwrap();
+    let mut providers: Vec<_> = user.depends_on[0]
+        .providers
+        .iter()
+        .map(|provider| provider.mod_id.as_str())
+        .collect();
+    providers.sort_unstable();
+    assert_eq!(providers, ["minha-lib", "minha_lib"]);
+    for one in ["host", "minha_lib"] {
+        let report = graph.dependents(&[path(one)]).unwrap();
+        assert!(affected_names(&report).is_empty(), "{one}: {report:?}");
+    }
+    let both = graph
+        .dependents(&[path("host"), path("minha_lib")])
+        .unwrap();
+    assert_eq!(affected_names(&both), vec![("user", 1)]);
+}
+
+/// Um mod com os dois nomes (`provides`) é um fornecedor só.
+#[test]
+fn fornecedor_com_as_duas_grafias_aparece_uma_vez() {
+    let mut library = fabric_item("minha-lib", &[]);
+    library.jar.as_mut().unwrap().mods[0]
+        .provides
+        .push("minha_lib".into());
+    let graph = Graph::build(&input(vec![library, fabric_item("user", &["minha-lib"])]));
+    let user = graph.dependents(&[path("user")]).unwrap();
+    assert_eq!(user.depends_on[0].providers.len(), 1);
+}
+
 /// Fora do Connector, `-` e `_` fazem ids diferentes: num pack Fabric e entre mods nativos.
 #[test]
 fn id_parecido_so_vale_para_pedido_de_mod_fabric_no_forge_ou_neoforge() {

@@ -161,3 +161,82 @@ fn id_parecido_so_vale_para_pedido_de_mod_fabric() {
     let missing = found(neoforge_1211(), items, "E_MISSING_DEP");
     assert_eq!(missing.len(), 1, "{missing:?}");
 }
+
+/// Um mod Fabric com uma relação com outro mod.
+fn relating(id: &str, target: &str, kind: &str, range: &str) -> PackItem {
+    let mut user = item(id, Loader::Fabric);
+    user.jar.as_mut().unwrap().mods[0].dependencies.push(
+        serde_json::from_value(json!({
+            "id": target,
+            "kind": kind,
+            "range": {"dialect": "fabric", "predicates": [range]},
+        }))
+        .unwrap(),
+    );
+    user
+}
+
+/// Um mod Fabric embute a `minha-lib` numa versão, e o pack tem a nativa, `minha_lib`, noutra.
+/// Os achados da regra para um terceiro mod Fabric, com os itens nas duas ordens.
+fn with_two_copies(
+    embedded: &str,
+    native: &str,
+    (kind, range): (&str, &str),
+    rule: &str,
+) -> [Vec<Finding>; 2] {
+    let versioned = |id: &str, loader: Loader, version: &str| {
+        let mut library = item(id, loader);
+        library.jar.as_mut().unwrap().mods[0].version = Some(version.to_owned());
+        library
+    };
+    let mut host = item("anfitriao", Loader::Fabric);
+    host.jar
+        .as_mut()
+        .unwrap()
+        .nested
+        .push(warden_jarmeta::NestedJar {
+            path: "META-INF/jars/minha-lib.jar".into(),
+            declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+            jarjar: None,
+            metadata: versioned("minha-lib", Loader::Fabric, embedded)
+                .jar
+                .map(Box::new),
+        });
+    let mut items = vec![
+        corpus("neoforge-1.21.1-connector"),
+        host,
+        versioned("minha_lib", Loader::NeoForge, native),
+        relating("mod", "minha-lib", kind, range),
+    ];
+    let forward = found(neoforge_1211(), items.clone(), rule);
+    items.reverse();
+    [forward, found(neoforge_1211(), items, rule)]
+}
+
+/// A cópia embutida com o id exato não esconde a biblioteca nativa, que tem a outra grafia.
+#[test]
+fn copia_embutida_com_o_id_exato_nao_esconde_a_nativa() {
+    for (relation, rule) in [
+        (("required", ">=1.5"), "E_DEP_VERSION"),
+        (("breaks", "<1.5"), "E_BREAKS"),
+        (("conflicts", "<1.5"), "W_CONFLICTS"),
+    ] {
+        for findings in with_two_copies("1.0", "2.0", relation, rule) {
+            assert!(findings.is_empty(), "{relation:?}: {findings:?}");
+        }
+    }
+}
+
+/// A nativa na faixa recusada é a acusada, mesmo com uma cópia boa embutida noutro mod.
+#[test]
+fn incompatibilidade_de_mod_fabric_confere_a_nativa() {
+    for findings in with_two_copies("2.0", "1.0", ("breaks", "<1.5"), "E_BREAKS") {
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].items().contains(&crate::ItemRef::Metafile {
+                path: "mods/minha_lib.pw.toml".into()
+            }),
+            "{findings:?}"
+        );
+    }
+}
