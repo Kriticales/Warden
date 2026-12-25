@@ -38,11 +38,12 @@ use serde_json::{Map, Value};
 use warden_core::PackId;
 use warden_java::RuntimeId;
 use warden_project::ProjectErrorCode;
+use warden_project::registry::PackRecord;
 
 use warden_launcher::{LaunchCommand, LaunchOptions, QuickPlay};
 
 use crate::commands::pack_meta::{
-    MAX_JVM_ARGS, TestSettings, read_test_settings, write_test_settings,
+    MAX_JVM_ARGS, TEST_SETTINGS_KEY, TestSettings, read_test_settings, write_test_settings,
 };
 use crate::error::{AppError, AppErrorCode};
 use crate::settings::TestMemory;
@@ -260,6 +261,11 @@ const PROFILE_KEYS: [&str; 8] = [
 
 fn read_stored(state: &AppState, pack_id: PackId) -> Result<Stored, AppError> {
     let record = state.packs.get(pack_id).map_err(|error| domain(&error))?;
+    Ok(stored_in(&record))
+}
+
+/// Os perfis gravados no registro do pack. Valor ilegível vale como só o Padrão.
+fn stored_in(record: &PackRecord) -> Stored {
     let mut stored: Stored = record
         .extra
         .get(TEST_PROFILES_KEY)
@@ -275,7 +281,7 @@ fn read_stored(state: &AppState, pack_id: PackId) -> Result<Stored, AppError> {
         item.unknown
             .retain(|key, _| !PROFILE_KEYS.contains(&key.as_str()));
     }
-    Ok(stored)
+    stored
 }
 
 fn write_stored(state: &AppState, pack_id: PackId, stored: &Stored) -> Result<(), AppError> {
@@ -321,9 +327,31 @@ fn assemble(settings: TestSettings, stored: &Stored) -> Profiles {
 
 /// Os perfis do pack (o Padrão sempre existe).
 pub(crate) fn profiles_of(state: &AppState, pack_id: PackId) -> Result<Profiles, AppError> {
-    let settings = read_test_settings(state, pack_id)?;
-    let stored = read_stored(state, pack_id)?;
-    Ok(assemble(settings, &stored))
+    let record = state.packs.get(pack_id).map_err(|error| domain(&error))?;
+    Ok(profiles_in(&record))
+}
+
+/// Os perfis a partir do registro do pack, para quem já o tem em mãos. Valor ilegível vale como
+/// o padrão, como em [`read_test_settings`].
+fn profiles_in(record: &PackRecord) -> Profiles {
+    let settings = record
+        .extra
+        .get(TEST_SETTINGS_KEY)
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    assemble(settings, &stored_in(record))
+}
+
+/// Os Javas que os testes do pack podem usar: a escolha de cada perfil (`None` = Automático),
+/// sem repetir, com a do Padrão primeiro.
+pub(crate) fn java_choices(record: &PackRecord) -> Vec<Option<RuntimeId>> {
+    let mut choices = Vec::new();
+    for profile in profiles_in(record).profiles {
+        if !choices.contains(&profile.fields.java) {
+            choices.push(profile.fields.java);
+        }
+    }
+    choices
 }
 
 /// Confere um nome de perfil: sem espaços nas pontas, de 1 a [`MAX_NAME`] caracteres, sem

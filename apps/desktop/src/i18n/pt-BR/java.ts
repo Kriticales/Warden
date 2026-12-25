@@ -68,6 +68,10 @@ export const java = {
       'O pack {{packs}} usa este Java. Ele será baixado de novo no próximo teste desse pack.',
     textoComPacks_other:
       'Os packs {{packs}} usam este Java. Ele será baixado de novo no próximo teste desses packs.',
+    textoEscolhido_one:
+      'Você escolheu este Java em Ajustes do teste do pack {{packs}}. Sem ele, o teste desse pack passa a usar o Java automático.',
+    textoEscolhido_other:
+      'Você escolheu este Java em Ajustes do teste dos packs {{packs}}. Sem ele, o teste desses packs passa a usar o Java automático.',
     confirmar: 'Remover Java',
     cancelar: 'Manter',
   },

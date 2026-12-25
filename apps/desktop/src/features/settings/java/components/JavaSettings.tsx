@@ -196,6 +196,34 @@ function RowReasons({ row }: { row: JavaTableRow }) {
   );
 }
 
+/** O que muda para cada pack: o automático é baixado de novo; o escolhido por você, não. */
+function removeDescription(
+  row: JavaTableRow,
+  t: ReturnType<typeof useTranslation<'java'>>['t'],
+): string {
+  const names = (chosen: boolean) =>
+    row.packs
+      .filter((pack) => (pack.choice.reason === 'USER_CHOICE') === chosen)
+      .map((pack) => pack.name);
+  const automatic = names(false);
+  const chosen = names(true);
+  const lines: string[] = [];
+  if (automatic.length > 0) {
+    lines.push(
+      t('confirmarRemocao.textoComPacks', {
+        count: automatic.length,
+        packs: joinNames(automatic),
+      }),
+    );
+  }
+  if (chosen.length > 0) {
+    lines.push(
+      t('confirmarRemocao.textoEscolhido', { count: chosen.length, packs: joinNames(chosen) }),
+    );
+  }
+  return lines.length > 0 ? lines.join(' ') : t('confirmarRemocao.textoSemPacks');
+}
+
 function RemoveJava({ row }: { row: JavaTableRow }) {
   const { t } = useTranslation('java');
   const remove = useRemoveJava();
@@ -203,7 +231,6 @@ function RemoveJava({ row }: { row: JavaTableRow }) {
   if (!runtime) return null;
   const version = versionText(runtime.version);
   const label = t('tabela.removerRotulo', { version });
-  const packs = row.packs.map((pack) => pack.name);
   const trigger = (
     <Button
       variant="ghost"
@@ -225,11 +252,7 @@ function RemoveJava({ row }: { row: JavaTableRow }) {
     <ConfirmDialog
       trigger={trigger}
       title={t('confirmarRemocao.titulo', { version })}
-      description={
-        packs.length === 0
-          ? t('confirmarRemocao.textoSemPacks')
-          : t('confirmarRemocao.textoComPacks', { count: packs.length, packs: joinNames(packs) })
-      }
+      description={removeDescription(row, t)}
       confirmLabel={t('confirmarRemocao.confirmar')}
       confirmingLabel={t('acoes.removendo')}
       cancelLabel={t('confirmarRemocao.cancelar')}

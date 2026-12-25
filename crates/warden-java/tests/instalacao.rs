@@ -836,6 +836,106 @@ async fn remover_javas_sem_uso_e_um_java() {
     );
 }
 
+/// O mesmo pack com outra escolha de Java (outro perfil do teste).
+fn choosing(pack: &PackJavaInput, java: &InstalledRuntime) -> PackJavaInput {
+    let mut other = pack.clone();
+    other.request.user_choice = Some(java.id.clone());
+    other
+}
+
+#[tokio::test]
+async fn remover_javas_sem_uso_poupa_o_java_escolhido_num_perfil() {
+    let server = MockServer::start().await;
+    publish_latest(&server, 17, "17.0.20.1+1", "jdk-17.0.20.1+1").await;
+    publish_latest(&server, 21, "21.0.12.1+1", "jdk-21.0.12.1+1").await;
+    publish_latest(&server, 25, "25.0.4.1+1", "jdk-25.0.4.1+1").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let cancel = CancellationToken::new();
+    let mut installed = Vec::new();
+    for major in [17, 21, 25] {
+        installed.push(
+            env.runtimes
+                .ensure(req(major), &NoProgress, &cancel)
+                .await
+                .unwrap(),
+        );
+    }
+    let [java17, java21, java25] = installed.as_slice() else {
+        panic!("{installed:?}");
+    };
+    let automatic = pack("Create", "1.20.1", LoaderKind::Forge, "47.4.10");
+    let packs = vec![automatic.clone(), choosing(&automatic, java21)];
+    let removed = env.runtimes.remove_unused(&packs).unwrap();
+    assert_eq!(removed, vec![java25.id.clone()]);
+
+    let overview = env.runtimes.overview(&packs).unwrap();
+    let uses: Vec<_> = overview
+        .runtimes
+        .iter()
+        .map(|row| (&row.runtime.id, row.packs.len(), row.packs[0].choice.reason))
+        .collect();
+    assert_eq!(
+        uses,
+        vec![
+            (&java21.id, 1, JavaChoiceReason::UserChoice),
+            (&java17.id, 1, JavaChoiceReason::NewestProvenForRange),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn pack_com_varias_escolhas_aparece_uma_vez_em_cada_linha() {
+    let server = MockServer::start().await;
+    publish_latest(&server, 17, "17.0.20.1+1", "jdk-17.0.20.1+1").await;
+    publish_latest(&server, 21, "21.0.12.1+1", "jdk-21.0.12.1+1").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let cancel = CancellationToken::new();
+    let java17 = env
+        .runtimes
+        .ensure(req(17), &NoProgress, &cancel)
+        .await
+        .unwrap();
+    let gone = env
+        .runtimes
+        .ensure(req(21), &NoProgress, &cancel)
+        .await
+        .unwrap();
+    env.runtimes.remove(&gone.id).unwrap();
+
+    // O automático é o 17, e um perfil fixou o mesmo 17.
+    let same = pack("Create", "1.20.1", LoaderKind::Forge, "47.4.10");
+    // Os dois perfis vão baixar o 25: a escolha do segundo não existe mais.
+    let to_download = pack("Novo", "26.3", LoaderKind::Fabric, "0.19.5");
+    // Fora da tabela, sem Java que sirva em nenhum dos dois.
+    let unknown = pack("Estranho", "versao-estranha", LoaderKind::Fabric, "0.19.5");
+    let other_pack = pack("Create", "1.20.1", LoaderKind::Forge, "47.4.10");
+    let packs = vec![
+        choosing(&same, &java17),
+        same.clone(),
+        to_download.clone(),
+        choosing(&to_download, &gone),
+        unknown.clone(),
+        choosing(&unknown, &gone),
+        other_pack.clone(),
+    ];
+    let overview = env.runtimes.overview(&packs).unwrap();
+    let in_row: Vec<_> = overview.runtimes[0]
+        .packs
+        .iter()
+        .map(|pack| pack.pack_id)
+        .collect();
+    // Outro pack com o mesmo nome continua na linha.
+    assert_eq!(in_row, vec![same.pack_id, other_pack.pack_id]);
+    let missing: Vec<_> = overview
+        .packs_to_download
+        .iter()
+        .map(|pack| pack.pack_id)
+        .collect();
+    assert_eq!(missing, vec![to_download.pack_id]);
+    let unresolved: Vec<_> = overview.unresolved.iter().map(|p| p.pack_id).collect();
+    assert_eq!(unresolved, vec![unknown.pack_id]);
+}
+
 #[tokio::test]
 async fn duas_preparacoes_ao_mesmo_tempo_baixam_uma_vez() {
     let server = MockServer::start().await;

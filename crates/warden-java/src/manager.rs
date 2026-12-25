@@ -76,7 +76,8 @@ impl JavaRuntimesConfig {
     }
 }
 
-/// Um pack, para a tabela de uso.
+/// Um pack, para a tabela de uso. Um pack com perfis de teste em Javas diferentes entra uma vez
+/// por escolha, com o mesmo `pack_id`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PackJavaInput {
@@ -899,7 +900,8 @@ impl JavaRuntimes {
     }
 
     /// A tabela de Java de Configurações: cada Java, os packs que o usam (com o motivo) e os
-    /// packs cujo Java ainda será baixado.
+    /// packs cujo Java ainda será baixado. Um pack com várias escolhas aparece em cada Java que
+    /// usa, uma vez só por Java (vale o motivo da primeira).
     pub fn overview(&self, packs: &[PackJavaInput]) -> Result<JavaOverview> {
         let listing = self.inner.store.list()?;
         let mut rows: Vec<RuntimeRow> = listing
@@ -926,16 +928,33 @@ impl JavaRuntimes {
                         rows.iter_mut().find(|row| row.runtime.id == runtime.id)
                     });
                     match row {
-                        Some(row) => row.packs.push(use_),
-                        None => packs_to_download.push(use_),
+                        Some(row) => {
+                            if !row.packs.iter().any(|other| other.pack_id == use_.pack_id) {
+                                row.packs.push(use_);
+                            }
+                        }
+                        // Sem Java instalado, toda escolha do pack cai no mesmo automático.
+                        None => {
+                            if !packs_to_download
+                                .iter()
+                                .any(|other: &PackJavaUse| other.pack_id == use_.pack_id)
+                            {
+                                packs_to_download.push(use_);
+                            }
+                        }
                     }
                 }
                 Err(Error::VersionRequirementUnknown { minecraft }) => {
-                    unresolved.push(PackJavaUnresolved {
-                        pack_id: pack.pack_id,
-                        name: pack.name.clone(),
-                        minecraft,
-                    });
+                    if !unresolved
+                        .iter()
+                        .any(|other: &PackJavaUnresolved| other.pack_id == pack.pack_id)
+                    {
+                        unresolved.push(PackJavaUnresolved {
+                            pack_id: pack.pack_id,
+                            name: pack.name.clone(),
+                            minecraft,
+                        });
+                    }
                 }
                 Err(error) => return Err(error),
             }

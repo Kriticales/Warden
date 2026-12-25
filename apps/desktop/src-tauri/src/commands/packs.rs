@@ -21,6 +21,7 @@ use warden_project::registry::{PackRow, Registry};
 use crate::commands::java::JavaPackSource;
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::test_profiles::java_choices;
 
 /// Em build de debug, o E2E troca o diálogo nativo de pasta (que o `WebDriver` não alcança) pelo
 /// caminho escrito no arquivo apontado por esta variável (lido a cada escolha; arquivo vazio =
@@ -350,7 +351,8 @@ pub(crate) fn pack_reveal_folder(
         .map_err(|error| AppError::internal(format!("mostrar a pasta do pack: {error}")))
 }
 
-/// Os packs registrados para a tabela de Java de Configurações (handoff da L-01). Lê só o
+/// Os packs registrados para a tabela de Java de Configurações (handoff da L-01), com um pedido
+/// por Java escolhido nos perfis do teste ("Remover Javas sem uso" poupa todos eles). Lê só o
 /// `pack.toml` de cada pack (sem o git, ao contrário de `packs_list`); pack com a pasta sumida
 /// ou o manifesto ilegível fica de fora, porque não dá para saber o Minecraft dele.
 pub(crate) struct RegistryJavaPacks(pub(crate) Arc<Registry>);
@@ -370,12 +372,21 @@ impl JavaPackSource for RegistryJavaPacks {
                     Some((loader, version)) => (LoaderKind::from(*loader), Some(*version)),
                     None => (LoaderKind::Vanilla, None),
                 };
-                Some(PackJavaInput {
-                    pack_id: record.id,
-                    name: manifest.name.clone(),
-                    request: JavaChoiceRequest::automatic(&minecraft, loader, version),
-                })
+                let automatic = JavaChoiceRequest::automatic(&minecraft, loader, version);
+                let packs: Vec<_> = java_choices(&record)
+                    .into_iter()
+                    .map(|user_choice| PackJavaInput {
+                        pack_id: record.id,
+                        name: manifest.name.clone(),
+                        request: JavaChoiceRequest {
+                            user_choice,
+                            ..automatic.clone()
+                        },
+                    })
+                    .collect();
+                Some(packs)
             })
+            .flatten()
             .collect())
     }
 }
@@ -392,11 +403,14 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
 
+    use warden_java::RuntimeId;
     use warden_project::registry::PackRecord;
 
     use super::*;
+    use crate::commands::pack_meta::{TEST_SETTINGS_KEY, TestSettings, write_test_settings};
     use crate::error::ErrorCode;
     use crate::state::tests::test_state;
+    use crate::test_profiles::{ProfileFields, TEST_PROFILES_KEY, create_profile};
 
     fn write_pack(dir: &Path, name: &str, minecraft: &str, loader: Option<(&str, &str)>) {
         fs::create_dir_all(dir).unwrap();
@@ -509,6 +523,71 @@ mod tests {
             puro.request,
             JavaChoiceRequest::automatic("1.21.1", LoaderKind::Vanilla, None)
         );
+    }
+
+    #[test]
+    fn tabela_de_java_recebe_o_java_escolhido_em_cada_perfil() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let register = |name: &str| {
+            let path = dir.path().join(name);
+            write_pack(&path, name, "1.20.1", Some(("forge", "47.4.10")));
+            let record = record(path, name);
+            let id = record.id;
+            state.packs.insert(record).unwrap();
+            id
+        };
+        let java17 = RuntimeId::parse("temurin-17-jdk-17.0.20.1+1-x64").unwrap();
+        let java21 = RuntimeId::parse("temurin-21-jdk-21.0.12.1+1-x64").unwrap();
+        let choose = |id: PackId, java: &RuntimeId| {
+            let settings = TestSettings {
+                java: Some(java.clone()),
+                ..TestSettings::default()
+            };
+            write_test_settings(&state, id, settings).unwrap();
+        };
+        let add_profile = |id: PackId, name: &str, java: Option<&RuntimeId>| {
+            let fields = ProfileFields {
+                java: java.cloned(),
+                ..ProfileFields::default()
+            };
+            create_profile(&state, id, name, fields).unwrap();
+        };
+
+        // O Java 21 só no Padrão, só num perfil que não é o ativo, e repetido em dois perfis.
+        let in_default = register("padrao");
+        choose(in_default, &java21);
+        let in_profile = register("perfil");
+        add_profile(in_profile, "Java novo", Some(&java21));
+        let repeated = register("repetido");
+        choose(repeated, &java21);
+        add_profile(repeated, "Outra janela", Some(&java21));
+        add_profile(repeated, "Java 17", Some(&java17));
+        // Ajustes ilegíveis (editados à mão) valem como o padrão, sem tirar o pack da tabela.
+        let unreadable = register("ilegivel");
+        for key in [TEST_SETTINGS_KEY, TEST_PROFILES_KEY] {
+            state
+                .packs
+                .set_extra(unreadable, key, Some(serde_json::json!("lixo")))
+                .unwrap();
+        }
+
+        let packs = state.java_packs.packs().unwrap();
+        let choices = |id: PackId| -> Vec<Option<RuntimeId>> {
+            packs
+                .iter()
+                .filter(|pack| pack.pack_id == id)
+                .map(|pack| {
+                    assert_eq!(pack.request.minecraft, "1.20.1");
+                    assert_eq!(pack.request.loader, LoaderKind::Forge);
+                    pack.request.user_choice.clone()
+                })
+                .collect()
+        };
+        assert_eq!(choices(in_default), vec![Some(java21.clone())]);
+        assert_eq!(choices(in_profile), vec![None, Some(java21.clone())]);
+        assert_eq!(choices(repeated), vec![Some(java21), Some(java17)]);
+        assert_eq!(choices(unreadable), vec![None]);
     }
 
     #[test]

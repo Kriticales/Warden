@@ -242,6 +242,35 @@ describe('Configurações → Teste → Java (T21)', () => {
     expect(screen.getByText('1 Java removido.')).toBeDefined();
   });
 
+  it('remover um Java escolhido por você diz que o teste volta ao automático', async () => {
+    const user = userEvent.setup();
+    const java21 = runtime('temurin-21-jdk-21.0.12.1+1-x64', version(21, 12, 1));
+    const automatic = packUse(
+      'Leve e Bonito',
+      '1.21.1',
+      decision('NEWEST_AVAILABLE', 21, null),
+      java21,
+    );
+    const chosen = packUse('Vale Sereno', '1.20.1', range17, java21);
+    chosen.choice.major = 21;
+    chosen.choice.reason = 'USER_CHOICE';
+    mockBackend({
+      java_runtimes_list: () =>
+        overview(java17New, {
+          runtimes: [{ runtime: java21, packs: [automatic, chosen], inGame: false }],
+        }),
+    });
+    renderWithProviders(<JavaSettings />);
+    await user.click(await screen.findByRole('button', { name: 'Remover o Java 21.0.12.1' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remover o Java 21.0.12.1?' });
+    expect(
+      within(dialog).getByText(
+        'O pack Leve e Bonito usa este Java. Ele será baixado de novo no próximo teste desse pack. ' +
+          'Você escolheu este Java em Ajustes do teste do pack Vale Sereno. Sem ele, o teste desse pack passa a usar o Java automático.',
+      ),
+    ).toBeDefined();
+  });
+
   it('"Remover Javas sem uso" confirma com a contagem e atualiza a tabela', async () => {
     const user = userEvent.setup();
     const unused = runtime('temurin-21-jdk-21.0.12.1+1-x64', version(21, 12, 1));
