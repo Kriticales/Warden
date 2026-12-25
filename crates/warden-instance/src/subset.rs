@@ -9,7 +9,7 @@
 //!   154 mods no spike); se o link falhar (outro volume, sistema de arquivos sem links), por
 //!   cópia. No Windows, `CreateHardLinkW` (o `std::fs::hard_link`) só funciona no mesmo volume
 //!   NTFS; apagar o link com a base aberta não mexe na base;
-//! - todo o resto (configs, resource packs, `options.txt`) é **copiado** da base a cada rodada:
+//! - todo o resto (configs, inclusive as de `mods/`, resource packs, `options.txt`) é **copiado** da base a cada rodada:
 //!   o jogo regrava configs no lugar, e um link físico levaria a mudança para a base;
 //! - o mundo de teste é copiado para `saves/` antes de abrir (sem o `session.lock`), e a pasta
 //!   dele existe antes do jogo abrir (mundo inexistente = jogo parado sem log);
@@ -112,7 +112,7 @@ pub fn materialize_subset(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| Error::io("criar", shown(parent), error))?;
         }
-        if relative.starts_with("mods/") && link(&source, &target)? {
+        if is_mod_jar(relative) && link(&source, &target)? {
             report.linked += 1;
         } else {
             fs::copy(&source, &target)
@@ -193,6 +193,15 @@ fn shown(path: &Path) -> PathBuf {
         })
         .unwrap_or_else(|| parts.len().saturating_sub(1));
     parts[start..].iter().collect()
+}
+
+/// Se o arquivo entra por link físico. O que não é jar é copiado mesmo dentro de `mods/`: packs
+/// antigos guardam configs lá, e o jogo as regrava no lugar.
+fn is_mod_jar(relative: &str) -> bool {
+    relative.starts_with("mods/")
+        && Path::new(relative)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
 }
 
 /// Link físico; `Ok(false)` quando o sistema não deixa (aí o chamador copia).
@@ -350,6 +359,34 @@ mod tests {
         fs::write(world.join("region/r.0.0.mca"), "chunks").unwrap();
         fs::write(world.join("session.lock"), "lock").unwrap();
         world
+    }
+
+    /// instance-12: só os jars são ligados. Uma config guardada em `mods/` (packs antigos) é
+    /// copiada, e o que o jogo regravar nela numa rodada não chega à base.
+    #[test]
+    fn config_dentro_de_mods_e_copiada() {
+        let root = temp_dir();
+        let base = base(root.path());
+        let (_, game_dir) = bisect_dirs(root.path());
+        let config = "mods/VoxelMods/voxelmap.properties";
+        let upper = "mods/Antigo.JAR";
+        let mut manifest = Manifest::load(&base.state_dir).unwrap();
+        for file in [config, upper] {
+            let path = base.game_dir.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "do pack").unwrap();
+            manifest.files.insert(file.into(), entry(file));
+        }
+        manifest.save_if_changed(&base.state_dir).unwrap();
+
+        let report = materialize_subset(&base, &game_dir, &SubsetOptions::default()).unwrap();
+        fs::write(game_dir.join(config), "mudado pelo jogo").unwrap();
+        assert_eq!(
+            fs::read_to_string(base.game_dir.join(config)).unwrap(),
+            "do pack"
+        );
+        // Os três jars por link; as duas configs e o `options.txt`, por cópia.
+        assert_eq!((report.linked, report.copied), (3, 3));
     }
 
     /// CA-T25-08 (materialização): a rodada tem só os itens ligados (mods por link físico),
