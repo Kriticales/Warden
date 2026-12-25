@@ -922,6 +922,52 @@ describe('Mods (T06)', () => {
       // O que saiu na primeira tentativa também deixa a seleção.
       expect(screen.queryByRole('region', { name: 'Ações para os selecionados' })).toBeNull();
     });
+
+    it('acab-67: outro erro depois de parte dos itens sair também deixa só o que sobrou', async () => {
+      let inPack = [SODIUM, AE2, HOMEMADE];
+      const { backend, user, dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        inventory_list: () => makeInventory(inPack),
+        items_remove_plan: ({ paths }) =>
+          planOf(
+            paths as string[],
+            { [SODIUM.path]: 'history', [HOMEMADE.path]: 'trash' },
+            inPack.map((item) => item.path),
+          ),
+        // A Lixeira aceitou o arquivo, mas o índice não foi atualizado e ainda o lista.
+        items_remove: () => {
+          inPack = [AE2, HOMEMADE];
+          return ipcError(makeAppError({ domain: 'project', code: 'INTERNAL' }));
+        },
+      });
+      await within(dialog).findByText('Arquivos que saem do pack');
+      await user.click(within(dialog).getByRole('button', { name: 'Remover 2 itens' }));
+
+      await user.click(await within(dialog).findByRole('button', { name: 'Remover caseiro.jar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('items_remove').map((call) => call.args.paths)).toEqual([
+          [SODIUM.path, HOMEMADE.path],
+          [HOMEMADE.path],
+        ]);
+      });
+    });
+
+    it('acab-67: erro em que nada saiu mantém os itens e as dependências marcadas', async () => {
+      const { backend, user, dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: ({ paths }) => ({
+          ...planOf(paths as string[], { [HOMEMADE.path]: 'trash' }),
+          orphans: [{ key: AE2.key, path: AE2.path, name: AE2.name, optionalUsers: [] }],
+        }),
+        items_remove: () => ipcError(makeAppError({ domain: 'project', code: 'INTERNAL' })),
+      });
+      await user.click(await within(dialog).findByRole('checkbox', { name: AE2.name }));
+      await user.click(within(dialog).getByRole('button', { name: /^Remover/ }));
+
+      await within(dialog).findByRole('alert');
+      expect(backend.callsOf('items_remove')).toHaveLength(1);
+      expect(screen.getByRole('alertdialog', { name: 'Remover caseiro.jar?' })).toBe(dialog);
+      const orphan = await within(dialog).findByRole('checkbox', { name: AE2.name });
+      expect(orphan).toHaveProperty('checked', true);
+    });
   });
 
   it('arquivos fora do índice: aviso com "Incluir no pack"', async () => {

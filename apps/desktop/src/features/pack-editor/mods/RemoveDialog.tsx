@@ -16,7 +16,7 @@ import {
   type PackId,
   type Recovery,
 } from '../../../lib/ipc/bindings';
-import { commandError, commandQuery } from '../../../lib/ipc/query';
+import { commandQuery } from '../../../lib/ipc/query';
 import { editorKeys, useRemovalPlan, useRemoveItems } from '../api';
 import { RemovalDetails } from '../change-version/RemovalDetails';
 
@@ -36,7 +36,7 @@ const WAY_BACK = {
   addAgain: 'mods.remover.voltaAdicionar',
 } as const satisfies Record<Recovery, string>;
 
-/** O que sobrou de uma remoção em que a Lixeira recusou algum arquivo. */
+/** O que sobrou de uma remoção que falhou depois de parte dos itens já ter saído. */
 interface Leftover {
   items: InventoryItem[];
   /** Caminhos que já saíram do pack. */
@@ -96,9 +96,10 @@ export function RemoveDialog({ packId, items: requested, onClose, onRemoved }: R
   }
 
   /**
-   * A Lixeira recusou um arquivo e os outros já saíram: o diálogo fica só com o que sobrou, para
-   * tentar de novo funcionar. Lê o inventário aqui porque o diálogo também abre em telas que não
-   * mostram a lista.
+   * A remoção falhou e parte dos itens pode já ter saído (a Lixeira recusou um arquivo, ou o índice
+   * não foi atualizado depois dela): o diálogo fica só com o que sobrou, para tentar de novo
+   * funcionar. Se nada saiu, nada muda. Lê o inventário aqui porque o diálogo também abre em telas
+   * que não mostram a lista.
    */
   const keepLeftover = async (sent: string[]) => {
     const inventory = await queryClient
@@ -106,11 +107,11 @@ export function RemoveDialog({ packId, items: requested, onClose, onRemoved }: R
         ...commandQuery(editorKeys.inventory(packId), () => commands.inventoryList(packId)),
         staleTime: 0,
       })
-      // Sem a lista, tudo fica como estava; quem explica a falha é o erro da Lixeira.
+      // Sem a lista, tudo fica como estava; quem explica a falha é o erro da remoção.
       .catch(() => null);
     const kept = inventory?.items.filter((item) => sent.includes(item.path)) ?? [];
-    if (kept.length === 0) return;
     const gone = sent.filter((path) => !kept.some((item) => item.path === path));
+    if (kept.length === 0 || gone.length === 0) return;
     setLeft({ items: kept, gone: [...(left?.gone ?? []), ...gone] });
     setOrphans([]);
   };
@@ -148,7 +149,7 @@ export function RemoveDialog({ packId, items: requested, onClose, onRemoved }: R
         try {
           await remove.mutateAsync(all);
         } catch (error) {
-          if (commandError(error)?.code.code === 'TRASH_FAILED') await keepLeftover(all);
+          await keepLeftover(all);
           throw error;
         } finally {
           setConfirming(false);
