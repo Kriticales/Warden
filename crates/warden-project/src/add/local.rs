@@ -33,15 +33,16 @@ use warden_curseforge::CurseforgeClient;
 use warden_jarmeta::{DescriptorKind, JarMetadata, Limits, LoaderTolerance};
 use warden_modrinth::{HashAlgorithm, ModrinthClient};
 use warden_packwiz::hash::{curseforge_fingerprint, hash_bytes, hash_matches};
+use warden_packwiz::hygiene::ensure_required_block;
 use warden_packwiz::{
-    HashFormat, METAFILE_SUFFIX, Metafile, MetafileSource, PackManifest, slugify_name,
-    unique_metafile_stem,
+    HashFormat, METAFILE_SUFFIX, Metafile, MetafileSource, PACKWIZIGNORE_FILE, PackManifest,
+    PackwizIgnore, ignore_text, read_ignore_file, slugify_name, unique_metafile_stem,
 };
 use warden_packwiz_cli::Packwiz;
 
 use super::url::safe_file_name;
 use super::{AddResult, AddedItem, SideNote};
-use crate::inventory::scan;
+use crate::inventory::{index_dir, scan};
 use crate::search::{PackTarget, ProjectKind, SourceId, read_manifest};
 use crate::side::SideChoice;
 use crate::transaction::PackTransaction;
@@ -116,6 +117,60 @@ fn file_name_of(path: &Path) -> Result<String> {
             "badName",
             "o nome do arquivo não pode ser usado no pack",
         ))
+    }
+}
+
+/// As regras com que o `packwiz refresh` da transação monta o índice, para conferir um arquivo
+/// novo **antes** de gravá-lo: o que elas excluem ficaria na pasta, mas fora do pack.
+pub(crate) struct IndexRules {
+    index_dir: String,
+    ignore: PackwizIgnore,
+}
+
+impl IndexRules {
+    /// Lê o `.packwizignore` do pack em `root`, já com o bloco obrigatório que a transação
+    /// acrescenta.
+    pub(crate) fn read(root: &Path) -> Result<Self> {
+        let invalid =
+            |error: warden_packwiz::Error| Error::new(Code::InvalidPack, error.to_string());
+        let manifest = read_manifest(root)?;
+        let bytes = read_ignore_file(&root.join(PACKWIZIGNORE_FILE)).map_err(invalid)?;
+        let text = bytes
+            .as_deref()
+            .map(|bytes| ignore_text(PACKWIZIGNORE_FILE, bytes))
+            .transpose()
+            .map_err(invalid)?;
+        let text = ensure_required_block(text.as_deref()).text;
+        Ok(Self {
+            index_dir: index_dir(&manifest.index.file),
+            ignore: PackwizIgnore::for_pack(Some(&text)),
+        })
+    }
+
+    /// Recusa o arquivo novo `path` (relativo à pasta do pack) se uma regra o exclui:
+    /// [`Code::InvalidInput`] com `reason` `ignored`, a linha em `rule` e `name`, o nome que a
+    /// tela mostra.
+    pub(crate) fn check(&self, path: &str, name: &str) -> Result<()> {
+        // As regras valem a partir da pasta do índice.
+        let relative = if self.index_dir.is_empty() {
+            Some(path)
+        } else {
+            path.strip_prefix(&self.index_dir)
+                .and_then(|rest| rest.strip_prefix('/'))
+        };
+        match relative.and_then(|relative| self.ignore.excluding_line(relative)) {
+            None => Ok(()),
+            Some(line) => {
+                let rule = line.trim();
+                Err(file_error(
+                    name,
+                    "ignored",
+                    format!("a linha {rule} do {PACKWIZIGNORE_FILE} exclui {path}"),
+                )
+                .param("rule", rule)
+                .param("path", path))
+            }
+        }
     }
 }
 
@@ -786,7 +841,8 @@ fn link_metafile(
 ///
 /// Erros: [`Code::InvalidInput`] (`reason`: `changed` se o arquivo mudou desde a leitura,
 /// `incompatible` sem "Adicionar mesmo assim", `nameTaken` se outro arquivo do pack já usa o
-/// nome, `badName`, `tooLarge`, `notFound`); [`Code::PackChangedExternally`]; os da transação.
+/// nome, `ignored` se uma linha do `.packwizignore`, em `rule`, deixaria o arquivo fora do pack,
+/// `badName`, `tooLarge`, `notFound`); [`Code::PackChangedExternally`]; os da transação.
 pub async fn add_local_apply(
     root: &Path,
     items: &[LocalAdd],
@@ -799,6 +855,7 @@ pub async fn add_local_apply(
         );
     }
     let destination = Destination::read(root)?;
+    let rules = IndexRules::read(root)?;
     let pack = super::plan::PackState::read(root)?;
     let mut taken: Vec<String> = pack.stems.clone();
     taken.extend(super::stems_on_disk(root));
@@ -849,6 +906,7 @@ pub async fn add_local_apply(
         let path = match &item.link {
             None => {
                 let path = format!("{}/{name}", item.kind.folder());
+                rules.check(&path, &name)?;
                 if !used_names.insert(path.to_lowercase()) || root.join(&path).exists() {
                     return Err(file_error(&name, "nameTaken", format!("{path} já existe"))
                         .param("path", &path));
@@ -858,6 +916,7 @@ pub async fn add_local_apply(
             }
             Some(link) => {
                 let (path, toml) = link_metafile(item, link, &title, &facts, &mut taken)?;
+                rules.check(&path, &name)?;
                 tx.write(&path, toml)?;
                 path
             }

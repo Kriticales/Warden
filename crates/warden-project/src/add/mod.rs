@@ -687,6 +687,9 @@ impl CheckedAdd {
 /// Relê o pack e confere o que a operação usou; se algo mudou durante as consultas, recusa com
 /// [`Code::PackChangedMeanwhile`]. O mesmo item que entrou nesse meio-tempo é pulado, e o
 /// duplicado por outra fonte que já estava no pack não é conflito: o plano o mostrou.
+///
+/// Um item que o `.packwizignore` deixaria fora do pack é recusado antes de gravar
+/// ([`Code::InvalidInput`] com `reason` `ignored` e a linha em `rule`).
 pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
     let changed = |path: &str, detail: String| {
         Error::new(Code::PackChangedMeanwhile, detail).param("path", path)
@@ -710,6 +713,7 @@ pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
         skipped.push(key);
     }
     let arrived = now.arrived_since(base);
+    let rules = local::IndexRules::read(root)?;
     let mut taken = now.stems.clone();
     taken.extend(stems_on_disk(root));
     let mut tx = PackTransaction::new(root.to_path_buf());
@@ -758,6 +762,7 @@ pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
         );
         taken.push(stem.clone());
         let path = format!("{}/{stem}{METAFILE_SUFFIX}", item.kind.folder());
+        rules.check(&path, &project.title)?;
         tx.write(&path, item.metafile.to_toml_string().into_bytes())?;
         if let Some(old) = &item.replaces {
             if !now.still_has(base, old) {

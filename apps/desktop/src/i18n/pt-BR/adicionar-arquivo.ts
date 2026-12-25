@@ -96,6 +96,8 @@ export const adicionarArquivo = {
   erros: {
     changed: 'O arquivo {{name}} mudou depois de lido. Escolha o arquivo de novo.',
     nameTaken: 'Já existe no pack um arquivo com o nome {{name}}.',
+    ignored:
+      'A regra “{{rule}}” do .packwizignore não deixa {{name}} entrar no pack. Apague ou mude essa regra no arquivo .packwizignore, na pasta do pack, e tente de novo.',
     incompatible: '{{name}} não serve para este pack. Use “Adicionar mesmo assim” para continuar.',
     tooLarge: 'O arquivo {{name}} passa de 256 MB, o maior tamanho aceito.',
     notFound: 'O arquivo {{name}} não existe mais. Escolha o arquivo de novo.',

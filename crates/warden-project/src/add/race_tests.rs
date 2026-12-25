@@ -459,3 +459,20 @@ async fn mudanca_em_outros_itens_nao_atrapalha() {
     assert_eq!(race.mods(), ["alfa-modrinth.pw.toml", "alfa.pw.toml"]);
     assert!(race.end["mods/alfa.pw.toml"].contains("GAMA"));
 }
+
+/// O `packwiz refresh` deixaria o item novo fora do índice: recusa com a linha, sem gravar.
+#[tokio::test]
+async fn item_que_o_packwizignore_exclui_e_recusado() {
+    let Some(binary) = binary() else { return };
+    let race = race(&binary, vec![], alfa(), |root| {
+        fs::write(root.join(".packwizignore"), "/mods/*.pw.toml\n").unwrap();
+    })
+    .await;
+    let error = race.result.unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    let param = |name: &str| error.params.get(name).map(String::as_str);
+    assert_eq!(param("reason"), Some("ignored"));
+    assert_eq!(param("rule"), Some("/mods/*.pw.toml"));
+    assert_eq!(param("name"), Some("Alfa"));
+    assert_eq!(race.end, race.edited);
+}

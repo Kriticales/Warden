@@ -507,6 +507,28 @@ describe('arquivo do computador', () => {
     ).toBeDefined();
   });
 
+  it('arquivo que o .packwizignore exclui: o cartão diz a regra culpada e como resolver', async () => {
+    const { url } = setup(FABRIC, {
+      add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],
+      add_local_inspect: () => inspected('T1', report()),
+      add_local_apply: () =>
+        ipcError(
+          makeAppError(
+            { domain: 'project', code: 'INVALID_INPUT' },
+            { params: { field: 'file', reason: 'ignored', name: 'sodium.jar', rule: '*.jar' } },
+          ),
+        ),
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar sodium.jar' }));
+    expect(
+      await within(list).findByText(
+        'A regra “*.jar” do .packwizignore não deixa sodium.jar entrar no pack. Apague ou mude essa regra no arquivo .packwizignore, na pasta do pack, e tente de novo.',
+      ),
+    ).toBeDefined();
+  });
+
   it('já no pack, e o diálogo cancelado não abre nada', async () => {
     let picked = [{ token: 'T1', fileName: 'sodium.jar' }];
     const { url, backend } = setup(FABRIC, {

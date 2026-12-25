@@ -30,16 +30,26 @@ import { Trans, useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { LoadingState } from '../../../components/common/LoadingState';
+import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { Icon } from '../../../components/ui/icon';
 import { showToast } from '../../../components/ui/toast';
 import { cn } from '../../../lib/cn';
-import type { AddChoice, AddPlan, AddResult, PackId, PlanNode } from '../../../lib/ipc/bindings';
+import type {
+  AddChoice,
+  AddPlan,
+  AddResult,
+  AppError,
+  PackId,
+  PlanNode,
+} from '../../../lib/ipc/bindings';
+import { toAppError } from '../../../lib/ipc/errors';
 import { usePack } from '../../packs/api';
 import { useAddApply, useAddPlan } from '../common/api';
 import { ProjectIcon } from '../common/ProjectIcon';
 import { type PackTarget, SourceDots, SourceLegend, useTargetShort } from '../common/text';
+import { fileErrorReason } from '../local/model';
 import {
   activeConflicts,
   applyRequest,
@@ -211,12 +221,28 @@ export function DependenciesDialog({
               onChange={setChoices}
             />
           )}
-          {apply.isError ? (
-            <ErrorPanel compact title={t('dependencias.erroGravar')} error={apply.error} />
-          ) : null}
+          {apply.isError ? <ApplyError error={toAppError(apply.error)} /> : null}
         </DialogContent>
       ) : null}
     </Dialog>
+  );
+}
+
+/** Por que a gravação falhou; a recusa pelo `.packwizignore` tem frase própria, com a regra. */
+function ApplyError({ error }: { error: AppError }) {
+  const { t } = useTranslation(['adicionar', 'adicionarArquivo']);
+  const title = t('dependencias.erroGravar');
+  if (fileErrorReason(error) !== 'ignored') {
+    return <ErrorPanel compact title={title} error={error} />;
+  }
+  return (
+    <Alert kind="danger" compact title={title}>
+      {t('erros.ignored', {
+        ns: 'adicionarArquivo',
+        name: error.params.name ?? '',
+        rule: error.params.rule ?? '',
+      })}
+    </Alert>
   );
 }
 

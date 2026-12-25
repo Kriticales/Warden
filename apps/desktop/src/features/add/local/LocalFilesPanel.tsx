@@ -89,7 +89,10 @@ export function LocalFilesPanel({
   const errorText = (error: AppError, name: string) => {
     const reason = fileErrorReason(error);
     return reason
-      ? t(`erros.${reason}`, { name: error.params.name ?? name })
+      ? t(`erros.${reason}`, {
+          name: error.params.name ?? name,
+          rule: error.params.rule ?? '',
+        })
       : appErrorMessage(error);
   };
 

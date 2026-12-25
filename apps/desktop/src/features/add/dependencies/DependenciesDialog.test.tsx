@@ -438,6 +438,25 @@ describe('diálogo Adicionar itens', () => {
     expect(onAdded).not.toHaveBeenCalled();
   });
 
+  it('item que o .packwizignore exclui: o diálogo diz a regra culpada e como resolver', async () => {
+    const { onAdded } = setup(makePlan(), TWO, () =>
+      ipcError(
+        makeAppError(
+          { domain: 'project', code: 'INVALID_INPUT' },
+          { params: { field: 'file', reason: 'ignored', name: 'Sodium', rule: '*.pw.toml' } },
+        ),
+      ),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Adicionar 4 itens ao pack' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Adicionar 4 itens' }));
+    expect(
+      await within(dialog).findByText(
+        /A regra “\*\.pw\.toml” do \.packwizignore não deixa Sodium entrar/,
+      ),
+    ).toBeDefined();
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
   it('durante a gravação o plano não é relido: título e botão não mudam por baixo', async () => {
     const packId = nextPackId();
     const applied = deferred<AddResult>();

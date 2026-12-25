@@ -42,6 +42,7 @@ export function initialKind(report: FileReport): ProjectKind {
 const REASONS = [
   'changed',
   'nameTaken',
+  'ignored',
   'incompatible',
   'tooLarge',
   'notFound',

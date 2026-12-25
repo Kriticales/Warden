@@ -562,6 +562,81 @@ async fn nome_ja_usado_no_pack_e_recusado() {
     );
 }
 
+/// O mesmo que [`local`], mas vindo de um link direto.
+fn from_link(file: &Path, link: &str) -> LocalAdd {
+    LocalAdd {
+        link: Some(link.to_owned()),
+        ..local(file, ProjectKind::Mod, false)
+    }
+}
+
+fn param<'a>(error: &'a warden_project::Error, name: &str) -> Option<&'a str> {
+    error.params.get(name).map(String::as_str)
+}
+
+/// O `packwiz refresh` deixa fora do índice o que o `.packwizignore` do pack exclui: gravar o
+/// arquivo e dizer "Adicionado" seria mentira. A recusa diz a linha culpada.
+#[tokio::test]
+async fn arquivo_excluido_pelo_packwizignore_e_recusado() {
+    let temp = tempfile::tempdir().unwrap();
+    let Some(cli) = packwiz(temp.path()) else {
+        return;
+    };
+    let root = temp.path().join("pack");
+    pack(&root, "1.20.1", Loader::Forge, &cli).await;
+    let file = user_file(temp.path(), "jei.jar", &jei_jar());
+    let link = "https://files.example.com/jei.jar";
+    for (ignore, item, rule) in [
+        (
+            "# Jars soltos\r\n*.jar\r\n",
+            local(&file, ProjectKind::Mod, false),
+            "*.jar",
+        ),
+        ("/mods/\n", local(&file, ProjectKind::Mod, false), "/mods/"),
+        ("*.pw.toml\n", from_link(&file, link), "*.pw.toml"),
+    ] {
+        fs::write(root.join(".packwizignore"), ignore).unwrap();
+        let error = add_local_apply(&root, &[item], &cli, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(param(&error, "reason"), Some("ignored"), "{rule}");
+        assert_eq!(param(&error, "rule"), Some(rule));
+        assert_eq!(param(&error, "name"), Some("jei.jar"));
+        assert!(!root.join("mods").exists(), "{rule}");
+        assert_eq!(
+            fs::read_to_string(root.join(".packwizignore")).unwrap(),
+            ignore
+        );
+    }
+
+    // A linha que não vale para este arquivo não atrapalha: uma exceção depois dela o devolve ao
+    // pack, e o link grava o `.pw.toml`, não o jar.
+    fs::write(
+        root.join(".packwizignore"),
+        "*.jar\n!mods/jei.jar\n/logs/\n",
+    )
+    .unwrap();
+    add_local_apply(
+        &root,
+        &[local(&file, ProjectKind::Mod, false)],
+        &cli,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(index_files(&root).contains(&"mods/jei.jar".to_owned()));
+    let other = user_file(temp.path(), "outro.jar", &zip_of(&[("a.txt", b"1")]));
+    let result = add_local_apply(
+        &root,
+        &[from_link(&other, "https://files.example.com/outro.jar")],
+        &cli,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(index_files(&root).contains(&result.added[0].path));
+}
+
 // --- Identificação pelo hash ------------------------------------------------------------
 
 /// CA-T08-04: o jar do Sodium é achado no Modrinth pelo hash; aceitar a referência grava o
