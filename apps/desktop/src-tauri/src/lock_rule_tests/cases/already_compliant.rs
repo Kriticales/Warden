@@ -312,7 +312,7 @@ pub(crate) async fn script_ids() -> Result<(), Failure> {
     let web = json!({ "enabled": true, "port": port, "auth": "token-de-teste" });
     std::fs::write(config.join("web_server.json"), web.to_string()).unwrap();
     gate.answer("GET", "/", Answer::bytes("KubeJS Local Web Server"));
-    let game = GameState {
+    let open_game = GameState {
         pack_id: *pack,
         pack_name: "Vale".into(),
         state: GamePhase::Running,
@@ -322,7 +322,7 @@ pub(crate) async fn script_ids() -> Result<(), Failure> {
         started_at_ms: 0,
     };
     // O jogo fica aberto até o fim do caso.
-    std::mem::forget(state.tests.begin(game, Arc::new(|_| ())).unwrap());
+    std::mem::forget(state.tests.begin(open_game, Arc::new(|_| ())).unwrap());
     let route = ("GET", "/api/registries/minecraft/item/keys");
     frees_the_pack(setup, route, |state, pack| async move {
         scripts::ids_impl(&state, pack).await
@@ -511,8 +511,8 @@ async fn player_setup(java: Option<PathBuf>) -> (TempDir, NetGate, Arc<AppState>
     java_on_gate(&mut state, &gate);
     let sessions = match java {
         Some(java) => {
-            let game = dir.path().join("sem-jogo");
-            TestSessions::with_fake_game(&dir.path().join("shared"), game, java, 17)
+            let no_game = dir.path().join("sem-jogo");
+            TestSessions::with_fake_game(&dir.path().join("shared"), no_game, java, 17)
         }
         None => TestSessions::new(&state.paths, &state.catalog),
     };
@@ -638,7 +638,8 @@ mod tests {
     ) {
         let _writing = state.locks.write(pack).await;
         let mut command = pin!(command);
-        poll_fn(|cx| Poll::Ready(assert!(command.as_mut().poll(cx).is_pending()))).await;
+        let queued = poll_fn(|cx| Poll::Ready(command.as_mut().poll(cx).is_pending())).await;
+        assert!(queued, "o comando não esperou a trava");
         let queued = state.operations.list().remove(0);
         assert_eq!(queued.state, OperationState::WaitingForLock);
         state.operations.cancel(queued.id).unwrap();

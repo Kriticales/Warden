@@ -623,7 +623,8 @@ impl Reading {
 
     /// Dá um passo em `reading` e confere que ela parou na fila da trava do pack.
     async fn assert_queued<T>(&self, mut reading: Pin<&mut impl Future<Output = T>>) {
-        poll_fn(|cx| Poll::Ready(assert!(reading.as_mut().poll(cx).is_pending()))).await;
+        let queued = poll_fn(|cx| Poll::Ready(reading.as_mut().poll(cx).is_pending())).await;
+        assert!(queued, "terminou sem esperar a gravação em curso");
         let operation = self.state.operations.get(self.operation.id()).unwrap();
         assert_eq!(
             operation.state,
