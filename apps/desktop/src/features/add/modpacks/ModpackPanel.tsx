@@ -15,7 +15,7 @@
  * `add_plan` de vários itens. Fechar devolve o foco a quem abriu.
  */
 import { Check, CircleMinus, ExternalLink, PackageX, Plus, X } from 'lucide-react';
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -222,14 +222,15 @@ function Contents({
     [contents.mods, selected, inventoryKeys],
   );
 
-  const toggle = (mod: ModpackMod) => {
+  // Sempre a mesma função: marcar um mod redesenha só a linha dele (`ModRow` é memorizada).
+  const toggle = useCallback((mod: ModpackMod) => {
     setSelected((now) => {
       const next = new Set(now);
       if (next.has(mod.key)) next.delete(mod.key);
       else next.add(mod.key);
       return next;
     });
-  };
+  }, []);
 
   return (
     <>

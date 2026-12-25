@@ -165,10 +165,10 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   const categories = useDiscoverCategories(kind);
   const id = useId();
 
-  const target: PackTarget = {
-    minecraft: pack.data?.minecraft ?? '',
-    loader: pack.data?.loader ?? null,
-  };
+  const minecraft = pack.data?.minecraft ?? '';
+  const loader = pack.data?.loader ?? null;
+  // O mesmo objeto entre um desenho e outro: as linhas da lista de um modpack o recebem.
+  const target = useMemo<PackTarget>(() => ({ minecraft, loader }), [minecraft, loader]);
   const pages = useMemo(() => search.data?.pages ?? [], [search.data]);
   const results = useMemo(() => mergePages(pages), [pages]);
   const warnings = useMemo(() => pageWarnings(pages), [pages]);
