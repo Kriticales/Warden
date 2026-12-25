@@ -59,7 +59,7 @@ pub struct PreparedPublication {
     pub commit: Oid,
     /// Tag anotada (objeto) da versão.
     pub tag: Oid,
-    /// Publicação anterior (a ponta atual da linha), se houver.
+    /// Publicação anterior (o pai de `commit`), se houver.
     pub parent: Option<Oid>,
     /// Nome da Release: "<Nome do pack> X.Y.Z".
     pub release_name: String,
@@ -376,13 +376,24 @@ impl PackRepo {
         Ok(buffer.to_vec())
     }
 
-    /// Grava as referências de uma publicação já enviada: a ponta da linha, a tag de
-    /// publicação e a marca de Release pendente (apagada por
-    /// [`PackRepo::record_release`]).
+    /// Grava as referências de uma publicação já enviada: a marca de Release pendente (apagada
+    /// por [`PackRepo::record_release`]), a ponta da linha e a tag de publicação.
+    ///
+    /// A tag é o que faz a versão contar como publicada, por isso é a última: se a gravação
+    /// parar no meio, a versão continua por publicar, e a próxima tentativa reconhece o envio
+    /// (`unrecorded_publication`), grava as três de novo e cria a Release.
     ///
     /// Erros: falhas do git.
     pub fn record_publication(&self, prepared: &PreparedPublication) -> Result<()> {
         let name = tag_name(&prepared.version);
+        self.repo
+            .reference(
+                &format!("{RELEASE_PENDING_PREFIX}{name}"),
+                prepared.tag,
+                true,
+                "warden: Release pendente",
+            )
+            .ctx("registrar a publicação")?;
         self.repo
             .reference(
                 PUBLISH_LINE_REF,
@@ -397,14 +408,6 @@ impl PackRepo {
                 prepared.tag,
                 true,
                 "warden: versão publicada",
-            )
-            .ctx("registrar a publicação")?;
-        self.repo
-            .reference(
-                &format!("{RELEASE_PENDING_PREFIX}{name}"),
-                prepared.tag,
-                true,
-                "warden: Release pendente",
             )
             .ctx("registrar a publicação")?;
         Ok(())
@@ -448,10 +451,10 @@ impl PackRepo {
     }
 
     /// A publicação de `version` que um envio anterior deixou no GitHub sem que ela fosse
-    /// registrada aqui (o servidor aceitou, mas a resposta se perdeu no caminho): a `main` do
-    /// GitHub é um commit montado aqui sobre a ponta da linha, e a tag da versão lá é a tag
-    /// anotada daqui que aponta para ele. Nesse caso não há o que enviar de novo; basta
-    /// registrar a publicação e criar a Release.
+    /// registrada aqui (o servidor aceitou, mas a resposta se perdeu no caminho ou o registro
+    /// parou no meio): a `main` do GitHub é um commit montado aqui sobre a ponta da linha, ou
+    /// já é a própria ponta, e a tag da versão lá é a tag anotada daqui que aponta para ele.
+    /// Nesse caso não há o que enviar de novo; basta registrar a publicação e criar a Release.
     ///
     /// Erros: falhas do git.
     pub(crate) fn unrecorded_publication(
@@ -466,11 +469,13 @@ impl PackRepo {
         let (Ok(tag), Ok(commit)) = (self.repo.find_tag(tag), self.repo.find_commit(main)) else {
             return Ok(None);
         };
-        let parent = self.publish_line_tip()?;
-        let parents: Vec<Oid> = commit.parent_ids().collect();
+        let tip = self.publish_line_tip()?;
+        // A linha tem no máximo um pai por commit: a publicação anterior.
+        let parent = commit.parent_ids().next();
+        let on_the_line = tip == Some(main) || (tip == parent && commit.parent_count() <= 1);
         if tag.target_id() != main
             || tag.name().ok() != Some(tag_name(version).as_str())
-            || parents != parent.into_iter().collect::<Vec<_>>()
+            || !on_the_line
         {
             return Ok(None);
         }

@@ -33,7 +33,9 @@ use warden_versioning::publish::{
     prepare, publish, read_remote, record_publication, record_release, remote_status,
     retry_release, send,
 };
-use warden_versioning::{Error, FileNames, PackRepo, SaveVersion, Snapshot, changelog};
+use warden_versioning::{
+    Error, FileNames, PUBLISH_TAG_PREFIX, PackRepo, SaveVersion, Snapshot, changelog,
+};
 
 /// Arquivos de controle, que não entram no índice.
 const CONTROL: [&str; 5] = [
@@ -733,6 +735,64 @@ async fn release_pendente_com_notas_enormes_e_criada_ao_tentar_de_novo() {
     assert_eq!(done.notes, notes);
     assert_cut_release(&ctx, &notes);
     assert!(!ctx.repo().published_versions().unwrap()[0].release_pending);
+}
+
+#[tokio::test]
+async fn registro_interrompido_depois_da_ponta_da_linha_conclui_ao_repetir() {
+    let ctx = Ctx::new().await;
+    for (version, minutes) in [("1.0.0", 10), ("1.1.0", 20)] {
+        ctx.pack
+            .write("config/a.toml", format!("v = \"{version}\"\n").as_bytes());
+        save(&ctx.repo(), &ctx.pack, version, minutes, true);
+        ctx.publish(version, "Notas.").await.unwrap();
+        let refs = ctx.github.refs(&ctx.repo_ref);
+        let releases = ctx.github.releases().len();
+
+        // O app fechou depois de avançar a ponta da linha e antes de gravar a tag de publicação.
+        git2::Repository::open(&ctx.pack.root)
+            .unwrap()
+            .find_reference(&format!("{PUBLISH_TAG_PREFIX}v{version}"))
+            .unwrap()
+            .delete()
+            .unwrap();
+        assert!(!ctx.repo().versions().unwrap()[0].is_published);
+
+        let published = ctx.publish(version, "Notas.").await.unwrap();
+        assert_eq!(published.notes, "Notas.");
+        assert_eq!(ctx.github.refs(&ctx.repo_ref), refs, "nada enviado de novo");
+        assert_eq!(ctx.github.releases().len(), releases, "nenhuma repetida");
+        let changelog = ctx.github.main_files(&ctx.repo_ref)["CHANGELOG.md"].clone();
+        let changelog = String::from_utf8(changelog).unwrap();
+        assert_eq!(changelog.matches(&format!("## {version}")).count(), 1);
+        let recorded = &ctx.repo().published_versions().unwrap()[0];
+        assert_eq!(recorded.version, version);
+        assert!(!recorded.release_pending);
+    }
+}
+
+#[tokio::test]
+async fn sem_a_marca_de_release_pendente_a_versao_nao_conta_como_publicada() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    // Um arquivo no lugar da pasta impede a gravação da marca.
+    let blocker = ctx.pack.root.join(".git/refs/warden/publish-pending");
+    std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+    std::fs::write(&blocker, b"").unwrap();
+
+    let error = ctx.publish("1.0.0", "Notas.").await.unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "{error:?}");
+    let refs = ctx.github.refs(&ctx.repo_ref);
+    assert!(refs.contains_key("refs/tags/v1.0.0"), "o envio aconteceu");
+    assert!(ctx.github.releases().is_empty());
+    assert!(!ctx.repo().versions().unwrap()[0].is_published);
+
+    std::fs::remove_file(&blocker).unwrap();
+    ctx.publish("1.0.0", "Notas.").await.unwrap();
+    assert_eq!(ctx.github.refs(&ctx.repo_ref), refs, "nada enviado de novo");
+    assert_eq!(ctx.github.releases().len(), 1);
+    let recorded = &ctx.repo().published_versions().unwrap()[0];
+    assert!(!recorded.release_pending);
 }
 
 #[tokio::test]
