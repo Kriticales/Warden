@@ -191,10 +191,13 @@ Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, We
 | Exportar `.zip` (`warden-export::native`) | Tudo entrava com deflate, inclusive o que já vem comprimido: 420 MB de regiões `.mca` em `config/` do pack real, que o deflate diminui 11% em ~8 s. | Regiões de mundo, zips, jars, imagens e áudio entram guardados no zip; o resto, com deflate. | 12.968 ms (pack real) | 4.718 ms |
 | Lista da seção Configs (`warden-project::config_places`) | Ao abrir a seção e a cada config gravada, os dois lados de cada config que está no pack e no teste eram lidos e comparados um por um. | Em paralelo a partir de 64 configs: cada leitor pega o próximo par de uma fila. Nada fica em cache: o disco é a verdade. | 243 ms (pior 327 ms) | 151 ms (pior 190 ms) |
 | Conversas do Sensor Sculk (`commands/ai.rs`, `commands/ai_proposals.rs`) | Começar, enviar uma pergunta, apagar e descartar uma proposta liam e gravavam o arquivo da conversa (e a cópia do log, de até 20 MB) **na thread da interface** (comandos síncronos do Tauri), com `fsync`. | Os sete comandos rodam em `spawn_blocking`; a conversa fica marcada como ocupada da leitura à gravação da pergunta. | não medido | não medido |
+| Arrastar arquivos para Adicionar (`warden-project::add::local`) | O pack inteiro (índice e metafiles) era relido para cada arquivo do lote. | O pack é lido uma vez por lote (`PackContents`), sob a mesma trava, e o cancelamento vale antes do próximo arquivo. | 2.389 ms (pior 3.963 ms) | 38 ms (pior 48 ms) |
 
 Efeito no E2E de "abrir o pack com cache": ~1.000 ms (estourava a meta) → 732 ms de mediana. Em Meus packs com packs versionados, o build de debug gastava ~460 ms só no backend, na thread da interface, além dos ~550 ms da interface: a lista passaria de 1 s.
 
 A linha da lista de Configs é do benchmark com 1.000 configs nos dois lados, metade diferente (sem meta na SPEC; a referência é a de abrir um pack, < 1 s), medido em 25/12/2026 num servidor Linux compartilhado (AMD EPYC, 3 núcleos para o benchmark), em release. As outras medidas da mesma execução que não mudaram ficaram iguais antes e depois (Meus packs: 174 e 172 ms). O número do Windows sai na próxima execução do job "Windows · desempenho (release)".
+
+A linha de arrastar arquivos é do benchmark com 100 jars mínimos num pack de 300 mods (sem meta na SPEC; a referência é < 1 s), medido em 25/12/2026 no mesmo servidor, em release, com as duas formas na mesma execução. A leitura do disco e os hashes dos jars ficam fora da medida: não mudaram.
 
 ## CA-T02-01: folga real ou gargalo?
 

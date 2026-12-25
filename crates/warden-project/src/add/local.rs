@@ -42,7 +42,7 @@ use warden_packwiz_cli::Packwiz;
 
 use super::url::safe_file_name;
 use super::{AddResult, AddedItem, SideNote};
-use crate::inventory::{index_dir, scan};
+use crate::inventory::{Scan, index_dir, scan};
 use crate::search::{PackTarget, ProjectKind, SourceId, read_manifest};
 use crate::side::SideChoice;
 use crate::transaction::PackTransaction;
@@ -533,39 +533,53 @@ fn range_text(range: &warden_jarmeta::VersionRange) -> String {
     }
 }
 
-/// Lê o conteúdo do arquivo e o compara com o pack em `root` (tipo, metadados, loader e versão
-/// do Minecraft, lado e se o pack já tem o arquivo). Sem rede: `matches` fica vazio (veja
-/// [`identify`]).
-///
-/// Erro [`Code::InvalidPack`] se o pack não puder ser lido.
+/// O pack lido uma vez para conferir vários arquivos. Vale enquanto quem chama segura a trava
+/// do pack.
+pub struct PackContents {
+    destination: Destination,
+    scan: Scan,
+}
+
+impl PackContents {
+    /// Lê o pack em `root`. Erro [`Code::InvalidPack`] se ele não puder ser lido.
+    pub fn read(root: &Path) -> Result<Self> {
+        Ok(Self {
+            destination: Destination::read(root)?,
+            scan: scan(root)?,
+        })
+    }
+
+    /// Lê o conteúdo do arquivo e o compara com o pack (tipo, metadados, loader e versão do
+    /// Minecraft, lado e se o pack já tem o arquivo). Sem rede: `matches` fica vazio (veja
+    /// [`identify`]).
+    #[must_use]
+    pub fn inspect(&self, bytes: &[u8], facts: &FileFacts) -> FileReport {
+        let content = read_content(bytes, &facts.file_name, &self.destination);
+        FileReport {
+            file_name: facts.file_name.clone(),
+            size: u32::try_from(facts.size).unwrap_or(u32::MAX),
+            sha256: facts.sha256.clone(),
+            kind: content.kind,
+            archive: content.archive,
+            mod_info: content.mod_info,
+            incompatible: content.incompatible,
+            side: content.side.0,
+            side_note: content.side.1,
+            matches: Vec::new(),
+            lookup_failed: Vec::new(),
+            in_pack: find_in_pack(&self.scan, facts, content.kind),
+        }
+    }
+}
+
+/// [`PackContents::inspect`] de um arquivo só, com o pack em `root` lido na hora.
 pub fn inspect(root: &Path, bytes: &[u8], facts: &FileFacts) -> Result<FileReport> {
-    let destination = Destination::read(root)?;
-    let content = read_content(bytes, &facts.file_name, &destination);
-    let in_pack = find_in_pack(root, facts, content.kind)?;
-    Ok(FileReport {
-        file_name: facts.file_name.clone(),
-        size: u32::try_from(facts.size).unwrap_or(u32::MAX),
-        sha256: facts.sha256.clone(),
-        kind: content.kind,
-        archive: content.archive,
-        mod_info: content.mod_info,
-        incompatible: content.incompatible,
-        side: content.side.0,
-        side_note: content.side.1,
-        matches: Vec::new(),
-        lookup_failed: Vec::new(),
-        in_pack,
-    })
+    Ok(PackContents::read(root)?.inspect(bytes, facts))
 }
 
 /// O item do pack com o mesmo arquivo (pelo hash do metafile ou do índice) ou, na pasta do
 /// tipo, com o mesmo nome de arquivo.
-fn find_in_pack(
-    root: &Path,
-    facts: &FileFacts,
-    kind: Option<ProjectKind>,
-) -> Result<Option<InPack>> {
-    let scan = scan(root)?;
+fn find_in_pack(scan: &Scan, facts: &FileFacts, kind: Option<ProjectKind>) -> Option<InPack> {
     let mut same_name = None;
     for item in &scan.inventory.items {
         let hash = scan
@@ -586,11 +600,11 @@ fn find_in_pack(
             })
         });
         if same_file {
-            return Ok(Some(InPack {
+            return Some(InPack {
                 path: item.path.clone(),
                 name: item.name.clone(),
                 same_file: true,
-            }));
+            });
         }
         let folder = kind.map_or("mods", ProjectKind::folder);
         if same_name.is_none()
@@ -607,7 +621,7 @@ fn find_in_pack(
             });
         }
     }
-    Ok(same_name)
+    same_name
 }
 
 /// Os clientes para a procura pelo hash. Sem a CurseForge (sem chave ou chave recusada), só o
@@ -859,7 +873,7 @@ pub async fn add_local_apply(
             Error::new(Code::InvalidInput, "nenhum arquivo para gravar").param("field", "items")
         );
     }
-    let destination = Destination::read(root)?;
+    let contents = PackContents::read(root)?;
     let rules = IndexRules::read(root)?;
     let pack = super::plan::PackState::read(root)?;
     let mut taken: Vec<String> = pack.stems.clone();
@@ -878,7 +892,7 @@ pub async fn add_local_apply(
                 format!("{name} mudou desde que foi lido"),
             ));
         }
-        let content = read_content(&bytes, &name, &destination);
+        let content = read_content(&bytes, &name, &contents.destination);
         if item.kind == ProjectKind::Mod
             && !content.incompatible.is_empty()
             && !item.accept_incompatible
@@ -889,7 +903,7 @@ pub async fn add_local_apply(
                 format!("{name} não serve para o pack"),
             ));
         }
-        if let Some(found) = find_in_pack(root, &facts, Some(item.kind))? {
+        if let Some(found) = find_in_pack(&contents.scan, &facts, Some(item.kind)) {
             if found.same_file {
                 skipped.push(found.path);
                 continue;
@@ -1235,6 +1249,24 @@ side = "BOTH"
         let jar = sodium_jar();
         let report = read_content(&jar[..jar.len() / 2], "mod.jar", &t);
         assert!(report.mod_info.is_none());
+    }
+
+    #[test]
+    fn varios_arquivos_conferidos_com_uma_leitura_do_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pack");
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        pack(&root, "1.20.1", Loader::Forge);
+        std::fs::write(root.join("mods/sodium.jar"), b"outro").unwrap();
+        let contents = PackContents::read(&root).unwrap();
+        // Sem a pasta, qualquer releitura do pack falharia.
+        std::fs::remove_dir_all(&root).unwrap();
+        let jar = sodium_jar();
+        for (name, in_pack) in [("sodium.jar", true), ("novo.jar", false)] {
+            let report = contents.inspect(&jar, &FileFacts::of(name, &jar));
+            assert_eq!(report.in_pack.is_some(), in_pack, "{name}");
+            assert_eq!(report.incompatible.len(), 1, "{name}");
+        }
     }
 
     #[test]

@@ -17,6 +17,8 @@
 //! - **Cópia do pack para o link da CurseForge** (sem meta própria na SPEC; referência: < 1 s): o
 //!   que o `curseforge add` lê (`Staging::for_add`) ao lado da cópia inteira, que a conformidade
 //!   ainda usa.
+//! - **Ler 100 jars arrastados** (sem meta própria na SPEC; referência: < 1 s): o que o Warden
+//!   confere de cada arquivo antes de Adicionar, com o pack lido uma vez só (`PackContents`).
 //!
 //! `cargo bench -p warden-project` (o resumo com mediana e pior caso sai no `stderr`).
 
@@ -35,6 +37,7 @@ mod pack_grande;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -43,6 +46,7 @@ use warden_core::{CancellationToken, PackId};
 use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient, Project, Version};
 use warden_packwiz_cli::{Packwiz, RunContext, Staging};
+use warden_project::add::local::{FileFacts, PackContents};
 use warden_project::registry::{PackRecord, Registry};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 
@@ -52,6 +56,8 @@ const PACKS: usize = 50;
 const GRANDES: usize = 5;
 /// Quantas configs a lista da seção Configs compara (nos dois lados).
 const CONFIGS_COMPARADAS: usize = 1000;
+/// Quantos jars são arrastados de uma vez para Adicionar.
+const JARS_ARRASTADOS: usize = 100;
 
 /// Um pack pequeno: 10 mods e 20 configs.
 fn pequeno() -> pack_grande::Opcoes {
@@ -389,12 +395,59 @@ fn copiar_para_o_link(c: &mut Criterion) {
     grupo.finish();
 }
 
+/// Um jar mínimo de mod do Fabric, só com o descritor.
+fn jar_minimo(n: usize) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        zip,
+        r#"{{"schemaVersion": 1, "id": "novo{n}", "version": "1.0.{n}"}}"#
+    )
+    .unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn arrastar_jars(c: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = pack_grande::gerar(&dir.path().join("pack"), &pack_grande::Opcoes::default());
+    let jars: Vec<(Vec<u8>, FileFacts)> = (0..JARS_ARRASTADOS)
+        .map(|n| {
+            let bytes = jar_minimo(n);
+            let facts = FileFacts::of(&format!("novo-{n}.jar"), &bytes);
+            (bytes, facts)
+        })
+        .collect();
+    // Quantos jars tiveram o descritor lido: todos.
+    let conferir = || {
+        let contents = PackContents::read(&pack.raiz).unwrap();
+        jars.iter()
+            .filter(|(bytes, facts)| contents.inspect(bytes, facts).mod_info.is_some())
+            .count()
+    };
+    assert_eq!(conferir(), JARS_ARRASTADOS);
+
+    medida::resumir(
+        "conferir 100 jars arrastados (300 mods no pack)",
+        Duration::from_secs(1),
+        || (),
+        |()| conferir(),
+    );
+    let mut grupo = c.benchmark_group("arrastar-jars");
+    grupo.sample_size(10);
+    grupo.bench_function("conferir 100 jars num pack de 300 mods", |b| {
+        b.iter(conferir);
+    });
+    grupo.finish();
+}
+
 criterion_group!(
     benches,
     meus_packs,
     abrir_pack,
     lista_de_configs,
     atualizar_indice,
-    copiar_para_o_link
+    copiar_para_o_link,
+    arrastar_jars
 );
 criterion_main!(benches);

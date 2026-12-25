@@ -27,11 +27,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_specta::Event as _;
-use warden_core::{OperationId, PackId};
+use warden_core::{CancellationToken, OperationId, PackId};
 use warden_project::add::AddResult;
 use warden_project::add::local::{
-    FileFacts, FileReport, HashLookup, LocalAdd, LocalApplyItem, add_local_apply as apply,
-    identify, inspect, read_file,
+    FileFacts, FileReport, HashLookup, LocalAdd, LocalApplyItem, PackContents,
+    add_local_apply as apply, identify, read_file,
 };
 use warden_project::search::PackTarget;
 
@@ -275,9 +275,11 @@ pub(crate) async fn inspect_impl(
             let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
             let root = pack_root(state, pack_id)?;
             let target = PackTarget::read(&root).map_err(|e| AppError::from_domain(&e))?;
-            let read = tauri::async_runtime::spawn_blocking(move || read_all(&root, entries))
-                .await
-                .map_err(|e| AppError::internal(format!("leitura interrompida: {e}")))?;
+            let cancel = operation.token().clone();
+            let read =
+                tauri::async_runtime::spawn_blocking(move || read_all(&root, entries, &cancel))
+                    .await
+                    .map_err(|e| AppError::internal(format!("leitura interrompida: {e}")))?;
             (target, read)
         };
         operation.ensure_not_cancelled()?;
@@ -330,16 +332,21 @@ pub(crate) async fn inspect_impl(
 
 type ReadResult = Result<(FileReport, FileFacts), AppError>;
 
+/// Lê os arquivos, com o pack lido uma vez só. O erro de um arquivo (ou do pack) fica no
+/// resultado de cada um. Cancelada, para antes do próximo arquivo.
 fn read_all(
     root: &Path,
     entries: Vec<(String, Result<PathBuf, AppError>)>,
+    cancel: &CancellationToken,
 ) -> Vec<(String, ReadResult)> {
+    let pack = PackContents::read(root).map_err(|e| AppError::from_domain(&e));
     entries
         .into_iter()
+        .take_while(|_| !cancel.is_cancelled())
         .map(|(token, path)| {
             let result = path.and_then(|path| {
                 let (bytes, facts) = read_file(&path).map_err(|e| AppError::from_domain(&e))?;
-                let report = inspect(root, &bytes, &facts).map_err(|e| AppError::from_domain(&e))?;
+                let report = pack.as_ref().map_err(Clone::clone)?.inspect(&bytes, &facts);
                 Ok((report, facts))
             });
             (token, result)
@@ -421,6 +428,32 @@ mod tests {
         assert_eq!(lookup(&only.token).unwrap().path, file);
         forget(std::slice::from_ref(&only.token));
         assert!(lookup(&only.token).is_err());
+    }
+
+    #[test]
+    fn leitura_cancelada_para_antes_do_proximo_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("pack.toml"),
+            warden_packwiz::PackManifest::new("Teste", "1.20.1").to_toml_string(),
+        )
+        .unwrap();
+        let entries = || {
+            ["a.jar", "b.jar"]
+                .map(|name| {
+                    let file = dir.path().join(name);
+                    std::fs::write(&file, name).unwrap();
+                    (name.to_owned(), Ok(file))
+                })
+                .to_vec()
+        };
+        let cancel = CancellationToken::new();
+        let read = read_all(dir.path(), entries(), &cancel);
+        assert_eq!(read.len(), 2);
+        assert!(read.iter().all(|(_, result)| result.is_ok()), "{read:?}");
+        cancel.cancel();
+        let read = read_all(dir.path(), entries(), &cancel);
+        assert!(read.is_empty(), "leu {} arquivos depois de cancelada", read.len());
     }
 
     #[test]
