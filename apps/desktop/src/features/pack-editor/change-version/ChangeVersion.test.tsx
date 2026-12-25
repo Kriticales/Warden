@@ -367,6 +367,58 @@ describe('Trocar a versão do loader (T11)', () => {
     });
   });
 
+  it('trocou sem conseguir conferir os mods: avisa, sem dizer que deu tudo certo', async () => {
+    const { backend, url } = editorBackend({
+      handlers: {
+        catalog_loader_versions: () => ({
+          loader: 'forge',
+          minecraft: '1.20.1',
+          versions: [
+            { version: '47.3.0', maven: 'f', stable: true, recommended: false },
+            { version: '47.1.3', maven: 'f', stable: true, recommended: false },
+          ],
+          preselected: '47.3.0',
+          fetchedAt: 0,
+          fromCacheOffline: false,
+        }),
+        loader_version_check: () => CHECK,
+        loader_version_set: () => ({
+          changed: { loader: 'forge', from: '47.3.0', to: '47.1.3', changed: true },
+          check: null,
+        }),
+      },
+    });
+    renderApp(url);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', { name: 'Editar informações' }, { timeout: 10_000 }),
+    );
+    const info = await screen.findByRole('dialog', { name: 'Informações do pack' });
+    await user.click(await within(info).findByRole('button', { name: 'Trocar versão do loader…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Trocar a versão do Forge' });
+    await user.selectOptions(
+      await within(dialog).findByRole('combobox', { name: 'Versão do Forge' }),
+      '47.1.3',
+    );
+    await within(dialog).findByText('1 mod para de funcionar com a versão 47.1.3');
+    await user.click(within(dialog).getByRole('button', { name: 'Trocar para 47.1.3' }));
+    await waitFor(() => {
+      expect(backend.callsOf('loader_version_set')).toHaveLength(1);
+    });
+
+    const title = await screen.findByText(
+      'Versão do Forge trocada para 47.1.3, mas não deu para conferir os mods.',
+    );
+    expect(title.closest('.toast--warn')).not.toBeNull();
+    expect(
+      screen.getByText('Abra Problemas e clique em "Verificar agora" para conferir de novo.'),
+    ).toBeDefined();
+    expect(screen.queryByText('Versão do Forge trocada para 47.1.3.')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Trocar a versão do Forge' })).toBeNull();
+    });
+  });
+
   it('pack vanilla não oferece trocar a versão do loader', async () => {
     const { url } = editorBackend({ pack: { loader: null, loaderVersion: null } });
     renderApp(url);

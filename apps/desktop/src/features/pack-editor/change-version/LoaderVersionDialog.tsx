@@ -2,7 +2,8 @@
  * Trocar a versão do loader do pack, sem trocar de loader (SPEC T11, "Editar informações";
  * P1-15). Ao escolher a versão, o Warden confere cada mod contra ela (a faixa de versões do
  * loader que o mod declara) e mostra **antes** o que para de funcionar; nada muda sem
- * confirmar. Depois de gravar, a mesma conferência roda de novo contra a versão gravada.
+ * confirmar. Depois de gravar, a mesma conferência roda de novo contra a versão gravada;
+ * se ela falhar, a troca vale assim mesmo e o aviso diz que os mods ficaram sem conferir.
  */
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -130,6 +131,15 @@ function LoaderForm({
       { expectedFrom: current, version: selected },
       {
         onSuccess: (result) => {
+          onDone();
+          if (!result.check) {
+            showToast({
+              kind: 'warn',
+              title: t('loader.feitoSemConferir', { loader: name, versao: result.changed.to }),
+              text: t('loader.feitoSemConferirTexto'),
+            });
+            return;
+          }
           const problems = result.check.breaks.length + result.check.stillBroken.length;
           showToast(
             problems > 0
@@ -146,7 +156,6 @@ function LoaderForm({
                   title: t('loader.feito', { loader: name, versao: result.changed.to }),
                 },
           );
-          onDone();
         },
       },
     );

@@ -75,6 +75,9 @@ export const trocarVersao = {
       'Versão do {{loader}} trocada para {{versao}}. {{count}} mod não funciona com ela.',
     feitoComProblemas_other:
       'Versão do {{loader}} trocada para {{versao}}. {{count}} mods não funcionam com ela.',
+    feitoSemConferir:
+      'Versão do {{loader}} trocada para {{versao}}, mas não deu para conferir os mods.',
+    feitoSemConferirTexto: 'Abra Problemas e clique em "Verificar agora" para conferir de novo.',
   },
   remover: {
     cadeiaTitulo: 'O que para de funcionar',

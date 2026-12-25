@@ -6072,8 +6072,11 @@ export type LoaderVersionChanged = {
 export type LoaderVersionSet = {
 	/**  O que foi gravado. */
 	changed: LoaderVersionChanged,
-	/**  A verificação dos itens com a versão gravada (comparada com a de antes). */
-	check: LoaderCheck,
+	/**
+	 *  A verificação dos itens com a versão gravada (comparada com a de antes). `None`: a
+	 *  versão foi gravada, mas a conferência falhou depois (o motivo fica no registro).
+	 */
+	check: LoaderCheck | null,
 };
 
 /**

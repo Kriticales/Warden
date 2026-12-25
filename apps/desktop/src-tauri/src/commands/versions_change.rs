@@ -5,7 +5,8 @@
 //! - `loader_version_check`: antes de confirmar, o que fica incompatível com outra versão do
 //!   loader (o mesmo loader do pack).
 //! - `loader_version_set`: grava a versão nova (só a linha do loader em `[versions]`) e roda de
-//!   novo a verificação rápida dos itens contra ela.
+//!   novo a verificação rápida dos itens contra ela. Se essa verificação falhar, a troca continua
+//!   valendo e a resposta diz que os itens não foram conferidos.
 //! - [`removal_queries`]: o que deixa de funcionar (a cadeia inteira) e as dependências que
 //!   ficam sem uso, pelas consultas do grafo da D-07, para o `items_remove_plan`.
 //!
@@ -52,6 +53,10 @@ pub(crate) const LOADER: OperationKind = OperationKind::new("versions.loader");
 
 /// Regra do diagnóstico: versão do loader fora da faixa que o mod declara.
 const LOADER_RULE: &str = "E_LOADERVERSION";
+
+/// Ponto de falha dos testes, com a versão do loader já gravada: antes de reler o inventário e
+/// antes de conferir os itens, nessa ordem.
+const AFTER_SAVE: &str = "versions.loader.after_save";
 
 fn domain(error: warden_project::Error) -> AppError {
     AppError::from_domain(&error)
@@ -226,8 +231,9 @@ pub(crate) async fn check_loader_impl(
 pub(crate) struct LoaderVersionSet {
     /// O que foi gravado.
     pub changed: LoaderVersionChanged,
-    /// A verificação dos itens com a versão gravada (comparada com a de antes).
-    pub check: LoaderCheck,
+    /// A verificação dos itens com a versão gravada (comparada com a de antes). `None`: a
+    /// versão foi gravada, mas a conferência falhou depois (o motivo fica no registro).
+    pub check: Option<LoaderCheck>,
 }
 
 /// Grava a versão nova do loader (só a linha dele em `[versions]`) e verifica os itens contra
@@ -267,19 +273,47 @@ pub(crate) async fn set_loader_impl(
             )
             .await
             .map_err(domain)?;
-            let inventory = warden_project::inventory::inventory(&root, None)
-                .await
-                .map_err(domain)?;
+            let inventory = read_after_save(&root).await;
             (root, changed, inventory)
         };
-        // O diagnóstico rápido do loader, com a versão gravada contra a de antes.
-        let check =
-            check_loader_between(state, pack_id, &root, &inventory, &changed.from, &changed.to)
-                .await?;
+        // A versão já está gravada: daqui em diante, falha só deixa os itens sem conferir.
+        let check = match inventory {
+            Ok(inventory) => check_after_save(state, pack_id, &root, &inventory, &changed).await,
+            Err(error) => Err(error),
+        };
+        let check = check
+            .inspect_err(|error| {
+                tracing::warn!(
+                    code = %error.code,
+                    detail = error.detail.as_deref(),
+                    "versão do loader gravada, mas os itens não foram conferidos"
+                );
+            })
+            .ok();
         Ok(LoaderVersionSet { changed, check })
     }
     .await;
     handle.finish(result)
+}
+
+/// O inventário relido com a versão nova do loader já gravada (sem rede).
+async fn read_after_save(root: &Path) -> Result<Inventory, AppError> {
+    warden_core::fault::check(AFTER_SAVE).map_err(|error| AppError::internal(error.to_string()))?;
+    warden_project::inventory::inventory(root, None)
+        .await
+        .map_err(domain)
+}
+
+/// O diagnóstico rápido do loader, com a versão gravada contra a de antes.
+async fn check_after_save(
+    state: &AppState,
+    pack_id: PackId,
+    root: &Path,
+    inventory: &Inventory,
+    changed: &LoaderVersionChanged,
+) -> Result<LoaderCheck, AppError> {
+    warden_core::fault::check(AFTER_SAVE).map_err(|error| AppError::internal(error.to_string()))?;
+    check_loader_between(state, pack_id, root, inventory, &changed.from, &changed.to).await
 }
 
 /// A verificação contra `to`, comparada com a versão atual do pack.
@@ -694,7 +728,7 @@ mod tests {
         let set = set_loader_impl(&state, id, "47.2.0", "47.1.3").await.unwrap();
         assert!(set.changed.changed);
         // A verificação rápida roda de novo depois de gravar, contra a versão gravada.
-        assert_eq!(set.check, check);
+        assert_eq!(set.check, Some(check));
         let after = fs::read_to_string(root.join("pack.toml")).unwrap();
         let diff: Vec<(&str, &str)> = before
             .lines()
@@ -702,6 +736,27 @@ mod tests {
             .filter(|(a, b)| a != b)
             .collect();
         assert_eq!(diff, [("forge = \"47.2.0\"", "forge = \"47.1.3\"")]);
+    }
+
+    /// Gravou, deu certo: a releitura do inventário ou a conferência que falha depois não vira erro
+    /// do comando, e a resposta diz que os itens ficaram sem conferir (`check` vazio).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loader_gravado_nao_vira_erro_quando_a_conferencia_falha() {
+        for (step, passes) in [("inventário", 0), ("conferência", 1)] {
+            let Some((_dir, state, id, root, _cli)) = setup().await else {
+                return;
+            };
+            let armed = warden_core::fault::arm_after(AFTER_SAVE, passes);
+            let set = set_loader_impl(&state, id, "47.2.0", "47.1.3").await;
+            assert_eq!(warden_core::fault::hits(AFTER_SAVE), passes + 1, "{step}");
+            drop(armed);
+
+            let text = fs::read_to_string(root.join("pack.toml")).unwrap();
+            assert!(text.contains("forge = \"47.1.3\""), "{step}: {text}");
+            let set = set.unwrap_or_else(|error| panic!("{step}: gravou e devolveu {error:?}"));
+            assert!(set.changed.changed, "{step}");
+            assert_eq!(set.check, None, "{step}");
+        }
     }
 
     /// ADR-0084: a partir da 47.2.16, o Forge da 1.20.1 aceita quem aceita a 47.1.79. Um mod
@@ -761,7 +816,7 @@ mod tests {
         let before = fs::read_to_string(root.join("pack.toml")).unwrap();
         let set = set_loader_impl(&state, id, "21.1.95", "21.1.77").await.unwrap();
         assert!(set.changed.changed);
-        assert_eq!(set.check, check);
+        assert_eq!(set.check, Some(check));
         let after = fs::read_to_string(root.join("pack.toml")).unwrap();
         let diff: Vec<(&str, &str)> = before
             .lines()
