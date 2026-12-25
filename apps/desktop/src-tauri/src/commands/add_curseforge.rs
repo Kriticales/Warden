@@ -65,9 +65,17 @@ fn stored_key(state: &AppState) -> Result<Option<SecretString>, AppError> {
 }
 
 /// Cliente da CurseForge com a chave dada.
-fn client(key: SecretString) -> Result<CurseforgeClient, AppError> {
+#[cfg_attr(not(test), allow(unused_variables))] // `state` só diz se há a CurseForge simulada
+fn client(state: &AppState, key: SecretString) -> Result<CurseforgeClient, AppError> {
     let http = HttpClient::new(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
         .map_err(|error| AppError::from_domain(&error))?;
+    // A CurseForge simulada dos testes (a mesma do Testar), sem o cache da sessão: o que um
+    // teste leu não aparece no outro.
+    #[cfg(test)]
+    if let Some(base) = state.tests.curseforge_base.as_deref() {
+        return CurseforgeClient::with_base_url(http, base, Some(key))
+            .map_err(|error| AppError::from_domain(&error));
+    }
     CurseforgeClient::new(http, Some(key))
         .map(|client| client.with_cache(shared_cache()))
         .map_err(|error| AppError::from_domain(&error))
@@ -149,7 +157,7 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
     if is_rejected(&key) {
         return ActiveSource::Off(SourceId::Curseforge, SourceWarningReason::KeyRejected);
     }
-    match client(key.clone()) {
+    match client(state, key.clone()) {
         Ok(client) => ActiveSource::Ready(Arc::new(Watched {
             inner: CurseforgeSearch::new(client),
             key,
@@ -168,7 +176,7 @@ pub(crate) fn ready_client(state: &AppState) -> Option<CurseforgeClient> {
     if is_rejected(&key) {
         return None;
     }
-    client(key).ok()
+    client(state, key).ok()
 }
 
 /// A CurseForge no plano e na gravação: ligada só com chave que a API não recusou.
@@ -184,7 +192,7 @@ pub(crate) fn lookup_client(state: &AppState) -> Option<CurseforgeClient> {
     if is_rejected(&key) {
         return None;
     }
-    client(key).ok()
+    client(state, key).ok()
 }
 
 fn domain(error: warden_project::Error) -> AppError {
@@ -245,7 +253,7 @@ pub(crate) async fn curseforge_link_resolve(
     let result = async {
         match &link {
             CurseforgeLink::Project { .. } => {
-                resolve_project(&client(key)?, &link, operation.token())
+                resolve_project(&client(&state, key)?, &link, operation.token())
                     .await
                     .map_err(domain)
             }
@@ -323,6 +331,8 @@ pub(crate) async fn curseforge_link_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock_rule_tests::gate::{Answer, NetGate};
+    use crate::lock_rule_tests::support::{case_state, save_curseforge_key};
 
     #[test]
     fn a_chave_recusada_e_lembrada_sem_guardar_a_chave() {
@@ -333,5 +343,24 @@ mod tests {
         assert!(is_rejected(&key));
         assert!(!is_rejected(&other), "outra chave é tentada de novo");
         *rejected().lock().unwrap() = None;
+    }
+
+    /// Com a CurseForge simulada, o cliente vai para o endereço dela e cada estado tem o seu
+    /// cache: a resposta de um não aparece no outro.
+    #[tokio::test]
+    async fn o_cliente_usa_a_curseforge_simulada_sem_dividir_o_cache() {
+        const PATH: &str = "/v1/mods/7/description";
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["primeira", "segunda"] {
+            let gate = NetGate::start().await;
+            gate.answer("GET", PATH, Answer::json(&serde_json::json!({ "data": text })));
+            let state = case_state(&dir.path().join(text), &gate);
+            save_curseforge_key(&state);
+            for client in [ready_client(&state), lookup_client(&state)] {
+                let client = client.unwrap();
+                assert_eq!(client.base_url().as_str(), gate.url("/v1/"));
+                assert_eq!(client.description(7, None).await.unwrap(), text);
+            }
+        }
     }
 }

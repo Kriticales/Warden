@@ -6,13 +6,16 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use secrecy::SecretString;
 use warden_catalog::{Catalog, CatalogCache, Endpoints};
 use warden_core::PackId;
 use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz::{IndexEntry, Loader, Metafile, ModrinthFile, PackIndex, PackManifest, Side};
 use warden_packwiz_cli::Packwiz;
+use warden_secrets::SecretKind;
 
 use super::gate::NetGate;
 use crate::commands::inventory::pack_root;
@@ -43,6 +46,20 @@ pub(crate) fn case_state(root: &Path, gate: &NetGate) -> AppState {
         TestSessions::new(&state.paths, &state.catalog).with_curseforge_base(gate.url("/v1/")),
     );
     state
+}
+
+/// Guarda uma chave da CurseForge no cofre de teste. Cada chamada usa outra chave: a memória de
+/// chave recusada é do processo, e um caso não pode desligar a CurseForge dos outros.
+pub(crate) fn save_curseforge_key(state: &AppState) {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    state
+        .secrets
+        .set(
+            SecretKind::Curseforge,
+            &SecretString::from(format!("chave-de-teste-{number}")),
+        )
+        .unwrap();
 }
 
 /// Um pack Fabric 1.20.1 registrado, com `count` mods do Modrinth sem jar na instância:
