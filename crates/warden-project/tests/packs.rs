@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use warden_catalog::Loader;
-use warden_core::{CancellationToken, PackId};
+use warden_core::{CancellationToken, PackId, rename_with_retry};
 use warden_packwiz_cli::{Packwiz, RunContext};
 use warden_project::ProjectErrorCode as Code;
 use warden_project::create::{CreatePack, create, project_toml, validate};
@@ -263,7 +263,7 @@ async fn abrir_a_pasta_renomeada_de_um_pack_mantem_o_mesmo_pack() {
     let temp = tempfile::tempdir().unwrap();
     let (registry, id, old) = registered_pack(temp.path());
     let new = temp.path().join("x2");
-    fs::rename(&old, &new).unwrap();
+    rename_with_retry(&old, &new).unwrap();
     let project = fs::read(new.join(".warden/project.toml")).unwrap();
 
     let result = import(&new, false, &registry).await.unwrap();
@@ -293,7 +293,7 @@ async fn abrir_so_para_leitura_a_pasta_movida_mantem_o_mesmo_pack() {
     repo.set_head_detached(commit).unwrap();
     drop(repo);
     let new = temp.path().join("x2");
-    fs::rename(&old, &new).unwrap();
+    rename_with_retry(&old, &new).unwrap();
 
     let result = import(&new, false, &registry).await.unwrap();
 
@@ -530,7 +530,8 @@ async fn higiene_apaga_itens_indexados_e_refresh_nao_os_reintroduz() {
         &cli,
         &CancellationToken::new(),
         move |path| {
-            fs::rename(path, trash.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+            rename_with_retry(path, &trash.join(path.file_name().unwrap()))
+                .map_err(|e| e.to_string())
         },
     )
     .await
