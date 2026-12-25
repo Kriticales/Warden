@@ -798,6 +798,11 @@ pub struct LocalApplyItem {
     pub accept_incompatible: bool,
 }
 
+/// O lugar do arquivo já está ocupado, no pack ou no mesmo pedido.
+fn taken_error(name: &str, path: &str) -> Error {
+    file_error(name, "nameTaken", format!("{path} já existe")).param("path", path)
+}
+
 /// O nome do item: o do jar, senão o nome do arquivo sem a extensão.
 fn display_name(content: &Content, file_name: &str) -> String {
     content
@@ -889,15 +894,17 @@ pub async fn add_local_apply(
                 skipped.push(found.path);
                 continue;
             }
-            if item.link.is_none() {
-                return Err(file_error(
-                    &name,
-                    "nameTaken",
-                    format!("{} já usa o nome {name}", found.path),
-                )
-                .param("path", found.path));
-            }
+            return Err(file_error(
+                &name,
+                "nameTaken",
+                format!("{} já usa o nome {name}", found.path),
+            )
+            .param("path", found.path));
         }
+        // Onde o arquivo fica no jogo: dois do mesmo pedido não podem disputar o lugar, nem pelos
+        // links, cujos `.pw.toml` têm nomes diferentes.
+        let file = format!("{}/{name}", item.kind.folder());
+        let repeated = !used_names.insert(file.to_lowercase());
         let title = if item.name.trim().is_empty() {
             display_name(&content, &name)
         } else {
@@ -905,16 +912,17 @@ pub async fn add_local_apply(
         };
         let path = match &item.link {
             None => {
-                let path = format!("{}/{name}", item.kind.folder());
-                rules.check(&path, &name)?;
-                if !used_names.insert(path.to_lowercase()) || root.join(&path).exists() {
-                    return Err(file_error(&name, "nameTaken", format!("{path} já existe"))
-                        .param("path", &path));
+                rules.check(&file, &name)?;
+                if repeated || root.join(&file).exists() {
+                    return Err(taken_error(&name, &file));
                 }
-                tx.write(&path, bytes)?;
-                path
+                tx.write(&file, bytes)?;
+                file
             }
             Some(link) => {
+                if repeated {
+                    return Err(taken_error(&name, &file));
+                }
                 let (path, toml) = link_metafile(item, link, &title, &facts, &mut taken)?;
                 rules.check(&path, &name)?;
                 tx.write(&path, toml)?;

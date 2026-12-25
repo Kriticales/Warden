@@ -637,6 +637,52 @@ async fn arquivo_excluido_pelo_packwizignore_e_recusado() {
     assert!(index_files(&root).contains(&result.added[0].path));
 }
 
+/// Um link cujo arquivo tem o nome de outro do pack: os dois disputariam o mesmo destino no
+/// jogo. Recusado, como o arquivo do computador; o mesmo arquivo continua só pulado.
+#[tokio::test]
+async fn link_com_nome_de_arquivo_ja_usado_e_recusado() {
+    let temp = tempfile::tempdir().unwrap();
+    let Some(cli) = packwiz(temp.path()) else {
+        return;
+    };
+    let root = temp.path().join("pack");
+    pack(&root, "1.20.1", Loader::Forge, &cli).await;
+    let link = "https://files.example.com/builds/meumod.jar";
+    let old_folder = temp.path().join("antigo");
+    let old = user_file(&old_folder, "meumod.jar", &zip_of(&[("x", b"1")]));
+    let new = user_file(temp.path(), "meumod.jar", &zip_of(&[("x", b"2")]));
+
+    // Os dois no mesmo pedido: nenhum entra.
+    let error = add_local_apply(
+        &root,
+        &[from_link(&old, link), from_link(&new, link)],
+        &cli,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(param(&error, "reason"), Some("nameTaken"));
+    assert!(!root.join("mods").exists());
+
+    let cancel = CancellationToken::new();
+    add_local_apply(&root, &[from_link(&old, link)], &cli, &cancel)
+        .await
+        .unwrap();
+    let before = index_files(&root);
+    let error = add_local_apply(&root, &[from_link(&new, link)], &cli, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(param(&error, "reason"), Some("nameTaken"));
+    assert_eq!(param(&error, "path"), Some("mods/meumod.pw.toml"));
+    assert_eq!(index_files(&root), before);
+    assert_eq!(fs::read_dir(root.join("mods")).unwrap().count(), 1);
+
+    let again = add_local_apply(&root, &[from_link(&old, link)], &cli, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(again.skipped, ["mods/meumod.pw.toml"]);
+}
+
 // --- Identificação pelo hash ------------------------------------------------------------
 
 /// CA-T08-04: o jar do Sodium é achado no Modrinth pelo hash; aceitar a referência grava o

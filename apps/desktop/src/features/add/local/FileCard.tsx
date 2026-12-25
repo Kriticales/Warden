@@ -9,6 +9,8 @@
  *   como arquivo local** (ou **pelo link**, no link direto).
  * - **Não achado:** entra como arquivo local (copiado para a pasta do pack) ou pelo link.
  * - **Já no pack:** nada a fazer.
+ * - **Nome de arquivo já usado no pack:** aviso, sem gravar (os dois disputariam o mesmo lugar no
+ *   jogo, também quando este vem de um link).
  */
 import { CircleCheck, FileArchive, Link2, Plus, X } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -85,7 +87,7 @@ export function FileCard({
   const match = referenceMatch(report);
   const blocked = kind === 'mod' && report.incompatible.length > 0 && !accepted;
   const sameFile = report.inPack?.sameFile === true;
-  const nameTaken = report.inPack !== null && !sameFile && link === null;
+  const nameTaken = report.inPack !== null && !sameFile;
   const info = report.modInfo;
 
   const add = (acceptIncompatible: boolean) => {
@@ -230,7 +232,9 @@ export function FileCard({
           <Alert
             kind="warn"
             compact
-            title={t('noPack.mesmoNome', { path: report.inPack?.path ?? '' })}
+            title={t(link === null ? 'noPack.mesmoNome' : 'noPack.mesmoNomeLink', {
+              path: report.inPack?.path ?? '',
+            })}
           />
         ) : null}
         {link !== null && report.sideNote === 'unknown' ? (

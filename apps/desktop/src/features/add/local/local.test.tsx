@@ -820,6 +820,33 @@ describe('links colados no campo único', () => {
     ).toBeDefined();
   });
 
+  it('link direto com nome de arquivo já usado: avisa e não oferece adicionar', async () => {
+    const { url } = setup(FORGE, {
+      add_link_download: () => ({ token: 'L1', fileName: 'meumod.jar' }),
+      add_local_inspect: () =>
+        inspected(
+          'L1',
+          report({
+            fileName: 'meumod.jar',
+            inPack: { path: 'mods/meumod.pw.toml', name: 'Meu Mod', sameFile: false },
+          }),
+        ),
+    });
+    await openAdd(url);
+    await paste('https://files.example.com/meumod.jar');
+    const list = await screen.findByRole(
+      'list',
+      { name: 'Arquivos para adicionar' },
+      { timeout: 10_000 },
+    );
+    expect(
+      within(list).getByText(
+        'Já existe no pack um arquivo com este nome (mods/meumod.pw.toml). Para usar o do link, remova o outro antes.',
+      ),
+    ).toBeDefined();
+    expect(within(list).queryByRole('button', { name: 'Adicionar pelo link' })).toBeNull();
+  });
+
   it('link direto com erro mostra o motivo e baixa de novo', async () => {
     let attempts = 0;
     const { url, backend } = setup(FABRIC, {

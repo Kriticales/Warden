@@ -82,6 +82,8 @@ export const adicionarArquivo = {
     mesmoArquivo: 'Este arquivo já está no pack ({{name}}).',
     mesmoNome:
       'Já existe no pack um arquivo com este nome ({{path}}). Renomeie o arquivo ou remova o outro antes.',
+    mesmoNomeLink:
+      'Já existe no pack um arquivo com este nome ({{path}}). Para usar o do link, remova o outro antes.',
   },
   lado: {
     desconhecido: 'Lado desconhecido — confira se é só de cliente.',
@@ -95,7 +97,8 @@ export const adicionarArquivo = {
   adicionado_other: '{{count}} arquivos adicionados ao pack.',
   erros: {
     changed: 'O arquivo {{name}} mudou depois de lido. Escolha o arquivo de novo.',
-    nameTaken: 'Já existe no pack um arquivo com o nome {{name}}.',
+    nameTaken:
+      'Já existe no pack um arquivo com o nome {{name}}. Remova o outro antes de adicionar este.',
     ignored:
       'A regra “{{rule}}” do .packwizignore não deixa {{name}} entrar no pack. Apague ou mude essa regra no arquivo .packwizignore, na pasta do pack, e tente de novo.',
     incompatible: '{{name}} não serve para este pack. Use “Adicionar mesmo assim” para continuar.',
