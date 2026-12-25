@@ -24,6 +24,7 @@ import type {
   GameState,
   KeyDifference,
 } from '../../lib/ipc/bindings';
+import { appErrorMessage } from '../../lib/ipc/errors';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
@@ -73,6 +74,8 @@ interface Options {
   differences?: Record<string, KeyDifference[]>;
   /** Resposta de `config_search`. */
   search?: Handler;
+  /** `config_revert` e `config_unmark_personal` falham. */
+  placesFail?: boolean;
 }
 
 function isBinary(options: Options, path: string): boolean {
@@ -84,6 +87,14 @@ function openConfigs(path: string, options: Options = {}) {
     'pack' | 'instance',
     Disk | null
   >;
+  const personal = ['options.txt'];
+  const outOfPack = (paths: string[]) => {
+    const before = Object.entries(disks.pack ?? {});
+    const left = before.filter(([path]) => !paths.includes(path));
+    disks.pack = Object.fromEntries(left);
+    return before.length - left.length;
+  };
+  const placesError = () => ipcError(makeAppError({ domain: 'project', code: 'CONFIG_NOT_FOUND' }));
   let treeFailures = 0;
   const tree = (args: Record<string, unknown>) => {
     if (options.treeErrorOnce && treeFailures === 0) {
@@ -105,7 +116,7 @@ function openConfigs(path: string, options: Options = {}) {
         if (options.overviewFails?.()) {
           return ipcError(makeAppError(undefined, { detail: 'disco' }));
         }
-        const overview = await overviewFromTree(tree, args.packId);
+        const overview = await overviewFromTree(tree, args.packId, personal);
         return {
           ...overview,
           files: overview.files.map((file) => {
@@ -125,10 +136,14 @@ function openConfigs(path: string, options: Options = {}) {
         }) satisfies ConfigComparison,
       ...(options.search ? { config_search: options.search } : {}),
       config_bring: () => ({ hash: 'x', size: 1, changed: true }),
-      config_revert: () => ({ hash: 'x', size: 1, changed: true }),
-      config_mark_personal: () => 0,
-      config_unmark_personal: () => true,
-      config_keep_personal_out: (args) => (args.paths as string[]).length,
+      config_revert: () =>
+        options.placesFail ? placesError() : { hash: 'x', size: 1, changed: true },
+      config_mark_personal: (args) => {
+        personal.push((args.path as string).toLowerCase());
+        return outOfPack([args.path as string]);
+      },
+      config_unmark_personal: () => (options.placesFail ? placesError() : true),
+      config_keep_personal_out: (args) => outOfPack(args.paths as string[]),
       config_tree: tree,
       config_read: (args) => {
         const disk = disks[args.origin as 'pack' | 'instance'] ?? {};
@@ -1035,7 +1050,7 @@ const DH_KEYS: KeyDifference[] = [
 ];
 
 /** Um pack testado: as configs do pack, as que o jogo criou e o options.txt pessoal. */
-function tested(path = '') {
+function tested(path = '', options: Options = {}) {
   return openConfigs(path, {
     pack: {
       [DH]: entry(DH_PACK),
@@ -1049,8 +1064,11 @@ function tested(path = '') {
     },
     differences: { [DH]: DH_KEYS },
     diff: false,
+    ...options,
   });
 }
+
+const PLACES_ERROR = appErrorMessage(makeAppError({ domain: 'project', code: 'CONFIG_NOT_FOUND' }));
 
 describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
   it('o teste local junta o pack, o que o jogo criou e as preferências pessoais; axe', async () => {
@@ -1321,5 +1339,29 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       expect(backend.callsOf('config_keep_personal_out')[0]?.args.paths).toEqual(['options.txt']);
     });
     await screen.findByText('1 arquivo saiu do pack e ficou guardado neste computador.');
+  });
+
+  it('"Voltar ao do pack" e "Manter no pack" que falham dizem o que aconteceu', async () => {
+    const user = userEvent.setup();
+    tested(`?origem=comparar&arquivo=${DH}`, {
+      pack: { [DH]: entry(DH_PACK), 'options.txt': entry('fov:70\n') },
+      placesFail: true,
+    });
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Voltar ssao.enableSsao ao do pack' },
+        { timeout: 10_000 },
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText(PLACES_ERROR)).toHaveLength(1);
+    });
+    await user.click(screen.getByRole('button', { name: 'Manter no pack' }));
+    await waitFor(() => {
+      expect(screen.getAllByText(PLACES_ERROR)).toHaveLength(2);
+    });
+    // A pergunta da migração continua, para tentar de novo.
+    expect(screen.getByRole('button', { name: 'Manter no pack' })).toBeDefined();
   });
 });

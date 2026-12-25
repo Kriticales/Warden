@@ -17,6 +17,7 @@ import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { showToast } from '../../../components/ui/toast';
 import type { PackId } from '../../../lib/ipc/bindings';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { useConfigOverview, useKeepPersonalOut, useUnmarkPersonal } from './api';
 
 /** Packs em que a pessoa escolheu "Agora não" nesta abertura do app. */
@@ -76,9 +77,12 @@ export function PersonalMigration({ packId }: { packId: PackId }) {
               disabled={busy}
               loading={unmark.isPending}
               onClick={() => {
-                void Promise.all(paths.map((path) => unmark.mutateAsync(path))).catch(() => {
-                  // O erro aparece no aviso padrão das ações; a faixa continua.
-                });
+                void Promise.all(paths.map((path) => unmark.mutateAsync(path))).catch(
+                  (error: unknown) => {
+                    // A faixa continua, para tentar de novo.
+                    showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
+                  },
+                );
               }}
             >
               {t('migracao.manter')}

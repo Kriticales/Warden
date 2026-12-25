@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { showToast } from '../../../components/ui/toast';
 import type { PackId, PlacedConfig } from '../../../lib/ipc/bindings';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { baseName } from '../model';
 import { useBring, useMarkPersonal, useRevert, useUnmarkPersonal } from './api';
 
@@ -54,18 +55,23 @@ export function usePlaceActions(packId: PackId): PlaceActions {
     );
   };
   const revert = (path: string, keys?: string[]) => {
-    setBusy(busyKey(path, keys));
-    revertMutation.mutate(
-      { path, keys: keys ?? null },
-      {
-        onSuccess: () => {
+    const key = busyKey(path, keys);
+    setBusy(key);
+    // Pela promessa, e não pelo `mutate`, que só avisa o fim da última chamada. O `config_revert`
+    // não abre operação: sem este aviso, a falha não apareceria em lugar nenhum.
+    revertMutation
+      .mutateAsync({ path, keys: keys ?? null })
+      .then(
+        () => {
           showToast({ kind: 'ok', title: t('faixa.voltouToast', { arquivo: baseName(path) }) });
         },
-        onSettled: () => {
-          setBusy(null);
+        (error: unknown) => {
+          showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
         },
-      },
-    );
+      )
+      .finally(() => {
+        setBusy((current) => (current === key ? null : current));
+      });
   };
 
   const dialogs = (
