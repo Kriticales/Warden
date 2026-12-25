@@ -161,14 +161,28 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
 .stack-6 > * + * { margin-top: var(--space-6); }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 
-/* Cabeçalho de página: título curto em pixel + uma linha que diz o que há ali + ações à direita */
-.pagehead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
+/* Cabeçalho de página: uma faixa só, com título curto em pixel, o resumo ao lado e as ações à
+   direita. O `border-image` leva a linha de baixo aos dois lados da área principal (que corta a
+   sobra) sem tirar o título da coluna de conteúdo. Falta de espaço: o resumo encolhe primeiro
+   (largura 0 que cresce); se título e ações ainda não couberem, as ações descem de linha, e com um
+   título que ocupa a linha toda o resumo também. */
+.pagehead {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
+  min-height: var(--size-page-head); padding-block: var(--space-2); margin-bottom: var(--space-5);
+  border-image: linear-gradient(var(--color-border), var(--color-border)) 0 0 1 / 0 0 var(--border-thin) / 0 100vw;
+}
+/* Encosta no topo da área principal, menos quando algo vem antes (a faixa da migração, um aviso). */
+.pagehead:first-child { margin-top: calc(-1 * var(--space-6)); }
+.pack-migrate + .content .pagehead:first-child { margin-top: 0; }
+.pagehead__line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); flex: 1 1 auto; min-width: 0; }
 .pagehead__title { font-family: var(--font-display); font-weight: var(--font-weight-semibold); font-size: var(--text-xl); line-height: var(--text-xl--line-height); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); }
 .pagehead__title--sans { font-family: var(--font-ui); font-weight: var(--font-weight-extrabold); letter-spacing: 0; text-shadow: none; }
+.pagehead__line .pagehead__title { min-width: 0; overflow-wrap: anywhere; }
 .pagehead__sub { margin-top: var(--space-1); color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--text-sm--line-height); max-width: 80ch; }
-.pagehead__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; }
-.pagehead > div:first-child { flex: 1 1 280px; min-width: 0; }
+.pagehead__line .pagehead__sub { flex: 1 1 0; width: 0; min-width: var(--space-16); max-width: none; margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pagehead__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; margin-left: auto; }
 .back-link { margin-bottom: var(--space-2); }
+.pagehead > .back-link { flex: 1 0 100%; margin-bottom: 0; }
 
 /* Painel: agrupa um bloco de conteúdo numa página. Sem sombra flutuante. */
 .panel { background: var(--color-surface-1); border: var(--border-thin) solid var(--color-border); padding: var(--space-4) var(--space-5); }

@@ -21,7 +21,7 @@ O dono mandou redesenhar algumas telas e pediu para trazer o resultado ao app "m
 
 - Uma faixa de 56 px (`--size-page-head`) encostada no topo da área principal: título, resumo na mesma linha, ações à direita e uma linha embaixo.
 - A linha atravessa a área principal inteira. O título continua alinhado à coluna de conteúdo, também em telas largas.
-- Quando falta espaço, o resumo encolhe primeiro, com reticências; o texto inteiro fica na dica (`title`) e no documento. Se título e ações ainda não couberem, as ações descem para uma segunda linha. Nenhuma ação some.
+- Quando falta espaço, o resumo encolhe primeiro, com reticências; o texto inteiro fica na dica (`title`) e no documento. Se título e ações ainda não couberem, as ações descem para uma segunda linha; com um título que ocupa a linha toda, o resumo também desce. Nenhuma ação some.
 - As propriedades do componente são as mesmas: nenhuma tela precisou mudar.
 
 ## Alternativas consideradas

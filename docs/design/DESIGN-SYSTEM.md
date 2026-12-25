@@ -154,6 +154,7 @@ Base de 4 px: `--space-1` (4) a `--space-16` (64): 4, 8, 12, 16, 20, 24, 32, 40,
 | Barra do app | `--size-topbar` | 56 px |
 | Cabeçalho do pack | `--size-pack-header` | 76 px (mais a faixa de avisos, quando há) |
 | Menu de seções | `--size-section-menu` | 208 px |
+| Cabeçalho de página | `--size-page-head` | 56 px (cresce quando as ações descem de linha) |
 | Rodapé | `--size-statusbar` | 30 px |
 | Painel lateral | `--size-drawer` | 440 px |
 | Diálogos | `--size-dialog-sm/md/lg` | 480 / 600 / 780 px |
@@ -340,7 +341,7 @@ Seguem a Alternativa A aprovada (ver `ESTRUTURA.md`):
 
 - **Nível do app:** barra do app (marca, onde você está, Configurações), conteúdo, rodapé com Tarefas. Sem menu lateral.
 - **Nível do pack:** cabeçalho fixo (← Meus packs, nome com “Editar informações”, Minecraft · loader · versão, Salvar versão · N alterações, ▶ Testar ▾); menu de 6 seções à esquerda; conteúdo; rodapé. Os **avisos do momento** (mudanças do teste para revisar, pack mudou durante o teste) ficam numa faixa dentro do cabeçalho, logo abaixo da linha principal, e só aparecem quando existem (ver §8).
-- **Cabeçalho de página:** título curto em pixel, uma linha dizendo o que há ali, ações à direita. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
+- **Cabeçalho de página:** uma faixa no topo da área principal, com título curto em pixel, o resumo ao lado, ações à direita e uma linha embaixo que atravessa a área toda (ADR-0160). Sem espaço, o resumo é cortado com reticências (inteiro na dica) e, se ainda faltar, as ações descem de linha. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
 - **Teste:** é um modo, não uma seção (nenhum item do menu acende). Título, etapas sempre visíveis, conteúdo da etapa.
 - **Larguras:** de 1024 a 1180 px a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela).
 - **Página de descoberta (D4):** tela cheia dentro do pack, menu de seções recolhido para ícones, três colunas (filtros, resultados, pré-visualização). A pré-visualização é uma página rolável com índice de âncoras, não abas. Com um modpack aberto, os filtros saem e o painel do modpack cresce. Seleção múltipla com barra fixa “Adicionar N ao pack”.

@@ -231,6 +231,11 @@
       ["Nada para salvar", { unsaved: 0 }],
     ].map(([l, o], i) => `<div><div class="t-caps t-3" style="margin-bottom:6px">${l}</div><div class="gx-pack-demo" style="padding-top:2px">${packHeader(Object.assign({ name: "Vale Sereno", mc: "1.20.1", loader: "Forge 47.3.0", version: "1.4.2", menuId: "gx-ph" + i }, o))}</div></div>`).join("")}</div>`);
 
+  const PAGEHEAD = (title, sub, actions) => `<div class="app__main" style="border:1px solid var(--color-border);padding-bottom:0"><div class="content"><div class="pagehead"><div class="pagehead__line"><h3 class="pagehead__title" style="margin:0">${title}</h3><p class="pagehead__sub" title="${sub}">${sub}</p></div>${actions ? `<div class="pagehead__actions">${actions}</div>` : ""}</div></div></div>`;
+  sec("pagehead", "Componentes", "Cabeçalho de página",
+    "Uma faixa no topo da área principal: título em pixel, o resumo ao lado, as ações à direita e uma linha que atravessa a área toda. Sem espaço, o resumo corta com reticências (inteiro na dica); se ainda não couber, as ações descem para a segunda linha.",
+    `<div class="stack-3">${PAGEHEAD("Mods", "128 itens: 120 mods, 5 resource packs e 3 shaders.", btn("Verificar atualizações", { icon: "refresh-cw" }) + btn("Adicionar", { variant: "primary", icon: "plus" }))}${PAGEHEAD("Histórico", "Salvar versão guarda o pack só neste computador. Os jogadores só recebem as versões que você publica.", "")}</div>`);
+
   sec("app", "Componentes", "Barra do app e rodapé",
     "Nível do app: só a marca, onde você está e Configurações. Nada de menu lateral. O rodapé tem o indicador de Tarefas em todas as telas.",
     `<div class="stack-3"><div class="gx-pack-demo">${topbar({})}</div><div class="gx-pack-demo">${topbar({ back: ["Meus packs"], where: "Criar pack", noSettings: true })}</div>

@@ -180,11 +180,11 @@ Coluna “Classes” = classes de `components.css` que o componente aplica. Colu
 | Faixa | O que muda |
 |---|---|
 | ≥ 1181 px | Padrão: menu de seções 208 px (em qualquer largura); conteúdo até 1180 px; padding 32 px |
-| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna. As telas em colunas (Configs, Adicionar, Sensor Sculk) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
+| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna; só a linha de baixo atravessa a área principal inteira (ADR-0160). As telas em colunas (Configs, Adicionar, Sensor Sculk) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
 | 1024 a 1180 px | Descrição do mod até 210 px; “Salvar versão · 5” (sem a palavra “alterações”, que continua no `aria-label`); padding 20 px; busca da lista 220 px |
 | < 1024 px | Não suportado: a janela tem mínimo de 1024 × 640 (configurar no `tauri.conf.json`) |
 
-Estrutura de altura: barra do app 56 px ou cabeçalho do pack 76 px (+ ~36 px da faixa de avisos) / conteúdo com rolagem própria / rodapé 30 px. O menu de seções rola sozinho se a janela for baixa.
+Estrutura de altura: barra do app 56 px ou cabeçalho do pack 76 px (+ ~36 px da faixa de avisos) / cabeçalho de página 56 px, que rola com o conteúdo / conteúdo com rolagem própria / rodapé 30 px. O menu de seções rola sozinho se a janela for baixa.
 
 Tabelas sempre dentro de `.tablewrap` (rola dentro, nunca a página).
 
