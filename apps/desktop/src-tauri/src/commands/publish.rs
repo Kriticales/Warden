@@ -15,7 +15,7 @@
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -30,28 +30,29 @@ use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::{AddSource as _, ChannelPolicy};
 use warden_project::dedup::{Identity as DedupIdentity, same_project};
 use warden_project::hygiene::HygieneFinding;
-use warden_project::meta::read_meta;
+use warden_project::meta::{PackMeta, read_meta};
 use warden_project::search::modrinth::{hit_compatible, modrinth_query};
 use warden_project::search::{PackTarget, ProjectKind, SearchSort, SourceQuery};
 use warden_project::side::SideChoice;
 use warden_secrets::{SecretKind, SecretString};
-use warden_versioning::github::GithubClient;
 use warden_versioning::publish::{
-    PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest, PublishTree,
-    Published, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
+    self, PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest,
+    PublishTree, Published, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
 };
-use warden_versioning::{FileNames, Identity, PackRepo, Snapshot, changelog};
+use warden_versioning::{
+    ChangeSet, FileNames, Identity, PackRepo, changelog, parse_version, tag_name,
+};
 
 use crate::commands::github::{GithubLinkView, StoredLink, client, stored_link};
 use crate::commands::inventory::{self, notify_changed, pack_root};
 use crate::commands::versioning::{self, moment_now};
 use crate::error::AppError;
 use crate::events::PackArea;
-use crate::operations::OperationKind;
+use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
 
 /// "Publicar versão" (gaveta de Tarefas).
-const PUBLISH_RUN: OperationKind = OperationKind::new("publish.run");
+pub(crate) const PUBLISH_RUN: OperationKind = OperationKind::new("publish.run");
 
 /// Uma troca possível pelo Modrinth.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -667,48 +668,47 @@ fn checks(
     ])
 }
 
-/// Notas geradas desde a última versão publicada (CA-T18-05), com o recado no topo. O git é
-/// lido com a trava de leitura (`lock`; `None` para quem já está com a de escrita); os nomes
-/// do Modrinth vêm depois, com ela solta.
-async fn release_notes(
-    state: &AppState,
-    lock: versioning::ReadLock<'_>,
+/// Trabalho no histórico do pack, fora do executor. A trava é de quem chama.
+async fn history<T: Send + 'static>(
     root: &Path,
-    version: &str,
-    player_notes: &str,
-) -> Result<(Option<String>, String), AppError> {
-    let (last_published, mut changes) = {
-        let _lock = versioning::read_lock(lock).await;
-        let (root, version) = (root.to_path_buf(), version.to_owned());
-        tauri::async_runtime::spawn_blocking(move || -> Result<_, AppError> {
-            let repo = PackRepo::open(&root).map_err(domain)?;
-            let last_published = repo.last_published().map_err(domain)?;
-            let base = repo.publication_base().map_err(domain)?;
-            let changes = repo
-                .changes(&base, &Snapshot::Version(version), &FileNames)
-                .map_err(domain)?;
-            Ok((last_published, changes))
-        })
+    what: &str,
+    work: impl FnOnce(&Path) -> warden_versioning::Result<T> + Send + 'static,
+) -> Result<T, AppError> {
+    let root = root.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || work(&root))
         .await
-        .map_err(|error| AppError::internal(format!("notas da versão: {error}")))??
-    };
-    changes.resolve_version_names(&versioning::modrinth_names(Some(&state.modrinth), &changes).await);
-    Ok((
-        last_published.map(|v| v.to_string()),
-        changelog::render_body(player_notes, &changes),
-    ))
+        .map_err(|error| AppError::internal(format!("{what}: {error}")))?
+        .map_err(domain)
+}
+
+/// O que o histórico diz para as notas: a última versão publicada e o que mudou desde ela
+/// (CA-T18-05).
+struct NotesBase {
+    last_published: Option<String>,
+    changes: ChangeSet,
+}
+
+fn read_notes(repo: &PackRepo, version: &str) -> warden_versioning::Result<NotesBase> {
+    Ok(NotesBase {
+        last_published: repo.last_published()?.map(|version| version.to_string()),
+        changes: repo.publication_changes(version, &FileNames)?,
+    })
+}
+
+/// O texto das notas, com o recado no topo. Os nomes das versões vêm do Modrinth: chamar sem a
+/// trava do pack.
+async fn write_notes(state: &AppState, mut changes: ChangeSet, player_notes: &str) -> String {
+    let names = versioning::modrinth_names(Some(&state.modrinth), &changes).await;
+    changes.resolve_version_names(&names);
+    changelog::render_body(player_notes, &changes)
 }
 
 async fn check_publishable(root: &Path, version: &str) -> Result<(), AppError> {
-    let (root, version) = (root.to_path_buf(), version.to_owned());
-    tauri::async_runtime::spawn_blocking(move || {
-        PackRepo::open(&root)
-            .and_then(|repo| repo.check_publishable(&version))
-            .map(|_| ())
-            .map_err(domain)
+    let version = version.to_owned();
+    history(root, "conferir a versão", move |root| {
+        PackRepo::open(root)?.check_publishable(&version).map(drop)
     })
     .await
-    .map_err(|error| AppError::internal(format!("conferir a versão: {error}")))?
 }
 
 /// O diálogo "Publicar a versão X para os jogadores": avisos, bloqueios, notas e a situação
@@ -723,21 +723,27 @@ pub(crate) async fn publish_plan(
     plan_impl(&state, &inventory::packwiz(&state)?, pack_id, version).await
 }
 
-/// As leituras locais (o histórico e a árvore da versão) ficam com a trava de leitura do pack;
-/// as consultas à CurseForge, ao Modrinth e ao GitHub vêm depois, com ela solta, para uma
-/// resposta lenta ou parada não segurar o Salvar versão nem o resto do pack (ARCHITECTURE §15).
-async fn plan_impl(
+/// As leituras do disco e do histórico ficam com a trava de leitura do pack; a CurseForge, o
+/// Modrinth e o GitHub vêm depois, sem trava nenhuma (ADR-0078): uma resposta lenta não segura o
+/// pack, a versão final nem a Lixeira.
+///
+/// O estado publicado é lido também com a trava de publicação, para não ver uma publicação pela
+/// metade: com o envio no GitHub e ainda sem o registro daqui, pareceria que o GitHub mudou por
+/// fora. Outra publicação ainda pode acontecer entre essa leitura e a consulta; por isso uma
+/// divergência é conferida uma segunda vez, com o estado relido.
+pub(crate) async fn plan_impl(
     state: &AppState,
     packwiz: &Packwiz,
     pack_id: PackId,
     version: String,
 ) -> Result<PublishPlan, AppError> {
-    let root = pack_root(state, pack_id)?;
     let cancel = CancellationToken::new();
-    let tree = {
+    let (root, tree) = {
         let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
         check_publishable(&root, &version).await?;
-        version_tree(state, packwiz, &root, &version, &cancel).await?
+        let tree = version_tree(state, packwiz, &root, &version, &cancel).await?;
+        (root, tree)
     };
     let context = PublishContext {
         root: &root,
@@ -746,23 +752,40 @@ async fn plan_impl(
         cancel: &cancel,
     };
     let findings = run_checks(&checks(state, pack_id, tree.hygiene.clone())?, &context).await;
-    let (last_published, notes) =
-        release_notes(state, Some((&state.locks, pack_id)), &root, &version, "").await?;
     let link = stored_link(state, pack_id)?;
     let token_configured = state.secrets.status()?.github;
-    let remote = match (&link, token_configured) {
-        (Some(link), true) => Some(
-            warden_versioning::publish::remote_status(
-                &client(state).await?,
-                &root,
-                &link.repo(),
-                &cancel,
-            )
-            .await
-            .map_err(domain)?,
-        ),
+    let github = match &link {
+        Some(link) if token_configured => Some((client(state).await?, link.repo())),
         _ => None,
     };
+    let mut checked_again = false;
+    let (base, remote) = loop {
+        let (base, line_tip) = {
+            let _publishing = state.locks.publishing(pack_id).await;
+            let _lock = state.locks.read(pack_id).await;
+            let version = version.clone();
+            let root = pack_root(state, pack_id)?;
+            history(&root, "estado da publicação", move |root| {
+                let repo = PackRepo::open(root)?;
+                repo.check_publishable(&version)?;
+                Ok((read_notes(&repo, &version)?, repo.publish_line_tip()?))
+            })
+            .await?
+        };
+        let Some((client, repo)) = &github else {
+            break (base, None);
+        };
+        let remote = publish::read_remote(client, repo, &cancel)
+            .await
+            .map_err(domain)?
+            .status(line_tip);
+        if remote.in_sync || checked_again {
+            break (base, Some(remote));
+        }
+        checked_again = true;
+    };
+    let last_published = base.last_published;
+    let notes = write_notes(state, base.changes, "").await;
     Ok(PublishPlan {
         version,
         last_published,
@@ -790,75 +813,138 @@ pub(crate) async fn publish_run(
     request: PublishRunRequest,
 ) -> Result<Published, AppError> {
     let operation = state.operations.start(PUBLISH_RUN, Some(pack_id), false);
-    let result = async {
-        let _lock = state.locks.write_for(pack_id, &operation).await;
-        let root = pack_root(&state, pack_id)?;
-        let when = moment_now(request.utc_offset_minutes)?;
-        let link = stored_link(&state, pack_id)?
-            .ok_or_else(|| domain(warden_versioning::Error::GithubNotLinked))?;
-        check_publishable(&root, &request.version).await?;
-        let cancel = operation.token().clone();
-        let tree = version_tree(
-            &state,
-            &inventory::packwiz(&state)?,
-            &root,
-            &request.version,
-            &cancel,
-        )
-        .await?;
-        if let Some(found) = scan_secrets(&tree.files, &stored_secrets(&state)).first() {
-            return Err(domain(warden_versioning::Error::PublishSecretFound {
-                path: found.path.clone(),
-                line: found.line,
-            }));
-        }
-        if !tree.hygiene.is_empty() {
-            return Err(domain(warden_versioning::Error::PublishBlocked {
-                count: tree.hygiene.len(),
-            }));
-        }
-        // Já com a trava de escrita: as notas leem o git sem pedir a de leitura.
-        let (_, notes) =
-            release_notes(&state, None, &root, &request.version, &request.player_notes).await?;
-        let client = client(&state).await?;
-        let login = client.user(Some(&cancel)).await.map_err(domain)?;
-        let meta = read_meta(&root).map_err(|error| AppError::from_domain(&error))?;
-        let identity = Identity::for_pack(&meta.author, Some(&login));
-        let publish_request = PublishRequest {
-            version: &request.version,
-            tree: &tree.files,
-            notes: &notes,
-            pack_name: &meta.name,
-            identity: &identity,
-            when,
-        };
-        publish_with(
-            &client,
-            &root,
-            &link,
-            &publish_request,
-            request.replace_remote.as_ref(),
-            &cancel,
-        )
-        .await
-    }
-    .await;
+    let result = run_impl(&state, &operation, pack_id, &request).await;
     // A versão passa a "publicada" também com a Release pendente.
     notify_changed(&app, pack_id, vec![PackArea::History]);
     operation.finish(result)
 }
 
-async fn publish_with(
-    client: &GithubClient,
-    root: &Path,
-    link: &StoredLink,
-    request: &PublishRequest<'_>,
-    replace: Option<&ReplaceRemote>,
-    cancel: &CancellationToken,
+/// O que uma publicação lê do pack antes de ir à rede.
+struct VersionToPublish {
+    root: PathBuf,
+    link: StoredLink,
+    tree: PublishTree,
+    changes: ChangeSet,
+    meta: PackMeta,
+}
+
+/// Lê e confere a versão, com a trava de leitura. Nada bloqueado passa daqui.
+async fn read_version(
+    state: &AppState,
+    operation: &OperationHandle,
+    pack_id: PackId,
+    version: &str,
+) -> Result<VersionToPublish, AppError> {
+    let _lock = state.locks.read_for(pack_id, operation).await;
+    let root = pack_root(state, pack_id)?;
+    let link = linked(state, pack_id)?;
+    check_publishable(&root, version).await?;
+    let packwiz = inventory::packwiz(state)?;
+    let tree = version_tree(state, &packwiz, &root, version, operation.token()).await?;
+    if let Some(found) = scan_secrets(&tree.files, &stored_secrets(state)).first() {
+        return Err(domain(warden_versioning::Error::PublishSecretFound {
+            path: found.path.clone(),
+            line: found.line,
+        }));
+    }
+    if !tree.hygiene.is_empty() {
+        return Err(domain(warden_versioning::Error::PublishBlocked {
+            count: tree.hygiene.len(),
+        }));
+    }
+    let meta = read_meta(&root).map_err(|error| AppError::from_domain(&error))?;
+    let version = version.to_owned();
+    let base = history(&root, "notas da versão", move |root| {
+        read_notes(&PackRepo::open(root)?, &version)
+    })
+    .await?;
+    Ok(VersionToPublish {
+        root,
+        link,
+        tree: tree.files,
+        changes: base.changes,
+        meta,
+    })
+}
+
+/// As etapas de uma publicação (ADR-0078). A trava de publicação fica do começo ao fim, para
+/// duas publicações do mesmo pack não correrem juntas; a do pack, só nas etapas locais.
+///
+/// A pasta e o repositório são os da primeira etapa: pedidos de novo depois do envio, o registro
+/// falharia se a pessoa tivesse retirado o pack da lista, com a versão já no ar.
+pub(crate) async fn run_impl(
+    state: &AppState,
+    operation: &OperationHandle,
+    pack_id: PackId,
+    request: &PublishRunRequest,
 ) -> Result<Published, AppError> {
-    warden_versioning::publish::publish(client, root, &link.repo(), request, replace, cancel)
+    let _publishing = state.locks.publishing_for(pack_id, operation).await;
+    let cancel = operation.token();
+    let when = moment_now(request.utc_offset_minutes)?;
+    let VersionToPublish {
+        root,
+        link,
+        tree,
+        changes,
+        meta,
+    } = read_version(state, operation, pack_id, &request.version).await?;
+
+    let notes = write_notes(state, changes, &request.player_notes).await;
+    let client = client(state).await?;
+    let login = client.user(Some(cancel)).await.map_err(domain)?;
+    let remote = publish::read_remote(&client, &link.repo(), cancel)
         .await
-        .map_err(domain)
+        .map_err(domain)?;
+
+    let ready = {
+        let _lock = state.locks.read_for(pack_id, operation).await;
+        let version = request.version.clone();
+        let replace = request.replace_remote.clone();
+        // Só grava objetos soltos: nenhuma referência muda até o registro.
+        history(&root, "montar a publicação", move |root| {
+            let publish_request = PublishRequest {
+                version: &version,
+                tree: &tree,
+                notes: &notes,
+                pack_name: &meta.name,
+                identity: &Identity::for_pack(&meta.author, Some(&login)),
+                when,
+            };
+            publish::prepare(root, &remote, &publish_request, replace.as_ref())
+        })
+        .await?
+    };
+
+    publish::send(&client, &ready, cancel)
+        .await
+        .map_err(domain)?;
+
+    // Daqui em diante a versão está no ar.
+    let ready = {
+        let _lock = state.locks.write_for(pack_id, operation).await;
+        history(&root, "registrar a publicação", move |root| {
+            publish::record_publication(root, &ready)?;
+            Ok(ready)
+        })
+        .await?
+    };
+
+    let release = publish::create_release(&client, &ready)
+        .await
+        .map_err(domain)?;
+
+    let _lock = state.locks.write_for(pack_id, operation).await;
+    let version = ready.publication().version.clone();
+    history(&root, "registrar a Release", move |root| {
+        publish::record_release(root, &version)
+    })
+    .await?;
+    Ok(ready.into_published(&client, release))
+}
+
+/// O repositório do pack. Erro `GITHUB_NOT_LINKED` se não houver.
+fn linked(state: &AppState, pack_id: PackId) -> Result<StoredLink, AppError> {
+    stored_link(state, pack_id)?.ok_or_else(|| domain(warden_versioning::Error::GithubNotLinked))
 }
 
 /// "Tentar de novo" de uma versão publicada com a Release pendente: cria só a Release.
@@ -870,16 +956,50 @@ pub(crate) async fn publish_retry_release(
     pack_id: PackId,
     version: String,
 ) -> Result<Published, AppError> {
-    let _lock = state.locks.write(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    let link = stored_link(&state, pack_id)?
-        .ok_or_else(|| domain(warden_versioning::Error::GithubNotLinked))?;
-    let client = client(&state).await?;
-    let result = warden_versioning::publish::retry_release(&client, &root, &link.repo(), &version)
-        .await
-        .map_err(domain);
+    let result = retry_release_impl(&state, pack_id, &version).await;
     notify_changed(&app, pack_id, vec![PackArea::History]);
     result
+}
+
+/// Como [`run_impl`]: a trava de publicação do começo ao fim, e a do pack só para ler as notas
+/// gravadas na publicação e para registrar a Release.
+pub(crate) async fn retry_release_impl(
+    state: &AppState,
+    pack_id: PackId,
+    version: &str,
+) -> Result<Published, AppError> {
+    let _publishing = state.locks.publishing(pack_id).await;
+    let version = parse_version(version).map_err(domain)?;
+    let (root, repo, (name, notes)) = {
+        let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
+        let repo = linked(state, pack_id)?.repo();
+        let version = version.clone();
+        let text = history(&root, "ler a publicação", move |root| {
+            PackRepo::open(root)?.published_release_text(&version)
+        })
+        .await?;
+        (root, repo, text)
+    };
+
+    let client = client(state).await?;
+    let release = client
+        .create_release(&repo, &tag_name(&version), &name, &notes)
+        .await
+        .map_err(domain)?;
+
+    let published = Published {
+        version: version.to_string(),
+        pack_link: client.endpoints().pack_link(&repo),
+        release,
+        notes,
+    };
+    let _lock = state.locks.write(pack_id).await;
+    history(&root, "registrar a Release", move |root| {
+        publish::record_release(root, &version)
+    })
+    .await?;
+    Ok(published)
 }
 
 #[cfg(test)]

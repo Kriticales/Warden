@@ -620,19 +620,27 @@ pub(crate) async fn version_set_final(
     version: String,
     is_final: bool,
 ) -> Result<(), AppError> {
-    let result = async {
-        let _lock = state.locks.write(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
-        blocking(move || {
-            let repo = PackRepo::open(&root)?;
-            repo.check_writable()?;
-            repo.set_final(&version, is_final)
-        })
-        .await
-    }
-    .await;
+    let result = set_final_impl(&state, pack_id, version, is_final).await;
     notify_changed(&app, pack_id, vec![PackArea::History]);
     result
+}
+
+pub(crate) async fn set_final_impl(
+    state: &AppState,
+    pack_id: PackId,
+    version: String,
+    is_final: bool,
+) -> Result<(), AppError> {
+    // Uma versão desmarcada no meio do envio iria ao ar sem ser final. Sempre antes da do pack.
+    let _publishing = state.locks.publishing(pack_id).await;
+    let _lock = state.locks.write(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    blocking(move || {
+        let repo = PackRepo::open(&root)?;
+        repo.check_writable()?;
+        repo.set_final(&version, is_final)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------------------

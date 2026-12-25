@@ -19,6 +19,7 @@ use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz::{IndexEntry, Loader, Metafile, ModrinthFile, PackIndex, PackManifest, Side};
 use warden_packwiz_cli::Packwiz;
 use warden_secrets::SecretKind;
+use warden_versioning::github::GithubEndpoints;
 
 use super::gate::NetGate;
 use crate::commands::inventory::pack_root;
@@ -62,6 +63,19 @@ pub(crate) fn java_on_gate(state: &mut AppState, gate: &NetGate) {
         Arc::new(ProcessProbe::default()),
     )
     .unwrap();
+}
+
+/// Aponta o GitHub para o portão, com um token no cofre de teste: a API em `/github/`, o servidor
+/// git em `/git/` e os arquivos crus em `/raw/`.
+pub(crate) fn github_on_gate(state: &mut AppState, gate: &NetGate) {
+    let endpoints = GithubEndpoints::new(
+        &gate.url("/github/"),
+        &gate.url("/git/"),
+        &gate.url("/raw/"),
+    );
+    state.github_endpoints = Some(endpoints.unwrap());
+    let token = SecretString::from("ghp_tokenDoPortao00000000000000000000");
+    state.secrets.set(SecretKind::Github, &token).unwrap();
 }
 
 /// Troca o Java e o jogo pelos simulados: o caso passa por eles sem rede e sem abrir nada. O

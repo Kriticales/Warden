@@ -4,12 +4,15 @@
 //! paralelo; mutações são exclusivas e entram em fila, na ordem de chegada (o `RwLock` do Tokio
 //! é justo). Packs diferentes nunca esperam um pelo outro. Enquanto espera, a operação aparece
 //! em Tarefas como "Aguardando outra operação neste pack".
+//!
+//! A publicação no GitHub tem uma trava à parte ([`PackLocks::publishing`]), sempre pega antes
+//! da do pack.
 
 use std::collections::HashMap;
 use std::panic::Location;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use warden_core::PackId;
 use warden_core::lock_watch::{self, Access, Hold};
 use warden_project::watch::{WriteLedger, WriteScope};
@@ -36,6 +39,24 @@ pub struct PackWriteGuard {
     _scope: WriteScope,
 }
 
+/// Trava de publicação de um pack (solta ao sair de escopo). Não prende o pack: só quem também
+/// a pede.
+#[derive(Debug)]
+pub struct PublishingGuard {
+    _lock: OwnedMutexGuard<()>,
+}
+
+/// As travas de um tipo, por pack.
+type LockMap<L> = Mutex<HashMap<PackId, Arc<L>>>;
+
+/// A trava de um pack. Esquece as que ninguém usa (só o mapa as guarda), para o mapa não crescer
+/// com packs fechados.
+fn lock_of<L: Default>(map: &LockMap<L>, pack: PackId) -> Arc<L> {
+    let mut locks = map.lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|id, lock| *id == pack || Arc::strong_count(lock) > 1);
+    Arc::clone(locks.entry(pack).or_default())
+}
+
 /// As travas de todos os packs.
 ///
 /// Com uma guarda na mão, nada de rede nem de espera por uma pessoa (ADR-0078). As cinco formas
@@ -44,7 +65,8 @@ pub struct PackWriteGuard {
 /// muda nada: `state.locks.read(pack_id).await`.
 #[derive(Debug, Default)]
 pub struct PackLocks {
-    locks: Mutex<HashMap<PackId, Arc<RwLock<()>>>>,
+    locks: LockMap<RwLock<()>>,
+    publishing: LockMap<tokio::sync::Mutex<()>>,
     ledger: WriteLedger,
 }
 
@@ -86,11 +108,7 @@ impl PackLocks {
     }
 
     fn lock_for(&self, pack: PackId) -> Arc<RwLock<()>> {
-        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
-        // Esquece as travas que ninguém usa (só o mapa as guarda), para o mapa não crescer
-        // com packs fechados.
-        locks.retain(|id, lock| *id == pack || Arc::strong_count(lock) > 1);
-        Arc::clone(locks.entry(pack).or_default())
+        lock_of(&self.locks, pack)
     }
 
     /// Trava de leitura.
@@ -185,6 +203,52 @@ impl PackLocks {
             let guard = lock.write_owned().await;
             operation.set_waiting_for_lock(false);
             self.write_guard(pack, guard, at)
+        }
+    }
+
+    /// Trava de publicação: duas publicações do mesmo pack nunca correm juntas, e o que muda o
+    /// estado publicado ou a pasta do pack espera a publicação em curso.
+    ///
+    /// **Ordem fixa: esta antes da trava do pack, nunca o contrário.** Só publicar e "Tentar de
+    /// novo" a Release a seguram durante a rede; o detector não a vigia (ADR-0078, item 3).
+    pub async fn publishing(&self, pack: PackId) -> PublishingGuard {
+        PublishingGuard {
+            _lock: lock_of(&self.publishing, pack).lock_owned().await,
+        }
+    }
+
+    /// [`Self::publishing`] para uma operação: se precisar esperar, a operação aparece como
+    /// aguardando.
+    pub async fn publishing_for(
+        &self,
+        pack: PackId,
+        operation: &OperationHandle,
+    ) -> PublishingGuard {
+        let lock = lock_of(&self.publishing, pack);
+        if let Ok(guard) = Arc::clone(&lock).try_lock_owned() {
+            return PublishingGuard { _lock: guard };
+        }
+        operation.set_waiting_for_lock(true);
+        let guard = lock.lock_owned().await;
+        operation.set_waiting_for_lock(false);
+        PublishingGuard { _lock: guard }
+    }
+
+    /// Termina quando há alguém esperando a trava de publicação deste pack (testes).
+    #[cfg(test)]
+    pub(crate) async fn publishing_awaited(&self, pack: PackId) {
+        // O mapa, quem está com a trava e quem a espera: um `Arc` cada.
+        let awaited = || {
+            let locks = self
+                .publishing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            locks
+                .get(&pack)
+                .is_some_and(|lock| Arc::strong_count(lock) > 2)
+        };
+        while !awaited() {
+            tokio::task::yield_now().await;
         }
     }
 
@@ -483,6 +547,49 @@ mod tests {
         let held = locks.read(PackId::new()).await;
         assert!(locks.tracked() <= 2, "{} travas guardadas", locks.tracked());
         drop(held);
+    }
+
+    /// f-versoes-exportar-2: duas publicações do mesmo pack não correm juntas; o pack e os outros
+    /// packs continuam livres, e quem espera aparece como aguardando.
+    #[tokio::test]
+    async fn publicacao_e_uma_por_pack_e_nao_prende_o_pack() {
+        let locks = PackLocks::new();
+        let (registry, _notices) = channel_registry();
+        let pack = PackId::new();
+        let held = locks.publishing(pack).await;
+        drop(
+            futures_poll_once(&mut Box::pin(locks.write(pack)))
+                .await
+                .unwrap(),
+        );
+        drop(
+            futures_poll_once(&mut Box::pin(locks.publishing(PackId::new())))
+                .await
+                .unwrap(),
+        );
+
+        let operation = registry.start(KIND, Some(pack), false);
+        let state = || registry.get(operation.id()).unwrap().state;
+        let mut second = Box::pin(locks.publishing_for(pack, &operation));
+        assert!(futures_poll_once(&mut second).await.is_none());
+        assert_eq!(state(), OperationState::WaitingForLock);
+        drop(held);
+        let guard = futures_poll_once(&mut second)
+            .await
+            .expect("a segunda publicação não entrou depois da primeira");
+        assert_eq!(state(), OperationState::Running);
+        drop(guard);
+        drop(second);
+        operation.finish(Ok(())).unwrap();
+    }
+
+    #[tokio::test]
+    async fn travas_de_publicacao_sem_uso_sao_esquecidas() {
+        let locks = PackLocks::new();
+        for _ in 0..10 {
+            drop(locks.publishing(PackId::new()).await);
+        }
+        assert_eq!(locks.publishing.lock().unwrap().len(), 1);
     }
 
     /// A-05: enquanto a trava de escrita existe, o vigia trata o pack como em escrita do

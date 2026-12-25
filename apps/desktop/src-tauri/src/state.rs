@@ -68,6 +68,9 @@ pub struct AppState {
     /// memória, mostrado uma vez em Configurações → Chaves e contas).
     pub(crate) env_migration:
         std::sync::Mutex<Option<crate::commands::secrets::EnvMigrationNotice>>,
+    /// Endereços do GitHub num teste (`None`: os oficiais).
+    #[cfg(test)]
+    pub(crate) github_endpoints: Option<warden_versioning::github::GithubEndpoints>,
 }
 
 impl AppState {
@@ -155,6 +158,8 @@ impl AppState {
                 ai: crate::commands::ai::AiHub::default(),
                 key_checks,
                 env_migration: std::sync::Mutex::new(env_migration),
+                #[cfg(test)]
+                github_endpoints: None,
             },
             outcome,
         ))

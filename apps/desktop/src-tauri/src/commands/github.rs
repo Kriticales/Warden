@@ -126,6 +126,11 @@ pub(crate) async fn client(state: &AppState) -> Result<GithubClient, AppError> {
     let token = tauri::async_runtime::spawn_blocking(move || secrets.require(SecretKind::Github))
         .await
         .map_err(|error| AppError::internal(format!("leitura do token: {error}")))??;
+    // O GitHub simulado dos testes, com o mesmo cliente do app.
+    #[cfg(test)]
+    if let Some(endpoints) = &state.github_endpoints {
+        return Ok(GithubClient::new(http()?, endpoints.clone(), token));
+    }
     client_with(token)
 }
 
@@ -242,19 +247,24 @@ pub(crate) async fn github_setup(
     Ok(link)
 }
 
-async fn setup_impl(
+pub(crate) async fn setup_impl(
     state: &AppState,
     client: &GithubClient,
     pack_id: PackId,
     setup: &GithubSetup,
 ) -> Result<GithubLinkView, AppError> {
-    let root = pack_root(state, pack_id)?;
+    // O pack precisa existir antes de qualquer mudança no GitHub.
+    pack_root(state, pack_id)?;
     let info = match setup {
         GithubSetup::Create { name, private } => {
             let name = name.trim();
             validate_repo_name(name).map_err(domain)?;
+            let description = {
+                let _lock = state.locks.read(pack_id).await;
+                let root = pack_root(state, pack_id)?;
+                manifest(&root).map(|m| m.name).unwrap_or_default()
+            };
             let login = client.user(None).await.map_err(domain)?;
-            let description = manifest(&root).map(|m| m.name).unwrap_or_default();
             client
                 .create_repo(&login, name, *private, &description)
                 .await

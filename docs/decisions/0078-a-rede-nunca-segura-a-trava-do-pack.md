@@ -32,6 +32,12 @@ Se algo usado mudou, nada é gravado e o erro é `PACK_CHANGED_MEANWHILE`. A ope
 
 A publicação ganha uma trava própria por pack, sempre pega **antes** da trava do pack, nunca o contrário. Só `publish_run` e `publish_retry_release` a seguram durante a rede, de propósito: duas publicações do mesmo pack não correm juntas. A prévia de publicar a pega só para ler o estado local. O detector não vigia essa trava.
 
+Publicar pega a trava do pack em quatro momentos curtos: a leitura da versão (com a árvore, os metadados e as mudanças das notas), a montagem da publicação e, com a escrita, o registro da publicação e o da Release. A montagem corre com a **leitura**, embora grave: só cria objetos soltos no git, e nenhuma referência muda até o registro.
+
+Durante um envio, que pode levar até 15 minutos, esperam por ele só outra publicação do mesmo pack, "Tentar de novo" a Release, marcar ou desmarcar a versão final, mandar o pack para a Lixeira e a leitura do estado publicado na prévia. É a espera que o pack inteiro tinha antes. Só publicar aparece em Tarefas como aguardando: as outras não são operações.
+
+A prévia não segura trava nenhuma na rede. Por isso, outra publicação pode chegar ao GitHub entre a leitura local e a consulta, e pareceria que o GitHub mudou por fora. Quando há divergência, a prévia relê o estado local (esperando a publicação em curso) e consulta mais uma vez; vale a segunda resposta.
+
 ### 4. O hash esperado
 
 O hash que a transação confere (ARCHITECTURE §6.5) passa a ser o da **releitura sob a escrita**, e não o de quando o plano foi feito.
@@ -87,11 +93,11 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 | 21 | argumentos do jogo e do servidor simulados (`test_session/fake.rs`, `FakeServer`) | arquivo de apoio dos testes; não existe na versão final |
 | 22 | `labels_for`, em `config_form`, depois da guarda | jars de `mods/`, só para os rótulos do formulário; no pior caso falta um rótulo |
 | 23 | `identify` e `still_holds` (`warden-project/src/open.rs`), durante `pack_import` | o `project.toml` e a existência do `pack.toml` na pasta de um pack **já registrado**, para saber se a pasta aberta é uma cópia ou o pack que mudou de lugar. Não vale o motivo do 20, e a condição não é cumprida por inteiro: o que leu decide o identificador gravado na pasta aberta e o registro local. Fica como exceção conhecida: a leitura é curta e, na dúvida, a pasta aberta é tratada como cópia, sem tirar o original da lista |
-| 24 | a captura do fim do Testar (`after_exit`, em `test_hooks/capture.rs`), **só** depois de esperar a leitura por 3 s | `pack.toml` e índice, para saber a pasta do índice e as configs com `preserve`. Não cumpre a condição por inteiro: a captura fica gravada na instância. Fica como exceção conhecida porque a sessão só é gravada depois dela, e uma escrita longa (a publicação) a faria se perder ao fechar o Warden. No pior caso, os dois arquivos são de instantes diferentes, ou um deles está ilegível, e a captura roda sem a pasta do índice (`pack.toml` ilegível) e sem `preserve` (qualquer um dos dois). Uma config com `preserve` que só foi reformatada volta, então, na instância, ao texto do início do teste; e, com o índice em subpasta, o destino gravado para o `options.txt` que não veio do pack sai sem ela. Trazer para o pack relê o pack com a escrita, mas usa esse destino |
+| 24 | a captura do fim do Testar (`after_exit`, em `test_hooks/capture.rs`), **só** depois de esperar a leitura por 3 s | `pack.toml` e índice, para saber a pasta do índice e as configs com `preserve`. Não cumpre a condição por inteiro: a captura fica gravada na instância. Fica como exceção conhecida porque a sessão só é gravada depois dela, e uma escrita longa a faria se perder ao fechar o Warden. No pior caso, os dois arquivos são de instantes diferentes, ou um deles está ilegível, e a captura roda sem a pasta do índice (`pack.toml` ilegível) e sem `preserve` (qualquer um dos dois). Uma config com `preserve` que só foi reformatada volta, então, na instância, ao texto do início do teste; e, com o índice em subpasta, o destino gravado para o `options.txt` que não veio do pack sai sem ela. Trazer para o pack relê o pack com a escrita, mas usa esse destino |
 
 Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia de mudanças. Só conferem que o caminho existe ou recebem avisos do sistema.
 
-**Leem hoje sem trava, não cumprem a condição e passam a pedi-la:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, lida depois da rede na prévia de publicar.
+**Não cumpriam a condição e passaram a pedir a trava:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, que a prévia de publicar lia depois da rede.
 
 **Para refazer a lista:** em `apps/desktop/src-tauri/src`, fora dos testes, listar as funções que recebem ou calculam a pasta do pack e as que pedem a trava; procurar as leituras (`read_pack`, `read_meta`, `PackRepo::open`, `inventory`, `read_ignored`, `excluded_paths`, `read_jars`, `list_files`, `fs::read`…); subir até **todos** os chamadores, inclusive o que roda depois de a guarda acabar no mesmo comando; e descer nas funções das crates que recebem a pasta. Leitor novo entra com motivo ou passa a pedir a trava. Refeita em 25/12/2026, só por leitura do código.
 
@@ -157,7 +163,7 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - `github_status` abre o cofre do sistema com a trava na mão.
 - Um equivalente que entra pelo Modrinth durante um pedido da CurseForge, com nome e slug diferentes, não é reconhecido; o plano seguinte o acha.
 - "Como o jogador recebe" sem link publicado lê o `pack.toml` antes de exportar e compara com o pack do fim do teste.
-- "Parar" na conversa da IA não interrompe uma ferramenta que já espera a trava: vale quando a gravação em curso termina. A espera é a do disco e do `packwiz refresh`; enquanto publicar não passar para a regra, também a do envio ao GitHub.
+- "Parar" na conversa da IA não interrompe uma ferramenta que já espera a trava: vale quando a gravação em curso termina. A espera é a do disco e do `packwiz refresh`.
 - Uma config editada entre a última cópia e a base da captura entra na comparação com a versão nova.
 - Envio que chegou ao GitHub e perdeu a resposta: a prévia mostra que o GitHub mudou; publicar de novo registra sem reenviar.
 - A busca do culpado retomada depois de o pack mudar usa a lista de itens salva.
