@@ -88,7 +88,7 @@ function ReviewBody({
   onApplied: (applied: AppliedUpdates) => void;
 }) {
   const { t } = useTranslation('atualizacoes');
-  const plan = useUpdatePlan(packId, paths);
+  const plan = useUpdatePlan(packId, paths, { paused: apply.isPending || apply.isSuccess });
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
   const items = plan.data?.items ?? [];
   const chosen = items.filter((item) => !unchecked.has(item.path));

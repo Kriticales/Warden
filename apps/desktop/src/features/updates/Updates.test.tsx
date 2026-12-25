@@ -322,6 +322,58 @@ describe('revisão e aplicação (T10)', () => {
     });
   });
 
+  it('depois de atualizar, a revisão não é refeita nem mostra erro; a próxima revisão pede a sua', async () => {
+    const inventory = makeInventory([ALFA, BETA, GAMA, FIXADO]);
+    const applying = deferred<AppliedUpdates>();
+    const reread = deferred<typeof inventory>();
+    let done = false;
+    const { backend, url } = backendWith(REPORT, {
+      // Como no backend: o que já foi atualizado não pode mais ser revisado.
+      updates_plan: () =>
+        done ? ipcError(makeAppError({ domain: 'project', code: 'INVALID_INPUT' })) : plan,
+      updates_apply: () => applying.promise,
+      inventory_list: () => (done ? reread.promise : inventory),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    const inventoryReads = backend.callsOf('inventory_list').length;
+    await user.click(await within(dialog).findByRole('button', { name: 'Atualizar 2 itens' }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toHaveProperty(
+        'disabled',
+        true,
+      );
+    });
+    done = true;
+    applying.resolve(appliedBoth);
+
+    // A gravação terminou, mas a releitura do inventário ainda não.
+    await waitFor(() => {
+      expect(backend.callsOf('inventory_list').length).toBeGreaterThan(inventoryReads);
+    });
+    expect(backend.callsOf('updates_plan')).toHaveLength(1);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+
+    reread.resolve(inventory);
+    expect(
+      await screen.findByText('2 itens atualizados. Ponto de segurança criado antes.'),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Atualizar 2 itens' })).toBeNull();
+    });
+    expect(backend.callsOf('updates_plan')).toHaveLength(1);
+
+    // Outra revisão na mesma tela volta a pedir o plano.
+    done = false;
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const again = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    expect(await within(again).findByText('Biblioteca X, exigido por Alfa')).toBeDefined();
+    expect(backend.callsOf('updates_plan')).toHaveLength(2);
+  });
+
   it('erro ao aplicar fica no diálogo, que continua aberto', async () => {
     const { url } = backendWith(REPORT, {
       updates_plan: () => plan,
