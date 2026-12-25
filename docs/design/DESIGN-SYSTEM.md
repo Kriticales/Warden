@@ -153,7 +153,7 @@ Base de 4 px: `--space-1` (4) a `--space-16` (64): 4, 8, 12, 16, 20, 24, 32, 40,
 | Altura de controle | `--size-control-sm/md/lg` | 28 / 36 / 48 px |
 | Barra do app | `--size-topbar` | 56 px |
 | Cabeçalho do pack | `--size-pack-header` | 76 px (mais a faixa de avisos, quando há) |
-| Menu de seções | `--size-section-menu` | 252 px (236 abaixo de 1180 px) |
+| Menu de seções | `--size-section-menu` | 208 px |
 | Rodapé | `--size-statusbar` | 30 px |
 | Painel lateral | `--size-drawer` | 440 px |
 | Diálogos | `--size-dialog-sm/md/lg` | 480 / 600 / 780 px |
@@ -245,7 +245,7 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | **Linha de mod** | Lista de Mods (densa, 2 linhas) | padrão, hover, selecionada, erro, aviso, atualização disponível, verificando, recém-adicionada, arquivo inválido, fora do índice, carregando | Cartões em grade |
 | Barra de seleção | Quando há itens marcados | — | Ações em lote escondidas |
 | **Cabeçalho do pack** | Topo de toda tela do pack | padrão, com aviso, testando, jogo aberto, nada para salvar | Menu de navegação aqui |
-| **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores | Esconder a descrição; reordenar |
+| **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores; descrição na dica e na descrição acessível | Item sem descrição na dica; reordenar |
 | Barra do app e rodapé | Nível do app; Tarefas no rodapé | rodapé ocioso, ocupado, com falha | Menu lateral no nível do app |
 | Linha de pack | Meus packs | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
 | Cartão de pack | Resumo de UM pack (abrir existente, criar pack) | — | Vários cartões em grade |
@@ -342,7 +342,7 @@ Seguem a Alternativa A aprovada (ver `ESTRUTURA.md`):
 - **Nível do pack:** cabeçalho fixo (← Meus packs, nome com “Editar informações”, Minecraft · loader · versão, Salvar versão · N alterações, ▶ Testar ▾); menu de 6 seções à esquerda; conteúdo; rodapé. Os **avisos do momento** (mudanças do teste para revisar, pack mudou durante o teste) ficam numa faixa dentro do cabeçalho, logo abaixo da linha principal, e só aparecem quando existem (ver §8).
 - **Cabeçalho de página:** título curto em pixel, uma linha dizendo o que há ali, ações à direita. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
 - **Teste:** é um modo, não uma seção (nenhum item do menu acende). Título, etapas sempre visíveis, conteúdo da etapa.
-- **Larguras:** de 1024 a 1180 px o menu de seções vai para 236 px, a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela).
+- **Larguras:** de 1024 a 1180 px a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela).
 - **Página de descoberta (D4):** tela cheia dentro do pack, menu de seções recolhido para ícones, três colunas (filtros, resultados, pré-visualização). A pré-visualização é uma página rolável com índice de âncoras, não abas. Com um modpack aberto, os filtros saem e o painel do modpack cresce. Seleção múltipla com barra fixa “Adicionar N ao pack”.
 - **Busca do culpado (D4):** modo da tela do teste. Título “Buscando o mod culpado”, trilha de rodadas no lugar das etapas, “Agora: rodada N” em destaque, tabela das rodadas e coluna com os suspeitos. O botão do cabeçalho vira “Buscando o culpado: ver progresso” e o rodapé mostra a tarefa.
 - **Sensor Sculk (ADR-0064 e ADR-0180):** menu do pack aberto; cabeçalho de página com “Nova conversa” à direita; embaixo, em colunas de borda a borda, a lista de conversas, a conversa (ou a conversa nova) com o campo de pergunta no fim, e a gaveta “Detalhes”, que empurra a conversa. Só o cabeçalho da tela usa título em pixel; os das colunas são em Manrope. “Analisar um log”, fora do pack, é a mesma tela sem o menu.

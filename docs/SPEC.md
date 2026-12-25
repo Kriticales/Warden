@@ -202,7 +202,7 @@ Onde fica cada função nova da D4 e por quê: `docs/design/ESTRUTURA.md` §13 (
 
 **Navegação:**
 - **Dois níveis que não se misturam.** O nível do app não tem barra lateral: Meus packs é a tela inicial, com Criar pack, Abrir ou importar… e Configurações no topo. Itens de um pack só existem depois de abrir um pack.
-- **Dentro do pack**, o cabeçalho fixo sempre mostra qual é o pack e tem "← Meus packs". O menu lateral tem 6 seções, cada uma com nome, uma linha dizendo o que tem dentro e um contador quando faz sentido. O pack abre em Mods.
+- **Dentro do pack**, o cabeçalho fixo sempre mostra qual é o pack e tem "← Meus packs". O menu lateral tem 6 seções, cada uma com ícone, nome e um contador quando faz sentido; a dica do item diz o que tem dentro (ADR-0160). O pack abre em Mods.
 - **Testar** não é seção: é o botão principal do cabeçalho, presente em todas as telas do pack.
 - **No máximo um nível de navegação visível.** Nenhuma tela tem abas; filtros, origens e modos de exibição usam caixas de seleção. Detalhes abrem em painel lateral e confirmações em diálogo. A página de descoberta (T08) abre em tela cheia e recolhe o menu lateral para ícones enquanto está aberta; isso é estado de exibição, não navegação nova (ESTRUTURA N6).
 - **O raro fica escondido até ser preciso:** menus "▾" e "⋯", "Mais opções" e links discretos no fim das páginas.
@@ -335,7 +335,7 @@ Convenção dos CA: "Dado / Quando / Então" condensado numa frase. "Mensagem" s
 - Botão **Salvar versão · N alterações** (T16); N é a quantidade de alterações não salvas (sem número quando não há nenhuma).
 - Botão **▶ Testar** com menu **▾** (T13). Durante a preparação vira "Testando… ver progresso"; com o jogo aberto, "● Jogo aberto: ver teste"; durante a busca do culpado (T25), "Buscando o culpado: ver progresso". Todos levam à tela do teste. Com um perfil do teste que não é o padrão, o botão mostra o nome do perfil ("▶ Testar · PC fraco", T11).
 
-**Menu lateral** (só existe dentro do pack), com nome, descrição e contador:
+**Menu lateral** (só existe dentro do pack), com ícone, nome e contador numa linha só. A descrição não ocupa a tela: aparece na dica do item, com o mouse ou o foco do teclado, e o leitor de tela a lê (pedido do dono de 25/12/2026, ADR-0160):
 
 | Seção | Descrição na interface | Contador | Tela |
 |---|---|---|---|

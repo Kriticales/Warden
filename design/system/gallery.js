@@ -217,9 +217,9 @@
     { id: "exportar", name: "Exportar", desc: "Gerar o pack para quem vai jogar", icon: "package" },
   ], active, { label: o.label });
   sec("secmenu", "Componentes", "Menu de seções do pack",
-    "Os 6 lugares do pack, sempre na mesma ordem. Nome em pixel (o “menu de Minecraft”), contador quando ajuda, e uma linha dizendo o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
-    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:430px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
-    rules([["Contador com sentido", "Itens (128), problemas (vermelho quando há erro), alterações não salvas (âmbar). Sem contador quando zero ou quando não há o que contar."]], [["Esconder a descrição", "A linha de descrição fica sempre visível: é ela que tira a dúvida do leigo."]]));
+    "Os 6 lugares do pack, sempre na mesma ordem. Nome em pixel (o “menu de Minecraft”), contador quando ajuda; a dica (mouse ou foco) diz o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
+    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:320px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
+    rules([["Contador com sentido", "Itens (128), problemas (vermelho quando há erro), alterações não salvas (âmbar). Sem contador quando zero ou quando não há o que contar."]], [["Item sem descrição", "A descrição sai da tela, mas continua na dica e para o leitor de tela: é ela que tira a dúvida do leigo."]]));
 
   sec("packhead", "Componentes", "Cabeçalho do pack",
     "Fixo em todas as telas do pack: voltar para Meus packs, qual pack é, avisos passageiros, Salvar versão com o contador e o Testar. Fundo com veia de sculk e camada de sculk na borda.",

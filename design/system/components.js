@@ -648,6 +648,7 @@
     </header>`;
   }
   // Menu de seções. items: { id, name, desc, icon, count, countKind, countLabel, ai, attrs }
+  // Menu aberto: a descrição aparece no tooltip.
   // o.compact: menu recolhido para ícones (página de descoberta em tela cheia); nome e descrição continuam
   // no nome acessível e aparecem no tooltip.
   function sectionMenu(items, active, o = {}) {
@@ -661,7 +662,7 @@
     return `<nav class="secmenu" aria-label="${esc(o.label || "Seções do pack")}"><ul>${items.map((it) => {
       const cur = it.id === active;
       const cnt = it.count != null && it.count !== "" ? count(it.count, it.countKind, it.countLabel) : "";
-      return `<li><a class="secmenu__item ${it.ai ? "secmenu__item--ai" : ""} ${it.state ? "is-" + it.state : ""}" href="${it.href || "#"}"${cur ? ' aria-current="page"' : ""}${attrs(it.attrs)}>${icon(it.icon)}<span class="secmenu__name">${it.name}</span>${cnt}<span class="secmenu__desc">${it.desc}</span></a></li>`;
+      return `<li><a class="secmenu__item ${it.ai ? "secmenu__item--ai" : ""} ${it.state ? "is-" + it.state : ""}" href="${it.href || "#"}"${cur ? ' aria-current="page"' : ""} data-tip="${esc(it.desc)}"${attrs(it.attrs)}>${icon(it.icon)}<span class="secmenu__name">${it.name}</span>${cnt}</a></li>`;
     }).join("")}</ul>${o.after || ""}</nav>`;
   }
   // Linha de mod. m: { name, desc, ver, src, side, update, flags[], selected, kind(error|warn|invalid|new|outside), id }

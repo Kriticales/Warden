@@ -690,7 +690,7 @@
 /* Primeira execução: assistente à esquerda, "Onde ficam as coisas" à direita. */
 .welcome {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(var(--size-section-menu) + var(--space-8));
+  grid-template-columns: minmax(0, 1fr) calc(var(--space-16) * 4.5);
   gap: var(--space-8);
   align-items: start;
 }

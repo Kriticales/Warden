@@ -54,7 +54,7 @@ Tomadas em 01/10/2026, a partir deste documento e dos comentários na página pu
 3. **Um nível de navegação visível por vez.** Nada de abas dentro de abas. Filtros, seletores e modos de exibição usam caixas de seleção, nunca abas.
 4. **Testar fica sempre a um clique.** É o botão maior do cabeçalho do pack, presente em todas as telas do pack. Não é item de menu. Enquanto o jogo está aberto, o mesmo botão vira "● Jogo aberto: ver teste".
 5. **O raro fica escondido até ser preciso.** Ajustes do teste, pasta da instância, fixar versão, pontos de segurança e coisas assim ficam em menus "▾", "⋯" ou "Mais opções", ou no fim da página.
-6. **Nomes que dizem o que tem dentro.** Cada seção tem um nome curto e uma linha de descrição sempre visível.
+6. **Nomes que dizem o que tem dentro.** Cada seção tem um nome curto e uma descrição de uma linha, na dica do item do menu (era sempre visível até 25/12/2026; ADR-0160).
 7. **O dia a dia é o caminho mais curto:** abrir pack → adicionar mods → ajustar configs → testar → ver o que mudou → salvar versão → exportar.
 8. **Texto de ferramenta de trabalho.** Frases diretas e úteis, sem slogans, exclamações ou textos de preenchimento. Isso segue o pedido do dono de que nada tenha "cara de feito por IA" (ver §10.3).
 
@@ -127,7 +127,7 @@ As duas resolvem os 4 problemas do D1. A diferença está em **como se anda dent
 
 ### 3.1 Alternativa A: seções do pack
 
-- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas) e uma linha dizendo o que tem dentro.
+- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas); a dica diz o que tem dentro.
 - O cabeçalho fixo concentra as duas ações do pack: **▶ Testar** (a maior) e **Salvar versão · N alterações**.
 - O teste não é seção: ao clicar em Testar, a área principal vira a tela do teste. Dá para navegar pelas seções com o jogo aberto, porque o botão do cabeçalho leva de volta ao console.
 - Pack novo abre em **Mods** com o estado vazio "Nenhum mod ainda" e um botão **Adicionar mods**.
@@ -345,7 +345,7 @@ Para gerar um arquivo em vez de publicar, a seção **Exportar** continua igual.
 |---|---|
 | **1. Menu misturado:** itens do app e de um pack no mesmo menu, aparecendo até sem pack aberto ("conteúdo de qual pack?"). | Dois níveis separados. O nível do app não tem menu lateral: só Meus packs, com Criar, Abrir existente e Configurações. Itens de pack só existem depois de abrir um pack. Dentro do pack, o cabeçalho sempre diz qual é o pack e tem "← Meus packs". Configurações do app nunca aparecem dentro do pack, só por links de contexto (por exemplo, "Abrir Configurações" quando falta a chave da CurseForge). |
 | **2. Abas dentro de abas.** | Nenhuma tela tem abas. Mods, resource packs e shaders ficam numa lista agrupada (M2). Adicionar usa um campo único (M3). Configs usa um seletor de origem. Exportar e Histórico são páginas corridas. Detalhes de mod abrem em painel lateral e confirmações em diálogo: são camadas temporárias, não navegação. |
-| **3. Nomes pouco claros.** | Cada seção tem nome e descrição visível (§5). "Conteúdo" virou "Mods", com a descrição "Mods, resource packs e shaders". "Diagnóstico" virou "Problemas". "Versões" virou "Histórico". "Ajustes do pack" foi desfeito. |
+| **3. Nomes pouco claros.** | Cada seção tem nome e descrição (§5), hoje na dica do item (ADR-0160). "Conteúdo" virou "Mods", com a descrição "Mods, resource packs e shaders". "Diagnóstico" virou "Problemas". "Versões" virou "Histórico". "Ajustes do pack" foi desfeito. |
 | **4. Itens demais.** | De 9 abas no pack + 4 itens na barra lateral do app (13 destinos) para 6 seções no pack (a sexta, Diagnóstico com IA, a pedido do dono) e 2 destinos no app (A). Teste, Ajustes, Tarefas e Sobre deixaram de ser itens de menu e viraram botão, menu do Testar, indicador no rodapé e seção de Configurações. |
 
 ## 10. Crítica das alternativas e o que foi corrigido

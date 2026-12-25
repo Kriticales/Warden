@@ -616,7 +616,11 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
     ).toEqual(['Mods', 'Configs', 'Problemas', 'Sensor Sculk', 'Histórico', 'Exportar']);
     const item = closestOf(within(menu).getByText('Sensor Sculk'), 'a');
     expect(item.getAttribute('href')).toMatch(/\/ia$/);
-    expect(within(item).getByText('Conversar com o Sculk sobre um problema do pack')).toBeDefined();
+    expect(
+      within(menu).getByRole('link', {
+        description: 'Conversar com o Sculk sobre um problema do pack',
+      }),
+    ).toBe(item);
     expect(menu.textContent).not.toContain('Diagnóstico com IA');
     other.unmount();
 
