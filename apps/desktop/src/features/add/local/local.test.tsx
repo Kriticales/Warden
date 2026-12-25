@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import type {
   AddResult,
+  AppError,
   FileReport,
   HashMatch,
   Inventory,
@@ -189,6 +190,104 @@ describe('arquivo do computador', () => {
     });
     expect(await within(list).findByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
     slow.resolve(inventory);
+  });
+
+  /** Dois arquivos na lista, cada um com a gravação que o teste termina quando quer. */
+  async function twoFiles() {
+    const writes = {
+      T1: deferred<AddResult | AppError>(),
+      T2: deferred<AddResult | AppError>(),
+    };
+    const { url, backend } = setup(FABRIC, {
+      add_local_choose_files: () => [
+        { token: 'T1', fileName: 'um.jar' },
+        { token: 'T2', fileName: 'dois.jar' },
+      ],
+      add_local_inspect: () => [
+        ...inspected('T1', report({ fileName: 'um.jar' })),
+        ...inspected('T2', report({ fileName: 'dois.jar' })),
+      ],
+      add_local_apply: async (args) => {
+        const [item] = args.items as { token: 'T1' | 'T2' }[];
+        if (!item) throw new Error('add_local_apply sem arquivo');
+        const outcome = await writes[item.token].promise;
+        return 'code' in outcome ? ipcError(outcome) : outcome;
+      },
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar um.jar' }));
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar dois.jar' }));
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_apply')).toHaveLength(2);
+    });
+    return { writes, list, backend };
+  }
+
+  function addedFile(name: string): AddResult {
+    return {
+      added: [{ key: `local:mods/${name}`, title: name, path: `mods/${name}` }],
+      skipped: [],
+      removed: [],
+    };
+  }
+
+  const cardOf = (list: HTMLElement, name: string) => within(list).getByRole('listitem', { name });
+
+  it('dois arquivos seguidos: cada cartão mostra a própria gravação e o próprio resultado', async () => {
+    const { writes, list } = await twoFiles();
+    for (const name of ['um.jar', 'dois.jar']) {
+      const button = within(cardOf(list, name)).getByRole('button', { name: `Adicionar ${name}` });
+      expect(button.getAttribute('aria-busy')).toBe('true');
+    }
+    writes.T1.resolve(addedFile('um.jar'));
+    expect(await within(list).findByText('Adicionado ao pack (mods/um.jar).')).toBeDefined();
+    expect(
+      within(cardOf(list, 'dois.jar'))
+        .getByRole('button', { name: 'Adicionar dois.jar' })
+        .getAttribute('aria-busy'),
+    ).toBe('true');
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(await within(list).findByText('Adicionado ao pack (mods/dois.jar).')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Voltar para Mods · 2 adicionados' })).toBeDefined();
+  });
+
+  it('dois arquivos seguidos: a falha do primeiro aparece no cartão dele', async () => {
+    const { writes, list } = await twoFiles();
+    writes.T1.resolve(
+      makeAppError(
+        { domain: 'project', code: 'INVALID_INPUT' },
+        { params: { field: 'file', reason: 'changed', name: 'um.jar' } },
+      ),
+    );
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(
+      await within(cardOf(list, 'um.jar')).findByText(
+        'O arquivo um.jar mudou depois de lido. Escolha o arquivo de novo.',
+      ),
+    ).toBeDefined();
+    expect(
+      await within(cardOf(list, 'dois.jar')).findByText('Adicionado ao pack (mods/dois.jar).'),
+    ).toBeDefined();
+  });
+
+  it('sair com uma gravação em andamento: o arquivo só é esquecido quando ela termina', async () => {
+    const { writes, backend } = await twoFiles();
+    writes.T1.resolve(addedFile('um.jar'));
+    await screen.findByText('Adicionado ao pack (mods/um.jar).');
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar para a busca' }));
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_discard')).toHaveLength(1);
+    });
+    // Esquecer o T2 agora apagaria o download que a gravação de um link direto está lendo.
+    expect(backend.callsOf('add_local_discard')[0]?.args).toEqual({ tokens: ['T1'] });
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(
+      await screen.findByRole('link', { name: 'Voltar para Mods · 2 adicionados' }),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_discard').at(-1)?.args).toEqual({ tokens: ['T2'] });
+    });
   });
 
   it('jar Fabric num pack Forge: bloqueio com a explicação e "Adicionar mesmo assim" (CA-T08-05); axe', async () => {
