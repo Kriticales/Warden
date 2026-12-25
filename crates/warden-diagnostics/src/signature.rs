@@ -89,7 +89,8 @@ use crate::postcrash::{
 /// 6: as regras da 5 juntas; a queda ao carregar os registros leva o primeiro elemento com erro
 /// do `latest.log` (`registry_element=…`).
 /// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
-/// entra; o começo de registro é reconhecido com o mês em qualquer idioma.
+/// entra; o começo de registro é reconhecido com o mês em qualquer idioma; frames de camadas com
+/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos e o Kotlin for Forge conta como loader.
 pub const SIGNATURE_VERSION: u32 = 7;
 
 /// Até quantas linhas depois da evidência a exceção do achado é procurada.
@@ -111,12 +112,13 @@ static EXCEPTION_LINE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Frame Java: `at [módulo/]pacote.Classe.método(Arquivo.java:12) [~jar]`. O método aceita hífen:
+/// Frame Java: `at [camada/][módulo/]pacote.Classe.método(Arquivo.java:12) [~jar]`. O nome da
+/// camada pode ter espaço (`LAYER PLUGIN/`, do Forge 1.17+). O método aceita hífen:
 /// o fork do Mixin do Fabric põe o id do mod no nome do método injetado
 /// (`handler$ddo000$fabric-registry-sync-v0$disconnectAfter`).
 static JAVA_FRAME: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(
-        r"^\s*at\s+(?:[^\s/(]*/)*(?P<method>[\w$.<>\-]+)\((?P<location>[^)]*)\)(?P<rest>.*)$",
+        r"^\s*at\s+(?:[A-Z][A-Z \-]*/)?(?:[^\s/(]*/)*(?P<method>[\w$.<>\-]+)\((?P<location>[^)]*)\)(?P<rest>.*)$",
     )
 });
 
@@ -263,7 +265,7 @@ const GAME_MAIN: [&str; 4] = [
 ];
 
 /// Pacotes do jogo e dos loaders: não são de mod, mas dizem onde o jogo quebrou.
-const GAME_PACKAGES: [&str; 7] = [
+const GAME_PACKAGES: [&str; 8] = [
     "net.minecraft.",
     "com.mojang.",
     "net.minecraftforge.",
@@ -271,6 +273,8 @@ const GAME_PACKAGES: [&str; 7] = [
     "cpw.mods.",
     "net.fabricmc.",
     "org.quiltmc.",
+    // Carregador dos mods em Kotlin: está na pilha de qualquer um deles.
+    "thedarkcolour.kotlinforforge.",
 ];
 
 /// Pacotes de bibliotecas, do Java e de launchers: não são de mod nem dizem onde o jogo
@@ -2990,6 +2994,33 @@ java.lang.ArithmeticException: / by zero
 #
 "
         )
+    }
+
+    #[test]
+    fn frame_de_camada_com_espaco_no_nome_e_lido() {
+        // `spike-forge-dep-faltando`: o Forge 1.17+ carrega o loader na camada `LAYER PLUGIN`.
+        let line = "\tat LAYER PLUGIN/fmlcore@1.20.1-47.4.10/net.minecraftforge.fml.ModLoader.get(ModLoader.java:128)\n";
+        let lines = source("output.log", SourceKind::Output, line).clean_lines();
+        let frame = java_frame(&lines, 0, false).map(|frame| (frame.method, frame.of_mod));
+        assert_eq!(
+            frame,
+            Some(("net.minecraftforge.fml.ModLoader.get".to_owned(), false))
+        );
+    }
+
+    #[test]
+    fn carregador_de_linguagem_nao_e_frame_de_mod() {
+        // O Kotlin for Forge constrói os mods em Kotlin: a pilha passa por ele em qualquer mod.
+        let line = "\tat LAYER PLUGIN/thedarkcolour.kotlinforforge@4.11.0/thedarkcolour.kotlinforforge.KotlinModContainer.constructMod(KotlinModContainer.kt:55) ~[kfflang-4.11.0.jar%23210!/:4.11.0]\n";
+        let lines = source("latest.log", SourceKind::LatestLog, line).clean_lines();
+        let frame = java_frame(&lines, 0, false).map(|frame| (frame.method, frame.of_mod));
+        assert_eq!(
+            frame,
+            Some((
+                "thedarkcolour.kotlinforforge.KotlinModContainer.constructMod".to_owned(),
+                false
+            ))
+        );
     }
 
     #[test]
