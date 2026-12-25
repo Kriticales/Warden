@@ -597,6 +597,7 @@ export function ConfigEditor({
         </div>
       ) : null}
 
+      {/* Só o pedido da página vai para o formulário: os daqui (`textLine`) são para o texto. */}
       {showForm ? (
         <ConfigFormView
           ref={form}
@@ -609,6 +610,8 @@ export function ConfigEditor({
           onOpenText={openAsText}
           onFallback={setFallback}
           onRestore={restoreKey}
+          goTo={lineTarget === goTo ? goTo : null}
+          onGoTo={setAppliedLine}
           pack={packDiff}
         />
       ) : formWaiting ? (

@@ -191,12 +191,16 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const [showDetails, setShowDetails] = useState(
     () => remembered.details ?? window.innerWidth >= DETAILS_MIN_WIDTH,
   );
-  // Cada clique num resultado é um pedido novo, mesmo para a mesma linha.
-  const [lineRequest, setLineRequest] = useState(0);
+  // Cada linha que chega pela URL é um pedido novo. O número muda junto com ela, e não no clique:
+  // a URL só muda depois, e o editor atenderia o pedido novo com a linha antiga.
+  const [asked, setAsked] = useState({ path, line: search.linha, request: 0 });
+  if (asked.path !== path || asked.line !== search.linha) {
+    setAsked({ path, line: search.linha, request: asked.request + 1 });
+  }
   const searching = resultsOpen && searchText.trim() !== '';
   const searchOrigin: ConfigOrigin = view === 'pack' || !testAvailable ? 'pack' : 'instance';
   const goTo: LineRequest | null =
-    search.linha === undefined ? null : { line: search.linha, request: lineRequest };
+    asked.line === undefined ? null : { line: asked.line, request: asked.request };
 
   // "Mudou do padrão": os arquivos com alguma chave diferente do padrão (pelo índice da busca).
   const changed = useConfigSearch(packId, searchOrigin, '', null, true, true);
@@ -622,7 +626,10 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               query={searchText}
               onOpen={(nextPath, line) => {
                 setResultsOpen(false);
-                setLineRequest((count) => count + 1);
+                // O resultado que já está na URL: ela não muda, então o pedido novo nasce aqui.
+                if (nextPath === path && line === search.linha) {
+                  setAsked({ path, line, request: asked.request + 1 });
+                }
                 select(nextPath, line);
               }}
               onClear={clearSearch}

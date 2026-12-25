@@ -47,6 +47,7 @@ import type {
   PackId,
   TextOnlyReason,
 } from '../../../lib/ipc/bindings';
+import type { LineRequest } from '../components/CodeEditor';
 import { fold } from '../model';
 import { FilterChip } from '../places/FilterChip';
 import { useConfigForm, useFormApply } from './api';
@@ -212,6 +213,10 @@ export interface ConfigFormViewProps {
   /** Muda quando a pessoa descarta as alterações: os campos esquecem o que foi digitado. */
   resetKey: number;
   ref?: Ref<ConfigFormHandle>;
+  /** Mostra o campo da chave desta linha, com o foco nele; uma vez por pedido. */
+  goTo?: LineRequest | null;
+  /** Avisa que o pedido foi atendido, para ele não voltar com o formulário recriado. */
+  onGoTo: (request: number) => void;
   /** As chaves diferentes entre o teste local e o pack (SPEC T12; ADR-0067). */
   pack?: FormPackDiff | null;
 }
@@ -311,6 +316,16 @@ function packKeysOf(pack: FormPackDiff | null): Map<string, PackKey> {
   );
 }
 
+/** O campo ou trecho da linha pedida, ou o último antes dela (a linha pode ser do meio do valor). */
+export function itemAtLine(items: readonly FormItem[], line: number): FormItem | null {
+  let found: FormItem | null = null;
+  for (const item of items) {
+    if (item.kind === 'section' || item.line > line) continue;
+    if (found === null || item.line > found.line) found = item;
+  }
+  return found;
+}
+
 interface FormItemsProps {
   items: readonly FormItem[];
   keys: ReadonlyMap<FormItem, string>;
@@ -345,7 +360,7 @@ function FormItemList({
         );
       case 'snippet':
         return (
-          <div key={keys.get(item)} className="cfgform__row">
+          <div key={keys.get(item)} className="cfgform__row" data-line={item.line}>
             <div className="cfgform__info">
               <div className="cfgform__key">{item.key}</div>
               <div className="cfgform__desc">
@@ -396,6 +411,8 @@ export function ConfigFormView({
   onDrafting,
   resetKey,
   ref,
+  goTo = null,
+  onGoTo,
   pack = null,
 }: ConfigFormViewProps) {
   const { t } = useTranslation('configsFormulario');
@@ -418,6 +435,36 @@ export function ConfigFormView({
     [form.items, listQuery, changedOnly, diffKeys],
   );
   const filtering = listQuery.trim() !== '' || changedOnly || (diffOnly && diffCount > 0);
+
+  // Ir para a chave pedida. Se um filtro a esconde, ele é limpo, e o pedido espera a lista
+  // completa (ela vem um render depois, com o texto adiado da busca).
+  const area = useRef<HTMLDivElement>(null);
+  const wanted = goTo ? itemAtLine(form.items, goTo.line) : null;
+  const wantedHidden = wanted !== null && !items.includes(wanted);
+  if (wantedHidden && (query !== '' || changedOnly || diffOnly)) {
+    setQuery('');
+    setChangedOnly(false);
+    setDiffOnly(false);
+  }
+  const wantedLine = wanted?.line;
+  const wantedRequest = goTo?.request;
+  useEffect(() => {
+    if (wantedRequest === undefined || wantedHidden) return;
+    const row =
+      wantedLine === undefined
+        ? null
+        : area.current?.querySelector<HTMLElement>(`[data-line="${String(wantedLine)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'center' });
+      row
+        .querySelector<HTMLElement>(
+          '.cfgform__ctl :is(input, select, textarea, button):not(:disabled)',
+        )
+        ?.focus({ preventScroll: true });
+    }
+    onGoTo(wantedRequest);
+  }, [wantedRequest, wantedLine, wantedHidden, onGoTo]);
+
   const { mutateAsync: applyEdits } = useFormApply();
   // As edições vão uma de cada vez, sempre sobre o texto mais novo.
   const latest = useRef(text);
@@ -477,7 +524,12 @@ export function ConfigFormView({
   const packKeys = useMemo(() => packKeysOf(pack), [pack]);
 
   return (
-    <div className="cfgform cfg-form" role="group" aria-label={t('area', { arquivo: path })}>
+    <div
+      ref={area}
+      className="cfgform cfg-form"
+      role="group"
+      aria-label={t('area', { arquivo: path })}
+    >
       <div className="cfgform__tools" role="group" aria-label={tc('filtros.rotulo')}>
         <label className="qbox qbox--sm">
           <Search className="icon icon--sm" aria-hidden="true" />

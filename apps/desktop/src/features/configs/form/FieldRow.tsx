@@ -314,6 +314,7 @@ export const FieldRow = memo(function FieldRow({
     <div
       ref={row}
       data-key={field.key}
+      data-line={field.line}
       className={[
         'cfgform__row',
         field.defaultState === 'changed' ? 'cfgform__row--changed' : '',
