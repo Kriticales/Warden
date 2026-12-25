@@ -13,7 +13,8 @@
 //! mesmo arquivo foi editado no pack enquanto o jogo estava aberto (CA-T15-05).
 //!
 //! Para não ler tudo a cada teste, o SHA-256 de um arquivo com o mesmo tamanho e a mesma data
-//! da linha de base anterior (ou do manifesto) é reaproveitado.
+//! da linha de base anterior (ou do manifesto) é reaproveitado. Se o conteúdo é guardado, ele
+//! também tem de estar no depósito.
 //!
 //! Privacidade: os erros levam o caminho relativo à instância (`instância/…`) ou ao pack
 //! (`pack/…`), nunca a pasta do usuário.
@@ -200,9 +201,14 @@ impl BlobStore {
         Ok(sha256)
     }
 
+    /// Se o conteúdo com esse SHA-256 está guardado.
+    fn has(&self, sha256: &str) -> bool {
+        is_blob_name(sha256) && self.dir.join(sha256).is_file()
+    }
+
     /// O conteúdo guardado com esse SHA-256 (`None` se não está guardado).
     pub(crate) fn get(&self, sha256: &str) -> Result<Option<Vec<u8>>> {
-        if sha256.is_empty() || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !is_blob_name(sha256) {
             return Ok(None);
         }
         match fs::read(self.dir.join(sha256)) {
@@ -230,6 +236,11 @@ impl BlobStore {
         }
         Ok(())
     }
+}
+
+/// Se o texto pode ser o nome de um conteúdo guardado (só hexadecimal, nunca um caminho).
+fn is_blob_name(sha256: &str) -> bool {
+    !sha256.is_empty() && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Caminho para mensagens: relativo ao estado da instância.
@@ -467,6 +478,16 @@ pub(crate) fn read_pack_file(pack_root: &Path, relative: &str) -> Result<Option<
 ///
 /// Erros: disco.
 pub fn take_baseline(dirs: &InstanceDirs, pack_root: &Path) -> Result<Baseline> {
+    take_baseline_with(dirs, pack_root, |path| fs::read(path))
+}
+
+/// [`take_baseline`] com a leitura dos textos da instância trocável, para os testes contarem
+/// quantos arquivos são lidos.
+fn take_baseline_with(
+    dirs: &InstanceDirs,
+    pack_root: &Path,
+    mut read_text: impl FnMut(&Path) -> io::Result<Vec<u8>>,
+) -> Result<Baseline> {
     let ignore = CaptureIgnore::builtin();
     let manifest = Manifest::load(&dirs.state_dir)?;
     let previous = Baseline::load(&dirs.state_dir)?;
@@ -478,8 +499,17 @@ pub fn take_baseline(dirs: &InstanceDirs, pack_root: &Path) -> Result<Baseline> 
     for (relative, now) in seen {
         let path = dirs.game_dir.join(&relative);
         let store = keeps_text(&relative) && now.size <= MAX_TEXT_BYTES;
-        let state = if store {
-            let bytes = match fs::read(&path) {
+        let unchanged = previous
+            .as_ref()
+            .and_then(|base| base.files.get(&relative))
+            .filter(|old| old.size == now.size && old.modified_ns == now.modified_ns);
+        let state = if store
+            && let Some(old) = unchanged.filter(|old| old.stored && blobs.has(&old.sha256))
+        {
+            keep.insert(old.sha256.clone());
+            old.clone()
+        } else if store {
+            let bytes = match read_text(&path) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(Error::io("ler", instance_path(&relative), error)),
@@ -493,20 +523,13 @@ pub fn take_baseline(dirs: &InstanceDirs, pack_root: &Path) -> Result<Baseline> 
                 stored: true,
             }
         } else {
-            let known = previous
-                .as_ref()
-                .and_then(|base| base.files.get(&relative))
-                .filter(|old| old.size == now.size && old.modified_ns == now.modified_ns)
-                .map(|old| old.sha256.clone())
-                .or_else(|| {
-                    manifest
-                        .files
-                        .get(&relative)
-                        .filter(|entry| {
-                            entry.size == now.size && entry.modified_ns == now.modified_ns
-                        })
-                        .map(|entry| entry.sha256.to_ascii_lowercase())
-                });
+            let known = unchanged.map(|old| old.sha256.clone()).or_else(|| {
+                manifest
+                    .files
+                    .get(&relative)
+                    .filter(|entry| entry.size == now.size && entry.modified_ns == now.modified_ns)
+                    .map(|entry| entry.sha256.to_ascii_lowercase())
+            });
             let sha256 = match known {
                 Some(sha256) => sha256,
                 None => match hash_file(&path, &relative) {
@@ -715,5 +738,64 @@ mod tests {
         blobs.retain(&BTreeSet::from([a.clone()])).unwrap();
         assert!(blobs.get(&a).unwrap().is_some());
         assert!(blobs.get(&b).unwrap().is_none());
+    }
+
+    /// Tira a linha de base e devolve também os textos da instância que foram lidos.
+    fn baseline_reads(dirs: &InstanceDirs, pack_root: &Path) -> (Baseline, Vec<String>) {
+        let mut reads = Vec::new();
+        let baseline = take_baseline_with(dirs, pack_root, |path| {
+            let relative = path.strip_prefix(&dirs.game_dir).unwrap();
+            reads.push(relative.to_string_lossy().replace('\\', "/"));
+            fs::read(path)
+        })
+        .unwrap();
+        (baseline, reads)
+    }
+
+    /// f-testar-3: o arquivo com o mesmo tamanho e a mesma data não é lido de novo, e o conteúdo
+    /// dele continua guardado; o que mudou, ou perdeu o conteúdo guardado, é lido.
+    #[test]
+    fn linha_de_base_so_le_o_que_mudou() {
+        let dir = crate::test_support::temp_dir();
+        let dirs = InstanceDirs {
+            game_dir: dir.path().join("minecraft"),
+            state_dir: dir.path().join("state"),
+        };
+        let pack_root = dir.path().join("pack");
+        fs::create_dir_all(&pack_root).unwrap();
+        fs::create_dir_all(dirs.game_dir.join("config")).unwrap();
+        fs::write(dirs.game_dir.join("config/a.toml"), "a = 1\n").unwrap();
+        fs::write(dirs.game_dir.join("config/b.toml"), "b = 1\n").unwrap();
+        let blobs = BlobStore::of(&dirs.state_dir);
+
+        let (first, reads) = baseline_reads(&dirs, &pack_root);
+        assert_eq!(reads.len(), 2);
+        let (second, reads) = baseline_reads(&dirs, &pack_root);
+        assert_eq!(reads, Vec::<String>::new());
+        assert_eq!(second.files, first.files);
+        for state in second.files.values() {
+            assert!(state.stored);
+            assert!(blobs.get(&state.sha256).unwrap().is_some());
+        }
+
+        // Tamanho novo.
+        fs::write(dirs.game_dir.join("config/a.toml"), "a = 10\n").unwrap();
+        let (_, reads) = baseline_reads(&dirs, &pack_root);
+        assert_eq!(reads, ["config/a.toml"]);
+
+        // O conteúdo guardado sumiu: volta para o depósito.
+        let lost = &first.files["config/b.toml"].sha256;
+        fs::remove_file(blobs.dir.join(lost)).unwrap();
+        let (_, reads) = baseline_reads(&dirs, &pack_root);
+        assert_eq!(reads, ["config/b.toml"]);
+        assert_eq!(blobs.get(lost).unwrap().unwrap(), b"b = 1\n");
+
+        // Uma linha de base sem o conteúdo guardado não serve de atalho.
+        let mut old = Baseline::load(&dirs.state_dir).unwrap().unwrap();
+        old.files.get_mut("config/a.toml").unwrap().stored = false;
+        old.save(&dirs.state_dir).unwrap();
+        let (renewed, reads) = baseline_reads(&dirs, &pack_root);
+        assert_eq!(reads, ["config/a.toml"]);
+        assert!(renewed.files["config/a.toml"].stored);
     }
 }
