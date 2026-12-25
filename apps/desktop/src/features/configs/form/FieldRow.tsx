@@ -13,7 +13,7 @@
  * "alterado", o erro do valor do arquivo fora da faixa e **Restaurar padrão**.
  */
 import { CircleAlert } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
@@ -135,7 +135,14 @@ function Meta({ field, id }: { field: ConfigField; id: string }) {
   );
 }
 
-export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: FieldRowProps) {
+/** Memorizada: num arquivo grande, só a linha que mudou é refeita. */
+export const FieldRow = memo(function FieldRow({
+  field,
+  onEdit,
+  onDraft,
+  onRestore,
+  pack = null,
+}: FieldRowProps) {
   const { t } = useTranslation('configsFormulario');
   const id = useId();
   const name = fieldName(field);
@@ -343,7 +350,7 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
       </div>
     </div>
   );
-}
+});
 
 interface TextInputProps {
   name: string;

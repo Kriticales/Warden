@@ -42,7 +42,7 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialog';
 import { showToast } from '../../../components/ui/toast';
 import { formatBytes } from '../../../lib/format';
-import type { ConfigContent, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
+import type { ConfigContent, ConfigField, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { useConfigWrite } from '../api';
 import {
@@ -362,11 +362,25 @@ export function ConfigEditor({
   };
 
   /** Troca o modo depois de levar para o texto o que está nos campos. */
-  const switchMode = async (next: EditorMode) => {
-    if ((await flush()) === null) return;
-    setFallback(null);
-    setEditorMode(next);
-  };
+  const switchMode = useCallback(
+    async (next: EditorMode) => {
+      if ((await flush()) === null) return;
+      setFallback(null);
+      setEditorMode(next);
+    },
+    [flush],
+  );
+  // Estáveis: mudar a função refaria todas as linhas do formulário.
+  const openAsText = useCallback(
+    (line: number) => {
+      requestLine(line);
+      void switchMode('text');
+    },
+    [requestLine, switchMode],
+  );
+  const restoreKey = useCallback((field: ConfigField) => {
+    setRestoring({ kind: 'key', key: field.key });
+  }, []);
 
   const discard = useCallback(() => {
     const saved = latest.current.base.text;
@@ -592,14 +606,9 @@ export function ConfigEditor({
           path={file.path}
           text={text}
           onText={setText}
-          onOpenText={(line) => {
-            requestLine(line);
-            void switchMode('text');
-          }}
+          onOpenText={openAsText}
           onFallback={setFallback}
-          onRestore={(field) => {
-            setRestoring({ kind: 'key', key: field.key });
-          }}
+          onRestore={restoreKey}
           pack={packDiff}
         />
       ) : formWaiting ? (

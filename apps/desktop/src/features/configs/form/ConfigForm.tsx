@@ -11,13 +11,18 @@
  * como alteração não salva (`onDrafting`) e o aplica antes de salvar ou de trocar de modo
  * (`ConfigFormHandle.flush`).
  *
+ * Um arquivo pode ter mais de mil opções, todas na tela: a lista (`FormItems`) e cada linha só são
+ * refeitas quando o que mostram muda, então o que se passa a elas tem de ser estável.
+ *
  * Aqui ficam: o hook com o estado do formulário do arquivo, a alternância Formulário/Texto, a
  * lista de campos e os avisos de "só texto". O filtro "Só o que mudou do padrão" e
  * "Restaurar padrão" são da C-06 (`./defaults/`).
  */
 import { FileCode, Search } from 'lucide-react';
 import {
+  memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -285,6 +290,100 @@ export function itemKeys(items: readonly FormItem[]): Map<FormItem, string> {
   );
 }
 
+/** O que cada linha mostra da diferença com o outro lado, por chave. */
+function packKeysOf(pack: FormPackDiff | null): Map<string, PackKey> {
+  if (!pack) return new Map();
+  const { keys, side, onBring, busyKey } = pack;
+  return new Map(
+    [...keys].map(([key, difference]) => [
+      key,
+      {
+        difference,
+        side,
+        onBring: onBring
+          ? () => {
+              onBring(key);
+            }
+          : undefined,
+        busy: busyKey === key,
+      },
+    ]),
+  );
+}
+
+interface FormItemsProps {
+  items: readonly FormItem[];
+  keys: ReadonlyMap<FormItem, string>;
+  resetKey: number;
+  packKeys: ReadonlyMap<string, PackKey>;
+  onEdit: (field: ConfigField, value: FormValue) => Promise<void>;
+  onDraft: (draft: FieldDraft) => () => void;
+  onRestore: (field: ConfigField) => void;
+  onOpenText: (line: number) => void;
+}
+
+/** As linhas da lista. */
+function FormItemList({
+  items,
+  keys,
+  resetKey,
+  packKeys,
+  onEdit,
+  onDraft,
+  onRestore,
+  onOpenText,
+}: FormItemsProps) {
+  const { t } = useTranslation('configsFormulario');
+  return items.map((item) => {
+    switch (item.kind) {
+      case 'section':
+        return (
+          <div key={keys.get(item)} className="cfgform__group">
+            [{item.key}]
+            {item.description ? <span className="cfgform__desc"> {item.description}</span> : null}
+          </div>
+        );
+      case 'snippet':
+        return (
+          <div key={keys.get(item)} className="cfgform__row">
+            <div className="cfgform__info">
+              <div className="cfgform__key">{item.key}</div>
+              <div className="cfgform__desc">
+                {t(`trecho.${item.reason}`)} ({t('trecho.linha', { linha: item.line })})
+              </div>
+            </div>
+            <div className="cfgform__ctl">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={FileCode}
+                aria-label={t('trecho.abrirChave', { chave: item.key })}
+                onClick={() => {
+                  onOpenText(item.line);
+                }}
+              >
+                {t('trecho.abrir')}
+              </Button>
+            </div>
+          </div>
+        );
+      case 'field':
+        return (
+          <FieldRow
+            key={`${keys.get(item) ?? item.key}:${String(resetKey)}`}
+            field={item}
+            onEdit={onEdit}
+            onDraft={onDraft}
+            onRestore={onRestore}
+            pack={packKeys.get(item.key) ?? null}
+          />
+        );
+    }
+  });
+}
+
+const FormItems = memo(FormItemList);
+
 /** Os campos do arquivo, na ordem dele. */
 export function ConfigFormView({
   form,
@@ -308,13 +407,18 @@ export function ConfigFormView({
   const changed = changedCount(form.items);
   const diffCount = pack ? pack.keys.size : 0;
   const keys = useMemo(() => itemKeys(form.items), [form.items]);
-  const items = visibleItems(form.items, {
-    query,
-    changedOnly,
-    diffKeys: diffOnly && pack ? new Set(pack.keys.keys()) : null,
-  });
-  const filtering = query.trim() !== '' || changedOnly || (diffOnly && diffCount > 0);
-  const apply = useFormApply();
+  // O campo da busca responde na hora; a lista acompanha logo depois, sem travar a digitação.
+  const listQuery = useDeferredValue(query);
+  const diffKeys = useMemo(
+    () => (diffOnly && pack ? new Set(pack.keys.keys()) : null),
+    [diffOnly, pack],
+  );
+  const items = useMemo(
+    () => visibleItems(form.items, { query: listQuery, changedOnly, diffKeys }),
+    [form.items, listQuery, changedOnly, diffKeys],
+  );
+  const filtering = listQuery.trim() !== '' || changedOnly || (diffOnly && diffCount > 0);
+  const { mutateAsync: applyEdits } = useFormApply();
   // As edições vão uma de cada vez, sempre sobre o texto mais novo.
   const latest = useRef(text);
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -324,23 +428,26 @@ export function ConfigFormView({
 
   const unconfirmed = useRef(false);
 
-  const edit = (field: ConfigField, value: FormValue): Promise<void> => {
-    queue.current = queue.current.then(async () => {
-      try {
-        const next = await apply.mutateAsync({
-          path,
-          text: latest.current,
-          edits: [{ path: field.path, value }],
-        });
-        latest.current = next;
-        onText(next);
-      } catch (error) {
-        unconfirmed.current = true;
-        onFallback(error);
-      }
-    });
-    return queue.current;
-  };
+  const edit = useCallback(
+    (field: ConfigField, value: FormValue): Promise<void> => {
+      queue.current = queue.current.then(async () => {
+        try {
+          const next = await applyEdits({
+            path,
+            text: latest.current,
+            edits: [{ path: field.path, value }],
+          });
+          latest.current = next;
+          onText(next);
+        } catch (error) {
+          unconfirmed.current = true;
+          onFallback(error);
+        }
+      });
+      return queue.current;
+    },
+    [applyEdits, path, onText, onFallback],
+  );
 
   const drafts = useRef(new Set<FieldDraft>());
   const registerDraft = useCallback(
@@ -367,20 +474,7 @@ export function ConfigFormView({
     },
   }));
 
-  const packKey = (key: string): PackKey | null => {
-    const difference = pack?.keys.get(key);
-    if (!pack || !difference) return null;
-    return {
-      difference,
-      side: pack.side,
-      onBring: pack.onBring
-        ? () => {
-            pack.onBring?.(key);
-          }
-        : undefined,
-      busy: pack.busyKey === key,
-    };
-  };
+  const packKeys = useMemo(() => packKeysOf(pack), [pack]);
 
   return (
     <div className="cfgform cfg-form" role="group" aria-label={t('area', { arquivo: path })}>
@@ -415,54 +509,16 @@ export function ConfigFormView({
       ) : filtering && items.length === 0 ? (
         <p className="t-sm t-3 cfg-changed-filter__empty">{t('nenhumaComFiltro')}</p>
       ) : null}
-      {items.map((item) => {
-        switch (item.kind) {
-          case 'section':
-            return (
-              <div key={keys.get(item)} className="cfgform__group">
-                [{item.key}]
-                {item.description ? (
-                  <span className="cfgform__desc"> {item.description}</span>
-                ) : null}
-              </div>
-            );
-          case 'snippet':
-            return (
-              <div key={keys.get(item)} className="cfgform__row">
-                <div className="cfgform__info">
-                  <div className="cfgform__key">{item.key}</div>
-                  <div className="cfgform__desc">
-                    {t(`trecho.${item.reason}`)} ({t('trecho.linha', { linha: item.line })})
-                  </div>
-                </div>
-                <div className="cfgform__ctl">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon={FileCode}
-                    aria-label={t('trecho.abrirChave', { chave: item.key })}
-                    onClick={() => {
-                      onOpenText(item.line);
-                    }}
-                  >
-                    {t('trecho.abrir')}
-                  </Button>
-                </div>
-              </div>
-            );
-          case 'field':
-            return (
-              <FieldRow
-                key={`${keys.get(item) ?? item.key}:${String(resetKey)}`}
-                field={item}
-                onEdit={edit}
-                onDraft={registerDraft}
-                onRestore={onRestore}
-                pack={packKey(item.key)}
-              />
-            );
-        }
-      })}
+      <FormItems
+        items={items}
+        keys={keys}
+        resetKey={resetKey}
+        packKeys={packKeys}
+        onEdit={edit}
+        onDraft={registerDraft}
+        onRestore={onRestore}
+        onOpenText={onOpenText}
+      />
     </div>
   );
 }

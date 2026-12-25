@@ -39,17 +39,23 @@ import {
 } from '../../components/ui/alert-dialog';
 import { Button } from '../../components/ui/button';
 import { showToast } from '../../components/ui/toast';
-import type { ConfigContent, ConfigOrigin, PackId } from '../../lib/ipc/bindings';
+import type {
+  ConfigComparison,
+  ConfigContent,
+  ConfigOrigin,
+  PackId,
+  PlacedConfig,
+} from '../../lib/ipc/bindings';
 import { cn } from '../../lib/cn';
 import { usePack } from '../packs/api';
 import { useSettings } from '../settings/api';
 import { useConfigFile } from './api';
 import { useCloseGuard } from './closing';
 import type { LineRequest } from './components/CodeEditor';
-import { ConfigEditor, type EditorGuard } from './components/ConfigEditor';
+import { ConfigEditor, type EditorGuard, type EditorPackDiff } from './components/ConfigEditor';
 import type { RefusedField } from './form/ConfigForm';
 import { ChangedFilter } from './form/defaults/ChangedFilter';
-import { usePlaceActions } from './places/actions';
+import { usePlaceActions, type PlaceActions } from './places/actions';
 import { useConfigCompare, useConfigOverview } from './places/api';
 import { CompareView } from './places/CompareView';
 import { DetailsPanel } from './places/DetailsPanel';
@@ -114,6 +120,43 @@ const VIEWS: { view: View; label: 'pack' | 'test' | 'compare' }[] = [
   { view: 'compare', label: 'compare' },
 ];
 
+/**
+ * As diferenças do arquivo aberto com o outro lado. É o mesmo objeto enquanto elas não mudam: o
+ * formulário refaz as linhas diferentes quando ele muda.
+ */
+function usePackDiff(
+  file: PlacedConfig | undefined,
+  comparison: ConfigComparison | undefined,
+  origin: ConfigOrigin,
+  { busy, bring }: PlaceActions,
+): EditorPackDiff | null {
+  const path = file?.place === 'pack' && file.differs ? file.path : null;
+  const latestBring = useRef(bring);
+  useEffect(() => {
+    latestBring.current = bring;
+  });
+  return useMemo(() => {
+    if (path === null || !comparison) return null;
+    const inTest = origin === 'instance';
+    if (!comparison.byKey) {
+      return inTest ? { keys: new Map(), side: 'test', packText: comparison.packText } : null;
+    }
+    return {
+      keys: new Map(comparison.keys.map((key) => [key.key, key])),
+      side: inTest ? 'test' : 'pack',
+      packText: comparison.packText,
+      busyKey: busy?.startsWith(`${path}|`) ? busy.slice(path.length + 1) : null,
+      ...(inTest
+        ? {
+            onBring: (key: string) => {
+              latestBring.current(path, [key]);
+            },
+          }
+        : {}),
+    };
+  }, [path, comparison, origin, busy]);
+}
+
 export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const { t } = useTranslation('configs');
   const pack = usePack(packId);
@@ -169,10 +212,13 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   useEffect(() => {
     shown.current = path === null ? null : { path, view, origin };
   }, [path, view, origin]);
-  const onGuard = useCallback((next: EditorGuard | null) => {
-    guard.current = next;
-    setEditing(next?.dirty ? shown.current : null);
-  }, []);
+  const onGuard = useCallback(
+    (next: EditorGuard | null) => {
+      guard.current = next;
+      setEditing(next?.dirty ? shown.current : null);
+    },
+    [setEditing],
+  );
 
   // Sem `origem` na URL vale a vista calculada: escolher outra linha do mesmo arquivo não é
   // trocar de vista.
@@ -304,30 +350,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   };
 
   const perKeys = (comparison.data?.keys ?? []).filter((key) => key.perKey).map((key) => key.key);
-  const packDiff =
-    placed?.place === 'pack' && placed.differs && comparison.data?.byKey
-      ? {
-          keys: new Map(comparison.data.keys.map((key) => [key.key, key])),
-          side: origin === 'instance' ? ('test' as const) : ('pack' as const),
-          packText: comparison.data.packText,
-          busyKey: actions.busy?.startsWith(`${placed.path}|`)
-            ? actions.busy.slice(placed.path.length + 1)
-            : null,
-          ...(origin === 'instance'
-            ? {
-                onBring: (key: string) => {
-                  actions.bring(placed.path, [key]);
-                },
-              }
-            : {}),
-        }
-      : placed?.place === 'pack' && placed.differs && comparison.data && origin === 'instance'
-        ? {
-            keys: new Map(),
-            side: 'test' as const,
-            packText: comparison.data.packText,
-          }
-        : null;
+  const packDiff = usePackDiff(placed, comparison.data, origin, actions);
 
   const detailsButton = placed ? (
     <Button

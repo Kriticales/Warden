@@ -11,7 +11,7 @@
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
-import { commands, type FormEdit, type PackId } from '../../../lib/ipc/bindings';
+import { commands, type ConfigForm, type FormEdit, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
 import { packsKeys } from '../../packs/api';
@@ -24,11 +24,19 @@ export const formKeys = {
     [...configsKeys.all(packId), 'preserve', path] as const,
 };
 
+/**
+ * Com `select`, o TanStack Query compara o formulário novo com o que está na tela, embora o texto
+ * (e a chave da consulta) seja outro, e os campos iguais continuam sendo os mesmos objetos: uma
+ * edição só refaz a linha dela.
+ */
+const keepSameFields = (form: ConfigForm): ConfigForm => form;
+
 export function useConfigForm(packId: PackId, path: string, text: string, enabled: boolean) {
   return useQuery({
     ...commandQuery(formKeys.form(packId, path, text), () =>
       commands.configForm(packId, path, text),
     ),
+    select: keepSameFields,
     // Enquanto o formulário do texto novo chega, os campos continuam na tela.
     placeholderData: keepPreviousData,
     staleTime: 30_000,
