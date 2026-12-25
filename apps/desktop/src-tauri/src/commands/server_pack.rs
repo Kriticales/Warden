@@ -26,7 +26,8 @@ use tauri_plugin_opener::OpenerExt as _;
 use warden_core::{CancellationToken, PackId, ProgressSink as _};
 use warden_export::{
     ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackAnalysis,
-    ServerPackOptions, ServerPackRequest, ServerPackResult, ServerPackVariant, WaitFuture,
+    ServerPackDownloads, ServerPackOptions, ServerPackResult, ServerPackStageRequest,
+    ServerPackVariant, WaitFuture,
 };
 use warden_http::Url;
 use warden_instance::{BlockedFile, DownloadCache, InstanceDirs};
@@ -35,8 +36,8 @@ use warden_launcher::{GameSpec, JavaRuntime, LoaderSpec};
 use warden_packwiz::PackManifest;
 use warden_packwiz_cli::Packwiz;
 use warden_server::{ServerCommand, ServerDownload};
+use warden_versioning::PackRepo;
 use warden_versioning::github::GithubEndpoints;
-use warden_versioning::{PackRepo, Snapshot};
 
 use super::inventory::{self, pack_root};
 use crate::error::AppError;
@@ -173,26 +174,43 @@ pub(crate) async fn server_pack_analyze(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<ServerPackInfo, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    let sources = crate::test_session::materialize_sources(&state)?;
-    let cancel = CancellationToken::new();
-    let current =
-        warden_export::analyze_server_pack(&root, &ExportSource::Current, Some(&sources), &cancel)
-            .await
-            .map_err(|error| AppError::from_domain(&error))?;
-    let (published, link_unavailable) = match publication(&state, pack_id, &root)? {
-        Ok((version, link)) => {
-            let analysis = warden_export::analyze_server_pack(
-                &root,
-                &ExportSource::Saved {
+    analyze_impl(&state, pack_id).await
+}
+
+pub(crate) async fn analyze_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<ServerPackInfo, AppError> {
+    // A trava só dura as leituras: a CurseForge vem depois (ADR-0078).
+    let (current, published) = {
+        let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
+        let read = |source: &ExportSource| {
+            warden_export::read_server_pack(&root, source)
+                .map_err(|error| AppError::from_domain(&error))
+        };
+        let current = read(&ExportSource::Current)?;
+        let published = match publication(state, pack_id, &root)? {
+            Ok((version, link)) => {
+                let files = read(&ExportSource::Saved {
                     version: version.clone(),
-                },
-                None,
-                &cancel,
-            )
-            .await
-            .map_err(|error| AppError::from_domain(&error))?;
+                })?;
+                Ok((version, link, files))
+            }
+            Err(reason) => Err(reason),
+        };
+        (current, published)
+    };
+    let sources = crate::test_session::materialize_sources(state)?;
+    let cancel = CancellationToken::new();
+    let current = warden_export::analyze_server_pack_files(&current, Some(&sources), &cancel)
+        .await
+        .map_err(|error| AppError::from_domain(&error))?;
+    let (published, link_unavailable) = match published {
+        Ok((version, link, files)) => {
+            let analysis = warden_export::analyze_server_pack_files(&files, None, &cancel)
+                .await
+                .map_err(|error| AppError::from_domain(&error))?;
             (
                 Some(ServerPackPublication {
                     version,
@@ -209,7 +227,7 @@ pub(crate) async fn server_pack_analyze(
         current,
         published,
         link_unavailable,
-        eula_accepted_at: eula_accepted_at(&state),
+        eula_accepted_at: eula_accepted_at(state),
     })
 }
 
@@ -244,7 +262,6 @@ pub(crate) async fn server_pack_run(
     let result = run(
         &state,
         pack_id,
-        &root,
         &destination,
         &request,
         &packwiz,
@@ -268,11 +285,13 @@ fn redacted(state: &AppState, mut error: AppError) -> AppError {
 
 /// A geração e a validação, dentro da operação. Com a validação pedida e a EULA ainda não
 /// aceita no Warden, nada é gerado (`server.EULA_NOT_ACCEPTED`: a interface pergunta antes).
+///
+/// A trava do pack só dura as conferências e a cópia dele: a rede, os downloads manuais e a
+/// validação vêm depois, e o Minecraft, o loader e o Java são os da cópia (ADR-0078).
 #[allow(clippy::too_many_lines)] // as etapas da geração, na ordem
 pub(crate) async fn run(
     state: &AppState,
     pack_id: PackId,
-    root: &Path,
     destination: &Path,
     request: &ServerPackRunRequest,
     packwiz: &Packwiz,
@@ -282,20 +301,46 @@ pub(crate) async fn run(
         return Err(AppError::from_domain(&warden_server::Error::EulaNotAccepted));
     }
     let token = operation.token().clone();
-    let lock = state.locks.read_for(pack_id, operation).await;
-    let (source, link) = match request.options.variant {
-        ServerPackVariant::Link => match publication(state, pack_id, root)? {
-            Ok((version, link)) => (ExportSource::Saved { version }, Some(link)),
-            Err(_) => {
-                return Err(AppError::from_domain(&warden_export::Error::new(
-                    warden_export::ExportErrorCode::ServerPackNotPublished,
-                    "o pacote pelo link precisa do pack publicado",
-                )));
-            }
-        },
-        ServerPackVariant::Embedded => (ExportSource::Current, None),
+    let failed = |error: warden_export::Error| {
+        if token.is_cancelled() {
+            AppError::cancelled()
+        } else {
+            AppError::from_domain(&error)
+        }
     };
-    let spec = pack_spec(root, &source)?;
+    let staging = state.paths.cache_dir().join("staging");
+    let (staged, link) = {
+        let _lock = state.locks.read_cancellable(pack_id, operation).await?;
+        let root = pack_root(state, pack_id)?;
+        let (source, link) = match request.options.variant {
+            ServerPackVariant::Link => match publication(state, pack_id, &root)? {
+                Ok((version, link)) => (ExportSource::Saved { version }, Some(link)),
+                Err(_) => {
+                    return Err(AppError::from_domain(&warden_export::Error::new(
+                        warden_export::ExportErrorCode::ServerPackNotPublished,
+                        "o pacote pelo link precisa do pack publicado",
+                    )));
+                }
+            },
+            ServerPackVariant::Embedded => (ExportSource::Current, None),
+        };
+        let staged = warden_export::stage_server_pack(
+            &ServerPackStageRequest {
+                root: &root,
+                source: &source,
+                destination,
+                staging_parent: &staging,
+                packwiz,
+                options: &request.options,
+                link: link.as_ref(),
+            },
+            &token,
+        )
+        .await
+        .map_err(failed)?;
+        (staged, link)
+    };
+    let spec = pack_spec(staged.manifest())?;
     let loader = loader_download(state, &spec, operation).await?;
     let sources = crate::test_session::materialize_sources(state)?;
     let jars = match request.options.variant {
@@ -319,18 +364,11 @@ pub(crate) async fn run(
         cache: Arc::clone(&sources.cache),
         operation,
     };
-    let staging = state.paths.cache_dir().join("staging");
-    let result = warden_export::export_server_pack(
-        &ServerPackRequest {
-            root,
-            source: &source,
-            destination,
-            staging_parent: &staging,
-            packwiz,
-            options: &request.options,
+    let result = warden_export::finish_server_pack(
+        staged,
+        &ServerPackDownloads {
             loader: &loader,
             java: java_range(&spec),
-            link: link.as_ref(),
             installer: jars.as_ref(),
             sources: Some(&sources),
             manual: Some(&manual),
@@ -339,14 +377,7 @@ pub(crate) async fn run(
         &token,
     )
     .await
-    .map_err(|error| {
-        if token.is_cancelled() {
-            AppError::cancelled()
-        } else {
-            AppError::from_domain(&error)
-        }
-    })?;
-    drop(lock);
+    .map_err(failed)?;
     GENERATED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -357,10 +388,7 @@ pub(crate) async fn run(
         "pacote para servidor gerado"
     );
     let check = if request.validate {
-        Some(
-            check_package(state, pack_id, root, &result, &spec, link.as_ref(), operation)
-                .await?,
-        )
+        Some(check_package(state, pack_id, &result, &spec, link.as_ref(), operation).await?)
     } else {
         None
     };
@@ -394,22 +422,9 @@ impl ManualDownloads for HubDownloads<'_> {
     }
 }
 
-/// O jogo do `pack.toml` da origem (o da versão publicada, pelo link).
-fn pack_spec(root: &Path, source: &ExportSource) -> Result<GameSpec, AppError> {
-    let bytes = match source {
-        ExportSource::Current => std::fs::read(root.join("pack.toml"))
-            .map_err(|error| AppError::internal(format!("ler o pack.toml: {error}")))?,
-        ExportSource::Saved { version } => PackRepo::open(root)
-            .and_then(|repo| repo.read_file_at(&Snapshot::Version(version.clone()), "pack.toml"))
-            .map_err(|error| AppError::from_domain(&error))?
-            .ok_or_else(|| AppError::internal("pack.toml ausente na versão publicada"))?,
-    };
-    let text = String::from_utf8(bytes)
-        .map_err(|_| AppError::internal("o pack.toml não é UTF-8"))?;
-    let manifest = PackManifest::parse(&text)
-        .map_err(|error| AppError::from_domain(&error))?
-        .value;
-    let requirement = warden_instance::game_requirement(&manifest)
+/// O jogo do `pack.toml` da cópia (o da versão publicada, pelo link).
+fn pack_spec(manifest: &PackManifest) -> Result<GameSpec, AppError> {
+    let requirement = warden_instance::game_requirement(manifest)
         .map_err(|error| AppError::from_domain(&error))?;
     crate::test_session::game_spec(&requirement)
 }
@@ -527,7 +542,6 @@ impl Drop for TempDir {
 async fn check_package(
     state: &AppState,
     pack_id: PackId,
-    root: &Path,
     result: &ServerPackResult,
     spec: &GameSpec,
     link: Option<&Url>,
@@ -544,7 +558,7 @@ async fn check_package(
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     let guard = state.servers.begin(pack_id);
-    let outcome = check_inside(state, pack_id, root, result, spec, link, operation).await;
+    let outcome = check_inside(state, pack_id, result, spec, link, operation).await;
     guard.finish().await;
     match outcome {
         Ok(check) => Ok(check),
@@ -558,11 +572,9 @@ async fn check_package(
     }
 }
 
-#[allow(clippy::too_many_arguments)] // as peças da validação
 async fn check_inside(
     state: &AppState,
     pack_id: PackId,
-    root: &Path,
     result: &ServerPackResult,
     spec: &GameSpec,
     link: Option<&Url>,
@@ -587,8 +599,10 @@ async fn check_inside(
     if let Some(link) = link {
         install_mods(&dirs.game_dir, &java, link, operation).await?;
     }
+    // A pasta de agora: a da cópia pode ter mudado de lugar durante os downloads.
+    let root = pack_root(state, pack_id)?;
     let installed =
-        crate::server_session::install(state, root, spec, &java, &dirs, operation).await?;
+        crate::server_session::install(state, &root, spec, &java, &dirs, operation).await?;
     operation.stage(STAGE_CHECK, STAGE_CHECK_LABEL);
     let record = state
         .packs
@@ -642,7 +656,7 @@ async fn check_inside(
         Err(warden_server::ReadyFailure::Exited(exit)) => {
             drop(running);
             let crash =
-                diagnose_crash(state, pack_id, root, &log_dir, &dirs.game_dir, &exit, &tail).await;
+                diagnose_crash(state, pack_id, &root, &log_dir, &dirs.game_dir, &exit, &tail).await;
             ServerPackCheck::Crashed { crash }
         }
         Err(failure @ warden_server::ReadyFailure::Timeout) => {
@@ -822,6 +836,58 @@ async fn pick_destination(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::prism::tests::{not_found, run_after_waiting};
+    use crate::operations::{OperationSnapshot, OperationState};
+
+    async fn generate(
+        state: &AppState,
+        pack: PackId,
+        destination: &Path,
+    ) -> Result<ServerPackRun, AppError> {
+        let request = ServerPackRunRequest {
+            options: ServerPackOptions {
+                variant: ServerPackVariant::Embedded,
+                memory_mb: 2048,
+                confirm_third_party: true,
+            },
+            validate: false,
+        };
+        let packwiz = inventory::packwiz(state)?;
+        let operation = state.operations.start(SERVER_PACK_RUN, Some(pack), true);
+        let result = Box::pin(run(
+            state,
+            pack,
+            destination,
+            &request,
+            &packwiz,
+            &operation,
+        ))
+        .await;
+        operation.finish(result)
+    }
+
+    /// app-configs-versoes-1: "Cancelar" vale também enquanto a geração espera outra tarefa.
+    #[tokio::test]
+    async fn cancelar_vale_enquanto_a_geracao_espera_a_trava() {
+        let cancel = |state: &AppState, waiting: &OperationSnapshot| {
+            state.operations.cancel(waiting.id).unwrap();
+        };
+        let (result, last) = run_after_waiting(generate, cancel, true).await;
+        assert!(result.unwrap_err().is_cancelled());
+        assert_eq!(last.state, OperationState::Cancelled);
+    }
+
+    /// app-configs-versoes-1: a pasta do pack é a de quando a trava chega, e não a de antes do
+    /// diálogo.
+    #[tokio::test]
+    async fn pack_retirado_durante_a_espera_falha_com_o_codigo_certo() {
+        let forget = |state: &AppState, waiting: &OperationSnapshot| {
+            state.packs.forget(waiting.pack_id.unwrap()).unwrap();
+        };
+        let (result, last) = run_after_waiting(generate, forget, false).await;
+        assert_eq!(result.unwrap_err().code, not_found());
+        assert_eq!(last.error.unwrap().code, not_found());
+    }
 
     #[test]
     fn nome_padrao_usa_pack_e_versao_sem_caracteres_perigosos() {

@@ -252,6 +252,13 @@ impl TestSessions {
         self
     }
 
+    /// O mesmo, com o bootstrap e o installer baixados de `<base>/<nome do arquivo>` (testes).
+    #[cfg(test)]
+    pub(crate) fn with_installer_base(mut self, base: warden_http::Url) -> Self {
+        self.player.installer_base = Some(base);
+        self
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Active>> {
         self.active.lock().unwrap_or_else(PoisonError::into_inner)
     }

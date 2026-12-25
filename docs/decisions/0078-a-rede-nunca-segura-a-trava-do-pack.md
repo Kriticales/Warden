@@ -152,7 +152,7 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - Escritas ainda esperam o `packwiz refresh` (até 120 s, e outra vez se a transação falha e desfaz).
 - A lentidão da própria consulta não muda: com o cache vencido a lista pode demorar; ela só deixa de prender o pack.
 - Fechar um diálogo não cancela o plano; Adicionar e o envio ao GitHub não podem ser cancelados.
-- `ManualDownloadsHub` guarda uma lista por pack: Testar e pacote de servidor ao mesmo tempo, os dois com mods bloqueados, podem sobrescrever a lista um do outro.
+- `ManualDownloadsHub` atende uma espera por pack de cada vez: com Testar e pacote de servidor ao mesmo tempo, os dois com mods bloqueados, o segundo só mostra a sua lista quando o primeiro termina.
 - `github_status` abre o cofre do sistema com a trava na mão.
 - Um equivalente que entra pelo Modrinth durante um pedido da CurseForge, com nome e slug diferentes, não é reconhecido; o plano seguinte o acha.
 - "Como o jogador recebe" sem link publicado lê o `pack.toml` antes de exportar e compara com o pack do fim do teste.

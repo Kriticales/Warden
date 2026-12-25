@@ -957,6 +957,8 @@ O validador de `.mrpack` (E-02) aceita `env: "unknown"` e outros valores fora da
 3. **Variante "mods dentro do zip":** os jars vêm do cache de downloads, conferidos pelo hash do índice; mods da CurseForge bloqueados passam pelo fluxo da T20; arquivos de terceiros só entram depois da confirmação de licença.
 4. **Validação opcional** (com a EULA aceita no Warden): descompactar em `cache/tmp/`, rodar o ciclo do servidor local (§7.6) até "Done" e parar; o resultado vai para a interface ("o servidor abriu em 34 s" ou o trecho do log que falhou).
 
+Só as conferências das escolhas e a cópia do pack precisam da trava dele (`stage_server_pack`; na análise, `read_server_pack`). O endereço do loader, os jars do installer, a CurseForge, os downloads, inclusive os manuais, a gravação no destino e a validação vêm depois (`finish_server_pack`, `analyze_server_pack_files`) e não voltam ao pack: o Minecraft, o loader e o Java do pacote são os do `pack.toml` da cópia, e os arquivos de `server-overrides/` são os que a confirmação de licença contou (§15).
+
 ### 12.2 Importação (P1; ADR-0035)
 
 `warden-import`, sempre gerando um pack novo numa pasta escolhida e nunca alterando a origem:
@@ -1057,7 +1059,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **A regra:** com a trava na mão, de leitura ou de escrita, nada de rede nem de espera por uma pessoa.
   - **Três etapas:** ler o disco e o git com a trava; soltar e consultar a rede; pegar a escrita, reler o pack, conferir e gravar, por uma função sem cliente de rede. A pasta do pack é pedida de novo em cada trava.
   - **Conferência na gravação:** a releitura compara só o que a operação usou; se mudou, nada é gravado e a operação não se refaz sozinha (ADR-0078, item 2).
-  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack", e a espera delas não pode ser cancelada. `read_cancellable`, para a leitura de operações canceláveis, também mostra a espera, mas o cancelamento a encerra na hora, com `CANCELLED`. As gerações para o Prism, `.mrpack` e zip da CurseForge a usam; os outros comandos canceláveis ainda usam `read_for`.
+  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack", e a espera delas não pode ser cancelada. `read_cancellable`, para a leitura de operações canceláveis, também mostra a espera, mas o cancelamento a encerra na hora, com `CANCELLED`. As gerações para o Prism, `.mrpack`, zip da CurseForge e pacote para servidor a usam; os outros comandos canceláveis ainda usam `read_for`.
   - **Reentrada:** a trava não é reentrante. Um comando nunca a pede duas vezes: uma escrita na fila entre as duas travaria os dois para sempre.
   - **Detector:** `warden_core::lock_watch`, só com `debug_assertions`, registra `LOCK_HELD_WHILE_WAITING` no log quando quem está com a trava avisa que vai esperar a rede ou pede a mesma trava. Quem cria tarefas que usam a rede avisa antes do `spawn`.
   - **Histórico, Salvar versão e prévia de publicar:** cumprem a regra. O Salvar versão consulta o Modrinth antes de pedir a escrita e com ela só mexe em disco e git.
@@ -1070,7 +1072,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **Mods iniciais e link da CurseForge:** ainda usam a rede com a trava na mão.
   - **Trocar versão e ferramentas da IA:** as opções, o plano, a gravação, as propostas e o changelog ainda usam a rede com a trava na mão; a lista de mods da IA lê o pack sem a trava.
   - **Prism, `.mrpack` e zip da CurseForge:** cumprem a regra. A análise lê o pack inteiro e a geração o copia, com a leitura na mão; as lojas, os downloads e o arquivo vêm depois, só do que foi lido. A exportação packwiz é só disco.
-  - **Pacote de servidor:** a análise e a geração ainda usam a rede com a leitura na mão.
+  - **Pacote de servidor:** cumpre a regra. A análise lê o pack de agora e a versão publicada na mesma guarda; a geração confere as escolhas e copia o pack com a leitura na mão. A rede, a espera pelos downloads manuais e a validação vêm depois, só com a cópia.
   - **Publicar e "Tentar de novo":** ainda seguram a escrita durante o envio e a Release.
   - **Testar, servidor local e a cópia da busca:** ainda baixam os mods com a leitura na mão; a espera pelos downloads manuais já solta a trava.
   - **Leitores sem trava:** só os da lista fechada da ADR-0078, item 6, com a condição para estar nela.

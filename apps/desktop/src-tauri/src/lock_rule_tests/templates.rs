@@ -107,6 +107,47 @@ pub(crate) async fn uses_network<T: Debug + Send + 'static>(
     no_violations(pack)
 }
 
+/// Molde A para uma espera que não é um pedido ao portão (uma pessoa, o servidor aberto): `waiting`
+/// termina quando o comando está nela, e ela não pode acabar sozinha.
+pub(crate) async fn waits_without_lock<T: Debug + Send + 'static>(
+    locks: &PackLocks,
+    pack: PackId,
+    what: &str,
+    waiting: impl Future<Output = ()>,
+    command: impl Future<Output = T> + Send + 'static,
+) -> Result<(), Failure> {
+    let running = match run_until(command, timeout(REACH_LIMIT, waiting)).await {
+        Ok(output) => {
+            return Err(Failure::NotReached(format!(
+                "esperava {what}; terminou antes com {output:?}"
+            )));
+        }
+        Err((Err(_), running)) => {
+            stop(running).await;
+            return Err(Failure::NotReached(format!(
+                "esperava {what}; {} s",
+                REACH_LIMIT.as_secs()
+            )));
+        }
+        Err((Ok(()), running)) => running,
+    };
+    let freed = pack_is_free(locks, pack).await;
+    let output = stop(running).await;
+    if let Err(access) = freed {
+        return Err(Failure::LockHeld(format!(
+            "a {access} não entrou em {} s durante {what}; {}",
+            LOCK_LIMIT.as_secs(),
+            accused(pack)
+        )));
+    }
+    if let Some(output) = output {
+        return Err(Failure::NotReached(format!(
+            "{what} acabou sozinha: terminou com {output:?}"
+        )));
+    }
+    no_violations(pack)
+}
+
 /// Molde B: devolve o resultado do comando, para o caso conferir que ele fez o seu trabalho.
 pub(crate) async fn no_network<T: Send + 'static>(
     gate: &NetGate,
