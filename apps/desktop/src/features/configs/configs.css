@@ -4,7 +4,7 @@
    system; aqui só o encaixe da seção. */
 .cfgx {
   --cfgx-nav: 300px;
-  --cfgx-det: 320px;
+  --cfgx-det: 288px;
   display: grid;
   grid-template-columns: var(--cfgx-nav) minmax(0, 1fr);
   height: 100%;
@@ -71,6 +71,12 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+/* Cada origem ocupa a largura do seu texto e a sobra é dividida: "Do teste local" não encosta
+   nas vizinhas. */
+.cfgx__origin .segmented--wide button {
+  flex: 1 1 auto;
+  padding: 0 var(--space-1);
+}
 .cfgx__cap {
   margin: 0;
   font-size: var(--text-xs);
@@ -102,13 +108,20 @@
   line-height: var(--text-xs--line-height);
   color: var(--color-text-3);
 }
-/* A busca única ocupa a largura da coluna. */
+/* A busca única ocupa a largura da coluna, com a lupa dentro do campo. */
 .cfgx__top .cfg-filter {
+  position: relative;
   width: 100%;
+}
+.cfgx__top .cfg-filter > .icon {
+  position: absolute;
+  left: var(--space-2);
+  pointer-events: none;
 }
 .cfgx__top .cfg-filter .input {
   flex: 1;
   min-width: 0;
+  padding-left: calc(var(--space-6) + var(--space-1));
 }
 /* Os resultados da busca ficam no lugar da árvore, na largura da coluna. */
 .cfgx__list .cfg-search {
@@ -264,6 +277,31 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A barra do editor. O nome do arquivo nunca cede o lugar aos botões: quando os dois não cabem
+   lado a lado (contando "Desfazer as alterações" e "Salvando…"), o nome fica com a linha de cima
+   e os botões, juntos, com a de baixo. A medida é a da barra, porque Detalhes abre e fecha ao
+   lado. Um arquivo só de leitura não tem o par Formulário/Texto nem Salvar: segue numa linha.
+   A barra de Comparar (`.cfgx__compare`) não entra aqui. */
+.cfg-editor > .cfg-edhead {
+  container-type: inline-size;
+}
+.cfg-editor > .cfg-edhead > .cfg-edhead__t {
+  flex: 1 1 240px;
+}
+.cfg-editor > .cfg-edhead .btn:not(.btn--icon),
+.cfg-editor > .cfg-edhead .segmented button {
+  padding: 0 var(--space-2);
+}
+@container (max-width: 940px) {
+  .cfg-editor > .cfg-edhead:has(> .segmented) > .cfg-edhead__t {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 1180px) {
+  .cfg-editor > .cfg-edhead {
+    column-gap: var(--space-1);
+  }
 }
 .cfgx__det-toggle.is-on {
   color: var(--color-primary-text);

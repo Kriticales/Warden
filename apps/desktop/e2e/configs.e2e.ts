@@ -128,6 +128,30 @@ async function typeAtEnd(text: string): Promise<void> {
   await browser.keys(text.split(''));
 }
 
+/**
+ * A barra do editor aberto: quanto do nome do arquivo fica cortado e a distância, na vertical,
+ * entre o centro do par Formulário/Texto e o do Salvar (as alturas são diferentes, então o topo
+ * não serve para saber se estão na mesma linha). Mede depois de as fontes carregarem.
+ */
+async function editorBar(): Promise<{ nameCut: number; saveOffset: number } | null> {
+  return browser.execute(async () => {
+    await document.fonts.ready;
+    const bar = document.querySelector('.cfg-editor > .cfg-edhead');
+    const name = bar?.querySelector('.cfg-edhead__name');
+    const mode = bar?.querySelector('.segmented');
+    const save = bar?.querySelector('.btn--primary');
+    if (!name || !mode || !save) return null;
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return {
+      nameCut: name.scrollWidth - name.clientWidth,
+      saveOffset: Math.abs(middle(save) - middle(mode)),
+    };
+  });
+}
+
 async function waitToast(text: string): Promise<void> {
   let seen = '';
   await browser.waitUntil(
@@ -208,6 +232,14 @@ describe('Configs (C-02; T12)', () => {
     const before = readFileSync(CONFIG, 'utf8');
     await typeAtEnd('nova=1');
     await expect($('.editor__foot')).toHaveText(expect.stringContaining('ainda não salva'));
+    // Com Detalhes aberto e todos os botões na barra (Desfazer as alterações só existe agora), o
+    // nome aparece inteiro e o Salvar fica na mesma linha dos outros botões.
+    await expect($('.cfgx--det')).toBeDisplayed();
+    await expect($('button=Desfazer as alterações')).toBeDisplayed();
+    const bar = await editorBar();
+    expect(bar).not.toBeNull();
+    expect(bar?.nameCut).toBeLessThanOrEqual(1);
+    expect(bar?.saveOffset).toBeLessThanOrEqual(3);
     await $('button=Salvar').click();
     const dialog = $('[role="dialog"]*=Salvar exemplo.properties?');
     await dialog.waitForDisplayed();
