@@ -25,11 +25,10 @@ use warden_core::{CancellationToken, NoProgress};
 use warden_http::{HttpClient, HttpConfig};
 use warden_launcher::{GameSpec, LoaderSpec};
 use warden_server::install::{FABRIC_JAR, MARKER_FILE, VANILLA_JAR};
-use warden_server::{Error, Installer, ServerDownload, ServerLaunch};
+use warden_server::{Error, InstalledServer, Installer, ServerDownload, ServerLaunch};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const SERVER_JAR: &[u8] = b"server.jar simulado";
 const FABRIC_LAUNCHER: &[u8] = b"fabric-server-launch.jar simulado";
 
 fn sha1_hex(bytes: &[u8]) -> String {
@@ -72,42 +71,56 @@ fn java() -> Option<PathBuf> {
     java
 }
 
-/// O servidor simulado com o manifesto da Mojang (só a 1.20.1), o JSON da versão e o
-/// `server.jar`.
+/// O conteúdo do `server.jar` de cada versão.
+fn server_jar(minecraft: &str) -> Vec<u8> {
+    format!("server.jar simulado da {minecraft}").into_bytes()
+}
+
+/// O servidor simulado com o manifesto da Mojang (1.21.1 e 1.20.1), o JSON e o `server.jar` de
+/// cada versão.
 async fn mojang(server: &MockServer) {
-    let version = serde_json::json!({
-        "id": "1.20.1",
-        "releaseTime": "2023-06-12T13:25:51+00:00",
-        "downloads": { "server": {
-            "url": format!("{}/objetos/server.jar", server.uri()),
-            "sha1": sha1_hex(SERVER_JAR),
-            "size": SERVER_JAR.len(),
-        }},
-    })
-    .to_string();
-    let version_sha = sha1_hex(version.as_bytes());
-    let version_path = format!("/v1/packages/{version_sha}/1.20.1.json");
-    let manifest = serde_json::json!({
-        "latest": { "release": "1.20.1", "snapshot": "1.20.1" },
-        "versions": [{
-            "id": "1.20.1",
+    let mut listed = Vec::new();
+    let mut routes = Vec::new();
+    for (minecraft, released) in [
+        ("1.21.1", "2024-08-08T12:24:45+00:00"),
+        ("1.20.1", "2023-06-12T13:25:51+00:00"),
+    ] {
+        let jar = server_jar(minecraft);
+        let jar_path = format!("/objetos/{minecraft}/server.jar");
+        let version = serde_json::json!({
+            "id": minecraft,
+            "releaseTime": released,
+            "downloads": { "server": {
+                "url": format!("{}{jar_path}", server.uri()),
+                "sha1": sha1_hex(&jar),
+                "size": jar.len(),
+            }},
+        })
+        .to_string();
+        let version_sha = sha1_hex(version.as_bytes());
+        let version_path = format!("/v1/packages/{version_sha}/{minecraft}.json");
+        listed.push(serde_json::json!({
+            "id": minecraft,
             "type": "release",
             "url": format!("https://piston-meta.mojang.com{version_path}"),
-            "time": "2023-06-12T13:25:51+00:00",
-            "releaseTime": "2023-06-12T13:25:51+00:00",
+            "time": released,
+            "releaseTime": released,
             "sha1": version_sha,
             "complianceLevel": 1,
-        }],
+        }));
+        routes.push((version_path, version.into_bytes()));
+        routes.push((jar_path, jar));
+    }
+    let manifest = serde_json::json!({
+        "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+        "versions": listed,
     })
     .to_string();
-    for (route, body) in [
-        (
-            "/mc/game/version_manifest_v2.json".to_owned(),
-            manifest.into_bytes(),
-        ),
-        (version_path, version.into_bytes()),
-        ("/objetos/server.jar".to_owned(), SERVER_JAR.to_vec()),
-    ] {
+    routes.push((
+        "/mc/game/version_manifest_v2.json".to_owned(),
+        manifest.into_bytes(),
+    ));
+    for (route, body) in routes {
         Mock::given(method("GET"))
             .and(path(route))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
@@ -158,7 +171,10 @@ async fn vanilla_e_fabric_baixam_conferem_e_instalam_uma_vez() {
         }
     );
     assert_eq!(installed.release_time, "2023-06-12T13:25:51+00:00");
-    assert_eq!(std::fs::read(dir.join(VANILLA_JAR)).unwrap(), SERVER_JAR);
+    assert_eq!(
+        std::fs::read(dir.join(VANILLA_JAR)).unwrap(),
+        server_jar("1.20.1")
+    );
     assert!(dir.join(MARKER_FILE).is_file());
     assert!(dir.join(warden_server::log4j::LOG4J_CONFIG_FILE).is_file());
 
@@ -184,7 +200,10 @@ async fn vanilla_e_fabric_baixam_conferem_e_instalam_uma_vez() {
         std::fs::read(dir.join(FABRIC_JAR)).unwrap(),
         FABRIC_LAUNCHER
     );
-    assert_eq!(std::fs::read(dir.join(VANILLA_JAR)).unwrap(), SERVER_JAR);
+    assert_eq!(
+        std::fs::read(dir.join(VANILLA_JAR)).unwrap(),
+        server_jar("1.20.1")
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("fabric-server-launcher.properties")).unwrap(),
         "serverJar=server.jar\n"
@@ -202,6 +221,61 @@ async fn vanilla_e_fabric_baixam_conferem_e_instalam_uma_vez() {
         .await
         .unwrap();
     assert!(other.join(FABRIC_JAR).is_file());
+}
+
+/// server-scripts-2: a troca de versão que para no meio não deixa o marcador da versão anterior
+/// valendo para o `server.jar` da outra.
+#[tokio::test]
+async fn troca_de_versao_interrompida_reinstala_a_anterior() {
+    let server = MockServer::start().await;
+    mojang(&server).await;
+    Mock::given(path("/v2/versions/installer"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"[{"version":"1.0.1","stable":true}]"#),
+        )
+        .mount(&server)
+        .await;
+    // Só a 1.20.1 tem o lançador do Fabric: a 1.21.1 falha depois de copiar o `server.jar`.
+    Mock::given(path("/v2/versions/loader/1.20.1/0.19.5/1.0.1/server/jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(FABRIC_LAUNCHER))
+        .mount(&server)
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let setup = installer(&server, &root.path().join("cache"));
+    let cancel = CancellationToken::new();
+    let dir = root.path().join("server");
+    let fabric = |minecraft: &str| {
+        GameSpec::new(
+            minecraft,
+            LoaderSpec::Fabric {
+                version: "0.19.5".into(),
+            },
+        )
+        .unwrap()
+    };
+    let old = fabric("1.20.1");
+    let install = async |spec: &GameSpec| {
+        setup
+            .install(spec, &dir, Path::new("java"), &NoProgress, &cancel)
+            .await
+    };
+    install(&old).await.unwrap();
+
+    // Falhou antes de mexer na pasta: o servidor instalado continua valendo.
+    install(&fabric("1.99")).await.unwrap_err();
+    assert!(InstalledServer::existing(&dir, &old).is_some());
+
+    let error = install(&fabric("1.21.1")).await.unwrap_err();
+    assert!(matches!(error, Error::Download { .. }), "{error:?}");
+    assert_eq!(
+        std::fs::read(dir.join(VANILLA_JAR)).unwrap(),
+        server_jar("1.21.1")
+    );
+    install(&old).await.unwrap();
+    assert_eq!(
+        std::fs::read(dir.join(VANILLA_JAR)).unwrap(),
+        server_jar("1.20.1")
+    );
 }
 
 #[tokio::test]
@@ -406,7 +480,7 @@ async fn server_download_devolve_os_enderecos_sem_baixar_o_servidor() {
         .mount(&server)
         .await;
     // Nada além das listas: nem o server.jar nem o instalador.
-    Mock::given(path("/objetos/server.jar"))
+    Mock::given(path("/objetos/1.20.1/server.jar"))
         .respond_with(ResponseTemplate::new(200))
         .expect(0)
         .mount(&server)
@@ -424,10 +498,10 @@ async fn server_download_devolve_os_enderecos_sem_baixar_o_servidor() {
     assert_eq!(
         setup.server_download(&vanilla, &cancel).await.unwrap(),
         ServerDownload::Vanilla {
-            url: format!("{}/objetos/server.jar", server.uri())
+            url: format!("{}/objetos/1.20.1/server.jar", server.uri())
                 .parse()
                 .unwrap(),
-            sha1: Some(sha1_hex(SERVER_JAR)),
+            sha1: Some(sha1_hex(&server_jar("1.20.1"))),
         }
     );
     let fabric = GameSpec::new(

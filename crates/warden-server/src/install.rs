@@ -195,6 +195,9 @@ impl Installer {
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        // Daqui em diante a pasta muda: se a instalação parar no meio, o marcador da versão
+        // anterior não pode valer para os arquivos da nova.
+        remove_marker(dir)?;
         let launch = match &spec.loader {
             LoaderSpec::Vanilla => {
                 self.vanilla_jar(minecraft, &json, dir, progress, cancel)
@@ -813,6 +816,17 @@ fn tail_of(text: &str, max: usize) -> String {
     tail.find('\n')
         .map_or(tail, |newline| &tail[newline + 1..])
         .to_owned()
+}
+
+/// Apaga o [`MARKER_FILE`], se houver.
+fn remove_marker(dir: &Path) -> Result<()> {
+    let marker = dir.join(MARKER_FILE);
+    match std::fs::remove_file(&marker) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(Error::io("apagar o registro do servidor", &marker, error))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Como abrir o que o instalador deixou: o arquivo de argumentos do sistema (Forge 1.17+ e
