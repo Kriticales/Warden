@@ -18,7 +18,9 @@ O `cargo xtask setup` compilava do código-fonte cada ferramenta do cargo. Sem c
 
 ## Exceção: quem ainda recebe as chaves
 
-Duas das ferramentas baixadas prontas ainda rodam com as chaves do `.env` no ambiente, porque são elas que as repassam ao que executam:
+Esta ADR trata só das **ferramentas do cargo que o setup baixa prontas**. Ela não garante que nenhum programa baixado receba as chaves.
+
+Ao dizer a versão, essas ferramentas não recebem as chaves. No uso, duas delas ainda rodam com as chaves do `.env` no ambiente, porque as repassam ao que executam:
 
 - **`cargo-nextest`**, na 2ª etapa do `cargo xtask test-network`, no PC e no job "Linux · testes de rede" do `testes-longos.yml`. Os testes de rede precisam das chaves. A 1ª etapa, que compila, roda sem elas.
 - **`cargo-tauri`**, no `cargo xtask dev`, só no PC. O app em desenvolvimento usa a chave do ambiente quando o cofre de teste não tem nenhuma.
@@ -27,9 +29,16 @@ Isso já acontecia antes desta mudança. **O que mudou foi a origem do programa 
 
 A proteção é a versão e o SHA-256 fixados no xtask. O arquivo baixado é conferido antes de ser instalado e executado pela primeira vez. Depois disso, o setup só confere a versão do que já está instalado (ou veio do cache da CI), não o SHA-256 de novo.
 
-Nos outros comandos e jobs, o xtask não põe as chaves no ambiente das ferramentas. Mas elas herdam o do terminal: quem exportar as chaves ali as entrega também ao `cargo-deny`, ao `cargo-llvm-cov` e ao `cargo-about`. Por isso, as chaves ficam só no `.env`.
+Nos outros comandos e jobs, o xtask não põe as chaves no ambiente. Mas vale a regra geral: todo programa que o xtask executa sem `env_only` herda o ambiente do terminal. Quem exportar as chaves no terminal as entrega a qualquer um deles. Só a 1ª etapa do `test-network` as tira antes. Por isso, as chaves ficam só no `.env`.
 
-Fora das ferramentas do cargo, o Java e o packwiz-installer baixados para os testes de rede também herdam as chaves, sem precisar delas. Já era assim e esta decisão não muda isso.
+### Fora desta decisão: outros programas baixados também herdam as chaves
+
+Já era assim antes desta mudança, e **esta ADR não resolve**:
+
+- **Nos testes de rede** (2ª etapa do `test-network`), o Java e o packwiz-installer herdam as chaves sem precisar delas. Com `WARDEN_SMOKE_GAME`, `WARDEN_LAUNCHER_JOGO` ou `WARDEN_LAUNCHER_MATRIZ` definidas, que ligam os testes pesados, também as herdam, conforme o teste, os instaladores de loader, o jogo e os mods. Sem essas variáveis, esses testes são pulados.
+- **No `cargo xtask dev`**, o app recebe as chaves do `.env`, e o que ele abre as herda: o Java, os instaladores de loader, **o Minecraft com os mods** e o servidor. O lançador (`build_process`, em `crates/warden-launcher/src/process/mod.rs`) só acrescenta variáveis ao ambiente e não tira nenhuma. Um mod malicioso testado nesse modo pode ler as chaves.
+
+É um defeito conhecido, registrado pela revisão de dezembro de 2026 para conserto à parte: o lançador deve tirar as chaves do ambiente do que executa, e os outros pontos que abrem o Java e os instaladores também.
 
 ## Alternativas consideradas
 
