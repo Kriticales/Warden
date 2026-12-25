@@ -11,7 +11,8 @@
 //! Finos: montam o grafo da `warden-diagnostics` com o que o app tem (o inventário, os jars da
 //! instância de teste e, para os itens sem jar, as dependências obrigatórias do Modrinth) e
 //! chamam as consultas. O grafo fica em memória por pack e é refeito quando o inventário, algum
-//! jar ou as arestas inferidas mudam (ou passados cinco minutos, para a rede ser reconsultada).
+//! jar ou as arestas inferidas mudam. Com algum item sem jar, também passados cinco minutos,
+//! para a rede ser reconsultada. Consultas ao mesmo tempo esperam a mesma montagem.
 //! Só leitura: nada aqui altera o pack.
 //!
 //! Hoje o app ainda não guarda o histórico de adições (V-02 e P1-09 vão guardar), então a regra
@@ -39,10 +40,11 @@ use warden_project::inventory::{Inventory, InventoryItem, ItemKind, ItemSource, 
 
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
-use crate::file_cache::{FileCache, modified_nanos};
+use crate::file_cache::{FileCache, modified_nanos, settled};
 use crate::state::AppState;
 
-/// Quanto tempo um grafo montado vale sem mudança nos arquivos.
+/// Quanto tempo vale, sem mudança nos arquivos, o grafo que dependeu da rede (ou de jars
+/// recém-gravados: ver [`Fingerprint::settled`]).
 const CACHE_TTL: Duration = Duration::from_secs(300);
 
 fn domain(error: warden_project::Error) -> AppError {
@@ -268,9 +270,20 @@ pub(crate) fn inferred_file(state: &AppState, pack_id: PackId) -> PathBuf {
 struct Cached {
     fingerprint: String,
     built: Instant,
+    /// Só os arquivos dizem quando refazer: todo item tem jar lido e as datas são firmes. Sem
+    /// isso, vale [`CACHE_TTL`].
+    lasting: bool,
     graph: Arc<Graph>,
     /// A entrada do grafo (a P1-15 monta o grafo sem os itens que vão sair).
     input: Arc<GraphInput>,
+}
+
+impl Cached {
+    /// O grafo ainda serve, em `now`, para os arquivos de `fingerprint`.
+    fn serves(&self, fingerprint: &str, now: Instant) -> bool {
+        self.fingerprint == fingerprint
+            && (self.lasting || now.saturating_duration_since(self.built) < CACHE_TTL)
+    }
 }
 
 fn cache() -> &'static Mutex<HashMap<PackId, Cached>> {
@@ -278,10 +291,44 @@ fn cache() -> &'static Mutex<HashMap<PackId, Cached>> {
     CACHE.get_or_init(Mutex::default)
 }
 
+/// O grafo e a entrada de que ele foi montado.
+type Parts = (Arc<Graph>, Arc<GraphInput>);
+
+fn cached(pack_id: PackId, fingerprint: &str) -> Option<Parts> {
+    let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
+    let hit = guard.get(&pack_id)?;
+    hit.serves(fingerprint, Instant::now())
+        .then(|| (Arc::clone(&hit.graph), Arc::clone(&hit.input)))
+}
+
+/// A vez de montar o grafo do pack: quem chega durante uma montagem espera por ela em vez de
+/// ler os mesmos jars. É sempre a última trava a ser pega: quem está com ela não pede a do pack.
+fn build_turn(pack_id: PackId) -> Arc<tokio::sync::Mutex<()>> {
+    static TURNS: OnceLock<Mutex<HashMap<PackId, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut turns = TURNS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(turns.entry(pack_id).or_default())
+}
+
+/// O estado dos arquivos de que o grafo sai.
+struct Fingerprint {
+    text: String,
+    /// Todas as datas são velhas o bastante para identificar o conteúdo
+    /// ([`crate::file_cache::settled`]).
+    settled: bool,
+}
+
 /// Impressão digital do que alimenta o grafo: itens, jars (tamanho e data) e o arquivo das
 /// arestas inferidas. Mudou algo, o grafo é refeito.
-fn fingerprint(loader: Option<&str>, candidates: &[Candidate], inferred_path: &Path) -> String {
+fn fingerprint(
+    loader: Option<&str>,
+    candidates: &[Candidate],
+    inferred_path: &Path,
+) -> Fingerprint {
     let mut text = format!("{loader:?}\n");
+    let mut all_settled = true;
     for candidate in candidates {
         let _ = write!(
             text,
@@ -290,6 +337,7 @@ fn fingerprint(loader: Option<&str>, candidates: &[Candidate], inferred_path: &P
         );
         match existing(&candidate.jars) {
             Some((_, len, modified)) => {
+                all_settled &= settled(modified);
                 let _ = writeln!(text, "{len}:{modified}");
             }
             None => text.push_str("-\n"),
@@ -297,11 +345,15 @@ fn fingerprint(loader: Option<&str>, candidates: &[Candidate], inferred_path: &P
     }
     match fs::metadata(inferred_path) {
         Ok(meta) => {
+            all_settled &= settled(modified_nanos(&meta));
             let _ = write!(text, "inferred:{}:{:?}", meta.len(), meta.modified().ok());
         }
         Err(_) => text.push_str("inferred:-"),
     }
-    text
+    Fingerprint {
+        text,
+        settled: all_settled,
+    }
 }
 
 /// Lê os jars e junta, para os itens sem jar, as dependências obrigatórias da API.
@@ -377,7 +429,7 @@ async fn pack_graph(state: &AppState, pack_id: PackId) -> Result<Arc<Graph>, App
 async fn pack_graph_parts(
     state: &AppState,
     pack_id: PackId,
-) -> Result<(Arc<Graph>, Arc<GraphInput>), AppError> {
+) -> Result<Parts, AppError> {
     let (root, inventory, loader) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
@@ -404,23 +456,23 @@ pub(crate) async fn graph_parts_from(
     root: &Path,
     inventory: &Inventory,
     loader: Option<&str>,
-) -> Result<(Arc<Graph>, Arc<GraphInput>), AppError> {
+) -> Result<Parts, AppError> {
     let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
     let candidates = candidates(inventory, root, &game_dir);
     let inferred_path = inferred_file(state, pack_id);
 
     let fingerprint = fingerprint(loader, &candidates, &inferred_path);
-    {
-        let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(hit) = guard.get(&pack_id)
-            && hit.fingerprint == fingerprint
-            && hit.built.elapsed() < CACHE_TTL
-        {
-            return Ok((Arc::clone(&hit.graph), Arc::clone(&hit.input)));
-        }
+    if let Some(parts) = cached(pack_id, &fingerprint.text) {
+        return Ok(parts);
+    }
+    let turn = build_turn(pack_id);
+    let _turn = turn.lock().await;
+    if let Some(parts) = cached(pack_id, &fingerprint.text) {
+        return Ok(parts);
     }
 
     let items = load_items(state, inventory, &candidates).await?;
+    let lasting = fingerprint.settled && items.iter().all(|item| item.jar.is_some());
 
     let inferred = match InferredStore::load(&inferred_path) {
         Ok(store) => store.edges,
@@ -442,8 +494,9 @@ pub(crate) async fn graph_parts_from(
         .insert(
             pack_id,
             Cached {
-                fingerprint,
+                fingerprint: fingerprint.text,
                 built: Instant::now(),
+                lasting,
                 graph: Arc::clone(&graph),
                 input: Arc::clone(&input),
             },
@@ -461,7 +514,7 @@ mod tests {
     use super::*;
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
     use crate::error::ErrorCode;
-    use crate::file_cache::age;
+    use crate::file_cache::{age, set_modified};
     use crate::state::tests::test_state;
 
     /// Um jar do Forge com um `mods.toml` que declara `mod_id` e as dependências obrigatórias.
@@ -601,6 +654,56 @@ mod tests {
             missing.code,
             ErrorCode::Project(ProjectErrorCode::ItemNotFound)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn consultas_ao_mesmo_tempo_esperam_a_mesma_montagem() {
+        let Some((_dir, state, id, _cli)) = setup().await else {
+            return;
+        };
+        let (first, second) = tokio::join!(pack_graph(&state, id), pack_graph(&state, id));
+        assert!(
+            Arc::ptr_eq(&first.unwrap(), &second.unwrap()),
+            "cada consulta montou o seu grafo"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn o_prazo_do_grafo_so_vale_quando_algo_alem_dos_arquivos_pesou() {
+        let Some((_dir, state, id, _cli)) = setup().await else {
+            return;
+        };
+        let after_the_deadline = |id: PackId| {
+            let guard = cache().lock().unwrap();
+            let hit = &guard[&id];
+            hit.serves(&hit.fingerprint, hit.built + CACHE_TTL)
+        };
+        let mods = InstanceDirs::for_pack(&state.paths, id)
+            .game_dir
+            .join("mods");
+        let hour = Duration::from_secs(3600);
+        for n in 0..3 {
+            age(&mods.join(format!("mod-{n}-1.0.0.jar")), hour);
+        }
+        // Uma data que ainda não prova que o conteúdo é o mesmo (como a de um jar recém-baixado).
+        let last = mods.join("mod-2-1.0.0.jar");
+        set_modified(&last, std::time::SystemTime::now() + hour);
+        pack_graph(&state, id).await.unwrap();
+        assert!(!after_the_deadline(id));
+
+        age(&last, hour);
+        pack_graph(&state, id).await.unwrap();
+        assert!(
+            after_the_deadline(id),
+            "todos os jars lidos e nada mudou: o grafo não vence"
+        );
+        let mut guard = cache().lock().unwrap();
+        let hit = guard.get_mut(&id).unwrap();
+        assert!(!hit.serves("outros arquivos", hit.built));
+        // Com item sem jar (`lasting` falso), a rede é reconsultada depois do prazo.
+        hit.lasting = false;
+        assert!(hit.serves(&hit.fingerprint, hit.built));
+        assert!(!hit.serves(&hit.fingerprint, hit.built + CACHE_TTL));
     }
 
     #[test]
