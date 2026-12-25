@@ -89,6 +89,9 @@ const STAGE_JAVA_LABEL: &str = "teste:etapa.java";
 /// Intervalo dos lotes de linhas do console (ARCHITECTURE §4.3).
 const CONSOLE_BATCH: Duration = Duration::from_millis(50);
 
+/// Quantos arquivos do pack editados fora do Warden o registro do app cita pelo nome.
+const STALE_FILES_LOGGED: usize = 20;
+
 /// Quanto o "Fechar o Warden" espera o jogo fechar e a sessão ser gravada.
 pub(crate) const QUIT_WAIT: Duration = Duration::from_secs(10);
 
@@ -753,12 +756,20 @@ impl Runner<'_> {
                 .materialize_once(&sources, pack_root, dirs, options)
                 .await?;
             if report.blocked.is_empty() {
+                // Arquivos do pack editados fora do Warden: o teste usa a versão do disco.
+                let stale_files = (!report.stale_index.is_empty()).then(|| {
+                    let first: Vec<_> =
+                        report.stale_index.iter().take(STALE_FILES_LOGGED).collect();
+                    tracing::field::debug(first)
+                });
                 tracing::info!(
                     written = report.written,
                     downloaded = report.downloaded,
                     removed = report.removed,
                     unchanged = report.unchanged,
                     side = options.side.as_str(),
+                    stale_index = report.stale_index.len(),
+                    stale_files,
                     "pack copiado para o teste"
                 );
                 return Ok(());
