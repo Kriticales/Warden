@@ -15,6 +15,9 @@
 //!   com endereço próprio e esse tamanho (como as da Mojang).
 //! - `lote <pasta> <url> <n>`: baixa de uma vez `<n>` arquivos do endereço, pelo lote do motor, e
 //!   escreve `falhas=<n>` com quantos não vieram.
+//! - `travar <endereço>`: faz o papel de um processor do Forge que não termina. Conecta no
+//!   endereço e espera, sem fim, o outro lado fechar: enquanto este processo vive, a conexão vive.
+//! - `falar <bytes>`: escreve essa quantidade na saída e nos erros, e termina.
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
@@ -24,7 +27,8 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -94,6 +98,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             writeln!(io::stdout(), "falhas={}", result.errors_count())?;
             Ok(())
         }
+        Some("travar") => {
+            let mut stream = TcpStream::connect(args.get(1).ok_or("endereço ausente")?)?;
+            let _ = stream.read(&mut [0])?;
+            Ok(())
+        }
+        Some("falar") => {
+            let text = vec![b'x'; args.get(1).ok_or("quantidade ausente")?.parse()?];
+            // Os erros primeiro: quem lesse só a saída travaria este processo.
+            io::stderr().write_all(&text)?;
+            io::stdout().write_all(&text)?;
+            Ok(())
+        }
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
             fs::write(report, format!("console={}\n", console_window()))?;
@@ -102,7 +118,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         _ => Err(
             "uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> [tamanho] | \
-             lote <pasta> <url> <n> | -version"
+             lote <pasta> <url> <n> | travar <endereço> | falar <bytes> | -version"
                 .into(),
         ),
     }

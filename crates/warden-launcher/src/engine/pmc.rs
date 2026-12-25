@@ -859,6 +859,12 @@ mod tests {
             "internal: error decoding response body\ncausa: operation timed out"
         ));
         assert!(!looks_like_network("installer processor execution failed"));
+        // Um processor que não terminou não é falta de internet.
+        let stuck = forge::Error::InstallerProcessorStuck {
+            name: "net.minecraftforge:binarypatcher:1.1.1".parse().unwrap(),
+            limit: std::time::Duration::from_mins(10),
+        };
+        assert!(!looks_like_network(&error_chain(&stuck)));
     }
 
     #[test]
