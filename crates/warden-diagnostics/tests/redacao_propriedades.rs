@@ -7,6 +7,8 @@
 //! - A análise de qualquer texto nunca entra em pânico e todo achado tem evidência que aponta uma
 //!   linha existente.
 
+use std::fmt::Write as _;
+
 use proptest::prelude::*;
 use secrecy::SecretString;
 use warden_diagnostics::redact::offline_uuid;
@@ -31,6 +33,38 @@ fn name() -> impl Strategy<Value = String> {
             .any(|marker| marker.contains(&lower))
         },
     )
+}
+
+/// Todo caractere fora do ASCII e o espaço em porcentagem UTF-8.
+fn percent_encoded(text: &str, keep_accents: bool) -> String {
+    let mut encoded = String::new();
+    for character in text.chars() {
+        if character == ' ' || (!keep_accents && !character.is_ascii()) {
+            for byte in character.to_string().bytes() {
+                // Escrever numa `String` não falha.
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    encoded
+}
+
+/// Desfaz a porcentagem, como quem recebe o texto pode fazer.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::new();
+    let mut position = 0;
+    while position < bytes.len() {
+        let escaped = (bytes[position] == b'%')
+            .then(|| text.get(position + 1..position + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        decoded.push(escaped.unwrap_or(bytes[position]));
+        position += if escaped.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn noise() -> impl Strategy<Value = String> {
@@ -73,6 +107,29 @@ proptest! {
         prop_assert!(!lower.contains(&uuid), "uuid sobrou em {output:?}");
         prop_assert!(!output.contains(&format!(" {ip} ")), "ip sobrou em {output:?}");
         prop_assert!(!output.contains(&email), "e-mail sobrou em {output:?}");
+    }
+
+    #[test]
+    fn nome_com_espaco_e_acento_some_em_cada_codificacao(
+        first in name(),
+        last in name(),
+        known in any::<bool>(),
+        slash in prop_oneof![Just("/"), Just("\\"), Just("\\\\"), Just("%5C"), Just("%2F")],
+    ) {
+        let user = format!("{first} {last}");
+        let profile = if known {
+            RedactionProfile::new().with_username(&user)
+        } else {
+            RedactionProfile::new()
+        };
+        let redactor = Redactor::new(profile);
+        for form in [user.clone(), percent_encoded(&user, true), percent_encoded(&user, false)] {
+            let text = format!("Source=C:{slash}Users{slash}{form}{slash}x.jar; {form} saiu");
+            let output = percent_decoded(&redactor.redact(&text).text);
+            for part in [&first, &last] {
+                prop_assert!(!output.contains(part.as_str()), "{part:?} sobrou em {output:?}");
+            }
+        }
     }
 
     #[test]

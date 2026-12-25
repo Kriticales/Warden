@@ -25,7 +25,7 @@
 //! vaza. Nomes de 1 a 3 caracteres só são trocados como palavra inteira, senão o texto viraria
 //! sopa de marcadores. Cada nome é procurado também em NFD, como o Java no console do Windows
 //! o escreve em CP850 e CP1252, como UTF-8 lido como CP1252 (`JosÃ©`) e com `?` no lugar dos
-//! acentos.
+//! acentos, e nas formas de URL (`Jo%C3%A3o%20Silva`).
 //!
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
@@ -328,11 +328,14 @@ pub fn redact(text: &str, profile: &RedactionProfile) -> Redacted {
 // ---------------------------------------------------------------------------------------------
 
 /// Pasta de usuário em caminhos Windows, Unix e macOS, com barras simples, duplas (JSON),
-/// `\\?\` e `%5C`/`%2F` de URL. O grupo `name` é o nome.
+/// `\\?\` e `%5C`/`%2F` de URL. O grupo `name` é o nome, que numa URL vem com o espaço e os
+/// acentos em porcentagem (`Jo%C3%A3o%20Silva`); os caracteres que o Windows não aceita num nome
+/// de usuário terminam o nome também quando codificados.
 static USER_PATH: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
         r#"(?i)(?:[\\/]|%5c|%2f)(?:users|home|documents and settings)(?:[\\/]|%5c|%2f)+"#,
-        r#"(?P<name>[^\\/%\r\n\t"<>|:*?,;\[\]=+]+)"#,
+        r#"(?P<name>(?:[^\\/%\r\n\t"<>|:*?,;\[\]=+]"#,
+        r"|%(?:2[013-9de]|3[0-9]|[46][0-9a-f]|5[0-9ef]|7[0-9abde]|[89a-f][0-9a-f]))+)",
     ))
 });
 
@@ -345,6 +348,13 @@ const SHARED_PROFILES: [&str; 6] = [
     "shared",
     "guest",
 ];
+
+/// A pasta é de todos (`Public`, `All%20Users`…), não de uma pessoa.
+fn is_shared_profile(name: &str) -> bool {
+    let decoded = percent_decoded(name);
+    let name = decoded.as_deref().unwrap_or(name).trim().to_lowercase();
+    SHARED_PROFILES.contains(&name.as_str())
+}
 
 static USER_PROPERTY: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r#"(?i)\buser\.name\s*[=:]\s*"?(?P<name>[^\s",;\]]+)"#));
@@ -545,8 +555,51 @@ fn cp850_as_cp1252(name: &str) -> Option<String> {
     )
 }
 
+/// O texto sem a porcentagem de URL; `None` quando não há nenhuma.
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut decoded = Vec::with_capacity(text.len());
+    let mut rest = text;
+    let mut changed = false;
+    while let Some((before, after)) = rest.split_once('%') {
+        decoded.extend_from_slice(before.as_bytes());
+        let byte = after
+            .get(..2)
+            .filter(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = byte {
+            decoded.push(byte);
+            changed = true;
+            rest = after.get(2..).unwrap_or_default();
+        } else {
+            decoded.push(b'%');
+            rest = after;
+        }
+    }
+    decoded.extend_from_slice(rest.as_bytes());
+    changed.then(|| String::from_utf8_lossy(&decoded).into_owned())
+}
+
+/// O espaço em porcentagem e, com `accents`, também o que não é ASCII (UTF-8).
+fn percent_encoded(name: &str, accents: bool) -> String {
+    let mut encoded = String::with_capacity(name.len());
+    for character in name.chars() {
+        if character == ' ' || (accents && !character.is_ascii()) {
+            for byte in character.encode_utf8(&mut [0; 4]).bytes() {
+                // Escrever numa `String` não falha.
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    encoded
+}
+
 /// As formas em que um nome pode aparecer no texto.
 fn name_variants(name: &str) -> Vec<String> {
+    if name.trim().is_empty() {
+        return Vec::new();
+    }
     let nfc: String = name.nfc().collect();
     let mut variants = vec![nfc.clone(), name.nfd().collect(), name.to_owned()];
     if !nfc.is_ascii() {
@@ -574,6 +627,15 @@ fn name_variants(name: &str) -> Vec<String> {
             variants.push(plain);
         }
     }
+    // Dentro de uma URL: o Java codifica o espaço e pode manter os acentos.
+    let nfd: String = name.nfd().collect();
+    variants.extend([
+        percent_encoded(&nfc, false),
+        percent_encoded(&nfc, true),
+        percent_encoded(&nfc, true).replace("%20", " "),
+        percent_encoded(&nfd, false),
+        percent_encoded(&nfd, true),
+    ]);
     variants.retain(|variant| !variant.trim().is_empty());
     variants.sort();
     variants.dedup();
@@ -713,6 +775,21 @@ fn group_spans(
     }
 }
 
+fn user_path_spans(text: &str, out: &mut Vec<Span>) {
+    for captures in USER_PATH.captures_iter(text) {
+        if let Some(name) = captures.name("name") {
+            let trimmed = name.as_str().trim_end();
+            if !trimmed.is_empty() && !is_shared_profile(trimmed) {
+                out.push(Span {
+                    start: name.start(),
+                    end: name.start() + trimmed.len(),
+                    placeholder: Placeholder::User,
+                });
+            }
+        }
+    }
+}
+
 fn unc_server_spans(text: &str, out: &mut Vec<Span>) {
     for captures in UNC_SERVER.captures_iter(text) {
         if let Some(name) = captures.name("name")
@@ -848,8 +925,11 @@ impl Redactor {
         for captures in USER_PATH.captures_iter(text) {
             if let Some(name) = captures.name("name") {
                 let name = name.as_str().trim();
-                if !SHARED_PROFILES.contains(&name.to_lowercase().as_str()) {
+                if !is_shared_profile(name) {
                     found = found.with_username(name);
+                    if let Some(decoded) = percent_decoded(name) {
+                        found = found.with_username(&decoded);
+                    }
                 }
             }
         }
@@ -922,25 +1002,12 @@ impl Redactor {
         ip_spans(text, &mut spans);
 
         // Usuário do sistema.
-        for captures in USER_PATH.captures_iter(text) {
-            if let Some(name) = captures.name("name") {
-                let trimmed = name.as_str().trim_end();
-                if !trimmed.is_empty()
-                    && !SHARED_PROFILES.contains(&trimmed.to_lowercase().as_str())
-                {
-                    spans.push(Span {
-                        start: name.start(),
-                        end: name.start() + trimmed.len(),
-                        placeholder: Placeholder::User,
-                    });
-                }
-            }
-        }
+        user_path_spans(text, &mut spans);
         match_spans(&WINDOWS_SID, text, &Placeholder::User, &mut spans);
         let usernames: Vec<String> = profile
             .usernames
             .iter()
-            .filter(|name| !SHARED_PROFILES.contains(&name.to_lowercase().as_str()))
+            .filter(|name| !is_shared_profile(name))
             .flat_map(|name| name_variants(name))
             .collect();
         literal_spans(text, &usernames, &Placeholder::User, &mut spans);
@@ -1109,6 +1176,11 @@ mod tests {
             ("\\\\?\\C:\\Users\\joão.silva\\x", "joão.silva"),
             ("C:\\\\Users\\\\pedro\\\\.minecraft", "pedro"),
             ("file:///C:/Users/Lu%C3%ADs/x", "Lu%C3%ADs"),
+            (
+                "Source=file:/C:/Users/Jo%C3%A3o%20Silva/AppData/x.jar",
+                "Jo%C3%A3o%20Silva",
+            ),
+            ("file:/C:/Users/João%20Silva/x", "João%20Silva"),
             ("C:%5CUsers%5Cbeto%5Cx", "beto"),
             ("/home/carla/.local/share/x", "carla"),
             ("/Users/dani/Library/x", "dani"),
@@ -1119,15 +1191,42 @@ mod tests {
             ("-Duser.home=C:\\Users\\zeca", "zeca"),
         ];
         for (text, secret) in cases {
-            let output = clean(text, &profile());
-            let visible = secret.split('%').next().unwrap();
-            assert!(!output.contains(visible), "{text} → {output}");
-            assert!(output.contains("<usuário>"), "{text} → {output}");
+            assert_eq!(
+                clean(text, &profile()),
+                text.replace(secret, "<usuário>"),
+                "{text}"
+            );
         }
         // Pastas compartilhadas não são de ninguém.
+        for shared in ["C:\\Users\\Public\\Desktop", "file:/C:/Users/All%20Users/x"] {
+            assert_eq!(clean(shared, &profile()), shared);
+        }
+    }
+
+    /// diag-saude-console-redacao-1: de `João%20Silva` só sumia o primeiro nome.
+    #[test]
+    fn nome_codificado_em_url_some_inteiro() {
+        let known = profile().with_username("João Silva");
+        for form in [
+            "João%20Silva",
+            "Jo%C3%A3o%20Silva",
+            "Jo%c3%a3o%20Silva",
+            "Joa%CC%83o%20Silva",
+            "Jo%C3%A3o Silva",
+        ] {
+            // Fora do caminho da pasta de usuário, quem reconhece é o nome do perfil.
+            assert_eq!(
+                clean(&format!("cache/{form}/x"), &known),
+                "cache/<usuário>/x"
+            );
+        }
+        // O nome aprendido no caminho codificado vale para o resto do texto.
         assert_eq!(
-            clean("C:\\Users\\Public\\Desktop", &profile()),
-            "C:\\Users\\Public\\Desktop"
+            clean(
+                "file:/C:/Users/Jo%C3%A3o%20Silva/x e joão silva",
+                &profile()
+            ),
+            "file:/C:/Users/<usuário>/x e <usuário>"
         );
     }
 
