@@ -240,20 +240,19 @@ struct RemovalRead {
 
 /// Quais mods ficariam sem uso só se sabe depois da rede, já sem a trava. Por isso a leitura
 /// confere como voltam os pedidos e todos os mods que o grafo conhece; o plano usa o que precisa.
+/// Destes, o que não se consegue conferir (um atalho para fora do pack) não impede o plano.
 fn read_for_removal(root: &Path, paths: &[String]) -> Result<RemovalRead, AppError> {
     let inventory = read_inventory(root).map_err(domain)?;
     let loader = warden_project::meta::read_meta(root)
         .map_err(domain)?
         .loader;
-    let mut wanted = paths.to_vec();
-    wanted.extend(
-        inventory
-            .items
-            .iter()
-            .filter(|item| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
-            .map(|item| item.path.clone()),
-    );
-    let ways = warden_project::remove::recovery(root, &inventory, &wanted).map_err(domain)?;
+    let others: Vec<_> = inventory
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
+        .collect();
+    let ways = warden_project::remove::recovery_with_others(root, &inventory, paths, &others)
+        .map_err(domain)?;
     Ok(RemovalRead {
         inventory,
         loader,
@@ -645,6 +644,42 @@ pub(crate) mod tests {
         };
         assert_eq!(way("mods/mod-0.pw.toml"), Some(Recovery::AddAgain));
         assert_eq!(way("mods/caseiro.jar"), Some(Recovery::Trash));
+    }
+
+    /// Um mod que é atalho para fora do pack não impede o plano dos outros; só o pedido dele
+    /// mesmo é recusado.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn um_atalho_para_fora_do_pack_nao_derruba_o_plano_dos_outros() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (_, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+        let built = dir.path().join("compilado.jar");
+        fs::rename(root.join("mods/caseiro.jar"), &built).unwrap();
+        std::os::unix::fs::symlink(&built, root.join("mods/caseiro.jar")).unwrap();
+
+        let read = read_for_removal(&root, &["mods/mod-0.pw.toml".to_owned()]).unwrap();
+        assert!(
+            read.inventory
+                .items
+                .iter()
+                .any(|item| item.path == "mods/caseiro.jar" && item.state == ItemState::Ok)
+        );
+        let mut checked: Vec<&str> = read.ways.iter().map(|item| item.path.as_str()).collect();
+        checked.sort_unstable();
+        assert_eq!(checked, ["mods/mod-0.pw.toml", "mods/mod-1.pw.toml"]);
+
+        let Err(error) = read_for_removal(&root, &["mods/caseiro.jar".to_owned()]) else {
+            panic!("o atalho pedido tem de ser recusado");
+        };
+        assert_eq!(
+            error.code,
+            ErrorCode::Project(ProjectErrorCode::InvalidInput)
+        );
     }
 
     /// Com a Lixeira recusando um arquivo, o resto já saiu e o ponto de segurança já existe: a

@@ -1084,6 +1084,36 @@ async fn recovery_diz_como_cada_item_volta() {
     assert_eq!(error.code, Code::ItemNotFound);
 }
 
+/// O atalho para fora do pack é recusado antes de qualquer item sair.
+#[cfg(unix)]
+#[tokio::test]
+async fn remover_com_um_atalho_entre_os_pedidos_nao_tira_nada() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    let built = temp.path().join("compilado.jar");
+    fs::rename(pack.join("mods/caseiro.jar"), &built).unwrap();
+    std::os::unix::fs::symlink(&built, pack.join("mods/caseiro.jar")).unwrap();
+
+    let error = remove_with(
+        &pack,
+        &[
+            "mods/mod00.pw.toml".to_owned(),
+            "mods/caseiro.jar".to_owned(),
+        ],
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(pack.join("mods/mod00.pw.toml").is_file());
+    assert!(pack.join("mods/caseiro.jar").is_symlink());
+    assert_eq!(fs::read_to_string(&built).unwrap(), "feito em casa");
+}
+
 /// `.pw.toml` de um arquivo baixado por link direto, sem loja.
 const LINK_METAFILE: &str = "name = \"Do Link\"\nfilename = \"do-link.jar\"\nside = \"both\"\n\n[download]\nurl = \"https://example.com/do-link.jar\"\nhash-format = \"sha1\"\nhash = \"0123456789abcdef0123456789abcdef01234567\"\n";
 

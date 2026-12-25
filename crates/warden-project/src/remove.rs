@@ -165,7 +165,7 @@ pub async fn direct_dependencies(
 /// `affected` é o fecho transitivo das dependências do grafo da D-07 (`Graph::dependents`, que
 /// considera `provides` e jar-in-jar; CA-T06-06) e `orphans`, o resultado de
 /// [`crate::orphans::orphans_after_removal`]. Afetado que não está no inventário ou que também
-/// é alvo fica de fora. `ways` é o que [`recovery`] leu do disco; entra no plano só o que é dos
+/// é alvo fica de fora. `ways` é o que [`recovery_with_others`] leu do disco; entra no plano só o que é dos
 /// alvos e das dependências sem uso.
 ///
 /// Erro [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário.
@@ -304,35 +304,69 @@ pub async fn remove_with(
 /// Pontos de segurança não contam. Sem conseguir ler as versões, nada conta como guardado: a
 /// Lixeira é melhor do que apagar de vez.
 ///
-/// Erro [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário.
+/// Erros: [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário;
+/// [`Code::InvalidInput`] se um deles leva para fora do pack (um atalho).
 pub fn recovery(root: &Path, inventory: &Inventory, paths: &[String]) -> Result<Vec<ItemRecovery>> {
+    recovery_with_others(root, inventory, paths, &[])
+}
+
+/// [`recovery`] dos caminhos pedidos e depois dos `others`, os itens que talvez saiam junto (as
+/// dependências sem uso). Um deles que não se consegue conferir fica de fora, com aviso no log:
+/// só um caminho pedido falha a leitura.
+pub fn recovery_with_others(
+    root: &Path,
+    inventory: &Inventory,
+    paths: &[String],
+    others: &[&InventoryItem],
+) -> Result<Vec<ItemRecovery>> {
     let items = paths
         .iter()
         .map(|path| find(inventory, path))
         .collect::<Result<Vec<_>>>()?;
-    let wanted: Vec<String> = items.iter().map(|item| item.path.clone()).collect();
+    let requested: BTreeSet<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    let others: Vec<&InventoryItem> = others
+        .iter()
+        .copied()
+        .filter(|item| !requested.contains(item.path.as_str()))
+        .collect();
+    let wanted: Vec<String> = items
+        .iter()
+        .chain(&others)
+        .map(|item| item.path.clone())
+        .collect();
     let kept = PackRepo::open(root)
         .and_then(|repo| repo.kept_in_versions(&wanted))
         .unwrap_or_else(|error| {
             tracing::warn!(erro = %error, "versões salvas ilegíveis: nada conta como guardado");
             BTreeSet::new()
         });
-    items
+    let mut ways = items
         .into_iter()
-        .map(|item| {
-            let way = if kept.contains(&item.path) {
-                Recovery::History
-            } else if put_by_person(item) && is_on_disk(root, &item.path)? {
-                Recovery::Trash
-            } else {
-                Recovery::AddAgain
-            };
-            Ok(ItemRecovery {
-                path: item.path.clone(),
-                way,
-            })
-        })
-        .collect()
+        .map(|item| way_back(root, item, &kept))
+        .collect::<Result<Vec<_>>>()?;
+    for item in others {
+        match way_back(root, item, &kept) {
+            Ok(way) => ways.push(way),
+            Err(error) => {
+                tracing::warn!(arquivo = %item.path, erro = %error, "não se sabe como o item volta");
+            }
+        }
+    }
+    Ok(ways)
+}
+
+fn way_back(root: &Path, item: &InventoryItem, kept: &BTreeSet<String>) -> Result<ItemRecovery> {
+    let way = if kept.contains(&item.path) {
+        Recovery::History
+    } else if put_by_person(item) && is_on_disk(root, &item.path)? {
+        Recovery::Trash
+    } else {
+        Recovery::AddAgain
+    };
+    Ok(ItemRecovery {
+        path: item.path.clone(),
+        way,
+    })
 }
 
 /// O que não veio de loja, e por isso não se baixa de novo a partir da busca.
