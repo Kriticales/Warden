@@ -105,7 +105,7 @@ export function FiltersColumn({ kind, filters, onChange, sources }: FiltersColum
           variant="ghost"
           disabled={!changed}
           onClick={() => {
-            onChange({ ...NO_FILTERS, sort: filters.sort });
+            onChange(NO_FILTERS);
           }}
         >
           {t('filtros.limpar')}

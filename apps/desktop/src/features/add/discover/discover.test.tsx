@@ -490,6 +490,19 @@ describe('início da descoberta', () => {
     ).toBe('true');
   });
 
+  it('Limpar também desfaz a ordem: depois de "Ver todos", o início volta', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('button', { name: 'Ver todos os populares' }));
+    await group('Resultados');
+    const filters = screen.getByRole('complementary', { name: 'Filtros' });
+    const clear = within(filters).getByRole<HTMLButtonElement>('button', { name: 'Limpar' });
+    expect(clear.disabled).toBe(false);
+    await userEvent.click(clear);
+    expect(await group('Populares')).toBeDefined();
+    expect(clear.disabled).toBe(true);
+  });
+
   it('o filtro Fonte continua à vista depois de escolher uma loja só, e volta às duas', async () => {
     const { url, backend } = setup({
       search_projects: (args) => {
