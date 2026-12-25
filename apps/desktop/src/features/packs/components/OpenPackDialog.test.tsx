@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -42,6 +42,11 @@ const DIRTY = [
     reasons: [{ kind: 'pattern', pattern: '/.packwiz.toml', group: 'serverOnly' }],
   }),
 ];
+
+/** A Lixeira do sistema recusou um item da limpeza. */
+function trashFailed(path: string): never {
+  return ipcError(makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path } }));
+}
 
 function openBackend(preview: ImportPreview | Handler, extra: Record<string, Handler> = {}) {
   return mockBackend({
@@ -301,6 +306,76 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
     expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
     expect(screen.getByText('“Meu pack antigo” está em Meus packs.')).toBeDefined();
+  });
+
+  it('a Lixeira recusa um item: Tentar de novo repete a mesma lista, avisa e abre o pack', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    let left = DIRTY;
+    const backend = openBackend(() => makeImportPreview({ hygiene: left }), {
+      pack_hygiene_fix: () => {
+        attempts += 1;
+        return attempts === 1 ? trashFailed('config/x.toml.bak') : ['config/x.toml.bak'];
+      },
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('tente de novo');
+    expect(within(alert).getByRole('button', { name: 'Abrir o pack' })).toBeDefined();
+
+    // Volta do programa que segurava o arquivo: a pasta é verificada de novo, sem o que já saiu.
+    left = DIRTY.filter((item) => item.path !== 'packwiz-installer-bootstrap.jar');
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('checkbox', { name: 'Limpar packwiz-installer-bootstrap.jar' }),
+      ).toBeNull();
+    });
+    await user.click(within(alert).getByRole('button', { name: 'Tentar de novo' }));
+
+    // O pack já estava registrado: só a limpeza se repete, com a mesma lista.
+    const args = {
+      packId: PACK_ID,
+      paths: ['config/x.toml.bak', 'packwiz-installer-bootstrap.jar', '.packwiz.toml'],
+    };
+    await waitFor(() => {
+      expect(backend.calls.filter((call) => WRITES.includes(call.command))).toEqual([
+        { command: 'pack_import', args: { path: FOLDER, addControls: true } },
+        { command: 'pack_hygiene_fix', args },
+        { command: 'pack_hygiene_fix', args },
+      ]);
+    });
+    expect(await screen.findByText(/^1 arquivo limpo\./)).toBeDefined();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
+  });
+
+  it('o que for desmarcado depois da falha fica fora da nova tentativa', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(makeImportPreview({ hygiene: DIRTY.slice(0, 2) }), {
+      pack_hygiene_fix: () => trashFailed('config/x.toml.bak'),
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 2 arquivos e abrir' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('checkbox', { name: 'Limpar config/x.toml.bak' }));
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/x.toml.bak', 'packwiz-installer-bootstrap.jar'],
+        ['packwiz-installer-bootstrap.jar'],
+      ]);
+    });
+
+    // Sem nada marcado não há o que repetir; abrir o pack continua valendo.
+    await screen.findByRole('alert');
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Limpar packwiz-installer-bootstrap.jar' }),
+    );
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Abrir o pack' })).toBeDefined();
   });
 
   it('abre como diálogo por cima de Meus packs; Cancelar fecha sem escrever nada', async () => {

@@ -3,8 +3,10 @@
  * packs (decisão D38, relato do dono na issue #1). A pasta escolhida em "Abrir ou importar…" é
  * verificada sem escrita (`pack_import_preview`): loader suportado, estado do git, higiene e
  * arquivos de controle. Só "Abrir pack", "Agora não" ou "Limpar N arquivos e abrir" escrevem:
- * registram o pack (`pack_import`) e, com Limpar, apagam os marcados depois de um ponto de
- * segurança (`pack_hygiene_fix`). Enquanto escreve, o diálogo não fecha.
+ * registram o pack (`pack_import`) e, com Limpar, tiram da pasta os marcados depois de um ponto
+ * de segurança (`pack_hygiene_fix`; o que o ponto não guarda vai para a Lixeira, ADR-0081). Se a
+ * limpeza falhar, dá para tentar de novo ou abrir o pack assim mesmo. Enquanto escreve, o diálogo
+ * não fecha.
  */
 import { useNavigate } from '@tanstack/react-router';
 import { FolderOpen } from 'lucide-react';
@@ -92,7 +94,8 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         { packId, paths },
         {
           onSuccess: (deleted) => {
-            // Vazio: os marcados já tinham saído da pasta e do índice, por outro programa.
+            // Vazio: os marcados já tinham saído da pasta e do índice, por outro programa ou na
+            // tentativa que falhou.
             finish(
               packId,
               deleted.length > 0 ? t('abrir.limpos', { count: deleted.length }) : opened,
@@ -101,6 +104,15 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         },
       );
     };
+
+    // A limpeza que falhou, com o que já saiu da pasta (o backend ainda acerta o índice; ADR-0081)
+    // e sem o que foi desmarcado depois. A verificação é relida quando a pessoa volta para a
+    // janela: por isso sai o desmarcado, e não o que falta em `selected`.
+    const failed = fix.isError ? fix.variables : null;
+    const unchecked = new Set(
+      data.hygiene.map((item) => item.path).filter((path) => !selected.has(path)),
+    );
+    const retryPaths = failed?.paths.filter((path) => !unchecked.has(path)) ?? [];
 
     const run = (withCleanup: boolean) => {
       const paths = withCleanup ? [...selected] : [];
@@ -137,6 +149,13 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         importError={importPack.isError ? importPack.error : null}
         fixError={fix.isError && imported !== null ? fix.error : null}
         chooseOther={chooseOther}
+        onRetryFix={
+          failed !== null && retryPaths.length > 0
+            ? () => {
+                clean(failed.packId, retryPaths);
+              }
+            : null
+        }
         onOpenAnyway={() => {
           if (imported !== null) openPack(imported);
         }}
@@ -244,6 +263,7 @@ function PreviewReady({
   importError,
   fixError,
   chooseOther,
+  onRetryFix,
   onOpenAnyway,
 }: {
   preview: ImportPreview;
@@ -254,6 +274,8 @@ function PreviewReady({
   importError: unknown;
   fixError: unknown;
   chooseOther: ReactNode;
+  /** Repete a limpeza que falhou; `null` quando não sobrou nada marcado para repetir. */
+  onRetryFix: (() => void) | null;
   onOpenAnyway: () => void;
 }) {
   const { t } = useTranslation('packs');
@@ -310,6 +332,7 @@ function PreviewReady({
         <ErrorPanel
           error={fixError}
           title={t('abrir.limpezaFalhou')}
+          {...(onRetryFix ? { onRetry: onRetryFix } : {})}
           actions={
             <Button size="sm" onClick={onOpenAnyway}>
               {t('abrir.abrirMesmoAssim')}
