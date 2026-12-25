@@ -509,6 +509,46 @@ fn esvaziar_lista_com_comentario_de_bloco_nao_deixa_linha_em_branco() {
     assert_eq!(out, "{\n  \"lista\": [\n  ]\n}\n");
 }
 
+fn edit_one(path: &str, text: &str, key: &str, value: FormValue) -> String {
+    let edit = FormEdit {
+        path: keys(&[key]),
+        value,
+    };
+    apply_form_edits(path, text, &[edit]).unwrap()
+}
+
+/// configs-10: o que a pessoa digita só vai como está para o `.json` se for número na norma.
+#[test]
+fn numero_digitado_fora_da_norma_do_json_sai_na_forma_normal() {
+    let float = |path: &str, typed: &str| {
+        edit_one(path, "{\"a\": 0.25}", "a", FormValue::Float(typed.into()))
+    };
+    let json = "config/x.json";
+    for (typed, written) in [
+        (".5", "0.5"),
+        ("-.5", "-0.5"),
+        ("5.", "5.0"),
+        ("+0.5", "0.5"),
+        ("00.5", "0.5"),
+        ("0.50", "0.50"),
+        ("-1e3", "-1e3"),
+        ("1.5E+2", "1.5E+2"),
+    ] {
+        assert_eq!(float(json, typed), format!("{{\"a\": {written}}}"));
+    }
+    // O JSON5 aceita as formas curtas: fica como foi digitado.
+    assert_eq!(float("config/x.json5", ".5"), "{\"a\": .5}");
+    assert_eq!(
+        edit_one(json, "{\"a\": 1}", "a", FormValue::Integer("+5".into())),
+        "{\"a\": 5}"
+    );
+    let list = FormValue::List(vec![".5".into(), "0.20".into()]);
+    assert_eq!(
+        edit_one(json, "{\"a\": [0.25]}", "a", list),
+        "{\"a\": [0.5, 0.20]}"
+    );
+}
+
 /// [`edit::gaps`] entre duas listas de números e quantas comparações ele fez.
 fn counted_gaps(old: &[usize], new: &[usize]) -> (Vec<edit::Gap>, usize) {
     let compared = std::cell::Cell::new(0);

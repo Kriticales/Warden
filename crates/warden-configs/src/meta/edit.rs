@@ -314,6 +314,7 @@ impl Edit<'_> {
         // Número: exatamente o que foi digitado, se o formato aceita assim.
         if matches!(current, ConfigValue::Integer(_) | ConfigValue::Float(_))
             && let Some(typed) = form_text(value)
+            && number_fits(self.format(), typed.trim())
             && let Some(out) = self.verified(
                 vec![Splice {
                     start: self.span.start,
@@ -445,7 +446,7 @@ impl Edit<'_> {
     }
 
     /// Texto de um item novo, no estilo de `model` (o item que ele substitui ou um vizinho);
-    /// um número com texto digitado sai como a pessoa digitou.
+    /// um número com texto digitado sai como a pessoa digitou, se o formato aceita assim.
     fn render_item(
         &self,
         value: &ConfigValue,
@@ -454,6 +455,7 @@ impl Edit<'_> {
     ) -> Result<String> {
         if let Some(typed) = typed
             && matches!(value, ConfigValue::Integer(_) | ConfigValue::Float(_))
+            && number_fits(self.format(), typed.trim())
         {
             return Ok(typed.trim().to_owned());
         }
@@ -565,6 +567,29 @@ impl Edit<'_> {
             _ => rendered.to_owned(),
         }
     }
+}
+
+/// Se o número pode ir para o arquivo como foi digitado. No `.json`, só na forma da norma
+/// (RFC 8259, seção 6): a releitura é tolerante e aceitaria `.5`, `5.` e `+5`, mas um mod com
+/// leitor estrito recusaria o arquivo inteiro. Nos outros formatos a releitura decide.
+fn number_fits(format: ConfigFormat, text: &str) -> bool {
+    if format != ConfigFormat::Json {
+        return true;
+    }
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (unsigned, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    digits(whole)
+        && (whole == "0" || !whole.starts_with('0'))
+        && fraction.is_none_or(digits)
+        && exponent.is_none_or(|text| digits(text.strip_prefix(['+', '-']).unwrap_or(text)))
 }
 
 /// Espaços e tabs no começo da linha `line` (começa em 1).
