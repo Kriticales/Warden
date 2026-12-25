@@ -30,10 +30,12 @@
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::LazyLock;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use md5::{Digest, Md5};
 use regex::Regex;
@@ -307,13 +309,15 @@ pub struct Redacted {
 #[derive(Clone)]
 pub struct Redactor {
     profile: RedactionProfile,
+    finders: Arc<NameFinders>,
 }
 
 impl fmt::Debug for Redactor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // As buscas guardadas trazem os nomes.
         f.debug_struct("Redactor")
             .field("profile", &self.profile)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -694,9 +698,50 @@ fn is_word_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
+/// Quantas buscas de nomes ficam guardadas. Um redator usa meia dúzia; só passa disso quem
+/// redige muitos textos que revelam nomes diferentes.
+const MAX_FINDERS: usize = 64;
+
+/// As expressões que procuram os nomes, já compiladas: redigir linha por linha não as refaz. A
+/// chave é a alternância com os nomes, que são dados pessoais: sem `Debug` de propósito.
+#[derive(Default)]
+struct NameFinders {
+    compiled: Mutex<HashMap<String, Regex>>,
+    #[cfg(test)]
+    compilations: AtomicUsize,
+}
+
+impl NameFinders {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Regex>> {
+        self.compiled.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A busca, sem diferenciar maiúsculas, por qualquer texto da `alternation`.
+    fn get(&self, alternation: String) -> std::result::Result<Regex, regex::Error> {
+        if let Some(regex) = self.lock().get(&alternation) {
+            return Ok(regex.clone());
+        }
+        #[cfg(test)]
+        self.compilations.fetch_add(1, Ordering::Relaxed);
+        let regex = Regex::new(&format!("(?i)(?:{alternation})"))?;
+        let mut compiled = self.lock();
+        if compiled.len() >= MAX_FINDERS {
+            compiled.clear();
+        }
+        compiled.insert(alternation, regex.clone());
+        Ok(regex)
+    }
+}
+
 /// Procura um conjunto de textos (sem diferenciar maiúsculas). Textos curtos (menos de 4
 /// caracteres) só casam como palavra inteira.
-fn literal_spans(text: &str, literals: &[String], placeholder: &Placeholder, out: &mut Vec<Span>) {
+fn literal_spans(
+    finders: &NameFinders,
+    text: &str,
+    literals: &[String],
+    placeholder: &Placeholder,
+    out: &mut Vec<Span>,
+) {
     let mut long: Vec<&str> = Vec::new();
     let mut short: Vec<&str> = Vec::new();
     for literal in literals {
@@ -714,6 +759,7 @@ fn literal_spans(text: &str, literals: &[String], placeholder: &Placeholder, out
         if group.is_empty() {
             continue;
         }
+        let names = group.len();
         let mut sorted = group;
         sorted.sort_by_key(|literal| std::cmp::Reverse(literal.len()));
         let alternation = sorted
@@ -721,7 +767,12 @@ fn literal_spans(text: &str, literals: &[String], placeholder: &Placeholder, out
             .map(|literal| regex::escape(literal))
             .collect::<Vec<_>>()
             .join("|");
-        let Ok(regex) = Regex::new(&format!("(?i)(?:{alternation})")) else {
+        let Ok(regex) = finders.get(alternation) else {
+            // Sem o erro da expressão, que pode citar os nomes.
+            tracing::warn!(
+                names,
+                "redação: a busca de nomes não compilou; eles não somem"
+            );
             continue;
         };
         let mut position = 0;
@@ -1022,7 +1073,10 @@ impl Redactor {
     /// Monta o redator.
     #[must_use]
     pub fn new(profile: RedactionProfile) -> Self {
-        Self { profile }
+        Self {
+            profile,
+            finders: Arc::default(),
+        }
     }
 
     /// Nomes e UUIDs que o próprio texto revela (caminhos, `Setting user:`, `--uuid`…).
@@ -1075,6 +1129,7 @@ impl Redactor {
     pub fn learning_from(&self, text: &str) -> Self {
         Self {
             profile: self.discover(text),
+            finders: Arc::clone(&self.finders),
         }
     }
 
@@ -1128,7 +1183,13 @@ impl Redactor {
             .filter(|name| !is_shared_profile(name))
             .flat_map(|name| name_variants(name))
             .collect();
-        literal_spans(text, &usernames, &Placeholder::User, &mut spans);
+        literal_spans(
+            &self.finders,
+            text,
+            &usernames,
+            &Placeholder::User,
+            &mut spans,
+        );
 
         // Jogador e UUID (o UUID offline sai do nome).
         let players: Vec<String> = profile
@@ -1136,7 +1197,13 @@ impl Redactor {
             .iter()
             .flat_map(|name| name_variants(name))
             .collect();
-        literal_spans(text, &players, &Placeholder::Player, &mut spans);
+        literal_spans(
+            &self.finders,
+            text,
+            &players,
+            &Placeholder::Player,
+            &mut spans,
+        );
         let mut uuids: Vec<String> = profile.player_uuids.clone();
         uuids.extend(
             profile
@@ -1148,7 +1215,13 @@ impl Redactor {
             .iter()
             .flat_map(|compact| [compact.clone(), dashed_uuid(compact)])
             .collect();
-        literal_spans(text, &uuid_forms, &Placeholder::Uuid, &mut spans);
+        literal_spans(
+            &self.finders,
+            text,
+            &uuid_forms,
+            &Placeholder::Uuid,
+            &mut spans,
+        );
 
         // Computador.
         let computers: Vec<String> = profile
@@ -1156,7 +1229,13 @@ impl Redactor {
             .iter()
             .flat_map(|name| name_variants(name))
             .collect();
-        literal_spans(text, &computers, &Placeholder::Computer, &mut spans);
+        literal_spans(
+            &self.finders,
+            text,
+            &computers,
+            &Placeholder::Computer,
+            &mut spans,
+        );
         match_spans(&DEFAULT_COMPUTER, text, &Placeholder::Computer, &mut spans);
         unc_server_spans(text, &mut spans);
 
@@ -1167,7 +1246,13 @@ impl Redactor {
                     match_spans(regex, text, &rule.placeholder, &mut spans);
                 }
                 ExtraKind::Literal(literal) => {
-                    literal_spans(text, &name_variants(literal), &rule.placeholder, &mut spans);
+                    literal_spans(
+                        &self.finders,
+                        text,
+                        &name_variants(literal),
+                        &rule.placeholder,
+                        &mut spans,
+                    );
                 }
             }
         }
@@ -1672,6 +1757,44 @@ mod tests {
         assert!(format!("{profile:?}").contains("rules: 2"));
         let debug = format!("{:?}", ExtraRule::literal("x", Placeholder::User));
         assert!(debug.contains("texto fixo") && !debug.contains("\"x\""));
+    }
+
+    /// diag-saude-console-redacao-6: a mesma busca de nomes era compilada a cada linha.
+    #[test]
+    fn busca_dos_nomes_compila_uma_vez_so() {
+        let redactor = Redactor::new(
+            profile()
+                .with_username("maria")
+                .with_player("Steve_BR")
+                .with_computer_name("PC-DA-SALA"),
+        );
+        let compilations = || redactor.finders.compilations.load(Ordering::Relaxed);
+        let line = "maria e Steve_BR no PC-DA-SALA";
+        let expected = redactor.redact(line);
+        let first = compilations();
+        assert_eq!(first, 4, "usuário, jogador, UUID e computador");
+        for _ in 0..1000 {
+            assert_eq!(redactor.redact(line), expected);
+        }
+        assert_eq!(
+            redactor.clone().learning_from("nada").redact(line),
+            expected
+        );
+        assert_eq!(compilations(), first);
+        // Um nome novo no texto compila a busca dele e não perde os outros.
+        assert_eq!(
+            redactor
+                .redact(r"C:\Users\Fernanda\x: fernanda e maria")
+                .text,
+            r"C:\Users\<usuário>\x: <usuário> e <usuário>"
+        );
+        assert_eq!(compilations(), first + 1);
+        // O que fica guardado são nomes: nada deles no `Debug`, e com teto.
+        assert!(!format!("{redactor:?}").to_lowercase().contains("maria"));
+        for number in 0..2 * MAX_FINDERS {
+            let _ = redactor.redact(&format!(r"C:\Users\pessoa{number}\x"));
+        }
+        assert!(redactor.finders.lock().len() <= MAX_FINDERS);
     }
 
     #[test]

@@ -39,5 +39,10 @@ zip.workspace = true
 name = "pack_grande"
 harness = false
 
+# Redação linha por linha: `cargo bench -p warden-diagnostics --bench redacao`.
+[[bench]]
+name = "redacao"
+harness = false
+
 [lints]
 workspace = true
