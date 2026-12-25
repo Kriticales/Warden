@@ -1,5 +1,5 @@
 /* Tela do teste (SPEC T13; protótipo `screens-test.js` e `prototipo.css`): etapas,
-   preparação em duas colunas, console com altura própria e o resultado. */
+   preparação em duas colunas, console até o fim da tela e o resultado. */
 .test-steps {
   padding: var(--space-4) var(--space-5);
   background: var(--color-surface-1);
@@ -19,12 +19,41 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* O console do jogo aberto ocupa o resto da área do pack. */
-.run-console {
-  height: calc(100vh - 420px);
-  min-height: 300px;
+/* Com o jogo aberto, a tela vai até o fim da área principal e o console fica com a altura que
+   sobra. Se não couber, a página rola e ele mantém o mínimo. No `:has()`, só o filho direto e
+   nada depois dele: a mesma área mostra a lista de Mods (ver `.content--full` no design system). */
+.content:has(> .test-page--live) {
+  display: flex;
+  flex-direction: column;
 }
-.run-console > .console,
+.test-page--live,
+.test-page--live > .stack-3 {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+/* Fica com metade do respiro de baixo da área principal. */
+.test-page--live {
+  margin-bottom: calc(-1 * var(--space-6));
+}
+/* Numa coluna flexível as margens não se juntam: vale só a do cabeçalho, como nas outras telas. */
+.test-page--live > .pagehead + * {
+  margin-top: 0;
+}
+.test-page--live > .test-steps {
+  padding-block: var(--space-2);
+}
+/* A altura de partida é fixa, e não a do conteúdo: o log é virtualizado e não pode esticar a
+   página. */
+.run-console {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  height: 300px;
+}
+.run-console > .console {
+  flex: 1 1 auto;
+}
 .result-console > .console {
   height: 100%;
 }

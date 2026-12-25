@@ -24,6 +24,7 @@ import { LoadingState } from '../../components/common/LoadingState';
 import { Alert } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { showToast } from '../../components/ui/toast';
+import { cn } from '../../lib/cn';
 import type { AppError, PackId, PackRow } from '../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../lib/ipc/errors';
 import { CapturePendingView } from '../capture/CapturePendingView';
@@ -67,7 +68,7 @@ export function TestPage({ packId, sessionId }: { packId: PackId; sessionId: str
   }
   if (run && isActive(run)) {
     return (
-      <div className="stack test-page">
+      <div className={cn('stack test-page', run.status === 'running' && 'test-page--live')}>
         {run.status === 'running' && run.request.mode === 'server' ? (
           <ServerRunningView run={run} pack={pack.data} />
         ) : run.status === 'running' ? (
