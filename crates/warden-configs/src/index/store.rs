@@ -302,6 +302,7 @@ pub(crate) fn index_bytes(file: &SourceFile, bytes: &[u8]) -> FileIndex {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::HitField;
     use super::*;
 
     fn source(path: &str, size: u64, modified: f64) -> SourceFile {
@@ -509,6 +510,48 @@ mod tests {
         let shown: usize = small.groups.iter().map(|g| g.hits.len()).sum();
         assert_eq!(shown, 10);
         assert_eq!(small.total_hits, 81);
+    }
+
+    #[test]
+    fn acha_itens_no_fim_de_listas_e_linhas_longas() {
+        // configs-1: o índice cortava o valor (e a linha) em 300 caracteres, e o que vinha
+        // depois não existia para a busca.
+        let items = (0..100)
+            .map(|n| format!("        mod:item_{n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let cfg = format!("general {{\n    S:lista <\n{items}\n     >\n}}\n");
+        let line = format!("{}ação mod:item_90 fim\n", "palavra ".repeat(120));
+        for (path, text, field) in [
+            ("config/listas.cfg", &cfg, HitField::Value),
+            ("notas.txt", &line, HitField::Line),
+        ] {
+            let index = index_with(&[(path, text)]);
+            let found = search(&index, &SearchQuery::new("item_90"));
+            assert_eq!(found.total_hits, 1, "{path}");
+            let hit = &found.groups[0].hits[0];
+            assert_eq!(hit.field, field, "{path}");
+            let shown = hit.value.as_ref().or(hit.text.as_ref()).unwrap();
+            assert_eq!(shown.marked(), ["item_90"], "{path}");
+            // A tela continua recebendo só um trecho.
+            assert!(shown.plain().chars().count() < 200, "{}", shown.plain());
+        }
+    }
+
+    #[test]
+    fn acha_a_ultima_palavra_de_uma_linha_com_acento() {
+        // acab-45
+        let index = index_with(&[
+            ("config/a.toml", "# geração de spawn\nx = 1\n"),
+            ("notas.txt", "geração de spawn\n"),
+        ]);
+        let found = search(&index, &SearchQuery::new("spawn"));
+        assert_eq!(found.total_hits, 2);
+        for hit in found.groups.iter().flat_map(|group| &group.hits) {
+            let shown = hit.comment.as_ref().or(hit.text.as_ref()).unwrap();
+            assert_eq!(shown.plain(), "geração de spawn");
+            assert_eq!(shown.marked(), ["spawn"]);
+        }
     }
 
     #[test]

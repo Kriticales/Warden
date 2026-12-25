@@ -22,16 +22,23 @@ import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { showToast } from '../../../components/ui/toast';
-import type { CaptureFileView, CaptureGroup, CaptureView, PackId } from '../../../lib/ipc/bindings';
+import type {
+  CaptureFileView,
+  CaptureGroup,
+  CaptureResolution,
+  CaptureView,
+  PackId,
+} from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { useCaptureApply, useCaptureDiscard } from '../api';
 import {
+  NO_CHOICES,
   buildRequest,
   groupsOf,
-  initialSelection,
   packChangedKeys,
-  selectedCount,
-  type Selection,
+  requestCount,
+  resolveSelection,
+  type Choices,
 } from '../model';
 import { ChangeItem } from './ChangeItem';
 import { ConflictItem } from './ConflictItem';
@@ -79,7 +86,7 @@ function Group({
 export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
   const { t } = useTranslation('captura');
   const navigate = useNavigate();
-  const [selection, setSelection] = useState<Selection>(() => initialSelection(view));
+  const [choices, setChoices] = useState<Choices>(NO_CHOICES);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const apply = useCaptureApply(packId, {
@@ -92,12 +99,24 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
   });
   const discard = useCaptureDiscard(packId);
   const groups = groupsOf(view);
-  const count = selectedCount(selection);
+  const selection = resolveSelection(view, choices);
+  const request = buildRequest(view, selection);
+  const count = requestCount(request);
   const changedInPack = packChangedKeys(groups.options);
   const titleId = `capture-${view.sessionId}`;
 
-  const setFile = (path: string, checked: boolean) => {
-    setSelection((current) => ({ ...current, files: { ...current.files, [path]: checked } }));
+  const chooseFile = (
+    file: CaptureFileView,
+    resolution: CaptureResolution,
+    packSha256 = file.packSha256,
+  ) => {
+    setChoices((current) => ({
+      ...current,
+      files: {
+        ...current.files,
+        [file.file.path]: { resolution, packSha256 },
+      },
+    }));
   };
   const diffOf = (file: CaptureFileView) =>
     file.file.text
@@ -111,13 +130,16 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
       key={file.file.path}
       name={file.file.path}
       label={file.file.path}
-      checked={selection.files[file.file.path] === true}
+      checked={selection.files[file.file.path]?.resolution.kind === 'take'}
       onCheck={(checked) => {
-        setFile(file.file.path, checked);
+        chooseFile(file, { kind: checked ? 'take' : 'keepPack' });
       }}
       onDiff={diffOf(file)}
     >
       {detail}
+      {selection.files[file.file.path]?.outdated ? (
+        <p className="t-xs t-warn">{t('item.mudouNoPack')}</p>
+      ) : null}
     </ChangeItem>
   );
 
@@ -129,7 +151,7 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
   };
 
   const onApply = () => {
-    apply.mutate(buildRequest(view, selection));
+    apply.mutate(request);
   };
 
   const options = groups.options;
@@ -158,12 +180,10 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                 packId={packId}
                 sessionId={view.sessionId}
                 view={file}
-                choice={selection.conflicts[file.file.path] ?? { kind: 'keepPack' }}
-                onChoose={(choice) => {
-                  setSelection((current) => ({
-                    ...current,
-                    conflicts: { ...current.conflicts, [file.file.path]: choice },
-                  }));
+                choice={selection.files[file.file.path]?.resolution ?? { kind: 'keepPack' }}
+                outdated={selection.files[file.file.path]?.outdated ?? null}
+                onChoose={(resolution, packSha256) => {
+                  chooseFile(file, resolution, packSha256);
                 }}
               />
             ))}
@@ -189,9 +209,9 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                   label={option.key}
                   checked={selection.options[option.key] === true}
                   onCheck={(checked) => {
-                    setSelection((current) => ({
+                    setChoices((current) => ({
                       ...current,
-                      options: { ...current.options, [option.key]: checked },
+                      options: { ...current.options, [option.key]: { checked, packValue: inPack } },
                     }));
                   }}
                 >
@@ -199,7 +219,11 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                     rows={[{ key: option.key, before: option.before, after: option.after }]}
                   />
                   {inPack !== undefined ? (
-                    <p className="t-xs t-warn">{t('opcoes.noPack', { valor: inPack })}</p>
+                    <p className="t-xs t-warn">
+                      {inPack === null
+                        ? t('opcoes.apagadaNoPack')
+                        : t('opcoes.noPack', { valor: inPack })}
+                    </p>
                   ) : null}
                 </ChangeItem>
               );

@@ -23,6 +23,8 @@ pub enum ExportErrorCode {
     DestinationNotEmpty,
     /// O destino escolhido fica dentro da pasta do pack.
     DestinationInsidePack,
+    /// O pack (ou `server-overrides/`) tem um link simbólico ou junção, que o Warden não segue.
+    LinkInPack,
     /// O `packwiz refresh` mudou o pack na cópia: o índice estava desatualizado.
     PackOutOfDate,
     /// O caminho tem colchetes, que o `.packwizignore` lê como padrão: excluir à mão.

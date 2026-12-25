@@ -18,14 +18,16 @@ use warden_core::CancellationToken;
 use warden_curseforge::{CurseforgeClient, SecretString};
 use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient};
-use warden_packwiz::{Loader, PackIndex, PackManifest};
+use warden_packwiz::{
+    CurseForgeFile, HashFormat, IndexEntry, Loader, Metafile, PackIndex, PackManifest, Side,
+};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::add::curseforge::CurseforgeAdd;
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, NodeRole, add_plan};
 use warden_project::add::{
     AddApplyRequest, AddChoice, AddSource, AddSources, ApplyItem, ChannelPolicy, SideNote,
-    add_apply,
+    SourceProject, add_apply,
 };
 use warden_project::search::curseforge::CurseforgeSearch;
 use warden_project::search::modrinth::ModrinthSearch;
@@ -1271,7 +1273,7 @@ async fn metafile_da_curseforge_tem_o_formato_do_packwiz() {
 // --- Link da CurseForge -----------------------------------------------------------------
 
 mod link {
-    use warden_core::{DomainCode, DomainError as _};
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
     use warden_packwiz_cli::PackwizCliErrorCode;
     use warden_project::add::link_curseforge::{
         CurseforgeLink, LinkError, import_file_link, import_project_file, parse_link,
@@ -1566,6 +1568,135 @@ mod link {
         let text = fs::read_to_string(root.join("mods/jei.pw.toml")).unwrap();
         assert_eq!(text, imported.metafile.to_toml_string());
         assert_conforming(&root).await;
+    }
+
+    /// Colar o link (ou escolher a versão) de um arquivo que já está no pack devolve o mesmo
+    /// item, e a gravação o deixa de fora por já estar presente (packwiz-1).
+    #[tokio::test]
+    async fn link_do_arquivo_que_ja_esta_no_pack_e_o_item_presente() {
+        let curseforge = jei_server().await;
+        let modrinth = modrinth_empty().await;
+        let temp = tempfile::tempdir().unwrap();
+        let Some(cli) = real_packwiz(temp.path(), &curseforge) else {
+            return;
+        };
+        let root = temp.path().join("pack");
+        forge_pack(&root, &cli).await;
+        let (staging, key, cancel) = (temp.path().join("copia"), key(), CancellationToken::new());
+        let url = format!("https://www.curseforge.com/minecraft/mc-mods/jei/files/{JEI_NEW}");
+        let first = import_file_link(&root, &staging, &cli, Some(&key), &url, &cancel)
+            .await
+            .unwrap();
+        let sources = jei_sources(&curseforge, &modrinth);
+        apply(&root, &sources, vec![first.choice()], &cli).await;
+        let before = fs::read_to_string(root.join("mods/jei.pw.toml")).unwrap();
+
+        let by_file = import_file_link(&root, &staging, &cli, Some(&key), &url, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(by_file, first);
+        let (project, file) = (CF_JEI.to_string(), JEI_NEW.to_string());
+        let by_version =
+            import_project_file(&root, &staging, &cli, Some(&key), &project, &file, &cancel)
+                .await
+                .unwrap();
+        assert_eq!(by_version, first);
+
+        let request = AddApplyRequest {
+            items: vec![ApplyItem {
+                source: SourceId::Curseforge,
+                project_id: by_file.project_id,
+                version_id: by_file.file_id,
+                side: None,
+                replaces: None,
+            }],
+        };
+        let result = add_apply(&root, &sources, &request, &cli, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(result.skipped, [format!("curseforge:{CF_JEI}")]);
+        assert_eq!(
+            fs::read_to_string(root.join("mods/jei.pw.toml")).unwrap(),
+            before
+        );
+        assert_conforming(&root).await;
+    }
+
+    /// A cópia leva os metafiles do índice: o packwiz vê que a dependência já está no pack e não
+    /// a consulta na rede. Uma config que o comando não lê não muda o resultado (packwiz-3).
+    #[tokio::test]
+    async fn dependencia_que_ja_esta_no_pack_nao_e_consultada_pelo_packwiz() {
+        const LIBRARY: u64 = 500_001;
+        let curseforge = MockServer::start().await;
+        let mut files = jei_files();
+        files[0]["dependencies"] = json!([{"modId": LIBRARY, "relationType": 3}]);
+        curseforge_mock(&curseforge, vec![jei_project()], files).await;
+        let temp = tempfile::tempdir().unwrap();
+        let Some(cli) = real_packwiz(temp.path(), &curseforge) else {
+            return;
+        };
+        let root = temp.path().join("pack");
+        pack(&root, "1.20.1", Loader::Forge);
+        write(
+            &root,
+            "mods/lib.pw.toml",
+            &format!(
+                "name = \"Lib\"\nfilename = \"lib.jar\"\nside = \"both\"\n\n[download]\n\
+                 hash-format = \"sha1\"\nhash = \"{JEI_NEW_SHA1}\"\nmode = \"metadata:curseforge\"\n\n\
+                 [update]\n[update.curseforge]\nfile-id = 7\nproject-id = {LIBRARY}\n"
+            ),
+        );
+        let cancel = CancellationToken::new();
+        cli.refresh(&root, false, RunContext::new(&cancel))
+            .await
+            .unwrap();
+        write(&root, "config/fora-do-indice.txt", "x");
+        let imported = import_project_file(
+            &root,
+            &temp.path().join("copia"),
+            &cli,
+            Some(&key()),
+            &CF_JEI.to_string(),
+            &JEI_NEW.to_string(),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(imported.file_id, JEI_NEW.to_string());
+        let requests = curseforge.received_requests().await.unwrap();
+        assert!(!requested(&requests, "/v1/mods"), "{requests:?}");
+    }
+
+    /// Cancelado antes ou durante a cópia do pack: para ali, sem chegar ao packwiz (que aqui nem
+    /// existe) e sem deixar a cópia (packwiz-3).
+    #[tokio::test]
+    async fn cancelar_na_copia_do_pack_nao_chega_ao_packwiz() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("pack");
+        pack(&root, "1.20.1", Loader::Forge);
+        let cli = Packwiz::new(
+            temp.path().join("nao-existe"),
+            temp.path().join("cache"),
+            temp.path().join("config.toml"),
+        );
+        let staging = temp.path().join("copia");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = import_file_link(
+            &root,
+            &staging,
+            &cli,
+            Some(&key()),
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/1",
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        let LinkError::Packwiz(error) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+        assert!(!staging.exists());
     }
 
     /// O packwiz não acha o arquivo: o erro dele chega, e nada fica no pack.
@@ -1878,6 +2009,11 @@ const CF_XAERO: u64 = 920_001;
 
 const NEOFORGE_1_21_1: On = On {
     minecraft: "1.21.1",
+    loader: "NeoForge",
+    loader_type: 6,
+};
+const NEOFORGE_1_20_1: On = On {
+    minecraft: "1.20.1",
     loader: "NeoForge",
     loader_type: 6,
 };
@@ -2311,4 +2447,181 @@ async fn gravar_dois_itens_equivalentes_grava_um_so() {
         .collect();
     assert_eq!(mods, ["mezz-lib.pw.toml"]);
     assert_conforming(root).await;
+}
+
+/// proj-add-6: num pack que aceita dois loaders (NeoForge 1.20.1 também roda mods de Forge), a
+/// CurseForge é consultada uma vez por loader, ao mesmo tempo. O servidor só responde depois de
+/// receber as duas consultas: em série, a primeira nunca teria resposta.
+#[tokio::test]
+async fn curseforge_consulta_os_loaders_ao_mesmo_tempo() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let server = async move {
+        let mut waiting = Vec::new();
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                assert_ne!(stream.read_buf(&mut head).await.unwrap(), 0);
+            }
+            let head = String::from_utf8(head).unwrap();
+            asked.push(head.lines().next().unwrap().to_owned());
+            waiting.push(stream);
+        }
+        for (request, mut stream) in asked.into_iter().zip(waiting) {
+            // `modLoaderType`: 1 é o Forge, 6 é o NeoForge.
+            let (on, file_id) = if request.contains("modLoaderType=6") {
+                (NEOFORGE_1_20_1, 9_006)
+            } else {
+                assert!(request.contains("modLoaderType=1"), "{request}");
+                (FORGE_1_20_1, 9_001)
+            };
+            let file = xaero_file(on, file_id, "2026-08-01T10:00:00Z", None);
+            let body = json!({
+                "data": [file],
+                "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+            })
+            .to_string();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    };
+    let temp = tempfile::tempdir().unwrap();
+    pack(temp.path(), "1.20.1", Loader::NeoForge);
+    let target = PackTarget::read(temp.path()).unwrap();
+    let client =
+        CurseforgeClient::with_base_url(http(), &base, Some(SecretString::from(KEY.to_owned())))
+            .unwrap();
+    let source = CurseforgeAdd::new(client);
+    let project = SourceProject {
+        source: SourceId::Curseforge,
+        id: CF_XAERO.to_string(),
+        slug: "xaeros-minimap".into(),
+        title: "Xaero's Minimap".into(),
+        summary: String::new(),
+        kind: Some(ProjectKind::Mod),
+        icon_url: None,
+        side: None,
+    };
+    let cancel = CancellationToken::new();
+    // O prazo só serve para o teste acabar quando as consultas não andam juntas.
+    let (versions, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(
+            source.compatible_versions(&project, &target, &cancel),
+            server
+        )
+    })
+    .await
+    .expect("as consultas por loader não foram feitas ao mesmo tempo");
+    let ids: Vec<String> = versions.unwrap().into_iter().map(|v| v.id).collect();
+    assert_eq!(ids, ["9006", "9001"], "o loader do pack primeiro");
+}
+
+// --- Nomes iguais entre tipos diferentes (proj-add-4) -------------------------------------
+
+/// Um resource pack da CurseForge com o nome do JEI e outro com o nome da "Mezz Lib": nenhum
+/// deles é o mod do Modrinth.
+fn pack_with_namesakes(root: &Path) {
+    pack(root, "1.21.1", Loader::Fabric);
+    for (stem, name, id) in [("jei", "Just Enough Items", 1), ("mezz-lib", "Mezz Lib", 2)] {
+        let metafile = Metafile::curseforge(
+            &CurseForgeFile {
+                name: name.into(),
+                project_id: id,
+                file_id: id * 10,
+                filename: format!("{stem}.zip"),
+                hash_format: HashFormat::Sha1,
+                hash: format!("{id:0>40}"),
+            },
+            Side::Client,
+        );
+        write(
+            root,
+            &format!("resourcepacks/{stem}.pw.toml"),
+            &metafile.to_toml_string(),
+        );
+    }
+    let index = PackIndex {
+        hash_format: "sha256".into(),
+        files: ["jei", "mezz-lib"]
+            .map(|stem| IndexEntry::new(&format!("resourcepacks/{stem}.pw.toml"), "00"))
+            .into(),
+    };
+    write(root, "index.toml", &index.to_toml_string());
+}
+
+/// proj-add-4: a biblioteca que um mod exige entra mesmo que o pack tenha um resource pack com
+/// o nome dela, e um mod não é oferecido para substituir um resource pack de mesmo nome.
+#[tokio::test]
+async fn resource_pack_de_mesmo_nome_nao_e_o_mod() {
+    let (_modrinth, _curseforge, sources) = mezz_sources().await;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    pack_with_namesakes(root);
+
+    let plan = plan_of(
+        &sources,
+        root,
+        vec![
+            choice(SourceId::Modrinth, MR_MEZZ_GUI),
+            choice(SourceId::Modrinth, MR_JEI),
+        ],
+    )
+    .await;
+    assert_eq!(plan.pack_item_count, 2, "{plan:#?}");
+    assert!(plan.installed.is_empty(), "{plan:#?}");
+    let library = plan.nodes.iter().find(|node| node.project_id == MR_MEZZ);
+    assert_eq!(
+        library.map(|node| node.role),
+        Some(NodeRole::Required),
+        "{plan:#?}"
+    );
+    assert!(plan.duplicates.is_empty(), "{plan:#?}");
+}
+
+/// proj-add-4: um mod e um resource pack de mesmo nome escolhidos juntos são dois itens.
+#[tokio::test]
+async fn mod_e_resource_pack_de_mesmo_nome_escolhidos_juntos_sao_dois() {
+    let modrinth = modrinth_mock(mezz_mr_projects(), mezz_mr_versions()).await;
+    let curseforge = MockServer::start().await;
+    let mut resource_pack = cf_project(920_100, "jade", "Jade", "outra", false);
+    // Classe 12: resource packs.
+    resource_pack["classId"] = 12.into();
+    let file = cf_file(920_100, 9_201_000, "jade.zip", &"9".repeat(40), &[]);
+    curseforge_mock(&curseforge, vec![resource_pack], vec![file]).await;
+    let sources = add_sources(&modrinth, &curseforge);
+    let temp = tempfile::tempdir().unwrap();
+    fabric_target(temp.path());
+
+    let plan = plan_of(
+        &sources,
+        temp.path(),
+        vec![
+            choice(SourceId::Modrinth, MR_JADE),
+            choice(SourceId::Curseforge, 920_100),
+        ],
+    )
+    .await;
+    let kinds: Vec<(&str, ProjectKind)> = plan
+        .nodes
+        .iter()
+        .filter(|node| node.role == NodeRole::Chosen)
+        .map(|node| (node.title.as_str(), node.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Jade", ProjectKind::Mod),
+            ("Jade", ProjectKind::ResourcePack)
+        ],
+        "{plan:#?}"
+    );
 }

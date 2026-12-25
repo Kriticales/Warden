@@ -55,7 +55,7 @@ pub use model::{
     JarMetadata, LanguageLoader, LoadOrdering, Loader, ManifestInfo, ModMetadata, NestedJar, Side,
     Warning, WarningCode,
 };
-pub use range::{RangeDialect, RangeError, VersionRange};
+pub use range::{LoaderTolerance, RangeDialect, RangeError, VersionRange};
 pub use read::{read_jar_bytes, read_jar_file};
 pub use version::maven::MavenFlavor;
 pub use version::mod_annotation::{ModAnnotationDependencies, parse_mod_dependencies};

@@ -10,9 +10,10 @@
  * do Exportar, os opcionais...). As escritas do próprio Warden cuidam disso pelas `invalidates`
  * de cada mutation; uma mudança por fora não passa por nenhuma. Por isso a regra aqui é uma só:
  * invalidar tudo o que está sob o prefixo do pack (`queryKeys.pack`), mais a lista de Meus packs,
- * que fica fora dele. Só as consultas da tela aberta são relidas na hora; as outras ficam velhas
- * e são relidas quando voltarem à tela. Uma consulta nova do pack entra na regra sozinha, desde
- * que a chave comece pelo prefixo (ARCHITECTURE §18).
+ * que fica fora dele. As áreas do evento são da raiz e o resto é daqui, para nada ser lido duas
+ * vezes. Só as consultas da tela aberta são relidas na hora; as outras ficam velhas e são relidas
+ * quando voltarem à tela. Uma consulta nova do pack entra na regra sozinha, desde que a chave
+ * comece pelo prefixo (ARCHITECTURE §18).
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
@@ -49,10 +50,17 @@ export function usePackWatch(packId: PackId): void {
     if (!change.external || change.packId !== packId) {
       return;
     }
-    // Tudo do pack (cabeçalho, seções, Histórico, Exportar...) e a lista de Meus packs.
-    for (const queryKey of [queryKeys.pack(packId), packsKeys.list]) {
-      void queryClient.invalidateQueries({ queryKey });
+    // O resto do pack (cabeçalho, Histórico, Exportar...) e a lista de Meus packs. As áreas do
+    // evento ficam de fora: a raiz já as invalida, e outra vez descartaria a releitura em andamento.
+    // Sem áreas, a raiz já invalidou o pack inteiro.
+    const areas: readonly unknown[] = change.areas;
+    if (areas.length > 0) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.pack(packId),
+        predicate: ({ queryKey }) => !areas.includes(queryKey[2]),
+      });
     }
+    void queryClient.invalidateQueries({ queryKey: packsKeys.list });
     // Rajadas seguidas mostram um aviso só.
     if (toast.current !== null) {
       dismissToast(toast.current);

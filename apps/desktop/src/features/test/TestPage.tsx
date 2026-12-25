@@ -24,6 +24,7 @@ import { LoadingState } from '../../components/common/LoadingState';
 import { Alert } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { showToast } from '../../components/ui/toast';
+import { cn } from '../../lib/cn';
 import type { AppError, PackId, PackRow } from '../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../lib/ipc/errors';
 import { CapturePendingView } from '../capture/CapturePendingView';
@@ -35,6 +36,7 @@ import {
   useTestSession,
   useTestSessions,
 } from './api';
+import { useOpenTest } from './TestButton';
 import {
   DEFAULT_REQUEST,
   isActive,
@@ -66,7 +68,7 @@ export function TestPage({ packId, sessionId }: { packId: PackId; sessionId: str
   }
   if (run && isActive(run)) {
     return (
-      <div className="stack test-page">
+      <div className={cn('stack test-page', run.status === 'running' && 'test-page--live')}>
         {run.status === 'running' && run.request.mode === 'server' ? (
           <ServerRunningView run={run} pack={pack.data} />
         ) : run.status === 'running' ? (
@@ -134,6 +136,8 @@ function Finished({
   const stored = useTestSession(packId, fromRun ? null : wantedId);
 
   let body;
+  // A tabela lê a mesma lista: com o erro dela já no lugar do resultado, não aparece de novo.
+  let showSessions = pack.status === 'ready';
   if (fromRun?.result) {
     body = (
       <ResultView
@@ -148,8 +152,17 @@ function Finished({
   } else if (!sessionId && run?.status === 'failed' && run.error) {
     body = <FailedView packId={packId} run={run} error={run.error} onRetry={testAgain} />;
   } else if (wantedId === null) {
+    showSessions &&= !sessions.isError;
     body = sessions.isPending ? (
       <LoadingState label={t('sessoes.carregando')} />
+    ) : sessions.isError ? (
+      <ErrorPanel
+        title={t('sessoes.erro')}
+        error={sessions.error}
+        onRetry={() => {
+          void sessions.refetch();
+        }}
+      />
     ) : (
       <EmptyState
         title={t('nenhum.titulo')}
@@ -195,7 +208,7 @@ function Finished({
         </Alert>
       ) : null}
       {body}
-      {pack.status === 'ready' ? <SessionsTable packId={packId} currentId={currentId} /> : null}
+      {showSessions ? <SessionsTable packId={packId} currentId={currentId} /> : null}
     </>
   );
 }
@@ -214,7 +227,8 @@ function FailedView({
 }) {
   const { t } = useTranslation('teste');
   const reveal = useRevealInstance(packId);
-  const navigate = useNavigate();
+  const game = useGame();
+  const openTest = useOpenTest();
   const code = `${error.code.domain}.${error.code.code}`;
 
   if (code === 'app.TEST_PACK_HAS_ERRORS') {
@@ -292,11 +306,11 @@ function FailedView({
               variant="primary"
               icon={Terminal}
               onClick={() => {
-                void navigate({
-                  to: '/packs/$packId/teste',
-                  params: { packId: otherGame },
-                  search: {},
-                });
+                openTest(
+                  otherGame,
+                  undefined,
+                  game?.packId === otherGame && game.state === 'bisecting',
+                );
               }}
             >
               {t('outroJogo.irParaTeste')}

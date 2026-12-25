@@ -369,6 +369,51 @@ async fn create_plus_do_modrinth_lista_os_mods_com_no_maximo_4_requisicoes() {
     );
 }
 
+/// proj-add-4: um resource pack ou shader do pack com o nome de um mod do modpack não é o mod.
+#[tokio::test]
+async fn resource_pack_de_mesmo_nome_nao_conta_como_mod_no_pack() {
+    let api = Modrinth::start(serde_json::from_str(VERSIONS).unwrap()).await;
+    let namesakes = PackItems::new(vec![
+        item(
+            "resourcepacks/create.pw.toml",
+            "Create",
+            SourceId::Curseforge,
+            "1",
+        ),
+        item(
+            "shaderpacks/farmers-delight.pw.toml",
+            "Farmer's Delight",
+            SourceId::Curseforge,
+            "2",
+        ),
+    ]);
+    let contents = open(&api.sources(), &namesakes, SourceId::Modrinth, CREATE_PLUS)
+        .await
+        .unwrap();
+    for title in ["Create", "Farmer's Delight"] {
+        let found = find(&contents, title);
+        assert_eq!(found.state, ModpackModState::Compatible, "{title}");
+        assert_eq!(found.pack_path, None);
+    }
+
+    let cf = Curseforge::start(true, true).await;
+    let namesake = PackItems::new(vec![item(
+        "resourcepacks/create.pw.toml",
+        "Create",
+        SourceId::Modrinth,
+        "rpCreate1",
+    )]);
+    let contents = open(
+        &cf.sources(),
+        &namesake,
+        SourceId::Curseforge,
+        &CF_PACK.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(find(&contents, "Create").state, ModpackModState::Compatible);
+}
+
 /// Um modpack de outro loader ou versão: "a mesma do modpack" não é o padrão.
 #[tokio::test]
 async fn modpack_de_outro_alvo_nao_sugere_a_mesma_versao() {

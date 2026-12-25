@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use warden_core::CancellationToken;
 use warden_instance::CaptureIgnore;
 use warden_packwiz::hygiene::{FsEntry, FsKind, HygieneReason, PatternCategory, scan_entries};
-use warden_packwiz::{Metafile, MetafileSource, PackManifest, Side, unique_metafile_stem};
+use warden_packwiz::{
+    Metafile, MetafileSource, ModOption, PackManifest, Side, unique_metafile_stem,
+};
 
 use crate::archive::{EntryKind, Source};
 use crate::error::Result;
@@ -19,6 +21,9 @@ use crate::model::{
     ImportLicense, ImportLocalFile, ImportPlan, ImportProfile, ImportReference, ImportReviewItem,
     ImportReviewReason, ImportSummary, LocalJar,
 };
+
+/// O que o Prism e o app da CurseForge põem no fim do nome de um arquivo desligado.
+pub(crate) const DISABLED_SUFFIX: &str = ".disabled";
 
 /// Um item que vira `.pw.toml`.
 #[derive(Debug, Clone)]
@@ -84,6 +89,38 @@ impl Draft {
             staging: None,
             unavailable: Vec::new(),
         }
+    }
+
+    /// Referências que a instância tinha desligadas (no disco só existe `<arquivo>.disabled`)
+    /// entram opcionais e desmarcadas, para revisar, e o arquivo desligado sai da lista, como o
+    /// jar das ligadas. Com o arquivo de nome normal no disco, o mod estava ligado; sem nenhum
+    /// dos dois (zip de instância sem os jars), a referência fica como está.
+    pub(crate) fn mark_disabled(&mut self) {
+        let mut covered: HashSet<String> = HashSet::new();
+        {
+            let on_disk: HashSet<&str> = self.raw.iter().map(|file| file.path.as_str()).collect();
+            for item in &mut self.references {
+                let path = crate::common::join(&item.dir, &item.metafile.filename);
+                let disabled = format!("{path}{DISABLED_SUFFIX}");
+                if on_disk.contains(path.as_str()) || !on_disk.contains(disabled.as_str()) {
+                    continue;
+                }
+                let description = item
+                    .metafile
+                    .option
+                    .take()
+                    .map(|option| option.description)
+                    .unwrap_or_default();
+                item.metafile.option = Some(ModOption {
+                    optional: true,
+                    description,
+                    default: false,
+                });
+                item.review = Some(ImportReviewReason::OptionalDisabled);
+                covered.insert(disabled);
+            }
+        }
+        self.raw.retain(|file| !covered.contains(&file.path));
     }
 }
 

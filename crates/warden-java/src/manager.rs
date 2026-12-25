@@ -3,8 +3,8 @@
 //!
 //! - [`JavaRuntimes::choose`]: a política com os Javas instalados ([`crate::policy`]).
 //! - [`JavaRuntimes::ensure`]: devolve o Java que atende ao requisito, instalando se faltar:
-//!   Temurin pelo Adoptium; se o Adoptium estiver fora do ar ou não publicar aquele Java, o
-//!   runtime da Mojang.
+//!   Temurin pelo Adoptium; se o Adoptium (ou o servidor dos pacotes dele) estiver fora do ar
+//!   ou não publicar aquele Java, o runtime da Mojang.
 //! - [`JavaRuntimes::check_updates`]: para cada Java instalado, procura a atualização mais
 //!   nova do mesmo major (respeitando o teto, como o "8 ≤ u312"), instala e marca o antigo
 //!   como substituído; o antigo é removido quando nenhum jogo o usa
@@ -17,9 +17,10 @@
 //! Uma instalação por vez (trava interna): duas preparações de teste pedindo o mesmo Java não
 //! baixam duas vezes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::Serialize;
 use warden_core::{CancellationToken, NoProgress, PackId, ProgressSink};
@@ -31,7 +32,7 @@ use crate::archive;
 use crate::compat::CompatibilityTable;
 use crate::error::{Error, JavaSource, Result};
 use crate::mojang::{MojangComponent, MojangRuntimeClient};
-use crate::policy::{self, JavaChoice, JavaChoiceRequest, JavaRequirement};
+use crate::policy::{self, JavaChoice, JavaChoiceReason, JavaChoiceRequest, JavaRequirement};
 use crate::probe::{JavaProbe, ValidationCache};
 use crate::runtime::{InstalledRuntime, Platform, RuntimeId, RuntimeSource};
 use crate::store::{RuntimeStore, now_ms, remove_dir_with_retry};
@@ -47,6 +48,10 @@ pub mod stages {
     /// Conferindo o Java (executando-o).
     pub const VALIDATE: &str = "java.validate";
 }
+
+/// Quanto esperar pela consulta ao Adoptium quando já há um Java instalado que serve: sem
+/// internet, o teste segue logo com ele (CA-T13-05).
+const RESERVE_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// Configuração do serviço.
 #[derive(Debug, Clone)]
@@ -221,6 +226,9 @@ struct Inner {
     validations: ValidationCache,
     table: &'static CompatibilityTable,
     leases: Arc<Leases>,
+    /// Majors cujo Java com teto já teve a troca tentada neste uso do app
+    /// ([`JavaRuntimes::ensure`]).
+    capped_tried: Mutex<HashSet<u32>>,
     install_lock: tokio::sync::Mutex<()>,
 }
 
@@ -255,6 +263,7 @@ impl JavaRuntimes {
                 validations: ValidationCache::default(),
                 table: CompatibilityTable::builtin()?,
                 leases: Arc::default(),
+                capped_tried: Mutex::default(),
                 install_lock: tokio::sync::Mutex::new(()),
             }),
         })
@@ -314,6 +323,17 @@ impl JavaRuntimes {
             .await
     }
 
+    /// A trava de instalação. Cancelar vale também durante a espera por outra instalação.
+    async fn install_guard(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        cancel
+            .run_until_cancelled(self.inner.install_lock.lock())
+            .await
+            .ok_or(Error::Cancelled)
+    }
+
     /// O Java para a escolha: o já instalado, ou instala o que atende.
     pub async fn ensure_choice(
         &self,
@@ -321,28 +341,87 @@ impl JavaRuntimes {
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        if let Some(runtime) = &choice.runtime {
-            return Ok(runtime.clone());
-        }
         let requirement = JavaRequirement {
             major: choice.major,
             max_update: choice.max_update,
         };
+        if let Some(runtime) = &choice.runtime
+            && (choice.reason == JavaChoiceReason::UserChoice
+                || !self.is_reserve(&requirement, runtime))
+        {
+            return Ok(runtime.clone());
+        }
         self.ensure(requirement, progress, cancel).await
     }
 
-    /// O Java instalado mais novo que atende, ou instala um.
+    /// O Java instalado mais novo que atende, ou instala um. Um Java instalado com teto (o
+    /// "8 ≤ u312" do Forge 1.16.5 antigo) é só reserva para um pedido sem teto: uma vez por
+    /// uso do app, tenta antes a atualização mais nova.
     pub async fn ensure(
         &self,
         requirement: JavaRequirement,
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        let _guard = self.inner.install_lock.lock().await;
-        if let Some(runtime) = policy::pick_runtime(&requirement, &self.installed()?) {
-            return Ok(runtime.clone());
+        let _guard = self.install_guard(cancel).await?;
+        let installed = self.installed()?;
+        match policy::pick_runtime(&requirement, &installed) {
+            Some(reserve) if self.is_reserve(&requirement, reserve) => {
+                self.replace_reserve(reserve, requirement, progress, cancel)
+                    .await
+            }
+            Some(runtime) => Ok(runtime.clone()),
+            None => self.install_newest(requirement, progress, cancel).await,
         }
-        self.install_newest(requirement, progress, cancel).await
+    }
+
+    /// Se o Java instalado tem teto, o pedido não, e a troca ainda não foi tentada neste uso.
+    fn is_reserve(&self, requirement: &JavaRequirement, runtime: &InstalledRuntime) -> bool {
+        requirement.max_update.is_none()
+            && runtime.update_cap.is_some()
+            && !self.capped_tried().contains(&requirement.major)
+    }
+
+    fn capped_tried(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.inner
+            .capped_tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Instala o Temurin mais novo no lugar da reserva; se não der, a reserva serve. Só o
+    /// cancelamento sobe como erro. Precisa da trava de instalação.
+    async fn replace_reserve(
+        &self,
+        reserve: &InstalledRuntime,
+        requirement: JavaRequirement,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledRuntime> {
+        progress.stage(stages::RESOLVE, "java:etapa.resolve");
+        let lookup = self.find_temurin(requirement, cancel);
+        let result = match tokio::time::timeout(RESERVE_LOOKUP_LIMIT, lookup).await {
+            Ok(Ok(build)) if build.version > reserve.version => {
+                self.install_temurin(&build, requirement, progress, cancel)
+                    .await
+            }
+            Ok(Ok(_)) => Ok(reserve.clone()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => {
+                tracing::warn!(id = %reserve.id, "Adoptium não respondeu a tempo; usando o Java instalado");
+                Ok(reserve.clone())
+            }
+        };
+        let runtime = match result {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error) => {
+                tracing::warn!(%error, id = %reserve.id, "Java mais novo não instalado; usando o instalado");
+                reserve.clone()
+            }
+            Ok(runtime) => runtime,
+        };
+        self.capped_tried().insert(requirement.major);
+        Ok(runtime)
     }
 
     /// Instala a atualização mais nova que atende ao requisito: Temurin; se a fonte falhar,
@@ -354,27 +433,32 @@ impl JavaRuntimes {
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
         progress.stage(stages::RESOLVE, "java:etapa.resolve");
-        match self.find_temurin(requirement, cancel).await {
-            Ok(build) => {
-                self.install_temurin(&build, requirement, progress, cancel)
-                    .await
+        // A consulta e o pacote vêm de servidores diferentes (API do Adoptium e GitHub
+        // Releases): a falha de qualquer um dos dois leva à alternativa.
+        let temurin = async {
+            let build = self.find_temurin(requirement, cancel).await?;
+            self.install_temurin(&build, requirement, progress, cancel)
+                .await
+        }
+        .await;
+        let error = match temurin {
+            Err(error) if error.is_source_failure() => error,
+            result => return result,
+        };
+        tracing::warn!(%error, major = requirement.major, "Adoptium falhou; tentando o runtime da Mojang");
+        let mojang = async {
+            let component = self.find_mojang(requirement, cancel).await?;
+            self.install_mojang(&component, requirement, progress, cancel)
+                .await
+        }
+        .await;
+        match mojang {
+            // Sem alternativa: o erro que vale é o do Adoptium (a fonte padrão).
+            Err(mojang) if mojang.is_source_failure() => {
+                tracing::warn!(error = %mojang, "runtime da Mojang também falhou");
+                Err(error)
             }
-            Err(error) if error.is_source_failure() => {
-                tracing::warn!(%error, major = requirement.major, "Adoptium falhou; tentando o runtime da Mojang");
-                match self.find_mojang(requirement, cancel).await {
-                    Ok(component) => {
-                        self.install_mojang(&component, requirement, progress, cancel)
-                            .await
-                    }
-                    // Sem alternativa: o erro que vale é o do Adoptium (a fonte padrão).
-                    Err(mojang) if mojang.is_source_failure() => {
-                        tracing::warn!(error = %mojang, "runtime da Mojang também falhou");
-                        Err(error)
-                    }
-                    Err(mojang) => Err(mojang),
-                }
-            }
-            Err(error) => Err(error),
+            result => result,
         }
     }
 
@@ -621,14 +705,15 @@ impl JavaRuntimes {
     }
 
     /// "Procurar atualizações do Java": para cada Java instalado e não substituído, instala a
-    /// atualização mais nova do mesmo major e da mesma fonte (respeitando o teto) e marca o
-    /// antigo como substituído; depois remove os substituídos que nenhum jogo está usando.
+    /// atualização mais nova do mesmo major (respeitando o teto; o Java da Mojang dá lugar ao
+    /// Temurin) e marca o antigo como substituído; depois remove os substituídos que nenhum
+    /// jogo está usando.
     pub async fn check_updates(
         &self,
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<UpdateReport> {
-        let _guard = self.inner.install_lock.lock().await;
+        let _guard = self.install_guard(cancel).await?;
         let mut report = UpdateReport::default();
         let installed = self.installed()?;
         let current: Vec<&InstalledRuntime> = installed
@@ -700,7 +785,9 @@ impl JavaRuntimes {
         Ok(report)
     }
 
-    /// Instala a versão mais nova do canal, se for mais nova que `runtime`.
+    /// Instala a versão mais nova do canal, se for mais nova que `runtime`. O Java da Mojang só
+    /// entra quando o Adoptium falha: o Temurin mais novo tem preferência sobre a atualização
+    /// da própria Mojang.
     async fn update_one(
         &self,
         runtime: &InstalledRuntime,
@@ -710,24 +797,49 @@ impl JavaRuntimes {
     ) -> Result<Option<InstalledRuntime>> {
         match runtime.source {
             RuntimeSource::Temurin => {
-                let build = self.find_temurin(requirement, cancel).await?;
-                if build.version <= runtime.version {
-                    return Ok(None);
-                }
-                self.install_temurin(&build, requirement, progress, cancel)
+                self.newer_temurin(runtime, requirement, progress, cancel)
                     .await
-                    .map(Some)
             }
             RuntimeSource::Mojang => {
+                let temurin = match self
+                    .newer_temurin(runtime, requirement, progress, cancel)
+                    .await
+                {
+                    Ok(Some(new)) => return Ok(Some(new)),
+                    Err(error) if !error.is_source_failure() => return Err(error),
+                    result => result,
+                };
                 let component = self.find_mojang(requirement, cancel).await?;
                 if component.version <= runtime.version {
-                    return Ok(None);
+                    return match temurin {
+                        // O Adoptium não publica este Java: a Mojang é a única fonte.
+                        Err(Error::NoBuild { .. }) => Ok(None),
+                        // Fora do ar, não dá para dizer que o Java está em dia.
+                        result => result,
+                    };
                 }
                 self.install_mojang(&component, requirement, progress, cancel)
                     .await
                     .map(Some)
             }
         }
+    }
+
+    /// Instala o Temurin mais novo que atende, se for mais novo que `runtime`.
+    async fn newer_temurin(
+        &self,
+        runtime: &InstalledRuntime,
+        requirement: JavaRequirement,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<Option<InstalledRuntime>> {
+        let build = self.find_temurin(requirement, cancel).await?;
+        if build.version <= runtime.version {
+            return Ok(None);
+        }
+        self.install_temurin(&build, requirement, progress, cancel)
+            .await
+            .map(Some)
     }
 
     fn mark_superseded(&self, old: &RuntimeId, new: &RuntimeId) -> Result<()> {
@@ -852,7 +964,7 @@ impl JavaRuntimes {
         requirement: JavaRequirement,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        let _guard = self.inner.install_lock.lock().await;
+        let _guard = self.install_guard(cancel).await?;
         self.install_newest(requirement, &NoProgress, cancel).await
     }
 }

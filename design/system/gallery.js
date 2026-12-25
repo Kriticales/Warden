@@ -217,9 +217,9 @@
     { id: "exportar", name: "Exportar", desc: "Gerar o pack para quem vai jogar", icon: "package" },
   ], active, { label: o.label });
   sec("secmenu", "Componentes", "Menu de seções do pack",
-    "Os 6 lugares do pack, sempre na mesma ordem. Nome em pixel (o “menu de Minecraft”), contador quando ajuda, e uma linha dizendo o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
-    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:430px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
-    rules([["Contador com sentido", "Itens (128), problemas (vermelho quando há erro), alterações não salvas (âmbar). Sem contador quando zero ou quando não há o que contar."]], [["Esconder a descrição", "A linha de descrição fica sempre visível: é ela que tira a dúvida do leigo."]]));
+    "Os 6 lugares do pack, sempre na mesma ordem. Nome em pixel (o “menu de Minecraft”), contador quando ajuda; a dica (mouse ou foco) diz o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
+    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:320px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
+    rules([["Contador com sentido", "Itens (128), problemas (vermelho quando há erro), alterações não salvas (âmbar). Sem contador quando zero ou quando não há o que contar."]], [["Item sem descrição", "A descrição sai da tela, mas continua na dica e para o leitor de tela: é ela que tira a dúvida do leigo."]]));
 
   sec("packhead", "Componentes", "Cabeçalho do pack",
     "Fixo em todas as telas do pack: voltar para Meus packs, qual pack é, avisos passageiros, Salvar versão com o contador e o Testar. Fundo com veia de sculk e camada de sculk na borda.",
@@ -230,6 +230,11 @@
       ["Jogo aberto, pack mudou durante o teste", { unsaved: 6, test: { state: "running" }, alerts: [{ kind: "info", icon: "info", text: "O pack mudou desde o início do teste" }] }],
       ["Nada para salvar", { unsaved: 0 }],
     ].map(([l, o], i) => `<div><div class="t-caps t-3" style="margin-bottom:6px">${l}</div><div class="gx-pack-demo" style="padding-top:2px">${packHeader(Object.assign({ name: "Vale Sereno", mc: "1.20.1", loader: "Forge 47.3.0", version: "1.4.2", menuId: "gx-ph" + i }, o))}</div></div>`).join("")}</div>`);
+
+  const PAGEHEAD = (title, sub, actions) => `<div class="app__main" style="border:1px solid var(--color-border);padding-bottom:0"><div class="content"><div class="pagehead"><div class="pagehead__line"><h3 class="pagehead__title" style="margin:0">${title}</h3><p class="pagehead__sub" title="${sub}">${sub}</p></div>${actions ? `<div class="pagehead__actions">${actions}</div>` : ""}</div></div></div>`;
+  sec("pagehead", "Componentes", "Cabeçalho de página",
+    "Uma faixa no topo da área principal: título em pixel, o resumo ao lado, as ações à direita e uma linha que atravessa a área toda. Sem espaço, o resumo corta com reticências (inteiro na dica); se ainda não couber, as ações descem para a segunda linha.",
+    `<div class="stack-3">${PAGEHEAD("Mods", "128 itens: 120 mods, 5 resource packs e 3 shaders.", btn("Verificar atualizações", { icon: "refresh-cw" }) + btn("Adicionar", { variant: "primary", icon: "plus" }))}${PAGEHEAD("Histórico", "Salvar versão guarda o pack só neste computador. Os jogadores só recebem as versões que você publica.", "")}</div>`);
 
   sec("app", "Componentes", "Barra do app e rodapé",
     "Nível do app: só a marca, onde você está e Configurações. Nada de menu lateral. O rodapé tem o indicador de Tarefas em todas as telas.",

@@ -7,8 +7,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import type { AppliedUpdates } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { makeDetails, makeInventory } from '../pack-editor/editor.fixtures';
@@ -62,6 +63,8 @@ describe('atualizações na lista de Mods (T10)', () => {
     expect(
       within(rowOf('Gama')).getByRole('button', { name: 'Atualizar Gama para gama-2' }),
     ).toBeDefined();
+    // A versão nova pode cortar com reticências na coluna: inteira na dica do próprio texto.
+    expect(within(rowOf('Gama')).getByText('gama-2').title).toBe('gama-2');
     expect(within(rowOf('Beta')).queryByRole('button', { name: /^Atualizar/ })).toBeNull();
     expect(within(rowOf('Fixado')).queryByRole('button', { name: /^Atualizar/ })).toBeNull();
     expect(rowOf('Fixado').textContent).toContain('Fixado');
@@ -280,6 +283,99 @@ describe('revisão e aplicação (T10)', () => {
     );
   });
 
+  const appliedBoth: AppliedUpdates = {
+    updated: [
+      { path: ALFA.path, name: 'Alfa', from: '1.0', to: '1.1', toId: 'newA' },
+      { path: GAMA.path, name: 'Gama', from: 'gama-1', to: 'gama-2', toId: '600' },
+    ],
+    safetyPoint: null,
+  };
+
+  it('durante a atualização, Cancelar, Esc e o X não fecham a revisão; no fim, fecha e avisa', async () => {
+    const applying = deferred<AppliedUpdates>();
+    const { backend, url } = backendWith(REPORT, {
+      updates_plan: () => plan,
+      updates_apply: () => applying.promise,
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Atualizar 2 itens' }));
+    await waitFor(() => {
+      expect(backend.callsOf('updates_apply')).toHaveLength(1);
+    });
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Atualizar 2 itens' })).not.toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog', { name: 'Atualizar 2 itens' })).not.toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+
+    applying.resolve(appliedBoth);
+    expect(
+      await screen.findByText('2 itens atualizados. Ponto de segurança criado antes.'),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Atualizar 2 itens' })).toBeNull();
+    });
+  });
+
+  it('depois de atualizar, a revisão não é refeita nem mostra erro; a próxima revisão pede a sua', async () => {
+    const inventory = makeInventory([ALFA, BETA, GAMA, FIXADO]);
+    const applying = deferred<AppliedUpdates>();
+    const reread = deferred<typeof inventory>();
+    let done = false;
+    const { backend, url } = backendWith(REPORT, {
+      // Como no backend: o que já foi atualizado não pode mais ser revisado.
+      updates_plan: () =>
+        done ? ipcError(makeAppError({ domain: 'project', code: 'INVALID_INPUT' })) : plan,
+      updates_apply: () => applying.promise,
+      inventory_list: () => (done ? reread.promise : inventory),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    const inventoryReads = backend.callsOf('inventory_list').length;
+    await user.click(await within(dialog).findByRole('button', { name: 'Atualizar 2 itens' }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toHaveProperty(
+        'disabled',
+        true,
+      );
+    });
+    done = true;
+    applying.resolve(appliedBoth);
+
+    // A gravação terminou, mas a releitura do inventário ainda não.
+    await waitFor(() => {
+      expect(backend.callsOf('inventory_list').length).toBeGreaterThan(inventoryReads);
+    });
+    expect(backend.callsOf('updates_plan')).toHaveLength(1);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+
+    reread.resolve(inventory);
+    expect(
+      await screen.findByText('2 itens atualizados. Ponto de segurança criado antes.'),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Atualizar 2 itens' })).toBeNull();
+    });
+    expect(backend.callsOf('updates_plan')).toHaveLength(1);
+
+    // Outra revisão na mesma tela volta a pedir o plano.
+    done = false;
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const again = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    expect(await within(again).findByText('Biblioteca X, exigido por Alfa')).toBeDefined();
+    expect(backend.callsOf('updates_plan')).toHaveLength(2);
+  });
+
   it('erro ao aplicar fica no diálogo, que continua aberto', async () => {
     const { url } = backendWith(REPORT, {
       updates_plan: () => plan,
@@ -295,5 +391,12 @@ describe('revisão e aplicação (T10)', () => {
       expect(within(dialog).getByRole('alert')).toBeDefined();
     });
     expect(screen.getByRole('dialog', { name: 'Atualizar 2 itens' })).toBeDefined();
+
+    // Fechar e revisar de novo começa sem o erro anterior.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const again = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    expect(await within(again).findByText('Biblioteca X, exigido por Alfa')).toBeDefined();
+    expect(within(again).queryByText(/mudou fora do Warden/i)).toBeNull();
   });
 });

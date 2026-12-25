@@ -18,7 +18,8 @@ mod rede;
 use warden_core::{CancellationToken, NoProgress};
 use warden_curseforge::CurseforgeClient;
 use warden_export::{
-    ExportErrorCode, ExportSource, PrismOptions, PrismServices, analyze_prism, export_prism,
+    ExportErrorCode, ExportSource, PrismOptions, PrismServices, analyze_prism, analyze_prism_files,
+    export_prism, finish_prism, read_source, stage_prism,
 };
 use warden_http::{ExpectedHash, HttpClient, HttpConfig, Url};
 use warden_instance::{DownloadCache, FileOrigin};
@@ -501,4 +502,46 @@ async fn pack_sem_versao_e_destino_ocupado_tem_codigo_proprio() {
         fs::read(w.temp.join("existe.mrpack")).unwrap(),
         b"de outra pessoa"
     );
+}
+
+/// app-configs-versoes-3: depois da cópia, o app solta a trava e o pack pode ser editado
+/// enquanto a geração usa a rede. O arquivo e a análise saem do que foi lido.
+#[tokio::test]
+async fn editar_o_pack_depois_da_copia_nao_muda_o_arquivo() {
+    let Some(w) = world(true, "1.2.0").await else {
+        return;
+    };
+    let cancel = CancellationToken::new();
+    let source = ExportSource::Current;
+    let before = generate(&w, "antes.mrpack", &accept_all()).await.unwrap();
+    let analysis = analyze_prism(&w.root, &source, &w.services, &cancel)
+        .await
+        .unwrap();
+    let files = read_source(&w.root, &source).unwrap();
+    let staging = w.temp.join("staging");
+    let destination = w.temp.join("depois.mrpack");
+    let staged = stage_prism(&w.root, &source, &destination, &staging, &w.cli, &cancel)
+        .await
+        .unwrap();
+
+    fs::write(w.root.join("config/a.txt"), b"editado durante a rede").unwrap();
+    fs::remove_file(w.root.join("mods/local.jar")).unwrap();
+    w.cli
+        .refresh(&w.root, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        analyze_prism_files(&files, &w.services, &cancel)
+            .await
+            .unwrap(),
+        analysis
+    );
+    let after = finish_prism(staged, &w.services, &accept_all(), &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(after.path, destination);
+    assert_eq!(after.sha256, before.sha256);
+    let left: Vec<_> = fs::read_dir(&staging).unwrap().collect();
+    assert!(left.is_empty(), "cópias que sobraram: {left:?}");
 }

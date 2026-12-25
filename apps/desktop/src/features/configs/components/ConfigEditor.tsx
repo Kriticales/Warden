@@ -13,7 +13,8 @@
  * Formulário (C-04, `../form/`): o mesmo texto visto como campos. A edição pelo formulário troca
  * o texto daqui (com só o valor mudado), e salvar segue o mesmo caminho do texto. "Restaurar
  * padrão" (C-06, `../form/defaults/`), por chave ou pelo menu ⋯ do arquivo, mostra a diferença
- * e então troca o texto daqui do mesmo jeito.
+ * e então troca o texto daqui do mesmo jeito. O que ainda está sendo digitado num campo do
+ * formulário conta como alteração não salva (`pending`), e salvar o aplica antes (`flush`).
  *
  * `addon` é o ponto de extensão do editor de scripts (C-07; SPEC T26): extensões do CodeMirror,
  * peças na barra, um aviso, um painel abaixo do texto e o nome do formato no rodapé.
@@ -41,12 +42,14 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialog';
 import { showToast } from '../../../components/ui/toast';
 import { formatBytes } from '../../../lib/format';
-import type { ConfigContent, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
+import type { ConfigContent, ConfigField, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { useConfigWrite } from '../api';
 import {
   ConfigFormView,
+  type ConfigFormHandle,
   type FormPackDiff,
+  type RefusedField,
   FallbackNotice,
   FormPending,
   ModeSwitch,
@@ -56,7 +59,7 @@ import {
 import { FileDefaultsMenu } from '../form/defaults/FileDefaultsMenu';
 import { RestoreDialog, type RestoreRequest } from '../form/defaults/RestoreDialog';
 import { CopyToDefaultconfigs, PreserveOption } from '../form/FileActions';
-import { setEditorMode, useEditorMode } from '../form/model';
+import { setEditorMode, useEditorMode, type EditorMode } from '../form/model';
 import { baseName, formatKey, languageOf, noticesFor } from '../model';
 import {
   CodeEditor,
@@ -119,8 +122,13 @@ function AddonSlot({
 /** O que a página usa para não perder alterações ao trocar de arquivo ou de seção. */
 export interface EditorGuard {
   dirty: boolean;
-  /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
-  save: () => Promise<boolean>;
+  /**
+   * Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). Se um valor do
+   * formulário não serve, `onRefused` recebe o campo (as outras falhas o editor mostra).
+   */
+  save: (onRefused: (field: RefusedField) => void) => Promise<boolean>;
+  /** Volta ao texto salvo, sem perguntar nada. */
+  discard: () => void;
 }
 
 export interface ConfigEditorProps {
@@ -151,6 +159,23 @@ export interface ConfigEditorProps {
 export interface EditorPackDiff extends FormPackDiff {
   /** O texto do pack, para marcar no Texto as linhas diferentes (só com o teste aberto). */
   packText: string | null;
+}
+
+/** A leitura em que o texto do editor se apoia. */
+interface Base {
+  text: string;
+  hash: string;
+  readOnly: boolean;
+  lineEnding: ConfigContent['lineEnding'];
+}
+
+function baseOf(content: ConfigContent): Base {
+  return {
+    text: content.text ?? '',
+    hash: content.hash,
+    readOnly: content.readOnly !== null,
+    lineEnding: content.lineEnding,
+  };
 }
 
 type Dialogs = 'none' | 'save' | 'diff' | 'reload' | 'overwrite' | 'discard';
@@ -193,27 +218,36 @@ export function ConfigEditor({
   });
 
   const name = baseName(file.path);
-  const readOnly = file.readOnly !== null;
-  const [base, setBase] = useState({ text: file.text ?? '', hash: file.hash });
+  const [base, setBase] = useState(() => baseOf(file));
+  // Da leitura em que o texto se apoia, não da mais nova: se outro programa troca o arquivo por
+  // algo que não se edita, o que foi digitado continua contando como alteração não salva.
+  const readOnly = base.readOnly;
+  const lostEditing = !readOnly && file.readOnly !== null;
   const [text, setText] = useState(base.text);
   const [resetKey, setResetKey] = useState(0);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [dialog, setDialog] = useState<Dialogs>('none');
   const [restoring, setRestoring] = useState<RestoreRequest | null>(null);
   const section = useRef<HTMLElement>(null);
-  const dirty = !readOnly && text !== base.text;
+  const form = useRef<ConfigFormHandle>(null);
+  // Um campo do formulário tem um valor digitado que ainda não está em `text`.
+  const [drafting, setDrafting] = useState(false);
+  // Muda quando a pessoa descarta: os campos do formulário esquecem o que foi digitado.
+  const [formReset, setFormReset] = useState(0);
+  const pending = !readOnly && (text !== base.text || drafting);
   const saving = write.isPending;
   // O arquivo no disco já não é aquele em que o texto se baseia.
   const external = !saving && file.hash !== base.hash;
-  const conflict = external && dirty;
+  const conflict = external && pending;
   const language = languageOf(file.path);
-  const lineSeparator = file.lineEnding === 'crlf' ? '\r\n' : '\n';
+  const lineEnding = lostEditing ? base.lineEnding : file.lineEnding;
+  const lineSeparator = lineEnding === 'crlf' ? '\r\n' : '\n';
   const [mode] = useEditorMode();
   const formState = useFormEditor({
     packId,
     path: file.path,
     text,
-    editable: !readOnly && file.text !== null,
+    editable: !readOnly,
     active: mode === 'form',
   });
   // A edição pelo formulário não foi confirmada: este arquivo fica no texto, com o motivo.
@@ -248,14 +282,14 @@ export function ConfigEditor({
   );
 
   const reloadFrom = (content: ConfigContent) => {
-    const next = { text: content.text ?? '', hash: content.hash };
+    const next = baseOf(content);
     setBase(next);
     setText(next.text);
     setResetKey((key) => key + 1);
   };
 
   // Mudou por fora e não há nada a perder: acompanha o disco sem perguntar.
-  if (external && !dirty) {
+  if (external && !pending) {
     reloadFrom(file);
   }
 
@@ -268,7 +302,7 @@ export function ConfigEditor({
           text: body,
           expectedHash,
         });
-        setBase({ text: body, hash: saved.hash });
+        setBase((previous) => ({ ...previous, text: body, hash: saved.hash }));
         setDialog('none');
         showToast({
           kind: saved.changed ? 'ok' : 'info',
@@ -284,31 +318,83 @@ export function ConfigEditor({
     [write, origin, file.path, name, t],
   );
 
-  const requestSave = () => {
-    if (!dirty || saving || conflict) {
+  // Sempre a versão mais nova, sem refazer o registro a cada tecla.
+  const latest = useRef({ text, base, doWrite });
+  useEffect(() => {
+    latest.current = { text, base, doWrite };
+  });
+
+  /** O texto com tudo o que foi digitado, inclusive nos campos; `null` se algum valor não serve. */
+  const flush = useCallback(
+    async (onRefused?: (field: RefusedField) => void) =>
+      form.current ? form.current.flush(onRefused) : latest.current.text,
+    [],
+  );
+  /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
+  const saveNow = useCallback(
+    async (onRefused?: (field: RefusedField) => void): Promise<boolean> => {
+      const body = await flush(onRefused);
+      if (body === null) return false;
+      const current = latest.current;
+      return body === current.base.text ? true : current.doWrite(current.base.hash, body);
+    },
+    [flush],
+  );
+
+  // Um pedido por vez: outro Ctrl+S enquanto os campos são aplicados ou o arquivo é gravado não
+  // grava de novo.
+  const requested = useRef(false);
+  const requestSave = async () => {
+    if (!pending || saving || conflict || requested.current) {
       return;
     }
-    if (showDiff) {
-      setDialog('save');
-    } else {
-      void doWrite(base.hash, text);
+    requested.current = true;
+    try {
+      if (!showDiff) {
+        await saveNow();
+        return;
+      }
+      const body = await flush();
+      if (body !== null && body !== latest.current.base.text) setDialog('save');
+    } finally {
+      requested.current = false;
     }
   };
 
-  // Sempre a versão mais nova, sem refazer o registro a cada tecla.
-  const latest = useRef({ dirty, text, hash: base.hash, doWrite });
+  /** Troca o modo depois de levar para o texto o que está nos campos. */
+  const switchMode = useCallback(
+    async (next: EditorMode) => {
+      if ((await flush()) === null) return;
+      setFallback(null);
+      setEditorMode(next);
+    },
+    [flush],
+  );
+  // Estáveis: mudar a função refaria todas as linhas do formulário.
+  const openAsText = useCallback(
+    (line: number) => {
+      requestLine(line);
+      void switchMode('text');
+    },
+    [requestLine, switchMode],
+  );
+  const restoreKey = useCallback((field: ConfigField) => {
+    setRestoring({ kind: 'key', key: field.key });
+  }, []);
+
+  const discard = useCallback(() => {
+    const saved = latest.current.base.text;
+    if (editor.current) {
+      editor.current.replaceAll(saved);
+    } else {
+      setText(saved);
+    }
+    setFormReset((key) => key + 1);
+  }, []);
+
   useEffect(() => {
-    latest.current = { dirty, text, hash: base.hash, doWrite };
-  });
-  useEffect(() => {
-    onGuard({
-      dirty,
-      save: async () => {
-        const current = latest.current;
-        return current.dirty ? current.doWrite(current.hash, current.text) : true;
-      },
-    });
-  }, [dirty, onGuard]);
+    onGuard({ dirty: pending, save: saveNow, discard });
+  }, [pending, saveNow, discard, onGuard]);
   useEffect(
     () => () => {
       onGuard(null);
@@ -326,7 +412,7 @@ export function ConfigEditor({
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        save.current();
+        void save.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -335,24 +421,19 @@ export function ConfigEditor({
     };
   }, []);
 
-  const addonSave = useCallback(async () => {
-    const current = latest.current;
-    return current.dirty ? current.doWrite(current.hash, current.text) : true;
-  }, []);
   const addonView = useCallback(() => editor.current?.view() ?? null, []);
   const api = useMemo<EditorAddonApi>(
-    () => ({ dirty, saving, save: addonSave, goTo: requestLine, view: addonView }),
-    [dirty, saving, addonSave, requestLine, addonView],
+    () => ({ dirty: pending, saving, save: saveNow, goTo: requestLine, view: addonView }),
+    [pending, saving, saveNow, requestLine, addonView],
   );
 
-  const changedLines = dirty ? changedLineNumbers(base.text, text).length : 0;
+  const changedLines = pending ? changedLineNumbers(base.text, text).length : 0;
   const notices = noticesFor({ path: file.path, origin, loader, minecraft });
   const writeError =
     write.isError && !isChangedOnDisk(write.error) && commandError(write.error) !== null
       ? write.error
       : null;
   const format = formatKey(language);
-  const lineEndingKey = file.lineEnding === 'mixed' ? 'mixed' : file.lineEnding;
 
   return (
     <section ref={section} className="editor cfg-editor" aria-label={t('editor.area')}>
@@ -376,8 +457,7 @@ export function ConfigEditor({
               mode={mode}
               state={formState}
               onChange={(next) => {
-                setFallback(null);
-                setEditorMode(next);
+                void switchMode(next);
               }}
             />
             {showForm ? (
@@ -399,7 +479,7 @@ export function ConfigEditor({
               </Button>
             )}
             {headActions}
-            {dirty ? (
+            {pending ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -416,9 +496,11 @@ export function ConfigEditor({
               size="sm"
               variant="primary"
               icon={Save}
-              disabled={!dirty || conflict}
+              disabled={!pending || conflict}
               loading={saving}
-              onClick={requestSave}
+              onClick={() => {
+                void requestSave();
+              }}
             >
               {saving ? t('editor.salvando') : t('editor.salvar')}
             </Button>
@@ -442,27 +524,33 @@ export function ConfigEditor({
                 >
                   {t('conflito.recarregar')}
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setDialog('diff');
-                  }}
-                >
-                  {t('conflito.ver')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger-ghost"
-                  onClick={() => {
-                    setDialog('overwrite');
-                  }}
-                >
-                  {t('conflito.sobrescrever')}
-                </Button>
+                {/* O Rust não grava por cima de um arquivo que não se edita; o motivo aparece
+                    no aviso de só leitura, logo abaixo. */}
+                {lostEditing ? null : (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setDialog('diff');
+                      }}
+                    >
+                      {t('conflito.ver')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-ghost"
+                      onClick={() => {
+                        setDialog('overwrite');
+                      }}
+                    >
+                      {t('conflito.sobrescrever')}
+                    </Button>
+                  </>
+                )}
               </>
             }
           >
-            {t('conflito.texto', { arquivo: file.path })}
+            {t(lostEditing ? 'conflito.textoSemEdicao' : 'conflito.texto', { arquivo: file.path })}
           </Alert>
         </div>
       ) : null}
@@ -489,7 +577,7 @@ export function ConfigEditor({
               )}
               {t(`avisos.${notice}`)}
               {notice === 'serverconfig' ? (
-                <CopyToDefaultconfigs packId={packId} path={file.path} dirty={dirty} />
+                <CopyToDefaultconfigs packId={packId} path={file.path} dirty={pending} />
               ) : notice === 'options' ? (
                 <PreserveOption packId={packId} path={file.path} />
               ) : null}
@@ -509,25 +597,26 @@ export function ConfigEditor({
         </div>
       ) : null}
 
+      {/* Só o pedido da página vai para o formulário: os daqui (`textLine`) são para o texto. */}
       {showForm ? (
         <ConfigFormView
+          ref={form}
           form={formState.form}
+          resetKey={formReset}
+          onDrafting={setDrafting}
           path={file.path}
           text={text}
           onText={setText}
-          onOpenText={(line) => {
-            requestLine(line);
-            setEditorMode('text');
-          }}
+          onOpenText={openAsText}
           onFallback={setFallback}
-          onRestore={(field) => {
-            setRestoring({ kind: 'key', key: field.key });
-          }}
+          onRestore={restoreKey}
+          goTo={lineTarget === goTo ? goTo : null}
+          onGoTo={setAppliedLine}
           pack={packDiff}
         />
       ) : formWaiting ? (
         <FormPending state={formState} />
-      ) : file.text === null ? (
+      ) : readOnly && file.text === null ? (
         <p className="cfg-editor__empty t-sm t-2">
           {t(`somenteLeitura.${file.readOnly === 'tooLarge' ? 'tooLargeSemTexto' : 'binary'}`, {
             tamanho: formatBytes(file.size),
@@ -556,7 +645,7 @@ export function ConfigEditor({
       <AddonSlot render={addon?.panel} api={api} />
 
       <div className="editor__foot">
-        {dirty ? (
+        {pending ? (
           <span className="t-warn" role="status">
             {changedLines > 0
               ? t('editor.naoSalvo', { count: changedLines })
@@ -569,7 +658,7 @@ export function ConfigEditor({
         <span>
           {t('editor.rodape', {
             formato: addon?.formatLabel ?? t(`formato.${format}`),
-            fimDeLinha: t(`fimDeLinha.${lineEndingKey}`),
+            fimDeLinha: t(`fimDeLinha.${lineEnding}`),
             linha: cursor.line,
             coluna: cursor.column,
           })}
@@ -660,6 +749,7 @@ export function ConfigEditor({
         confirmLabel={t('conflito.recarregarConfirmar')}
         onConfirm={() => {
           reloadFrom(file);
+          setFormReset((key) => key + 1);
           setDialog('none');
         }}
       />
@@ -673,7 +763,9 @@ export function ConfigEditor({
         confirmLabel={t('conflito.sobrescreverConfirmar')}
         confirmingLabel={t('editor.salvando')}
         onConfirm={async () => {
-          await doWrite(file.hash, text);
+          const body = await flush();
+          if (body === null) setDialog('none');
+          else await doWrite(file.hash, body);
         }}
       />
       <ConfirmDialog
@@ -685,11 +777,7 @@ export function ConfigEditor({
         description={t('descartarDialogo.texto')}
         confirmLabel={t('descartarDialogo.confirmar')}
         onConfirm={() => {
-          if (editor.current) {
-            editor.current.replaceAll(base.text);
-          } else {
-            setText(base.text);
-          }
+          discard();
           setDialog('none');
         }}
       />

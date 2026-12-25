@@ -13,18 +13,18 @@ import { profileName, profileSummary } from './text';
 
 export function ProfileMenuItems({ context }: { context: TestMenuContext }) {
   const profiles = useTestProfiles(context.packId);
-  const select = useSelectProfile(context.packId);
+  const select = useSelectProfile(context.packId, {
+    onError: (error) => {
+      showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
+    },
+  });
   if (!profiles.isSuccess) return null;
   return (
     <MenuPrimitive.RadioGroup
       value={profiles.data.active}
       onValueChange={(id) => {
         if (id === profiles.data.active) return;
-        select.mutate(id, {
-          onError: (error) => {
-            showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
-          },
-        });
+        select.mutate(id);
       }}
     >
       {profiles.data.profiles.map((profile) => (

@@ -55,6 +55,30 @@ describe('frases dos achados', () => {
     expect(findingTitle(partial)).toBe('O jogo travou: ?');
   });
 
+  it('a Fabric API original com o Connector tem frase própria, que aponta a Forgified', () => {
+    const original = makeEntry(
+      { rule: 'E_LOADER', titleKey: 'diagnostico.achados.fabricApiOriginal' },
+      [{ path: 'mods/fabric-api.pw.toml', name: 'Fabric API' }],
+    );
+    expect(findingTitle(original)).toBe('Fabric API não funciona com o Sinytra Connector');
+    expect(findingText(original)).toContain('use a Forgified Fabric API no lugar');
+  });
+
+  it('ao lado da Forgified, a Fabric API original é só um arquivo sem efeito', () => {
+    const leftover = makeEntry(
+      {
+        rule: 'E_LOADER',
+        severity: 'warning',
+        titleKey: 'diagnostico.achados.fabricApiOriginalSobrando',
+      },
+      [{ path: 'mods/fabric-api.pw.toml', name: 'Fabric API' }],
+    );
+    expect(findingTitle(leftover)).toBe('O Sinytra Connector ignora Fabric API');
+    expect(findingText(leftover)).toBe(
+      'A Forgified Fabric API já atende os mods Fabric deste pack. Este arquivo não tem efeito: pode removê-lo.',
+    );
+  });
+
   it('textos das correções e quando valem', () => {
     expect(fixLabel(MISSING_DEP, firstFix(MISSING_DEP))).toBe('Adicionar Sodium');
     expect(fixLabel(WRONG_SIDE, firstFix(WRONG_SIDE))).toBe('Mudar lado para Só cliente');
@@ -84,6 +108,12 @@ describe('frases dos achados', () => {
     expect(byPath.get('mods/meu-mod.jar')).toEqual({ severity: 'error', count: 1 });
     expect(byPath.get('mods/sodium.pw.toml')).toEqual({ severity: 'warning', count: 1 });
     expect(problemsByPath([ignored]).size).toBe(0);
+  });
+
+  it('ui-pack-editor-5: o mapa de problemas é montado uma vez por relatório', () => {
+    const findings = [MISSING_DEP, WRONG_SIDE];
+    expect(problemsByPath(findings)).toBe(problemsByPath(findings));
+    expect(problemsByPath([MISSING_DEP]).size).toBe(1);
   });
 
   it('"há quanto tempo"', () => {

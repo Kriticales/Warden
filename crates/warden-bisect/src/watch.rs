@@ -185,6 +185,20 @@ pub struct Failure {
     pub missing_classes: Vec<MissingClass>,
 }
 
+impl Failure {
+    /// Se o jogo só fechou: saiu com código 0, sem crash report nem outro sinal de falha. É o
+    /// que acontece quando a pessoa fecha a janela.
+    #[must_use]
+    pub fn closed_normally(&self) -> bool {
+        self.anchor == Anchor::ProcessExit && self.signature == clean_exit_signature()
+    }
+}
+
+/// A assinatura de quem saiu com código 0 sem nenhum outro sinal.
+fn clean_exit_signature() -> String {
+    format!("{} | 0", Anchor::ProcessExit.id())
+}
+
 /// Como a rodada terminou.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -523,7 +537,7 @@ impl RoundWatcher {
             // Saiu sozinho antes de passar (com ou sem código de erro): uma queda nativa,
             // por exemplo (S-R5-3 §5.3).
             let signature = match exit_code {
-                Some(0) => format!("{} | 0", Anchor::ProcessExit.id()),
+                Some(0) => clean_exit_signature(),
                 _ => Anchor::ProcessExit.id().to_owned(),
             };
             Decision::Failed(Failure {

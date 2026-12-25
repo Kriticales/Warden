@@ -7,7 +7,7 @@
  *
  * Os botões "Perguntar ao Sculk" (resultado do teste) e "Conversar com o Sculk" (Travamentos)
  * trazem `sessao` na busca: a sessão vem escolhida em "Começar pelo" e o consentimento abre
- * sozinho. Os de Problemas ("✦ Perguntar ao Sculk" num achado ou no desempenho do último teste)
+ * sozinho; se ela já não está entre as mais novas da lista, entra como opção própria. Os de Problemas ("✦ Perguntar ao Sculk" num achado ou no desempenho do último teste)
  * trazem também `assunto` (vai para "Conte o que aconteceu") e `sintoma`; sem sessão, a conversa
  * é sobre o pack.
  */
@@ -16,6 +16,7 @@ import { Check, Sparkles } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
@@ -39,7 +40,7 @@ import { formatWhen } from '../../test/text';
 import { useAiModels, useAiPreview, useAiSources, useChooseLog } from './api';
 import { PackConsentDialog } from './ConsentDialog';
 import { ModeSelect } from './ModeSelect';
-import { symptomLabel } from './text';
+import { sessionLabel, symptomLabel } from './text';
 
 export const SYMPTOMS: readonly AiSymptom[] = ['crashOnStart', 'crashInWorld', 'slow', 'other'];
 
@@ -225,6 +226,8 @@ export function NewConversation({
   const begin = (value: SourceChoice = current, chosen: AiSymptom | null = symptom) => {
     const source = sourceOf(value);
     if (!source || !chosen || preview.isPending) return;
+    // Quem já começou por conta própria (a lista não abriu) não é interrompido quando ela chegar.
+    autoOpened.current = true;
     preview.mutate(
       {
         symptom: chosen,
@@ -243,7 +246,6 @@ export function NewConversation({
   // Vindo de "Perguntar ao Sculk" ou "Conversar com o Sculk": o consentimento abre sozinho.
   useEffect(() => {
     if ((sessionId || subject) && data && !autoOpened.current) {
-      autoOpened.current = true;
       begin(sessionId ? `sessao:${sessionId}` : 'pack', symptom ?? 'crashInWorld');
     }
   });
@@ -275,6 +277,13 @@ export function NewConversation({
   const sessionOptions = (data?.sessions ?? []).filter(
     (option) => option.sessionId !== lastCrash?.sessionId || sessionId === option.sessionId,
   );
+  // A lista traz só os testes mais novos: a sessão pedida (ou escolhida antes) que ficou de fora
+  // precisa da opção dela, senão o campo mostraria outro teste.
+  const listed = new Set(sessionOptions.map((option) => option.sessionId));
+  const chosenSession = current.startsWith('sessao:') ? current.slice('sessao:'.length) : null;
+  const unlisted = [...new Set([sessionId, chosenSession])].filter(
+    (id): id is string => id !== null && !listed.has(id),
+  );
   const ready = symptom !== null && (current !== 'arquivo' || pick !== null);
 
   const start = (
@@ -296,12 +305,11 @@ export function NewConversation({
     <form
       className="newconv"
       noValidate
-      aria-labelledby={`${ids}-titulo`}
+      aria-label={t('nova.titulo')}
       onSubmit={(event) => {
         event.preventDefault();
       }}
     >
-      <h3 id={`${ids}-titulo`}>{t('nova.titulo')}</h3>
       <p className="newconv__sub">{t('nova.sub')}</p>
       <div className="fgroup">
         <span className="flabel" id={`${ids}-sintoma`}>
@@ -336,6 +344,11 @@ export function NewConversation({
               {optionLabel(option, false)}
             </option>
           ))}
+          {unlisted.map((id) => (
+            <option key={id} value={`sessao:${id}`}>
+              {t('origem.teste', { sessao: sessionLabel(id) })}
+            </option>
+          ))}
           <option value={LOCAL_FILE}>
             {pick
               ? t('nova.fonte.arquivoEscolhido', { arquivo: pick.fileName })
@@ -349,6 +362,16 @@ export function NewConversation({
             : ''}
           {t('nova.fonte.dica')}
         </p>
+        {sources.isError ? (
+          <ErrorPanel
+            compact
+            title={t('nova.fonte.erro')}
+            error={sources.error}
+            onRetry={() => {
+              void sources.refetch();
+            }}
+          />
+        ) : null}
       </div>
       <div className="fgroup">
         <label className="flabel" htmlFor={`${ids}-nota`}>

@@ -21,6 +21,7 @@ import { $, $$, browser, expect } from '@wdio/globals';
 import { seriousViolationSummaries } from './axe';
 import { GEMINI_E2E_KEY, PROPOSALS_MARKER } from './mock-server/gemini';
 import { openOrImport } from './open-or-import';
+import { clickStable } from './steps';
 import { dismissToasts } from './toasts';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
@@ -146,14 +147,6 @@ async function screenshot(name: string): Promise<void> {
 
 async function waitHeading(text: string, timeout = 60_000): Promise<void> {
   await $(`h1*=${text}`).waitForDisplayed({ timeout });
-}
-
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
 }
 
 async function fullText(element: ReturnType<typeof $>): Promise<string> {
@@ -293,7 +286,7 @@ describe('Propostas do Sculk (D-14)', function () {
   });
 
   it('CA-T14-13: com a caixa do GitHub desmarcada, nada vai ao GitHub', async () => {
-    await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+    await clickStable($('.sculk').$('button*=Nova conversa'));
     await fetch(`${MOCK_URL}/__reset`);
     await startConversation(false);
     await expect(await openConsult('não permitido nesta conversa')).toBeDisplayed();

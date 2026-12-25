@@ -269,6 +269,7 @@ export function FileCard({
             size="sm"
             variant="ghost"
             icon={X}
+            disabled={adding}
             aria-label={t('arquivo.remover', { file: file.fileName })}
             onClick={onRemove}
           />

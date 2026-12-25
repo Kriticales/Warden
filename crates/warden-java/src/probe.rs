@@ -29,8 +29,10 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 /// inteiro).
 const MAX_OUTPUT: u64 = 256 * 1024;
 
-/// Variáveis de ambiente que mudam o comportamento do Java por fora e são retiradas.
-const JAVA_ENV_OVERRIDES: [&str; 3] = ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"];
+/// Variáveis de ambiente que mudam o comportamento do Java por fora. O Warden as retira de todo
+/// Java que ele abre: um `-Xmx` em `_JAVA_OPTIONS`, por exemplo, vence o da linha de comando.
+pub const JAVA_ENV_OVERRIDES: [&str; 3] =
+    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"];
 
 /// O que o Java disse sobre si mesmo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

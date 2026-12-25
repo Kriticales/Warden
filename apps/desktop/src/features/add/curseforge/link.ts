@@ -36,6 +36,8 @@ export function parseCurseforgeLink(text: string): CurseforgeLinkKind | null {
   if (game !== 'minecraft' || !section || !CLASSES.has(section) || !slug) return null;
   if (tab === undefined) return 'project';
   if ((tab === 'files' || tab === 'download') && id !== undefined && rest.length === 0) {
+    // `/files/all` é a aba com a lista completa de arquivos.
+    if (tab === 'files' && id === 'all') return 'project';
     return /^\d+$/.test(id) ? 'file' : null;
   }
   return 'project';

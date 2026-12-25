@@ -16,8 +16,15 @@ export interface ItemProblem {
   count: number;
 }
 
+/** O mapa de cada relatório: todas as linhas da lista de Mods consultam o mesmo. */
+const mapOf = new WeakMap<readonly ReportFinding[], ReadonlyMap<string, ItemProblem>>();
+
 /** O pior problema de cada item (pelo caminho no pack). */
-export function problemsByPath(findings: readonly ReportFinding[]): Map<string, ItemProblem> {
+export function problemsByPath(
+  findings: readonly ReportFinding[],
+): ReadonlyMap<string, ItemProblem> {
+  const known = mapOf.get(findings);
+  if (known) return known;
   const byPath = new Map<string, ItemProblem>();
   for (const entry of findings) {
     const severity = entry.finding.severity;
@@ -31,6 +38,7 @@ export function problemsByPath(findings: readonly ReportFinding[]): Map<string, 
       });
     }
   }
+  mapOf.set(findings, byPath);
   return byPath;
 }
 

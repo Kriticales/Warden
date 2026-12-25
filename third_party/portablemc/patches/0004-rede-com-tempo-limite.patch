@@ -1,0 +1,131 @@
+Warden: o cliente HTTP desiste de um servidor calado, e o lote de downloads, de uma rede calada
+(ADR-0110).
+
+O portablemc 5.0.5 não dá limite de tempo ao reqwest. Um servidor, proxy ou antivírus que para de
+mandar dados sem fechar a conexão prendia a instalação para sempre.
+
+- `http::builder` dá 10 s para conectar e 30 s sem receber dados. Sem limite para o download todo.
+- `download_many` conta os arquivos que esgotaram o tempo em seguida. Quando são tantos quantos ele
+  baixa ao mesmo tempo (40), os que faltam falham sem ser pedidos: esperar o limite de cada um
+  poderia levar uma hora.
+- `shorten_read_timeout` encurta o limite nos testes automáticos do Warden; o app não a chama.
+
+O teste é `crates/warden-launcher/tests/download_do_motor.rs`.
+
+diff --git a/src/download.rs b/src/download.rs
+index 5001bd02..03733593 100644
+--- a/src/download.rs
++++ b/src/download.rs
+@@ -591,6 +591,12 @@ impl EntryErrorKind {
+         Self::Internal(Box::new(e))
+     }
+ 
++    /// Warden: return true if the server stopped answering.
++    fn is_timeout(&self) -> bool {
++        matches!(self, Self::Internal(e) 
++            if e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout))
++    }
++
+ }
+ 
+ impl EntryError {
+@@ -676,6 +682,10 @@ async fn download_many(
+ 
+     handler.on_progress(0, entries.len() as u32, size, total_size);
+ 
++    // Warden: how many entries timed out in a row, any other result means that the network is
++    // answering.
++    let mut timeouts = 0usize;
++
+     let mut completed = 0;
+     let mut futures = JoinSet::new();
+ 
+@@ -705,6 +715,10 @@ async fn download_many(
+                 let (index, res) = res.expect("task should not be cancelled nor panicking");
+                 completed += 1;
+                 force_progress = true;
++                timeouts = match &res {
++                    Err(kind) if kind.is_timeout() => timeouts + 1,
++                    _ => 0,
++                };
+                 let prev_res = results[index].replace(res);
+                 debug_assert!(prev_res.is_none());
+             }
+@@ -720,6 +734,18 @@ async fn download_many(
+             }
+         };
+         
++        // Warden: as many timeouts in a row as concurrent downloads, the network went silent:
++        // give up on the remaining entries, waiting for each one could take an hour.
++        if timeouts >= concurrent_count {
++            for index in indices.drain(..) {
++                results[index] = Some(Err(EntryErrorKind::new_io(io::Error::new(
++                    io::ErrorKind::TimedOut, 
++                    "not requested, all the previous downloads timed out",
++                ))));
++                completed += 1;
++            }
++        }
++
+         if force_progress || size - last_size >= progress_size_interval {
+             handler.on_progress(completed as u32, entries.len() as u32, size, total_size);
+             last_size = size;
+diff --git a/src/http.rs b/src/http.rs
+index f3543fb4..2b96f129 100644
+--- a/src/http.rs
++++ b/src/http.rs
+@@ -1,6 +1,8 @@
+ //! This module provides various HTTP(S) request utilities, everything is based on 
+ //! async reqwest with tokio.
+ 
++use std::time::Duration;
++
+ use once_cell::sync::OnceCell;
+ use reqwest::{Client, ClientBuilder};
+ 
+@@ -8,9 +10,30 @@ use reqwest::{Client, ClientBuilder};
+ /// The user agent to be used on each HTTP request.
+ pub const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
+ 
++/// Warden: how long to wait for a connection.
++const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
++
++/// Warden: how long a request can wait without receiving any data. Not a limit on the whole
++/// download, so a slow but alive connection still works.
++const READ_TIMEOUT: Duration = Duration::from_secs(30);
++
++/// Warden: a shorter limit without receiving data, see [`shorten_read_timeout`].
++static SHORT_READ_TIMEOUT: OnceCell<Duration> = OnceCell::new();
++
++/// Warden: replace, before the first request of this process, how long a request can wait
++/// without receiving any data. This only exists for the automated tests, which can't wait for
++/// the real limit: the launcher never calls it. Later calls are ignored.
++pub fn shorten_read_timeout(limit: Duration) {
++    let _ = SHORT_READ_TIMEOUT.set(limit);
++}
++
+ /// Get a new client builder for async HTTP(S) requests.
+ pub fn builder() -> ClientBuilder {
+-    Client::builder().user_agent(USER_AGENT)
++    Client::builder()
++        .user_agent(USER_AGENT)
++        // Warden: without these limits, a server that goes silent blocks the caller forever.
++        .connect_timeout(CONNECT_TIMEOUT)
++        .read_timeout(SHORT_READ_TIMEOUT.get().copied().unwrap_or(READ_TIMEOUT))
+ }
+ 
+ /// Return the singleton instance for the HTTP client to be used internally by PMC.
+diff --git a/src/lib.rs b/src/lib.rs
+index 273d566c..b866f590 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -18,6 +18,9 @@ pub mod moj;
+ pub mod fabric;
+ pub mod forge;
+ 
++// Warden: see each item.
++pub use http::shorten_read_timeout;
++
+ 
+ /// Internal module used for sealing traits and their methods with a sealed token.
+ #[allow(unused)]

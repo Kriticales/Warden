@@ -30,6 +30,7 @@ import { $, browser, expect } from '@wdio/globals';
 
 import { seriousViolationSummaries } from './axe';
 import { openOrImport } from './open-or-import';
+import { clickStable, waitModsSettled } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -134,7 +135,8 @@ describe('Atualizações dos mods (P1-12)', () => {
     await expect($('button*=Revisar e atualizar')).not.toExist();
     await expect(modRow('Lithium').$('button*=Atualizar')).not.toExist();
 
-    await $('button=Verificar atualizações').click();
+    await waitModsSettled(PACK);
+    await clickStable($('button=Verificar atualizações'));
     await $('.alert*=3 atualizações disponíveis.').waitForDisplayed({ timeout: 45_000 });
     for (const name of ['Lithium', 'Mod Menu', 'Fresh Animations']) {
       await expect(modRow(name).$('button=Atualizar')).toExist();

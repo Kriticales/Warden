@@ -1,7 +1,10 @@
 /**
- * Uma linha de Meus packs (`packRow()` do design system). Três formas: pack pronto (Abrir e
- * menu ⋯), pasta não encontrada (Localizar… e Remover da lista; CA-T02-02) e pack ilegível
- * (Ver detalhes, Mostrar na pasta e Remover da lista).
+ * Uma linha de Meus packs (`packRow()` do design system; ADR-0170). Três formas: pack pronto
+ * (Abrir e menu ⋯), pasta não encontrada (Localizar… e Remover da lista; CA-T02-02) e pack
+ * ilegível (Ver detalhes, Mostrar na pasta e Remover da lista). As duas últimas mostram o selo do
+ * estado, o motivo e as ações numa célula só, no lugar das outras colunas.
+ *
+ * Nome, versões e caminho compridos são cortados com reticências; o texto inteiro fica na dica.
  */
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -15,7 +18,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { NameTile } from '../../../components/common/PixelArt';
@@ -31,6 +34,7 @@ import {
 import { showToast } from '../../../components/ui/toast';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { PackRow } from '../../../lib/ipc/bindings';
+import { cn } from '../../../lib/cn';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { dayRelation, formatDate, formatTime } from '../../../lib/format';
 import { HealthCell } from '../../diagnostics/health/HealthColumn';
@@ -72,28 +76,45 @@ export function useVersionsLine(row: Pick<PackRow, 'minecraft' | 'loader' | 'loa
   return `${minecraft} · ${loader.trim()}`;
 }
 
+/** O selo de um estado: a cor nunca vai sozinha, sempre com o ícone e a palavra. */
+function StateTag({
+  kind,
+  icon,
+  children,
+}: {
+  kind: 'ok' | 'danger' | 'neutral';
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
+    <span className={cn('tag', kind !== 'neutral' && `tag--${kind}`)}>
+      <Icon icon={icon} />
+      {children}
+    </span>
+  );
+}
+
 const TEST_STATUS: Record<
   LastTestKind,
   {
-    kind: 'ok' | 'danger' | 'muted';
+    kind: 'ok' | 'danger' | 'neutral';
     icon: LucideIcon;
     key: 'abriu' | 'travou' | 'nunca' | 'desconhecido';
   }
 > = {
   ok: { kind: 'ok', icon: CircleCheck, key: 'abriu' },
   crashed: { kind: 'danger', icon: CircleX, key: 'travou' },
-  never: { kind: 'muted', icon: CircleHelp, key: 'nunca' },
-  unknown: { kind: 'muted', icon: CircleHelp, key: 'desconhecido' },
+  never: { kind: 'neutral', icon: CircleHelp, key: 'nunca' },
+  unknown: { kind: 'neutral', icon: CircleHelp, key: 'desconhecido' },
 };
 
 function LastTest({ value }: { value: string | null }) {
   const { t } = useTranslation('packs');
   const status = TEST_STATUS[lastTestKind(value)];
   return (
-    <span className={`status status--${status.kind}`}>
-      <Icon icon={status.icon} />
+    <StateTag kind={status.kind} icon={status.icon}>
       {t(`teste.${status.key}`)}
-    </span>
+    </StateTag>
   );
 }
 
@@ -128,12 +149,14 @@ function ReadyRow({
       <td>
         <div className="packrow__name">
           <NameTile seed={row.name} size="lg" />
-          <div>
-            <button type="button" className="packrow__title" onClick={open}>
+          <div className="packrow__id">
+            <button type="button" className="packrow__title" title={row.name} onClick={open}>
               {row.name}
             </button>
-            <div className="packrow__sub t-xs t-3">
-              <span>{versions}</span>
+            <div className="packrow__sub">
+              <span className="packrow__detail" title={versions}>
+                {versions}
+              </span>
               {row.readOnlyReason ? (
                 <Tooltip content={t('lista.soLeituraDica', { motivo: row.readOnlyReason })}>
                   <button type="button" className="tag tag--warn">
@@ -211,6 +234,55 @@ function ReadyRow({
   );
 }
 
+/**
+ * Linha de um pack que não abre: nome e caminho, e ao lado o selo, o motivo e as ações numa
+ * célula só. Assim as ações não alargam a coluna do Abrir dos outros packs.
+ */
+function UnavailableRow({
+  row,
+  state,
+  reason,
+  children,
+}: {
+  row: PackRow;
+  state: string;
+  reason: string;
+  /** Os botões da linha. */
+  children: ReactNode;
+}) {
+  const name = row.name || row.path;
+  return (
+    <tr className="packrow packrow--missing">
+      <td>
+        <div className="packrow__name">
+          <NameTile seed={name} size="lg" />
+          <div className="packrow__id">
+            <span className="packrow__title" title={name}>
+              {name}
+            </span>
+            {row.name ? (
+              <span className="packrow__detail path" title={row.path}>
+                {row.path}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </td>
+      <td colSpan={6}>
+        <div className="packrow__state">
+          <div className="packrow__why">
+            <StateTag kind="danger" icon={CircleX}>
+              {state}
+            </StateTag>
+            <span className="packrow__reason">{reason}</span>
+          </div>
+          <div className="row">{children}</div>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 function MissingRow({ row, onDialog }: RowProps) {
   const { t } = useTranslation('packs');
   const choose = useChooseFolder();
@@ -244,36 +316,20 @@ function MissingRow({ row, onDialog }: RowProps) {
     });
   };
   return (
-    <tr className="packrow packrow--missing">
-      <td>
-        <div className="packrow__name">
-          <NameTile seed={row.name} size="lg" />
-          <div>
-            <span className="t-strong">{row.name}</span>
-            <div className="t-xs t-danger">{t('linha.pastaSumiu', { path: row.path })}</div>
-          </div>
-        </div>
-      </td>
-      <td colSpan={5} className="t-3">
-        {t('linha.pastaSumiuMotivo')}
-      </td>
-      <td className="shrink">
-        <div className="row row--wrap">
-          <Button size="sm" loading={busy} onClick={locate}>
-            {busy ? t('linha.localizando') : t('linha.localizar')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              onDialog({ kind: 'forget', row });
-            }}
-          >
-            {t('linha.removerDaLista')}
-          </Button>
-        </div>
-      </td>
-    </tr>
+    <UnavailableRow row={row} state={t('linha.pastaSumiu')} reason={t('linha.pastaSumiuMotivo')}>
+      <Button size="sm" loading={busy} onClick={locate}>
+        {busy ? t('linha.localizando') : t('linha.localizar')}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          onDialog({ kind: 'forget', row });
+        }}
+      >
+        {t('linha.removerDaLista')}
+      </Button>
+    </UnavailableRow>
   );
 }
 
@@ -281,49 +337,33 @@ function InvalidRow({ row, onDialog }: RowProps) {
   const { t } = useTranslation('packs');
   const reveal = useRevealPack();
   return (
-    <tr className="packrow packrow--missing">
-      <td>
-        <div className="packrow__name">
-          <NameTile seed={row.name || row.path} size="lg" />
-          <div>
-            <span className="t-strong">{row.name || row.path}</span>
-            <div className="t-xs t-danger">{t('linha.ilegivel')}</div>
-          </div>
-        </div>
-      </td>
-      <td colSpan={5} className="t-3">
-        {t('linha.ilegivelMotivo')}
-      </td>
-      <td className="shrink">
-        <div className="row row--wrap">
-          <Button
-            size="sm"
-            onClick={() => {
-              onDialog({ kind: 'details', row });
-            }}
-          >
-            {t('linha.verDetalhes')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              reveal.mutate(row.id, { onError: toastError });
-            }}
-          >
-            {t('linha.mostrarNaPasta')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              onDialog({ kind: 'forget', row });
-            }}
-          >
-            {t('linha.removerDaLista')}
-          </Button>
-        </div>
-      </td>
-    </tr>
+    <UnavailableRow row={row} state={t('linha.ilegivel')} reason={t('linha.ilegivelMotivo')}>
+      <Button
+        size="sm"
+        onClick={() => {
+          onDialog({ kind: 'details', row });
+        }}
+      >
+        {t('linha.verDetalhes')}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          reveal.mutate(row.id, { onError: toastError });
+        }}
+      >
+        {t('linha.mostrarNaPasta')}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          onDialog({ kind: 'forget', row });
+        }}
+      >
+        {t('linha.removerDaLista')}
+      </Button>
+    </UnavailableRow>
   );
 }

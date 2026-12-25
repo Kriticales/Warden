@@ -1,6 +1,6 @@
 # ADR-0064 — Sensor Sculk: o nome, a tela nova, o modo por pergunta e o desempenho para a IA
 
-- **Status:** aceita · **Data:** 2026-10-25 · **Origem:** relatório de bugs nº 1 do dono (telas aprovadas em `design/bug-01/`, protótipo `sensor-sculk.html`, versão 2; decisão P12) · **Substitui em parte:** [ADR-0055](0055-ia-modelo-padrao-e-resposta-final.md) (a escolha "Mais econômico" / "Análise mais cuidadosa" em Configurações) · **Complementa:** [ADR-0030](0030-ia-com-ferramentas-e-conversas.md) e [ADR-0060](0060-ia-com-varios-provedores.md)
+- **Status:** aceita (o layout da tela, no item 2, muda na [ADR-0180](0180-tela-do-sensor-sculk-com-menu-aberto.md)) · **Data:** 2026-10-25 · **Origem:** relatório de bugs nº 1 do dono (telas aprovadas em `design/bug-01/`, protótipo `sensor-sculk.html`, versão 2; decisão P12) · **Substitui em parte:** [ADR-0055](0055-ia-modelo-padrao-e-resposta-final.md) (a escolha "Mais econômico" / "Análise mais cuidadosa" em Configurações) · **Complementa:** [ADR-0030](0030-ia-com-ferramentas-e-conversas.md) e [ADR-0060](0060-ia-com-varios-provedores.md)
 
 ## Contexto
 

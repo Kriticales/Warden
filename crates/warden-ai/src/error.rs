@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use warden_core::{CoreErrorCode, DomainCode, DomainError};
 
+use crate::conversation::AnswerLimit;
+
 /// Códigos do domínio `ai`. O código é contrato: renomear é mudança de contrato;
 /// acrescentar é permitido (só acréscimo, ROADMAP §1).
 #[derive(
@@ -31,7 +33,7 @@ pub enum AiErrorCode {
     Timeout,
     /// A resposta da IA veio num formato que não dá para usar, mesmo depois das novas tentativas.
     BadResponse,
-    /// A IA passou do limite de consultas e não deu a resposta final.
+    /// A pergunta chegou ao limite (de rodadas ou de tokens) e a IA não deu a resposta final.
     ToolLimit,
     /// O Google pediu cobrança ou pagamento (faturamento desligado, crédito, cartão).
     Billing,
@@ -109,10 +111,12 @@ pub enum Error {
         /// O que estava errado.
         reason: String,
     },
-    /// Passou do limite de consultas sem resposta final.
-    #[error("a IA passou de {rounds} rodadas de consulta sem responder")]
+    /// Chegou a um limite da pergunta (rodadas ou tokens) sem resposta final.
+    #[error("a IA chegou ao limite de {limit} da pergunta sem responder")]
     ToolLimit {
-        /// O limite.
+        /// O limite atingido.
+        limit: AnswerLimit,
+        /// As rodadas permitidas.
         rounds: u32,
     },
     /// Sinal de cobrança.
@@ -265,7 +269,7 @@ impl DomainError for Error {
             Self::RateLimited { waits } => {
                 params.insert("waits".to_owned(), waits.to_string());
             }
-            Self::ToolLimit { rounds } => {
+            Self::ToolLimit { rounds, .. } => {
                 params.insert("rounds".to_owned(), rounds.to_string());
             }
             Self::Io { path, .. } | Self::ConversationUnreadable { path, .. } => {

@@ -2,7 +2,7 @@
  * Diálogo de confirmação destrutiva (shadcn `AlertDialog` sobre o Radix; `role="alertdialog"`).
  * Mesma aparência do `Dialog`, mas não fecha com clique fora e não tem ✕: só Esc ou os botões
  * do rodapé (HANDOFF §4). O foco entra no título e, ao fechar, volta para quem abriu
- * (`focus-return.ts`).
+ * (`focus-return.ts`), a não ser que `focusOnClose` diga outro lugar.
  */
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { useRef, type ReactNode } from 'react';
@@ -22,6 +22,8 @@ export interface AlertDialogContentProps {
   size?: 'sm' | 'md' | 'lg';
   footer: ReactNode;
   children?: ReactNode;
+  /** Lido ao fechar: onde pôr o foco em vez de quem abriu. `null` devolve a quem abriu. */
+  focusOnClose?: (() => HTMLElement | null) | undefined;
 }
 
 export function AlertDialogContent({
@@ -30,6 +32,7 @@ export function AlertDialogContent({
   size = 'sm',
   footer,
   children,
+  focusOnClose,
 }: AlertDialogContentProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const focusReturn = useFocusReturn();
@@ -44,7 +47,15 @@ export function AlertDialogContent({
             event.preventDefault();
             titleRef.current?.focus();
           }}
-          onCloseAutoFocus={focusReturn.onCloseAutoFocus}
+          onCloseAutoFocus={(event) => {
+            const target = focusOnClose?.();
+            if (!target) {
+              focusReturn.onCloseAutoFocus(event);
+              return;
+            }
+            event.preventDefault();
+            target.focus();
+          }}
         >
           <div className="dialog__head">
             <div>

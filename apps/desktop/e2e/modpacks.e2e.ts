@@ -29,6 +29,7 @@ import { CHAVE_BOA } from './mock-server/curseforge';
 import { API_MARKER, MANIFEST_MARKER } from './mock-server/modpacks';
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { clickStable, openAddPage } from './steps';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -83,31 +84,6 @@ async function modRow(panel: string, name: string): Promise<string> {
   );
 }
 
-/** Clica num elemento depois de fechar os avisos e de o elemento parar no lugar. */
-async function steadyClick(selector: string): Promise<void> {
-  await dismissToasts();
-  const element = $(selector);
-  await element.waitForDisplayed({ timeout: 30_000 });
-  let last = '';
-  await browser.waitUntil(
-    async () => {
-      const now = await browser.execute(
-        (node) => {
-          node.scrollIntoView({ block: 'center' });
-          const rect = node.getBoundingClientRect();
-          return `${String(rect.x)},${String(rect.y)}`;
-        },
-        await element.getElement(),
-      );
-      const stable = now === last;
-      last = now;
-      return stable;
-    },
-    { interval: 150, timeoutMsg: `${selector} não parou no lugar` },
-  );
-  await element.click();
-}
-
 /** Todos os arquivos de uma pasta, recursivamente. */
 function walk(dir: string): string[] {
   try {
@@ -156,8 +132,7 @@ describe('Navegar por modpacks (P1-17)', () => {
     await $('li.toast*=está em Meus packs').waitForDisplayed();
     await dismissToasts();
 
-    await steadyClick('a=Adicionar');
-    await $('h1=Adicionar ao pack').waitForDisplayed();
+    await openAddPage(PACK);
     await $('button[role="radio"]=Modpacks').click();
     const open = 'button[aria-label="Ver os mods de Pacote Leve"]';
     await $(open).waitForDisplayed({ timeout: 30_000 });
@@ -167,7 +142,7 @@ describe('Navegar por modpacks (P1-17)', () => {
     const modrinthBefore = (await mockRequests()).filter((line) =>
       line.includes('/modrinth/v2/'),
     ).length;
-    await steadyClick(open);
+    await clickStable($(open));
     await $(PANEL_LEVE).$('h2=Mods deste modpack (6)').waitForDisplayed({ timeout: 30_000 });
     const modrinth =
       (await mockRequests()).filter((line) => line.includes('/modrinth/v2/')).length -
@@ -188,10 +163,12 @@ describe('Navegar por modpacks (P1-17)', () => {
   });
 
   it('CA-T08-14: "Adicionar 2 selecionados" abre um diálogo só e grava a versão do modpack', async () => {
-    await steadyClick(`${PANEL_LEVE} input[aria-label="Selecionar spark"]`);
-    await steadyClick(`${PANEL_LEVE} input[aria-label="Selecionar Crash Assistant"]`);
-    await steadyClick(
-      '//aside[@aria-label="Mods do modpack Pacote Leve"]//button[normalize-space(.)="Adicionar 2 selecionados"]',
+    await clickStable($(`${PANEL_LEVE} input[aria-label="Selecionar spark"]`));
+    await clickStable($(`${PANEL_LEVE} input[aria-label="Selecionar Crash Assistant"]`));
+    await clickStable(
+      $(
+        '//aside[@aria-label="Mods do modpack Pacote Leve"]//button[normalize-space(.)="Adicionar 2 selecionados"]',
+      ),
     );
     const dialog = $('[role="dialog"]');
     await dialog.waitForDisplayed({ timeout: 30_000 });
@@ -201,7 +178,7 @@ describe('Navegar por modpacks (P1-17)', () => {
     );
     expect(await $$('[role="dialog"]').length).toBe(1);
     const confirm = '//div[@role="dialog"]//button[starts-with(normalize-space(.), "Adicionar ")]';
-    await steadyClick(confirm);
+    await clickStable($(confirm));
     await $('[role="dialog"]').waitForExist({ reverse: true, timeout: 60_000 });
 
     // Gravado com a versão que o modpack usa (spark `cALUj9l1`).
@@ -228,8 +205,10 @@ describe('Navegar por modpacks (P1-17)', () => {
   it('CA-T08-15/16: o modpack da CurseForge abre pelo manifest.json lido por partes, só em memória', async () => {
     mkdirSync(join(DATA_ROOT, 'cofre-de-teste'), { recursive: true });
     writeFileSync(KEY_FILE, CHAVE_BOA);
-    await steadyClick(
-      '//aside[@aria-label="Mods do modpack Pacote Leve"]//button[normalize-space(.)="Fechar o modpack"]',
+    await clickStable(
+      $(
+        '//aside[@aria-label="Mods do modpack Pacote Leve"]//button[normalize-space(.)="Fechar o modpack"]',
+      ),
     );
     await resetRequests();
     const field = $('input[type="search"]');
@@ -237,7 +216,7 @@ describe('Navegar por modpacks (P1-17)', () => {
     await field.addValue('vale');
     const open = 'button[aria-label="Ver os mods de Vale CurseForge"]';
     await $(open).waitForDisplayed({ timeout: 30_000 });
-    await steadyClick(open);
+    await clickStable($(open));
     await $(PANEL_VALE).$('h2=Mods deste modpack (3)').waitForDisplayed({ timeout: 30_000 });
 
     expect(await modRow(PANEL_VALE, 'Sodium')).toContain('No pack');

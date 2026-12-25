@@ -274,11 +274,15 @@ pub(crate) async fn instance_delete_worlds(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<u32, AppError> {
-    if let Some(game) = state.tests.current().filter(|game| game.pack_id == pack_id) {
-        return Err(AppError::new(AppErrorCode::GameAlreadyRunning)
-            .with_param("packId", game.pack_id.to_string())
-            .with_param("packName", game.pack_name));
-    }
+    delete_worlds_impl(&state, pack_id).await
+}
+
+pub(crate) async fn delete_worlds_impl(state: &AppState, pack_id: PackId) -> Result<u32, AppError> {
+    // Antes da trava, para responder na hora; e de novo com ela, porque um teste pode ter começado
+    // durante a espera.
+    state.tests.ensure_closed(pack_id)?;
+    let _lock = state.locks.write(pack_id).await;
+    state.tests.ensure_closed(pack_id)?;
     let saves = InstanceDirs::for_pack(&state.paths, pack_id)
         .game_dir
         .join("saves");
@@ -355,7 +359,51 @@ async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use super::*;
+    use crate::error::ErrorCode;
+    use crate::events::{GamePhase, GameState};
+    use crate::state::tests::test_state;
+
+    /// Um teste que começou enquanto a remoção esperava a trava do pack usa os mundos: a remoção
+    /// confere de novo e recusa. Uma escrita em curso (recriar a instância, por exemplo) também
+    /// segura a remoção.
+    #[tokio::test]
+    async fn apagar_mundos_espera_a_trava_e_confere_o_jogo_de_novo() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let pack = PackId::new();
+        let saves = InstanceDirs::for_pack(&state.paths, pack)
+            .game_dir
+            .join("saves");
+        std::fs::create_dir_all(saves.join("Mundo A")).unwrap();
+
+        let copying = state.locks.read(pack).await;
+        let mut delete = Box::pin(delete_worlds_impl(&state, pack));
+        // Com a trava ocupada a remoção não termina: o limite só vence quando está certo.
+        let early = tokio::time::timeout(Duration::from_millis(500), delete.as_mut()).await;
+        assert!(early.is_err(), "não esperou a trava: {early:?}");
+        let game = GameState {
+            pack_id: pack,
+            pack_name: "Vale".into(),
+            state: GamePhase::Preparing,
+            session_id: None,
+            operation_id: None,
+            profile: None,
+            started_at_ms: 0,
+        };
+        let playing = state.tests.begin(game, Arc::new(|_| {})).unwrap();
+        drop(copying);
+        let error = delete.await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::App(AppErrorCode::GameAlreadyRunning));
+        assert_eq!(worlds(&saves), ["Mundo A"]);
+
+        drop(playing);
+        assert_eq!(delete_worlds_impl(&state, pack).await.unwrap(), 1);
+        assert!(worlds(&saves).is_empty());
+    }
 
     #[test]
     fn mundos_de_teste_listados_e_apagados() {

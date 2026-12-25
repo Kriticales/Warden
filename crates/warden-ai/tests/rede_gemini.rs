@@ -66,6 +66,11 @@ const HEALTHY: Duration = Duration::from_secs(20);
 /// Tempo do pedido repetido: maior que o do app, para ver quanto ele levaria.
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// A maior espera que o laço soma ao tempo gasto antes de desistir do modelo forte: a da quinta
+/// falha seguida, calculada antes de olhar o limite de tentativas. É o `backoff_wait` de
+/// `src/engine.rs` com [`Limits::transient_retries`] + 1 (2^5 s): mudou lá, mude aqui.
+const LONGEST_BACKOFF: Duration = Duration::from_secs(32);
+
 fn client(key: SecretString, timeout: Duration) -> GeminiClient {
     let mut config = http_config(HttpConfig::for_version("0.0.0"));
     config.read_timeout = config.read_timeout.max(timeout);
@@ -175,13 +180,20 @@ async fn diagnose(key: SecretString, original: &Round, slow: &ChatRequest) -> Ve
     judge(original, &minimal, &replay, REQUEST_TIMEOUT)
 }
 
-/// Se a demora medida explica a troca do laço por tempo: um pedido que estourou ou a soma do
-/// modelo forte acima do limite da pergunta.
+/// Se a demora medida explica a troca do laço por tempo: um pedido do modelo forte que estourou,
+/// a pergunta acima do limite ou uma queda de conexão perto dele. Na queda, o laço troca na hora
+/// se a próxima tentativa só sairia depois do limite (ADR-0090), por isso até
+/// [`LONGEST_BACKOFF`] antes dele.
 fn slowness_explains_switch(rounds: &[Round], strong: &str, waited: Duration) -> bool {
-    rounds
-        .iter()
-        .any(|round| round.model == strong && round.outcome == Outcome::TimedOut)
-        || waited >= Limits::default().strong_model_wait
+    let limit = Limits::default().strong_model_wait;
+    let mut strong_rounds = rounds.iter().filter(|round| round.model == strong);
+    let gave_up_refused = strong_rounds
+        .clone()
+        .next_back()
+        .is_some_and(|round| round.outcome == Outcome::Refused);
+    strong_rounds.any(|round| round.outcome == Outcome::TimedOut)
+        || waited >= limit
+        || (gave_up_refused && waited + LONGEST_BACKOFF >= limit)
 }
 
 /// A resposta tem de estar certa venha de que modelo vier: com consultas, pela `responder` e no
@@ -272,10 +284,11 @@ async fn rede_d04_conversa_completa_com_o_modelo_padrao() {
         Ok(Ok(())) => {
             assert_answer(turn);
             if turn.fallback_reason != Some(FallbackReason::Timeout) {
-                // O modelo padrão respondeu, ou a cota diária dele acabou (troca aceita, D-15b).
-                if turn.fallback_reason == Some(FallbackReason::Quota) {
+                // O modelo padrão respondeu, ou o Google não o atendeu: cota diária (D-15b),
+                // sobrecarga ou limite por minuto (ADR-0090). A troca é aceita.
+                if let Some(reason) = turn.fallback_reason {
                     eprintln!(
-                        "{INCONCLUSIVE}: a cota diária do {model} acabou; quem respondeu foi o mais leve"
+                        "{INCONCLUSIVE}: o Google não atendeu o {model} ({reason:?}); quem respondeu foi o mais leve"
                     );
                 }
                 return;
@@ -467,5 +480,35 @@ mod tests {
             strong,
             Duration::from_secs(125)
         ));
+    }
+
+    /// Achado acab-24: na queda de conexão, o laço soma a espera da próxima tentativa e troca
+    /// sem esperar, então a pergunta pode terminar antes dos 3 minutos.
+    #[test]
+    fn queda_de_conexao_explica_a_troca_um_pouco_antes_do_limite() {
+        let strong = "gemini-3.8-flash";
+        let explains = |rounds: &[Round], seconds: u64| {
+            slowness_explains_switch(rounds, strong, Duration::from_secs(seconds))
+        };
+        let lighter = |outcome: Outcome| Round {
+            model: "gemini-flash-lite".into(),
+            ..round(5, outcome)
+        };
+        let refused = [
+            round(3, Outcome::Answered),
+            round(25, Outcome::Refused),
+            lighter(Outcome::Answered),
+        ];
+        assert!(explains(&refused, 150));
+        assert!(explains(&refused, 148));
+        // Cedo demais: nem a maior espera chegaria ao limite.
+        assert!(!explains(&refused, 147));
+        assert!(!explains(&refused, 100));
+        // Sem recusa do modelo forte logo antes da troca, a margem não vale.
+        assert!(!explains(&[round(70, Outcome::Answered)], 170));
+        let recovered = [round(25, Outcome::Refused), round(3, Outcome::Answered)];
+        assert!(!explains(&recovered, 170));
+        let only_lighter = [round(3, Outcome::Answered), lighter(Outcome::Refused)];
+        assert!(!explains(&only_lighter, 170));
     }
 }

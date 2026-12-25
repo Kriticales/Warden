@@ -15,6 +15,8 @@
 //! - Injeção de falha: o módulo `fault` (feature `fault-injection`, ou nos testes desta
 //!   crate) arma pontos de falha nomeados para provar que uma falha no meio deixa o estado
 //!   anterior (QUALITY §3 item 7 e §4.1).
+//! - Detector da trava do pack: [`lock_watch`] acusa, em desenvolvimento e nos testes, quem
+//!   espera a rede com a trava na mão (ADR-0078).
 //!
 //! Limites: nada de Tauri, rede, processos ou formato de pack aqui. A crate não depende de
 //! nenhuma outra crate do Warden.
@@ -23,6 +25,7 @@ mod error;
 pub mod fault;
 mod fs;
 mod ids;
+pub mod lock_watch;
 mod path;
 mod paths;
 mod progress;

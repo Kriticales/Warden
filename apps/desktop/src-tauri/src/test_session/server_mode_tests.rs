@@ -9,9 +9,14 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
-use super::super::tests::{Seen, fake_state, register, sink, spawn_test, write_pack};
+use super::super::tests::{
+    LIMIT, Seen, answer_mod, assert_session_of, blocked_curseforge, blocked_pack, change_pack,
+    fake_state, gate_mod, register, set_pack_version, sink, spawn_test, wait_download,
+    wait_manual_downloads, write_pack,
+};
 use super::*;
 use crate::error::ErrorCode;
+use crate::lock_rule_tests::gate::NetGate;
 use crate::state::AppState;
 use crate::test_session::{LaunchTweak, TestMode, TestRequest, run_test};
 
@@ -31,7 +36,11 @@ fn server_state(root: &Path) -> Option<Arc<AppState>> {
 
 /// O mesmo, com a abertura do jogo ajustada.
 fn server_state_with(root: &Path, tweak: Option<LaunchTweak>) -> Option<Arc<AppState>> {
-    let state = fake_state(root)?;
+    with_server(fake_state(root)?, tweak)
+}
+
+/// Põe o servidor simulado num estado que só o teste ainda usa.
+fn with_server(state: Arc<AppState>, tweak: Option<LaunchTweak>) -> Option<Arc<AppState>> {
     let mut state = Arc::try_unwrap(state).ok()?;
     let mut tests = Arc::try_unwrap(state.tests)
         .ok()?
@@ -264,6 +273,150 @@ async fn ca_t27_04_mod_de_cliente_derruba_o_servidor_e_so_cliente_fica_de_fora()
     assert!(dirs.game_dir.join("mods/zoomcliente-1.0.jar").is_file());
     assert!(!dirs.game_dir.join("mods/so-cliente.jar").exists());
     assert!(!dirs.game_dir.join("mods/so-cliente.pw.toml").exists());
+}
+
+/// Um servidor que fecha antes do "Done" travou, mesmo com código 0 e sem crash report (o
+/// `Main` do servidor registra a exceção do mod e retorna; comum no Fabric): o jogo não abre,
+/// o "Por que travou" aparece e o pack não fica como testado com sucesso.
+async fn assert_exit_zero_before_done_is_a_crash(only: bool) {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    let pack = ready_pack(&state, dir.path());
+    std::fs::write(
+        dir.path()
+            .join("pack")
+            .join(crate::server_session::FAKE_ARGS_FILE),
+        "sair 0",
+    )
+    .unwrap();
+    let (sink, seen) = sink();
+    let summary = run_test(&state, pack, server_request(only), sink)
+        .await
+        .unwrap();
+    assert_eq!(summary.outcome, Outcome::Crashed);
+    assert_eq!(summary.exit_code, Some(0));
+    let side = summary.server.expect("lado do servidor");
+    assert_eq!(side.outcome, Outcome::Crashed);
+    assert_eq!(side.exit_code, Some(0));
+    assert_eq!(side.ready_ms, None);
+    assert_eq!(side.game, ServerGame::NotOpened);
+    assert_eq!(side.only, only);
+    let crash = side.crash.expect("Por que travou");
+    assert!(
+        crash
+            .excerpt
+            .iter()
+            .any(|line| line.contains("Starting minecraft server")),
+        "{:?}",
+        crash.excerpt
+    );
+    let texts = seen.console_texts();
+    assert!(texts.iter().any(|text| text == "servidor:console.travou"));
+    assert!(!texts.iter().any(|text| text == "servidor:console.fechou"));
+    assert_eq!(
+        state.packs.get(pack).unwrap().last_test.as_deref(),
+        Some("crashed")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t27_04_so_o_servidor_que_sai_com_0_antes_do_done_travou() {
+    assert_exit_zero_before_done_is_a_crash(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t27_04_servidor_que_sai_com_0_antes_do_done_travou_e_o_jogo_nao_abre() {
+    assert_exit_zero_before_done_is_a_crash(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn servidor_encerrado_pelo_warden_antes_do_done_nao_travou() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    let pack = ready_pack(&state, dir.path());
+    std::fs::write(
+        dir.path()
+            .join("pack")
+            .join(crate::server_session::FAKE_ARGS_FILE),
+        "lento 600000",
+    )
+    .unwrap();
+    let (task, seen) = spawn_test(&state, pack, server_request(true));
+    wait_console(&seen, "Starting Minecraft server on").await;
+    state.servers.kill_all().await;
+    let summary = tokio::time::timeout(Duration::from_secs(60), task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_ne!(summary.outcome, Outcome::Crashed);
+    let side = summary.server.expect("lado do servidor");
+    assert_eq!(side.outcome, Outcome::StoppedByUser);
+    assert_eq!(side.ready_ms, None);
+    assert!(side.crash.is_none());
+}
+
+/// O `watch` só guarda o último valor: com o "Done" e a saída lidos em seguida, quem espera vê
+/// só a saída. O relatório da leitura guarda o "Done"; o que ele muda no resultado está em
+/// `resultado_do_servidor_considera_o_done_da_espera_e_o_da_leitura`.
+#[tokio::test]
+async fn done_seguido_da_saida_nao_perde_o_pronto() {
+    let dir = tempfile::tempdir().unwrap();
+    let tests =
+        TestSessions::with_fake_game(dir.path(), server_class_dir(), PathBuf::from("java"), 21);
+    let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+    sender
+        .send(ServerEvent::Ready {
+            elapsed_ms: 42,
+            reported_ms: None,
+        })
+        .unwrap();
+    drop(sender);
+    let (ready_tx, ready_rx) = watch::channel(Readiness::Waiting);
+    let report = pump(events, Arc::new(tests), Arc::new(|_| {}), 0, ready_tx).await;
+    assert_eq!(*ready_rx.borrow(), Readiness::Exited);
+    assert_eq!(report.ready_ms, Some(42));
+}
+
+/// A decisão do fim do servidor, em tabela. Não usa o servidor simulado: nele, a espera quase
+/// sempre vê o "Done" antes da saída, e o caso em que só a leitura o viu não seria exercitado.
+#[test]
+fn resultado_do_servidor_considera_o_done_da_espera_e_o_da_leitura() {
+    use Outcome::{ClosedNormally, Crashed, StoppedByUser};
+    // (saída, parada à força, "Done" da espera, "Done" da leitura) => (resultado, pronto em)
+    let cases = [
+        // Saiu sozinho com 0: sem o "Done" travou; com ele, visto por qualquer um dos dois, não.
+        ((ClosedNormally, false, None, None), (Crashed, None)),
+        (
+            (ClosedNormally, false, None, Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        (
+            (ClosedNormally, false, Some(42), Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        // Parado pelo Warden: à força "fechou normalmente"; antes do "Done", não travou.
+        (
+            (StoppedByUser, true, Some(42), Some(42)),
+            (ClosedNormally, Some(42)),
+        ),
+        ((StoppedByUser, false, None, None), (StoppedByUser, None)),
+        // Travou depois do "Done": continua travado.
+        ((Crashed, false, Some(42), Some(42)), (Crashed, Some(42))),
+    ];
+    for ((exit, forced, awaited, pumped), expected) in cases {
+        assert_eq!(
+            server_outcome(exit, forced, awaited, pumped),
+            expected,
+            "saída {exit:?}, à força {forced}, espera {awaited:?}, leitura {pumped:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -506,4 +659,98 @@ async fn panico_com_o_servidor_aberto_encerra_o_servidor_antes_do_exited() {
             .any(|text| text == "servidor:console.pronto")
     );
     assert_nothing_left(&state, dir.path(), &exits).await;
+}
+
+/// Um mod trocado no pack enquanto outro baixa: o jogo e o servidor recebem a mesma versão.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_mudado_durante_o_download_chega_igual_ao_jogo_e_ao_servidor() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let gate = NetGate::start().await;
+    answer_mod(&gate, "vale-1.jar");
+    answer_mod(&gate, "vale-2.jar");
+    let root = dir.path().join("pack");
+    let slow = gate_mod(&gate, "lento.jar");
+    let write = |vale: &str| {
+        let vale = gate_mod(&gate, vale);
+        let files: &[(&str, &[u8])] = &[
+            ("mods/lento.pw.toml", slow.as_bytes()),
+            ("mods/vale.pw.toml", vale.as_bytes()),
+        ];
+        write_pack(&root, files, "conectar");
+    };
+    write("vale-1.jar");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn_test(&state, pack, server_request(false));
+    wait_download(&gate, "lento.jar").await;
+    // Uma edição fora do Warden, que não passa pela trava.
+    write("vale-2.jar");
+    answer_mod(&gate, "lento.jar");
+    wait_console(&seen, "jogo conectado").await;
+    state.tests.stop(pack).await.unwrap();
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_session_of(&state, pack, &root, &summary, 2);
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    let server = server_dirs(&state.paths, pack).game_dir;
+    for mods in [game_dir.join("mods"), server.join("mods")] {
+        assert!(mods.join("vale-2.jar").is_file(), "{}", mods.display());
+        assert!(!mods.join("vale-1.jar").exists(), "{}", mods.display());
+    }
+}
+
+/// "Só o servidor": o que muda durante o download manual vale para a sessão e para a memória do
+/// servidor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn so_o_servidor_guarda_o_pack_que_rodou() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"jar do Entity Culling".to_vec();
+    let curseforge = blocked_curseforge(448_233, 6_000_001, "entityculling-1.0.jar", &jar).await;
+    let Some((state, pack, root)) = blocked_pack(dir.path(), &curseforge, &jar) else {
+        return;
+    };
+    let state = with_server(state, None).unwrap();
+    accept_eula(&state);
+    let (task, seen) = spawn_test(&state, pack, server_request(true));
+    let item = wait_manual_downloads(&state, pack).await;
+    let mods = 41;
+    change_pack(&state, pack, || {
+        let meta = std::fs::read(root.join("mods/entityculling.pw.toml")).unwrap();
+        let more: Vec<String> = (1..mods).map(|n| format!("mods/mod-{n}.jar")).collect();
+        let mut files: Vec<(&str, &[u8])> = more
+            .iter()
+            .map(|path| (path.as_str(), path.as_bytes()))
+            .collect();
+        files.push(("mods/entityculling.pw.toml", &meta));
+        write_pack(&root, &files, "acentos");
+        set_pack_version(&root, "2.0.0");
+    })
+    .await;
+    let chosen = dir.path().join("entityculling-1.0.jar");
+    std::fs::write(&chosen, &jar).unwrap();
+    state
+        .manual_downloads
+        .provide(pack, &item, chosen)
+        .await
+        .unwrap();
+    wait_console(&seen, "servidor:console.pronto").await;
+    state.tests.stop(pack).await.unwrap();
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_session_of(&state, pack, &root, &summary, mods);
+    assert_eq!(
+        summary.server.unwrap().memory_mb,
+        warden_server::server_memory_mb(mods)
+    );
 }

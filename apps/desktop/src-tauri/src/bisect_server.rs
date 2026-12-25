@@ -113,9 +113,8 @@ pub(crate) struct ServerBase {
     memory_mb: u32,
 }
 
-/// Instala (idempotente) o servidor do loader na base. A materialização do pack com
-/// `InstallSide::Server` fica com quem chama (a mesma da base do cliente, com os downloads
-/// manuais). Erros: os da `warden-server` (`server.*`) e cancelamento.
+/// Instala (idempotente) o servidor do loader na base, que já recebeu o pack: ela é copiada no
+/// começo da busca, junto com a do cliente (`bisect_session.rs`, `copy_base`). Erros: os da `warden-server` (`server.*`) e cancelamento.
 pub(crate) async fn prepare_base(
     state: &AppState,
     pack_root: &Path,

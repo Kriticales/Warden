@@ -14,6 +14,7 @@ export const modpacks = {
     alvo: '{{loader}} {{minecraft}}',
     carregando: 'Lendo a lista de mods do modpack…',
     erro: 'Não foi possível abrir este modpack.',
+    erroAtualizar: 'Não foi possível atualizar a lista de mods.',
     abrirPagina: 'Abrir a página do modpack',
     fechar: 'Fechar o modpack',
   },

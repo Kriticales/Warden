@@ -61,6 +61,9 @@ pub struct ImportedPack {
     pub path: PathBuf,
     /// Um ID de uma cópia foi substituído.
     pub copied_id_replaced: bool,
+    /// A pasta é de um pack da lista que não está mais na pasta antiga: o registro dele passou
+    /// a apontar para ela, com o mesmo identificador.
+    pub relocated: bool,
     /// Linhas acrescentadas ao bloco obrigatório.
     pub required_ignore_added: Vec<String>,
     /// Estado somente leitura do git.
@@ -181,7 +184,66 @@ fn append_missing_lines(current: &str, template: &str) -> String {
     text
 }
 
-/// Registra uma pasta. `add_controls` inclui modelos ausentes; com `false`, só o bloco obrigatório.
+/// Relação da pasta aberta com os packs da lista, pelo identificador do `project.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// Nenhum pack da lista usa o identificador.
+    New,
+    /// O pack da lista com o mesmo identificador continua na pasta dele: esta é uma cópia.
+    Copy,
+    /// O pack da lista não está mais na pasta dele: esta é a pasta dele, movida ou renomeada.
+    Moved,
+}
+
+/// Diz se a pasta registrada ainda é a do pack `id`. Mover um pack pode deixar a pasta antiga
+/// vazia, e outro pack pode ocupar o lugar. Na dúvida, ainda é: tomar uma cópia pelo original
+/// tiraria o original da lista.
+fn still_holds(path: &Path, id: PackId) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    match project_id(path) {
+        Ok(Some(found)) => found == id,
+        // Um pack aberto só para leitura entra na lista sem ganhar `project.toml`.
+        Ok(None) => path.join("pack.toml").try_exists().unwrap_or(true),
+        Err(_) => true,
+    }
+}
+
+/// Descobre a origem e o identificador com que a pasta entra na lista.
+fn identify(original_id: Option<PackId>, registry: &Registry) -> (Origin, PackId) {
+    let Some(id) = original_id else {
+        return (Origin::New, PackId::new());
+    };
+    match registry.records().iter().find(|record| record.id == id) {
+        None => (Origin::New, id),
+        Some(record) if still_holds(&record.path, id) => (Origin::Copy, PackId::new()),
+        Some(_) => (Origin::Moved, id),
+    }
+}
+
+/// Grava a pasta no registro. Um pack movido guarda o último teste e as preferências locais.
+fn register(
+    registry: &Registry,
+    origin: Origin,
+    id: PackId,
+    name: &str,
+    path: &Path,
+) -> Result<()> {
+    if origin == Origin::Moved {
+        return registry.relocate(id, path.to_path_buf());
+    }
+    registry.insert(PackRecord {
+        id,
+        name: name.to_owned(),
+        path: path.to_path_buf(),
+        last_test: None,
+        extra: BTreeMap::new(),
+    })
+}
+
+/// Registra uma pasta. Se ela for a de um pack da lista que mudou de lugar, atualiza o registro
+/// dele em vez de criar outro. `add_controls` inclui modelos ausentes; com `false`, só o bloco obrigatório.
 pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Result<ImportedPack> {
     let inspection = preview(path)?;
     if registry
@@ -204,24 +266,14 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
         .as_deref()
         .and_then(|text| text.parse::<DocumentMut>().ok())
         .and_then(|doc| doc.get("id")?.as_str()?.parse::<PackId>().ok());
-    let copied = original_id.is_some_and(|id| registry.records().iter().any(|p| p.id == id));
-    let id = if copied {
-        PackId::new()
-    } else {
-        original_id.unwrap_or_else(PackId::new)
-    };
+    let (origin, id) = identify(original_id, registry);
     if inspection.read_only_reason.is_some() {
-        registry.insert(PackRecord {
-            id,
-            name: inspection.name.clone(),
-            path: path.to_path_buf(),
-            last_test: None,
-            extra: BTreeMap::new(),
-        })?;
+        register(registry, origin, id, &inspection.name, path)?;
         return Ok(ImportedPack {
             id,
             path: path.to_path_buf(),
-            copied_id_replaced: copied,
+            copied_id_replaced: origin == Origin::Copy,
+            relocated: origin == Origin::Moved,
             required_ignore_added: Vec::new(),
             read_only_reason: inspection.read_only_reason,
         });
@@ -230,7 +282,7 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
     let mut tx = PackTransaction::new(path.to_path_buf());
     if old_project.is_none() {
         tx.write(".warden/project.toml", project_toml(id).into_bytes())?;
-    } else if copied {
+    } else if origin == Origin::Copy {
         let mut doc = old_project
             .unwrap_or_default()
             .parse::<DocumentMut>()
@@ -260,18 +312,12 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
         )
         .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     }
-    let record = PackRecord {
-        id,
-        name: inspection.name.clone(),
-        path: path.to_path_buf(),
-        last_test: None,
-        extra: BTreeMap::new(),
-    };
-    registry.insert(record)?;
+    register(registry, origin, id, &inspection.name, path)?;
     Ok(ImportedPack {
         id,
         path: path.to_path_buf(),
-        copied_id_replaced: copied,
+        copied_id_replaced: origin == Origin::Copy,
+        relocated: origin == Origin::Moved,
         required_ignore_added,
         read_only_reason: inspection.read_only_reason,
     })

@@ -24,8 +24,8 @@ pub struct ServerPackOptions {
     pub variant: ServerPackVariant,
     /// Memória do servidor em MB, gravada em `user_jvm_args.txt` (`-Xms` e `-Xmx`).
     pub memory_mb: u32,
-    /// Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip (mods,
-    /// na variante com mods dentro).
+    /// Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip: os mods,
+    /// na variante com mods dentro; os de `server-overrides/mods/`, nas duas.
     pub confirm_third_party: bool,
 }
 

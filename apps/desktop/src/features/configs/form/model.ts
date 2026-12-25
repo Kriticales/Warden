@@ -104,19 +104,35 @@ export function checkNumber(
   return null;
 }
 
+/**
+ * Os itens da lista a partir do texto, um por linha. A linha igual a um item que já existia fica
+ * como o arquivo a tem (vazia ou com espaço nas pontas), até a quantidade que havia dele; a nova é
+ * aparada, e vazia não conta. O campo todo limpo é a lista vazia.
+ */
+function listItems(original: readonly string[], text: string): string[] {
+  if (text === '') return [];
+  const kept = new Map<string, number>();
+  for (const item of original) kept.set(item, (kept.get(item) ?? 0) + 1);
+  const items: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const left = kept.get(line) ?? 0;
+    if (left > 0) {
+      kept.set(line, left - 1);
+      items.push(line);
+    } else if (line.trim() !== '') {
+      items.push(line.trim());
+    }
+  }
+  return items;
+}
+
 /** O valor novo de um campo a partir do texto digitado, no mesmo tipo do atual. */
 export function valueFromText(field: ConfigField, text: string): FormValue {
   switch (field.value.type) {
     case 'bool':
       return { type: 'bool', value: text.trim() === 'true' };
     case 'list':
-      return {
-        type: 'list',
-        value: text
-          .split(/\r?\n/)
-          .map((item) => item.trim())
-          .filter((item) => item !== ''),
-      };
+      return { type: 'list', value: listItems(field.value.value, text) };
     case 'integer':
     case 'float':
       return { type: field.value.type, value: text.trim() };

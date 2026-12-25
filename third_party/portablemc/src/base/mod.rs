@@ -2,7 +2,7 @@
 
 pub(crate) mod serde;
 
-use std::io::{self, BufReader, BufWriter, Seek, SeekFrom};
+use std::io::{self, BufReader, Seek, SeekFrom, Write as _};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::fmt::{self, Debug, Write as _};
 use std::path::{Path, PathBuf};
@@ -2531,15 +2531,37 @@ pub(crate) fn write_version_metadata(file: &Path, metadata: &serde::VersionMetad
     fs::create_dir_all(dir)
         .map_err(|e| Error::new_io_file(e, dir))?;
 
-    let writer = File::create(file)
-        .map_err(|e| Error::new_io_file(e, file))
-        .map(BufWriter::new)?;
-
-    let mut serializer = serde_json::Serializer::new(writer);
+    let mut content = Vec::new();
+    let mut serializer = serde_json::Serializer::new(&mut content);
     serde_path_to_error::serialize(&metadata, &mut serializer)
         .map_err(|e| Error::new_json_file(e, file))?;
 
-    Ok(())
+    write_file(file, &content)
+        .map_err(|e| Error::new_io_file(e, file))
+
+}
+
+/// Warden: write the whole file next to its final path, and only then give it its name, so
+/// that a full disk or an interruption never leaves a truncated file, which would be trusted
+/// as soon as it exists.
+pub fn write_file(file: &Path, content: &[u8]) -> io::Result<()> {
+
+    let part_file = file.append(".part");
+
+    let write = || {
+        let mut writer = File::create(&part_file)?;
+        writer.write_all(content)?;
+        writer.sync_all()?;
+        drop(writer);
+        crate::tokio::sync(download::rename_file(&part_file, file))
+    };
+
+    let res = write();
+    if res.is_err() {
+        let _ = fs::remove_file(&part_file);
+    }
+
+    res
 
 }
 

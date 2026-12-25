@@ -392,6 +392,10 @@ impl GameProcess {
 /// O `Command` do jogo, com pipes e a árvore de processos configurada.
 fn build_process(command: &LaunchCommand, stdin: bool) -> Command {
     let mut process = Command::new(&command.program);
+    // Antes das do comando: o que o próprio Warden define continua valendo.
+    for name in warden_java::JAVA_ENV_OVERRIDES {
+        process.env_remove(name);
+    }
     process
         .args(&command.args)
         .current_dir(&command.cwd)
@@ -579,5 +583,34 @@ mod tests {
         assert_eq!(encoding_for_code_page(65001), encoding_rs::UTF_8);
         assert_eq!(encoding_for_code_page(932), encoding_rs::SHIFT_JIS);
         assert_eq!(encoding_for_code_page(437), encoding_rs::WINDOWS_1252);
+    }
+
+    /// Um `-Xmx` esquecido em `_JAVA_OPTIONS` venceria a memória escolhida no Warden.
+    #[test]
+    fn opcoes_de_java_do_sistema_nao_chegam_ao_jogo() {
+        let mut command = LaunchCommand {
+            program: "java".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: PathBuf::from("."),
+            argfile: None,
+        };
+        let value = |command: &LaunchCommand, name: &str| {
+            build_process(command, false)
+                .as_std()
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.map(ToOwned::to_owned))
+        };
+        for name in warden_java::JAVA_ENV_OVERRIDES {
+            // `Some(None)`: a variável do sistema é retirada.
+            assert_eq!(value(&command, name), Some(None), "{name}");
+        }
+        // O que o próprio Warden define continua valendo.
+        command.env = vec![("JAVA_TOOL_OPTIONS".into(), "-Dx=1".into())];
+        assert_eq!(
+            value(&command, "JAVA_TOOL_OPTIONS"),
+            Some(Some("-Dx=1".into()))
+        );
     }
 }

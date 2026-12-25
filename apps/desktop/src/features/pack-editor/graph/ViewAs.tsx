@@ -45,8 +45,8 @@ export function ViewAs({ view, onChange }: { view: ModsView; onChange: (view: Mo
     choose(VIEWS[index] ?? view);
   };
   return (
-    <span className="row">
-      <span className="t-xs t-3" id="ver-como">
+    <span className="viewas">
+      <span className="viewas__label t-xs t-3" id="ver-como">
         {t('mods.filtros.verComo')}
       </span>
       {/* As setas trocam o modo, como num grupo de rádio nativo. */}

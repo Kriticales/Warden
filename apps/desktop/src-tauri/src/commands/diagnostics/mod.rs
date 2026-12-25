@@ -5,7 +5,7 @@
 //!   também a verificação automática ao abrir a seção. Aparece nas Tarefas como "Verificar o
 //!   pack" ([`CHECK`]).
 //! - `diagnostics_report_get`: o último relatório, com os ignorados e a marca "ficou velho"
-//!   (o pack mudou depois dele).
+//!   (o pack, o Java ou os opcionais do teste mudaram depois dele).
 //! - `diagnostics_ignore`: "Ignorar este aviso neste pack" (grava em `.warden/project.toml`).
 //! - `diagnostics_crash_get`: "Por que travou" de uma sessão do Testar.
 //! - `diagnostics_dependency_find`: a correção "Adicionar dependência": o projeto da fonte
@@ -34,9 +34,9 @@ use warden_instance::InstanceDirs;
 use warden_project::search::SourceId;
 
 use self::crash::CrashDiagnosis;
-use self::input::{build_input, read_snapshot};
+use self::input::{CheckTarget, build_input, read_snapshot};
 use self::report::{
-    CheckPass, DiagnosticsReport, ItemNames, apply_ignored, load_report, read_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, apply_ignored, load_stored, read_ignored,
     modrinth_dependency_ids, report_finding, sort_findings, store_report, write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
@@ -44,6 +44,7 @@ use crate::error::AppError;
 use crate::events::PackArea;
 use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
+use crate::test_session::TestMode;
 
 /// Tipo da tarefa "Verificar o pack" (seção Problemas).
 pub(crate) const CHECK: OperationKind = OperationKind::new("diagnostics.check");
@@ -166,15 +167,30 @@ fn now_ms() -> u64 {
         })
 }
 
-/// Confere o pack numa passagem e grava o relatório como o último do pack.
+/// Confere o pack numa passagem, para o próximo teste normal, e grava o relatório como o último
+/// do pack.
 pub(crate) async fn check(
     state: &AppState,
     pack_id: PackId,
     pass: CheckPass,
     operation: Option<&OperationHandle>,
 ) -> Result<DiagnosticsReport, AppError> {
+    let target = CheckTarget::next_test(state, pack_id, TestMode::Normal)?;
+    check_test(state, pack_id, &target, pass, operation).await
+}
+
+/// [`check`] para um teste dado: a pasta, o modo e o perfil dele.
+pub(crate) async fn check_test(
+    state: &AppState,
+    pack_id: PackId,
+    target: &CheckTarget,
+    pass: CheckPass,
+    operation: Option<&OperationHandle>,
+) -> Result<DiagnosticsReport, AppError> {
+    // Antes de ler o resto: uma escolha mudada no meio da verificação deixa o relatório velho.
+    let setup = target.setup()?;
     let snapshot = read_snapshot(state, pack_id, operation).await?;
-    let built = build_input(state, pack_id, &snapshot, pass.domain()).await?;
+    let built = build_input(state, target, &snapshot, pass.domain()).await?;
     let item_count = snapshot
         .items
         .iter()
@@ -198,13 +214,22 @@ pub(crate) async fn check(
                 Pass::Quick => CheckPass::Quick,
                 Pass::Complete => CheckPass::Complete,
             };
-            let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+            // O índice é sempre o da instância do pack: a limpa do "como o jogador recebe" some
+            // no fim, e o cache dela não serviria a ninguém.
+            let index_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
             let cache_dir = state.paths.cache_dir();
             let input = built.input;
             let root = snapshot.root.clone();
-            // Raio-x de mixins (D-10): "alteram o mesmo ponto do jogo", só aviso.
+            // Raio-x de mixins (D-10): "alteram o mesmo ponto do jogo", só aviso, e só dos mods
+            // que vão ao teste (a cópia de um opcional desligado pode ter sobrado na pasta).
             let xray = (input.pass == Pass::Complete).then(|| {
-                crate::commands::xray::PretestXray::new(state, pack_id, &snapshot.items, &snapshot.root)
+                crate::commands::xray::PretestXray::in_game_dir(
+                    state,
+                    pack_id,
+                    &built.test_mods,
+                    &snapshot.root,
+                    target.game_dir(),
+                )
             });
             let findings = tokio::task::spawn_blocking(move || {
                 let mut findings = warden_diagnostics::pretest::analyze(&input)
@@ -216,8 +241,8 @@ pub(crate) async fn check(
                 }
                 // Passagem completa com a instância pronta: monta (ou confere no cache) o índice
                 // de pacotes e configs de mixin, usado depois pela análise de um travamento.
-                if input.pass == Pass::Complete && game_dir.is_dir() {
-                    let index = build_index(&input, &game_dir, &cache_dir);
+                if input.pass == Pass::Complete && index_dir.is_dir() {
+                    let index = build_index(&input, &index_dir, &cache_dir);
                     tracing::debug!(stats = ?index.stats, "índice dos jars da instância");
                 }
                 Ok::<_, AppError>(findings)
@@ -246,7 +271,7 @@ pub(crate) async fn check(
     };
     sort_findings(&mut report.findings);
     apply_ignored(&mut report.findings, &read_ignored(&snapshot.root));
-    store_report(state.paths.data_dir(), pack_id, &report);
+    store_report(state.paths.data_dir(), pack_id, &report, Some(setup));
     // A nota de Meus packs acompanha a verificação, mesmo quando o pré-teste barra o teste (D-08).
     crate::commands::health::refresh_logged(state, pack_id);
     tracing::info!(
@@ -283,12 +308,29 @@ async fn dependency_names(
 /// O último relatório, com os ignorados de agora e a marca de velho.
 fn last_report(state: &AppState, pack_id: PackId) -> Result<Option<DiagnosticsReport>, AppError> {
     let root = pack_root(state, pack_id)?;
-    let Some(mut report) = load_report(state.paths.data_dir(), pack_id) else {
+    let Some(stored) = load_stored(state.paths.data_dir(), pack_id) else {
         return Ok(None);
     };
+    let mut report = stored.report;
     apply_ignored(&mut report.findings, &read_ignored(&root));
-    report.stale = report.pack_hash.is_none() || report.pack_hash != current_pack_hash(&root);
+    report.stale = report.pack_hash.is_none()
+        || report.pack_hash != current_pack_hash(&root)
+        || stored
+            .setup
+            .is_some_and(|setup| setup_changed(state, pack_id, &setup));
     Ok(Some(report))
+}
+
+/// Se o próximo teste no mesmo modo, com o perfil ativo, usaria outro Java ou outras escolhas de
+/// opcionais. Ajustes ilegíveis contam como mudança: verificar de novo mostra o erro deles.
+fn setup_changed(state: &AppState, pack_id: PackId, checked: &CheckSetup) -> bool {
+    match CheckTarget::next_test(state, pack_id, checked.mode).and_then(|target| target.setup()) {
+        Ok(current) => current != *checked,
+        Err(error) => {
+            tracing::warn!(code = %error.code, "ajustes do teste ilegíveis; relatório dado como velho");
+            true
+        }
+    }
 }
 
 /// O resumo do pack agora (o mesmo do Testar: `pack.toml` e o índice; também da nota de
@@ -309,8 +351,10 @@ async fn find_dependency(
     if mod_id.is_empty() {
         return None;
     }
-    if source == Some(SourceId::Curseforge) {
-        let id: u64 = mod_id.parse().ok()?;
+    // Os projetos da CurseForge são números; um id de mod num achado dela é procurado no Modrinth.
+    if source == Some(SourceId::Curseforge)
+        && let Ok(id) = mod_id.parse::<u64>()
+    {
         let client = crate::commands::inventory::curseforge(state).ok()?;
         return match client.project(id, None).await {
             Ok(project) => Some(DependencyCandidate {

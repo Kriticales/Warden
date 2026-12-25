@@ -5,6 +5,8 @@
 //! A cópia leva todos os arquivos do pack, menos a pasta `.git` (o packwiz sempre a ignora e
 //! ela pode ser grande). Não filtra pelo `.packwizignore`: assim o refresh na cópia vê
 //! exatamente o que veria no original, mesmo que a leitura do ignore pelo Warden divergisse.
+//! O `curseforge add` não faz refresh nem lê o resto: para ele, [`Staging::for_add`] copia só o
+//! `pack.toml`, o índice e os metafiles.
 //! Links simbólicos e junções são recusados (ARCHITECTURE §6.2): seguir um deles copiaria
 //! arquivos de fora do pack.
 
@@ -13,8 +15,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use warden_packwiz::HashFormat;
+use warden_core::CancellationToken;
 use warden_packwiz::hash::hash_reader;
+use warden_packwiz::{
+    HashFormat, PACK_FILE, PackIndex, PackManifest, check_relative_path, clean_path,
+};
 
 use crate::error::{Error, Result};
 
@@ -35,6 +40,45 @@ impl Staging {
     /// Erros: [`Error::LinkInPack`] se o pack tiver link simbólico ou junção; [`Error::Io`]
     /// em falha de disco (a cópia parcial é apagada).
     pub fn copy_from(source: &Path, dest: &Path) -> Result<Self> {
+        let mut staging = Self::create(dest)?;
+        for file in list_files(source)? {
+            staging.add(&file)?;
+        }
+        Ok(staging)
+    }
+
+    /// Como [`Self::copy_from`], só com o que o `curseforge add` lê: `pack.toml`, o índice e os
+    /// metafiles do índice (o packwiz consulta os itens já presentes para não procurar de novo
+    /// as dependências). Num pack grande são centenas de arquivos pequenos, no lugar de todas as
+    /// configs e jars. Metafile listado que não existe no disco fica de fora.
+    ///
+    /// Se o `pack.toml` ou o índice não puderem ser entendidos, copia o pack inteiro: quem
+    /// explica o defeito é o packwiz.
+    ///
+    /// Bloqueia a thread. `cancel` é conferido antes de cada arquivo.
+    ///
+    /// Erros: os de [`Self::copy_from`] (link só no que é copiado) e [`Error::Cancelled`]; em
+    /// todos, a cópia parcial é apagada.
+    pub fn for_add(source: &Path, dest: &Path, cancel: &CancellationToken) -> Result<Self> {
+        let mut staging = Self::create(dest)?;
+        let files = match files_for_add(source)? {
+            Some(files) => files,
+            None => list_files(source)?,
+        };
+        for file in files {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled {
+                    command: "curseforge add",
+                });
+            }
+            staging.add(&file)?;
+        }
+        Ok(staging)
+    }
+
+    /// Prepara a pasta vazia da cópia. A partir daqui ela é nossa: o `Drop` apaga a cópia
+    /// parcial em caso de erro.
+    fn create(dest: &Path) -> Result<Self> {
         if fs::read_dir(dest).is_ok_and(|mut entries| entries.next().is_some()) {
             return Err(Error::io(
                 "usar como staging",
@@ -43,25 +87,26 @@ impl Staging {
             ));
         }
         fs::create_dir_all(dest).map_err(|source| Error::io("criar", dest, source))?;
-        // A partir daqui a pasta é nossa: o `Drop` apaga a cópia parcial em caso de erro.
-        let mut staging = Self {
+        Ok(Self {
             root: dest.to_path_buf(),
             files: 0,
-        };
-        for file in list_files(source)? {
-            let target = dest.join(&file.relative);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|source| Error::io("criar", parent, source))?;
-            }
-            match fs::copy(&file.path, &target) {
-                Ok(_) => staging.files += 1,
-                // Sumiu entre a listagem e a cópia (outro programa apagou): não existe mais
-                // no pack, então também não existe na cópia.
-                Err(error) if error.kind() == io::ErrorKind::NotFound && !file.path.exists() => {}
-                Err(source) => return Err(Error::io("copiar", &file.path, source)),
-            }
+        })
+    }
+
+    /// Copia um arquivo do pack.
+    fn add(&mut self, file: &PackFile) -> Result<()> {
+        let target = self.root.join(&file.relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|source| Error::io("criar", parent, source))?;
         }
-        Ok(staging)
+        match fs::copy(&file.path, &target) {
+            Ok(_) => self.files += 1,
+            // Sumiu entre a listagem e a cópia (outro programa apagou): não existe mais
+            // no pack, então também não existe na cópia.
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !file.path.exists() => {}
+            Err(source) => return Err(Error::io("copiar", &file.path, source)),
+        }
+        Ok(())
     }
 
     /// A pasta da cópia (a "pasta do pack" para o packwiz).
@@ -92,6 +137,96 @@ pub struct PackFile {
     pub relative: String,
     /// Caminho completo.
     pub path: PathBuf,
+}
+
+/// O que o `curseforge add` lê do pack em `root` ([`Staging::for_add`]). `None` se o
+/// `pack.toml` ou o índice faltam ou não puderem ser entendidos.
+fn files_for_add(root: &Path) -> Result<Option<Vec<PackFile>>> {
+    let Some(manifest_file) = find_file(root, PACK_FILE)? else {
+        return Ok(None);
+    };
+    let Some(manifest) =
+        read_text(&manifest_file)?.and_then(|text| PackManifest::parse(&text).ok())
+    else {
+        return Ok(None);
+    };
+    let Some(index_file) = find_file(root, &manifest.value.index.file)? else {
+        return Ok(None);
+    };
+    let Some(index) = read_text(&index_file)?.and_then(|text| PackIndex::parse(&text).ok()) else {
+        return Ok(None);
+    };
+    // Os caminhos do índice são relativos à pasta dele.
+    let index_dir = index_file
+        .relative
+        .rsplit_once('/')
+        .map_or("", |(dir, _)| dir)
+        .to_owned();
+    let mut files = vec![manifest_file, index_file];
+    for metafile in index.value.metafiles() {
+        let relative = if index_dir.is_empty() {
+            metafile
+        } else {
+            format!("{index_dir}/{metafile}")
+        };
+        files.extend(find_file(root, &relative)?);
+    }
+    Ok(Some(files))
+}
+
+/// O texto de um arquivo; `None` se ele sumiu ou não é UTF-8.
+fn read_text(file: &PackFile) -> Result<Option<String>> {
+    match fs::read_to_string(&file.path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(source) => Err(Error::io("ler", &file.path, source)),
+    }
+}
+
+/// O arquivo do pack em `relative` (com `/`, como no índice). `None` se ele não existe ou se o
+/// caminho sai do pack.
+///
+/// Erros: [`Error::LinkInPack`] se o arquivo ou uma pasta do caminho for link simbólico ou
+/// junção; [`Error::Io`] se não puder ser lido.
+fn find_file(root: &Path, relative: &str) -> Result<Option<PackFile>> {
+    let relative = clean_path(relative);
+    if check_relative_path(&relative).is_err() {
+        return Ok(None);
+    }
+    let mut path = root.to_path_buf();
+    let mut walked = String::new();
+    let mut is_file = false;
+    for part in relative.split('/') {
+        path.push(part);
+        if !walked.is_empty() {
+            walked.push('/');
+        }
+        walked.push_str(part);
+        let kind = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata.file_type(),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(source) => return Err(Error::io("ler", &path, source)),
+        };
+        if kind.is_symlink() {
+            return Err(Error::LinkInPack { path: walked });
+        }
+        is_file = kind.is_file();
+    }
+    Ok(is_file.then_some(PackFile { relative, path }))
 }
 
 /// Todos os arquivos de `root`, recursivamente, menos `.git`, em ordem de caminho.
@@ -206,6 +341,125 @@ mod tests {
         assert!(pack.join(".git/HEAD").exists());
     }
 
+    fn relatives(staging: &Staging) -> Vec<String> {
+        list_files(staging.path())
+            .unwrap()
+            .into_iter()
+            .map(|file| file.relative)
+            .collect()
+    }
+
+    /// A cópia para o `curseforge add` leva só o que ele lê: `pack.toml`, índice e metafiles
+    /// do índice.
+    #[test]
+    fn copia_para_adicionar_leva_so_o_que_o_comando_le() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        write(&pack, "pack.toml", "name = \"x\"\n");
+        write(
+            &pack,
+            "index.toml",
+            "[[files]]\nfile = \"mods/a.pw.toml\"\nmetafile = true\n\n\
+             [[files]]\nfile = \"mods/sumiu.pw.toml\"\nmetafile = true\n\n\
+             [[files]]\nfile = \"../fora.pw.toml\"\nmetafile = true\n\n\
+             [[files]]\nfile = \"config/grande.bin\"\n",
+        );
+        write(&pack, "mods/a.pw.toml", "a\n");
+        write(&pack, "mods/local.jar", "jar\n");
+        write(&pack, "config/grande.bin", "b\n");
+        write(temp.path(), "fora.pw.toml", "fora do pack\n");
+        let dest = temp.path().join("copias/staging");
+        let staging = Staging::for_add(&pack, &dest, &CancellationToken::new()).unwrap();
+        assert_eq!(
+            relatives(&staging),
+            ["index.toml", "mods/a.pw.toml", "pack.toml"]
+        );
+        assert_eq!(staging.file_count(), 3);
+        assert_eq!(
+            fs::read_to_string(dest.join("mods/a.pw.toml")).unwrap(),
+            "a\n"
+        );
+        assert!(!temp.path().join("copias/fora.pw.toml").exists());
+        drop(staging);
+        assert!(!dest.exists());
+    }
+
+    /// Os caminhos do índice são relativos à pasta dele, que pode não ser a do pack.
+    #[test]
+    fn copia_para_adicionar_com_o_indice_em_subpasta() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        write(
+            &pack,
+            "pack.toml",
+            "name = \"x\"\n\n[index]\nfile = \"meta/indice.toml\"\n",
+        );
+        write(
+            &pack,
+            "meta/indice.toml",
+            "[[files]]\nfile = \"mods/a.pw.toml\"\nmetafile = true\n\n\
+             [[files]]\nfile = \"../mods/b.pw.toml\"\nmetafile = true\n",
+        );
+        write(&pack, "meta/mods/a.pw.toml", "a\n");
+        write(&pack, "mods/a.pw.toml", "fora do índice\n");
+        write(&pack, "mods/b.pw.toml", "b\n");
+        let dest = temp.path().join("staging");
+        let staging = Staging::for_add(&pack, &dest, &CancellationToken::new()).unwrap();
+        assert_eq!(
+            relatives(&staging),
+            [
+                "meta/indice.toml",
+                "meta/mods/a.pw.toml",
+                "mods/b.pw.toml",
+                "pack.toml"
+            ]
+        );
+    }
+
+    /// Pack que o Warden não entende: a cópia é a inteira, e o packwiz dá o erro dele.
+    #[test]
+    fn copia_para_adicionar_de_pack_ilegivel_leva_tudo() {
+        for (name, manifest, index) in [
+            ("pack.toml inválido", "name = ", Some("")),
+            ("índice inválido", "name = \"x\"\n", Some("[[files")),
+            ("índice ausente", "name = \"x\"\n", None),
+            (
+                "índice fora do pack",
+                "name = \"x\"\n\n[index]\nfile = \"../index.toml\"\n",
+                None,
+            ),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let pack = temp.path().join("pack");
+            write(&pack, "pack.toml", manifest);
+            if let Some(index) = index {
+                write(&pack, "index.toml", index);
+            }
+            write(&pack, "config/a.txt", "a\n");
+            let dest = temp.path().join("staging");
+            let staging = Staging::for_add(&pack, &dest, &CancellationToken::new()).unwrap();
+            assert_eq!(
+                staging.file_count(),
+                list_files(&pack).unwrap().len(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn copia_para_adicionar_cancelada_nao_deixa_nada() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        write(&pack, "pack.toml", "name = \"x\"\n");
+        write(&pack, "index.toml", "");
+        let dest = temp.path().join("staging");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = Staging::for_add(&pack, &dest, &cancel).unwrap_err();
+        assert!(matches!(error, Error::Cancelled { .. }), "{error}");
+        assert!(!dest.exists());
+    }
+
     #[test]
     fn staging_ocupado_e_recusado() {
         let temp = tempfile::tempdir().unwrap();
@@ -270,5 +524,37 @@ mod tests {
         std::os::unix::fs::symlink(temp.path().join("fora.txt"), pack.join("link.txt")).unwrap();
         let error = Staging::copy_from(&pack, &temp.path().join("s")).unwrap_err();
         assert!(matches!(&error, Error::LinkInPack { path } if path == "link.txt"));
+    }
+
+    /// Um metafile (ou a pasta dele) que é link não é seguido; um link que o comando não lê
+    /// não impede a cópia.
+    #[cfg(unix)]
+    #[test]
+    fn copia_para_adicionar_recusa_link_simbolico_no_que_le() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        write(&pack, "pack.toml", "name = \"x\"\n");
+        write(&pack, "index.toml", "");
+        write(temp.path(), "fora/a.pw.toml", "s\n");
+        std::os::unix::fs::symlink(temp.path().join("fora"), pack.join("mods")).unwrap();
+        let copy = || {
+            Staging::for_add(
+                &pack,
+                &temp.path().join("staging"),
+                &CancellationToken::new(),
+            )
+        };
+        assert_eq!(relatives(&copy().unwrap()), ["index.toml", "pack.toml"]);
+        write(
+            &pack,
+            "index.toml",
+            "[[files]]\nfile = \"mods/a.pw.toml\"\nmetafile = true\n",
+        );
+        let error = copy().unwrap_err();
+        assert!(
+            matches!(&error, Error::LinkInPack { path } if path == "mods"),
+            "{error}"
+        );
+        assert!(!temp.path().join("staging").exists());
     }
 }

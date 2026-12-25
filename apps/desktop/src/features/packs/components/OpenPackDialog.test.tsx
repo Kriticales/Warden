@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -21,6 +21,7 @@ function imported(overrides: Partial<ImportedPack> = {}): ImportedPack {
     id: PACK_ID,
     path: FOLDER,
     copiedIdReplaced: false,
+    relocated: false,
     requiredIgnoreAdded: [],
     readOnlyReason: null,
     ...overrides,
@@ -41,6 +42,11 @@ const DIRTY = [
     reasons: [{ kind: 'pattern', pattern: '/.packwiz.toml', group: 'serverOnly' }],
   }),
 ];
+
+/** A Lixeira do sistema recusou um item da limpeza. */
+function trashFailed(path: string): never {
+  return ipcError(makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path } }));
+}
 
 function openBackend(preview: ImportPreview | Handler, extra: Record<string, Handler> = {}) {
   return mockBackend({
@@ -92,7 +98,9 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     renderOpen();
     await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
     expect(
-      await screen.findByText('3 arquivos limpos. O ponto de segurança está no Histórico.'),
+      await screen.findByText(
+        '3 arquivos limpos. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+      ),
     ).toBeDefined();
     expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
     expect(backend.calls.filter((call) => WRITES.includes(call.command))).toEqual([
@@ -119,6 +127,53 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
         'packwiz-installer-bootstrap.jar',
       ]);
     });
+  });
+
+  it('CA-T04-07: mundos e capturas de tela vêm desmarcados, com a explicação', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(
+      makeImportPreview({
+        hygiene: [
+          makeHygieneFinding({ path: 'config/x.toml.bak' }),
+          makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false }),
+          makeHygieneFinding({ path: 'screenshots', isDir: true }),
+        ],
+      }),
+    );
+    renderOpen();
+    const clean = await screen.findByRole('button', { name: 'Limpar 1 arquivo e abrir' });
+    for (const path of ['saves', 'screenshots']) {
+      const box = screen.getByRole<HTMLInputElement>('checkbox', { name: `Limpar ${path}` });
+      expect(box.checked).toBe(false);
+    }
+    expect(
+      screen.getByText(
+        'Mundos (saves) e capturas de tela (screenshots) vêm desmarcados, porque são arquivos seus. Marque se quiser limpar também.',
+      ),
+    ).toBeDefined();
+    await user.click(clean);
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/x.toml.bak'],
+      ]);
+    });
+  });
+
+  it('CA-T04-07: só com mundos na lista, Limpar fica desligado e “Agora não” abre o pack', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(
+      makeImportPreview({ hygiene: [makeHygieneFinding({ path: 'saves', isDir: true })] }),
+    );
+    renderOpen();
+    const later = await screen.findByRole('button', { name: 'Agora não' });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: /^Limpar/ });
+    expect(button.textContent).toBe('Limpar');
+    expect(button.disabled).toBe(true);
+    await user.click(later);
+    await waitFor(() => {
+      expect(backend.callsOf('pack_import')).toHaveLength(1);
+    });
+    expect(backend.callsOf('pack_hygiene_fix')).toEqual([]);
   });
 
   it('CA-T04-04 (interface): "Agora não" só registra o pack, sem limpar', async () => {
@@ -235,6 +290,21 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     ).toBeDefined();
   });
 
+  it('CA-T04-06 (interface): pasta movida de um pack da lista avisa que é o mesmo pack', async () => {
+    const user = userEvent.setup();
+    openBackend(makeImportPreview(), {
+      pack_import: () => imported({ relocated: true }),
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Abrir pack' }));
+    expect(
+      await screen.findByText(
+        'Este pack já estava na lista e mudou de lugar: a pasta antiga não tem mais este pack. O Warden passou a usar esta pasta. Se este pack era publicado no GitHub, a pasta nova continua ligada ao mesmo repositório.',
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/é uma cópia de outro da lista/)).toBeNull();
+  });
+
   it('git em estado só de leitura: avisa, não oferece limpar e abre só para leitura', async () => {
     const user = userEvent.setup();
     const backend = openBackend(
@@ -273,6 +343,86 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     expect(await screen.findByText('O pack foi aberto, mas a limpeza não terminou.')).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Abrir o pack' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
+  });
+
+  it('os marcados já tinham saído da pasta: abre com o aviso normal, sem "0 arquivos limpos"', async () => {
+    const user = userEvent.setup();
+    openBackend(makeImportPreview({ hygiene: DIRTY }), { pack_hygiene_fix: () => [] });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
+    expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
+    expect(screen.getByText('“Meu pack antigo” está em Meus packs.')).toBeDefined();
+  });
+
+  it('a Lixeira recusa um item: Tentar de novo repete a mesma lista, avisa e abre o pack', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    let left = DIRTY;
+    const backend = openBackend(() => makeImportPreview({ hygiene: left }), {
+      pack_hygiene_fix: () => {
+        attempts += 1;
+        return attempts === 1 ? trashFailed('config/x.toml.bak') : ['config/x.toml.bak'];
+      },
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('tente de novo');
+    expect(within(alert).getByRole('button', { name: 'Abrir o pack' })).toBeDefined();
+
+    // Volta do programa que segurava o arquivo: a pasta é verificada de novo, sem o que já saiu.
+    left = DIRTY.filter((item) => item.path !== 'packwiz-installer-bootstrap.jar');
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('checkbox', { name: 'Limpar packwiz-installer-bootstrap.jar' }),
+      ).toBeNull();
+    });
+    await user.click(within(alert).getByRole('button', { name: 'Tentar de novo' }));
+
+    // O pack já estava registrado: só a limpeza se repete, com a mesma lista.
+    const args = {
+      packId: PACK_ID,
+      paths: ['config/x.toml.bak', 'packwiz-installer-bootstrap.jar', '.packwiz.toml'],
+    };
+    await waitFor(() => {
+      expect(backend.calls.filter((call) => WRITES.includes(call.command))).toEqual([
+        { command: 'pack_import', args: { path: FOLDER, addControls: true } },
+        { command: 'pack_hygiene_fix', args },
+        { command: 'pack_hygiene_fix', args },
+      ]);
+    });
+    expect(await screen.findByText(/^1 arquivo limpo\./)).toBeDefined();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
+  });
+
+  it('o que for desmarcado depois da falha fica fora da nova tentativa', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(makeImportPreview({ hygiene: DIRTY.slice(0, 2) }), {
+      pack_hygiene_fix: () => trashFailed('config/x.toml.bak'),
+    });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 2 arquivos e abrir' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('checkbox', { name: 'Limpar config/x.toml.bak' }));
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/x.toml.bak', 'packwiz-installer-bootstrap.jar'],
+        ['packwiz-installer-bootstrap.jar'],
+      ]);
+    });
+
+    // Sem nada marcado não há o que repetir; abrir o pack continua valendo.
+    await screen.findByRole('alert');
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Limpar packwiz-installer-bootstrap.jar' }),
+    );
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Abrir o pack' })).toBeDefined();
   });
 
   it('abre como diálogo por cima de Meus packs; Cancelar fecha sem escrever nada', async () => {

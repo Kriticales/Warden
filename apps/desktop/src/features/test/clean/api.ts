@@ -3,6 +3,7 @@
  * resultado gravado na sessão (o que o jogador recebeu × o pack).
  */
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 
 import { showToast } from '../../../components/ui/toast';
@@ -33,17 +34,19 @@ export function usePlayerReport(packId: PackId, sessionId: string) {
 
 /**
  * Começa o teste como o jogador recebe. Com o jogo de outro pack aberto, avisa (um jogo por
- * vez) em vez de começar.
+ * vez) em vez de começar. Tira a sessão da URL, para a tela mostrar o resultado novo no fim.
  */
 export function useTestAsPlayer(packId: PackId) {
   const { t } = useTranslation('teste');
   const start = useTestStore((store) => store.start);
   const game = useGame();
+  const navigate = useNavigate();
   return () => {
     if (game) {
       showToast({ kind: 'warn', title: t('botao.outroJogo', { pack: game.packName }) });
       return;
     }
+    void navigate({ to: '/packs/$packId/teste', params: { packId }, search: {} });
     void start(packId, PLAYER_REQUEST);
   };
 }

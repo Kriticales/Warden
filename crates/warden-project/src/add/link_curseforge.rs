@@ -12,6 +12,9 @@
 //! - **Arquivo** (`…/jei/files/4712345`): [`import_file_link`] passa o link ao packwiz
 //!   (`curseforge add <link>`).
 //!
+//! Quem segura a trava do pack chama as etapas (ADR-0078): [`LinkStage::copy`], que lê o pack, e
+//! [`LinkStage::import`], que usa a rede e só mexe na cópia.
+//!
 //! Da cópia sai o projeto e o arquivo exatos ([`ImportedLink`]), que seguem pelo caminho
 //! normal: o diálogo de dependências, os conflitos e a gravação atômica (`add_plan` e
 //! `add_apply`, que escrevem o mesmo `.pw.toml` do packwiz, exceto o lado, que é do Warden).
@@ -105,6 +108,8 @@ pub fn parse_link(text: &str) -> Option<CurseforgeLink> {
     let class = class_by_path(segments.next()?)?;
     let slug = segments.next()?.to_owned();
     match (segments.next(), segments.next(), segments.next()) {
+        // A aba com a lista completa de arquivos.
+        (Some("files"), Some("all"), None) => Some(CurseforgeLink::Project { class, slug }),
         (Some("files" | "download"), Some(id), None) => Some(CurseforgeLink::File {
             class,
             slug,
@@ -260,7 +265,10 @@ pub async fn import_file_link(
     cancel: &CancellationToken,
 ) -> Result<ImportedLink, LinkError> {
     let target = CurseForgeTarget::Url(url.to_owned());
-    import(root, staging_dir, packwiz, key, &target, cancel).await
+    LinkStage::copy(root, staging_dir, cancel)
+        .await?
+        .import(packwiz, key, &target, cancel)
+        .await
 }
 
 /// Lê pelo packwiz o arquivo que o usuário escolheu na pré-visualização de um link de
@@ -278,6 +286,16 @@ pub async fn import_project_file(
     file_id: &str,
     cancel: &CancellationToken,
 ) -> Result<ImportedLink, LinkError> {
+    let target = project_file(project_id, file_id)?;
+    LinkStage::copy(root, staging_dir, cancel)
+        .await?
+        .import(packwiz, key, &target, cancel)
+        .await
+}
+
+/// O pedido ao packwiz do arquivo escolhido de um projeto. Erro [`Code::InvalidInput`] se os IDs
+/// não são números da CurseForge.
+pub fn project_file(project_id: &str, file_id: &str) -> crate::Result<CurseForgeTarget> {
     let id = |field: &str, value: &str| {
         value.trim().parse::<u32>().map_err(|_| {
             Error::new(
@@ -287,40 +305,80 @@ pub async fn import_project_file(
             .param("field", field)
         })
     };
-    let target = CurseForgeTarget::Ids {
+    Ok(CurseForgeTarget::Ids {
         addon_id: id("projectId", project_id)?,
         file_id: id("fileId", file_id)?,
-    };
-    let imported = import(root, staging_dir, packwiz, key, &target, cancel).await?;
-    if imported.project_id != project_id.trim() || imported.file_id != file_id.trim() {
-        return Err(Error::new(
-            Code::Internal,
-            format!(
-                "o packwiz devolveu {}/{} no lugar de {project_id}/{file_id}",
-                imported.project_id, imported.file_id
-            ),
-        )
-        .into());
+    })
+}
+
+/// A leitura de um link em duas etapas: a cópia, que lê o pack, e o packwiz, que usa a rede e só
+/// mexe na cópia. Largá-la apaga a cópia.
+pub struct LinkStage {
+    staging: Staging,
+}
+
+impl LinkStage {
+    /// Copia do pack o que o `curseforge add` lê. Volta só com a cópia terminada ou, no
+    /// cancelamento, parada e apagada: quem chama não pode abandonar a espera e reusar a pasta.
+    pub async fn copy(
+        root: &Path,
+        staging_dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Self, LinkError> {
+        let (root, dest) = (root.to_path_buf(), staging_dir.to_path_buf());
+        let cancel = cancel.clone();
+        let staging = blocking(move || Staging::for_add(&root, &dest, &cancel)).await??;
+        Ok(Self { staging })
     }
-    Ok(imported)
+
+    /// Roda o packwiz na cópia, lê o que ele escreveu e apaga a cópia. Erros: os de
+    /// [`import_file_link`] e, com os IDs, os de [`import_project_file`].
+    pub async fn import(
+        self,
+        packwiz: &Packwiz,
+        key: Option<&SecretString>,
+        target: &CurseForgeTarget,
+        cancel: &CancellationToken,
+    ) -> Result<ImportedLink, LinkError> {
+        let staging = self.staging;
+        let report = packwiz
+            .curseforge_add(staging.path(), target, key, RunContext::new(cancel))
+            .await;
+        let imported = blocking(move || {
+            let result = report
+                .map_err(LinkError::Packwiz)
+                .and_then(|report| Ok(imported(staging.path(), &report.metafiles)?));
+            drop(staging);
+            result
+        })
+        .await??;
+        if let CurseForgeTarget::Ids { addon_id, file_id } = target
+            && (imported.project_id != addon_id.to_string()
+                || imported.file_id != file_id.to_string())
+        {
+            return Err(Error::new(
+                Code::Internal,
+                format!(
+                    "o packwiz devolveu {}/{} no lugar de {addon_id}/{file_id}",
+                    imported.project_id, imported.file_id
+                ),
+            )
+            .into());
+        }
+        Ok(imported)
+    }
 }
 
-async fn import(
-    root: &Path,
-    staging_dir: &Path,
-    packwiz: &Packwiz,
-    key: Option<&SecretString>,
-    target: &CurseForgeTarget,
-    cancel: &CancellationToken,
-) -> Result<ImportedLink, LinkError> {
-    let staging = Staging::copy_from(root, staging_dir)?;
-    let report = packwiz
-        .curseforge_add(staging.path(), target, key, RunContext::new(cancel))
-        .await?;
-    imported(staging.path(), &report.metafiles).map_err(LinkError::Project)
+/// Roda trabalho de disco fora das threads do runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> crate::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| Error::new(Code::Internal, e.to_string()))
 }
 
-/// O primeiro `.pw.toml` da CurseForge entre os que o packwiz criou.
+/// O primeiro `.pw.toml` da CurseForge entre os que atendem ao pedido.
 fn imported(staging: &Path, metafiles: &[String]) -> crate::Result<ImportedLink> {
     let internal = |detail: String| Error::new(Code::Internal, detail);
     for relative in metafiles {
@@ -374,6 +432,8 @@ mod tests {
             "https://curseforge.com/minecraft/mc-mods/jei?utm=1#x",
             "https://legacy.curseforge.com/minecraft/mc-mods/jei",
             "https://www.curseforge.com/minecraft/mc-mods/jei/files",
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/all",
+            "https://www.curseforge.com/minecraft/mc-mods/jei/files/all?page=1&pageSize=20",
             "https://www.curseforge.com/minecraft/mc-mods/jei/relations/dependencies",
         ] {
             assert_eq!(

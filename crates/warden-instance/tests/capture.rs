@@ -52,6 +52,28 @@ struct Lab {
 
 impl Lab {
     async fn new(pack: &TestPack) -> Self {
+        let lab = Self::unprepared(pack);
+        lab.materialize().await;
+        lab
+    }
+
+    /// O pack gravado, com `alias = dest` no item `file` do índice, e a instância materializada.
+    async fn with_alias(pack: &TestPack, file: &str, dest: &str) -> Self {
+        let lab = Self::unprepared(pack);
+        let index = lab.pack.join("index.toml");
+        let line = format!("file = \"{file}\"\n");
+        let text = fs::read_to_string(&index).unwrap();
+        assert!(text.contains(&line));
+        fs::write(
+            &index,
+            text.replace(&line, &format!("{line}alias = \"{dest}\"\n")),
+        )
+        .unwrap();
+        lab.materialize().await;
+        lab
+    }
+
+    fn unprepared(pack: &TestPack) -> Self {
         let dir = temp_dir();
         let lab = Self {
             pack: dir.path().join("Meu pack ç"),
@@ -60,7 +82,6 @@ impl Lab {
             _dir: dir,
         };
         pack.write_to(&lab.pack, "http://127.0.0.1:1");
-        lab.materialize().await;
         lab
     }
 
@@ -392,6 +413,369 @@ async fn conflito_de_tres_vias_quando_pack_e_jogo_mudam() {
     )
     .unwrap();
     assert!(keep.writes.is_empty());
+}
+
+const LIMITS: &str = "config/limites.toml";
+
+/// Confere que a edição do pack (`a = 5`) aparece como conflito e que "Juntar as duas" fica com
+/// ela e com a mudança do jogo (`b = 2`). A instância começou o teste com `a = 1`, `b = 1`.
+fn assert_pack_edit_survives(lab: &Lab) {
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.group, CaptureGroup::PackConfig);
+    let conflict = view.files[0].conflict.clone().expect("conflito");
+    assert!(conflict.mergeable);
+    assert_eq!(conflict.pack_values.len(), 1);
+    assert_eq!(conflict.pack_values[0].key, "a");
+    assert_eq!(conflict.pack_values[0].before.as_deref(), Some("1"));
+    assert_eq!(conflict.pack_values[0].after.as_deref(), Some("5"));
+    let plan = plan_apply(
+        &lab.instance,
+        &lab.pack,
+        &CaptureApplyRequest {
+            session_id: "sessao-1".into(),
+            files: vec![CaptureDecision {
+                path: LIMITS.into(),
+                resolution: CaptureResolution::Merge,
+                expected_pack_sha256: view.files[0].pack_sha256.clone(),
+            }],
+            option_keys: Vec::new(),
+            expected_options_sha256: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.writes[LIMITS], b"a = 5\nb = 2\n");
+}
+
+/// instance-2: com `preserve = true`, a cópia do pack não atualiza a instância, e o teste começa
+/// com a versão antiga do arquivo.
+#[tokio::test]
+async fn conflito_quando_o_preserve_deixou_a_instancia_com_a_versao_antiga() {
+    let pack = base_pack().with_preserved(LIMITS, "a = 1\nb = 1\n");
+    let lab = Lab::new(&pack).await;
+    pack.with_preserved(LIMITS, "a = 5\nb = 1\n")
+        .write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.materialize().await;
+    assert_eq!(fs::read(lab.game(LIMITS)).unwrap(), b"a = 1\nb = 1\n");
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    assert_pack_edit_survives(&lab);
+}
+
+/// instance-2: a config foi salva no pack durante a preparação do teste, depois da cópia e antes
+/// da linha de base.
+#[tokio::test]
+async fn conflito_quando_o_pack_mudou_entre_a_copia_e_a_linha_de_base() {
+    let lab = Lab::new(&base_pack().with_file(LIMITS, "a = 1\nb = 1\n")).await;
+    fs::write(lab.pack.join(LIMITS), "a = 5\nb = 1\n").unwrap();
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    assert_pack_edit_survives(&lab);
+}
+
+/// instance-2: sem comparação por valor (script) ou com o arquivo apagado de um dos lados, o
+/// conflito aparece, mas não dá para juntar.
+#[tokio::test]
+async fn instancia_antiga_sem_como_juntar_ainda_e_conflito() {
+    const SCRIPT: &str = "kubejs/server_scripts/receitas.js";
+    const GONE_IN_PACK: &str = "config/sai-do-pack.toml";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(LIMITS, "a = 1\n")
+            .with_file(GONE_IN_PACK, "a = 1\n"),
+    )
+    .await;
+    fs::write(lab.pack.join(SCRIPT), "// editado no pack\n").unwrap();
+    fs::write(lab.pack.join(LIMITS), "a = 5\n").unwrap();
+    fs::remove_file(lab.pack.join(GONE_IN_PACK)).unwrap();
+    lab.baseline();
+    lab.play_write(SCRIPT, b"// editado no jogo\n");
+    lab.play_write(GONE_IN_PACK, b"a = 2\n");
+    fs::remove_file(lab.game(LIMITS)).unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<bool>> = view
+        .files
+        .iter()
+        .map(|file| {
+            let mergeable = file.conflict.as_ref().map(|conflict| conflict.mergeable);
+            (file.file.path.as_str(), mergeable)
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([
+            (LIMITS, Some(false)),
+            (GONE_IN_PACK, Some(false)),
+            (SCRIPT, Some(false)),
+        ])
+    );
+}
+
+/// instance-2: arquivo do pack fora das pastas de config, sem o conteúdo guardado: trazer também
+/// gravaria o arquivo inteiro do jogo por cima da edição do pack.
+#[tokio::test]
+async fn conflito_em_arquivo_do_pack_fora_das_pastas_de_config() {
+    const BEFORE: &str = "journeymap/config/antes.config";
+    const DURING: &str = "journeymap/config/durante.config";
+    const INTACT: &str = "journeymap/config/intacto.config";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(BEFORE, "a=1\n")
+            .with_file(DURING, "a=1\n")
+            .with_file(INTACT, "a=1\n"),
+    )
+    .await;
+    // Um editado entre a cópia e a linha de base; o outro, com o jogo aberto.
+    fs::write(lab.pack.join(BEFORE), "a=5\n").unwrap();
+    lab.baseline();
+    fs::write(lab.pack.join(DURING), "a=5\n").unwrap();
+    for path in [BEFORE, DURING, INTACT] {
+        lab.play_write(path, b"a=2\n");
+    }
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<bool>> = view
+        .files
+        .iter()
+        .map(|file| {
+            assert_eq!(file.file.group, CaptureGroup::PackConfig);
+            let mergeable = file.conflict.as_ref().map(|conflict| conflict.mergeable);
+            (file.file.path.as_str(), mergeable)
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([(BEFORE, Some(false)), (DURING, Some(false)), (INTACT, None)])
+    );
+}
+
+/// instance-2: com `alias` no índice, o arquivo tem outro nome no pack. É esse o arquivo comparado
+/// e gravado, também fora das pastas de config.
+#[tokio::test]
+async fn arquivo_com_alias_fora_das_pastas_de_config_compara_e_grava_no_original() {
+    const SOURCE: &str = "modelos/mapa.config";
+    const DEST: &str = "journeymap/config/mapa.config";
+    let pack = base_pack().with_file(SOURCE, "a=1\n");
+    let lab = Lab::with_alias(&pack, SOURCE, DEST).await;
+    assert_eq!(fs::read(lab.game(DEST)).unwrap(), b"a=1\n");
+    lab.baseline();
+    lab.play_write(DEST, b"a=2\n");
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.pack_path.as_deref(), Some(SOURCE));
+    assert_eq!(view.files[0].pack_sha256, pack_sha(&lab, SOURCE));
+    assert!(view.files[0].conflict.is_none());
+
+    fs::write(lab.pack.join(SOURCE), "a=5\n").unwrap();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert!(!view.files[0].conflict.as_ref().unwrap().mergeable);
+    let plan = plan_apply(
+        &lab.instance,
+        &lab.pack,
+        &CaptureApplyRequest {
+            session_id: "sessao-1".into(),
+            files: vec![CaptureDecision {
+                path: DEST.into(),
+                resolution: CaptureResolution::Take,
+                expected_pack_sha256: view.files[0].pack_sha256.clone(),
+            }],
+            option_keys: Vec::new(),
+            expected_options_sha256: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        plan.writes,
+        BTreeMap::from([(SOURCE.to_owned(), b"a=2\n".to_vec())])
+    );
+}
+
+/// instance-2: a instância antiga só é conflito se trazer o arquivo do jogo apagaria algum valor
+/// do pack.
+#[tokio::test]
+async fn sem_conflito_quando_o_pack_tem_os_mesmos_valores_da_instancia() {
+    const BACK: &str = "config/voltou.toml";
+    let lab = Lab::new(
+        &base_pack()
+            .with_file(LIMITS, "a = 1\nb = 1\n")
+            .with_file(BACK, "a = 1\nb = 1\n"),
+    )
+    .await;
+    // Um só com a formatação diferente; o outro editado e devolvido durante o teste.
+    fs::write(lab.pack.join(LIMITS), "# nota\nb = 1\na = 1\n").unwrap();
+    fs::write(lab.pack.join(BACK), "a = 5\nb = 1\n").unwrap();
+    lab.baseline();
+    lab.play_write(LIMITS, b"a = 1\nb = 2\n");
+    lab.play_write(BACK, b"a = 1\nb = 2\n");
+    fs::write(lab.pack.join(BACK), "a = 1\nb = 1\n").unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 2);
+    for file in &view.files {
+        assert!(file.conflict.is_none(), "{file:?}");
+    }
+}
+
+/// acab-16: a config que o jogo criou e que também foi posta no pack durante o teste é conflito,
+/// a não ser que trazer não apague nada: o pack não tem o arquivo, tem o mesmo do jogo, ou tem o
+/// mesmo que o jogo tinha no início do teste.
+#[tokio::test]
+async fn config_criada_pelo_jogo_que_tambem_esta_no_pack_e_conflito() {
+    let lab = Lab::new(&base_pack()).await;
+    // Já existia na instância, sem ter vindo do pack.
+    lab.play_write("config/antiga.toml", b"a = 1\n");
+    lab.play_write("config/do-inicio.toml", b"a = 1\n");
+    lab.baseline();
+    lab.play_write("config/antiga.toml", b"a = 2\n");
+    lab.play_write("config/do-inicio.toml", b"a = 2\n");
+    lab.play_write("config/diferente.toml", b"a = 2\n");
+    lab.play_write("config/igual.toml", b"a = 2\n");
+    lab.play_write("config/so-no-jogo.toml", b"a = 2\n");
+    for (name, text) in [
+        ("antiga", "a = 5\n"),
+        ("do-inicio", "a = 1\n"),
+        ("diferente", "a = 5\n"),
+        ("igual", "a = 2\n"),
+    ] {
+        fs::write(lab.pack.join(format!("config/{name}.toml")), text).unwrap();
+    }
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflicts: BTreeMap<&str, Option<(usize, bool)>> = view
+        .files
+        .iter()
+        .map(|file| {
+            assert_eq!(file.file.group, CaptureGroup::Generated);
+            assert!(!file.file.selected);
+            let conflict = file.conflict.as_ref();
+            (
+                file.file.path.as_str(),
+                conflict.map(|conflict| (conflict.pack_values.len(), conflict.mergeable)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        BTreeMap::from([
+            ("config/antiga.toml", Some((0, false))),
+            ("config/diferente.toml", Some((0, false))),
+            ("config/do-inicio.toml", None),
+            ("config/igual.toml", None),
+            ("config/so-no-jogo.toml", None),
+        ])
+    );
+    assert!(!view.needs_review);
+}
+
+/// acab-17: a opção apagada no pack durante o teste entra no que mudou no pack.
+#[tokio::test]
+async fn opcao_apagada_no_pack_durante_o_teste_entra_no_conflito() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(
+        "options.txt",
+        OPTIONS.replace("guiScale:0", "guiScale:3").as_bytes(),
+    );
+    fs::write(
+        lab.pack.join("options.txt"),
+        OPTIONS
+            .replace("guiScale:0\n", "")
+            .replace("renderDistance:12", "renderDistance:10"),
+    )
+    .unwrap();
+    lab.capture();
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let conflict = view.files[0].conflict.as_ref().expect("conflito");
+    let values: BTreeMap<&str, (Option<&str>, Option<&str>)> = conflict
+        .pack_values
+        .iter()
+        .map(|value| {
+            (
+                value.key.as_str(),
+                (value.before.as_deref(), value.after.as_deref()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        values,
+        BTreeMap::from([
+            ("guiScale", (Some("0"), None)),
+            ("renderDistance", (Some("12"), Some("10"))),
+        ])
+    );
+}
+
+/// acab-70: com `preserve = true` o teste começa com o `options.txt` antigo. A opção mudada no jogo
+/// que no pack já tinha outro valor entra no conflito; a que era igual nos dois lados e a que o
+/// jogo não mexeu ficam fora.
+#[tokio::test]
+async fn opcao_com_outro_valor_no_pack_antes_do_teste_entra_no_conflito() {
+    let pack = base_pack().with_preserved("options.txt", OPTIONS);
+    let lab = Lab::new(&pack).await;
+    let newer = OPTIONS
+        .replace("guiScale:0", "guiScale:2")
+        .replace("lang:en_us", "lang:pt_br");
+    pack.with_preserved("options.txt", &newer)
+        .write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.materialize().await;
+    assert_eq!(
+        fs::read(lab.game("options.txt")).unwrap(),
+        OPTIONS.as_bytes()
+    );
+    lab.baseline();
+    lab.play_write(
+        "options.txt",
+        OPTIONS
+            .replace("guiScale:0", "guiScale:3")
+            .replace("renderDistance:12", "renderDistance:16")
+            .as_bytes(),
+    );
+    lab.capture();
+    assert_only_gui_scale_differs_in_pack(&lab);
+}
+
+/// acab-70: o `options.txt` só existia na instância e foi posto no pack com o jogo aberto. A opção
+/// que o pack não tem não entra: não há valor do pack a trocar.
+#[tokio::test]
+async fn opcoes_postas_no_pack_com_o_jogo_aberto_mostram_o_valor_do_pack() {
+    let lab = Lab::new(&TestPack::default().with_file("config/a.toml", "a = 1\n")).await;
+    lab.play_write("options.txt", OPTIONS.as_bytes());
+    lab.baseline();
+    fs::write(lab.pack.join("options.txt"), "guiScale:2\n").unwrap();
+    lab.play_write(
+        "options.txt",
+        OPTIONS
+            .replace("guiScale:0", "guiScale:3")
+            .replace("renderDistance:12", "renderDistance:16")
+            .as_bytes(),
+    );
+    lab.capture();
+    assert_only_gui_scale_differs_in_pack(&lab);
+}
+
+/// O jogo mudou `guiScale` (0 → 3) e `renderDistance`; só o `guiScale` tem outro valor (2) no pack.
+fn assert_only_gui_scale_differs_in_pack(lab: &Lab) {
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.group, CaptureGroup::Options);
+    assert_eq!(view.files[0].file.options.len(), 2);
+    let conflict = view.files[0].conflict.as_ref().expect("conflito");
+    assert!(conflict.mergeable);
+    let values: Vec<_> = conflict
+        .pack_values
+        .iter()
+        .map(|value| {
+            (
+                value.key.as_str(),
+                value.before.as_deref(),
+                value.after.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(values, [("guiScale", Some("0"), Some("2"))]);
 }
 
 #[tokio::test]

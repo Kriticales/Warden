@@ -14,7 +14,7 @@
  */
 import { Link } from '@tanstack/react-router';
 import { Copy, ExternalLink, Globe, Play, Settings } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -39,6 +39,7 @@ import { commandError } from '../../lib/ipc/query';
 import { openExternal } from '../../lib/external';
 import type { HeaderSlotProps } from '../pack-editor/header/slots';
 import { useHygieneFix } from '../packs/api';
+import { startsUnchecked } from '../packs/lib/hygiene';
 import { Choice, TextField } from '../settings/components/fields';
 import {
   useGithubSetup,
@@ -75,9 +76,27 @@ export function PublishHost({ packId, pack }: HeaderSlotProps) {
       : (document.getElementById('historico-publicacao') ??
         document.querySelector<HTMLElement>('header.packhead .packhead__actions button'));
 
-  const finish = (published: Published) => {
-    setResult(published);
+  // O Radix não avisa (`onOpenChange`) quando quem fecha é o app: todo caminho de fechar passa
+  // por aqui, para o erro desta vez não reaparecer na próxima. Com um envio em andamento, limpar
+  // faria perder o resultado dele.
+  const closeFlow = () => {
+    if (!run.isPending && !retry.isPending) {
+      run.reset();
+      retry.reset();
+    }
     close();
+  };
+
+  const finish = (published: Published, version: string) => {
+    // Só uma das duas anda por vez, e ela acabou de terminar.
+    run.reset();
+    retry.reset();
+    setResult(published);
+    // "Testar agora" fecha o diálogo durante o envio: o aberto agora pode ser o de outra versão.
+    const current = usePublishStore.getState().request;
+    if (current?.packId === packId && current.version === version) {
+      close();
+    }
   };
 
   return (
@@ -86,9 +105,7 @@ export function PublishHost({ packId, pack }: HeaderSlotProps) {
         open={active}
         onOpenChange={(open) => {
           if (!open && !run.isPending) {
-            run.reset();
-            retry.reset();
-            close();
+            closeFlow();
           }
         }}
       >
@@ -101,7 +118,7 @@ export function PublishHost({ packId, pack }: HeaderSlotProps) {
             retry={retry}
             returnFocus={returnFocus}
             onPublished={finish}
-            onClose={close}
+            onClose={closeFlow}
           />
         ) : null}
       </Dialog>
@@ -138,7 +155,8 @@ interface StepsProps {
   run: RunMutation;
   retry: RetryMutation;
   returnFocus: () => HTMLElement | null;
-  onPublished: (published: Published) => void;
+  /** Publicou `version` (ou criou a Release que faltava dela). */
+  onPublished: (published: Published, version: string) => void;
   onClose: () => void;
 }
 
@@ -399,9 +417,12 @@ function PlanView({
   const { blocking, warnings } = splitFindings(plan.findings);
   const diverged = plan.remote !== null && !plan.remote.inSync;
   const repo = plan.link ? `${plan.link.repo.owner}/${plan.link.repo.name}` : '';
-  const runError = run.isError ? commandError(run.error) : null;
-  const releasePending =
-    runError?.code.domain === 'versioning' && runError.code.code === 'RELEASE_PENDING';
+  // As mutations são do pack: o erro só vale aqui se for desta versão.
+  const runError = run.isError && run.variables.version === version ? run.error : null;
+  const retryError = retry.isError && retry.variables === version ? retry.error : null;
+  const runCode = commandError(runError)?.code;
+  const releasePending = runCode?.domain === 'versioning' && runCode.code === 'RELEASE_PENDING';
+  const busy = run.isPending || retry.isPending;
 
   const publish = (replaceRemote: PublishPlan['remote'] | null) => {
     run.mutate(
@@ -411,7 +432,9 @@ function PlanView({
         replaceRemote: replaceRemote ? { expectedMain: replaceRemote.remoteMain } : null,
       },
       {
-        onSuccess: onPublished,
+        onSuccess: (published) => {
+          onPublished(published, version);
+        },
         onError: (error) => {
           const code = commandError(error)?.code;
           if (code?.domain === 'versioning' && code.code === 'REMOTE_DIVERGED') {
@@ -428,7 +451,7 @@ function PlanView({
       variant="primary"
       icon={Globe}
       loading={run.isPending}
-      disabled={plan.blocked || diverged || releasePending}
+      disabled={plan.blocked || diverged || releasePending || busy}
       onClick={() => {
         publish(null);
       }}
@@ -473,7 +496,7 @@ function PlanView({
               <Button
                 size="sm"
                 variant="danger"
-                disabled={plan.blocked || run.isPending}
+                disabled={plan.blocked || busy}
                 onClick={() => {
                   setReplacing(true);
                 }}
@@ -562,17 +585,21 @@ function PlanView({
             <p className="t-2 mt-1">{t('plano.naoVaiTexto')}</p>
           </div>
         </div>
-        {run.isError ? (
+        {runError ? (
           <ErrorPanel
             compact
-            error={run.error}
+            error={runError}
             actions={
               releasePending ? (
                 <Button
                   size="sm"
                   loading={retry.isPending}
                   onClick={() => {
-                    retry.mutate(version, { onSuccess: onPublished });
+                    retry.mutate(version, {
+                      onSuccess: (published) => {
+                        onPublished(published, version);
+                      },
+                    });
                   }}
                 >
                   {t('area.tentarDeNovo')}
@@ -581,7 +608,7 @@ function PlanView({
             }
           />
         ) : null}
-        {retry.isError ? <ErrorPanel compact error={retry.error} /> : null}
+        {retryError ? <ErrorPanel compact error={retryError} /> : null}
       </div>
       <ConfirmDialog
         open={replacing}
@@ -603,9 +630,13 @@ function PlanView({
 function BlockingFindings({ packId, findings }: { packId: PackId; findings: PublishFinding[] }) {
   const { t } = useTranslation('publicar');
   const fix = useHygieneFix();
-  const hygienePaths = findings.flatMap((finding) =>
-    finding.kind === 'hygiene' ? [finding.finding.path] : [],
+  const hygiene = findings.flatMap((finding) =>
+    finding.kind === 'hygiene' ? [finding.finding] : [],
   );
+  // Aqui não há caixas para desmarcar: mundos e capturas de tela ficam no computador. A limpeza,
+  // mesmo sem nenhum caminho, completa o .packwizignore e os tira do que vai para os jogadores.
+  const kept = hygiene.filter(startsUnchecked).map((item) => item.path);
+  const paths = hygiene.filter((item) => !startsUnchecked(item)).map((item) => item.path);
   return (
     <>
       {findings.map((finding) => {
@@ -625,20 +656,38 @@ function BlockingFindings({ packId, findings }: { packId: PackId; findings: Publ
         }
         return null;
       })}
-      {hygienePaths.length > 0 ? (
+      {hygiene.length > 0 ? (
         <div>
           <Button
             size="sm"
             loading={fix.isPending}
             onClick={() => {
               fix.mutate(
-                { packId, paths: hygienePaths },
+                { packId, paths },
                 {
                   onSuccess: (deleted) => {
-                    showToast({
-                      kind: 'ok',
-                      title: t('achado.limpo', { count: deleted.length }),
-                    });
+                    // O bloqueio vem da versão salva e continua na tela depois de limpar a pasta:
+                    // numa segunda vez, nada mais sai dela.
+                    if (deleted.length > 0) {
+                      showToast({
+                        kind: 'ok',
+                        title: t('achado.limpo', { count: deleted.length }),
+                      });
+                    } else if (kept.length === 0) {
+                      showToast({
+                        kind: 'info',
+                        title: t('achado.jaLimpo', { count: paths.length }),
+                      });
+                    }
+                    if (kept.length > 0) {
+                      showToast({
+                        kind: 'info',
+                        title: t('achado.pastasMantidas', {
+                          count: kept.length,
+                          pastas: kept.join(' e '),
+                        }),
+                      });
+                    }
                   },
                 },
               );
@@ -720,77 +769,79 @@ function WarningFinding({
 
 /** A lista de mods de um aviso da CurseForge, com "Trocar pelo Modrinth" onde existe. */
 function ModList({ packId, mods }: { packId: PackId; mods: PublishMod[] }) {
-  const { t } = useTranslation('publicar');
-  const swap = useSwapToModrinth(packId);
-  const [swapped, setSwapped] = useState<ReadonlySet<string>>(new Set());
   return (
     <ul className="publish__mods">
-      {mods.map((mod) => {
-        let detail: ReactNode;
-        if (mod.swap === null) {
-          detail = t('achado.naoExiste');
-        } else if (mod.swap.sameFile) {
-          detail = t('achado.mesmoArquivo');
-        } else {
-          detail = t('achado.outraVersao', {
-            arquivo: mod.swap.fileName,
-            versao: mod.swap.versionNumber,
-          });
-        }
-        const done = swapped.has(mod.path);
-        return (
-          <li key={mod.path} className="publish__mod t-sm">
-            <span>
-              <b>{mod.name}</b>{' '}
-              <span className="t-3">
-                · {done ? t('achado.trocado', { nome: mod.name }) : detail}
-              </span>
-            </span>
-            {mod.swap !== null && !done ? (
-              <Button
-                size="sm"
-                aria-label={t('achado.trocarNome', { nome: mod.name })}
-                loading={swap.isPending && swap.variables.items[0]?.replaces === mod.path}
-                onClick={() => {
-                  const target = mod.swap;
-                  if (target === null) {
-                    return;
-                  }
-                  swap.mutate(
-                    {
-                      items: [
-                        {
-                          source: 'modrinth',
-                          projectId: target.projectId,
-                          versionId: target.versionId,
-                          side: target.side,
-                          replaces: mod.path,
-                        },
-                      ],
-                    },
-                    {
-                      onSuccess: () => {
-                        setSwapped((current) => new Set([...current, mod.path]));
-                        showToast({ kind: 'ok', title: t('achado.trocado', { nome: mod.name }) });
-                      },
-                      onError: (error) => {
-                        showToast({
-                          kind: 'danger',
-                          title: t('achado.trocaFalhou', { nome: mod.name }),
-                          text: appErrorMessage(toAppError(error)),
-                        });
-                      },
-                    },
-                  );
-                }}
-              >
-                {t('achado.trocar')}
-              </Button>
-            ) : null}
-          </li>
-        );
-      })}
+      {mods.map((mod) => (
+        <ModRow key={mod.path} packId={packId} mod={mod} />
+      ))}
     </ul>
+  );
+}
+
+/**
+ * Um mod da lista, com a própria troca: numa mutation só para a lista, a segunda troca tomaria
+ * o lugar da primeira e o resultado dela se perderia.
+ */
+function ModRow({ packId, mod }: { packId: PackId; mod: PublishMod }) {
+  const { t } = useTranslation('publicar');
+  const swap = useSwapToModrinth(packId);
+  const target = mod.swap;
+  const done = swap.isSuccess;
+  let detail: string;
+  if (done) {
+    detail = t('achado.trocado', { nome: mod.name });
+  } else if (target === null) {
+    detail = t('achado.naoExiste');
+  } else if (target.sameFile) {
+    detail = t('achado.mesmoArquivo');
+  } else {
+    detail = t('achado.outraVersao', {
+      arquivo: target.fileName,
+      versao: target.versionNumber,
+    });
+  }
+  return (
+    <li className="publish__mod t-sm">
+      <span>
+        <b>{mod.name}</b> <span className="t-3">· {detail}</span>
+      </span>
+      {target !== null && !done ? (
+        <Button
+          size="sm"
+          aria-label={t('achado.trocarNome', { nome: mod.name })}
+          loading={swap.isPending}
+          onClick={() => {
+            swap.mutate(
+              {
+                items: [
+                  {
+                    source: 'modrinth',
+                    projectId: target.projectId,
+                    versionId: target.versionId,
+                    side: target.side,
+                    replaces: mod.path,
+                  },
+                ],
+              },
+              {
+                onSuccess: () => {
+                  showToast({ kind: 'ok', title: t('achado.trocado', { nome: mod.name }) });
+                },
+                onError: (error) => {
+                  showToast({
+                    kind: 'danger',
+                    title: t('achado.trocaFalhou', { nome: mod.name }),
+                    text: appErrorMessage(toAppError(error)),
+                  });
+                },
+              },
+            );
+          }}
+        >
+          {t('achado.trocar')}
+        </Button>
+      ) : null}
+    </li>
   );
 }
 

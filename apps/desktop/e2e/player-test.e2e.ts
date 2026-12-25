@@ -161,6 +161,20 @@ async function testAsPlayer(): Promise<void> {
   });
 }
 
+/** Com o jogo aberto: quanto sobra embaixo do console e quanto a área principal rola, em px. */
+async function consoleFit(): Promise<{ gap: number; scroll: number }> {
+  await $('.run-console').waitForDisplayed();
+  return browser.execute(() => {
+    const main = document.querySelector('main#conteudo');
+    const box = document.querySelector('.run-console');
+    if (!main || !box) return { gap: Number.NaN, scroll: Number.NaN };
+    return {
+      gap: main.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom,
+      scroll: main.scrollHeight - main.clientHeight,
+    };
+  });
+}
+
 /** "Parar jogo" e o resultado "Como o jogador recebe". */
 async function stopAndReadResult() {
   await dismissToasts();
@@ -229,6 +243,11 @@ describe('Testar como o jogador recebe (L-07; T13)', function () {
       expect.stringContaining('O pack ainda não foi publicado para os jogadores'),
     );
     await screenshot('90-jogador-jogo-aberto');
+    // O console vai até o fim da área principal, sem fazer a página rolar.
+    const fit = await consoleFit();
+    expect(fit.gap).toBeGreaterThanOrEqual(0);
+    expect(fit.gap).toBeLessThanOrEqual(40);
+    expect(fit.scroll).toBeLessThanOrEqual(1);
     // A instância temporária: o pack do zero, com o Crash Assistant e sem mundos.
     const game = cleanGameDir();
     expect(game).not.toBeNull();

@@ -11,6 +11,10 @@
 //! O vigia usa o `notify` e a sua própria espera: os eventos brutos viram um conjunto de áreas
 //! e o aviso sai quando a pasta fica quieta por [`WatchConfig::debounce`] (ou, numa rajada
 //! sem fim, em [`WatchConfig::max_wait`]), para um `git pull` gerar uma recarga só.
+//!
+//! A vigilância do sistema pertence à pasta que existia quando foi criada, não ao caminho: a
+//! thread do vigia confere a pasta nas horas quietas, solta a vigilância quando ela some e cria
+//! outra quando ela volta.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -190,7 +194,6 @@ enum Message {
 
 /// Vigia da pasta de um pack. Soltar o valor para o vigia.
 pub struct PackWatcher {
-    watcher: Option<RecommendedWatcher>,
     stop: Sender<Message>,
     worker: Option<JoinHandle<()>>,
 }
@@ -218,38 +221,19 @@ impl PackWatcher {
             ));
         }
         let (sender, receiver) = mpsc::channel();
-        let roots = roots_of(root);
-        let callback_sender = sender.clone();
-        let worker_ledger = ledger.clone();
-        let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-            let Ok(event) = result else {
-                return;
-            };
-            let at = Instant::now();
-            if ledger.covers(pack, at) {
-                return;
-            }
-            let areas = areas_of(&event, &roots);
-            if !areas.is_empty() {
-                // O vigia já parou se o envio falhar: nada a fazer.
-                let _ = callback_sender.send(Message::Changed(areas));
-            }
-        })
-        .map_err(|error| watch_error(&error))?;
-        watcher
-            .watch(root, RecursiveMode::Recursive)
-            .map_err(|error| watch_error(&error))?;
-        let probe = RootProbe {
-            pack,
-            root: root.to_path_buf(),
-            ledger: worker_ledger,
+        let probe = {
+            let root = root.to_path_buf();
+            let sender = sender.clone();
+            RootProbe::start(pack, root.clone(), ledger.clone(), move || {
+                watch_root(pack, &root, ledger.clone(), sender.clone())
+            })
+            .map_err(|error| watch_error(&error))?
         };
         let worker = std::thread::Builder::new()
             .name("warden-pack-watch".into())
-            .spawn(move || run_worker(&receiver, config, &probe, &on_change))
+            .spawn(move || run_worker(&receiver, config, probe, &on_change))
             .map_err(|error| Error::new(Code::Internal, error.to_string()))?;
         Ok(Self {
-            watcher: Some(watcher),
             stop: sender,
             worker: Some(worker),
         })
@@ -258,8 +242,8 @@ impl PackWatcher {
 
 impl Drop for PackWatcher {
     fn drop(&mut self) {
-        // O vigia do sistema cai primeiro; depois a thread é avisada e espera-se por ela.
-        drop(self.watcher.take());
+        // A thread é a dona da vigilância do sistema e a solta ao terminar. O pedido tem de ser
+        // explícito: a vigilância guarda um lado do canal, que por isso nunca se fecha sozinho.
         let _ = self.stop.send(Message::Stop);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -272,6 +256,32 @@ fn watch_error(error: &notify::Error) -> Error {
         Code::Internal,
         format!("não foi possível vigiar a pasta do pack: {error}"),
     )
+}
+
+/// Cria a vigilância do sistema para a pasta que está em `root` agora.
+fn watch_root(
+    pack: PackId,
+    root: &Path,
+    ledger: WriteLedger,
+    sender: Sender<Message>,
+) -> notify::Result<RecommendedWatcher> {
+    let roots = roots_of(root);
+    let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+        let Ok(event) = result else {
+            return;
+        };
+        let at = Instant::now();
+        if ledger.covers(pack, at) {
+            return;
+        }
+        let areas = areas_of(&event, &roots);
+        if !areas.is_empty() {
+            // O vigia já parou se o envio falhar: nada a fazer.
+            let _ = sender.send(Message::Changed(areas));
+        }
+    })?;
+    watcher.watch(root, RecursiveMode::Recursive)?;
+    Ok(watcher)
 }
 
 fn roots_of(root: &Path) -> Vec<PathBuf> {
@@ -311,24 +321,74 @@ fn areas_of(event: &Event, roots: &[PathBuf]) -> BTreeSet<Area> {
     found
 }
 
-/// Dados que o vigia usa para notar sozinho que a pasta do pack sumiu ou voltou: o Windows
-/// não avisa quando a própria pasta vigiada é apagada ou renomeada.
-struct RootProbe {
+/// Acompanha a pasta do pack, que pode sumir e voltar, e é dono da vigilância do sistema (`W`)
+/// da pasta que existe agora. O Windows não avisa quando a própria pasta vigiada é apagada ou
+/// renomeada, por isso a presença é conferida.
+struct RootProbe<W, C> {
     pack: PackId,
     root: PathBuf,
     ledger: WriteLedger,
+    /// Cria a vigilância. Uma nova a cada volta da pasta, em vez de religar a antiga: o `notify`
+    /// guarda restos da pasta apagada e pode seguir a que foi renomeada.
+    connect: C,
+    watcher: Option<W>,
+    present: bool,
+    failure_logged: bool,
 }
 
-fn run_worker(
+impl<W, C: Fn() -> notify::Result<W>> RootProbe<W, C> {
+    fn start(pack: PackId, root: PathBuf, ledger: WriteLedger, connect: C) -> notify::Result<Self> {
+        let watcher = Some(connect()?);
+        Ok(Self {
+            pack,
+            root,
+            ledger,
+            connect,
+            watcher,
+            present: true,
+            failure_logged: false,
+        })
+    }
+
+    /// Confere a pasta e acerta a vigilância com ela. Devolve se é preciso reler o pack inteiro:
+    /// a pasta sumiu, voltou ou só agora pôde ser vigiada de novo. A vigilância é refeita antes
+    /// de responder, para a releitura cobrir o que mudou até ela existir, e mesmo quando quem
+    /// recriou a pasta foi o próprio Warden (caso em que não há aviso a dar).
+    fn check(&mut self) -> bool {
+        let at = Instant::now();
+        let present = self.root.is_dir();
+        let mut changed = present != self.present;
+        self.present = present;
+        if !present {
+            self.watcher = None;
+        } else if self.watcher.is_none() {
+            match (self.connect)() {
+                Ok(watcher) => {
+                    self.watcher = Some(watcher);
+                    self.failure_logged = false;
+                    changed = true;
+                }
+                // Fica para a próxima conferência; o registro sai uma vez só.
+                Err(error) if !self.failure_logged => {
+                    self.failure_logged = true;
+                    tracing::warn!(%error, "a pasta do pack voltou, mas ainda não pôde ser vigiada");
+                }
+                Err(_) => {}
+            }
+        }
+        changed && !self.ledger.covers(self.pack, at)
+    }
+}
+
+fn run_worker<W, C: Fn() -> notify::Result<W>>(
     receiver: &mpsc::Receiver<Message>,
     config: WatchConfig,
-    probe: &RootProbe,
+    mut probe: RootProbe<W, C>,
     on_change: &dyn Fn(Vec<Area>),
 ) {
     let mut pending: BTreeSet<Area> = BTreeSet::new();
     let mut first: Option<Instant> = None;
     let mut last = Instant::now();
-    let mut root_present = true;
     loop {
         let wait = match first {
             None => config.debounce,
@@ -345,16 +405,11 @@ fn run_worker(
                 first.get_or_insert(last);
             }
             Err(RecvTimeoutError::Timeout) => {
-                let now = Instant::now();
-                let present = probe.root.is_dir();
-                if present != root_present {
-                    root_present = present;
-                    if !probe.ledger.covers(probe.pack, now) {
-                        pending.extend(ALL_AREAS);
-                        first.get_or_insert(now);
-                    }
+                if probe.check() {
+                    pending.extend(ALL_AREAS);
+                    first.get_or_insert_with(Instant::now);
                 }
-                // O tempo de espera da rajada acabou (ou a pasta sumiu agora): avisa.
+                // O tempo de espera da rajada acabou (ou a pasta sumiu ou voltou agora): avisa.
                 if first.is_some() {
                     on_change(std::mem::take(&mut pending).into_iter().collect());
                     first = None;
@@ -421,6 +476,92 @@ mod tests {
         assert!(ledger.covers(pack, Instant::now() + Duration::from_secs(1)));
         drop(second);
         assert!(!ledger.covers(pack, Instant::now() + Duration::from_secs(1)));
+    }
+
+    /// Pasta de teste e quantas das próximas tentativas de vigiar devem falhar. Cada vigilância é
+    /// um clone de `alive`: a contagem de donos diz quantas estão ligadas.
+    struct Fixture {
+        dir: tempfile::TempDir,
+        alive: Arc<()>,
+        failures: Arc<Mutex<usize>>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("pack")).unwrap();
+            Self {
+                dir,
+                alive: Arc::default(),
+                failures: Arc::default(),
+            }
+        }
+
+        fn root(&self) -> PathBuf {
+            self.dir.path().join("pack")
+        }
+
+        fn probe(
+            &self,
+            pack: PackId,
+            ledger: WriteLedger,
+        ) -> RootProbe<Arc<()>, impl Fn() -> notify::Result<Arc<()>>> {
+            let alive = self.alive.clone();
+            let failures = self.failures.clone();
+            let connect = move || {
+                let mut left = failures.lock().unwrap();
+                if *left > 0 {
+                    *left -= 1;
+                    return Err(notify::Error::generic("ainda não"));
+                }
+                Ok(alive.clone())
+            };
+            RootProbe::start(pack, self.root(), ledger, connect).unwrap()
+        }
+
+        /// Vigilâncias ligadas: fora a da própria fixture e a que fica dentro de `connect`.
+        fn watching(&self) -> usize {
+            Arc::strong_count(&self.alive) - 2
+        }
+    }
+
+    #[test]
+    fn vigilancia_que_falha_na_volta_da_pasta_e_tentada_de_novo() {
+        let fixture = Fixture::new();
+        let mut probe = fixture.probe(PackId::new(), WriteLedger::default());
+        assert!(!probe.check());
+        assert_eq!(fixture.watching(), 1);
+
+        std::fs::remove_dir(fixture.root()).unwrap();
+        assert!(probe.check(), "a pasta sumiu");
+        assert_eq!(fixture.watching(), 0);
+        assert!(!probe.check());
+
+        *fixture.failures.lock().unwrap() = 2;
+        std::fs::create_dir(fixture.root()).unwrap();
+        assert!(probe.check(), "a pasta voltou");
+        assert!(!probe.check(), "outra falha não é novidade");
+        assert_eq!(fixture.watching(), 0);
+        // O que mudou enquanto ninguém vigiava só aparece com mais uma releitura.
+        assert!(probe.check(), "a vigilância voltou");
+        assert_eq!(fixture.watching(), 1);
+        assert!(!probe.check());
+    }
+
+    #[test]
+    fn pasta_recriada_pelo_warden_volta_a_ser_vigiada_sem_aviso() {
+        let fixture = Fixture::new();
+        let ledger = WriteLedger::default();
+        let pack = PackId::new();
+        let mut probe = fixture.probe(pack, ledger.clone());
+        let _scope = ledger.begin(pack);
+
+        std::fs::remove_dir(fixture.root()).unwrap();
+        assert!(!probe.check());
+        assert_eq!(fixture.watching(), 0);
+        std::fs::create_dir(fixture.root()).unwrap();
+        assert!(!probe.check());
+        assert_eq!(fixture.watching(), 1);
     }
 
     #[test]

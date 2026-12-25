@@ -5,13 +5,15 @@
  * aviso de quem assume o Sculk ao remover a chave do provedor em uso e o aviso da migração do
  * `.env` antigo.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { App, createQueryClient } from '../../../app/App';
 import type { SecretsStatus } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { deferred, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { fakeAiHandlers, type FakeAiState } from '../ai/testing';
@@ -38,8 +40,13 @@ function setup(
   return { backend, fake };
 }
 
-async function openKeys(search = '') {
-  renderApp(`/configuracoes/chaves${search}`);
+async function openKeys(search = '', queryClient = createQueryClient()) {
+  render(
+    <App
+      history={createMemoryHistory({ initialEntries: [`/configuracoes/chaves${search}`] })}
+      queryClient={queryClient}
+    />,
+  );
   await screen.findByRole('heading', { level: 1, name: 'Chaves e contas' }, FIRST_PAINT);
   return screen.findByRole('navigation', { name: 'Chaves' });
 }
@@ -286,6 +293,138 @@ describe('Chaves e contas (ADR-0069)', () => {
         /As 2 chaves que estavam no arquivo \.env foram levadas para o cofre e conferidas/,
       ),
     ).toBeDefined();
+  });
+
+  it('sem clicar na lista, a chave aberta continua a mesma quando o teste dela dá certo', async () => {
+    setup({ secrets: { ...noSecrets(), github: true }, checks: { github: 'refused' } });
+    const user = userEvent.setup();
+    await openKeys();
+    await user.click(within(detail('GitHub')).getByRole('button', { name: 'Testar de novo' }));
+    expect(
+      await within(screen.getByTestId('chave-github')).findByText('Funcionando'),
+    ).toBeDefined();
+    expect(within(detail('GitHub')).getByText(/^Funcionando: testad[ao] /)).toBeDefined();
+  });
+
+  it('outra chave recusada no "Testar todas" não troca a tela nem apaga o que está sendo digitado', async () => {
+    const answer = deferred<null>();
+    const { backend } = setup(
+      { secrets: { ...noSecrets(), gemini: true } },
+      {},
+      {
+        secrets_test: async () => {
+          await answer.promise;
+          backend.state.checks = { gemini: 'refused' };
+          return ipcError(makeAppError({ domain: 'ai', code: 'KEY_INVALID' }));
+        },
+      },
+    );
+    const user = userEvent.setup();
+    await openKeys();
+    await user.click(screen.getByRole('button', { name: 'Testar todas' }));
+    await user.type(within(detail('CurseForge')).getByLabelText('Chave da CurseForge'), 'abc');
+    answer.resolve(null);
+    expect(await within(screen.getByTestId('chave-gemini')).findByText('Recusada')).toBeDefined();
+    expect(within(detail('CurseForge')).getByLabelText('Chave da CurseForge')).toHaveProperty(
+      'value',
+      'abc',
+    );
+  });
+
+  describe('o que o Adicionar guardou', () => {
+    const SEARCH = ['pack', 'p1', 'inventory', 'search'];
+
+    /** Um cliente com uma busca de Adicionar já respondida, como quem veio de lá. */
+    function clientWithSearch() {
+      const queryClient = createQueryClient();
+      queryClient.setQueryData(SEARCH, { warnings: ['keyMissing'] });
+      return { queryClient, stale: () => queryClient.getQueryState(SEARCH)?.isInvalidated };
+    }
+
+    it('salvar a chave da CurseForge faz o Adicionar pedir de novo', async () => {
+      // Um teste que não termina: só a gravação pode ter marcado a busca como velha.
+      setup({}, {}, { secrets_test: () => deferred<null>().promise });
+      const { queryClient, stale } = clientWithSearch();
+      const user = userEvent.setup();
+      await openKeys('', queryClient);
+      expect(stale()).toBe(false);
+      await user.type(within(detail('CurseForge')).getByLabelText('Chave da CurseForge'), CF_KEY);
+      await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => {
+        expect(stale()).toBe(true);
+      });
+    });
+
+    it('remover a chave da CurseForge faz o Adicionar pedir de novo', async () => {
+      setup({ secrets: { ...noSecrets(), curseforge: true } });
+      const { queryClient, stale } = clientWithSearch();
+      const user = userEvent.setup();
+      await openKeys('', queryClient);
+      await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Remover' }));
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Remover chave' }));
+      await waitFor(() => {
+        expect(stale()).toBe(true);
+      });
+    });
+
+    it('testar a chave da CurseForge, mesmo recusada, faz o Adicionar pedir de novo; a de outro serviço, não', async () => {
+      setup({
+        secrets: { ...noSecrets(), curseforge: true, github: true },
+        answers: { curseforge: { domain: 'curseforge', code: 'KEY_INVALID' } },
+      });
+      const { queryClient, stale } = clientWithSearch();
+      const user = userEvent.setup();
+      await openKeys('?chave=github', queryClient);
+      await user.click(within(detail('GitHub')).getByRole('button', { name: 'Testar' }));
+      expect(
+        await within(screen.getByTestId('chave-github')).findByText('Funcionando'),
+      ).toBeDefined();
+      expect(stale()).toBe(false);
+      await user.click(screen.getByTestId('chave-curseforge'));
+      await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Testar' }));
+      await waitFor(() => {
+        expect(stale()).toBe(true);
+      });
+    });
+
+    it('levar as chaves do .env para o cofre faz o Adicionar pedir de novo', async () => {
+      setup({
+        migration: {
+          kind: 'failed',
+          error: makeAppError({ domain: 'secrets', code: 'ENV_MIGRATION_FAILED' }),
+        },
+      });
+      const { queryClient, stale } = clientWithSearch();
+      const user = userEvent.setup();
+      await openKeys('', queryClient);
+      await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+      await waitFor(() => {
+        expect(stale()).toBe(true);
+      });
+    });
+  });
+
+  it('QUALITY §9: depois de salva, a chave digitada não fica na memória do TanStack Query', async () => {
+    const { backend } = setup();
+    const queryClient = createQueryClient();
+    const user = userEvent.setup();
+    await openKeys('', queryClient);
+    await user.type(within(detail('CurseForge')).getByLabelText('Chave da CurseForge'), CF_KEY);
+    await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Salvar' }));
+    expect(
+      await within(screen.getByTestId('chave-curseforge')).findByText('Funcionando'),
+    ).toBeDefined();
+    expect(backend.callsOf('secrets_set')).toHaveLength(1);
+    // Só a contagem: uma falha deste teste não pode imprimir a chave.
+    const copies = () =>
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .filter((mutation) => JSON.stringify(mutation.state).includes(CF_KEY)).length;
+    await waitFor(() => {
+      expect(copies()).toBe(0);
+    });
   });
 
   it('passa no axe (chaves em vários estados)', async () => {

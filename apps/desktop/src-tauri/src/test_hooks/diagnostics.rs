@@ -18,6 +18,7 @@ use warden_launcher::outcome::Outcome;
 
 use super::{ExitContext, HookContext, TestHooks};
 use crate::commands::diagnostics::crash::{self, CrashRequest};
+use crate::commands::diagnostics::input::CheckTarget;
 use crate::commands::diagnostics::report::{CheckPass, DiagnosticsReport};
 use crate::error::{AppError, AppErrorCode};
 
@@ -55,11 +56,13 @@ impl DiagnosticsHooks {
         step: &str,
     ) -> Result<(), AppError> {
         context.operation.stage(stage, label);
+        let target = CheckTarget::of_test(context.dirs, context.mode, context.profile);
         let report = context
             .operation
-            .run_cancellable(crate::commands::diagnostics::check(
+            .run_cancellable(crate::commands::diagnostics::check_test(
                 context.state,
                 context.pack_id,
+                &target,
                 pass,
                 Some(context.operation),
             ))

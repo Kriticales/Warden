@@ -11,6 +11,7 @@ warden-core.workspace = true
 # Só o módulo `hash`: o murmur2 da CurseForge mora na P1-01 e é reaproveitado sem cópia.
 warden-packwiz.workspace = true
 bytes.workspace = true
+flate2.workspace = true
 governor.workspace = true
 hex.workspace = true
 httpdate.workspace = true

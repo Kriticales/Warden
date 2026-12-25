@@ -2,13 +2,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use warden_core::PackId;
-use warden_project::watch::{Area, PackWatcher, WatchConfig, WriteLedger};
+use warden_project::watch::{ALL_AREAS, Area, PackWatcher, WatchConfig, WriteLedger};
 
 /// Limite do CA-T05-01.
 const WITHIN: Duration = Duration::from_secs(2);
@@ -36,6 +37,20 @@ fn pack_dir() -> tempfile::TempDir {
     fs::write(dir.path().join("pack.toml"), "name = \"a\"\n").unwrap();
     fs::write(dir.path().join("config/a.toml"), "x = 1\n").unwrap();
     dir
+}
+
+/// Espera, por até [`WITHIN`], que os avisos somem todas as áreas. O sistema pode contar os
+/// arquivos apagados antes da pasta: vale o que chegar no prazo.
+fn wait_for_all_areas(receiver: &Receiver<Vec<Area>>) {
+    let deadline = Instant::now() + WITHIN;
+    let mut seen = BTreeSet::new();
+    while seen.len() < ALL_AREAS.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(areas) = receiver.recv_timeout(left) else {
+            panic!("faltou área nos avisos: {seen:?}");
+        };
+        seen.extend(areas);
+    }
 }
 
 #[test]
@@ -121,21 +136,31 @@ fn a05_pasta_do_pack_apagada_avisa_todas_as_areas() {
 
     fs::remove_dir_all(&root).unwrap();
 
-    // O sistema pode contar os arquivos apagados antes da pasta: vale o que chegar em 2 s.
-    let deadline = Instant::now() + WITHIN;
-    let mut seen = Vec::new();
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let Ok(areas) = receiver.recv_timeout(left) else {
-            break;
-        };
-        seen.extend(areas);
-        if seen.contains(&Area::History) && seen.contains(&Area::Configs) {
-            break;
-        }
-    }
-    for area in [Area::Inventory, Area::Configs, Area::Meta, Area::History] {
-        assert!(seen.contains(&area), "faltou {area:?}: {seen:?}");
-    }
+    wait_for_all_areas(&receiver);
+}
+
+#[test]
+fn a05_pasta_do_pack_recriada_volta_a_ser_vigiada() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pack");
+    fs::create_dir_all(root.join("config")).unwrap();
+    // A pasta nova é montada ao lado e entra pronta no lugar, como num clone já terminado.
+    let restored = dir.path().join("restaurada");
+    fs::create_dir_all(restored.join("config")).unwrap();
+    fs::write(restored.join("config/a.toml"), "x = 1\n").unwrap();
+    let (_watcher, receiver, _) = start(&root, &WriteLedger::default());
+
+    fs::remove_dir_all(&root).unwrap();
+    // Histórico só entra no aviso quando a própria pasta sumiu: o vigia já notou a ausência.
+    wait_for_all_areas(&receiver);
+    fs::rename(&restored, &root).unwrap();
+    wait_for_all_areas(&receiver);
+    fs::write(root.join("config/a.toml"), "x = 2\n").unwrap();
+
+    let areas = receiver
+        .recv_timeout(WITHIN)
+        .expect("a edição na pasta recriada não gerou aviso em 2 s");
+    assert_eq!(areas, [Area::Configs]);
 }
 
 #[test]

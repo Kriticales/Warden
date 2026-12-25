@@ -297,6 +297,9 @@ impl MojangRuntimeClient {
             }
         }
         let semaphore = Arc::new(Semaphore::new(PARALLEL_DOWNLOADS));
+        // Os downloads rodam em tarefas filhas, que não têm a trava do pack de quem as cria
+        // (ADR-0078): o aviso sai daqui.
+        warden_core::lock_watch::waiting(warden_core::lock_watch::Wait::Network, "java.runtime");
         let mut tasks = JoinSet::new();
         for (name, entry) in entries {
             let ManifestEntry::File {
@@ -474,6 +477,38 @@ mod tests {
             manifest_url: warden_http::parse_url("https://example.invalid/m.json").unwrap(),
             manifest_sha1: "0".repeat(40),
         }
+    }
+
+    /// ADR-0078: os arquivos baixam em tarefas filhas; o aviso ao detector da trava do pack sai
+    /// antes delas. O pedido já nasce cancelado: não usa a rede.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn download_com_a_trava_do_pack_na_mao_e_acusado() {
+        use warden_core::lock_watch::{self, Access};
+
+        let http = HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let client = MojangRuntimeClient::new(http).unwrap();
+        let entries = BTreeMap::from([(
+            "bin/java".to_owned(),
+            ManifestEntry::File {
+                url: warden_http::parse_url("https://example.invalid/java").unwrap(),
+                sha1: "0".repeat(40),
+                size: 1,
+                executable: true,
+            },
+        )]);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let dir = tempfile::tempdir().unwrap();
+        let pack = warden_core::PackId::new();
+        let _hold = lock_watch::hold(pack, Access::Read, std::panic::Location::caller());
+        client
+            .download_all(&entries, dir.path(), &warden_core::NoProgress, &cancel)
+            .await
+            .unwrap_err();
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, "java.runtime");
     }
 
     #[test]

@@ -9,9 +9,9 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { HistoryView } from '../../lib/ipc/bindings';
+import type { HistoryView, SavedVersion } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
@@ -108,6 +108,24 @@ describe('Histórico (T17)', () => {
     expect(saved.getByRole('button', { name: 'Marcar como versão final' })).toBeDefined();
 
     expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('uma versão em que só ajustes de mods mudaram diz quantos, e não "Sem mudanças registradas"', async () => {
+    await openHistory(
+      makeHistory({
+        lastVersion: '1.1.0',
+        versions: [
+          makeSavedVersion('1.1.0', {
+            message: '### Mods ajustados\n- JEI (ajustes do item)\n- Create (ajustes do item)\n',
+          }),
+          makeSavedVersion('1.0.0', {
+            message: '### Mods ajustados\n- JEI (ajustes do item)\n',
+          }),
+        ],
+      }),
+    );
+    expect(within(item('1.1.0')).getByText('2 ajustados')).toBeDefined();
+    expect(within(item('1.0.0')).getByText('1 ajustado')).toBeDefined();
   });
 
   it('o espaço da publicação explica como os jogadores recebem, sem publicar nada', async () => {
@@ -620,6 +638,35 @@ describe('Salvar versão (T16)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Salvar versão 1.5.0' }));
     expect(await within(dialog).findByText(/Nada mudou desde a última versão salva/)).toBeDefined();
     expect(screen.queryByRole('dialog', { name: /^Versão 1\.5\.0 salva/ })).toBeNull();
+  });
+
+  it('durante o salvamento, Esc e o X não fecham o diálogo; se falhar, as notas continuam lá', async () => {
+    const saving = deferred<SavedVersion>();
+    const { user, dialog, backend } = await openSave(makeSavePreview(), {
+      version_save: () => saving.promise,
+    });
+    await within(dialog).findByLabelText('Número da versão');
+    await user.type(within(dialog).getByLabelText(/^Notas/), 'Mochilas novas');
+    await waitSavable(dialog, '1.5.0');
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar versão 1.5.0' }));
+    await waitFor(() => {
+      expect(backend.callsOf('version_save')).toHaveLength(1);
+    });
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Salvar versão' })).not.toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog', { name: 'Salvar versão' })).not.toBeNull();
+
+    saving.fail(makeAppError({ domain: 'versioning', code: 'NOTHING_CHANGED' }));
+    expect(await within(dialog).findByText(/Nada mudou desde a última versão salva/)).toBeDefined();
+    expect(within(dialog).getByLabelText(/^Notas/)).toHaveProperty('value', 'Mochilas novas');
+
+    // Terminado o salvamento, fechar volta a funcionar.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Salvar versão' })).toBeNull();
+    });
   });
 
   it('notas longas demais dizem o limite e impedem salvar', async () => {

@@ -703,15 +703,12 @@ struct InstallerOutput {
     tail: String,
 }
 
-/// Roda `java -jar <instalador> --installServer` na pasta do servidor, com a saída guardada
-/// em `installer-output.log` (o fim dela vai para o erro).
-async fn run_installer(
-    java: &Path,
-    installer: &str,
-    dir: &Path,
-    cancel: &CancellationToken,
-) -> Result<InstallerOutput> {
+/// O comando `java -jar <instalador> --installServer`, na pasta do servidor.
+fn installer_command(java: &Path, installer: &str, dir: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(java);
+    for name in warden_java::JAVA_ENV_OVERRIDES {
+        command.env_remove(name);
+    }
     command
         .arg("-jar")
         .arg(installer)
@@ -723,12 +720,25 @@ async fn run_installer(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
-    let mut child = command.spawn().map_err(|source| {
-        Error::Process(warden_launcher::Error::LaunchFailed {
-            program: java.to_path_buf(),
-            source,
-        })
-    })?;
+    command
+}
+
+/// Roda `java -jar <instalador> --installServer` na pasta do servidor, com a saída guardada
+/// em `installer-output.log` (o fim dela vai para o erro).
+async fn run_installer(
+    java: &Path,
+    installer: &str,
+    dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<InstallerOutput> {
+    let mut child = installer_command(java, installer, dir)
+        .spawn()
+        .map_err(|source| {
+            Error::Process(warden_launcher::Error::LaunchFailed {
+                program: java.to_path_buf(),
+                source,
+            })
+        })?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let collect = async {
@@ -911,6 +921,20 @@ mod tests {
                 file: format!("libraries/net/minecraftforge/forge/1.20.1-47.3.0/{name}")
             })
         );
+    }
+
+    #[test]
+    fn opcoes_de_java_do_sistema_nao_chegam_ao_instalador() {
+        let command = installer_command(Path::new("java"), "x-installer.jar", Path::new("."));
+        for name in warden_java::JAVA_ENV_OVERRIDES {
+            assert!(
+                command
+                    .as_std()
+                    .get_envs()
+                    .any(|(key, value)| key == name && value.is_none()),
+                "{name}"
+            );
+        }
     }
 
     #[test]

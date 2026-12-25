@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_opener::OpenerExt as _;
 use warden_core::PackId;
 use warden_diagnostics::{RedactionProfile, Redactor};
-use warden_secrets::Secrets;
+use warden_secrets::{SecretKind, Secrets};
 
 use crate::commands::app::{AppInfo, Platform, app_info};
 use crate::commands::inventory::pack_root;
@@ -263,14 +263,16 @@ pub(crate) fn redactor(player: &str, secrets: &Secrets) -> Redactor {
     if !player.trim().is_empty() {
         profile = profile.with_player(player);
     }
-    match secrets.current_values() {
-        Ok(secrets) => {
-            for secret in &secrets {
-                profile = profile.with_secret(secret);
+    // Uma por uma: a que não puder ser lida não tira as outras da redação.
+    for kind in SecretKind::ALL {
+        match secrets.get(kind) {
+            Ok(Some(secret)) => profile = profile.with_secret(&secret),
+            Ok(None) => {}
+            // Os formatos conhecidos de chave continuam redigidos pelas regras fixas.
+            Err(error) => {
+                tracing::warn!(%error, ?kind, "relato: chave do cofre não lida para a redação");
             }
         }
-        // Os formatos conhecidos de chave continuam redigidos pelas regras fixas.
-        Err(error) => tracing::warn!(%error, "relato: chaves do cofre não lidas para a redação"),
     }
     Redactor::new(profile)
 }
@@ -824,6 +826,31 @@ mod tests {
             .redact(&format!("{VAULT_VALUE} e Steve_42 entraram"))
             .text;
         assert_eq!(text, "<segredo> e <jogador> entraram");
+    }
+
+    /// A CurseForge vem antes do Gemini na leitura e o GitHub vem depois: a chave ilegível do
+    /// meio não pode descartar nenhuma das duas.
+    #[test]
+    fn chave_ilegivel_no_cofre_nao_tira_as_outras_da_redacao() {
+        const OTHER_VALUE: &str = "outro-valor-do-cofre-456";
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::state::tests::test_state(dir.path());
+        for (kind, value) in [
+            (SecretKind::Curseforge, VAULT_VALUE),
+            (SecretKind::Github, OTHER_VALUE),
+        ] {
+            state
+                .secrets
+                .set(kind, &SecretString::from(value.to_owned()))
+                .unwrap();
+        }
+        let vault = dir.path().join("cofre-de-teste");
+        std::fs::write(vault.join(SecretKind::Gemini.account()), [0xff]).unwrap();
+        assert!(state.secrets.get(SecretKind::Gemini).is_err());
+        let text = redactor("", &state.secrets)
+            .redact(&format!("{VAULT_VALUE} e {OTHER_VALUE} no log"))
+            .text;
+        assert_eq!(text, "<segredo> e <segredo> no log");
     }
 
     #[test]

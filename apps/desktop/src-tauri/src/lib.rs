@@ -22,9 +22,12 @@ mod error;
 pub mod events;
 mod img_protocol;
 mod key_checks;
+#[cfg(test)]
+mod lock_rule_tests;
 pub mod locks;
 pub mod logging;
 pub mod operations;
+mod pack_sync;
 mod server_session;
 pub mod settings;
 pub mod state;

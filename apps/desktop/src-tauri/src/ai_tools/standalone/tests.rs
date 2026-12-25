@@ -9,8 +9,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use warden_ai::conversation::{AiSymptom, ConversationOrigin, PasteSite};
 use warden_ai::evidence::ClaimStatus;
+use warden_ai::providers::AiProvider;
 use warden_ai::tools::{AiPermissions, ToolSource as _};
 use warden_core::CancellationToken;
+use warden_secrets::SecretKind;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -18,11 +20,15 @@ use super::{
     LINK_TIMEOUT, PasteBases, PasteLink, STANDALONE_DIR, StandaloneTools, TEST_BASES, fetch,
     parse_link, registry,
 };
-use crate::ai_tools::tests::{Setup, calls, setup};
+use crate::ai_tools::tests::{
+    MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE,
+    PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, last_user_text, no_conclusion,
+    set_player, set_player_name, setup,
+};
 use crate::commands::ai::{
-    AiStandalonePreviewRequest, AiStandaloneSource, remember_pick, standalone_delete_impl,
-    standalone_get_impl, standalone_list_impl, standalone_preview_impl, standalone_run_impl,
-    standalone_start_impl,
+    AiStandalonePreviewRequest, AiStandaloneSource, provider_set_impl, remember_pick,
+    standalone_delete_impl, standalone_get_impl, standalone_list_impl, standalone_preview_impl,
+    standalone_run_impl, standalone_send_impl, standalone_start_impl,
 };
 use crate::error::{AppError, AppErrorCode, ErrorCode};
 use crate::state::tests::test_state;
@@ -559,6 +565,106 @@ async fn ca_t14_29_busca_de_issues_so_com_a_permissao() {
     assert!(step.external.is_none(), "nada foi pedido ao GitHub");
     // Fora a IA, só o pedido do texto do link saiu.
     assert_eq!(paste.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn perguntas_sem_pack_vao_e_ficam_guardadas_sem_dados_pessoais() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let mut first = request("https://mclo.gs/abc123");
+    first.note = Some(PERSONAL_QUESTION.to_owned());
+    let preview = standalone_preview_impl(&setup.state, first).await.unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    let run = || standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}));
+    run().await.unwrap();
+    standalone_send_impl(&setup.state, &id, PERSONAL_QUESTION, None).unwrap();
+    run().await.unwrap();
+
+    let sent = generated(&setup);
+    assert_eq!(sent.len(), 2);
+    assert_clean("os pedidos à IA", &sent.concat());
+    let dir = setup.state.paths.data_dir().join("ai").join(STANDALONE_DIR);
+    let saved = std::fs::read_to_string(dir.join(format!("{id}.json"))).unwrap();
+    assert_clean("o arquivo da conversa", &saved);
+    // O que a tela mostra é o que foi enviado.
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    let note = view.note.unwrap();
+    assert_markers(&note);
+    assert!(last_user_text(&sent[0]).contains(&note), "{note}");
+    assert_markers(&view.turns[1].question);
+    assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// O consentimento e a nota guardada de uma conversa sobre um link com `log`.
+async fn link_preview_and_note(setup: &Setup, log: &str, note: &str) -> (String, String) {
+    let paste = MockServer::start().await;
+    Mock::given(path("/1/raw/abc123"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(log))
+        .mount(&paste)
+        .await;
+    use_bases(&paste);
+    let mut first = request("https://mclo.gs/abc123");
+    first.note = Some(note.to_owned());
+    let preview = standalone_preview_impl(&setup.state, first).await.unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    (preview.text, view.note.unwrap())
+}
+
+/// O log revela um jogador que não é o das Configurações, numa linha que não entra no trecho.
+#[tokio::test]
+async fn nome_que_so_o_log_do_link_revela_some_do_que_a_pessoa_contou() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let (text, note) = link_preview_and_note(&setup, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE).await;
+    assert!(!text.contains("Outro_Nome"), "{text}");
+    assert!(text.contains(OTHER_PLAYER_CLEAN), "{text}");
+    assert_eq!(note, OTHER_PLAYER_CLEAN);
+}
+
+/// O nome do jogador é a palavra do próprio marcador, e o trecho do log já chega redigido.
+#[tokio::test]
+async fn texto_inicial_sem_pack_nao_redige_os_proprios_marcadores() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player_name(&setup.state, "jogador");
+    let (text, note) = link_preview_and_note(&setup, MARKER_LOG, MARKER_NOTE).await;
+    assert!(!text.contains("<<"), "{text}");
+    assert!(text.contains("ERROR]: <jogador> caiu"), "{text}");
+    assert!(text.contains(MARKER_CLEAN), "{text}");
+    assert_eq!(note, MARKER_CLEAN);
+}
+
+/// "Tentar de novo" com outro motivo de falha: a pergunta mostra o de agora.
+#[tokio::test]
+async fn tentar_de_novo_sem_pack_mostra_o_motivo_desta_tentativa() {
+    let setup = setup(Box::new(|_, _| unreachable!("sem chave, nada vai à IA"))).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let preview = standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+        .await
+        .unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    setup.state.secrets.remove(SecretKind::Gemini).unwrap();
+    for (active, domain, code) in [
+        (AiProvider::Openai, "ai", "PROVIDER_KEY_MISSING"),
+        (AiProvider::Gemini, "secrets", "NOT_CONFIGURED"),
+    ] {
+        provider_set_impl(&setup.state, active).unwrap();
+        standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+        let view = standalone_get_impl(&setup.state, &id).unwrap();
+        let failure = view.turns[0].failure.as_ref().unwrap();
+        assert_eq!(
+            (failure.domain.as_str(), failure.code.as_str()),
+            (domain, code)
+        );
+    }
 }
 
 #[tokio::test]

@@ -313,6 +313,15 @@ fn classes_com_cabecalho_ruim_ou_curto_sao_ignoradas() {
     );
     assert_eq!(meta.class_version.map(|v| v.major), Some(52));
     assert_eq!(meta.max_class_version.map(|v| v.major), Some(65));
+    // O `module-info.class` da raiz não é código do mod: o Java 8 nem o lê.
+    let meta = read(
+        &JarBuilder::new()
+            .class("a/A.class", 52)
+            .class("module-info.class", 53)
+            .build(),
+    );
+    assert_eq!(meta.class_version.map(|v| v.major), Some(52));
+    assert_eq!(meta.max_class_version, None);
 }
 
 #[test]
@@ -416,6 +425,104 @@ fn profundidade_e_orcamento_de_embutidos() {
     )
     .expect("lido");
     assert!(tight.walk().len() < 7, "o orçamento total corta a descida");
+}
+
+/// O embutido recusado também foi descompactado até o limite: gasta o orçamento como os lidos.
+#[test]
+fn embutido_recusado_gasta_o_orcamento() {
+    let valid = JarBuilder::new()
+        .file("fabric.mod.json", fabric_mod_json("valido", "1", &[]))
+        .build();
+    assert!(valid.len() < 1024, "cabe no limite: {}", valid.len());
+    let read_after = |refused: &[&str]| {
+        let mut paths = refused.to_vec();
+        paths.push("META-INF/jars/valido.jar");
+        let mut top = JarBuilder::new().file("fabric.mod.json", fabric_mod_json("x", "1", &paths));
+        for path in refused {
+            top = top.file(path, [0u8; 4096]);
+        }
+        let top = top.stored("META-INF/jars/valido.jar", &valid).build();
+        let limits = Limits {
+            max_nested_jar_bytes: 1024,
+            max_total_nested_bytes: 2048,
+            ..Limits::default()
+        };
+        read_jar_bytes(&top, &limits).expect("lido")
+    };
+
+    let exhausted = read_after(&["a.jar", "b.jar", "c.jar", "d.jar"]);
+    let last = exhausted.nested.last().expect("o embutido válido");
+    assert_eq!(last.metadata, None, "o orçamento já acabou");
+    let codes: Vec<_> = exhausted.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, [WarningCode::UnreadableNestedJar; 5]);
+
+    // Um recusado só gasta a parte dele, e o seguinte ainda é lido.
+    let left = read_after(&["a.jar"]);
+    let last = left.nested.last().expect("o embutido válido");
+    assert!(last.metadata.is_some(), "sobra orçamento");
+}
+
+/// O embutido que falha no fim da descompressão (CRC-32 errado) já foi descompactado inteiro.
+#[test]
+fn embutido_corrompido_gasta_o_que_descompactou() {
+    let valid = JarBuilder::new()
+        .file("fabric.mod.json", fabric_mod_json("valido", "1", &[]))
+        .build();
+    let marker = b"conteudo-que-sera-corrompido";
+    let mut content = marker.to_vec();
+    content.resize(1000, b'x');
+    let mut top = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("x", "1", &["ruim.jar", "valido.jar"]),
+        )
+        .stored("ruim.jar", &content)
+        .stored("valido.jar", &valid)
+        .build();
+    let at = top
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("conteúdo sem compressão");
+    top[at] ^= 0xFF;
+    let read_with = |total: usize| {
+        let limits = Limits {
+            max_total_nested_bytes: u64::try_from(total).expect("cabe"),
+            ..Limits::default()
+        };
+        let meta = read_jar_bytes(&top, &limits).expect("lido");
+        assert_eq!(meta.nested[0].metadata, None);
+        meta.nested[1].metadata.is_some()
+    };
+    assert!(!read_with(1000 + valid.len() - 1), "falta 1 byte");
+    assert!(read_with(1000 + valid.len()), "cabem os dois");
+}
+
+/// Faixa absurda num `mods.toml` vira um aviso curto; o resto do jar continua sendo lido.
+#[test]
+fn faixa_maven_absurda_vira_aviso_curto() {
+    for range in [
+        format!("[{}1,)", "1-".repeat(1_000_000)),
+        "[1],".repeat(20_000),
+    ] {
+        let jar = JarBuilder::new()
+            .file(
+                "META-INF/mods.toml",
+                format!(
+                    "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"x\"\n\
+                     [[mods]]\nmodId=\"hostil\"\nversion=\"1.0\"\n\
+                     [[dependencies.hostil]]\nmodId=\"minecraft\"\nmandatory=true\n\
+                     versionRange=\"{range}\"\n"
+                ),
+            )
+            .build();
+        let meta = read(&jar);
+        assert_eq!(meta.mods[0].id, "hostil");
+        let [warning] = meta.warnings.as_slice() else {
+            panic!("um aviso só, e não {}", meta.warnings.len());
+        };
+        assert_eq!(warning.code, WarningCode::InvalidVersionRange);
+        assert!(warning.detail.len() < 1000, "{}", warning.detail.len());
+    }
 }
 
 #[test]

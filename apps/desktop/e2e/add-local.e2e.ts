@@ -40,6 +40,7 @@ import { seriousViolationSummaries } from './axe';
 import { DIRECT_LINK, directJar, fabricJar, sodiumJar } from './mock-server/jars';
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { openAddPage } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -156,12 +157,7 @@ async function openPack(folder: string, title: string): Promise<void> {
   await $('[role="dialog"]').$('h2=Abrir pack').waitForDisplayed();
   await $('button=Abrir pack').click();
   await $(`h1=${title}`).waitForDisplayed({ timeout: 60_000 });
-  await $('h1=Mods').waitForDisplayed();
-  // Enquanto a lista carrega, o "Adicionar" do cabeçalho é outro elemento, trocado quando a
-  // lista chega: um clique que cai nessa troca se perde. Clica com a lista já na tela.
-  await $('tr.modrow').waitForDisplayed({ timeout: 30_000 });
-  await $('a=Adicionar').click();
-  await $('h1=Adicionar ao pack').waitForDisplayed();
+  await openAddPage(folder);
 }
 
 async function chooseFiles(...paths: string[]): Promise<void> {

@@ -7,7 +7,7 @@
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AddResult, Inventory, ModpackContents, ModpackMod } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
@@ -19,6 +19,19 @@ import { sendOnChannel } from '../../test/test.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeNode, makePage, makePlan, makeResult, ref } from '../add.fixtures';
 import { choicesFor, countByState, modState, visibleMods } from './model';
+
+/** Quantas vezes o alvo do pack foi escrito: na lista de um modpack, uma vez por linha. */
+const rendered = vi.hoisted(() => ({ rows: 0 }));
+vi.mock(import('../common/text'), async (original) => {
+  const text = await original();
+  return {
+    ...text,
+    useTargetText: (target) => {
+      rendered.rows += 1;
+      return text.useTargetText(target);
+    },
+  };
+});
 
 const PACK = { minecraft: '1.21.1', loader: 'neoforge', loaderVersion: '21.1.77' };
 
@@ -382,6 +395,60 @@ describe('Tipo = Modpacks', () => {
     await waitFor(() => {
       expect(cancelled()).toEqual(['01J9ZQ00000000000000000001', '01J9ZQ00000000000000000002']);
     });
+  });
+
+  it('marcar um mod redesenha só a linha dele; digitar na busca não redesenha nenhuma', async () => {
+    const mods = Array.from({ length: 30 }, (_, index) =>
+      mod(`Mod ${String(index)}`, 'compatible', { key: `modrinth:M${String(index)}` }),
+    );
+    const { url } = setup({ modpack_contents: () => makeContents({ mods }) });
+    const panel = await openCreatePlus(url);
+    const box = await within(panel).findByRole('checkbox', { name: 'Selecionar Mod 7' });
+    rendered.rows = 0;
+    await userEvent.click(box);
+    expect((box as HTMLInputElement).checked).toBe(true);
+    expect(rendered.rows).toBe(1);
+
+    const field = screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' });
+    await userEvent.click(field);
+    rendered.rows = 0;
+    await userEvent.keyboard('a');
+    expect((field as HTMLInputElement).value).toBe('a');
+    expect(rendered.rows).toBe(0);
+  });
+
+  it('releitura com erro: a lista e os marcados ficam, com o erro junto', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      modpack_contents: () =>
+        offline
+          ? ipcError(
+              makeAppError(
+                { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+                { params: { source: 'Modrinth' }, retryable: true },
+              ),
+            )
+          : makeContents(),
+    });
+    const panel = await openCreatePlus(url);
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: 'Selecionar Jade' }));
+    offline = true;
+    await backend.emit('pack-changed', {
+      packId: url.split('/').at(-1),
+      areas: ['inventory'],
+      external: true,
+    });
+    expect(
+      await within(panel).findByText('Não foi possível atualizar a lista de mods.'),
+    ).toBeDefined();
+    const jade = within(panel).getByRole<HTMLInputElement>('checkbox', { name: 'Selecionar Jade' });
+    expect(jade.checked).toBe(true);
+    offline = false;
+    await userEvent.click(within(panel).getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(within(panel).queryByText('Não foi possível atualizar a lista de mods.')).toBeNull();
+    });
+    expect(jade.isConnected && jade.checked).toBe(true);
   });
 
   it('"Fechar o modpack" volta os filtros e devolve o foco a quem abriu', async () => {

@@ -103,9 +103,12 @@ fn domain(error: warden_versioning::Error) -> AppError {
     AppError::from_domain(&error)
 }
 
+fn http_config() -> HttpConfig {
+    warden_versioning::github::http_config(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
+}
+
 fn http() -> Result<HttpClient, AppError> {
-    HttpClient::new(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
-        .map_err(|error| AppError::from_domain(&error))
+    HttpClient::new(http_config()).map_err(|error| AppError::from_domain(&error))
 }
 
 /// Cliente da API com um token dado.
@@ -288,6 +291,8 @@ impl SecretTester for GithubTokenTester {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -331,6 +336,19 @@ mod tests {
             SecretString::from(TOKEN.to_owned()),
         );
         (server, client)
+    }
+
+    /// Publicar usa este cliente: o tempo sem receber dados corre durante todo o envio e não
+    /// pode ser o das chamadas curtas da API (versioning-1).
+    #[test]
+    fn cliente_do_github_espera_envios_demorados() {
+        let config = http_config();
+        assert!(
+            config.read_timeout >= Duration::from_mins(15),
+            "{:?}",
+            config.read_timeout
+        );
+        assert_eq!(config.request_timeout, Duration::from_secs(30));
     }
 
     #[tokio::test]

@@ -5,10 +5,11 @@
 //!
 //! 1. **Um jogo por vez:** a busca ocupa o lugar do jogo ([`crate::test_session::TestSessions`],
 //!    `game-state = bisecting`); o cabeçalho mostra "Buscando o culpado: ver progresso".
-//! 2. **Base:** o pack inteiro é materializado uma vez em `instances/<pack>/bisect-base/`
-//!    (cache de downloads de sempre); o grafo da busca é lido dos jars da base, com as arestas
-//!    inferidas do pack (`<dados>/graph/<pack>.json`) e as ferramentas do jogador de
-//!    `.warden/project.toml`.
+//! 2. **Base:** o pack inteiro é copiado uma vez para `instances/<pack>/bisect-base/`, junto com
+//!    a base do servidor local quando a busca o usa ([`crate::pack_sync`]: o pack fica livre
+//!    durante os downloads, e tudo o que a busca usa dele sai da mesma leitura); o grafo da busca
+//!    é lido dos jars da base, com as arestas inferidas do pack (`<dados>/graph/<pack>.json`) e
+//!    as ferramentas do jogador de `.warden/project.toml`.
 //! 3. **Mundo de teste** ([`world`]): gerado sem mods pelo servidor vanilla da mesma versão,
 //!    com semente fixa, na primeira busca do pack (e quando a versão do Minecraft muda), só com
 //!    o aceite da EULA; fica como modelo no estado da instância de teste. O mundo do usuário
@@ -46,7 +47,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use warden_bisect::graph::{from_graph, mod_ids, normalize_id};
-use warden_bisect::judge::{PackLookup, judge_failure};
+use warden_bisect::judge::{CleanExit, PackLookup, judge_failure};
 use warden_bisect::{
     Anchor, BisectError, BisectState, Decision, Estimate, Goal, Role, RoundInfo, RoundKind,
     RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict, WatchConfig,
@@ -60,20 +61,24 @@ use warden_instance::subset::{
     SubsetOptions, SubsetWorld, bisect_dirs, materialize_subset, remove_dir,
 };
 use warden_instance::{
-    InstallSide, InstanceDirs, MaterializeOptions, OnModified, OptionalChoices, OptionalSelection,
-    PlayerToolsMode,
+    GameRequirement, InstallSide, InstanceDirs, MaterializeOptions, OnModified, OptionalChoices,
+    OptionalSelection, PlayerToolsMode,
 };
 use warden_jarmeta::Limits;
 use warden_jarmeta::index::{JarIndexCache, PackIndex, PackJar, build_pack_index};
 use warden_launcher::process::{GameEvent, GameProcess, SpawnOptions};
+use warden_project::inventory::Inventory;
 
 use crate::bisect_server::{OpenServer, ServerBase, ServerDirs, ServerSignal};
 use crate::error::AppError;
 use crate::events::{GamePhase, GameState, OperationEvent};
 use crate::operations::{OperationHandle, OperationKind};
+use crate::pack_sync::{CopyTarget, PackSync, Reading, SyncRules, Synced};
 use crate::server_session::now_ms;
 use crate::state::AppState;
-use crate::test_session::{BisectGame, LaunchExtra, Notify, read_output_log};
+use crate::test_session::{
+    BisectGame, LaunchExtra, Notify, PackInfo, read_output_log, read_pack_info,
+};
 
 mod world;
 
@@ -439,13 +444,47 @@ fn pack_facts(root: &Path) -> Result<PackFacts, AppError> {
     let read = warden_packwiz::read_pack(root).map_err(|error| AppError::from_domain(&error))?;
     let requirement = warden_instance::game_requirement(&read.pack.value)
         .map_err(|error| AppError::from_domain(&error))?;
-    Ok(PackFacts {
-        minecraft: requirement.minecraft.clone(),
-        loader: requirement
-            .loader
-            .as_ref()
-            .map(|loader| loader.loader.clone()),
-    })
+    Ok(PackFacts::of(&requirement))
+}
+
+impl PackFacts {
+    fn of(requirement: &GameRequirement) -> Self {
+        Self {
+            minecraft: requirement.minecraft.clone(),
+            loader: requirement
+                .loader
+                .as_ref()
+                .map(|loader| loader.loader.clone()),
+        }
+    }
+}
+
+/// O que o grafo da busca lê do pack.
+struct GraphRead {
+    inventory: Inventory,
+    loader: Option<String>,
+}
+
+/// Só disco: chame com a trava do pack.
+async fn read_graph(root: &Path) -> Result<GraphRead, AppError> {
+    // Sem o Modrinth: nada do que ele acrescenta é usado, e com a trava não há rede (ADR-0078).
+    let inventory = warden_project::inventory::inventory(root, None)
+        .await
+        .map_err(|error| AppError::from_domain(&error))?;
+    let loader = warden_project::meta::read_meta(root)
+        .map_err(|error| AppError::from_domain(&error))?
+        .loader;
+    Ok(GraphRead { inventory, loader })
+}
+
+/// As ferramentas do jogador, que a busca trata à parte.
+fn player_tools(root: &Path) -> Vec<String> {
+    let mode = PlayerToolsMode::Culprit {
+        suspects: BTreeSet::new(),
+    };
+    warden_instance::player_tools::excluded_paths(root, &mode)
+        .into_iter()
+        .collect()
 }
 
 /// A entrada do grafo com os jars de `game_dir` (a base, ou a instância de teste no diálogo)
@@ -455,17 +494,8 @@ async fn graph_input(
     pack_id: PackId,
     root: &Path,
     game_dir: &Path,
+    GraphRead { inventory, loader }: GraphRead,
 ) -> Result<GraphInput, AppError> {
-    let (inventory, loader) = {
-        let _lock = state.locks.read(pack_id).await;
-        let inventory = warden_project::inventory::inventory(root, Some(&state.modrinth))
-            .await
-            .map_err(|error| AppError::from_domain(&error))?;
-        let loader = warden_project::meta::read_meta(root)
-            .map_err(|error| AppError::from_domain(&error))?
-            .loader;
-        (inventory, loader)
-    };
     let candidates = crate::commands::graph::candidates(&inventory, root, game_dir);
     let jar_paths: Vec<(usize, PathBuf)> = candidates
         .iter()
@@ -505,17 +535,9 @@ async fn graph_input(
 }
 
 /// Os itens e a ordem da busca.
-fn universe_of(input: &GraphInput, root: &Path, suspects: &[String]) -> Universe {
+fn universe_of(input: &GraphInput, tools: &[String], suspects: &[String]) -> Universe {
     let graph = Graph::build(input);
-    let tools: Vec<String> = warden_instance::player_tools::excluded_paths(
-        root,
-        &PlayerToolsMode::Culprit {
-            suspects: BTreeSet::new(),
-        },
-    )
-    .into_iter()
-    .collect();
-    let (items, requirements) = from_graph(&graph, input, &tools);
+    let (items, requirements) = from_graph(&graph, input, tools);
     Universe::new(items, &requirements, suspects)
 }
 
@@ -612,8 +634,12 @@ pub(crate) async fn plan(state: &AppState, pack_id: PackId) -> Result<BisectPlan
         let root = root.clone();
         blocking(move || pack_facts(&root)).await?
     };
-    let input = graph_input(state, pack_id, &root, &dirs.test.game_dir).await?;
-    let universe = universe_of(&input, &root, &[]);
+    let read = {
+        let _lock = state.locks.read(pack_id).await;
+        read_graph(&root).await?
+    };
+    let input = graph_input(state, pack_id, &root, &dirs.test.game_dir, read).await?;
+    let universe = universe_of(&input, &player_tools(&root), &[]);
     let searched = u32::try_from(universe.with_role(Role::Searched).len()).unwrap_or(u32::MAX);
     let quick_play =
         warden_launcher::quick_play::quick_play_support(&facts.minecraft).is_supported();
@@ -916,6 +942,8 @@ struct Watched {
     exit: Option<warden_launcher::process::GameExit>,
     /// O servidor local saiu sozinho durante a rodada (D-13).
     server_exit: Option<warden_launcher::process::GameExit>,
+    /// O servidor local chegou ao "Done" (D-13).
+    server_ready: bool,
     /// O sinal de falha que o [`RoundWatcher`] está fechando veio do log do servidor (D-13).
     anchor_on_server: bool,
     interrupted: bool,
@@ -934,6 +962,7 @@ impl Watched {
             user_verdict: None,
             exit: None,
             server_exit: None,
+            server_ready: false,
             anchor_on_server: false,
             interrupted: false,
             started_at: SystemTime::now(),
@@ -985,6 +1014,13 @@ struct RoundRun {
     world_interval_ms: Option<u64>,
 }
 
+/// O que a busca leu do pack, sob a guarda da cópia da base: é o pack que as rodadas abrem.
+struct BaseRead {
+    info: PackInfo,
+    graph: GraphRead,
+    tools: Vec<String>,
+}
+
 struct Runner<'a> {
     state: &'a AppState,
     pack_id: PackId,
@@ -996,16 +1032,42 @@ struct Runner<'a> {
 
 impl Runner<'_> {
     async fn run(self, mode: RunMode) -> Result<BisectView, AppError> {
-        let root = crate::commands::inventory::pack_root(self.state, self.pack_id)?;
+        // Quem apaga arquivos da instância segura a escrita e confere antes se há uma busca
+        // registrada, como esta já está: daqui em diante, ninguém mexe nela (ARCHITECTURE §15).
+        drop(
+            self.state
+                .locks
+                .read_cancellable(self.pack_id, self.handle)
+                .await?,
+        );
         let state_dir = self.dirs.state_dir.clone();
         let saved =
             blocking(move || BisectState::load(&state_dir).map_err(|error| domain(&error))).await?;
         self.handle.stage(STAGE_PREPARE, STAGE_PREPARE_LABEL);
-        self.materialize_base(&root, &self.dirs.base, InstallSide::Client)
-            .await?;
-        let input = graph_input(self.state, self.pack_id, &root, &self.dirs.base.game_dir).await?;
+        let server = match &mode {
+            RunMode::Start(request) => request.server,
+            RunMode::Resume | RunMode::ContinueWithout => saved
+                .as_ref()
+                .is_some_and(|saved| saved.goal == Goal::Server),
+        };
+        if server
+            && matches!(mode, RunMode::Start(_))
+            && crate::server_session::eula_accepted_at(self.state).is_none()
+        {
+            // O servidor só abre com a EULA: antes de copiar qualquer coisa.
+            return Err(AppError::from_domain(
+                &warden_server::Error::EulaNotAccepted,
+            ));
+        }
+        let BaseRead { info, graph, tools } = self.copy_base(server).await?;
+        let root = info.root.clone();
+        let base_dir = &self.dirs.base.game_dir;
+        let input = graph_input(self.state, self.pack_id, &root, base_dir, graph).await?;
         let mut saved = match mode {
-            RunMode::Start(request) => self.new_state(&root, &input, request).await?,
+            RunMode::Start(request) => {
+                let facts = PackFacts::of(&info.requirement);
+                self.new_state(facts, &tools, &input, request)?
+            }
             RunMode::Resume => {
                 let saved = saved.ok_or_else(|| domain(&BisectError::NotFound))?;
                 if saved.search.outcome().is_some() {
@@ -1033,7 +1095,7 @@ impl Runner<'_> {
         let mut game = BisectGame::prepare(
             self.state,
             self.pack_id,
-            root.clone(),
+            info,
             self.dirs.round.clone(),
             self.handle,
         )
@@ -1099,8 +1161,8 @@ impl Runner<'_> {
         result.map(|_| ())
     }
 
-    /// O servidor local da busca (D-13): o pack só com os itens de servidor na base do servidor
-    /// e o servidor do loader instalado ("Preparar o servidor").
+    /// O servidor local da busca (D-13): o servidor do loader instalado na base que já recebeu o
+    /// pack ("Preparar o servidor").
     async fn prepare_server(
         &self,
         root: &Path,
@@ -1112,8 +1174,6 @@ impl Runner<'_> {
             crate::server_session::STAGE_SERVER,
             crate::server_session::STAGE_SERVER_LABEL,
         );
-        self.materialize_base(root, &self.dirs.server.base, InstallSide::Server)
-            .await?;
         crate::bisect_server::prepare_base(
             self.state,
             root,
@@ -1126,74 +1186,55 @@ impl Runner<'_> {
         .await
     }
 
-    /// Materializa o pack inteiro (só o que mudou) numa base da busca: a do jogo, ou a do
-    /// servidor local com só os itens de servidor (D-13), com todas as ferramentas do jogador (a
-    /// busca decide quem entra) e os opcionais escolhidos na instância de teste.
-    async fn materialize_base(
-        &self,
-        root: &Path,
-        dirs: &InstanceDirs,
-        side: InstallSide,
-    ) -> Result<(), AppError> {
-        let sources = crate::test_session::materialize_sources(self.state)?;
-        let choices = OptionalChoices::load(&self.dirs.test.state_dir)
-            .map_err(|error| AppError::from_domain(&error))?;
-        let options = MaterializeOptions {
-            side,
-            on_modified: OnModified::Overwrite,
-            optionals: OptionalSelection::Explicit(choices),
-            player_tools: PlayerToolsMode::AsPlayer,
-            ..MaterializeOptions::default()
+    /// Copia o pack inteiro (só o que mudou) para a base da busca e, com o servidor local
+    /// (D-13), para a dele, só com os itens de servidor: do mesmo estado do pack
+    /// ([`crate::pack_sync`]). As duas levam todas as ferramentas do jogador (a busca decide quem
+    /// entra) e os opcionais escolhidos na instância de teste.
+    async fn copy_base(&self, server: bool) -> Result<BaseRead, AppError> {
+        let rules = SyncRules {
+            failures_first: false,
+            needs_review: |_| AppError::internal("a base da busca pediu revisão"),
         };
-        loop {
-            let report = {
-                let _read = self.state.locks.read_for(self.pack_id, self.handle).await;
-                let outcome = warden_instance::materialize(
-                    &sources,
-                    root,
-                    dirs,
-                    &options,
-                    self.handle,
-                    self.handle.token(),
-                )
-                .await
-                .map_err(|error| AppError::from_domain(&error))?;
-                match outcome {
-                    warden_instance::Outcome::Done(report) => report,
-                    warden_instance::Outcome::NeedsReview(_) => {
-                        return Err(AppError::internal("a base da busca pediu revisão"));
-                    }
+        let mut sync = PackSync::new(self.state, self.pack_id, self.handle, rules)?;
+        let synced = sync
+            .copy(|root| async move {
+                let graph = read_graph(&root).await?;
+                let (info, tools) =
+                    blocking(move || Ok((read_pack_info(&root)?, player_tools(&root)))).await?;
+                let choices = OptionalChoices::load(&self.dirs.test.state_dir)
+                    .map_err(|error| AppError::from_domain(&error))?;
+                let target = |dirs: &InstanceDirs, side| CopyTarget {
+                    dirs: dirs.clone(),
+                    options: MaterializeOptions {
+                        side,
+                        on_modified: OnModified::Overwrite,
+                        optionals: OptionalSelection::Explicit(choices.clone()),
+                        player_tools: PlayerToolsMode::AsPlayer,
+                        ..MaterializeOptions::default()
+                    },
+                };
+                let mut targets = vec![target(&self.dirs.base, InstallSide::Client)];
+                if server {
+                    targets.push(target(&self.dirs.server.base, InstallSide::Server));
                 }
-            };
-            if report.blocked.is_empty() {
-                if let Some(error) = report.incomplete_error() {
-                    return Err(AppError::from_domain(&error));
-                }
-                return Ok(());
-            }
-            self.state
-                .manual_downloads
-                .wait(
-                    self.pack_id,
-                    report.blocked,
-                    Arc::clone(&sources.cache),
-                    self.handle,
-                )
-                .await?;
-        }
+                let read = BaseRead { info, graph, tools };
+                Ok(Reading::Copy { read, targets })
+            })
+            .await?;
+        // O jogo é instalado depois da cópia: nada aqui pede para parar antes dela.
+        let (Synced::Copied(read) | Synced::Stopped(read)) = synced;
+        Ok(read)
     }
 
-    async fn new_state(
+    /// A busca nova. Com o servidor local, a EULA já foi conferida.
+    fn new_state(
         &self,
-        root: &Path,
+        facts: PackFacts,
+        tools: &[String],
         input: &GraphInput,
         request: BisectRequest,
     ) -> Result<BisectState, AppError> {
-        let facts = {
-            let root = root.to_path_buf();
-            blocking(move || pack_facts(&root)).await?
-        };
-        let universe = universe_of(input, root, &request.suspects);
+        let universe = universe_of(input, tools, &request.suspects);
         if universe.searched_units() == 0 {
             return Err(domain(&BisectError::NothingToSearch));
         }
@@ -1206,16 +1247,9 @@ impl Runner<'_> {
         // (versão sem Quick Play, ou sem o mundo e sem a EULA), só "trava ao entrar no mundo"
         // é recusada; os outros sintomas vão até o menu (no modo assistido, a pessoa entra num
         // mundo). Com o servidor local aceito (D-13), toda rodada entra no mundo por ele, numa
-        // cópia do mesmo mundo de teste; o servidor só abre com a EULA.
+        // cópia do mesmo mundo de teste.
         let goal = match (&request.symptom, quick_play, world) {
-            _ if request.server => {
-                if crate::server_session::eula_accepted_at(self.state).is_none() {
-                    return Err(AppError::from_domain(
-                        &warden_server::Error::EulaNotAccepted,
-                    ));
-                }
-                Goal::Server
-            }
+            _ if request.server => Goal::Server,
             (Symptom::CrashOnWorld, false, _) => {
                 return Err(domain(&BisectError::NeedsServer {
                     minecraft: facts.minecraft,
@@ -1694,6 +1728,7 @@ impl Runner<'_> {
             .await
             == Ended::ServerReady
         {
+            watched.server_ready = true;
             return Ok(Some(open));
         }
         open.close(watched.interrupted).await;
@@ -1702,6 +1737,10 @@ impl Runner<'_> {
 
     /// Lê a saída do jogo, a do servidor local (D-13) e o relógio até o veredito, a resposta, a
     /// saída de um dos dois, a interrupção ou, sem jogo ainda, o "Done" do servidor.
+    ///
+    /// Modo assistido: com a pergunta já aberta, o jogo que só fechou ([`only_closed`]) não acaba
+    /// a rodada. A pessoa pode ter testado e fechado a janela antes de responder: a espera segue
+    /// sem o jogo e sem o relógio (ele acusaria congelamento), até a resposta ou a interrupção.
     async fn follow(
         &self,
         saved: &BisectState,
@@ -1716,6 +1755,7 @@ impl Runner<'_> {
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut answer_rx: Option<oneshot::Receiver<AssistedAnswer>> = None;
+        let mut game_closed = false;
         loop {
             tokio::select! {
                 event = next_game(game.as_deref_mut()) => match event {
@@ -1726,12 +1766,26 @@ impl Runner<'_> {
                         }
                     }
                     Some(GameEvent::Exited(done)) => {
+                        // Um sinal de falha ainda aberto no log é travamento: o veredito fecha.
+                        let keep_asking = answer_rx.is_some()
+                            && only_closed(&done)
+                            && !watched.watcher.is_settling();
                         watched.exit = Some(done);
-                        return Ended::GameExited;
+                        if !keep_asking {
+                            return Ended::GameExited;
+                        }
+                        game = None;
+                        game_closed = true;
+                        // Sem a alça do jogo morto, "Parar jogo" e fechar o app cancelam a espera.
+                        self.state
+                            .tests
+                            .attach_game(None, Some(self.handle.token().clone()));
                     }
                     None => return Ended::GameExited,
                 },
                 signal = next_server(server.as_deref_mut()) => match signal {
+                    // Sem o jogo, o que o servidor escreve não é mais da rodada.
+                    ServerSignal::Line(_) if game_closed => {}
                     ServerSignal::Line(line) => {
                         if observe(watched, &line.text, line.elapsed_ms, true) {
                             return Ended::Settled;
@@ -1742,12 +1796,13 @@ impl Runner<'_> {
                             return Ended::ServerReady;
                         }
                     }
+                    ServerSignal::Exited(exit) if game_closed && only_closed(&exit) => {}
                     ServerSignal::Exited(exit) => {
                         watched.server_exit = Some(exit);
                         return Ended::ServerExited;
                     }
                 },
-                _ = ticker.tick() => {
+                _ = ticker.tick(), if !game_closed => {
                     let now = elapsed_since(started_at);
                     if let Ok(text) = std::fs::read_to_string(&quick_play_file) {
                         watched.watcher.quick_play_file(&text, now);
@@ -1775,6 +1830,9 @@ impl Runner<'_> {
                         return Ended::Settled;
                     }
                     answer_rx = None;
+                    if game_closed {
+                        return Ended::GameExited;
+                    }
                 }
                 () = self.handle.token().cancelled() => {
                     watched.interrupted = true;
@@ -1819,6 +1877,13 @@ impl Runner<'_> {
                     .saturating_add(watched.game_offset_ms),
             )
         };
+        // Antes do "Done" ninguém fecha o servidor: com qualquer código, ele travou (a mesma
+        // regra do "Testar como servidor").
+        let clean_exit = if watched.server_exit.is_some() && !watched.server_ready {
+            CleanExit::OnItsOwn
+        } else {
+            CleanExit::MaybeUser
+        };
         let failure = match decision {
             Decision::Passed { .. } => return Ok(Verdict::Passed),
             Decision::Timeout => return Ok(Verdict::Timeout),
@@ -1860,6 +1925,7 @@ impl Runner<'_> {
         Ok(judge_failure(
             &failure,
             crash_hash.as_deref(),
+            clean_exit,
             &saved.symptom,
             &mut saved.target,
             enabled,
@@ -1908,6 +1974,11 @@ fn observe(watched: &mut Watched, text: &str, at_ms: u64, from_server: bool) -> 
         return true;
     }
     false
+}
+
+/// Se o processo só fechou: código 0, sem crash report e sem o Warden ter mandado parar.
+fn only_closed(exit: &warden_launcher::process::GameExit) -> bool {
+    exit.exit_code == Some(0) && !exit.stop_requested && exit.artifacts.crash_reports.is_empty()
 }
 
 /// O texto do primeiro crash report novo de um processo que saiu.
