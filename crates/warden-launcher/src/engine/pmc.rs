@@ -6,6 +6,8 @@
 //!   (`DownloadResources`). Cancelar responde na hora; a thread termina o lote em segundo
 //!   plano, segurando a trava de instalação para a próxima esperar. Se o Warden fechar nesse
 //!   meio-tempo, o arquivo pela metade fica com o nome `.part` (ADR-0140).
+//! - A trava sempre volta: o motor desiste de um servidor calado e de um processor do Forge que
+//!   não termina (ADR-0110).
 //! - Versão exata do loader sempre (`LoaderVersion::Name`, `forge::Version::Name`): sem ela o
 //!   motor consulta o meta do loader a cada abertura (S-R5-3 §13).
 //! - Correções automáticas do motor que mexem em autenticação ou rede ficam desligadas
@@ -744,6 +746,11 @@ impl LauncherEngine for PortableMcEngine {
             .name("warden-launcher-install".into())
             .spawn(move || {
                 let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                // Cancelado enquanto esperava a vez: não há o que instalar.
+                if thread_cancel.is_cancelled() {
+                    let _ = done.send((Err(RawError::Cancelled), job));
+                    return;
+                }
                 let mut bridge = Bridge {
                     sender,
                     cancel: thread_cancel,
@@ -846,6 +853,10 @@ mod tests {
         ));
         assert!(looks_like_network(
             "A connection attempt failed (os error 10060)"
+        ));
+        // O texto do `reqwest` quando o servidor se cala (ADR-0110).
+        assert!(looks_like_network(
+            "internal: error decoding response body\ncausa: operation timed out"
         ));
         assert!(!looks_like_network("installer processor execution failed"));
     }
@@ -1084,6 +1095,52 @@ mod tests {
         assert!(
             matches!(&error, base::Error::LibraryNotFound { name } if name.as_str() == LEGACY_FORGE),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn pedido_cancelado_na_fila_nao_instala_quando_a_vez_dele_chega() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let engine = PortableMcEngine::new(EngineDirs::under(&shared), None);
+        let spec = GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap();
+        let java = JavaRuntime {
+            java: dir.path().join("java-ausente"),
+            launcher: dir.path().join("java-ausente"),
+            major: 17,
+        };
+        let cancel = CancellationToken::new();
+        let install_lock = Arc::clone(&engine.install_lock);
+        // Outra instalação está com a vez.
+        let busy = install_lock.lock().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut install =
+                std::pin::pin!(engine.install(&spec, &java, &warden_core::NoProgress, &cancel));
+            // A primeira volta cria a thread, que fica na fila.
+            tokio::select! {
+                biased;
+                result = &mut install => panic!("terminou sem ter a vez: {result:?}"),
+                () = std::future::ready(()) => {}
+            }
+            cancel.cancel();
+            assert!(matches!(install.await, Err(Error::Cancelled)));
+        });
+        drop(busy);
+        // A thread da fila solta a cópia dela da trava ao terminar; sobram a do motor e a daqui.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while Arc::strong_count(&install_lock) > 2 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a thread da fila não terminou"
+            );
+            std::thread::yield_now();
+        }
+        assert!(
+            !shared.exists(),
+            "o pedido cancelado mexeu no armazenamento"
         );
     }
 

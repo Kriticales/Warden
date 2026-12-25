@@ -42,6 +42,12 @@ O teste `crates/warden-launcher/tests/download_do_motor.rs` mata a instalação 
 
 Correção a propor ao autor do portablemc (o Warden não abriu a issue): a mesma do patch.
 
+### `0004-rede-com-tempo-limite.patch`
+
+O cliente HTTP do portablemc não tem limite de tempo: um servidor que para de mandar dados sem fechar a conexão prendia a instalação para sempre, e com ela todas as seguintes. O patch dá 10 s para conectar e 30 s sem receber dados (`src/http.rs`), e faz o lote de downloads desistir do resto quando 40 arquivos seguidos esgotam o tempo (`src/download.rs`). `portablemc::shorten_read_timeout` encurta o limite só nos testes automáticos. Motivos: [ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md).
+
+O teste `crates/warden-launcher/tests/download_do_motor.rs` usa um servidor local que se cala. Sem o patch, o motor não volta.
+
 ## Como atualizar o portablemc
 
 Uma versão nova do portablemc passa pela matriz L-05 (ADR-0057). Para trocar a cópia: baixar o crate novo (`cargo fetch` com a versão nova no `Cargo.toml`, sem o `[patch]`), copiar os arquivos acima para esta pasta, regravar `ORIGINAL.sha256` a partir do crate baixado (`sha256sum` dos arquivos, caminhos relativos), aplicar cada patch com `git apply` (refazendo o que não aplicar) e atualizar esta página e o `THIRD_PARTY.md`. Se o autor corrigir o problema de um patch, o patch sai.

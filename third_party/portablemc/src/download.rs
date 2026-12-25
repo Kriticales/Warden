@@ -591,6 +591,12 @@ impl EntryErrorKind {
         Self::Internal(Box::new(e))
     }
 
+    /// Warden: return true if the server stopped answering.
+    fn is_timeout(&self) -> bool {
+        matches!(self, Self::Internal(e) 
+            if e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout))
+    }
+
 }
 
 impl EntryError {
@@ -676,6 +682,10 @@ async fn download_many(
 
     handler.on_progress(0, entries.len() as u32, size, total_size);
 
+    // Warden: how many entries timed out in a row, any other result means that the network is
+    // answering.
+    let mut timeouts = 0usize;
+
     let mut completed = 0;
     let mut futures = JoinSet::new();
 
@@ -705,6 +715,10 @@ async fn download_many(
                 let (index, res) = res.expect("task should not be cancelled nor panicking");
                 completed += 1;
                 force_progress = true;
+                timeouts = match &res {
+                    Err(kind) if kind.is_timeout() => timeouts + 1,
+                    _ => 0,
+                };
                 let prev_res = results[index].replace(res);
                 debug_assert!(prev_res.is_none());
             }
@@ -720,6 +734,18 @@ async fn download_many(
             }
         };
         
+        // Warden: as many timeouts in a row as concurrent downloads, the network went silent:
+        // give up on the remaining entries, waiting for each one could take an hour.
+        if timeouts >= concurrent_count {
+            for index in indices.drain(..) {
+                results[index] = Some(Err(EntryErrorKind::new_io(io::Error::new(
+                    io::ErrorKind::TimedOut, 
+                    "not requested, all the previous downloads timed out",
+                ))));
+                completed += 1;
+            }
+        }
+
         if force_progress || size - last_size >= progress_size_interval {
             handler.on_progress(completed as u32, entries.len() as u32, size, total_size);
             last_size = size;

@@ -12,8 +12,10 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 /// Conteúdo da biblioteca. Maior que um pedaço de rede, para a metade chegar ao disco.
 fn library() -> Vec<u8> {
@@ -35,20 +37,30 @@ enum Reply {
     HalfAndHold,
     /// Metade do corpo, e a conexão cai.
     HalfAndDrop,
+    /// Nenhuma resposta, e a conexão fica aberta.
+    Silent,
 }
 
 /// Sobe o servidor e devolve o endereço dele.
 fn serve(reply: Reply) -> String {
+    serve_counting(reply).0
+}
+
+/// Sobe o servidor e devolve o endereço dele e quantos pedidos chegaram.
+fn serve_counting(reply: Reply) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&requests);
     std::thread::spawn(move || {
         // As conexões seguras ficam aqui: soltar a variável fecharia a conexão.
         let mut held = Vec::new();
         for stream in listener.incoming() {
             held.extend(answer(stream.unwrap(), reply));
+            counter.fetch_add(1, Ordering::SeqCst);
         }
     });
-    url
+    (url, requests)
 }
 
 /// Responde um pedido; devolve a conexão que deve continuar aberta.
@@ -59,13 +71,16 @@ fn answer(mut stream: TcpStream, reply: Reply) -> Option<TcpStream> {
         stream.read_exact(&mut byte).ok()?;
         head.push(byte[0]);
     }
+    if matches!(reply, Reply::Silent) {
+        return Some(stream);
+    }
     let body = match reply {
         Reply::Small => SMALL_LIBRARY.to_vec(),
-        Reply::Whole | Reply::HalfAndHold | Reply::HalfAndDrop => library(),
+        _ => library(),
     };
     let sent = match reply {
         Reply::Whole | Reply::Small => &body[..],
-        Reply::HalfAndHold | Reply::HalfAndDrop => &body[..body.len() / 2],
+        _ => &body[..body.len() / 2],
     };
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -87,6 +102,26 @@ fn install(dir: &Path, url: &str) -> Command {
         // Um proxy da máquina não pode ficar no caminho do servidor local.
         .env("NO_PROXY", "127.0.0.1");
     command
+}
+
+/// Roda com o limite sem dados encurtado. Se o processo não terminar sozinho, mata e reprova.
+fn run_with_short_timeout(command: &mut Command) -> Output {
+    let mut child = command
+        .env("WARDEN_JAVA_FAKE_READ_TIMEOUT_MS", "500")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("o motor ainda espera o servidor calado");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
 }
 
 /// A pasta da biblioteca.
@@ -131,7 +166,7 @@ fn processo_morto_no_meio_do_download_nao_deixa_biblioteca_truncada() {
     let stdout = child.stdout.take().unwrap();
     let (sender, first_line) = mpsc::channel();
     std::thread::spawn(move || sender.send(BufReader::new(stdout).lines().next()));
-    let line = first_line.recv_timeout(std::time::Duration::from_secs(60));
+    let line = first_line.recv_timeout(Duration::from_secs(60));
     child.kill().unwrap();
     child.wait().unwrap();
     assert_eq!(line.unwrap().unwrap().unwrap(), "baixando");
@@ -210,4 +245,48 @@ fn disco_cheio_na_ultima_escrita_e_erro_e_nao_deixa_arquivo() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+/// Um servidor (ou um proxy, ou um antivírus) que para de mandar dados sem fechar a conexão
+/// prendia a instalação para sempre, e com ela a trava que as seguintes esperam (ADR-0110).
+#[test]
+fn servidor_que_se_cala_no_meio_do_download_vira_erro_de_rede() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_short_timeout(&mut install(dir.path(), &serve(Reply::HalfAndHold)));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // 99 é o erro tratado do Java falso.
+    assert_eq!(output.status.code(), Some(99), "{stderr}");
+    // O texto que o adaptador reconhece como falta de conexão.
+    assert!(stderr.contains("timed out"), "{stderr}");
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+/// Com a rede inteira calada, cada arquivo esperaria o próprio limite: milhares de assets, de 40
+/// em 40, ainda segurariam a trava por quase uma hora.
+#[test]
+fn lote_desiste_do_resto_quando_ninguem_responde() {
+    const FILES: usize = 400;
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = serve_counting(Reply::Silent);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_java-fake"));
+    command
+        .arg("lote")
+        .arg(dir.path())
+        .arg(url)
+        .arg(FILES.to_string())
+        .env("NO_PROXY", "127.0.0.1");
+    let output = run_with_short_timeout(&mut command);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Todos contam como falha, inclusive os que nem foram pedidos.
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        format!("falhas={FILES}")
+    );
+    // Os 40 primeiros e os que entraram no lugar deles até o quadragésimo falhar.
+    let requests = requests.load(Ordering::SeqCst);
+    assert!(requests < 80, "{requests} pedidos a um servidor calado");
 }

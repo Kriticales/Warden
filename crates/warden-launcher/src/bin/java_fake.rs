@@ -1,7 +1,7 @@
 //! Executável falso do Java, só para os testes das emendas do `portablemc` (ADR-0062,
-//! ADR-0072 e ADR-0140). Não entra no app.
+//! ADR-0072, ADR-0110 e ADR-0140). Não entra no app.
 //!
-//! Três modos:
+//! Modos:
 //!
 //! - `instalar <pasta> [jar]`: faz o papel do Warden. Monta uma versão mínima em `<pasta>` (só o JSON
 //!   e o jar do cliente, sem nada a baixar) e roda o instalador do `portablemc` com o Java fixo
@@ -13,20 +13,31 @@
 //!   repositório Maven, sem tamanho nem SHA-1 (como as do Fabric e as do Forge antigo). Escreve
 //!   `baixando` na saída quando chega o primeiro pedaço dela. Com o `tamanho`, a biblioteca vem
 //!   com endereço próprio e esse tamanho (como as da Mojang).
+//! - `lote <pasta> <url> <n>`: baixa de uma vez `<n>` arquivos do endereço, pelo lote do motor, e
+//!   escreve `falhas=<n>` com quantos não vieram.
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
+//!
+//! Em `baixar` e `lote`, `WARDEN_JAVA_FAKE_READ_TIMEOUT_MS` encurta o tempo que o motor espera sem
+//! receber dados: os testes não podem esperar o limite de verdade.
 
 use std::error::Error;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use portablemc::base::{Event, Handler, Installer, JvmPolicy};
+use portablemc::download::Batch;
+use warden_core::error_chain;
 
 /// Variável com o arquivo do relatório do modo "Java".
 const REPORT_ENV: &str = "WARDEN_JAVA_FAKE_REPORT";
+
+/// Variável com o tempo sem receber dados, em milissegundos.
+const READ_TIMEOUT_ENV: &str = "WARDEN_JAVA_FAKE_READ_TIMEOUT_MS";
 
 /// Nome da versão mínima.
 const VERSION: &str = "warden-java-fake";
@@ -35,7 +46,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr(), "java-fake: {error}");
+            let _ = writeln!(io::stderr(), "java-fake: {}", describe(error.as_ref()));
             ExitCode::from(99)
         }
     }
@@ -60,6 +71,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             install(dir, &library)
         }
         Some("baixar") => {
+            shorten_read_timeout()?;
             let dir = Path::new(args.get(1).ok_or("pasta ausente")?);
             let url = args.get(2).ok_or("endereço ausente")?;
             let source = if let Some(size) = args.get(3) {
@@ -69,6 +81,19 @@ fn run() -> Result<(), Box<dyn Error>> {
             };
             install(dir, &format!(r#"{{"name":"warden:baixada:1",{source}}}"#))
         }
+        Some("lote") => {
+            shorten_read_timeout()?;
+            let dir = Path::new(args.get(1).ok_or("pasta ausente")?);
+            let url = args.get(2).ok_or("endereço ausente")?;
+            let count: usize = args.get(3).ok_or("quantidade ausente")?.parse()?;
+            let mut batch = Batch::new();
+            for index in 0..count {
+                batch.push(format!("{url}{index}"), dir.join(index.to_string()));
+            }
+            let result = batch.download(())?;
+            writeln!(io::stdout(), "falhas={}", result.errors_count())?;
+            Ok(())
+        }
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
             fs::write(report, format!("console={}\n", console_window()))?;
@@ -76,10 +101,31 @@ fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         _ => Err(
-            "uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> [tamanho] | -version"
+            "uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> [tamanho] | \
+             lote <pasta> <url> <n> | -version"
                 .into(),
         ),
     }
+}
+
+/// Encurta o tempo do motor sem receber dados, se o teste pediu.
+fn shorten_read_timeout() -> Result<(), Box<dyn Error>> {
+    if let Ok(limit) = std::env::var(READ_TIMEOUT_ENV) {
+        portablemc::shorten_read_timeout(Duration::from_millis(limit.parse()?));
+    }
+    Ok(())
+}
+
+/// O erro com a causa de cada arquivo que não veio, como o adaptador do Warden monta.
+fn describe(error: &(dyn Error + 'static)) -> String {
+    let mut text = error_chain(error);
+    if let Some(portablemc::base::Error::Download { batch }) = error.downcast_ref() {
+        for entry in batch.iter_errors() {
+            text.push('\n');
+            text.push_str(&error_chain(entry));
+        }
+    }
+    text
 }
 
 /// Avisa na saída que um download começou, para o teste saber quando matar este processo.
