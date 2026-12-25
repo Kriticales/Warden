@@ -192,6 +192,17 @@ impl Failure {
     pub fn closed_normally(&self) -> bool {
         self.anchor == Anchor::ProcessExit && self.signature == clean_exit_signature()
     }
+
+    /// Se a assinatura diz qual é o problema. "Travou" e "saiu" servem para qualquer causa, e uma
+    /// falha de carregamento ou de dependência pode ser a própria dependência que falta; sem a
+    /// exceção, a assinatura é só o sinal.
+    #[must_use]
+    pub fn identifies_the_problem(&self) -> bool {
+        !matches!(
+            self.anchor,
+            Anchor::Frozen | Anchor::ProcessExit | Anchor::LoadingError | Anchor::MissingDependency
+        ) && self.signature != self.anchor.id()
+    }
 }
 
 /// A assinatura de quem saiu com código 0 sem nenhum outro sinal.

@@ -4,7 +4,8 @@
 //! - Classe ou mod de um item **desligado** que um item ligado procurou
 //!   (`NoClassDefFoundError`/`ClassNotFoundException`, `Mod X requires Y`, a lista do NeoForge
 //!   e as linhas do Fabric): [`Verdict::Inferred`] ("o mod X usa Y sem declarar a dependência"),
-//!   e a rodada é refeita com a ordem nova.
+//!   e a rodada é refeita com a ordem nova. Não vale quando a falha já tem a assinatura do
+//!   problema e um sinal que a identifica ([`Failure::identifies_the_problem`]).
 //! - Mesma assinatura do problema: [`Verdict::FailedSame`]; outra: [`Verdict::FailedOther`]
 //!   ("travou diferente", não conta). A assinatura é a da rodada (âncora + exceção) ou a da D-06
 //!   (`warden_diagnostics::signature`, calculada pelo app com o log e o crash report da rodada):
@@ -139,6 +140,11 @@ pub fn judge_failure(
     if failure.anchor.is_environment() {
         return Verdict::Environment;
     }
+    // A falha que se identifica e é a do problema vale mais que uma classe que faltou no caminho:
+    // um mod pode registrar a exceção de um mod opcional desligado e seguir normalmente.
+    if failure.identifies_the_problem() && target.matches(failure, crash_hash) {
+        return Verdict::FailedSame;
+    }
     if let Some((from, to)) = inferred(failure, enabled, lookup) {
         return Verdict::Inferred { from, to };
     }
@@ -254,6 +260,73 @@ mod tests {
             &lookup(),
         );
         assert_eq!(verdict, Verdict::FailedOther);
+    }
+
+    /// mixin-bisect-6: a rodada que travou com a assinatura do problema conta como "travou igual",
+    /// mesmo com uma classe de mod desligado no log (um mod pode registrá-la e seguir).
+    #[test]
+    fn mesma_assinatura_vale_mais_que_a_classe_que_faltou() {
+        let judge = |anchor, signature: &str, target: &Target| {
+            let mut failure = failure(anchor, signature);
+            failure.missing_classes.push(MissingClass {
+                class: "net.mehvahdjukaar.moonlight.api.Foo".into(),
+                needed_by: Some("supplementaries".into()),
+            });
+            judge_failure(
+                &failure,
+                Some("h1"),
+                CleanExit::MaybeUser,
+                &Symptom::CrashOnWorld,
+                &mut target.clone(),
+                &enabled(&["mods/supplementaries.pw.toml"]),
+                &lookup(),
+            )
+        };
+        let same = |signature: &str| Target {
+            signature: Some(signature.into()),
+            crash_hash: None,
+        };
+        let inferred = Verdict::Inferred {
+            from: "mods/supplementaries.pw.toml".into(),
+            to: "mods/moonlight.pw.toml".into(),
+        };
+        let crash = "crash | java.lang.IllegalStateException: x";
+        assert_eq!(
+            judge(Anchor::CrashReport, crash, &same(crash)),
+            Verdict::FailedSame
+        );
+        // A assinatura da D-06 igual também basta.
+        let by_hash = Target {
+            signature: Some("entrar | y".into()),
+            crash_hash: Some("h1".into()),
+        };
+        assert_eq!(
+            judge(Anchor::CrashReport, crash, &by_hash),
+            Verdict::FailedSame
+        );
+        // Sem alvo, com outra assinatura ou com um sinal que não identifica o problema, a classe
+        // que faltou explica a falha.
+        assert_eq!(
+            judge(Anchor::CrashReport, crash, &Target::default()),
+            inferred
+        );
+        assert_eq!(
+            judge(Anchor::CrashReport, crash, &same("entrar | y")),
+            inferred
+        );
+        for (anchor, signature) in [
+            (Anchor::Frozen, "travou"),
+            (Anchor::ProcessExit, "saiu"),
+            (Anchor::LoadingError, "carregamento | x"),
+            (Anchor::MissingDependency, "dependencia | a>b"),
+            (Anchor::CrashReport, "crash"),
+        ] {
+            assert_eq!(
+                judge(anchor, signature, &same(signature)),
+                inferred,
+                "{signature}"
+            );
+        }
     }
 
     #[test]
