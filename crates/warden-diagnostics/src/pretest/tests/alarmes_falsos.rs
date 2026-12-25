@@ -7,7 +7,7 @@ use super::*;
 use crate::{Evidence, Severity, SuggestedFix};
 
 /// Um item com os metadados reais de um jar do corpus (`forge-1.20.1-create`).
-fn corpus(name: &str) -> PackItem {
+pub(super) fn corpus(name: &str) -> PackItem {
     let path = format!(
         "{}/../warden-jarmeta/tests/snapshots/corpus__{name}.snap",
         env!("CARGO_MANIFEST_DIR")
@@ -26,7 +26,12 @@ fn copy_of(item: &PackItem) -> PackItem {
     copy
 }
 
-fn context(loader: Loader, minecraft: &str, loader_version: &str, java: u16) -> PackContext {
+pub(super) fn context(
+    loader: Loader,
+    minecraft: &str,
+    loader_version: &str,
+    java: u16,
+) -> PackContext {
     PackContext {
         minecraft: minecraft.into(),
         loader_version: loader_version.into(),
@@ -36,7 +41,7 @@ fn context(loader: Loader, minecraft: &str, loader_version: &str, java: u16) -> 
     }
 }
 
-fn forge_1201() -> PackContext {
+pub(super) fn forge_1201() -> PackContext {
     context(Loader::Forge, "1.20.1", "47.4.0", 17)
 }
 
@@ -48,12 +53,12 @@ fn forge_1122() -> PackContext {
     context(Loader::Forge, "1.12.2", "14.23.5.2860", 8)
 }
 
-fn neoforge_1211() -> PackContext {
+pub(super) fn neoforge_1211() -> PackContext {
     context(Loader::NeoForge, "1.21.1", "21.1.252", 21)
 }
 
 /// Os achados de uma regra na passagem completa.
-fn found(pack: PackContext, items: Vec<PackItem>, rule: &str) -> Vec<Finding> {
+pub(super) fn found(pack: PackContext, items: Vec<PackItem>, rule: &str) -> Vec<Finding> {
     let input = Input {
         pack,
         items,
@@ -204,7 +209,7 @@ fn faixa_que_o_loader_recusa_continua_erro() {
 }
 
 /// O mesmo item com a etiqueta da loja: os loaders e as versões do Minecraft do arquivo.
-fn tagged(mut item: PackItem, loaders: Vec<Loader>, game_versions: &[&str]) -> PackItem {
+pub(super) fn tagged(mut item: PackItem, loaders: Vec<Loader>, game_versions: &[&str]) -> PackItem {
     item.api = Some(ApiMetadata {
         source: Source::Modrinth,
         url: "https://api.modrinth.com/v2/version/etiqueta".into(),

@@ -669,7 +669,7 @@ Regras (códigos estáveis):
 
 | Código | Regra | Gravidade | Fonte |
 |---|---|---|---|
-| `E_LOADER` | Jar sem metadados do loader do pack, ou versão da plataforma sem o loader. Mods `forge` em NeoForge 1.20.1 são aceitos; em ≥ 1.20.2, erro pela API (tags sem `neoforge`) e pelo jar sem `neoforge.mods.toml`, num achado só (§6.2, ADR-0061). Correções: "Trocar pela versão certa" (itens do Modrinth e da CurseForge) e "Remover". | erro | jar + API |
+| `E_LOADER` | Jar sem metadados do loader do pack, ou versão da plataforma sem o loader. Mods `forge` em NeoForge 1.20.1 são aceitos; em ≥ 1.20.2, erro pela API (tags sem `neoforge`) e pelo jar sem `neoforge.mods.toml`, num achado só (§6.2, ADR-0061). Num pack Forge ou NeoForge com o Sinytra Connector, um mod Fabric não é de outro loader. Correções: "Trocar pela versão certa" (itens do Modrinth e da CurseForge) e "Remover". | erro | jar + API |
 | `E_MCVERSION` | Versão do Minecraft fora do que o mod declara (`depends.minecraft`, `versionRange`, `acceptedMinecraftVersions`, `mcversion`, `game_versions`). Se a versão estiver em `acceptable-game-versions`, vira aviso. O `mcversion` é texto livre que o Forge antigo não confere: "1.12" vale para a linha 1.12 inteira, um intervalo ("1.8-1.12.2", "[1.8,1.13)") vale também para as versões do meio, outra correção da mesma linha (1.12.1 na 1.12.2) é aviso e outra linha é erro. | erro/aviso | jar + API |
 | `E_LOADERVERSION` | Versão do loader do pack fora da faixa exigida (`fabricloader`, `loaderVersion`, dependência `forge`/`neoforge`). | erro | jar |
 | `E_MISSING_DEP` | Dependência obrigatória ausente, considerando `provides` e jars aninhados, e o lado da dependência. | erro | jar + API |
@@ -695,6 +695,7 @@ Regras (códigos estáveis):
 
 Leitura dos jars e das faixas (D7, a partir da P1-06 integrada):
 - os mods de cada jar vêm de `JarMetadata::effective_mods_for_loader(loader)`: o descritor do loader do pack; o `fabric.mod.json` só vale em Forge/NeoForge para jar sem descritor do loader (mod Fabric via Sinytra Connector);
+- o **Sinytra Connector** é reconhecido pelo mod que o jar declara (`connector`, `connectormod`; nos jars publicados ele vem embutido) e, antes de baixar os jars, pelo projeto da loja (Modrinth `u58R1TMW`, CurseForge `890127`). Com ele, os mods Fabric passam por todas as regras, menos a versão do `fabricloader`, que não é a do loader do pack;
 - faixas Maven (Forge, NeoForge) por `VersionRange::matches_with(versão, MavenFlavor::for_forge(versão do loader))` ou `MavenFlavor::for_neoforge(…)`; a faixa Maven `"1.0"`, sem colchetes, quer dizer **qualquer versão** (é uma versão recomendada, não um mínimo);
 - faixa Maven que recusa a versão instalada ainda vale se aceitar uma das versões que o próprio loader tolera (`LoaderTolerance`, a `VersionSupportMatrix` do Forge e do NeoForge): no NeoForge 1.21.1, um mod `[1.21,1.21.1)` carrega. A tolerância depende da versão do loader: no Forge 1.20.1, `[47.1,47.2)` só carrega a partir da 47.2.16. Vale também para a etiqueta da loja (`game_versions`) de um arquivo marcado para o loader do pack: um mod marcado só como 1.21 não é acusado no NeoForge 1.21.1 (ADR-0084);
 - FlexVer **não é transitivo**: compara pares, nunca ordena uma lista grande como ordem total;

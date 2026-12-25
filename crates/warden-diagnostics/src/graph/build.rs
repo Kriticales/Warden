@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use warden_jarmeta::{DependencyKind, JarMetadata, Loader, VersionRange};
+use warden_jarmeta::{
+    DependencyKind, DescriptorKind, JarMetadata, Loader, ModMetadata, VersionRange,
+};
 
 use super::libraries::is_known_library;
 use super::{
@@ -10,7 +12,7 @@ use super::{
 };
 
 /// Ids que o loader ou o jogo fornecem: nunca são itens do pack.
-fn builtin(id: &str) -> bool {
+pub(crate) fn builtin(id: &str) -> bool {
     matches!(
         id.to_ascii_lowercase().as_str(),
         "minecraft"
@@ -22,6 +24,12 @@ fn builtin(id: &str) -> bool {
             | "neoforge"
             | "fml"
     )
+}
+
+/// `true` se é um mod Fabric num pack Forge ou NeoForge: quem o carrega é o Sinytra Connector.
+pub(crate) fn runs_through_connector(loader: Loader, meta: &ModMetadata) -> bool {
+    matches!(loader, Loader::Forge | Loader::NeoForge)
+        && meta.source == DescriptorKind::FabricModJson
 }
 
 fn relation_kind(kind: DependencyKind) -> RelationKind {

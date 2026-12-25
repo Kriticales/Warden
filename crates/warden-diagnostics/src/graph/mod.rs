@@ -41,6 +41,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use build::{builtin, runs_through_connector};
 pub use focus::{FocusEdge, FocusNode, FocusReport, MAX_FOCUS_DEPTH};
 pub use inferred::{InferredEdge, InferredSource, InferredStore};
 pub use query::{

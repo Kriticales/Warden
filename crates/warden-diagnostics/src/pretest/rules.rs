@@ -9,6 +9,7 @@ use warden_jarmeta::{
 use warden_packwiz::Side;
 
 use crate::Result;
+use crate::graph::{builtin, runs_through_connector};
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
@@ -38,6 +39,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
         &input.pack.minecraft,
         &input.pack.loader_version,
     );
+    let connector = has_connector(input);
 
     for item in &input.items {
         if let Some(hash) = item.file_hash.as_deref().filter(|s| !s.is_empty())
@@ -114,7 +116,12 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 ));
             }
             if !api.loaders.is_empty()
-                && !api_loader_matches(&api.loaders, input.pack.loader, &input.pack.minecraft)
+                && !api_loader_matches(
+                    &api.loaders,
+                    input.pack.loader,
+                    &input.pack.minecraft,
+                    connector,
+                )
             {
                 // Erro também para um mod `forge` num NeoForge 1.20.2+ (ADR-0061): o NeoForge
                 // dessas versões não carrega mods do Forge, como a regra do jar confirma.
@@ -305,13 +312,6 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     }
     let mut seen = Vec::new();
     if input.pass == Pass::Complete {
-        let connector = input.items.iter().any(|item| {
-            item.jar.as_ref().is_some_and(|jar| {
-                jar.mods
-                    .iter()
-                    .any(|m| m.id == "connector" || m.id == "sinytra_connector")
-            })
-        });
         for item in &input.items {
             let Some(jar) = &item.jar else { continue };
             let optifine = item.filename.to_ascii_lowercase().starts_with("optifine_");
@@ -319,11 +319,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 ids.entry("optifine".into()).or_default().push((item, None));
             }
             let mods = jar.effective_mods_for_loader(input.pack.loader);
-            let fabric_only = matches!(input.pack.loader, Loader::Forge | Loader::NeoForge)
-                && !mods.is_empty()
+            let fabric_only = !mods.is_empty()
                 && mods
                     .iter()
-                    .all(|m| m.source == DescriptorKind::FabricModJson);
+                    .all(|m| runs_through_connector(input.pack.loader, m));
             let wrong_neoforge_descriptor = input.pack.loader == Loader::NeoForge
                 && release_cmp(&input.pack.minecraft, "1.20.2")
                     .is_some_and(std::cmp::Ordering::is_ge)
@@ -372,10 +371,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 // já devolve ali os mods do embutido.
                 for (index, (_, nested)) in jar.walk().into_iter().enumerate() {
                     for meta in nested.effective_mods_for_loader(input.pack.loader) {
-                        if matches!(input.pack.loader, Loader::Forge | Loader::NeoForge)
-                            && meta.source == DescriptorKind::FabricModJson
-                            && !connector
-                        {
+                        if runs_through_connector(input.pack.loader, meta) && !connector {
                             continue;
                         }
                         if input.pack.loader == Loader::NeoForge
@@ -714,7 +710,10 @@ fn inspect_mod(
             "E_MCVERSION",
         ),
         (
-            meta.loader_version.as_ref(),
+            // Num mod do Connector, a faixa é do Fabric Loader, que não é o loader do pack.
+            meta.loader_version
+                .as_ref()
+                .filter(|_| !runs_through_connector(input.pack.loader, meta)),
             Some(input.pack.loader_version.clone()),
             tolerance.loader,
             "E_LOADERVERSION",
@@ -873,13 +872,6 @@ fn matches_range(range: &VersionRange, version: &str, flavor: MavenFlavor) -> Op
     range.matches_with(version, flavor).ok()
 }
 
-fn builtin(id: &str) -> bool {
-    matches!(
-        id.to_ascii_lowercase().as_str(),
-        "minecraft" | "java" | "fabricloader" | "quilt_loader" | "forge" | "neoforge"
-    )
-}
-
 fn side_applies(side: JarSide, installed: &Side) -> bool {
     match side {
         JarSide::Both => true,
@@ -888,8 +880,52 @@ fn side_applies(side: JarSide, installed: &Side) -> bool {
     }
 }
 
-fn api_loader_matches(loaders: &[Loader], loader: Loader, minecraft: &str) -> bool {
+/// Ids que o mod do Sinytra Connector já declarou: `connectormod` no Forge 1.20.1 e `connector`
+/// no NeoForge 1.21.1.
+const CONNECTOR_IDS: &[&str] = &["connector", "connectormod", "sinytra_connector"];
+
+/// O projeto do Sinytra Connector em cada loja (`connector` no Modrinth, `sinytra-connector` na
+/// CurseForge). O id não muda; o slug pode mudar.
+const CONNECTOR_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "u58R1TMW"),
+    (crate::Source::CurseForge, "890127"),
+];
+
+/// O pack é Forge ou NeoForge e traz o Sinytra Connector, que carrega os mods Fabric. Antes de
+/// baixar os jars, vale o projeto da loja; depois, também o mod que o jar declara (nos jars
+/// publicados, o mod do Connector vem embutido).
+fn has_connector(input: &Input) -> bool {
+    let loader = input.pack.loader;
+    if !matches!(loader, Loader::Forge | Loader::NeoForge) {
+        return false;
+    }
+    input.items.iter().any(|item| {
+        let by_project = item.api.as_ref().is_some_and(|api| {
+            CONNECTOR_PROJECTS
+                .iter()
+                .any(|(source, id)| *source == api.source && *id == api.project_id)
+        });
+        let by_jar = || {
+            input.pass == Pass::Complete
+                && item.jar.as_ref().is_some_and(|jar| {
+                    jar.effective_mods_for_loader(loader)
+                        .iter()
+                        .any(|meta| CONNECTOR_IDS.contains(&meta.id.as_str()))
+                })
+        };
+        by_project || by_jar()
+    })
+}
+
+/// `connector`: o pack traz o Sinytra Connector, que carrega os mods Fabric ([`has_connector`]).
+fn api_loader_matches(
+    loaders: &[Loader],
+    loader: Loader,
+    minecraft: &str,
+    connector: bool,
+) -> bool {
     loaders.contains(&loader)
+        || connector && loaders.contains(&Loader::Fabric)
         || loader == Loader::NeoForge
             && loaders.contains(&Loader::Forge)
             && release_cmp(minecraft, "1.20.2").is_some_and(std::cmp::Ordering::is_lt)
