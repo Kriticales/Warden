@@ -20,6 +20,7 @@ mod bisect_session;
 mod commands;
 mod error;
 pub mod events;
+mod file_cache;
 mod img_protocol;
 mod key_checks;
 #[cfg(test)]

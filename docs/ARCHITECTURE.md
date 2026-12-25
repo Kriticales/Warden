@@ -684,6 +684,8 @@ Um achado sem evidência é bug (teste de propriedade garante).
 - **Rápida** (antes de baixar, no passo 1 do Testar): usa o pack, os metadados da API (Modrinth em cache; CurseForge na hora) e o catálogo.
 - **Completa** (depois de sincronizar a instância, antes de abrir o jogo): acrescenta os metadados dos jars (incluindo jars aninhados) e a versão de classe Java. Lê só os mods que a instância do teste recebe: ficam fora os só de servidor, os opcionais desligados (escolhas do perfil do teste ou da instância) e o Crash Assistant marcado em `[player-tools]`. No "Testar como o jogador recebe", lê a instância limpa (§8.5), com todos os opcionais e o Crash Assistant, como o packwiz-installer a monta. O Java é o do perfil do teste; "Verificar agora" usa o perfil ativo. Se faltar o jar de algum dos esperados, vale a passagem rápida.
 
+**O que já foi lido não é lido de novo.** Os metadados de cada jar e as faixas de cada config (`W_CONFIG_RANGE`) ficam em memória, por caminho, tamanho e data (`warden-app::file_cache`): a segunda passagem do mesmo Testar, o "Verificar agora" depois de uma correção, o grafo (§9.6), a busca do culpado, a troca de versão e o Sensor Sculk só abrem o que mudou. Não entram no cache o arquivo ilegível nem o gravado há menos de 2 s (outra gravação do mesmo tamanho poderia sair com a mesma data). Nada disso vai para o disco.
+
 Regras (códigos estáveis):
 
 | Código | Regra | Gravidade | Fonte |

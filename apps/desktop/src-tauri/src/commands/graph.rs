@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use tauri::State;
 use warden_core::PackId;
@@ -39,6 +39,7 @@ use warden_project::inventory::{Inventory, InventoryItem, ItemKind, ItemSource, 
 
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
+use crate::file_cache::{FileCache, modified_nanos};
 use crate::state::AppState;
 
 /// Quanto tempo um grafo montado vale sem mudança nos arquivos.
@@ -214,50 +215,45 @@ pub(crate) fn loader_of(key: Option<&str>) -> Loader {
 pub(crate) fn existing(places: &[PathBuf]) -> Option<(&PathBuf, u64, u128)> {
     places.iter().find_map(|path| {
         let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map_or(0, |duration| duration.as_nanos());
-        Some((path, meta.len(), modified))
+        Some((path, meta.len(), modified_nanos(&meta)))
     })
 }
 
-/// Lê os jars em paralelo (vários mods por thread), tolerando os ilegíveis.
+/// Metadados dos jars já lidos, de todos os packs: cinco packs de 400 mods.
+const JARS_IN_MEMORY: usize = 2_000;
+
+fn jar_cache() -> &'static FileCache<JarMetadata> {
+    static CACHE: OnceLock<FileCache<JarMetadata>> = OnceLock::new();
+    CACHE.get_or_init(|| FileCache::new(JARS_IN_MEMORY))
+}
+
+/// Lê os jars em paralelo, tolerando os ilegíveis. O jar que não mudou desde a última leitura
+/// vem da memória.
 pub(crate) fn read_jars(paths: Vec<(usize, PathBuf)>) -> Vec<(usize, JarMetadata)> {
-    if paths.is_empty() {
-        return Vec::new();
-    }
-    let threads = std::thread::available_parallelism()
-        .map_or(2, std::num::NonZero::get)
-        .min(8);
-    let chunk = paths.len().div_ceil(threads).max(1);
+    read_jars_with(jar_cache(), paths).0
+}
+
+/// Os metadados e quantos jars foram abertos.
+fn read_jars_with(
+    cache: &FileCache<JarMetadata>,
+    paths: Vec<(usize, PathBuf)>,
+) -> (Vec<(usize, JarMetadata)>, usize) {
     let limits = Limits::default();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = paths
-            .chunks(chunk)
-            .map(|part| {
-                let limits = &limits;
-                scope.spawn(move || {
-                    part.iter()
-                        .filter_map(|(index, path)| {
-                            match warden_jarmeta::read_jar_file(path, limits) {
-                                Ok(meta) => Some((*index, meta)),
-                                Err(error) => {
-                                    tracing::warn!(%error, ?path, "jar ilegível; fica fora do grafo de dependências");
-                                    None
-                                }
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                })
+    let (indexes, paths): (Vec<usize>, Vec<PathBuf>) = paths.into_iter().unzip();
+    let reads = cache.read(&paths, |path| {
+        warden_jarmeta::read_jar_file(path, &limits)
+            .inspect_err(|error| {
+                tracing::warn!(%error, ?path, "jar ilegível; fica fora do grafo de dependências");
             })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap_or_default())
-            .collect()
-    })
+            .ok()
+    });
+    tracing::debug!(jars = paths.len(), abertos = reads.opened, "metadados dos jars");
+    let jars = indexes
+        .into_iter()
+        .zip(reads.values)
+        .filter_map(|(index, meta)| Some((index, meta?.as_ref().clone())))
+        .collect();
+    (jars, reads.opened)
 }
 
 /// Arquivo das arestas inferidas do pack (`<dados>/graph/<pack>.json`).
@@ -465,6 +461,7 @@ mod tests {
     use super::*;
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
     use crate::error::ErrorCode;
+    use crate::file_cache::age;
     use crate::state::tests::test_state;
 
     /// Um jar do Forge com um `mods.toml` que declara `mod_id` e as dependências obrigatórias.
@@ -603,6 +600,45 @@ mod tests {
         assert_eq!(
             missing.code,
             ErrorCode::Project(ProjectErrorCode::ItemNotFound)
+        );
+    }
+
+    #[test]
+    fn reler_os_jars_so_abre_o_que_mudou() {
+        let dir = tempfile::tempdir().unwrap();
+        let hour = Duration::from_secs(3600);
+        let paths: Vec<(usize, PathBuf)> = (0..3)
+            .map(|n| {
+                let path = dir.path().join(format!("mod-{n}.jar"));
+                forge_jar(&path, &format!("mod{n}"), &[]);
+                age(&path, hour);
+                // Índices com buraco, como os de quem tem itens sem jar.
+                (n * 2, path)
+            })
+            .collect();
+        let cache = FileCache::new(10);
+        let (first, opened) = read_jars_with(&cache, paths.clone());
+        assert_eq!(opened, 3);
+        let ids = |jars: &[(usize, JarMetadata)]| -> Vec<(usize, String)> {
+            jars.iter()
+                .map(|(index, jar)| (*index, jar.mods[0].id.clone()))
+                .collect()
+        };
+        assert_eq!(
+            ids(&first),
+            [(0, "mod0".into()), (2, "mod1".into()), (4, "mod2".into())]
+        );
+        let (second, opened) = read_jars_with(&cache, paths.clone());
+        assert_eq!(opened, 0, "nada mudou: nenhum jar é aberto de novo");
+        assert_eq!(second, first);
+
+        forge_jar(&paths[1].1, "outro", &[]);
+        age(&paths[1].1, hour / 2);
+        let (third, opened) = read_jars_with(&cache, paths);
+        assert_eq!(opened, 1);
+        assert_eq!(
+            ids(&third),
+            [(0, "mod0".into()), (2, "outro".into()), (4, "mod2".into())]
         );
     }
 
