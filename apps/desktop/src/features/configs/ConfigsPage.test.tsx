@@ -1364,4 +1364,31 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
     // A pergunta da migração continua, para tentar de novo.
     expect(screen.getByRole('button', { name: 'Manter no pack' })).toBeDefined();
   });
+
+  it('Comparar de um arquivo que ficou igual não mostra as diferenças de antes', async () => {
+    const user = userEvent.setup();
+    const differences: Record<string, KeyDifference[]> = { [DH]: DH_KEYS };
+    const { backend, changedOutside } = tested(`?origem=comparar&arquivo=${DH}`, { differences });
+    const bring = { name: 'Trazer quality.lodDistance para o pack' };
+    await screen.findByRole('button', bring, { timeout: 10_000 });
+    await user.click(screen.getByRole('treeitem', { name: /create-common/ }));
+    await editorText();
+
+    // Os dois lados ficam iguais enquanto outro arquivo está aberto.
+    Reflect.deleteProperty(differences, DH);
+    const before = backend.callsOf('config_overview').length;
+    await changedOutside();
+    await waitFor(() => {
+      expect(backend.callsOf('config_overview').length).toBeGreaterThan(before);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('treeitem', { name: /DistantHorizons/ }).textContent).not.toContain(
+        'chaves diferentes',
+      );
+    });
+    await user.click(screen.getByRole('treeitem', { name: /DistantHorizons/ }));
+    await screen.findByText('Nada para trazer.');
+    expect(screen.queryByRole('button', bring)).toBeNull();
+    expect(screen.queryByText('quality.lodDistance')).toBeNull();
+  });
 });

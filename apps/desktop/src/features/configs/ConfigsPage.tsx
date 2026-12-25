@@ -181,6 +181,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const file = useConfigFile(packId, origin, path);
   const compareWanted = placed?.place === 'pack' && placed.inTest && placed.differs;
   const comparison = useConfigCompare(packId, path, compareWanted);
+  // Desligada, a consulta ainda guarda as diferenças da última vez, que podem já não existir.
+  const differences = compareWanted ? comparison.data : undefined;
   const actions = usePlaceActions(packId);
   const [searchText, setSearchText] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -373,8 +375,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     });
   };
 
-  const perKeys = (comparison.data?.keys ?? []).filter((key) => key.perKey).map((key) => key.key);
-  const packDiff = usePackDiff(placed, comparison.data, origin, actions);
+  const perKeys = (differences?.keys ?? []).filter((key) => key.perKey).map((key) => key.key);
+  const packDiff = usePackDiff(placed, differences, origin, actions);
 
   const detailsButton = placed ? (
     <Button
@@ -490,43 +492,35 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       />
     );
   } else if (compared) {
-    main = comparison.isSuccess ? (
-      <div className="cfgx__compare">
-        <div className="editor__bar cfg-edhead">
-          <span className="cfg-edhead__t">
-            <span className="cfg-edhead__name">{compared.path.split('/').pop()}</span>
-            <span className="cfg-edhead__path">
-              <span className="editor__file">{compared.path}</span>
+    main =
+      compared.differs && comparison.isError ? (
+        <ErrorPanel title={t('editor.erroArquivo', { arquivo: path })} error={comparison.error} />
+      ) : compared.differs && !differences ? (
+        <LoadingState label={t('editor.carregandoArquivo')} />
+      ) : (
+        <div className="cfgx__compare">
+          <div className="editor__bar cfg-edhead">
+            <span className="cfg-edhead__t">
+              <span className="cfg-edhead__name">{compared.path.split('/').pop()}</span>
+              <span className="cfg-edhead__path">
+                <span className="editor__file">{compared.path}</span>
+              </span>
             </span>
-          </span>
-          {detailsButton}
-        </div>
-        <CompareView file={compared} comparison={comparison.data} actions={actions} />
-      </div>
-    ) : comparison.isError ? (
-      <ErrorPanel title={t('editor.erroArquivo', { arquivo: path })} error={comparison.error} />
-    ) : compared.differs ? (
-      <LoadingState label={t('editor.carregandoArquivo')} />
-    ) : (
-      <div className="cfgx__compare">
-        <div className="editor__bar cfg-edhead">
-          <span className="cfg-edhead__t">
-            <span className="cfg-edhead__name">{compared.path.split('/').pop()}</span>
-            <span className="cfg-edhead__path">
-              <span className="editor__file">{compared.path}</span>
-            </span>
-          </span>
-          {detailsButton}
-        </div>
-        <div className="cmp">
-          <div className="cmp__sum">
-            <span className="cmp__sum-t">
-              <b>{t('comparar.igual')}</b> {t('comparar.igualTexto')}
-            </span>
+            {detailsButton}
           </div>
+          {differences ? (
+            <CompareView file={compared} comparison={differences} actions={actions} />
+          ) : (
+            <div className="cmp">
+              <div className="cmp__sum">
+                <span className="cmp__sum-t">
+                  <b>{t('comparar.igual')}</b> {t('comparar.igualTexto')}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-    );
+      );
   } else if (file.isPending) {
     main = <LoadingState label={t('editor.carregandoArquivo')} />;
   } else if (file.isError) {
@@ -708,7 +702,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
           <DetailsPanel
             file={placed}
             view={view}
-            comparison={comparison.data}
+            comparison={differences}
             testAvailable={testAvailable}
             actions={actions}
           />
