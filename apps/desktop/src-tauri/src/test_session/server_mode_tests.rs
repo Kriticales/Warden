@@ -259,7 +259,15 @@ async fn ca_t27_04_mod_de_cliente_derruba_o_servidor_e_so_cliente_fica_de_fora()
         crash.client_class.as_deref(),
         Some("net.minecraft.client.gui.screens.Screen")
     );
-    assert!(!crash.excerpt.is_empty());
+    // O trecho começa na linha de erro, com o nível que o supervisor separou do texto.
+    assert!(
+        crash
+            .excerpt
+            .first()
+            .is_some_and(|line| line.starts_with("[Server thread/ERROR]: ")),
+        "{:?}",
+        crash.excerpt
+    );
     assert!(
         crash
             .mods

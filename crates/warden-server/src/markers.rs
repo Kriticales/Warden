@@ -12,6 +12,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use warden_launcher::log::{LogLevel, LogLine};
 
 /// Pronto. O tempo entre parênteses usa ponto ou vírgula conforme a língua do sistema.
 static DONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -73,32 +74,103 @@ pub fn client_class(text: &str) -> Option<String> {
 /// Quantas linhas o trecho do log mostra.
 pub const EXCERPT_LINES: usize = 12;
 
-/// O trecho do log do servidor que explica o travamento: a partir do primeiro erro (`ERROR`,
-/// `FATAL`, exceção, classe do cliente) entre as últimas 200 linhas, até [`EXCERPT_LINES`]
-/// linhas; sem erro, as últimas linhas.
+/// A linha do servidor como [`crash_excerpt`] a lê: o supervisor separa o nível do texto, então
+/// os erros recebem de volta o `[thread/ERROR]: ` (ou `FATAL`); as outras ficam só com o texto.
+#[must_use]
+pub fn tail_line(line: &LogLine) -> String {
+    let level = match line.level {
+        Some(LogLevel::Error) => "ERROR",
+        Some(LogLevel::Fatal) => "FATAL",
+        _ => return line.text.clone(),
+    };
+    match &line.thread {
+        Some(thread) => format!("[{thread}/{level}]: {}", line.text),
+        None => format!("[{level}]: {}", line.text),
+    }
+}
+
+/// Quantas linhas comuns (fora o stack trace) podem separar dois erros da mesma queda.
+const SAME_CRASH_GAP: usize = 5;
+
+/// Se a linha tem o nível de erro.
+fn has_error_level(line: &str) -> bool {
+    ["/ERROR]", "/FATAL]", "[ERROR]", "[FATAL]"]
+        .iter()
+        .any(|level| line.contains(level))
+}
+
+/// Se a linha fala de um erro, com ou sem o nível.
+fn is_error(line: &str) -> bool {
+    has_error_level(line)
+        || line.contains("Exception")
+        || line.contains("Error:")
+        || client_class(line).is_some()
+}
+
+/// Se a linha é da própria queda, e não de um erro com que o servidor segue abrindo (receita ou
+/// tabela de itens que não carregou).
+fn is_crash(line: &str) -> bool {
+    has_error_level(line)
+        && (line.contains("FATAL]")
+            || line.contains("Encountered an unexpected exception")
+            || line.contains("Failed to start the minecraft server")
+            || line.contains("Preparing crash report")
+            || client_class(line).is_some())
+}
+
+/// Se a linha continua a anterior (stack trace, lista recuada).
+fn is_continuation(line: &str) -> bool {
+    line.trim().is_empty()
+        || line.starts_with(char::is_whitespace)
+        || line.starts_with("Caused by:")
+}
+
+/// O trecho do log do servidor que explica o travamento, até [`EXCERPT_LINES`] linhas, entre as
+/// últimas 200 (montadas por [`tail_line`]). Começa no primeiro erro da queda: o que está junto
+/// da primeira linha que diz que o servidor caiu, para não gastar o trecho com um erro
+/// inofensivo de antes. Sem essa linha, começa no primeiro erro; sem erro, são as últimas linhas.
 #[must_use]
 pub fn crash_excerpt(lines: &[String]) -> Vec<String> {
     let tail_start = lines.len().saturating_sub(200);
     let tail = &lines[tail_start..];
-    let is_error = |line: &String| {
-        line.contains("/ERROR]")
-            || line.contains("/FATAL]")
-            || line.contains("[ERROR]")
-            || line.contains("[FATAL]")
-            || line.contains("Exception")
-            || line.contains("Error:")
+    let start = match tail.iter().position(|line| is_crash(line)) {
+        Some(crash) => Some(first_error_of_crash(tail, crash)),
+        None => tail.iter().position(|line| is_error(line)),
     };
-    let start = tail
-        .iter()
-        .position(|line| is_error(line) || client_class(line).is_some());
     match start {
-        Some(start) => tail[start..].iter().take(EXCERPT_LINES).cloned().collect(),
+        Some(start) => tail
+            .iter()
+            .skip(start)
+            .take(EXCERPT_LINES)
+            .cloned()
+            .collect(),
         None => tail[tail.len().saturating_sub(EXCERPT_LINES)..].to_vec(),
     }
 }
 
+/// O primeiro erro do grupo que termina em `crash`: volta pelos erros separados por até
+/// [`SAME_CRASH_GAP`] linhas comuns.
+fn first_error_of_crash(tail: &[String], crash: usize) -> usize {
+    let mut first = crash;
+    let mut gap = 0;
+    for (index, line) in tail.iter().enumerate().take(crash).rev() {
+        if is_error(line) {
+            first = index;
+            gap = 0;
+        } else if !is_continuation(line) {
+            gap += 1;
+            if gap > SAME_CRASH_GAP {
+                break;
+            }
+        }
+    }
+    first
+}
+
 #[cfg(test)]
 mod tests {
+    use warden_launcher::log::{LogParser, LogSource};
+
     use super::*;
 
     #[test]
@@ -175,5 +247,116 @@ mod tests {
         assert_eq!(excerpt.len(), EXCERPT_LINES);
         assert_eq!(excerpt.last().map(String::as_str), Some("linha 29"));
         assert!(crash_excerpt(&[]).is_empty());
+    }
+
+    /// As linhas de um log como os chamadores guardam: lidas pelo supervisor (que separa o
+    /// `[thread/NÍVEL]` do texto) e montadas por [`tail_line`].
+    fn tail_of_log(text: &str) -> Vec<String> {
+        let mut parser = LogParser::new(LogSource::Stdout);
+        let mut lines: Vec<LogLine> = text.lines().flat_map(|line| parser.push(line, 0)).collect();
+        lines.extend(parser.finish(0));
+        lines.iter().map(tail_line).collect()
+    }
+
+    #[test]
+    fn trecho_ve_o_nivel_que_o_supervisor_separou() {
+        let excerpt = crash_excerpt(&tail_of_log(concat!(
+            "[12:00:01] [main/INFO] [mojang/]: ModLauncher running\n",
+            "[12:00:02] [main/ERROR] [ne.mi.fm.lo.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:\n",
+            "\tMod ID: 'create', Requested by: 'addon', Expected range: '[6,)', Actual version: '[MISSING]'\n",
+            "[12:00:02] [main/FATAL] [mojang/]: Error during pre-loading phase\n",
+            "net.neoforged.fml.ModLoadingException: Loading errors encountered\n",
+        )));
+        assert_eq!(
+            excerpt[0],
+            "[main/ERROR]: Missing or unsupported mandatory dependencies:"
+        );
+        assert!(excerpt[1].contains("Mod ID: 'create'"), "{excerpt:?}");
+        assert_eq!(excerpt[2], "[main/FATAL]: Error during pre-loading phase");
+        // As outras linhas ficam só com o texto; sem thread, só o nível.
+        let lines = tail_of_log("[12:00:01] [main/INFO]: oi\n[12:00:01] [main/WARN]: eita");
+        assert_eq!(lines, ["oi", "eita"]);
+    }
+
+    #[test]
+    fn trecho_pula_o_erro_inofensivo_de_antes_da_queda() {
+        let mut log = String::from(concat!(
+            "[12:00:00] [main/ERROR] [minecraft/RecipeManager]: Parsing error loading recipe a:b\n",
+            "com.google.gson.JsonSyntaxException: Unknown item 'a:c'\n",
+            "\tat net.minecraft.util.GsonHelper.m_13874_(GsonHelper.java:10)\n",
+        ));
+        log.push_str(&"[12:00:01] [main/INFO]: linha comum\n".repeat(8));
+        log.push_str(concat!(
+            "[12:00:02] [Server thread/ERROR]: Couldn't start the addon\n",
+            "[12:00:02] [Server thread/INFO]: Stopping\n",
+            "[12:00:02] [Server thread/ERROR]: Encountered an unexpected exception\n",
+            "java.lang.IllegalStateException: x\n",
+        ));
+        let excerpt = crash_excerpt(&tail_of_log(&log));
+        assert_eq!(
+            excerpt[0],
+            "[Server thread/ERROR]: Couldn't start the addon"
+        );
+        assert_eq!(excerpt.len(), 4);
+    }
+
+    /// Logs reais de servidor do corpus da `warden-diagnostics` (origem em `FIXTURES.md`): o
+    /// trecho começa na linha que diz a causa.
+    #[test]
+    fn trecho_dos_servidores_reais_comeca_na_causa() {
+        for (log, first) in [
+            (
+                "corpus/codex-forge-early-crash",
+                "ERROR]: Missing mandatory dependencies: dynamicregistries",
+            ),
+            (
+                "corpus/codex-forge-language-provider-version-above",
+                "FATAL]: Error during pre-loading phase",
+            ),
+            (
+                "corpus/codex-forge-loading-stage-error",
+                "FATAL]: Attempted to load class net/minecraft/client/entity/player/ClientPlayerEntity",
+            ),
+            (
+                "corpus/codex-forge-missing-mods-exception",
+                "FATAL]: net.minecraftforge.fml.common.MissingModsException: Mod helicopterpack",
+            ),
+            (
+                "corpus/codex-forge-missing-mods-exception-2",
+                "FATAL]: net.minecraftforge.fml.common.MissingModsException: Mod ldoh",
+            ),
+            (
+                "corpus/codex-forge-mod-exception",
+                "ERROR]: Fatal errors were detected during the transition",
+            ),
+            (
+                "corpus/codex-forge-mod-fatal-1444",
+                "FATAL]: Attempted to load class net/minecraft/client/renderer/texture/AtlasTexture",
+            ),
+            (
+                "corpus/codex-forge-multiple-fatal-problems",
+                "ERROR]: Attempted to load class net/minecraft/client/MouseHandler",
+            ),
+            (
+                "corpus/codex-forge-ptrlib-dependency",
+                "ERROR]: Encountered an unexpected exception",
+            ),
+            (
+                "corpus/codex-vanilla-aquatic-world-on-older-version",
+                "ERROR]: Encountered an unexpected exception",
+            ),
+            (
+                "corpus-assinatura/fabric-26.2-servidor-log-mixin-arcade-replay",
+                "ERROR]: Mixin apply for mod arcade-replay failed",
+            ),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../warden-diagnostics/tests")
+                .join(log)
+                .join("latest.log");
+            let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+            let excerpt = crash_excerpt(&tail_of_log(&text));
+            assert!(excerpt[0].contains(first), "{log}: {excerpt:#?}");
+        }
     }
 }

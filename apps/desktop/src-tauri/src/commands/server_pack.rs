@@ -626,7 +626,7 @@ async fn check_inside(
     let ready = tokio::select! {
         ready = warden_server::wait_ready(&mut events, crate::server_session::READY_TIMEOUT, |event| {
             if let warden_server::ServerEvent::Line(line) = event {
-                tail.push(line.text.clone());
+                tail.push(warden_server::markers::tail_line(line));
                 if tail.len() > 400 {
                     tail.remove(0);
                 }

@@ -152,7 +152,15 @@ async fn ca_t19_08_mod_de_cliente_como_dos_dois_lados_reprova_com_log_e_mod() {
     let Some(ServerPackCheck::Crashed { crash }) = run.check else {
         panic!("esperava a validação reprovada: {:?}", run.check);
     };
-    assert!(!crash.excerpt.is_empty(), "sem o trecho do log");
+    // O trecho começa na linha de erro, com o nível que o supervisor separou do texto.
+    assert!(
+        crash
+            .excerpt
+            .first()
+            .is_some_and(|line| line.starts_with("[Server thread/ERROR]: ")),
+        "{:?}",
+        crash.excerpt
+    );
     assert_eq!(
         crash.client_class.as_deref(),
         Some("net.minecraft.client.gui.screens.Screen")

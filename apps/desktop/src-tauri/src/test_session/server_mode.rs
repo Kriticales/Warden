@@ -193,7 +193,7 @@ async fn pump(
         tokio::select! {
             event = events.recv() => match event {
                 Some(ServerEvent::Line(line)) => {
-                    report.tail.push(line.text.clone());
+                    report.tail.push(warden_server::markers::tail_line(&line));
                     if report.tail.len() > TAIL_LINES {
                         report.tail.remove(0);
                     }
