@@ -82,12 +82,20 @@ pub struct SubsetReport {
 
 /// Recria a pasta da rodada (`game_dir`) a partir da base, sem os itens de
 /// [`SubsetOptions::excluded`]. Apaga o que a rodada anterior deixou.
+///
+/// Uma base sem manifesto legível é erro, antes de apagar qualquer coisa: a rodada sairia sem
+/// nenhum mod e a busca concluiria errado. Uma base de pack sem arquivos tem manifesto (vazio).
 pub fn materialize_subset(
     base: &InstanceDirs,
     game_dir: &Path,
     options: &SubsetOptions,
 ) -> Result<SubsetReport> {
-    let manifest = Manifest::load(&base.state_dir)?;
+    let manifest = Manifest::load_existing(&base.state_dir)?.ok_or_else(|| {
+        Error::Internal(format!(
+            "a cópia do pack para a busca não tem um manifesto legível em {}",
+            shown(&base.state_dir).display()
+        ))
+    })?;
     remove_dir(game_dir)?;
     fs::create_dir_all(game_dir).map_err(|error| Error::io("criar", shown(game_dir), error))?;
     let mut report = SubsetReport::default();
@@ -505,12 +513,53 @@ mod tests {
             ..SubsetOptions::default()
         };
         assert!(materialize_subset(&base, &game_dir, &options).is_err());
-        // Base sem manifesto: rodada vazia, sem erro.
-        let empty = InstanceDirs {
-            game_dir: root.path().join("vazia/minecraft"),
-            state_dir: root.path().join("vazia/state"),
-        };
-        let report = materialize_subset(&empty, &game_dir, &SubsetOptions::default()).unwrap();
+    }
+
+    /// Sem o manifesto, a base não diz quais arquivos entram na rodada: abrir o jogo sem nenhum
+    /// mod faria a busca acusar o item errado. A rodada anterior fica como estava.
+    #[test]
+    fn base_sem_manifesto_legivel_e_erro() {
+        let newer = serde_json::to_vec(&Manifest {
+            schema_version: crate::manifest::MANIFEST_SCHEMA + 1,
+            ..Manifest::default()
+        })
+        .unwrap();
+        let cases: [(&str, Option<&[u8]>); 3] = [
+            ("ausente", None),
+            ("ilegível", Some(b"{ quebrado")),
+            ("de versão mais nova", Some(&newer)),
+        ];
+        for (case, contents) in cases {
+            let root = temp_dir();
+            let base = base(root.path());
+            let (_, game_dir) = bisect_dirs(root.path());
+            materialize_subset(&base, &game_dir, &SubsetOptions::default()).unwrap();
+            let path = base.state_dir.join(crate::manifest::MANIFEST_FILE);
+            match contents {
+                Some(contents) => fs::write(&path, contents).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
+
+            let result = materialize_subset(&base, &game_dir, &SubsetOptions::default());
+            assert!(
+                matches!(&result, Err(Error::Internal(message))
+                    if message.contains(BISECT_BASE_DIR)),
+                "manifesto {case}: {result:?}"
+            );
+            assert!(game_dir.join("mods/a.jar").is_file(), "manifesto {case}");
+        }
+    }
+
+    /// Um pack sem arquivos também grava o manifesto da base: a rodada vazia é a certa.
+    #[test]
+    fn base_com_manifesto_sem_arquivos_e_rodada_vazia() {
+        let root = temp_dir();
+        let (base, game_dir) = bisect_dirs(root.path());
+        Manifest::default()
+            .save_if_changed(&base.state_dir)
+            .unwrap();
+        let report = materialize_subset(&base, &game_dir, &SubsetOptions::default()).unwrap();
         assert_eq!(report, SubsetReport::default());
+        assert!(game_dir.is_dir());
     }
 }

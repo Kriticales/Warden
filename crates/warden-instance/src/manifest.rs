@@ -128,24 +128,31 @@ impl Manifest {
     /// Lê o manifesto de `state_dir`. Sem arquivo: vazio. Arquivo ilegível ou de versão mais
     /// nova: vazio, com aviso.
     pub fn load(state_dir: &Path) -> Result<Self> {
+        Ok(Self::load_existing(state_dir)?.unwrap_or_default())
+    }
+
+    /// Como [`Self::load`], mas diz quando não há manifesto legível: `None` sem o arquivo, com
+    /// ele ilegível ou de versão mais nova (com aviso nos dois últimos). Para quem não pode
+    /// confundir isso com um manifesto sem arquivos.
+    pub fn load_existing(state_dir: &Path) -> Result<Option<Self>> {
         let path = state_dir.join(MANIFEST_FILE);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(Error::io("ler", path, error)),
         };
         match serde_json::from_slice::<Self>(&bytes) {
-            Ok(manifest) if manifest.schema_version <= MANIFEST_SCHEMA => Ok(manifest),
+            Ok(manifest) if manifest.schema_version <= MANIFEST_SCHEMA => Ok(Some(manifest)),
             Ok(manifest) => {
                 tracing::warn!(
                     versao = manifest.schema_version,
                     "manifesto da instância de versão mais nova; ignorado"
                 );
-                Ok(Self::default())
+                Ok(None)
             }
             Err(error) => {
                 tracing::warn!(%error, caminho = %path.display(), "manifesto da instância ilegível; ignorado");
-                Ok(Self::default())
+                Ok(None)
             }
         }
     }
