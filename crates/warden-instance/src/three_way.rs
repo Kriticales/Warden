@@ -9,10 +9,15 @@
 //! "Manter a do pack", "Usar a do jogo", "Juntar as duas" (quando as chaves mudadas são
 //! diferentes) e "Editar e combinar".
 //!
+//! O `options.txt` é trazido chave a chave e não tem as três versões: o conflito diz quais chaves
+//! têm no pack um valor diferente do início do teste, ou mudaram nele durante o teste, e a tela as
+//! mostra desmarcadas, com o valor do pack.
+//!
 //! O lado do pack é lido na hora ([`capture_view`]): a captura gravada só tem o lado do jogo, e
 //! o pack pode mudar depois que o jogo fechou. "Trazer" confere o SHA-256 do pack mostrado
 //! ([`crate::CaptureDecision::expected_pack_sha256`]).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -23,7 +28,7 @@ use warden_configs::{
 };
 use warden_core::resolve_inside;
 
-use crate::baseline::{Baseline, BlobStore, instance_path, read_pack_file, sha256_hex};
+use crate::baseline::{Baseline, BlobStore, PackStart, instance_path, read_pack_file, sha256_hex};
 use crate::capture::{
     CaptureChange, CaptureError, CaptureGroup, CaptureStatus, CaptureValue, CapturedFile,
     load_capture, option_values, text_of, value_change,
@@ -140,40 +145,8 @@ fn conflict(
     let now_sha = pack_now.map(sha256_hex);
     let same_as_start = start.is_some_and(|start| now_sha == start.sha256);
     if file.group == CaptureGroup::Options {
-        let Some(start) = start else {
-            return Ok(None);
-        };
-        if same_as_start {
-            return Ok(None);
-        }
-        let pack_start = match (&start.sha256, start.stored) {
-            (Some(sha), true) => blobs.get(sha)?,
-            _ => None,
-        };
-        let old = option_values(pack_start.as_deref().unwrap_or_default());
-        let new = option_values(pack_now.unwrap_or_default());
-        let set_in_pack = new
-            .iter()
-            .filter(|(key, value)| old.get(*key) != Some(*value))
-            .map(|(key, value)| CaptureValue {
-                key: key.clone(),
-                before: old.get(key).cloned(),
-                after: Some(value.clone()),
-            });
-        let erased_in_pack =
-            old.iter()
-                .filter(|(key, _)| !new.contains_key(*key))
-                .map(|(key, value)| CaptureValue {
-                    key: key.clone(),
-                    before: Some(value.clone()),
-                    after: None,
-                });
-        let pack_values = set_in_pack.chain(erased_in_pack).collect();
-        // As chaves do jogo vão por cima, uma a uma: sempre dá para juntar.
-        return Ok(Some(CaptureConflict {
-            pack_values,
-            mergeable: true,
-        }));
+        let changed = start.filter(|_| !same_as_start);
+        return options_conflict(blobs, changed, file, pack_now);
     }
     // "Trazer" grava o arquivo inteiro do jogo, que partiu da base da instância, e não do pack: o
     // que se perderia é a diferença entre a base e o pack. O SHA-256 da base existe para qualquer
@@ -203,6 +176,55 @@ fn conflict(
     Ok(Some(CaptureConflict {
         pack_values,
         mergeable,
+    }))
+}
+
+/// O conflito do `options.txt`, por chave. Entram a chave que mudou ou foi apagada no pack durante o
+/// teste (`changed_start`: o pack no início, só se ele mudou desde então) e a mudada no jogo que no
+/// pack de agora tem valor diferente do início do teste na instância: trazê-la trocaria esse valor.
+/// A chave que o pack não tem não entra pela segunda regra: trazê-la só acrescenta a linha.
+fn options_conflict(
+    blobs: &BlobStore,
+    changed_start: Option<&PackStart>,
+    file: &CapturedFile,
+    pack_now: Option<&[u8]>,
+) -> Result<Option<CaptureConflict>, Error> {
+    let new = option_values(pack_now.unwrap_or_default());
+    let mut values = BTreeMap::new();
+    for option in &file.options {
+        if let Some(value) = new.get(&option.key)
+            && option.before.as_ref() != Some(value)
+        {
+            values.insert(
+                option.key.clone(),
+                (option.before.clone(), Some(value.clone())),
+            );
+        }
+    }
+    if let Some(start) = changed_start {
+        let pack_start = match (&start.sha256, start.stored) {
+            (Some(sha), true) => blobs.get(sha)?,
+            _ => None,
+        };
+        let old = option_values(pack_start.as_deref().unwrap_or_default());
+        // A mudança durante o teste vale sobre a de cima: o "antes" é o do pack.
+        for key in old.keys().chain(new.keys()) {
+            let (before, after) = (old.get(key), new.get(key));
+            if before != after {
+                values.insert(key.clone(), (before.cloned(), after.cloned()));
+            }
+        }
+    } else if values.is_empty() {
+        return Ok(None);
+    }
+    let pack_values = values
+        .into_iter()
+        .map(|(key, (before, after))| CaptureValue { key, before, after })
+        .collect();
+    // As chaves do jogo vão por cima, uma a uma: sempre dá para juntar.
+    Ok(Some(CaptureConflict {
+        pack_values,
+        mergeable: true,
     }))
 }
 

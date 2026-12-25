@@ -708,6 +708,76 @@ async fn opcao_apagada_no_pack_durante_o_teste_entra_no_conflito() {
     );
 }
 
+/// acab-70: com `preserve = true` o teste começa com o `options.txt` antigo. A opção mudada no jogo
+/// que no pack já tinha outro valor entra no conflito; a que era igual nos dois lados e a que o
+/// jogo não mexeu ficam fora.
+#[tokio::test]
+async fn opcao_com_outro_valor_no_pack_antes_do_teste_entra_no_conflito() {
+    let pack = base_pack().with_preserved("options.txt", OPTIONS);
+    let lab = Lab::new(&pack).await;
+    let newer = OPTIONS
+        .replace("guiScale:0", "guiScale:2")
+        .replace("lang:en_us", "lang:pt_br");
+    pack.with_preserved("options.txt", &newer)
+        .write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.materialize().await;
+    assert_eq!(
+        fs::read(lab.game("options.txt")).unwrap(),
+        OPTIONS.as_bytes()
+    );
+    lab.baseline();
+    lab.play_write(
+        "options.txt",
+        OPTIONS
+            .replace("guiScale:0", "guiScale:3")
+            .replace("renderDistance:12", "renderDistance:16")
+            .as_bytes(),
+    );
+    lab.capture();
+    assert_only_gui_scale_differs_in_pack(&lab);
+}
+
+/// acab-70: o `options.txt` só existia na instância e foi posto no pack com o jogo aberto. A opção
+/// que o pack não tem não entra: não há valor do pack a trocar.
+#[tokio::test]
+async fn opcoes_postas_no_pack_com_o_jogo_aberto_mostram_o_valor_do_pack() {
+    let lab = Lab::new(&TestPack::default().with_file("config/a.toml", "a = 1\n")).await;
+    lab.play_write("options.txt", OPTIONS.as_bytes());
+    lab.baseline();
+    fs::write(lab.pack.join("options.txt"), "guiScale:2\n").unwrap();
+    lab.play_write(
+        "options.txt",
+        OPTIONS
+            .replace("guiScale:0", "guiScale:3")
+            .replace("renderDistance:12", "renderDistance:16")
+            .as_bytes(),
+    );
+    lab.capture();
+    assert_only_gui_scale_differs_in_pack(&lab);
+}
+
+/// O jogo mudou `guiScale` (0 → 3) e `renderDistance`; só o `guiScale` tem outro valor (2) no pack.
+fn assert_only_gui_scale_differs_in_pack(lab: &Lab) {
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.files.len(), 1);
+    assert_eq!(view.files[0].file.group, CaptureGroup::Options);
+    assert_eq!(view.files[0].file.options.len(), 2);
+    let conflict = view.files[0].conflict.as_ref().expect("conflito");
+    assert!(conflict.mergeable);
+    let values: Vec<_> = conflict
+        .pack_values
+        .iter()
+        .map(|value| {
+            (
+                value.key.as_str(),
+                value.before.as_deref(),
+                value.after.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(values, [("guiScale", Some("0"), Some("2"))]);
+}
+
 #[tokio::test]
 async fn sem_conflito_quando_so_o_jogo_mudou() {
     let lab = Lab::new(&base_pack()).await;
