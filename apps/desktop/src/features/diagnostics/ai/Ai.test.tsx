@@ -983,6 +983,44 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     });
   });
 
+  it.each([
+    ['continua digitando: o que foi escrito depois do Enter fica no campo', 'mais uma coisa'],
+    ['não digita nada: o campo esvazia', null],
+  ])('enquanto a pergunta é enviada, a pessoa %s', async (_name, later) => {
+    let hold: ReturnType<typeof deferred<AiConversationSummary[]>> | null = null;
+    const { backend, url } = setup({
+      ai_conversation_send: () => {
+        hold = deferred<AiConversationSummary[]>();
+        return null;
+      },
+      // A releitura da lista faz parte do envio: o teste a segura.
+      ai_conversations_list: () => hold?.promise ?? [makeSummary()],
+    });
+    await openConversation(url);
+    const user = userEvent.setup();
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Pergunte mais ao Sculk',
+    });
+    await user.type(field, 'E agora?{Enter}');
+    await waitFor(() => {
+      expect(backend.callsOf('ai_conversation_send')).toHaveLength(1);
+    });
+    expect(field.value).toBe('E agora?');
+    if (later) {
+      await user.clear(field);
+      await user.type(field, later);
+    }
+    const busy = () => screen.getByRole('button', { name: 'Enviar' }).getAttribute('aria-busy');
+    expect(busy()).toBe('true');
+    (hold as ReturnType<typeof deferred<AiConversationSummary[]>> | null)?.resolve([makeSummary()]);
+    await waitFor(() => {
+      expect(busy()).toBeNull();
+    });
+    await waitFor(() => {
+      expect(field.value).toBe(later ?? '');
+    });
+  });
+
   it('conversa que não existe mais: diz isso, e a lista com Nova conversa continua à vista', async () => {
     const { url } = setup({
       ai_conversation_get: () =>
