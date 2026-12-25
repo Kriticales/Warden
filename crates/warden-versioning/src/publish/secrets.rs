@@ -5,7 +5,7 @@
 //! Procura:
 //! - as formas conhecidas da tabela da ARCHITECTURE §9.4 (chave da CurseForge `$2a$…`, tokens do
 //!   GitHub `ghp_…`/`gho_…`/`github_pat_…`, chave do Google `AIza…`, chaves da OpenAI e da
-//!   Anthropic `sk-…`, JWT);
+//!   Anthropic `sk-…`, JWT, link de webhook do Discord com o token);
 //! - valores longos depois de nomes de chave (`api_key = "…"`, `"accessToken": "…"`,
 //!   `password=…`), só quando o valor tem 16 caracteres ou mais com letras e números (para
 //!   `token = 5` ou `secret = true` de configs comuns não bloquearem);
@@ -56,6 +56,8 @@ static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bAIza[0-9A-Za-z_\-]{20,}",
         r"|\bsk-[A-Za-z0-9_\-]{20,}",
         r"|\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+        // Webhook do Discord: quem tem o link posta no canal. `\\?/`: há JSON com a barra escapada.
+        r"|\b(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
         r")",
     ))
 });
@@ -174,6 +176,53 @@ mod tests {
                 String::from_utf8_lossy(case)
             );
         }
+    }
+
+    /// Um link de webhook falso, montado aqui para nenhum texto do repositório ter essa forma.
+    fn webhook(host: &str, api: &str) -> String {
+        let token = "aB3_-".repeat(13);
+        format!("https://{host}/{api}/webhooks/123456789012345678/{token}")
+    }
+
+    #[test]
+    fn link_de_webhook_do_discord_com_qualquer_nome_de_chave() {
+        let link = webhook("discord.com", "api");
+        let cases = [
+            (format!("[geral]\nwebhook = \"{link}\"\n"), 2),
+            (format!("discord:\n  avisos:\n    url: {link}\n"), 3),
+            (format!("{{\n  \"webhooks\": [\n    \"{link}\"\n  ]\n}}"), 3),
+            (format!("S:\"Webhook URL\"={link}\r\n"), 1),
+            (webhook("discordapp.com", "api"), 1),
+            (webhook("ptb.discord.com", "api"), 1),
+            (webhook("canary.discord.com", "api/v10"), 1),
+            // O `.properties` do Java grava `:` com barra; há JSON que grava `/` com barra.
+            (link.replace(':', "\\:"), 1),
+            (link.replace('/', "\\/"), 1),
+        ];
+        for (text, line) in cases {
+            let files = tree(&[("config/avisos.txt", text.as_bytes())]);
+            assert_eq!(
+                scan_secrets(&files, &[]),
+                vec![at("config/avisos.txt", line)],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn links_do_discord_que_nao_sao_segredo_nao_bloqueiam() {
+        let files = tree(&[(
+            "config/discord.toml",
+            concat!(
+                "convite = \"https://discord.gg/abcDEF1234\"\n",
+                "canal = \"https://discord.com/channels/123456789012345678/876543210987654321\"\n",
+                "webhook = \"https://discord.com/api/webhooks/123456789012345678\"\n",
+                "exemplo = \"https://discord.com/api/webhooks/SEU_ID/SEU_TOKEN\"\n",
+                "ajuda = \"https://discord.com/developers/docs/resources/webhook\"\n",
+            )
+            .as_bytes(),
+        )]);
+        assert_eq!(scan_secrets(&files, &[]), vec![]);
     }
 
     #[test]
