@@ -2,7 +2,9 @@
 //! atômica de vários itens (SPEC T08 e T09; ARCHITECTURE §6.1 e §6.5).
 //!
 //! Contrato usado por várias telas (busca, link, arquivo, kits, mods iniciais, modpacks,
-//! trocar mod): **planejar** com [`plan::add_plan`] e **gravar** com [`add_apply`].
+//! trocar mod): **planejar** com [`plan::add_plan`] e **gravar** com [`add_apply`]. Quem segura a
+//! trava do pack chama as etapas, cada uma só disco ou só rede (ADR-0078): [`plan::PackState::read`]
+//! e [`plan::plan_from`]; [`plan::PackState::read`], [`fetch_added`] e [`write_added`].
 //!
 //! - O plano nunca grava nada. Ele resolve, para cada item escolhido, a versão (a pedida ou a
 //!   mais nova compatível do canal), as dependências obrigatórias em cadeia (as comuns a
@@ -36,7 +38,7 @@ use warden_packwiz::{
 };
 use warden_packwiz_cli::Packwiz;
 
-use crate::dedup::{CrossIdentity, same_across};
+use crate::dedup::{CrossIdentity, Identity, PackItem, same_across};
 use crate::search::{PackTarget, ProjectKind, SourceId};
 use crate::side::SideChoice;
 use crate::transaction::PackTransaction;
@@ -508,19 +510,6 @@ fn without_equivalents<'a>(
     kept
 }
 
-/// Planeja apagar o item do pack que um item novo substitui (duplicado entre fontes).
-fn delete_replaced(pack: &PackState, tx: &mut PackTransaction, old: &str) -> Result<String> {
-    let old = old.replace('\\', "/");
-    if !pack.items.items().iter().any(|known| known.path == old) {
-        return Err(
-            Error::new(Code::InvalidInput, format!("{old} não é um item do pack"))
-                .param("path", &old),
-        );
-    }
-    tx.delete(&old)?;
-    Ok(old)
-}
-
 /// Grava os itens confirmados: um `.pw.toml` por item, como o packwiz escreveria, e os
 /// substituídos apagados, numa única transação com um só `packwiz refresh`. Ou todos entram,
 /// ou nenhum (CA-T08-11, CA-T09-03).
@@ -529,10 +518,13 @@ fn delete_replaced(pack: &PackState, tx: &mut PackTransaction, old: &str) -> Res
 /// equivalentes no pedido (o mesmo mod por duas fontes) gravam um `.pw.toml` só, o do
 /// primeiro.
 ///
+/// São as três etapas em sequência ([`PackState::read`], [`fetch_added`] e [`write_added`]); quem
+/// segura a trava do pack chama uma por uma e a solta durante a rede (ADR-0078).
+///
 /// Erros: [`Code::InvalidInput`] (sem itens, versão que não é do projeto, item a substituir
 /// que não está no pack); [`Code::SearchSourceUnavailable`] se a fonte não responder (nada é
-/// gravado); [`Code::PackChangedExternally`] se o pack mudou durante a operação; os da
-/// transação (refresh com falha: tudo volta como estava).
+/// gravado); [`Code::PackChangedMeanwhile`] se o que a operação usou mudou durante as consultas;
+/// os da transação (refresh com falha: tudo volta como estava).
 pub async fn add_apply(
     root: &Path,
     sources: &AddSources,
@@ -540,70 +532,220 @@ pub async fn add_apply(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<AddResult> {
+    let ready = fetch_added(PackState::read(root)?, sources, request, cancel).await?;
+    write_added(root, &ready, packwiz, cancel).await
+}
+
+/// Os itens confirmados, prontos para gravar, com o pack como estava antes das consultas.
+#[derive(Debug)]
+pub struct ReadyAdd {
+    base: PackState,
+    /// Itens que já estavam no pack.
+    skipped: Vec<PackItem>,
+    items: Vec<ReadyItem>,
+}
+
+/// Um item pronto para gravar.
+#[derive(Debug)]
+struct ReadyItem {
+    source: SourceId,
+    project: SourceProject,
+    kind: ProjectKind,
+    sha1: Option<String>,
+    metafile: Metafile,
+    replaces: Option<PackItem>,
+}
+
+/// As consultas de [`add_apply`]: só rede, sem o pack. `base` é o pack lido antes.
+pub async fn fetch_added(
+    base: PackState,
+    sources: &AddSources,
+    request: &AddApplyRequest,
+    cancel: &CancellationToken,
+) -> Result<ReadyAdd> {
     if request.items.is_empty() {
         return Err(
             Error::new(Code::InvalidInput, "nenhum item para gravar").param("field", "items")
         );
     }
-    let pack = PackState::read(root)?;
     let mut seen = HashSet::new();
     let mut skipped = Vec::new();
     let mut wanted = Vec::new();
     for item in &request.items {
-        let key = item.source.key(&item.project_id);
-        if !seen.insert(key.clone()) {
+        if !seen.insert(item.source.key(&item.project_id)) {
             continue;
         }
-        if pack
-            .items
-            .same_source(item.source, &item.project_id)
-            .is_some()
-        {
-            skipped.push(key);
-        } else {
-            wanted.push(item);
+        match base.items.same_source(item.source, &item.project_id) {
+            Some(known) => skipped.push(known.clone()),
+            None => wanted.push(item),
         }
     }
     let (projects, versions) = fetch_chosen(sources, &wanted, cancel).await?;
-    let wanted = without_equivalents(wanted, &projects, &versions);
-    let mut taken: Vec<String> = pack.stems.clone();
+    let items = without_equivalents(wanted, &projects, &versions)
+        .into_iter()
+        .map(|item| ready_item(item, &base, sources, &projects, &versions))
+        .collect::<Result<_>>()?;
+    Ok(ReadyAdd {
+        base,
+        skipped,
+        items,
+    })
+}
+
+fn ready_item(
+    item: &ApplyItem,
+    base: &PackState,
+    sources: &AddSources,
+    projects: &HashMap<String, SourceProject>,
+    versions: &HashMap<String, SourceVersion>,
+) -> Result<ReadyItem> {
+    let key = item.source.key(&item.project_id);
+    let project = projects.get(&key).ok_or_else(|| {
+        Error::new(Code::InvalidInput, format!("projeto {key} não encontrado"))
+            .param("field", "projectId")
+    })?;
+    let version = versions
+        .get(&item.source.key(&item.version_id))
+        .filter(|version| version.project_id == project.id)
+        .ok_or_else(|| {
+            Error::new(
+                Code::InvalidInput,
+                format!("a versão {} não é de {}", item.version_id, project.title),
+            )
+            .param("field", "versionId")
+        })?;
+    let kind = project.kind.ok_or_else(|| {
+        Error::new(
+            Code::InvalidInput,
+            format!("{} não é mod, resource pack nem shader", project.title),
+        )
+        .param("field", "kind")
+    })?;
+    let source = sources
+        .get(item.source)
+        .ok_or_else(|| source_off(item.source))?;
+    let side = item
+        .side
+        .unwrap_or(match (version.side_note, project.side) {
+            (Some(SideNote::Unknown), Some((side, _))) => side,
+            _ => version.side,
+        });
+    let replaces = item
+        .replaces
+        .as_ref()
+        .map(|old| {
+            let old = old.replace('\\', "/");
+            base.items.by_path(&old).cloned().ok_or_else(|| {
+                Error::new(Code::InvalidInput, format!("{old} não é um item do pack"))
+                    .param("path", &old)
+            })
+        })
+        .transpose()?;
+    Ok(ReadyItem {
+        source: item.source,
+        project: project.clone(),
+        kind,
+        sha1: version.file.as_ref().and_then(|file| file.sha1.clone()),
+        metafile: source.metafile(project, version, side)?,
+        replaces,
+    })
+}
+
+/// A gravação de [`add_apply`]: só disco ([`check_added`] e [`CheckedAdd::commit`]).
+pub async fn write_added(
+    root: &Path,
+    ready: &ReadyAdd,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<AddResult> {
+    check_added(root, ready)?.commit(packwiz, cancel).await
+}
+
+/// Os itens conferidos contra o pack de agora. Nada foi gravado ainda: quem precisa de um ponto de
+/// segurança o cria aqui, antes de [`CheckedAdd::commit`] e com a mesma trava de escrita.
+pub struct CheckedAdd {
+    tx: PackTransaction,
+    result: AddResult,
+}
+
+impl CheckedAdd {
+    /// Se não há o que gravar (todos os itens já estão no pack).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.result.added.is_empty()
+    }
+
+    /// Grava tudo numa transação.
+    pub async fn commit(self, packwiz: &Packwiz, cancel: &CancellationToken) -> Result<AddResult> {
+        if !self.is_empty() {
+            self.tx.commit(packwiz, cancel).await?;
+        }
+        Ok(self.result)
+    }
+}
+
+/// Relê o pack e confere o que a operação usou; se algo mudou durante as consultas, recusa com
+/// [`Code::PackChangedMeanwhile`]. O mesmo item que entrou nesse meio-tempo é pulado, e o
+/// duplicado por outra fonte que já estava no pack não é conflito: o plano o mostrou.
+pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
+    let changed = |path: &str, detail: String| {
+        Error::new(Code::PackChangedMeanwhile, detail).param("path", path)
+    };
+    let ReadyAdd { base, .. } = ready;
+    let now = PackState::read(root)?;
+    if now.target != base.target {
+        return Err(Error::new(
+            Code::PackChangedMeanwhile,
+            "o Minecraft ou o loader do pack mudou durante a consulta",
+        ));
+    }
+    let mut skipped = Vec::new();
+    for item in &ready.skipped {
+        let Some(key) = item.key().filter(|key| now.items.by_key(key).is_some()) else {
+            return Err(changed(
+                &item.path,
+                format!("{} saiu do pack durante a consulta", item.path),
+            ));
+        };
+        skipped.push(key);
+    }
+    let arrived = now.arrived_since(base);
+    let mut taken = now.stems.clone();
     taken.extend(stems_on_disk(root));
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut added = Vec::new();
     let mut removed = Vec::new();
-    for item in wanted {
-        let key = item.source.key(&item.project_id);
-        let project = projects.get(&key).ok_or_else(|| {
-            Error::new(Code::InvalidInput, format!("projeto {key} não encontrado"))
-                .param("field", "projectId")
-        })?;
-        let version = versions
-            .get(&item.source.key(&item.version_id))
-            .filter(|version| version.project_id == project.id)
-            .ok_or_else(|| {
-                Error::new(
-                    Code::InvalidInput,
-                    format!("a versão {} não é de {}", item.version_id, project.title),
-                )
-                .param("field", "versionId")
-            })?;
-        let kind = project.kind.ok_or_else(|| {
-            Error::new(
-                Code::InvalidInput,
-                format!("{} não é mod, resource pack nem shader", project.title),
-            )
-            .param("field", "kind")
-        })?;
-        let source = sources
-            .get(item.source)
-            .ok_or_else(|| source_off(item.source))?;
-        let side = item
-            .side
-            .unwrap_or(match (version.side_note, project.side) {
-                (Some(SideNote::Unknown), Some((side, _))) => side,
-                _ => version.side,
-            });
-        let metafile = source.metafile(project, version, side)?;
+    for item in &ready.items {
+        let project = &item.project;
+        let key = item.source.key(&project.id);
+        if let Some(known) = now.items.same_source(item.source, &project.id) {
+            // Pular uma troca deixaria o item antigo no pack como se ela tivesse sido feita.
+            if item.replaces.is_some() {
+                return Err(changed(
+                    &known.path,
+                    format!("{key} entrou no pack durante a consulta"),
+                ));
+            }
+            skipped.push(key);
+            continue;
+        }
+        let identity = Identity {
+            author: "",
+            slug: &project.slug,
+            title: &project.title,
+        };
+        if let Some((twin, _)) = arrived.equivalent(
+            item.source,
+            &project.id,
+            Some(item.kind),
+            identity,
+            item.sha1.as_deref(),
+        ) {
+            return Err(changed(
+                &twin.path,
+                format!("{key} entrou no pack por outra fonte durante a consulta"),
+            ));
+        }
         let slug = if project.slug.trim().is_empty() {
             slugify_name(&project.title)
         } else {
@@ -615,10 +757,17 @@ pub async fn add_apply(
             taken.iter().map(String::as_str),
         );
         taken.push(stem.clone());
-        let path = format!("{}/{stem}{METAFILE_SUFFIX}", kind.folder());
-        tx.write(&path, metafile.to_toml_string().into_bytes())?;
+        let path = format!("{}/{stem}{METAFILE_SUFFIX}", item.kind.folder());
+        tx.write(&path, item.metafile.to_toml_string().into_bytes())?;
         if let Some(old) = &item.replaces {
-            removed.push(delete_replaced(&pack, &mut tx, old)?);
+            if !now.still_has(base, old) {
+                return Err(changed(
+                    &old.path,
+                    format!("{} mudou durante a consulta", old.path),
+                ));
+            }
+            tx.delete(&old.path)?;
+            removed.push(old.path.clone());
         }
         added.push(AddedItem {
             key,
@@ -626,15 +775,18 @@ pub async fn add_apply(
             path,
         });
     }
-    if !added.is_empty() {
-        tx.commit(packwiz, cancel).await?;
-    }
-    Ok(AddResult {
-        added,
-        skipped,
-        removed,
+    Ok(CheckedAdd {
+        tx,
+        result: AddResult {
+            added,
+            skipped,
+            removed,
+        },
     })
 }
+
+#[cfg(test)]
+mod race_tests;
 
 #[cfg(test)]
 mod tests {

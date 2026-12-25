@@ -273,6 +273,12 @@ impl PackItems {
         })
     }
 
+    /// O item do pack neste caminho.
+    #[must_use]
+    pub fn by_path(&self, path: &str) -> Option<&PackItem> {
+        self.items.iter().find(|item| item.path == path)
+    }
+
     /// O item do pack com esta chave (`modrinth:<id>`).
     #[must_use]
     pub fn by_key(&self, key: &str) -> Option<&PackItem> {
