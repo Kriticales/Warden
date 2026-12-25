@@ -1,7 +1,7 @@
 /**
- * O fim da página nos formatos de outros launchers: Exportar… abre o diálogo nativo (no Rust);
- * durante a geração, o progresso com Cancelar; no fim, o resultado conferido. Com erros no
- * diagnóstico, pede "Exportar mesmo assim", como a E-01.
+ * A barra de Exportar nos formatos de outros launchers, presa embaixo da área: Exportar… abre o
+ * diálogo nativo (no Rust); durante a geração, o progresso com Cancelar; no fim, o resultado
+ * conferido. Com erros no diagnóstico, pede "Exportar mesmo assim", como a E-01.
  */
 import { Package } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -71,9 +71,9 @@ export function FormatAction({
   })();
 
   return (
-    <div>
+    <div className="export-action">
       {run.isError && !isCancelled(run.error) ? (
-        <ErrorPanel title={t('exportarFormatos:falha')} error={run.error} className="mt-4" />
+        <ErrorPanel title={t('exportarFormatos:falha')} error={run.error} />
       ) : null}
       {running ? (
         <RunningPanel operation={running} />
@@ -131,8 +131,9 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
       ? (progress.current / progress.total) * 100
       : null;
   return (
-    <div className="panel mt-4">
+    <div className="export-run">
       <ProgressBar
+        className="grow"
         value={value}
         label={t('andamento.rotulo')}
         meta={waiting ? t('andamento.aguardando') : t('andamento.meta')}
@@ -142,7 +143,6 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
         <Button
           variant="ghost"
           size="sm"
-          className="mt-3"
           loading={cancel.isPending || operation.state === 'cancelling'}
           onClick={() => {
             cancel.mutate(operation.id);

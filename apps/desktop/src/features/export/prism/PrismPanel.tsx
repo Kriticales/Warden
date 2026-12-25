@@ -80,7 +80,7 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
   };
 
   return (
-    <div className="stack">
+    <>
       <section className="panel" aria-labelledby="prism-resumo">
         <h2 className="panel__title panel__title--sans" id="prism-resumo">
           {t('resumo.titulo')}
@@ -188,29 +188,31 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
         </section>
       ) : null}
 
-      {run.isError && !isCancelled(run.error) ? (
-        <ErrorPanel title={t('acao.falha')} error={run.error} />
-      ) : null}
-      {running ? (
-        <RunningPanel operation={running} />
-      ) : (
-        <div className="export-foot">
-          <p className="grow t-sm t-2">
-            {reason ?? t('acao.dica')}
-            {readOnly ? <span className="t-3 block">{t('acao.somenteLeitura')}</span> : null}
-          </p>
-          <Button
-            variant="primary"
-            size="lg"
-            icon={Package}
-            disabled={disabled}
-            loading={run.isPending}
-            onClick={start}
-          >
-            {t('acao.gerar')}
-          </Button>
-        </div>
-      )}
+      <div className="export-action">
+        {run.isError && !isCancelled(run.error) ? (
+          <ErrorPanel title={t('acao.falha')} error={run.error} />
+        ) : null}
+        {running ? (
+          <RunningPanel operation={running} />
+        ) : (
+          <div className="export-foot">
+            <p className="grow t-sm t-2">
+              {reason ?? t('acao.dica')}
+              {readOnly ? <span className="t-3 block">{t('acao.somenteLeitura')}</span> : null}
+            </p>
+            <Button
+              variant="primary"
+              size="lg"
+              icon={Package}
+              disabled={disabled}
+              loading={run.isPending}
+              onClick={start}
+            >
+              {t('acao.gerar')}
+            </Button>
+          </div>
+        )}
+      </div>
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
@@ -219,7 +221,7 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
       >
         {result ? <ResultDialog result={result} memory={memory} /> : null}
       </Dialog>
-    </div>
+    </>
   );
 
   function blockReason(value: PrismAnalysis, blocked: number, local: boolean): string | null {
@@ -240,8 +242,9 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
       ? (current.current / current.total) * 100
       : null;
   return (
-    <div className="panel">
+    <div className="export-run">
       <ProgressBar
+        className="grow"
         value={value}
         label={t('andamento.rotulo')}
         meta={waiting ? t('andamento.aguardando') : t('andamento.meta')}
@@ -251,7 +254,6 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
         <Button
           variant="ghost"
           size="sm"
-          className="mt-3"
           loading={cancel.isPending || operation.state === 'cancelling'}
           onClick={() => {
             cancel.mutate(operation.id);

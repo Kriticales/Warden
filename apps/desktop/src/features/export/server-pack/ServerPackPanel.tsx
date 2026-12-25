@@ -145,7 +145,7 @@ export function ServerPackPanel({
   };
 
   return (
-    <div className="stack">
+    <>
       <section className="panel" aria-labelledby="sp-como">
         <h2 className="panel__title panel__title--sans" id="sp-como">
           {t('como.titulo')}
@@ -272,29 +272,31 @@ export function ServerPackPanel({
         />
       </div>
 
-      {run.isError && !isCancelled(run.error) ? (
-        <ErrorPanel title={t('acao.falha')} error={run.error} />
-      ) : null}
-      {running ? (
-        <RunningPanel packId={packId} operation={running} />
-      ) : (
-        <div className="export-foot">
-          <p className="grow t-sm t-2">
-            {reason ?? t('acao.dica')}
-            {readOnly ? <span className="t-3 block">{t('acao.somenteLeitura')}</span> : null}
-          </p>
-          <Button
-            variant="primary"
-            size="lg"
-            icon={Server}
-            disabled={reason !== null}
-            loading={run.isPending}
-            onClick={start}
-          >
-            {t('acao.gerar')}
-          </Button>
-        </div>
-      )}
+      <div className="export-action">
+        {run.isError && !isCancelled(run.error) ? (
+          <ErrorPanel title={t('acao.falha')} error={run.error} />
+        ) : null}
+        {running ? (
+          <RunningPanel packId={packId} operation={running} />
+        ) : (
+          <div className="export-foot">
+            <p className="grow t-sm t-2">
+              {reason ?? t('acao.dica')}
+              {readOnly ? <span className="t-3 block">{t('acao.somenteLeitura')}</span> : null}
+            </p>
+            <Button
+              variant="primary"
+              size="lg"
+              icon={Server}
+              disabled={reason !== null}
+              loading={run.isPending}
+              onClick={start}
+            >
+              {t('acao.gerar')}
+            </Button>
+          </div>
+        )}
+      </div>
 
       <Dialog open={eulaOpen} onOpenChange={setEulaOpen}>
         {eulaOpen ? (
@@ -327,7 +329,7 @@ export function ServerPackPanel({
       >
         {result ? <ResultDialog run={result} loader={analysis.loader} /> : null}
       </Dialog>
-    </div>
+    </>
   );
 
   function linkDesc(value: ServerPackInfo): string {
@@ -482,18 +484,21 @@ function RunningPanel({ packId, operation }: { packId: PackId; operation: Operat
       ? (current.current / current.total) * 100
       : null;
   return (
-    <div className="panel stack">
-      <ProgressBar
-        value={value}
-        label={t('andamento.rotulo')}
-        meta={waiting ? t('andamento.aguardando') : t('andamento.meta')}
-        state={waiting ? 'waiting' : 'running'}
-      />
+    <>
       {manual.data && manual.data.length > 0 ? (
-        <ManualDownloads packId={packId} items={manual.data} />
+        <div className="export-manual">
+          <ManualDownloads packId={packId} items={manual.data} />
+        </div>
       ) : null}
-      {operation.cancellable ? (
-        <div>
+      <div className="export-run">
+        <ProgressBar
+          className="grow"
+          value={value}
+          label={t('andamento.rotulo')}
+          meta={waiting ? t('andamento.aguardando') : t('andamento.meta')}
+          state={waiting ? 'waiting' : 'running'}
+        />
+        {operation.cancellable ? (
           <Button
             variant="ghost"
             size="sm"
@@ -504,9 +509,9 @@ function RunningPanel({ packId, operation }: { packId: PackId; operation: Operat
           >
             {t('andamento.cancelar')}
           </Button>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </>
   );
 }
 

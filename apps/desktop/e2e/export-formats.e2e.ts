@@ -126,6 +126,29 @@ async function closeToasts(): Promise<void> {
   await browser.pause(400);
 }
 
+/**
+ * Com a página no começo: quanto a área principal ainda rola e quanto sobra, em px, entre o botão
+ * Exportar… e as bordas de cima e de baixo dela (negativo: o botão está fora da vista).
+ */
+async function exportButtonFit(): Promise<{ scroll: number; above: number; below: number }> {
+  await $('button=Exportar…').waitForExist();
+  return browser.execute(() => {
+    const main = document.querySelector('main#conteudo');
+    const button = Array.from(main?.querySelectorAll('button') ?? []).find(
+      (candidate) => candidate.textContent.trim() === 'Exportar…',
+    );
+    if (!main || !button) return { scroll: Number.NaN, above: Number.NaN, below: Number.NaN };
+    main.scrollTop = 0;
+    const area = main.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return {
+      scroll: main.scrollHeight - main.clientHeight,
+      above: box.top - area.top,
+      below: area.bottom - box.bottom,
+    };
+  });
+}
+
 /** Clica em Exportar… e espera o diálogo do resultado. */
 async function exportAndWait(): Promise<void> {
   await closeToasts();
@@ -198,6 +221,11 @@ describe('Exportar para outros launchers (E-02; T19)', () => {
     );
     await expect(main).toHaveText(expect.stringContaining('1 arquivo de terceiros vai dentro'));
     await expect(main).toHaveText(expect.stringContaining('Versão do pack'));
+    // tela-11: a página é mais alta que a área, e Exportar… aparece inteiro sem rolar.
+    const fit = await exportButtonFit();
+    expect(fit.scroll).toBeGreaterThan(0);
+    expect(fit.above).toBeGreaterThanOrEqual(-1);
+    expect(fit.below).toBeGreaterThanOrEqual(-1);
     await screenshot('40-exportar-mrpack');
     expect(await seriousViolations()).toEqual([]);
 

@@ -1,4 +1,4 @@
-/* Seção Exportar (SPEC T19): árvore do que vai e rodapé com a ação, como no protótipo. */
+/* Seção Exportar (SPEC T19): árvore do que vai e barra com a ação, presa embaixo. */
 .export-tree {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -66,11 +66,47 @@
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
-.export-foot {
+/* A barra fica presa no fim da área principal, por cima da página. As margens negativas descontam
+   o recuo de baixo de `.app__main`: sem elas, a barra pararia acima do fim, com a página passando
+   por baixo. A linha de cima vai aos dois lados da área, como a do cabeçalho de página. */
+.export-page > .export-action {
+  position: sticky;
+  bottom: calc(-1 * var(--space-12));
+  z-index: 2;
+  margin-bottom: calc(-1 * var(--space-12));
+  padding-block: var(--space-3);
+  background: var(--color-bg);
+  border-image: linear-gradient(var(--color-border), var(--color-border)) 1 0 0 / var(--border-thin)
+    0 0 / 0 100vw;
+}
+/* O que recebe o foco pelo teclado rola até ficar acima da barra, não atrás dela. Com um erro ou os
+   downloads manuais, a barra é mais alta. */
+.export-page {
+  --export-bar-room: calc(2 * var(--space-16));
+}
+.export-page:has(> .export-action > :is(.alert, .export-manual)) {
+  --export-bar-room: calc(40vh + 2 * var(--space-16));
+}
+.export-page > :not(.export-action) :is(a, button, input, select, summary, label) {
+  scroll-margin-bottom: var(--export-bar-room);
+}
+/* Conteúdo comprido rola dentro da barra: a ação e o Cancelar continuam à vista. A posição relativa
+   segura ali o texto só para leitor de tela, que senão aumentaria a rolagem da página. */
+.export-action > .alert,
+.export-manual {
+  position: relative;
+  max-height: 30vh;
+  margin-bottom: var(--space-3);
+  overflow-y: auto;
+}
+.export-manual {
+  max-height: 40vh;
+}
+.export-foot,
+.export-run {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-5);
+  gap: var(--space-4);
 }
 .export-alerts__icon {
   flex-shrink: 0;

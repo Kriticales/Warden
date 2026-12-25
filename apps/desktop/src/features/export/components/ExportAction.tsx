@@ -1,7 +1,8 @@
 /**
- * O fim da página (SPEC T19): Exportar… abre o diálogo nativo de destino (no Rust); durante a
- * exportação, o progresso com Cancelar (a operação `export.run` da gaveta de Tarefas); no fim,
- * "Pack exportado" com Abrir pasta. Com erros no diagnóstico, pede "Exportar mesmo assim".
+ * A barra de Exportar (SPEC T19), presa embaixo da área: Exportar… abre o diálogo nativo de
+ * destino (no Rust); durante a exportação, o progresso com Cancelar (a operação `export.run` da
+ * gaveta de Tarefas); no fim, "Pack exportado" com Abrir pasta. Com erros no diagnóstico, pede
+ * "Exportar mesmo assim".
  */
 import { FolderOpen, Package } from 'lucide-react';
 import { useState } from 'react';
@@ -55,9 +56,9 @@ export function ExportAction({
   };
 
   return (
-    <div>
+    <div className="export-action">
       {run.isError && !isCancelled(run.error) ? (
-        <ErrorPanel title={t('falha')} error={run.error} className="mt-4" />
+        <ErrorPanel title={t('falha')} error={run.error} />
       ) : null}
       {running ? (
         <RunningPanel operation={running} />
@@ -111,8 +112,9 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
       ? (progress.current / progress.total) * 100
       : null;
   return (
-    <div className="panel mt-4">
+    <div className="export-run">
       <ProgressBar
+        className="grow"
         value={value}
         label={t('andamento.rotulo')}
         meta={waiting ? t('andamento.aguardando') : t('andamento.meta')}
@@ -122,7 +124,6 @@ function RunningPanel({ operation }: { operation: OperationSnapshot }) {
         <Button
           variant="ghost"
           size="sm"
-          className="mt-3"
           loading={cancel.isPending || operation.state === 'cancelling'}
           onClick={() => {
             cancel.mutate(operation.id);
