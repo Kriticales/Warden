@@ -1,8 +1,8 @@
 //! Remover itens do pack, avisando quem depende deles (SPEC T06; CA-T06-04).
 //!
 //! O Warden apaga o `.pw.toml` (ou o arquivo local) e o `packwiz refresh` tira a entrada do
-//! índice; não usa `packwiz remove` (R4 §2.3). O arquivo local que o Histórico não teria como
-//! devolver vai para a Lixeira do sistema (ADR-0081).
+//! índice; não usa `packwiz remove` (R4 §2.3). O arquivo que a pessoa colocou e que nenhuma versão
+//! salva guarda como está vai para a Lixeira do sistema (ADR-0081).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -11,9 +11,9 @@ use std::path::Path;
 use serde::Serialize;
 use warden_core::{CancellationToken, resolve_inside};
 use warden_modrinth::{DependencyType, ModrinthClient};
-use warden_packwiz::{METAFILE_SUFFIX, read_pack};
+use warden_packwiz::read_pack;
 use warden_packwiz_cli::Packwiz;
-use warden_versioning::{PackRepo, SafetyReason, Snapshot};
+use warden_versioning::{PackRepo, SafetyReason};
 
 use crate::hygiene::{system_trash, trash_and_refresh};
 use crate::inventory::{Inventory, InventoryItem, ItemSource, ItemState, modrinth_versions, scan};
@@ -51,6 +51,28 @@ pub struct Dependent {
     pub needs: Vec<String>,
     /// 1 = depende direto de um removido; 2 = depende de um item de nível 1; e assim por diante.
     pub depth: u32,
+}
+
+/// Como um item removido volta para o pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Recovery {
+    /// Uma versão salva guarda o arquivo como está agora: volta pelo Histórico.
+    History,
+    /// A pessoa o colocou no pack e nenhuma versão salva o guarda como está: vai para a Lixeira.
+    Trash,
+    /// Nenhuma versão salva o guarda, mas não há o que perder: basta adicionar de novo.
+    AddAgain,
+}
+
+/// Como volta um item do pack, se for removido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRecovery {
+    /// Caminho do item no pack.
+    pub path: String,
+    /// Como ele volta.
+    pub way: Recovery,
 }
 
 /// O que a confirmação de remover mostra.
@@ -197,10 +219,10 @@ pub fn removal_plan(
 }
 
 /// Apaga os itens (o `.pw.toml`, o arquivo local indexado ou o arquivo fora do índice) numa
-/// única transação, e o `packwiz refresh` atualiza o índice. O arquivo local que o `.gitignore`
-/// exclui, e que por isso o Histórico não devolve, vai para a Lixeira do sistema (ADR-0081).
-/// Devolve os arquivos que saíram da pasta. Com dois ou mais itens, cria antes um ponto de
-/// segurança (ARCHITECTURE §11).
+/// única transação, e o `packwiz refresh` atualiza o índice. O que só a Lixeira devolveria
+/// ([`Recovery::Trash`]) vai para a do sistema, com um item ou vários (ADR-0081). Devolve os
+/// arquivos que saíram da pasta. Com dois ou mais itens, cria antes um ponto de segurança
+/// (ARCHITECTURE §11).
 ///
 /// Erros: [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário;
 /// [`Code::ReadOnly`] se o repositório do pack não aceita o ponto de segurança agora (merge em
@@ -235,7 +257,12 @@ pub async fn remove_with(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let to_trash = not_in_history(root, &files)?;
+    let requested: Vec<String> = files.iter().cloned().collect();
+    let to_trash: BTreeSet<String> = recovery(root, &scan.inventory, &requested)?
+        .into_iter()
+        .filter(|item| item.way == Recovery::Trash)
+        .map(|item| item.path)
+        .collect();
     let mut tx = PackTransaction::new(root.to_path_buf());
     for file in files.difference(&to_trash) {
         tx.delete(file)?;
@@ -256,35 +283,58 @@ pub async fn remove_with(
     Ok(removed)
 }
 
-/// Dos arquivos pedidos, os que estão no disco e o Histórico não teria como devolver: os que o
-/// `.gitignore` exclui. A lista sai da mesma árvore que o ponto de segurança grava. Montá-la lê
-/// a pasta inteira, então só acontece quando há arquivo local entre os pedidos (um `.pw.toml`
-/// se baixa de novo).
-fn not_in_history(root: &Path, files: &BTreeSet<String>) -> Result<BTreeSet<String>> {
-    let mut local = BTreeSet::new();
-    for file in files.iter().filter(|file| !file.ends_with(METAFILE_SUFFIX)) {
-        let path = resolve_inside(root, file)
-            .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
-        // O que já sumiu do disco só precisa sair do índice, e disso a transação cuida.
-        if fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_dir()) {
-            local.insert(file.clone());
-        }
-    }
-    if local.is_empty() {
-        return Ok(local);
-    }
-    match PackRepo::open(root).and_then(|repo| repo.files_at(&Snapshot::WorkingTree)) {
-        Ok(kept) => {
-            for file in &kept {
-                local.remove(file);
-            }
-        }
-        // Sem saber o que ele guarda, a Lixeira é melhor do que apagar de vez.
-        Err(error) => {
-            tracing::warn!(erro = %error, "histórico ilegível: arquivos locais vão para a Lixeira");
-        }
-    }
-    Ok(local)
+/// Como cada item volta se for removido agora, na ordem dos caminhos pedidos (ADR-0081).
+///
+/// - Alguma versão salva guarda o arquivo como está agora: [`Recovery::History`].
+/// - Senão, se a pessoa o colocou (arquivo local, link direto ou `.pw.toml` que não se lê) e ele
+///   existe no disco: [`Recovery::Trash`].
+/// - O resto (o mod de loja, ou o que só o índice ainda lista): [`Recovery::AddAgain`].
+///
+/// Pontos de segurança não contam. Sem conseguir ler as versões, nada conta como guardado: a
+/// Lixeira é melhor do que apagar de vez.
+///
+/// Erro [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário.
+pub fn recovery(root: &Path, inventory: &Inventory, paths: &[String]) -> Result<Vec<ItemRecovery>> {
+    let items = paths
+        .iter()
+        .map(|path| find(inventory, path))
+        .collect::<Result<Vec<_>>>()?;
+    let wanted: Vec<String> = items.iter().map(|item| item.path.clone()).collect();
+    let kept = PackRepo::open(root)
+        .and_then(|repo| repo.kept_in_versions(&wanted))
+        .unwrap_or_else(|error| {
+            tracing::warn!(erro = %error, "versões salvas ilegíveis: nada conta como guardado");
+            BTreeSet::new()
+        });
+    items
+        .into_iter()
+        .map(|item| {
+            let way = if kept.contains(&item.path) {
+                Recovery::History
+            } else if put_by_person(item) && is_on_disk(root, &item.path)? {
+                Recovery::Trash
+            } else {
+                Recovery::AddAgain
+            };
+            Ok(ItemRecovery {
+                path: item.path.clone(),
+                way,
+            })
+        })
+        .collect()
+}
+
+/// O que não veio de loja, e por isso não se baixa de novo a partir da busca.
+fn put_by_person(item: &InventoryItem) -> bool {
+    item.state == ItemState::Invalid || matches!(item.source, ItemSource::Local | ItemSource::Url)
+}
+
+/// O arquivo existe na pasta do pack. O que já sumiu só precisa sair do índice, e disso a
+/// transação cuida.
+fn is_on_disk(root: &Path, path: &str) -> Result<bool> {
+    let path =
+        resolve_inside(root, path).map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
+    Ok(fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_dir()))
 }
 
 fn find<'a>(inventory: &'a Inventory, path: &str) -> Result<&'a InventoryItem> {

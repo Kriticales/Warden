@@ -35,9 +35,8 @@ O ponto de segurança só guarda o que o `.gitignore` não exclui, mais o que j�
 Achado acab-10 da mesma revisão. O Remover (T06) apagava de vez o arquivo local que o `.gitignore` do pack exclui (um pack importado com `*.jar` na lista, por exemplo).
 
 - Removendo um item ou vários, esse arquivo vai para a Lixeira depois da transação, pelas mesmas regras acima: outro `refresh` em seguida, `TRASH_FAILED` na recusa e nunca exclusão definitiva.
-- A lista do que o ponto guarda só é montada quando há arquivo local entre os removidos, porque lê a pasta inteira. Se ela não puder ser lida, os arquivos locais vão para a Lixeira.
-- O `.pw.toml` continua saindo pela transação: ele só aponta para um arquivo que se baixa de novo.
-- **Fora desta nota:** o arquivo local que o `.gitignore` não exclui, mas que ainda não está em nenhuma versão salva, removido sozinho. O que fazer com ele depende de uma decisão do dono.
+- O `.pw.toml` de um mod de loja continua saindo pela transação: ele só aponta para um arquivo que se baixa de novo.
+- O que conta como guardado, e o arquivo que o `.gitignore` não exclui, estão na nota "o Remover e as versões salvas", abaixo.
 
 ## Nota (25/12/2026): atalhos de pasta e de arquivo
 
@@ -56,3 +55,13 @@ Achados acab-74 e acab-75 da mesma revisão. O dono decidiu (decisão 13 da revi
 - **Vale nos três diálogos com caixas** (Abrir pack, aviso do cabeçalho e Exportar). Os outros itens continuam marcados, e também o arquivo dessas pastas que só o índice lista: não há nada no disco a perder.
 - **Em Publicar não há caixas:** o Limpar deixa as duas pastas no computador e as tira só do que vai para os jogadores, completando o `.packwizignore` e atualizando o índice.
 - **A escolha é da interface.** O comando `pack_hygiene_fix` continua recebendo a lista de caminhos.
+
+## Nota (25/12/2026): o Remover e as versões salvas
+
+Achado acab-64 da mesma revisão. O dono decidiu (decisão 4 da revisão, resposta A): "Mandar para a Lixeira do Windows todo arquivo que você mesmo colocou e que o histórico ainda não guarda, removendo um ou vários." Antes, a pergunta era se o arquivo entraria num ponto de segurança. Remover um item só não cria ponto, então o arquivo próprio ainda não salvo sumia de vez.
+
+- **Colocado pela pessoa:** arquivo local, item só com link direto e `.pw.toml` que não se lê. Com os dois últimos se perderia o link ou o texto escrito à mão. O mod de loja válido não conta: ele se adiciona de novo.
+- **Guardado:** alguma versão salva (a tag `v<SemVer>`, alcançável ou não) tem o mesmo caminho com o conteúdo que está no disco agora, comparado byte a byte. Ponto de segurança e commit sem versão não contam.
+- **Vai para a Lixeira** o que a pessoa colocou, existe no disco e não está guardado. Removendo vários, o ponto de segurança continua sendo criado; o arquivo pode ficar nos dois lugares.
+- **Versões que não podem ser lidas**, ou arquivo que não pôde ser comparado, contam como não guardados.
+- **A confirmação diz como cada item volta** (`RemovalPlan.recovery`): pelo Histórico, pela Lixeira ou adicionando de novo. É só aviso: quem remove confere de novo.

@@ -25,7 +25,7 @@ use warden_project::meta::{MetaUpdate, read_meta, update_meta};
 use warden_project::registry::Registry;
 use warden_project::remove::{direct_dependencies, removal_plan, remove, remove_with};
 use warden_project::side::{SideChoice, set_sides};
-use warden_versioning::{PackRepo, Snapshot};
+use warden_versioning::{Identity, Moment, PackRepo, SaveVersion, Snapshot};
 
 const SODIUM_PROJECT: &str =
     include_str!("../../warden-modrinth/tests/fixtures/http/2026-10-04-project-sodium.json");
@@ -757,6 +757,8 @@ async fn remover_dois_itens_cria_antes_um_ponto_de_seguranca() {
     let temp = tempfile::tempdir().unwrap();
     let (pack, cli) = real_pack(temp.path(), binary, 3).await;
     write(&pack, "mods/solto.jar", "conteúdo");
+    let trash = temp.path().join("lixeira");
+    fs::create_dir_all(&trash).unwrap();
     let cancel = CancellationToken::new();
     let repo = PackRepo::open(&pack).unwrap();
 
@@ -768,7 +770,9 @@ async fn remover_dois_itens_cria_antes_um_ponto_de_seguranca() {
     assert!(repo.safety_points().unwrap().is_empty());
 
     let paths = ["mods/mod01.pw.toml".to_owned(), "mods/solto.jar".to_owned()];
-    let removed = remove(&pack, &paths, &cli, &cancel).await.unwrap();
+    let removed = remove_with(&pack, &paths, &cli, &cancel, fake_trash(&trash))
+        .await
+        .unwrap();
     assert_eq!(removed, paths);
     let points = repo.safety_points().unwrap();
     assert_eq!(points.len(), 1, "{points:?}");
@@ -867,6 +871,177 @@ async fn remover_so_um_jar_ignorado_pelo_git_tambem_vai_para_a_lixeira() {
     let repo = PackRepo::open(&pack).unwrap();
     assert!(repo.safety_points().unwrap().is_empty());
 }
+
+/// Pack com `mods/caseiro.jar` no índice, sem regra que o deixe fora do git e sem versão salva,
+/// mais a pasta que faz de Lixeira.
+async fn pack_with_own_jar(root: &Path, binary: PathBuf) -> (PathBuf, Packwiz, PathBuf) {
+    let (pack, cli) = real_pack(root, binary, 2).await;
+    write(&pack, "mods/caseiro.jar", "feito em casa");
+    refresh(&cli, &pack).await;
+    assert!(index_of(&pack).entry("mods/caseiro.jar").is_some());
+    let trash = root.join("lixeira");
+    fs::create_dir_all(&trash).unwrap();
+    (pack, cli, trash)
+}
+
+/// "Salvar versão" com o que está na pasta agora.
+fn save_version(pack: &Path, version: &str) {
+    PackRepo::open(pack)
+        .unwrap()
+        .save_version(&SaveVersion {
+            version,
+            tag_message: "mudanças",
+            identity: &Identity::for_pack("Autor", None),
+            when: Moment::now_utc(),
+            mark_final: false,
+        })
+        .unwrap();
+}
+
+/// Decisão do dono de 25/12/2026 (ADR-0081): removido sozinho, nenhum ponto de segurança guarda
+/// o arquivo; sem a Lixeira ele sumiria de vez.
+#[tokio::test]
+async fn remover_so_um_jar_nunca_salvo_vai_para_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    let path = "mods/caseiro.jar".to_owned();
+
+    let removed = remove_with(
+        &pack,
+        std::slice::from_ref(&path),
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(removed, [path.as_str()]);
+    assert_eq!(
+        fs::read_to_string(trash.join("caseiro.jar")).ok(),
+        Some("feito em casa".to_owned())
+    );
+    assert!(!pack.join(&path).exists());
+    assert!(index_of(&pack).entry(&path).is_none());
+    let repo = PackRepo::open(&pack).unwrap();
+    assert!(repo.safety_points().unwrap().is_empty());
+    assert_refresh_is_noop(&cli, &pack).await;
+}
+
+#[tokio::test]
+async fn jar_mudado_depois_da_versao_salva_vai_para_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    save_version(&pack, "1.0.0");
+    write(&pack, "mods/caseiro.jar", "feito em casa, de novo");
+
+    remove_with(
+        &pack,
+        &["mods/caseiro.jar".to_owned()],
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(trash.join("caseiro.jar")).ok(),
+        Some("feito em casa, de novo".to_owned())
+    );
+}
+
+/// O que uma versão salva devolve, mesmo que só uma antiga, não enche a Lixeira.
+#[tokio::test]
+async fn jar_igual_ao_de_uma_versao_salva_nao_enche_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    let path = "mods/caseiro.jar".to_owned();
+    save_version(&pack, "1.0.0");
+    write(&pack, &path, "outra compilação");
+    save_version(&pack, "1.1.0");
+
+    for content in ["outra compilação", "feito em casa"] {
+        write(&pack, &path, content);
+        remove_with(
+            &pack,
+            std::slice::from_ref(&path),
+            &cli,
+            &CancellationToken::new(),
+            fake_trash(&trash),
+        )
+        .await
+        .unwrap();
+        assert!(!pack.join(&path).exists(), "{content}");
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 0, "{content}");
+    }
+}
+
+#[tokio::test]
+async fn remover_varios_com_jar_nunca_salvo_usa_a_lixeira_e_o_ponto() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    let paths = [
+        "mods/caseiro.jar".to_owned(),
+        "mods/mod00.pw.toml".to_owned(),
+    ];
+
+    let removed = remove_with(
+        &pack,
+        &paths,
+        &cli,
+        &CancellationToken::new(),
+        fake_trash(&trash),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(removed, paths);
+    assert!(trash.join("caseiro.jar").is_file());
+    // O mod de loja se baixa de novo.
+    assert!(!trash.join("mod00.pw.toml").exists());
+    let repo = PackRepo::open(&pack).unwrap();
+    let points = repo.safety_points().unwrap();
+    assert_eq!(points.len(), 1, "{points:?}");
+    let kept = repo
+        .files_at(&Snapshot::SafetyPoint(points[0].name.clone()))
+        .unwrap();
+    for path in &paths {
+        assert!(kept.contains(path), "{path} fora do ponto: {kept:?}");
+    }
+}
+
+/// Com o `.pw.toml` que não veio de loja se perderia o link, ou o texto escrito à mão.
+#[tokio::test]
+async fn metafile_so_com_link_nunca_salvo_vai_para_a_lixeira() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, trash) = pack_with_own_jar(temp.path(), binary).await;
+    write(&pack, "mods/link.pw.toml", LINK_METAFILE);
+    write(&pack, "mods/quebrado.pw.toml", "name = ");
+    refresh(&cli, &pack).await;
+
+    for name in ["link.pw.toml", "quebrado.pw.toml"] {
+        remove_with(
+            &pack,
+            &[format!("mods/{name}")],
+            &cli,
+            &CancellationToken::new(),
+            fake_trash(&trash),
+        )
+        .await
+        .unwrap();
+        assert!(trash.join(name).is_file(), "{name}");
+        assert!(!pack.join("mods").join(name).exists(), "{name}");
+    }
+}
+
+/// `.pw.toml` de um arquivo baixado por link direto, sem loja.
+const LINK_METAFILE: &str = "name = \"Do Link\"\nfilename = \"do-link.jar\"\nside = \"both\"\n\n[download]\nurl = \"https://example.com/do-link.jar\"\nhash-format = \"sha1\"\nhash = \"0123456789abcdef0123456789abcdef01234567\"\n";
 
 /// Sem poder ler o que o git guarda, o arquivo local vai para a Lixeira em vez de ser apagado.
 #[tokio::test]
@@ -996,11 +1171,14 @@ async fn transacoes_seguidas_no_mesmo_pack_mantem_o_indice_valido() {
     )
     .await
     .unwrap();
-    remove(
+    let trash = temp.path().join("lixeira");
+    fs::create_dir_all(&trash).unwrap();
+    remove_with(
         &pack,
         &["mods/mod03.pw.toml".into(), "mods/solto.jar".into()],
         &cli,
         &cancel,
+        fake_trash(&trash),
     )
     .await
     .unwrap();
