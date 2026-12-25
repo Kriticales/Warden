@@ -336,7 +336,8 @@ impl Edit<'_> {
         let rendered = out
             .get(self.span.start..out.len().saturating_sub(tail))
             .unwrap_or_default();
-        let restyled = self.restyle(rendered);
+        let original = self.text.get(self.span.start..self.span.end);
+        let restyled = self.restyle(rendered, original);
         if restyled != rendered
             && let Some(better) = self.verified(
                 vec![Splice {
@@ -487,7 +488,7 @@ impl Edit<'_> {
                 return Err(invalid(key, ".properties não tem listas"));
             }
         };
-        Ok(self.restyle(&text))
+        Ok(self.restyle(&text, model))
     }
 
     /// Indentação completa de um item novo numa lista vazia: a dos itens de outra lista do
@@ -529,7 +530,13 @@ impl Edit<'_> {
     /// Escapes que o arquivo usa sem precisar, aplicados ao texto novo para que voltar ao
     /// valor antigo devolva os mesmos bytes: o Gson do Minecraft escreve `'`, `&`, `<`, `>` e
     /// `=` como `\u0027`…; o `Properties.store` do Java escreve `:`, `=`, `#` e `!` com `\`.
-    fn restyle(&self, rendered: &str) -> String {
+    /// Num arquivo só ASCII, um texto no lugar de `original` que escrevia `§` como `\u00a7`
+    /// também sai escapado.
+    fn restyle(&self, rendered: &str, original: Option<&str>) -> String {
+        let escaped = original
+            .filter(|_| self.text.is_ascii())
+            .and_then(|original| escape_like(self.format(), original, rendered));
+        let rendered = escaped.as_deref().unwrap_or(rendered);
         match self.format() {
             ConfigFormat::Json | ConfigFormat::Json5 | ConfigFormat::OptionsTxt
                 if rendered.starts_with('"') && gson_html_safe(self.text) =>
@@ -567,6 +574,58 @@ impl Edit<'_> {
             _ => rendered.to_owned(),
         }
     }
+}
+
+/// `rendered` com os caracteres fora do ASCII escapados, se `original` (o texto antigo, entre
+/// aspas duplas) escapava algum, com as letras do código maiúsculas ou minúsculas como lá.
+/// `None` quando não há o que escapar.
+fn escape_like(format: ConfigFormat, original: &str, rendered: &str) -> Option<String> {
+    let toml = format == ConfigFormat::Toml;
+    if !(toml || matches!(format, ConfigFormat::Json | ConfigFormat::Json5))
+        || rendered.is_ascii()
+        || !(original.starts_with('"') && rendered.starts_with('"'))
+    {
+        return None;
+    }
+    // Cada `\` leva o caractere seguinte junto: `\\u00a7` é uma barra e o texto `u00a7`.
+    let mut rest = original;
+    let mut code = None;
+    while let Some((_, after)) = rest.split_once('\\') {
+        let digits = match after.chars().next() {
+            Some('u') => 4,
+            Some('U') => 8,
+            _ => 0,
+        };
+        let found = after.get(1..=digits).unwrap_or_default();
+        if u32::from_str_radix(found, 16).is_ok_and(|code| code > 0x7f) {
+            code = Some(found);
+            break;
+        }
+        rest = after.get(1..).unwrap_or_default();
+    }
+    let upper = code?.bytes().any(|byte| byte.is_ascii_uppercase());
+    let hex = |number: u32, width: usize| {
+        if upper {
+            format!("{number:0width$X}")
+        } else {
+            format!("{number:0width$x}")
+        }
+    };
+    let mut out = String::with_capacity(rendered.len() + 16);
+    for c in rendered.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else if toml && u32::from(c) > 0xffff {
+            out.push_str("\\U");
+            out.push_str(&hex(u32::from(c), 8));
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str("\\u");
+                out.push_str(&hex(u32::from(*unit), 4));
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Se o número pode ir para o arquivo como foi digitado. No `.json`, só na forma da norma

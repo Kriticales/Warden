@@ -549,6 +549,38 @@ fn numero_digitado_fora_da_norma_do_json_sai_na_forma_normal() {
     );
 }
 
+/// configs-9: num arquivo só ASCII que escreve `§` como `\u00a7`, o texto novo segue igual.
+#[test]
+fn escape_unicode_do_arquivo_continua_escapado() {
+    let text = |value: &str| FormValue::String(value.into());
+    let json = r#"{"n": "\u00a7cA"}"#;
+    let out = edit_one("config/x.json", json, "n", text("§cB \u{1F600}"));
+    assert_eq!(out, r#"{"n": "\u00a7cB \ud83d\ude00"}"#);
+    assert_eq!(edit_one("config/x.json", &out, "n", text("§cA")), json);
+
+    let toml = "n = \"\\u00A7cA\"\n";
+    let out = edit_one("config/x.toml", toml, "n", text("§cB \u{1F600}"));
+    assert_eq!(out, "n = \"\\u00A7cB \\U0001F600\"\n");
+    assert_eq!(edit_one("config/x.toml", &out, "n", text("§cA")), toml);
+
+    let list = FormValue::List(vec!["§cB".into()]);
+    assert_eq!(
+        edit_one("config/x.json", r#"{"n": ["\u00a7cA"]}"#, "n", list),
+        r#"{"n": ["\u00a7cB"]}"#
+    );
+
+    // Sem escape no valor antigo, ou com o caractere cru no arquivo, nada é escapado.
+    for original in [
+        r#"{"n": "A"}"#,
+        r#"{"n": "\\u00a7A"}"#,
+        r#"{"n": "\u0041"}"#,
+        r#"{"n": "\u00a7A", "o": "é"}"#,
+    ] {
+        let out = edit_one("config/x.json", original, "n", text("é"));
+        assert!(out.starts_with(r#"{"n": "é""#), "{out}");
+    }
+}
+
 /// [`edit::gaps`] entre duas listas de números e quantas comparações ele fez.
 fn counted_gaps(old: &[usize], new: &[usize]) -> (Vec<edit::Gap>, usize) {
     let compared = std::cell::Cell::new(0);
