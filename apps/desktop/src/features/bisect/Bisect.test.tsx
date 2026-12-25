@@ -512,6 +512,47 @@ describe('modo da busca na tela do teste', () => {
     expect(backend.callsOf('bisect_pause')).toHaveLength(1);
   });
 
+  it('continuar pelo menu ▾ depois de pausar devolve o botão de pausar', async () => {
+    let view = makeView();
+    const { backend, row, url } = setup({
+      bisect_get: () => view,
+      bisect_pause: () => null,
+      bisect_resume: () => deferred<BisectView>().promise,
+    });
+    useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Pausar depois desta rodada' }));
+    expect(await screen.findByRole('button', { name: 'Pausa pedida' })).toBeDefined();
+    // A rodada acabou e a busca pausou.
+    view = makeView({ status: 'paused', current: null });
+    act(() => {
+      useTestStore.setState({ game: null });
+    });
+    expect(await screen.findByText('Busca pausada.')).toBeDefined();
+    // Continua pelo diálogo, sem sair da tela.
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: /Encontrar o mod culpado…/,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Encontrar o mod culpado' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Continuar a busca pausada' }),
+    );
+    await waitFor(() => {
+      expect(backend.callsOf('bisect_resume')).toHaveLength(1);
+    });
+    view = makeView();
+    act(() => {
+      useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    });
+    const pause = await screen.findByRole('button', { name: 'Pausar depois desta rodada' });
+    expect(pause).toHaveProperty('disabled', false);
+    expect(screen.queryByText('A busca pausa quando esta rodada terminar.')).toBeNull();
+  });
+
   it('pausada: "Continuar a busca" continua do estado guardado', async () => {
     const { backend, url } = setup({
       bisect_get: () => makeView({ status: 'paused', current: null }),
