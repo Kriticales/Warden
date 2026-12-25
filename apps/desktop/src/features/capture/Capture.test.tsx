@@ -7,7 +7,7 @@
 import { EditorView } from '@codemirror/view';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -480,6 +480,92 @@ describe('conflito de três vias (CA-T15-05)', () => {
         ?.resolution,
     ).toEqual({ kind: 'edited', text: `${pack}a = 1${pack}b = 2${pack}` });
   });
+
+  const DISCARD = 'Descartar o que você mudou no texto?';
+  const type = (view: EditorView) => {
+    act(() => {
+      view.dispatch({ changes: { from: 0, insert: 'meu = 1\n' } });
+      view.focus();
+    });
+  };
+
+  it.each([
+    { how: 'Esc', leave: (user: UserEvent) => user.keyboard('{Escape}') },
+    {
+      how: 'clique fora',
+      leave: (user: UserEvent, dialog: HTMLElement) =>
+        user.click(dialog.closest('.scrim') ?? document.body),
+    },
+    {
+      how: 'botão Fechar',
+      leave: (user: UserEvent, dialog: HTMLElement) =>
+        user.click(within(dialog).getByRole('button', { name: 'Fechar' })),
+    },
+    {
+      how: 'Cancelar',
+      leave: (user: UserEvent, dialog: HTMLElement) =>
+        user.click(within(dialog).getByRole('button', { name: 'Cancelar' })),
+    },
+  ])('com o texto alterado, $how pergunta antes de descartar', async ({ leave }) => {
+    const { user, block, dialog, view } = await openMerge();
+    type(view);
+    await leave(user, dialog);
+    const ask = await screen.findByRole('alertdialog', { name: DISCARD });
+    expect(await axePage(document.body)).toHaveNoViolations();
+    await user.click(within(ask).getByRole('button', { name: 'Continuar editando' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(dialog.isConnected).toBe(true);
+    expect(view.state.sliceDoc()).toBe(`meu = 1\n${texts().pack}`);
+
+    await leave(user, dialog);
+    await user.click(await screen.findByRole('button', { name: 'Descartar o texto' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // A escolha de antes continua valendo, e o foco volta para quem abriu.
+    expect(within(block).getByRole('radio', { name: /Juntar as duas/ })).toHaveProperty(
+      'checked',
+      true,
+    );
+    expect(document.activeElement).toBe(
+      within(block).getByRole('radio', { name: /Editar e combinar/ }),
+    );
+  });
+
+  it('sem alteração, Esc fecha "Editar e combinar" direto', async () => {
+    const { user, dialog } = await openMerge();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(dialog.isConnected).toBe(false);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each(['campo da busca', 'texto'])(
+    'com a busca do editor aberta e o foco no %s, Esc fecha só a busca',
+    async (focus) => {
+      const { user, dialog, view } = await openMerge();
+      type(view);
+      await user.keyboard('{Control>}f{/Control}');
+      expect(dialog.querySelector('.cm-search')).not.toBeNull();
+      if (focus === 'texto') {
+        act(() => {
+          view.focus();
+        });
+      }
+      await user.keyboard('{Escape}');
+      expect(dialog.querySelector('.cm-search')).toBeNull();
+      expect(dialog.isConnected).toBe(true);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(view.hasFocus).toBe(true);
+      // Sem a busca, o Esc seguinte é o do diálogo.
+      await user.keyboard('{Escape}');
+      expect(await screen.findByRole('alertdialog', { name: DISCARD })).toBeDefined();
+    },
+  );
 
   const NOT_TEXT = 'Este arquivo não é texto: a diferença não pode ser mostrada.';
   const NO_BASE =

@@ -1,16 +1,19 @@
 /**
  * "Editar e combinar" (SPEC T15 "Conflito"): o editor de texto começa com a versão do pack e,
  * abaixo, o que mudou no jogo (início do teste → jogo agora). "Usar este texto" só guarda a
- * escolha; nada vai para o pack até "Trazer selecionados para o pack".
+ * escolha; nada vai para o pack até "Trazer selecionados para o pack". Fechar com o texto alterado
+ * pergunta antes de descartar.
  */
-import { useDeferredValue, useState } from 'react';
+import { closeSearchPanel } from '@codemirror/search';
+import { useDeferredValue, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { DiffView } from '../../../components/common/DiffView';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import type { CaptureTexts, CapturedFile } from '../../../lib/ipc/bindings';
-import { CodeEditor } from '../../configs/components/CodeEditor';
+import { CodeEditor, type CodeEditorHandle } from '../../configs/components/CodeEditor';
 import { languageOf } from '../../configs/model';
 import { SideDiff } from './SideDiff';
 
@@ -48,20 +51,37 @@ export function MergeEditorDialog({
   const [text, setText] = useState(start);
   const shownText = useDeferredValue(text);
   const separator = lineSeparatorOf(start, texts.lineEnding);
+  const editor = useRef<CodeEditorHandle>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const requestClose = () => {
+    if (text === start) onCancel();
+    else setConfirmDiscard(true);
+  };
+
+  /** Com o foco no editor e a busca dele aberta, o Esc fecha só a busca. */
+  const closeSearchFirst = (event: KeyboardEvent) => {
+    const view = editor.current?.view();
+    if (view && event.target instanceof Node && view.dom.contains(event.target)) {
+      if (closeSearchPanel(view)) event.preventDefault();
+    }
+  };
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open) requestClose();
       }}
     >
       <DialogContent
         size="lg"
         title={t('editor.titulo', { path })}
         description={outdated ? t('editor.descricaoAntigo') : t('editor.descricao')}
+        onEscapeKeyDown={closeSearchFirst}
         footer={
           <>
-            <Button variant="ghost" onClick={onCancel}>
+            <Button variant="ghost" onClick={requestClose}>
               {t('editor.cancelar')}
             </Button>
             <Button
@@ -78,6 +98,7 @@ export function MergeEditorDialog({
         <div className="stack-3">
           <div className="capture-editor">
             <CodeEditor
+              ref={editor}
               resetKey={path}
               initial={start}
               saved={texts.pack ?? ''}
@@ -101,6 +122,15 @@ export function MergeEditorDialog({
           />
         </div>
       </DialogContent>
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title={t('editor.descartar.titulo')}
+        description={t('editor.descartar.texto')}
+        confirmLabel={t('editor.descartar.confirmar')}
+        cancelLabel={t('editor.descartar.continuar')}
+        onConfirm={onCancel}
+      />
     </Dialog>
   );
 }

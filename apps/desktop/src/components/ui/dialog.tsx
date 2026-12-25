@@ -34,6 +34,8 @@ export interface DialogContentProps {
   footerSplit?: boolean;
   /** Para onde o foco volta ao fechar quando nada estava focado ao abrir. */
   returnFocusTo?: () => HTMLElement | null;
+  /** Chamado antes de o Esc fechar o diálogo; `preventDefault()` o mantém aberto. */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   /** Conteúdo à direita do título, antes do ✕ (um atalho, por exemplo). */
   aside?: ReactNode;
   /** Classe extra do fundo escurecido (`.scrim`), que contém o diálogo. */
@@ -48,6 +50,7 @@ export function DialogContent({
   footer,
   footerSplit = false,
   returnFocusTo,
+  onEscapeKeyDown,
   aside,
   overlayClassName,
   children,
@@ -76,6 +79,7 @@ export function DialogContent({
             titleRef.current?.focus();
           }}
           onCloseAutoFocus={focusReturn.onCloseAutoFocus}
+          {...(onEscapeKeyDown ? { onEscapeKeyDown } : {})}
         >
           <div className="dialog__head">
             <div>

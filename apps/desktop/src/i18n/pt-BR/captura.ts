@@ -102,6 +102,13 @@ export const captura = {
     rotulo: 'Texto combinado de {{path}}',
     usar: 'Usar este texto',
     cancelar: 'Cancelar',
+    descartar: {
+      titulo: 'Descartar o que você mudou no texto?',
+      texto:
+        'O que você escreveu no editor desta vez se perde. Os arquivos do pack e do jogo não mudam.',
+      confirmar: 'Descartar o texto',
+      continuar: 'Continuar editando',
+    },
   },
   diferenca: {
     titulo: 'Diferença de texto: {{path}}',
