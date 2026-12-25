@@ -1248,3 +1248,141 @@ fn aviso_de_mixin_opcional_nao_decide_a_rodada() {
         assert!(decided("FATAL"), "servidor: {from_server}");
     }
 }
+
+/// A linha do Mixin no `output.log`. O mesmo mixin sai com aviso (opcional) ou erro (obrigatório).
+fn mixin_line(level: &str, name: &str) -> String {
+    format!(
+        "[19:53:26] [main/{level}] [mixin/]: Mixin apply for mod {name} failed \
+         {name}.mixins.json:MixinQuebrado from mod {name} -> net.minecraft.class_310: \
+         org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException \
+         Critical injection failure: @Inject annotation on x could not find any targets"
+    )
+}
+
+/// Uma rodada que falhou com o log e a exceção do crash report dados: a falha que o
+/// acompanhamento viu e o hash da assinatura da D-06, lidos dos arquivos como no app.
+fn failed_round(log: &[String], exception: Option<&str>) -> (Failure, Option<String>) {
+    use warden_launcher::log::{LogParser, LogSource};
+
+    let root = tempfile::tempdir().unwrap();
+    let session = root.path().join("rodada");
+    let game_dir = root.path().join("minecraft");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::create_dir_all(game_dir.join("crash-reports")).unwrap();
+    std::fs::write(session.join("output.log"), log.join("\n")).unwrap();
+    let report = exception.map(|exception| {
+        format!(
+            "---- Minecraft Crash Report ----\n\nTime: 2026-10-13 12:00:01\n\
+             Description: Initializing game\n\n{exception}\n\
+             \tat com.example.meumod.Main.init(Main.java:41)\n"
+        )
+    });
+    if let Some(report) = &report {
+        std::fs::write(game_dir.join("crash-reports").join("crash-1.txt"), report).unwrap();
+    }
+    let mut watched = Watched::new(WatchConfig {
+        minecraft: "1.20.1".into(),
+        loader: warden_perf::Loader::Fabric,
+        goal: Goal::World,
+        log_line: None,
+        assisted: false,
+        freeze_ms: 60_000,
+        max_ms: 600_000,
+        stability_ms: 20_000,
+    });
+    let mut parser = LogParser::new(LogSource::Stdout);
+    for raw in log {
+        for line in parser.push(raw, 1) {
+            observe(&mut watched, &line, 1, false);
+        }
+    }
+    let Decision::Failed(failure) = watched.watcher.exit(Some(-1), report.as_deref(), 2) else {
+        panic!("a rodada não falhou");
+    };
+    let spec = GameSpec::new(
+        "1.20.1",
+        warden_launcher::LoaderSpec::Fabric {
+            version: "0.16.14".into(),
+        },
+    )
+    .unwrap();
+    let files = SessionFiles {
+        session_dir: Some(session),
+        game_dir,
+        started_at: UNIX_EPOCH,
+    };
+    let hash = crash_hash_of(&failure, &files, &spec, Some(-1));
+    (failure, hash)
+}
+
+/// mixin-bisect-5: o aviso do mixin opcional está no log de toda rodada com aquele mod ligado, e
+/// o catálogo o põe na frente do crash report. Ele não pode fazer duas quedas diferentes parecerem
+/// a mesma, nem esconder a dependência que faltou.
+#[test]
+fn aviso_de_mixin_opcional_nao_junta_quedas_diferentes() {
+    struct Lookup;
+    impl PackLookup for Lookup {
+        fn item_of_mod(&self, mod_id: &str) -> Option<String> {
+            Some(format!("mods/{mod_id}.pw.toml"))
+        }
+        fn item_of_class(&self, _class: &str) -> Option<String> {
+            Some("mods/biblioteca.pw.toml".into())
+        }
+    }
+    let enabled = BTreeSet::from(["mods/meumod.pw.toml".to_owned()]);
+    let warning = [mixin_line("WARN", "opcional")];
+    let mut target = Target::default();
+    let mut judge = |(failure, hash): (Failure, Option<String>)| {
+        assert_eq!(failure.anchor, Anchor::CrashReport);
+        judge_failure(
+            &failure,
+            hash.as_deref(),
+            CleanExit::MaybeUser,
+            &Symptom::CrashOnOpen,
+            &mut target,
+            &enabled,
+            &Lookup,
+        )
+    };
+    let problem = Some("java.lang.IllegalStateException: problema");
+    let other = Some("java.lang.NullPointerException: outra causa");
+    assert_eq!(judge(failed_round(&warning, problem)), Verdict::FailedSame);
+    assert_eq!(judge(failed_round(&warning, problem)), Verdict::FailedSame);
+    assert_eq!(judge(failed_round(&warning, other)), Verdict::FailedOther);
+    let (mut failure, hash) = failed_round(&warning, other);
+    failure
+        .missing_classes
+        .push(warden_bisect::watch::MissingClass {
+            class: "com.example.biblioteca.Api".into(),
+            needed_by: Some("meumod".into()),
+        });
+    assert_eq!(
+        judge((failure, hash)),
+        Verdict::Inferred {
+            from: "mods/meumod.pw.toml".into(),
+            to: "mods/biblioteca.pw.toml".into(),
+        }
+    );
+}
+
+/// A assinatura da D-06 continua valendo quando é a da falha que decidiu a rodada: a do crash
+/// report sem mixin no log e a do mixin obrigatório. Com um opcional antes dele, a assinatura é a
+/// do opcional e não conta.
+#[test]
+fn assinatura_do_mixin_so_conta_quando_ele_decidiu_a_rodada() {
+    let crash = Some("java.lang.IllegalStateException: problema");
+    assert!(failed_round(&["abrindo".to_owned()], crash).1.is_some());
+
+    let (failure, hash) = failed_round(&[mixin_line("ERROR", "quebrado")], None);
+    assert_eq!(failure.anchor, Anchor::Mixin);
+    assert!(hash.is_some());
+
+    let both = [
+        mixin_line("WARN", "opcional"),
+        mixin_line("ERROR", "quebrado"),
+    ];
+    let (failure, hash) = failed_round(&both, None);
+    assert_eq!(failure.anchor, Anchor::Mixin);
+    assert!(failure.signature.contains("quebrado.mixins.json"));
+    assert_eq!(hash, None);
+}

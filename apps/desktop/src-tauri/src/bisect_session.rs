@@ -49,10 +49,12 @@ use tokio::sync::oneshot;
 use warden_bisect::graph::{from_graph, mod_ids, normalize_id};
 use warden_bisect::judge::{CleanExit, PackLookup, judge_failure};
 use warden_bisect::{
-    Anchor, BisectError, BisectState, Decision, Estimate, Goal, Role, RoundInfo, RoundKind,
-    RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict, WatchConfig,
+    Anchor, BisectError, BisectState, Decision, Estimate, Failure, Goal, Role, RoundInfo,
+    RoundKind, RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict,
+    WatchConfig,
 };
 use warden_core::{AppPaths, CancellationToken, PackId, Progress, ProgressSink as _};
+use warden_diagnostics::CrashSignature;
 use warden_diagnostics::graph::{
     Graph, GraphInput, GraphItem, InferredEdge, InferredSource, InferredStore,
 };
@@ -66,6 +68,7 @@ use warden_instance::{
 };
 use warden_jarmeta::Limits;
 use warden_jarmeta::index::{JarIndexCache, PackIndex, PackJar, build_pack_index};
+use warden_launcher::GameSpec;
 use warden_launcher::log::LogLine;
 use warden_launcher::process::{GameEvent, GameProcess, SpawnOptions};
 use warden_project::inventory::Inventory;
@@ -1915,15 +1918,9 @@ impl Runner<'_> {
             )
         };
         let spec = game.spec().clone();
-        let crash_hash = blocking(move || {
-            Ok(
-                crate::commands::crashes::signature_of(&files, &spec, exit_code)
-                    .ok()
-                    .filter(|signature| signature.rule.is_some() || signature.exception.is_some())
-                    .map(|signature| signature.hash),
-            )
-        })
-        .await?;
+        let failed = failure.clone();
+        let crash_hash =
+            blocking(move || Ok(crash_hash_of(&failed, &files, &spec, exit_code))).await?;
         Ok(judge_failure(
             &failure,
             crash_hash.as_deref(),
@@ -1978,6 +1975,47 @@ fn observe(watched: &mut Watched, line: &LogLine, at_ms: u64, from_server: bool)
         return true;
     }
     false
+}
+
+/// O hash da assinatura da D-06 da rodada que falhou, quando ele diz qual foi a falha.
+fn crash_hash_of(
+    failure: &Failure,
+    files: &SessionFiles,
+    spec: &GameSpec,
+    exit_code: Option<i32>,
+) -> Option<String> {
+    crate::commands::crashes::signature_of(files, spec, exit_code)
+        .ok()
+        .filter(|signature| signature.rule.is_some() || signature.exception.is_some())
+        .filter(|signature| !is_other_mixin(failure, signature))
+        .map(|signature| signature.hash)
+}
+
+/// Os padrões do catálogo para a frase do Mixin (`Mixin apply … failed`), que não olham o nível.
+const MIXIN_APPLY_PATTERNS: &[&str] = &["mixin.apply_for_mod_failed", "mixin.apply_failed"];
+
+/// Se a assinatura da D-06 é a de uma falha de mixin que não decidiu a rodada. O aviso de um
+/// mixin opcional fica no log de toda rodada com aquele mod ligado, e o catálogo o põe na frente
+/// da falha real: o hash dele juntaria travamentos diferentes. A assinatura só conta quando o
+/// acompanhamento parou num mixin da mesma config (a config inteira é obrigatória ou opcional).
+fn is_other_mixin(failure: &Failure, signature: &CrashSignature) -> bool {
+    if !signature
+        .rule
+        .as_deref()
+        .is_some_and(|rule| MIXIN_APPLY_PATTERNS.contains(&rule))
+    {
+        return false;
+    }
+    let seen = failure.signature.to_lowercase();
+    let same_config = signature
+        .subject
+        .iter()
+        .filter_map(|part| part.strip_prefix("mixin_config="))
+        .any(|config| {
+            seen.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
+                .any(|word| word == config)
+        });
+    failure.anchor != Anchor::Mixin || !same_config
 }
 
 /// Se o processo só fechou: código 0, sem crash report e sem o Warden ter mandado parar.
