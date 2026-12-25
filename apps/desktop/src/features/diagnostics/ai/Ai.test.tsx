@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import type { AiConversationSummary, SecretsStatus } from '../../../lib/ipc/bindings';
 import { formatBytes } from '../../../lib/format';
 import { axePage } from '../../../test/axe';
-import { ipcError, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
@@ -303,6 +303,25 @@ describe('Sensor Sculk: seção (T14)', () => {
       source: { kind: 'session', sessionId: '2026-10-02_19-40-00' },
       mode: null,
     });
+  });
+
+  it('enquanto a conversa começa, Esc e Cancelar não fecham o consentimento; o erro aparece nele', async () => {
+    const starting = deferred<never>();
+    const { url } = setup({ ai_conversation_start: () => starting.promise });
+    await openSection(url);
+    const user = userEvent.setup();
+    const { dialog } = await beginConversation(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Enviar e começar' }));
+    const cancel = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancelar' });
+    await waitFor(() => {
+      expect(cancel.disabled).toBe(true);
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+
+    starting.fail(makeAppError({ domain: 'core', code: 'TIMEOUT' }));
+    expect(await within(dialog).findByText('A conversa não começou.')).toBeDefined();
+    expect(cancel.disabled).toBe(false);
   });
 
   it('um log do computador: o diálogo nativo e só o nome do arquivo na tela', async () => {

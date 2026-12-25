@@ -4,7 +4,8 @@
  * Remover, o de Trocar de versão, o lado, o texto da config com só aquela chave trocada, os
  * ajustes do teste antes e depois). Nada é gravado até o botão **Aplicar** do diálogo, que manda
  * o `token` do que foi mostrado: se o pack mudou no meio, nada é gravado e o erro diz para
- * revisar de novo. O foco volta para o botão que abriu (Radix).
+ * revisar de novo. Enquanto grava, o diálogo não fecha: a gravação não tem volta no meio, e o erro
+ * dela aparece aqui.
  */
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -35,13 +36,21 @@ export function ApplyDialog({
   onOpenChange,
 }: ApplyDialogProps) {
   const { t } = useTranslation('iaPropostas');
-  const review = useProposalReview(packId, conversationId, proposal.id, open);
   const apply = useApplyProposal(packId, conversationId);
+  // Aplicar relê tudo do pack, e a diferença de uma proposta já aplicada daria erro num sucesso:
+  // a consulta para enquanto grava (fica a diferença mostrada) e volta se a gravação falhar.
+  const review = useProposalReview(
+    packId,
+    conversationId,
+    proposal.id,
+    open && !apply.isPending && !apply.isSuccess,
+  );
   const data = review.data;
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (apply.isPending) return;
         if (!next) apply.reset();
         onOpenChange(next);
       }}
@@ -53,12 +62,15 @@ export function ApplyDialog({
         footer={
           <>
             <DialogClose asChild>
-              <Button variant="ghost">{t('dialogo.cancelar')}</Button>
+              <Button variant="ghost" disabled={apply.isPending}>
+                {t('dialogo.cancelar')}
+              </Button>
             </DialogClose>
             <Button
               variant="primary"
               icon={Check}
-              disabled={!data}
+              // Relendo a diferença (o pack mudou), a que está na tela já não vale.
+              disabled={!data || review.isFetching}
               loading={apply.isPending}
               onClick={() => {
                 if (!data) return;
@@ -67,6 +79,7 @@ export function ApplyDialog({
                   {
                     onSuccess: () => {
                       showToast({ kind: 'ok', title: t('avisos.aplicada') });
+                      apply.reset();
                       onOpenChange(false);
                     },
                   },
