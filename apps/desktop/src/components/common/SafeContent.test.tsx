@@ -1,11 +1,20 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { axeComponent } from '../../test/axe';
 import { mockBackend } from '../../test/backend';
 import { renderWithProviders } from '../../test/render';
+import type * as Sanitize from '../../lib/sanitize';
+import { rehypeEmbeds } from '../../lib/sanitize';
 import { SafeHtml } from './SafeHtml';
 import { SafeMarkdown } from './SafeMarkdown';
+
+// O plugin de verdade, com um contador: ele roda uma vez a cada leitura do Markdown.
+vi.mock('../../lib/sanitize', async (importOriginal) => {
+  const original = await importOriginal<typeof Sanitize>();
+  return { ...original, rehypeEmbeds: vi.fn(original.rehypeEmbeds) };
+});
 
 const MODRINTH_BODY = `# Just Enough Items
 
@@ -41,6 +50,43 @@ describe('SafeMarkdown', () => {
     // A imagem sem endereço válido perde o src.
     expect(container.querySelector('img[src="x"]')).toBeNull();
     expect(await axeComponent(container)).toHaveNoViolations();
+  });
+
+  it('o texto só é lido de novo quando muda, e não a cada desenho da tela em volta', () => {
+    function Page() {
+      const [typed, setTyped] = useState('');
+      const [body, setBody] = useState('**Receitas**');
+      return (
+        <>
+          <input
+            aria-label="Busca"
+            value={typed}
+            onChange={(event) => {
+              setTyped(event.target.value);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setBody('**Usos**');
+            }}
+          >
+            Trocar
+          </button>
+          <SafeMarkdown>{body}</SafeMarkdown>
+        </>
+      );
+    }
+    mockBackend();
+    vi.mocked(rehypeEmbeds).mockClear();
+    renderWithProviders(<Page />);
+    for (const text of ['j', 'je', 'jei', 'jei ', 'jei m']) {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Busca' }), { target: { value: text } });
+    }
+    expect(rehypeEmbeds).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar' }));
+    expect(screen.getByText('Usos')).toBeDefined();
+    expect(rehypeEmbeds).toHaveBeenCalledTimes(2);
   });
 
   it('link https abre no navegador, sem navegar a janela', async () => {
