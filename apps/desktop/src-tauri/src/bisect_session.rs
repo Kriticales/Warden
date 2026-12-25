@@ -1618,7 +1618,7 @@ impl Runner<'_> {
             command,
             SpawnOptions {
                 output_log: Some(log_dir.join("output.log")),
-                stdin: false,
+                ..SpawnOptions::default()
             },
         )
         .await;

@@ -45,6 +45,7 @@ export const teste = {
   etapa: {
     java: 'Escolhendo o Java',
     abrir: 'Abrindo o jogo',
+    janelaAberta: 'O jogo fechou: falta fechar a janela que ele abriu',
   },
   launcher: {
     version: 'Lendo as versões do Minecraft e do loader',
@@ -95,6 +96,9 @@ export const teste = {
     pararTexto: 'O progresso não salvo do mundo de teste pode ser perdido.',
     pararDica: 'Para sair salvando, feche pelo menu do próprio jogo.',
     continuar: 'Continuar jogando',
+    fechouTitulo: 'O jogo travou e fechou',
+    janelaAberta:
+      'O jogo travou, mas algo que ele abriu continua aberto, como a janela do Crash Assistant. Para terminar o teste e ver o resultado, feche essa janela ou clique em Parar jogo.',
   },
   resultado: {
     closedNormally: 'O jogo fechou normalmente',
@@ -233,6 +237,8 @@ export const teste = {
     fechou: 'O jogo fechou normalmente depois de {{duracao}}.',
     encerrado: 'Você encerrou o jogo depois de {{duracao}}.',
     travou: 'O jogo fechou com o código {{codigo}} depois de {{duracao}}.',
+    janelaAberta:
+      'Algo que o jogo abriu continua aberto, como a janela do Crash Assistant. Feche essa janela ou clique em Parar jogo para terminar o teste.',
   },
   duracao: {
     segundos: '{{s}} s',

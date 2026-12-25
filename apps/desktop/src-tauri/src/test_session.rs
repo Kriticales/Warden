@@ -87,6 +87,11 @@ const STAGE_LAUNCH_LABEL: &str = "teste:etapa.abrir";
 pub(crate) const STAGE_JAVA: &str = "test.java";
 /// Texto da etapa "Escolhendo o Java".
 const STAGE_JAVA_LABEL: &str = "teste:etapa.java";
+/// Etapa em que o jogo travou e uma janela que ele abriu continua aberta (ADR-0151). A
+/// interface conhece este id (`LiveViews.tsx`).
+const STAGE_WINDOW_OPEN: &str = "test.windowOpen";
+/// Texto da etapa da janela que ficou aberta.
+const STAGE_WINDOW_OPEN_LABEL: &str = "teste:etapa.janelaAberta";
 
 /// Intervalo dos lotes de linhas do console (ARCHITECTURE §4.3).
 const CONSOLE_BATCH: Duration = Duration::from_millis(50);
@@ -343,6 +348,11 @@ impl TestSessions {
             active.game = game;
             active.cancel = cancel;
         });
+    }
+
+    /// A alça do jogo do teste ativo, também depois que ele fechou.
+    fn game(&self) -> Option<GameHandle> {
+        self.lock().as_ref().and_then(|active| active.game.clone())
     }
 
     /// Se há um processo de jogo registrado (testes da busca do culpado).
@@ -977,7 +987,9 @@ impl Runner<'_> {
             &launch.command,
             SpawnOptions {
                 output_log: Some(session.output_log()),
-                stdin: false,
+                // A janela do Crash Assistant aparece como para o jogador (D16, ADR-0151).
+                keep_open_on_crash: self.request.mode == TestMode::AsPlayer,
+                ..SpawnOptions::default()
             },
         )
         .await
@@ -1060,6 +1072,30 @@ impl Runner<'_> {
         let summary = TestSessionSummary::from_record(&session_id, &record);
         self.finish_session(&session, &record, &sessions_dir, outcome)?;
         Ok(summary)
+    }
+
+    /// O jogo travou e a janela que ele abriu (a do Crash Assistant) continua na tela: avisa e
+    /// espera a pessoa fechá-la, clicar em "Parar jogo" ou cancelar a operação. A sessão já está
+    /// gravada.
+    async fn wait_open_window(&self) {
+        let Some(game) = self.state.tests.game().filter(GameHandle::is_open) else {
+            return;
+        };
+        self.handle
+            .stage(STAGE_WINDOW_OPEN, STAGE_WINDOW_OPEN_LABEL);
+        self.console(vec![ConsoleLine::warden(
+            "console.janelaAberta",
+            ConsoleLevel::Warn,
+            now_ms(),
+            [],
+        )]);
+        tokio::select! {
+            () = game.closed() => {}
+            () = self.handle.token().cancelled() => {
+                game.stop().await;
+                game.closed().await;
+            }
+        }
     }
 
     /// Passo 5: ganchos `on_game_started`, logo depois de abrir o jogo.

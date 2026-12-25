@@ -68,6 +68,7 @@ const WARDEN_MESSAGES = new Set([
   'console.fechou',
   'console.encerrado',
   'console.travou',
+  'console.janelaAberta',
 ]);
 
 /**

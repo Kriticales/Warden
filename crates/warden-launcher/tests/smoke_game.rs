@@ -312,6 +312,7 @@ async fn run_one(combo: &comum::Combo, root: &Path) -> (u64, u64) {
             SpawnOptions {
                 output_log: Some(instance.join("server.log")),
                 stdin: true,
+                ..SpawnOptions::default()
             },
         )
         .await
@@ -370,7 +371,7 @@ async fn run_one(combo: &comum::Combo, root: &Path) -> (u64, u64) {
         &command,
         SpawnOptions {
             output_log: Some(instance.join("client.log")),
-            stdin: false,
+            ..SpawnOptions::default()
         },
     )
     .await;

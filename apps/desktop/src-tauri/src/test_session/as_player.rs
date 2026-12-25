@@ -18,7 +18,8 @@
 //!    entregando a versão anterior";
 //! 6. o jogo abre na instância limpa como num teste normal; no fim, o resultado
 //!    ([`PlayerReport`], `player` no `session.json`) e os registros do jogo vão para a sessão, e
-//!    a instância é apagada.
+//!    a instância é apagada. Se o jogo travou e a janela do Crash Assistant está aberta, antes
+//!    disso o teste espera a pessoa fechá-la ou clicar em "Parar jogo" (ADR-0151).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -182,6 +183,10 @@ impl Runner<'_> {
             report,
             received_version,
         } = receipt;
+        // A janela que ficar aberta depois do jogo roda no mesmo Java.
+        let _java_in_use = lease
+            .as_ref()
+            .map(|lease| self.state.java.lease(lease.id()));
         let quick_play_world = self.prepare_quick_play(&spec, &dirs).await?;
         let root = pack_root.clone();
         let info = blocking(move || read_pack_info(&root)).await?;
@@ -215,6 +220,8 @@ impl Runner<'_> {
             game_dir: dirs.game_dir.clone(),
         }));
         let summary = self.play(&hooks, prepared).await;
+        // Os registros que a janela mostra estão na instância limpa.
+        self.wait_open_window().await;
         if let Err(error) = blocking(move || {
             clean
                 .remove()

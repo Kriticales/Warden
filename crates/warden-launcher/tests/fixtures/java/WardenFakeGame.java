@@ -23,6 +23,11 @@ import java.util.UUID;
  *                      log4j) e sai com 0;
  *   filhos N           abre N processos filhos (este programa no modo "dormir"), que herdam o
  *                      stdout, e fica vivo escrevendo um batimento;
+ *   janela N           abre um processo filho (este programa no modo "janela-filha"), que herda o
+ *                      stdout, espera ele abrir e sai com o código N: o Crash Assistant e a tela de
+ *                      erro do Fabric abrem a janela deles assim;
+ *   janela-filha       filho: grava janela-aberta.txt na pasta do jogo, escreve o pid e um
+ *                      batimento a cada 100 ms, até aparecer fechar-janela.txt na mesma pasta;
  *   dormir             filho: escreve o pid e um batimento a cada 200 ms, para sempre;
  *   travar             escreve "pronto" e fica parado num laço sem fim (jogo travado);
  *   marcadores MS      espera MS ms, escreve os marcadores de "carregou" do Minecraft 1.13+
@@ -191,6 +196,27 @@ public final class WardenFakeGame {
                 System.out.println("pai vivo");
                 System.out.flush();
             }
+        } else if (mode.equals("janela")) {
+            String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+            ProcessBuilder builder = new ProcessBuilder(
+                    java, "-cp", System.getProperty("java.class.path"), "WardenFakeGame", "janela-filha");
+            builder.inheritIO();
+            builder.start();
+            while (!new File("janela-aberta.txt").isFile()) {
+                Thread.sleep(20);
+            }
+            System.out.println("jogo saindo com a janela aberta");
+            System.exit(Integer.parseInt(args[1]));
+        } else if (mode.equals("janela-filha")) {
+            System.out.println("filho " + pid());
+            System.out.flush();
+            new FileOutputStream("janela-aberta.txt").close();
+            while (!new File("fechar-janela.txt").isFile()) {
+                Thread.sleep(100);
+                System.out.println("filho vivo");
+                System.out.flush();
+            }
+            System.exit(0);
         } else if (mode.equals("dormir")) {
             System.out.println("filho " + pid());
             System.out.flush();

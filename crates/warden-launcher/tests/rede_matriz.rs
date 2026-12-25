@@ -183,7 +183,7 @@ async fn rede_abre_e_fecha_o_jogo_de_verdade() {
         &command,
         SpawnOptions {
             output_log: Some(session.output_log()),
-            stdin: false,
+            ..SpawnOptions::default()
         },
     )
     .await

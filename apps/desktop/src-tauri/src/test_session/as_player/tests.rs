@@ -16,6 +16,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use warden_instance::player_install::{PlayerItemKind, PlayerSource};
+use warden_launcher::outcome::Outcome;
 use warden_launcher::session::SESSION_FILE;
 use warden_project::registry::PackRecord;
 use warden_versioning::publish::{PublishRequest, PublishTree};
@@ -465,6 +466,84 @@ async fn ca_t13_14_pelo_link_publicado_numa_instancia_limpa() {
             .iter()
             .any(|request| request.url.path() == raw_pack)
     );
+}
+
+/// Como a pessoa termina o teste com a janela do Crash Assistant na tela.
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    CloseWindow,
+    StopGame,
+    CancelOperation,
+}
+
+/// CA-T13-16 (`launcher-6`): o jogo trava com a janela do Crash Assistant aberta. Ela e a
+/// instância limpa ficam até a pessoa fechar a janela, clicar em "Parar jogo" ou cancelar.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t13_16_travou_com_a_janela_do_crash_assistant_aberta() {
+    let Some(ctx) = Ctx::start(true).await else {
+        return;
+    };
+    ctx.serve_raw(&ctx.tree()).await;
+    fs::write(ctx.root.join(super::super::fake::ARGS_FILE), "janela 1").unwrap();
+    for ending in [
+        Ending::CloseWindow,
+        Ending::StopGame,
+        Ending::CancelOperation,
+    ] {
+        let request = TestRequest {
+            mode: TestMode::AsPlayer,
+            ..TestRequest::default()
+        };
+        let (task, seen) = spawn_test(&ctx.state, ctx.pack, request);
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !seen
+            .console_texts()
+            .contains(&"console.janelaAberta".to_owned())
+        {
+            assert!(
+                !task.is_finished(),
+                "{ending:?}: o teste terminou com a janela aberta: {:?}",
+                seen.console_texts()
+            );
+            assert!(
+                Instant::now() < deadline,
+                "{ending:?}: sem o aviso da janela"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            seen.console_texts().contains(&"console.travou".to_owned()),
+            "avisa que o jogo fechou"
+        );
+        let current = ctx.state.tests.current().expect("o teste continua ativo");
+        assert_eq!(current.state, GamePhase::Running);
+        let game_dir = ctx.clean_game_dir().expect("a instância limpa continua");
+        assert!(game_dir.join("janela-aberta.txt").is_file());
+
+        match ending {
+            Ending::CloseWindow => {
+                fs::write(game_dir.join("fechar-janela.txt"), "").unwrap();
+            }
+            Ending::StopGame => ctx.state.tests.stop(ctx.pack).await.unwrap(),
+            Ending::CancelOperation => {
+                ctx.state
+                    .operations
+                    .cancel(current.operation_id.unwrap())
+                    .unwrap();
+            }
+        }
+        let summary = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("o teste não terminou")
+            .unwrap()
+            .unwrap();
+        assert_eq!(summary.outcome, Outcome::Crashed, "{ending:?}");
+        assert!(
+            ctx.clean_game_dir().is_none(),
+            "{ending:?}: instância apagada"
+        );
+        assert!(ctx.state.tests.current().is_none());
+    }
 }
 
 /// CA-T13-14: com o `pack.toml` antigo sendo servido (o cache de até 5 minutos do GitHub), o

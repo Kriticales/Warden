@@ -344,7 +344,7 @@ async fn acentos_chegam_certos_com_o_java_local() {
         &command(&java, dir.path(), &["acentos"]),
         SpawnOptions {
             output_log: Some(log.clone()),
-            stdin: false,
+            ..SpawnOptions::default()
         },
     )
     .await
@@ -469,6 +469,118 @@ async fn saida_classificada() {
             "{args:?}"
         );
     }
+}
+
+/// Abre o jogo simulado que sai com `code` e deixa uma janela aberta (outro processo, como o
+/// Crash Assistant), e espera ele sair. Devolve as linhas da saída, o pid da janela e a saída.
+async fn exits_leaving_a_window(
+    java: &Path,
+    dir: &Path,
+    code: &str,
+    keep_open_on_crash: bool,
+) -> (GameProcess, Vec<String>, u32, GameExit) {
+    let (game, mut events) = GameProcess::spawn(
+        &command(java, dir, &["janela", code]),
+        SpawnOptions {
+            keep_open_on_crash,
+            ..SpawnOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (lines, exit) = collect(&mut events, Duration::from_secs(30)).await;
+    // A janela herdou a saída do jogo e continua escrevendo: o fim do jogo chega mesmo assim.
+    let exit = exit.expect("o fim do jogo não chegou");
+    assert_eq!(exit.exit_code, Some(code.parse().unwrap()), "{lines:?}");
+    assert!(
+        lines.contains(&"jogo saindo com a janela aberta".to_owned()),
+        "a última linha do jogo: {lines:?}"
+    );
+    let window = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("filho ")?.trim().parse().ok())
+        .expect("o pid da janela");
+    (game, lines, window, exit)
+}
+
+/// `launcher-6`: com a opção, o que o jogo abriu antes de travar (a janela do Crash Assistant)
+/// continua aberto até a pessoa fechar.
+#[tokio::test]
+async fn janela_aberta_pelo_jogo_que_travou_fica_ate_fechar() {
+    let Some(java) = comum::test_java() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (game, _, window, exit) = exits_leaving_a_window(&java, dir.path(), "1", true).await;
+    assert_eq!(exit.outcome, Outcome::Crashed);
+    let handle = game.handle();
+    assert!(process_alive(window), "a janela {window} foi encerrada");
+    assert!(handle.is_open());
+
+    std::fs::write(dir.path().join("fechar-janela.txt"), "").unwrap();
+    tokio::time::timeout(Duration::from_secs(10), handle.closed())
+        .await
+        .expect("a janela fechou e o fim não foi percebido");
+    assert!(!handle.is_open());
+    assert_dead(window, "janela").await;
+}
+
+/// `launcher-6` e CA-T13-02: "Parar jogo" fecha a janela que ficou; o jogo continua "Travou",
+/// porque ele saiu sozinho.
+#[tokio::test]
+async fn parar_jogo_fecha_a_janela_que_ficou() {
+    let Some(java) = comum::test_java() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (game, _, window, exit) = exits_leaving_a_window(&java, dir.path(), "1", true).await;
+    assert_eq!(exit.outcome, Outcome::Crashed);
+    let handle = game.handle();
+    assert!(process_alive(window), "a janela {window} foi encerrada");
+    let asked = Instant::now();
+    handle.stop().await;
+    handle.closed().await;
+    assert!(asked.elapsed() <= Duration::from_secs(5));
+    assert!(!handle.is_open());
+    assert_dead(window, "janela").await;
+}
+
+/// Sem a opção, ou com o jogo fechando normalmente, o que sobrou é encerrado junto.
+#[tokio::test]
+async fn janela_e_encerrada_sem_a_opcao_ou_sem_travamento() {
+    let Some(java) = comum::test_java() else {
+        return;
+    };
+    for (code, keep_open_on_crash) in [("1", false), ("0", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (game, _, window, _) =
+            exits_leaving_a_window(&java, dir.path(), code, keep_open_on_crash).await;
+        assert!(!game.handle().is_open(), "código {code}");
+        assert_dead(window, "janela").await;
+    }
+}
+
+/// Sem nada aberto pelo jogo, a opção não segura nem atrasa o fim.
+#[tokio::test]
+async fn travamento_sem_janela_termina_na_hora() {
+    let Some(java) = comum::test_java() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (game, _events) = GameProcess::spawn(
+        &command(&java, dir.path(), &["crash"]),
+        SpawnOptions {
+            keep_open_on_crash: true,
+            ..SpawnOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let handle = game.handle();
+    assert_eq!(game.wait().await.unwrap().outcome, Outcome::Crashed);
+    tokio::time::timeout(Duration::from_secs(5), handle.closed())
+        .await
+        .expect("nada ficou aberto");
 }
 
 #[tokio::test]

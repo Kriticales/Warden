@@ -289,6 +289,45 @@ describe('fluxo do teste', () => {
     });
   });
 
+  it('o jogo travou com a janela do Crash Assistant aberta: avisa e Parar jogo termina sem perguntar', async () => {
+    const finished = deferred<TestSessionSummary>();
+    let channel: unknown;
+    const { backend, url } = editorBackend({
+      handlers: {
+        test_start: (args) => {
+          channel = args.onEvent;
+          return finished.promise;
+        },
+        test_stop: () => null,
+      },
+    });
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Testar' }));
+    await screen.findByRole('heading', { level: 1, name: 'Testando o pack' });
+    act(() => {
+      sendOnChannel(channel, [
+        { type: 'stage', stage: 'test.launch', labelKey: 'teste:etapa.abrir' },
+        { type: 'console', lines: [gameLine('última linha', { seq: 0 })] },
+      ]);
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Jogo aberto' });
+    act(() => {
+      sendOnChannel(channel, [
+        { type: 'stage', stage: 'test.windowOpen', labelKey: 'teste:etapa.janelaAberta' },
+      ]);
+    });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'O jogo travou e fechou' }),
+    ).toBeDefined();
+    expect(screen.getByText(/feche essa janela ou clique em Parar jogo\.$/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Parar jogo' }));
+    await waitFor(() => {
+      expect(backend.callsOf('test_stop')).toHaveLength(1);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('arquivos do pack mudados na instância: lista e "Substituir e testar" repete com a substituição', async () => {
     const { backend, url } = editorBackend({
       handlers: {

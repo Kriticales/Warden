@@ -225,6 +225,7 @@ impl RunningServer {
             SpawnOptions {
                 output_log,
                 stdin: true,
+                ..SpawnOptions::default()
             },
         )
         .await?;

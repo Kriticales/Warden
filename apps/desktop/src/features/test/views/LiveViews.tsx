@@ -205,6 +205,12 @@ function ThisTest({ pack }: { pack: PackRow }) {
   );
 }
 
+/**
+ * Etapa do "Testar como o jogador recebe" em que o jogo travou e a janela que ele abriu (a do
+ * Crash Assistant) ainda está na tela: o teste espera a pessoa.
+ */
+const STAGE_WINDOW_OPEN = 'test.windowOpen';
+
 /** Passo 6: o jogo aberto. */
 export function RunningView({ run, pack }: { run: TestRun; pack: PackRow }) {
   const { t } = useTranslation('teste');
@@ -214,13 +220,15 @@ export function RunningView({ run, pack }: { run: TestRun; pack: PackRow }) {
   const save = useSaveSessionLog(pack.id);
   const [confirmStop, setConfirmStop] = useState(false);
   const sessionId = game?.packId === pack.id ? game.sessionId : null;
+  // O jogo já fechou: não há progresso a perder, então Parar jogo não pergunta.
+  const windowOpen = run.stage?.id === STAGE_WINDOW_OPEN;
   const onError = (error: unknown) => {
     showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
   };
   return (
     <>
       <PageHead
-        title={t('jogo.titulo')}
+        title={windowOpen ? t('jogo.fechouTitulo') : t('jogo.titulo')}
         sub={t('jogo.sub', { hora: formatTime(run.startedAtMs), jogo: gameLine(pack) })}
         actions={
           <>
@@ -240,7 +248,11 @@ export function RunningView({ run, pack }: { run: TestRun; pack: PackRow }) {
               icon={Square}
               loading={run.stopping}
               onClick={() => {
-                setConfirmStop(true);
+                if (windowOpen) {
+                  void stop(run.packId);
+                } else {
+                  setConfirmStop(true);
+                }
               }}
             >
               {run.stopping ? t('jogo.parando') : t('jogo.parar')}
@@ -250,6 +262,7 @@ export function RunningView({ run, pack }: { run: TestRun; pack: PackRow }) {
       />
       <TestSteps run={run} />
       <div className="stack-3">
+        {windowOpen ? <Alert kind="warn">{t('jogo.janelaAberta')}</Alert> : null}
         <LivePerfStrip run={run} />
         <Warnings run={run} />
         <div className="run-console">

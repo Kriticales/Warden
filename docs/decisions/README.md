@@ -87,6 +87,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
 | [0140](0140-download-do-motor-com-nome-provisorio.md) | Emenda do portablemc: o download grava em `.part` e só o arquivo inteiro ganha o nome final; biblioteca truncada de antes é baixada de novo (complementa a 0057 e a 0062) | técnica |
 | [0150](0150-aviso-durante-a-primeira-leitura.md) | Aviso de mudança que chega durante a primeira leitura de uma tela é repetido quando ela termina (`WardenQueryClient`) | técnica |
+| [0151](0151-janela-do-crash-assistant-no-teste.md) | Em "Testar como o jogador recebe", o jogo que trava deixa aberta a janela do Crash Assistant; o teste termina quando ela fecha ou com Parar jogo (complementa a 0033) | dono |
 | [0160](0160-menu-e-cabecalho-enxutos.md) | Menu do pack em uma linha por seção, com a descrição na dica, e cabeçalho de página em uma faixa só | dono |
 | [0170](0170-meus-packs-na-largura-toda.md) | Meus packs na largura toda da janela, nome do pack em Manrope, situação em selos e o pack que não abre numa linha só (muda, nesta tela, a D38) | dono |
 | [0180](0180-tela-do-sensor-sculk-com-menu-aberto.md) | Sensor Sculk com o menu do pack aberto, cabeçalho de tela com Nova conversa e colunas pela largura da tela (muda o item 2 da 0064) | dono |

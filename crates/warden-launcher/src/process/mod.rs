@@ -11,6 +11,8 @@
 //! - Quando o processo principal sai, o que sobrar da árvore é encerrado (para os pipes
 //!   fecharem e nenhum `java` ficar órfão), e o resultado é classificado
 //!   ([`crate::outcome`]).
+//! - Com [`SpawnOptions::keep_open_on_crash`], o jogo que travou não leva junto o que ele abriu
+//!   (a janela do Crash Assistant): isso fica até a pessoa fechar ou "Parar jogo" (ADR-0151).
 //! - Os Javas dos instaladores usam a mesma árvore protegida, sem o resto: [`HelperProcess`].
 
 mod helper;
@@ -27,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, BufWriter};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 
 use crate::decode::{decode_line, trim_line_end};
 use crate::error::{Error, Result};
@@ -39,6 +42,13 @@ pub use helper::HelperProcess;
 /// Espera entre o `SIGTERM` e o `SIGKILL` no Linux.
 pub const TERM_GRACE: Duration = Duration::from_secs(3);
 
+/// Quanto a leitura espera a saída do jogo que travou acabar quando uma janela que ele abriu
+/// herdou os pipes e os mantém abertos.
+const LEFTOVER_OUTPUT_WAIT: Duration = Duration::from_secs(2);
+
+/// De quanto em quanto tempo confere se a janela que ficou já fechou.
+const LEFTOVER_POLL: Duration = Duration::from_millis(250);
+
 /// `CREATE_NO_WINDOW`: sem janela de console piscando (o `javaw` nem tem console).
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -50,6 +60,10 @@ pub struct SpawnOptions {
     pub output_log: Option<PathBuf>,
     /// Deixar a entrada padrão aberta para comandos (servidor local).
     pub stdin: bool,
+    /// Se o jogo travar, deixar aberto o que ele abriu (a janela do Crash Assistant), até a
+    /// pessoa fechar ou [`GameHandle::stop`]. Quem abre espera por [`GameHandle::closed`]. Sem
+    /// isto, ou quando o jogo fecha normalmente, tudo é encerrado com ele.
+    pub keep_open_on_crash: bool,
 }
 
 /// O que o jogo fez.
@@ -158,6 +172,20 @@ impl Tree {
         }
     }
 
+    /// Se ainda há algum processo na árvore.
+    fn is_alive(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.job.active_processes() > 0
+        }
+        #[cfg(unix)]
+        {
+            self.group.is_some_and(|group| {
+                rustix::process::test_kill_process_group(group) != Err(rustix::io::Errno::SRCH)
+            })
+        }
+    }
+
     /// Pico da memória reservada pela árvore (Job Object; no Linux, `None`).
     #[cfg_attr(unix, allow(clippy::unused_self))] // Só o Windows usa self.
     fn peak_memory(&self) -> Option<u64> {
@@ -179,6 +207,31 @@ struct Control {
     stop_requested: AtomicBool,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     exited: watch::Receiver<bool>,
+    /// Se a árvore toda acabou.
+    closed: watch::Receiver<bool>,
+}
+
+impl Control {
+    fn stop_requested(&self) -> bool {
+        self.stop_requested.load(Ordering::SeqCst)
+    }
+
+    /// Espera o que o jogo deixou aberto fechar. Com "Parar jogo", encerra e espera até
+    /// [`TERM_GRACE`].
+    async fn wait_leftovers(&self) {
+        let mut poll = tokio::time::interval(LEFTOVER_POLL);
+        let mut stopping: Option<Instant> = None;
+        while self.tree.is_alive() {
+            if self.stop_requested() {
+                if stopping.get_or_insert_with(Instant::now).elapsed() >= TERM_GRACE {
+                    tracing::warn!("o que o jogo deixou aberto não encerrou a tempo");
+                    return;
+                }
+                self.tree.kill();
+            }
+            poll.tick().await;
+        }
+    }
 }
 
 /// Alça para parar o jogo ou mandar comandos; barata de clonar.
@@ -190,9 +243,13 @@ pub struct GameHandle {
 impl GameHandle {
     /// "Parar jogo": encerra o jogo e todos os filhos. No Windows na hora; no Linux com
     /// `SIGTERM` e, se não sair em [`TERM_GRACE`], `SIGKILL`. Volta quando o processo
-    /// principal saiu (ou depois do `SIGKILL`).
+    /// principal saiu (ou depois do `SIGKILL`). Se ele já saiu, encerra o que ficou aberto.
     pub async fn stop(&self) {
         self.control.stop_requested.store(true, Ordering::SeqCst);
+        if !self.is_open() {
+            // A árvore acabou: no Linux, o número do grupo já pode ser de outro processo.
+            return;
+        }
         let mut exited = self.control.exited.clone();
         if *exited.borrow() {
             self.control.tree.kill();
@@ -240,6 +297,20 @@ impl GameHandle {
     #[must_use]
     pub fn peak_memory_bytes(&self) -> Option<u64> {
         self.control.tree.peak_memory()
+    }
+
+    /// Se o jogo, ou algo que ele abriu e ficou ([`SpawnOptions::keep_open_on_crash`]), ainda
+    /// está aberto.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        !*self.control.closed.borrow()
+    }
+
+    /// Espera o jogo e o que ele deixou aberto ([`SpawnOptions::keep_open_on_crash`]) acabarem.
+    /// Quem precisar interromper a espera chama [`GameHandle::stop`].
+    pub async fn closed(&self) {
+        // Um erro aqui é a tarefa que vigia o jogo ter sumido: não há mais o que esperar.
+        let _ = self.control.closed.clone().wait_for(|done| *done).await;
     }
 
     /// Se o processo principal já saiu.
@@ -307,35 +378,40 @@ impl GameProcess {
         let stdin = child.stdin.take();
 
         let (exited_tx, exited_rx) = watch::channel(false);
+        let (closed_tx, closed_rx) = watch::channel(false);
+        let (cutoff_tx, cutoff_rx) = watch::channel(false);
         let control = Arc::new(Control {
             tree,
             stop_requested: AtomicBool::new(false),
             stdin: tokio::sync::Mutex::new(stdin),
             exited: exited_rx,
+            closed: closed_rx,
         });
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (finished_tx, finished_rx) = oneshot::channel();
         let (raw_tx, raw_rx) = mpsc::unbounded_channel::<String>();
 
         let writer = tokio::spawn(write_output(log, raw_rx));
-        let mut readers = Vec::new();
+        let mut readers = JoinSet::new();
         if let Some(stdout) = stdout {
-            readers.push(tokio::spawn(read_pipe(
+            readers.spawn(read_pipe(
                 stdout,
                 LogSource::Stdout,
                 started,
                 events_tx.clone(),
                 raw_tx.clone(),
-            )));
+                cutoff_rx.clone(),
+            ));
         }
         if let Some(stderr) = stderr {
-            readers.push(tokio::spawn(read_pipe(
+            readers.spawn(read_pipe(
                 stderr,
                 LogSource::Stderr,
                 started,
                 events_tx.clone(),
                 raw_tx.clone(),
-            )));
+                cutoff_rx.clone(),
+            ));
         }
         drop(raw_tx);
 
@@ -344,6 +420,9 @@ impl GameProcess {
             Arc::clone(&control),
             Watch {
                 exited: exited_tx,
+                closed: closed_tx,
+                cutoff: cutoff_tx,
+                keep_open_on_crash: options.keep_open_on_crash,
                 events: events_tx,
                 finished: finished_tx,
                 readers,
@@ -427,60 +506,100 @@ async fn open_output_log(path: &Path) -> Result<BufWriter<tokio::fs::File>> {
 /// O que a tarefa que vigia a saída precisa.
 struct Watch {
     exited: watch::Sender<bool>,
+    closed: watch::Sender<bool>,
+    /// Manda os leitores pararem de esperar o fim dos pipes.
+    cutoff: watch::Sender<bool>,
+    keep_open_on_crash: bool,
     events: mpsc::UnboundedSender<GameEvent>,
     finished: oneshot::Sender<GameExit>,
-    readers: Vec<tokio::task::JoinHandle<()>>,
+    readers: JoinSet<()>,
     writer: tokio::task::JoinHandle<()>,
     game_dir: PathBuf,
     started: Instant,
     started_at: SystemTime,
 }
 
-/// Espera o processo sair, encerra o que sobrou da árvore, termina a leitura e classifica.
-async fn watch_exit(mut child: Child, control: Arc<Control>, watch: Watch) {
+/// Espera o processo sair, encerra o que sobrou da árvore, termina a leitura e classifica. Com
+/// `keep_open_on_crash` e o jogo travado, o que sobrou só é encerrado a pedido, e o fim do jogo é
+/// avisado antes de tudo fechar.
+async fn watch_exit(mut child: Child, control: Arc<Control>, mut watch: Watch) {
     let status = child.wait().await;
+    // Lido já: "Parar jogo" daqui em diante só encerra o que ficou, e o jogo saiu sozinho.
+    let stop_requested = control.stop_requested();
     let _ = watch.exited.send(true);
-    // O que sobrou da árvore (filhos do jogo) morre junto, senão os pipes não fecham.
-    control.tree.kill();
-    for reader in watch.readers {
-        let _ = reader.await;
+    let exit_code = status.ok().and_then(|status| status.code());
+    let result = || {
+        let artifacts = find_crash_artifacts(&watch.game_dir, watch.started_at);
+        (classify(stop_requested, exit_code, &artifacts), artifacts)
+    };
+    let keep_open = watch.keep_open_on_crash && result().0 == Outcome::Crashed;
+    if keep_open {
+        let reading = async { while watch.readers.join_next().await.is_some() {} };
+        if tokio::time::timeout(LEFTOVER_OUTPUT_WAIT, reading)
+            .await
+            .is_err()
+        {
+            let _ = watch.cutoff.send(true);
+        }
+    } else {
+        // O que sobrou da árvore (filhos do jogo) morre junto, senão os pipes não fecham.
+        control.tree.kill();
     }
+    while watch.readers.join_next().await.is_some() {}
     let _ = watch.writer.await;
     *control.stdin.lock().await = None;
-    let exit_code = status.ok().and_then(|status| status.code());
-    let stop_requested = control.stop_requested.load(Ordering::SeqCst);
-    let artifacts = find_crash_artifacts(&watch.game_dir, watch.started_at);
+    let (outcome, artifacts) = result();
     let exit = GameExit {
-        outcome: classify(stop_requested, exit_code, &artifacts),
+        outcome,
         exit_code,
         stop_requested,
         duration_ms: elapsed_ms(watch.started),
         artifacts,
     };
+    // Avisado antes do fim do jogo, para quem o recebe já saber se algo ficou aberto.
+    let left_open = keep_open && control.tree.is_alive();
+    if !left_open {
+        let _ = watch.closed.send(true);
+    }
     let _ = watch.events.send(GameEvent::Exited(exit.clone()));
     let _ = watch.finished.send(exit);
+    if left_open {
+        // `control` fica vivo até o fim: no Windows, fechar o Job Object encerraria tudo.
+        control.wait_leftovers().await;
+        let _ = watch.closed.send(true);
+    }
 }
 
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Lê um pipe até o fim.
+/// Lê um pipe até o fim ou até `cutoff`. Neste caso, o que ainda vier (da janela que o jogo
+/// deixou aberta) é lido e descartado, para quem escreve não travar com o pipe cheio.
 async fn read_pipe(
-    pipe: impl AsyncRead + Unpin,
+    pipe: impl AsyncRead + Unpin + Send + 'static,
     source: LogSource,
     started: Instant,
     events: mpsc::UnboundedSender<GameEvent>,
     raw: mpsc::UnboundedSender<String>,
+    mut cutoff: watch::Receiver<bool>,
 ) {
     let mut reader = BufReader::new(pipe);
     let mut parser = LogParser::new(source);
     let mut buffer = Vec::with_capacity(512);
-    loop {
+    let mut cut = false;
+    while !cut {
         buffer.clear();
-        match reader.read_until(b'\n', &mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        tokio::select! {
+            read = reader.read_until(b'\n', &mut buffer) => match read {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            },
+            // O começo de linha já lido fica em `buffer` e ainda é aproveitado.
+            _ = cutoff.wait_for(|cut| *cut) => cut = true,
+        }
+        if buffer.is_empty() {
+            break;
         }
         let text = decode_line(trim_line_end(&buffer));
         for line in parser.push(&text, elapsed_ms(started)) {
@@ -491,6 +610,11 @@ async fn read_pipe(
     }
     for line in parser.finish(elapsed_ms(started)) {
         let _ = events.send(GameEvent::Line(line));
+    }
+    if cut {
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+        });
     }
 }
 

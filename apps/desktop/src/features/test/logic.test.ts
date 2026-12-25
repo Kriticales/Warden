@@ -116,6 +116,9 @@ describe('textos', () => {
     expect(consoleText(wardenLine('console.travou', { codigo: '255', duracaoMs: '48000' }))).toBe(
       'O jogo fechou com o código 255 depois de 48 s.',
     );
+    expect(consoleText(wardenLine('console.janelaAberta', {}))).toMatch(
+      /Feche essa janela ou clique em Parar jogo para terminar o teste\.$/,
+    );
     expect(consoleText(gameLine('Ação, coração, pé'))).toBe('Ação, coração, pé');
     // Chave desconhecida (de uma versão mais nova do backend) aparece como veio.
     expect(consoleText(wardenLine('console.outra', {}))).toBe('console.outra');
@@ -129,6 +132,9 @@ describe('textos', () => {
     expect(stageText('launcher.download')).toBe('Baixando os arquivos do jogo');
     expect(stageText('test.stage.syncPack')).toBe('Copiando o pack para o teste');
     expect(stageText('teste:etapa.abrir')).toBe('Abrindo o jogo');
+    expect(stageText('teste:etapa.janelaAberta')).toBe(
+      'O jogo fechou: falta fechar a janela que ele abriu',
+    );
     expect(stageText('java:etapa.download')).toBe('Baixando o Java');
     expect(stageText('nao.existe')).toBeNull();
   });

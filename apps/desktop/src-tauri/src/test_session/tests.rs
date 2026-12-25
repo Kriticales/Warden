@@ -1035,6 +1035,7 @@ async fn start_server(directory: &Path, java: &Path) -> (GameProcess, GameEvents
         SpawnOptions {
             output_log: Some(directory.join("server-testar.log")),
             stdin: true,
+            ..SpawnOptions::default()
         },
     )
     .await
