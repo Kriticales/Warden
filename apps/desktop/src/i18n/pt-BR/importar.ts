@@ -51,6 +51,9 @@ export const importar = {
     texto:
       'Os jars que não puderam ser conferidos ficam como arquivo local. Confira a conexão com a internet e leia o modpack de novo para tentar outra vez.',
     reler: 'Ler de novo',
+    relendo: 'Lendo de novo…',
+    erroReler:
+      'Não foi possível ler o modpack de novo. Esta página ainda mostra a leitura anterior.',
   },
   destino: 'Nome e pasta do pack novo',
   resumo: {

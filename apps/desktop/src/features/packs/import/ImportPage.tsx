@@ -48,6 +48,12 @@ export function baseName(path: string): string {
   return parts.at(-1) ?? path;
 }
 
+/** A leitura foi cancelada (na gaveta de Tarefas): não é falha. */
+function isCancelled(error: unknown): boolean {
+  const code = commandError(error)?.code;
+  return code?.domain === 'core' && code.code === 'CANCELLED';
+}
+
 export function ImportPage({ origin }: ImportPageProps) {
   const { t } = useTranslation('importar');
   const navigate = useNavigate();
@@ -83,7 +89,17 @@ export function ImportPage({ origin }: ImportPageProps) {
   return (
     <AppPage back={{ to: '/packs', label: t('voltar') }} where={t('onde')} width="read">
       <PageHead title={t('titulo')} sub={sub} />
-      {analysis.isPending ? (
+      {analysis.data ? (
+        // Vem antes do erro: "Ler de novo" que falha não apaga a revisão nem o que foi preenchido.
+        <Review
+          analysis={analysis.data}
+          rereading={analysis.isFetching}
+          rereadError={analysis.isFetching || isCancelled(analysis.error) ? null : analysis.error}
+          onReread={() => {
+            void analysis.refetch();
+          }}
+        />
+      ) : analysis.isPending ? (
         <div className="stack">
           <ProgressBar
             value={
@@ -100,15 +116,8 @@ export function ImportPage({ origin }: ImportPageProps) {
             </Button>
           </div>
         </div>
-      ) : analysis.isError ? (
-        <AnalysisError error={analysis.error} />
       ) : (
-        <Review
-          analysis={analysis.data}
-          onReread={() => {
-            void analysis.refetch();
-          }}
-        />
+        <AnalysisError error={analysis.error} />
       )}
     </AppPage>
   );
@@ -173,7 +182,19 @@ function AnalysisError({ error }: { error: unknown }) {
 }
 
 /** A revisão: o que foi reconhecido, nome e pasta, resumo, lixo e o botão de importar. */
-function Review({ analysis, onReread }: { analysis: ImportAnalysis; onReread: () => void }) {
+function Review({
+  analysis,
+  rereading,
+  rereadError,
+  onReread,
+}: {
+  analysis: ImportAnalysis;
+  /** "Ler de novo" em andamento: a revisão continua na tela, mas não dá para importar. */
+  rereading: boolean;
+  /** Por que "Ler de novo" falhou; a revisão da leitura anterior continua valendo. */
+  rereadError: unknown;
+  onReread: () => void;
+}) {
   const { t } = useTranslation('importar');
   const navigate = useNavigate();
   const summary = analysis.summary;
@@ -189,7 +210,7 @@ function Review({ analysis, onReread }: { analysis: ImportAnalysis; onReread: ()
   });
   const nameProblem =
     checkProblem(commandError(apply.error), name) ?? checkProblem(commandError(check.error), name);
-  const canImport = name.trim() !== '' && check.isSuccess && !check.isPlaceholderData;
+  const canImport = !rereading && name.trim() !== '' && check.isSuccess && !check.isPlaceholderData;
 
   const run = () => {
     apply.mutate(
@@ -198,7 +219,10 @@ function Review({ analysis, onReread }: { analysis: ImportAnalysis; onReread: ()
         request: {
           name: name.trim(),
           destination,
-          include: [...include],
+          // Só o que esta leitura oferece: "Ler de novo" pode ter tirado um item já marcado.
+          include: summary.excluded
+            .filter((item) => item.canInclude && include.has(item.path))
+            .map((item) => item.path),
           takePreferences: preferences,
         },
       },
@@ -231,13 +255,16 @@ function Review({ analysis, onReread }: { analysis: ImportAnalysis; onReread: ()
           </div>
         </Alert>
       ) : null}
+      {rereadError !== null ? (
+        <ErrorPanel error={rereadError} title={t('lojas.erroReler')} />
+      ) : null}
       {summary.unavailableSources.length > 0 ? (
         <Alert
           kind="warn"
           title={t('lojas.titulo', { lojas: summary.unavailableSources.join(' e ') })}
           actions={
-            <Button size="sm" onClick={onReread}>
-              {t('lojas.reler')}
+            <Button size="sm" loading={rereading} onClick={onReread}>
+              {rereading ? t('lojas.relendo') : t('lojas.reler')}
             </Button>
           }
         >

@@ -353,6 +353,117 @@ describe('Importar modpack (T24)', () => {
       expect(backend.callsOf('import_discard')[0]?.args).toEqual({ token: 'plano-1' });
     });
   });
+
+  it('ler de novo: mostra que está lendo, não importa nesse meio-tempo e mantém o que foi preenchido', async () => {
+    const user = userEvent.setup();
+    const second = deferred<ImportAnalysis>();
+    let reads = 0;
+    const backend = importBackend({
+      import_analyze: () => {
+        reads += 1;
+        return reads === 1 ? analysis({ unavailableSources: ['Modrinth'] }) : second.promise;
+      },
+      import_apply: () => ({ packId: PACK_ID, review: 0, profileCreated: false }),
+      pack_get: () => makePackRow({ id: PACK_ID }),
+    });
+    renderApp(route());
+    const name = await screen.findByRole('textbox', { name: 'Nome do pack' });
+    await user.clear(name);
+    await user.type(name, 'Meu');
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Levar configureddefaults/ para o pack' }),
+    );
+    const importar = screen.getByRole('button', { name: 'Importar como pack novo' });
+    await waitFor(() => {
+      expect(importar).toHaveProperty('disabled', false);
+    });
+    await user.click(screen.getByRole('button', { name: 'Ler de novo' }));
+
+    const reading = await screen.findByRole('button', { name: 'Lendo de novo…' });
+    expect(reading.getAttribute('aria-busy')).toBe('true');
+    expect(reading).toHaveProperty('disabled', true);
+    expect(importar).toHaveProperty('disabled', true);
+
+    // Na leitura nova, o item marcado não existe mais: sai do pedido.
+    second.resolve({ token: 'plano-2', summary: summary({ excluded: [] }) });
+    await waitFor(() => {
+      expect(importar).toHaveProperty('disabled', false);
+    });
+    expect(screen.queryByText('Não foi possível consultar Modrinth.')).toBeNull();
+    await user.click(importar);
+    await waitFor(() => {
+      expect(backend.callsOf('import_apply')[0]?.args).toEqual({
+        token: 'plano-2',
+        request: { name: 'Meu', destination: null, include: [], takePreferences: false },
+      });
+    });
+  });
+
+  it('ler de novo com erro: avisa e a revisão anterior continua, com o que foi preenchido', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    const backend = importBackend({
+      import_analyze: () => {
+        reads += 1;
+        return reads === 1
+          ? analysis({ unavailableSources: ['Modrinth'] })
+          : ipcError(
+              makeAppError(
+                { domain: 'import', code: 'UNSAFE_PATH' },
+                { params: { path: '../../fora.jar', reason: 'parent' } },
+              ),
+            );
+      },
+      import_apply: () => ({ packId: PACK_ID, review: 0, profileCreated: false }),
+      pack_get: () => makePackRow({ id: PACK_ID }),
+    });
+    const { container } = renderApp(route());
+    const name = await screen.findByRole('textbox', { name: 'Nome do pack' });
+    await user.clear(name);
+    await user.type(name, 'Meu');
+    await user.click(screen.getByRole('button', { name: 'Ler de novo' }));
+
+    expect(await screen.findByText(/caminho perigoso \(\.\.\/\.\.\/fora\.jar\)/)).toBeDefined();
+    expect(screen.getByRole('textbox', { name: 'Nome do pack' })).toHaveProperty('value', 'Meu');
+    expect(
+      screen.getByText(
+        'Não foi possível ler o modpack de novo. Esta página ainda mostra a leitura anterior.',
+      ),
+    ).toBeDefined();
+    expect(await axePage(container)).toHaveNoViolations();
+    // O plano da leitura anterior não foi descartado e ainda pode ser importado.
+    expect(backend.callsOf('import_discard')).toHaveLength(0);
+    const importar = screen.getByRole('button', { name: 'Importar como pack novo' });
+    await waitFor(() => {
+      expect(importar).toHaveProperty('disabled', false);
+    });
+    await user.click(importar);
+    await waitFor(() => {
+      expect(backend.callsOf('import_apply')[0]?.args.token).toBe('plano-1');
+    });
+  });
+
+  it('ler de novo cancelado em Tarefas: volta à revisão anterior, sem erro', async () => {
+    const user = userEvent.setup();
+    const second = deferred<ImportAnalysis>();
+    let reads = 0;
+    importBackend({
+      import_analyze: () => {
+        reads += 1;
+        return reads === 1 ? analysis({ unavailableSources: ['Modrinth'] }) : second.promise;
+      },
+    });
+    renderApp(route());
+    await user.click(await screen.findByRole('button', { name: 'Ler de novo' }));
+    await screen.findByRole('button', { name: 'Lendo de novo…' });
+    second.fail(makeAppError({ domain: 'core', code: 'CANCELLED' }));
+    expect(await screen.findByRole('button', { name: 'Ler de novo' })).toHaveProperty(
+      'disabled',
+      false,
+    );
+    expect(screen.queryByText('Operação cancelada.')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Nome do pack' })).toBeDefined();
+  });
 });
 
 describe('Entrada da importação em Meus packs: um botão só (protótipo `packs`)', () => {
