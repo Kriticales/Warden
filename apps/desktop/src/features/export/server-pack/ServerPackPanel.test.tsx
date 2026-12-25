@@ -80,6 +80,20 @@ function info(overrides: Partial<ServerPackInfo> = {}): ServerPackInfo {
   };
 }
 
+/** Última versão publicada com `count` arquivos em `server-overrides/mods/`. */
+function publishedWithMods(count: number): ServerPackInfo {
+  const base = info();
+  if (!base.published) throw new Error('sem publicação');
+  const { link } = base.published.analysis;
+  return {
+    ...base,
+    published: {
+      ...base.published,
+      analysis: analysis({ version: '1.4.0', link: { ...link, thirdParty: count } }),
+    },
+  };
+}
+
 const UNPUBLISHED: Partial<ServerPackInfo> = { published: null, linkUnavailable: 'notPublished' };
 
 function generated(overrides: Partial<ServerPackRun> = {}): ServerPackRun {
@@ -126,6 +140,10 @@ async function openServerPack(
 
 function generateButton() {
   return screen.getByRole('button', { name: 'Gerar pacote para servidor…' });
+}
+
+function confirmBox() {
+  return screen.getByRole('checkbox', { name: /Tenho o direito de distribuir/ });
 }
 
 describe('Pacote para servidor (T19)', () => {
@@ -185,6 +203,68 @@ describe('Pacote para servidor (T19)', () => {
         },
       });
     });
+  });
+
+  it('CA-T19-07: pelo link, mods de server-overrides pedem a confirmação', async () => {
+    const { backend, user } = await openServerPack({
+      server_pack_analyze: () => publishedWithMods(2),
+      server_pack_run: () => null,
+    });
+    expect(generateButton()).toHaveProperty('disabled', true);
+    const license = screen.getByRole('region', {
+      name: '2 arquivos de terceiros vão dentro do zip',
+    });
+    expect(license.textContent).toContain('o que está em server-overrides/mods/ vai dentro do zip');
+    expect(
+      screen.getByText('Confirme os arquivos de terceiros acima para gerar o pacote.'),
+    ).toBeDefined();
+    expect(await axePage(document.body)).toHaveNoViolations();
+    await user.click(confirmBox());
+    expect(generateButton()).toHaveProperty('disabled', false);
+    await user.click(generateButton());
+    await waitFor(() => {
+      expect(backend.callsOf('server_pack_run')[0]?.args.request).toEqual({
+        options: { variant: 'link', memoryMb: 4096, confirmThirdParty: true },
+        validate: true,
+      });
+    });
+  });
+
+  it('a confirmação de uma opção não vale para a outra, e a frase do link some', async () => {
+    const { user } = await openServerPack({ server_pack_analyze: () => publishedWithMods(2) });
+    await user.click(confirmBox());
+    await user.click(screen.getByRole('radio', { name: /^Mods dentro do zip/ }));
+    expect(screen.getByText('121 arquivos de terceiros vão dentro do zip')).toBeDefined();
+    expect(confirmBox()).toHaveProperty('checked', false);
+    expect(generateButton()).toHaveProperty('disabled', true);
+    expect(screen.queryByText(/ninguém recebe cópia/)).toBeNull();
+  });
+
+  it('sem mods em server-overrides, a opção com mods dentro diz que pelo link ninguém recebe cópia', async () => {
+    const { user } = await openServerPack();
+    expect(screen.queryByRole('checkbox', { name: /Tenho o direito de distribuir/ })).toBeNull();
+    await user.click(screen.getByRole('radio', { name: /^Mods dentro do zip/ }));
+    expect(screen.getByText(/Pelo link, ninguém recebe cópia/)).toBeDefined();
+  });
+
+  it('recusa por falta de confirmação relê a análise, e a caixa aparece', async () => {
+    const state = { refused: false };
+    const { user } = await openServerPack({
+      server_pack_analyze: () => publishedWithMods(state.refused ? 1 : 0),
+      server_pack_run: () => {
+        state.refused = true;
+        return ipcError(
+          makeAppError(
+            { domain: 'export', code: 'SERVER_PACK_NEEDS_CONFIRMATION' },
+            { params: { count: '1' } },
+          ),
+        );
+      },
+    });
+    await user.click(generateButton());
+    expect(await screen.findByText('1 arquivo de terceiros vai dentro do zip')).toBeDefined();
+    expect(confirmBox()).toHaveProperty('checked', false);
+    expect(screen.getByText(/^Há arquivos de terceiros que iriam dentro do zip/)).toBeDefined();
   });
 
   it('repositório privado explica por que o link não serve', async () => {

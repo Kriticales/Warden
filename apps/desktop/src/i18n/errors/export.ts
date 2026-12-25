@@ -58,7 +58,7 @@ export const exportErrors: Record<ExportErrorCode, string> = {
   SERVER_PACK_NOT_PUBLISHED:
     'Para baixar os mods pelo link do pack, publique uma versão antes (Publicar versão, no Histórico) ou escolha Mods dentro do zip. Nada foi gravado.',
   SERVER_PACK_NEEDS_CONFIRMATION:
-    'Os mods iriam dentro do zip e falta a sua confirmação de que pode distribuí-los. Marque a confirmação e gere de novo. Nada foi gravado.',
+    'Há arquivos de terceiros que iriam dentro do zip e falta a sua confirmação de que pode distribuí-los. Marque a confirmação e gere de novo. Nada foi gravado.',
   SERVER_PACK_MANUAL_DOWNLOADS:
     'Estes mods da CurseForge precisam ser baixados à mão antes de gerar: {{mods}}. Gere de novo e baixe cada um pela lista que aparece. Nada foi gravado.',
   SERVER_PACK_DOWNLOAD_FAILED:

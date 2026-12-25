@@ -5,6 +5,9 @@
  * com **Testar como servidor**, a caixa "Testar no servidor deste computador depois de gerar"
  * (marcada quando a EULA já foi aceita; marcar sem o aceite pergunta a EULA antes) e o resultado.
  *
+ * Arquivos de terceiros no zip (os mods, na opção com eles dentro; os de `server-overrides/mods/`,
+ * nas duas) pedem a confirmação de licença, uma para cada opção.
+ *
  * O destino é escolhido no diálogo nativo do Rust. Com mods dentro, os mods bloqueados da
  * CurseForge abrem o download manual (T20) aqui mesmo, enquanto a geração espera.
  */
@@ -81,7 +84,7 @@ export function ServerPackPanel({
   const running = useRunningServerPack(packId);
   const [chosen, setChosen] = useState<ServerPackVariant | null>(null);
   const [memory, setMemory] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  const [confirmedFor, setConfirmedFor] = useState<ServerPackVariant | null>(null);
   const [validate, setValidate] = useState<boolean | null>(null);
   const [eulaOpen, setEulaOpen] = useState(false);
   const [serverTestOpen, setServerTestOpen] = useState(false);
@@ -110,20 +113,24 @@ export function ServerPackPanel({
   const eulaAccepted =
     (settings.data ? settings.data.eulaAcceptedAt : data.eulaAcceptedAt) !== null;
   const validating = (validate ?? eulaAccepted) && eulaAccepted;
-  const needsConfirm = variant === 'embedded' && contents.thirdParty > 0 && !confirm;
+  // A confirmação vale só para a opção em que foi dada: cada uma leva arquivos diferentes.
+  const confirm = confirmedFor === variant;
+  const needsConfirm = contents.thirdParty > 0 && !confirm;
+  const linkCopiesNothing =
+    data.current.link.thirdParty === 0 && (data.published?.analysis.link.thirdParty ?? 0) === 0;
   const keyMissing = variant === 'embedded' && data.current.curseforgeKeyMissing;
   const reason = !analysis.loaderSupported
     ? t('loaderNao', { loader: analysis.loader })
     : keyMissing
       ? t('semChave.texto')
       : needsConfirm
-        ? t('acao.confirmar')
+        ? t(variant === 'link' ? 'acao.confirmarLink' : 'acao.confirmar')
         : null;
 
   const start = () => {
     run.mutate(
       {
-        options: { variant, memoryMb, confirmThirdParty: variant === 'embedded' && confirm },
+        options: { variant, memoryMb, confirmThirdParty: confirm },
         validate: validating,
       },
       {
@@ -205,18 +212,25 @@ export function ServerPackPanel({
           {t('manual.texto', { nomes: data.current.manualDownloads.join(', ') })}
         </Alert>
       ) : null}
-      {variant === 'embedded' && contents.thirdParty > 0 ? (
+      {contents.thirdParty > 0 ? (
         <section className="panel" aria-labelledby="sp-licenca">
           <h2 className="panel__title panel__title--sans" id="sp-licenca">
             {t('licenca.titulo', { count: contents.thirdParty })}
           </h2>
-          <p className="mt-2 t-sm t-2">{t('licenca.texto')}</p>
+          <p className="mt-2 t-sm t-2">
+            {t(variant === 'link' ? 'licenca.textoLink' : 'licenca.texto')}
+            {variant === 'embedded' && linkCopiesNothing
+              ? ` ${t('licenca.semCopiaPeloLink')}`
+              : null}
+          </p>
           <div className="mt-3">
             <Checkbox
               label={t('licenca.confirmar')}
               desc={t('licenca.confirmarDesc')}
               checked={confirm}
-              onChange={setConfirm}
+              onChange={(checked) => {
+                setConfirmedFor(checked ? variant : null);
+              }}
             />
           </div>
         </section>
