@@ -529,6 +529,33 @@ fn escolha_do_usuario_prevalece_e_sobrevive_a_atualizacao() {
 }
 
 #[test]
+fn escolha_do_usuario_vale_fora_da_tabela() {
+    // Uma versão mais nova que a tabela: o automático não sabe decidir, mas a escolha manda.
+    let java25 = runtime(RuntimeSource::Temurin, "25.0.4.1+1");
+    let mut request = JavaChoiceRequest::automatic("27.1", Fabric, Some("0.19.5"));
+    request.user_choice = Some(java25.id.clone());
+    let choice = choose(&request, table(), std::slice::from_ref(&java25)).unwrap();
+    assert_eq!(choice.reason, JavaChoiceReason::UserChoice);
+    assert_eq!(choice.major, 25);
+    assert_eq!(choice.runtime.unwrap().id, java25.id);
+    assert!(!choice.user_choice_unavailable);
+    // Nada no lugar do automático diz que a versão é antiga nem pergunta "Por que não o N?".
+    assert_eq!(choice.automatic.reason, JavaChoiceReason::NewestAvailable);
+    assert!(!choice.automatic.is_older_than_newest());
+    assert!(choice.automatic.rule_id.is_none());
+
+    // Sem escolha, ou com um Java que não está instalado, o erro continua.
+    for user_choice in [None, Some(java25.id)] {
+        request.user_choice = user_choice;
+        let error = choose(&request, table(), &[]).unwrap_err();
+        assert!(matches!(
+            error,
+            warden_java::Error::VersionRequirementUnknown { .. }
+        ));
+    }
+}
+
+#[test]
 fn automatico_acha_o_java_instalado() {
     let installed = vec![runtime(RuntimeSource::Temurin, "21.0.12.1+1")];
     let choice = choose(
