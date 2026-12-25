@@ -39,11 +39,21 @@ export interface ReviewDialogProps {
 
 export function ReviewDialog({ packId, items, onClose, onApplied }: ReviewDialogProps) {
   const paths = items ? items.map((item) => item.path) : null;
+  // A mutation fica aqui, que não desmonta ao fechar: por isso é limpa a cada revisão que termina.
+  const apply = useApplyUpdates(packId);
+  const finish = () => {
+    apply.reset();
+    onClose();
+  };
+  // A gravação não tem como ser cancelada: enquanto dura, a revisão fica aberta.
+  const close = () => {
+    if (!apply.isPending) finish();
+  };
   return (
     <Dialog
       open={items !== null}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       {items && paths ? (
@@ -52,8 +62,12 @@ export function ReviewDialog({ packId, items, onClose, onApplied }: ReviewDialog
           key={paths.join('\n')}
           packId={packId}
           paths={paths}
-          onClose={onClose}
-          {...(onApplied ? { onApplied } : {})}
+          apply={apply}
+          onClose={close}
+          onApplied={(applied) => {
+            onApplied?.(applied);
+            finish();
+          }}
         />
       ) : null}
     </Dialog>
@@ -63,17 +77,18 @@ export function ReviewDialog({ packId, items, onClose, onApplied }: ReviewDialog
 function ReviewBody({
   packId,
   paths,
+  apply,
   onClose,
   onApplied,
 }: {
   packId: PackId;
   paths: string[];
+  apply: ReturnType<typeof useApplyUpdates>;
   onClose: () => void;
-  onApplied?: (applied: AppliedUpdates) => void;
+  onApplied: (applied: AppliedUpdates) => void;
 }) {
   const { t } = useTranslation('atualizacoes');
   const plan = useUpdatePlan(packId, paths);
-  const apply = useApplyUpdates(packId);
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
   const items = plan.data?.items ?? [];
   const chosen = items.filter((item) => !unchecked.has(item.path));
@@ -94,8 +109,7 @@ function ReviewBody({
                   })
                 : t('revisao.concluidoVarios', { count: applied.updated.length }),
           });
-          onApplied?.(applied);
-          onClose();
+          onApplied(applied);
         },
       },
     );
@@ -112,7 +126,7 @@ function ReviewBody({
       description={t('revisao.subtitulo')}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={apply.isPending} onClick={onClose}>
             {t('revisao.cancelar')}
           </Button>
           <Button
