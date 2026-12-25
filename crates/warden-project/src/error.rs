@@ -80,6 +80,20 @@ impl Error {
         }
     }
 
+    /// Acrescenta ao detalhe técnico o que a reversão não conseguiu devolver ao estado
+    /// anterior. Vai na frente: a saída do packwiz pode ser longa e o fim do detalhe é cortado.
+    #[must_use]
+    pub(crate) fn not_undone(mut self, items: &[String]) -> Self {
+        if !items.is_empty() {
+            self.detail = format!(
+                "não foi possível desfazer: {}\n{}",
+                items.join(", "),
+                self.detail
+            );
+        }
+        self
+    }
+
     /// A falha do packwiz por trás deste erro, se foi ele que falhou. O código, os parâmetros
     /// e o "vale tentar de novo" dela chegam à interface (ARCHITECTURE §6.5, item 6).
     #[must_use]

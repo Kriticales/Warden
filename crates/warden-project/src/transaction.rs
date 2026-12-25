@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use warden_core::{CancellationToken, atomic_write, remove_file_with_retry, resolve_inside};
+use warden_core::{
+    CancellationToken, atomic_write, error_chain, remove_file_with_retry, resolve_inside,
+};
 use warden_packwiz::hygiene::ensure_required_block;
 use warden_packwiz::{PACKWIZIGNORE_FILE, ignore_text};
 use warden_packwiz_cli::{Packwiz, RunContext};
@@ -157,9 +159,9 @@ impl PackTransaction {
             #[cfg(not(test))]
             let _ = step;
             if let Err(error) = result {
-                restore(&previous, &touched);
+                let not_undone = restore(&self.root, &previous, &touched);
                 remove_created_dirs(&created_dirs);
-                return Err(error);
+                return Err(error.not_undone(&not_undone));
             }
         }
         if let Some((packwiz, cancel)) = refresh
@@ -169,18 +171,20 @@ impl PackTransaction {
         {
             let mut rollback = touched.clone();
             rollback.extend(refresh_files);
-            restore(&previous, &rollback);
+            // O que faltar aqui ainda tem a segunda restauração, a que vale para o erro.
+            restore(&self.root, &previous, &rollback);
+            // O erro que interessa é o do primeiro `refresh`; o resultado deste não muda nada,
+            // porque a restauração seguinte devolve o índice e o manifesto anteriores.
             let _ = packwiz
                 .refresh(&self.root, false, RunContext::new(cancel))
                 .await;
-            restore(&previous, &rollback);
+            let not_undone = restore(&self.root, &previous, &rollback);
             remove_created_dirs(&created_dirs);
-            return Err(error.into());
+            return Err(Error::from(error).not_undone(&not_undone));
         }
         Ok(touched
             .iter()
-            .filter_map(|p| p.strip_prefix(&self.root).ok())
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .map(|path| relative_to(&self.root, path))
             .collect())
     }
 }
@@ -205,27 +209,50 @@ fn apply(path: &Path, change: &Change) -> Result<()> {
             }
             atomic_write(path, bytes).map_err(|e| Error::new(Code::Internal, e.to_string()))
         }
-        // No Windows, um leitor que ainda segura o arquivo (antivírus) solta em instantes;
-        // a remoção espera só esse erro (ARCHITECTURE §15).
-        Change::Delete => match remove_file_with_retry(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Error::new(Code::Internal, e.to_string())),
-        },
+        Change::Delete => {
+            remove_if_present(path).map_err(|e| Error::new(Code::Internal, e.to_string()))
+        }
     }
 }
 
-fn restore(previous: &BTreeMap<PathBuf, Option<Vec<u8>>>, touched: &[PathBuf]) {
+/// Caminho relativo à pasta do pack, com `/`: o que pode aparecer num erro sem expor a pasta
+/// pessoal.
+fn relative_to(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Devolve os arquivos tocados ao estado anterior, sem parar no primeiro que falhar. Devolve os
+/// caminhos relativos dos que não voltaram, com o motivo no registro do app.
+fn restore(
+    root: &Path,
+    previous: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+    touched: &[PathBuf],
+) -> Vec<String> {
+    let mut not_undone = Vec::new();
     for path in touched.iter().rev() {
-        match previous.get(path) {
-            Some(Some(bytes)) => {
-                let _ = atomic_write(path, bytes);
-            }
-            Some(None) => {
-                let _ = remove_file_with_retry(path);
-            }
-            None => {}
+        let restored = match previous.get(path) {
+            Some(Some(bytes)) => atomic_write(path, bytes).map_err(|e| error_chain(&e)),
+            Some(None) => remove_if_present(path).map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+        if let Err(reason) = restored {
+            let relative = relative_to(root, path);
+            tracing::error!(arquivo = %relative, erro = %reason, "arquivo do pack não restaurado");
+            not_undone.push(relative);
         }
+    }
+    not_undone
+}
+
+/// Apaga um arquivo; já não existir conta como apagado. No Windows, um leitor que ainda segura o
+/// arquivo (antivírus) solta em instantes; a remoção espera só esse erro (ARCHITECTURE §15).
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match remove_file_with_retry(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -234,13 +261,15 @@ fn remove_created_dirs(paths: &[PathBuf]) {
     sorted.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
     sorted.dedup();
     for path in sorted {
+        // Melhor esforço: `remove_dir` recusa a pasta que ganhou conteúdo de outro programa, e
+        // uma pasta vazia a mais não muda o pack.
         let _ = fs::remove_dir(path);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _, fault};
 
     use super::*;
 
@@ -308,6 +337,60 @@ mod tests {
         let error = change_a_txt(root).commit(&cli, &cancel).await.unwrap_err();
         assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
         assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"antes");
+    }
+
+    #[tokio::test]
+    async fn falha_ao_desfazer_a_escrita_diz_o_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut tx = change_a_txt(root);
+        tx.fail_after = Some(1);
+        // `.packwizignore` e `a.txt` são gravados; a volta do `a.txt` falha.
+        let _armed = fault::arm_after("atomic_write.before_write", 2);
+        let error = tx.commit_without_refresh().await.unwrap_err();
+        assert_eq!(error.code, Code::Internal);
+        assert!(error.detail.contains("falha injetada"), "{}", error.detail);
+        assert!(
+            error.detail.contains("não foi possível desfazer: a.txt"),
+            "{}",
+            error.detail
+        );
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"depois");
+        // O resto volta mesmo assim.
+        assert!(!root.join(".packwizignore").exists());
+    }
+
+    #[tokio::test]
+    async fn depois_do_refresh_so_conta_o_que_a_ultima_restauracao_nao_desfez() {
+        // Gravações: `.packwizignore` e `a.txt`; cada restauração regrava `index.toml`,
+        // `pack.toml` e `a.txt`, nesta ordem.
+        for (successes, not_undone) in [(2, None), (5, Some("index.toml")), (7, Some("a.txt"))] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let tx = change_a_txt(root);
+            let cli = packwiz_at(root.join("inexistente.exe"), root);
+            let _armed = fault::arm_after("atomic_write.before_write", successes);
+            let error = tx
+                .commit(&cli, &CancellationToken::new())
+                .await
+                .unwrap_err();
+            assert_eq!(fault::hits("atomic_write.before_write"), 8);
+            assert!(
+                error.detail.contains("packwiz não encontrado"),
+                "{}",
+                error.detail
+            );
+            match not_undone {
+                Some(path) => assert!(
+                    error
+                        .detail
+                        .contains(&format!("não foi possível desfazer: {path}\n")),
+                    "{}",
+                    error.detail
+                ),
+                None => assert!(!error.detail.contains("desfazer"), "{}", error.detail),
+            }
+        }
     }
 
     #[tokio::test]
