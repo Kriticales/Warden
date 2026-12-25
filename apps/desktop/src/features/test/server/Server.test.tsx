@@ -17,7 +17,8 @@ import type {
   TestSessionSummary,
 } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { deferred, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
+import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeSettings, mockSettingsBackend } from '../../settings/testing';
@@ -199,6 +200,51 @@ describe('opções do Testar como servidor (CA-T27-03)', () => {
     });
     expect(backend.callsOf('server_plan').some((call) => call.args.withGame === false)).toBe(true);
     expect(backend.callsOf('test_start')).toHaveLength(0);
+  });
+
+  it('trocar a opção pelo teclado mantém o foco no rádio enquanto a conta nova é lida', async () => {
+    const alone = deferred<ServerPlan>();
+    const { user } = await openPack({}, undefined, {
+      server_plan: ({ withGame }) => (withGame ? makePlan() : alone.promise),
+    });
+    await openServerDialog(user);
+    const dialog = await screen.findByRole('dialog', { name: 'Testar como servidor' });
+    // Antes da primeira conta não se sabe se falta a EULA: as opções esperam por ela.
+    const withGame = await within(dialog).findByRole('radio', { name: /e entrar/ });
+    act(() => {
+      withGame.focus();
+    });
+    await user.keyboard('{ArrowDown}');
+
+    const only = within(dialog).getByRole('radio', { name: /Só o servidor/ });
+    expect(only).toHaveProperty('checked', true);
+    expect(document.activeElement).toBe(only);
+    expect(await within(dialog).findByRole('status')).toBeDefined();
+    // A conta da outra opção não vale para esta.
+    expect(within(dialog).queryByText('servidor 4 GB + jogo 6 GB = 10 GB')).toBeNull();
+    const open = within(dialog).getByRole('button', { name: 'Abrir servidor e testar' });
+    expect(open).toHaveProperty('disabled', true);
+
+    await act(async () => {
+      alone.resolve(makePlan({ memory: { ...makePlan().memory, gameMb: null, totalMb: 4096 } }));
+      await Promise.resolve();
+    });
+    expect(await within(dialog).findByText('servidor 4 GB')).toBeDefined();
+    expect(document.activeElement).toBe(only);
+    expect(open).toHaveProperty('disabled', false);
+  });
+
+  it('a conta da outra opção falha: mostra o erro e deixa voltar para a primeira', async () => {
+    const { user } = await openPack({}, undefined, {
+      server_plan: ({ withGame }) => (withGame ? makePlan() : ipcError(makeAppError())),
+    });
+    await openServerDialog(user);
+    const dialog = await screen.findByRole('dialog', { name: 'Testar como servidor' });
+    await user.click(await within(dialog).findByRole('radio', { name: /Só o servidor/ }));
+    expect(await within(dialog).findByText('Detalhes técnicos')).toBeDefined();
+    await user.click(within(dialog).getByRole('radio', { name: /e entrar/ }));
+    expect(await within(dialog).findByText('servidor 4 GB + jogo 6 GB = 10 GB')).toBeDefined();
+    expect(within(dialog).queryByText('Detalhes técnicos')).toBeNull();
   });
 
   it('"Abrir servidor e testar" começa o teste no modo servidor, com o jogo ou só o servidor', async () => {
