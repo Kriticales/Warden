@@ -3,11 +3,11 @@
  * à esquerda o rótulo do mod (quando o jar tem), a chave real, a descrição, a faixa e o padrão
  * (com "deduzido" quando veio de uma frase do comentário); à direita o controle do tipo.
  *
- * Texto e números são aplicados ao sair do campo ou com Enter; liga/desliga, opções e cor, na
- * hora. Número que não serve ou fora da faixa que o arquivo declara fica com o erro no próprio
- * campo e não é aplicado. Enquanto o que está no campo não chegou ao texto do editor, a linha
- * registra um rascunho ([`FieldDraft`]): é por ele que Ctrl+S, sair do arquivo e trocar de modo
- * levam junto o valor que ainda está sendo digitado.
+ * Texto e números são aplicados ao sair do campo ou com Enter; liga/desliga e opções, na hora; cor,
+ * quando o seletor fecha (durante o arraste ela é só o rascunho). Número que não serve ou fora da
+ * faixa que o arquivo declara fica com o erro no próprio campo e não é aplicado. Enquanto o que está
+ * no campo não chegou ao texto do editor, a linha registra um rascunho ([`FieldDraft`]): é por ele
+ * que Ctrl+S, sair do arquivo e trocar de modo levam junto o valor que ainda está sendo digitado.
  *
  * Padrões (C-06, `./defaults/`): "padrão: X" com a origem (ou "padrão desconhecido"), a marca
  * "alterado", o erro do valor do arquivo fora da faixa e **Restaurar padrão**.
@@ -184,7 +184,7 @@ export const FieldRow = memo(function FieldRow({
     return true;
   };
 
-  /** Liga/desliga, opções e cor: o valor vale na hora, e o rascunho é ele, não o anterior. */
+  /** Liga/desliga, opções e a cor escolhida: o valor já vale, e o rascunho é ele, não o anterior. */
   const choose = (text: string) => {
     setDraft(text);
     submit(text);
@@ -270,17 +270,24 @@ export const FieldRow = memo(function FieldRow({
         />
       );
       break;
-    case 'color':
+    case 'color': {
+      // Mantém maiúsculas ou minúsculas como o arquivo escreve.
+      const upper = current !== current.toLowerCase();
+      const asWritten = (color: string) => (upper ? color.toUpperCase() : color);
       input = (
         <span className="row cfgform__color">
-          <input
-            type="color"
-            aria-label={t('campo.cor', { campo: name })}
-            value={current.toLowerCase()}
-            onChange={(event) => {
-              // Mantém maiúsculas ou minúsculas como o arquivo escreve.
-              const upper = current !== current.toLowerCase();
-              choose(upper ? event.target.value.toUpperCase() : event.target.value);
+          <ColorInput
+            label={t('campo.cor', { campo: name })}
+            // Uma cor pela metade no texto ao lado não serve para o seletor.
+            value={HEX_COLOR.test(draft) ? draft : current}
+            onDraft={(color) => {
+              setDraft(asWritten(color));
+            }}
+            onChoose={(color) => {
+              choose(asWritten(color));
+            }}
+            onLeave={() => {
+              submit(draft);
             }}
           />
           <TextInput
@@ -294,6 +301,7 @@ export const FieldRow = memo(function FieldRow({
         </span>
       );
       break;
+    }
     case 'number':
     case 'text':
       input = (
@@ -352,6 +360,55 @@ export const FieldRow = memo(function FieldRow({
     </div>
   );
 });
+
+/** O que o `<input type="color">` aceita. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+interface ColorInputProps {
+  label: string;
+  value: string;
+  /** Cada cor por que o arraste passa. */
+  onDraft: (color: string) => void;
+  /** A cor com que o seletor fechou. */
+  onChoose: (color: string) => void;
+  /** O foco saiu: garante a cor se o seletor fechou sem avisar. */
+  onLeave: () => void;
+}
+
+/**
+ * O seletor de cor. O `onChange` do React é o evento `input`, que vem a cada movimento do arraste;
+ * o fim da escolha é o `change` nativo, ouvido aqui.
+ */
+function ColorInput({ label, value, onDraft, onChoose, onLeave }: ColorInputProps) {
+  const picker = useRef<HTMLInputElement>(null);
+  const latest = useRef(onChoose);
+  useEffect(() => {
+    latest.current = onChoose;
+  });
+  useEffect(() => {
+    const input = picker.current;
+    if (!input) return undefined;
+    const choose = () => {
+      latest.current(input.value);
+    };
+    input.addEventListener('change', choose);
+    return () => {
+      input.removeEventListener('change', choose);
+    };
+  }, []);
+  return (
+    <input
+      ref={picker}
+      type="color"
+      aria-label={label}
+      value={value.toLowerCase()}
+      onChange={(event) => {
+        onDraft(event.target.value);
+      }}
+      onBlur={onLeave}
+    />
+  );
+}
 
 interface TextInputProps {
   name: string;

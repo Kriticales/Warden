@@ -8,6 +8,7 @@
  * - o que ainda está sendo digitado num campo conta como alteração: Ctrl+S, Salvar, a troca de
  *   modo e a saída do arquivo aplicam antes; valor que não serve segura a gravação;
  * - liga/desliga, opção e cor valem na hora, e salvar depois não volta ao valor antigo;
+ * - arrastar no seletor de cor aplica só a cor final;
  * - queda para o texto com o motivo (arquivo só texto e edição não confirmada; ADR-0054);
  * - "Editar este trecho como texto";
  * - "Não substituir se o jogador já tiver" e "Copiar para defaultconfigs/", que atualizam
@@ -640,6 +641,65 @@ describe('Formulário de configs (T12, C-04)', () => {
     expect(next.isConnected).toBe(true);
     expect(document.activeElement).toBe(next);
     expect(next).toHaveProperty('value', 'y');
+  });
+
+  describe('seletor de cor', () => {
+    async function dragging(tint: string, colors: string[]) {
+      const user = userEvent.setup();
+      const text = LOOKS_TEXT.replace('#ff0000', tint);
+      const { backend } = open(CREATE, { pack: { [CREATE]: entry(text) }, diff: false });
+      const form = await toForm(user);
+      const row = form.querySelector<HTMLElement>('[data-key="kinetics.tint"]');
+      const picker = row?.querySelector<HTMLInputElement>('input[type="color"]');
+      if (!row || !picker) throw new Error('campo de cor não encontrado');
+      // Arrastar no seletor: um `input` por movimento.
+      for (const color of colors) fireEvent.input(picker, { target: { value: color } });
+      const applied = () =>
+        backend.callsOf('config_form_apply').map((call) => (call.args.edits as FormEdit[])[0]);
+      return { user, backend, text, picker, typed: within(row).getByRole('textbox'), applied };
+    }
+
+    const COLORS = Array.from({ length: 30 }, (_, step) => `#00${(170 + step).toString(16)}00`);
+
+    it('arrastar mostra cada cor e aplica só a última, uma vez', async () => {
+      const { picker, typed, applied } = await dragging('#FF0000', COLORS);
+      expect(picker.value).toBe('#00c700');
+      // Maiúsculas como o arquivo escreve.
+      expect(typed).toHaveProperty('value', '#00C700');
+      expect(applied()).toHaveLength(0);
+      // Fechar o seletor: o `change` nativo, e depois o foco sai do campo.
+      fireEvent(picker, new Event('change', { bubbles: true }));
+      fireEvent.blur(picker);
+      await screen.findByText('1 linha alterada, ainda não salva');
+      expect(applied()).toEqual([
+        { path: ['kinetics', 'tint'], value: { type: 'string', value: '#00C700' } },
+      ]);
+    });
+
+    it('sem o change, sair do campo aplica a cor', async () => {
+      const { picker, applied } = await dragging('#ff0000', COLORS);
+      fireEvent.blur(picker);
+      await screen.findByText('1 linha alterada, ainda não salva');
+      expect(applied().map((edit) => edit?.value.value)).toEqual(['#00c700']);
+    });
+
+    it('Ctrl+S com o seletor aberto grava a cor que está nele', async () => {
+      const { user, backend, text } = await dragging('#ff0000', COLORS);
+      await user.keyboard('{Control>}s{/Control}');
+      await screen.findByText('create-common.toml salvo.');
+      expect(backend.callsOf('config_write').map((call) => call.args.text)).toEqual([
+        text.replace('#ff0000', '#00c700'),
+      ]);
+    });
+
+    it('uma cor pela metade no texto ao lado não vai para o seletor', async () => {
+      const { user, picker, typed } = await dragging('#ff0000', []);
+      await user.clear(typed);
+      await user.type(typed, '#00ff');
+      expect(picker.value).toBe('#ff0000');
+      await user.type(typed, '00');
+      expect(picker.value).toBe('#00ff00');
+    });
   });
 
   it('edição não confirmada cai para o texto com o motivo, sem mudar nada', async () => {
