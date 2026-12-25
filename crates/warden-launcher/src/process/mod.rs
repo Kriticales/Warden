@@ -11,7 +11,9 @@
 //! - Quando o processo principal sai, o que sobrar da árvore é encerrado (para os pipes
 //!   fecharem e nenhum `java` ficar órfão), e o resultado é classificado
 //!   ([`crate::outcome`]).
+//! - Os Javas dos instaladores usam a mesma árvore protegida, sem o resto: [`HelperProcess`].
 
+mod helper;
 #[cfg(windows)]
 mod windows;
 
@@ -31,6 +33,8 @@ use crate::error::{Error, Result};
 use crate::log::{LogLine, LogParser, LogSource};
 use crate::outcome::{CrashArtifacts, Outcome, classify, find_crash_artifacts};
 use crate::spec::LaunchCommand;
+
+pub use helper::HelperProcess;
 
 /// Espera entre o `SIGTERM` e o `SIGKILL` no Linux.
 pub const TERM_GRACE: Duration = Duration::from_secs(3);

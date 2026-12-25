@@ -32,6 +32,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::{TcpListener, TcpStream};
 use warden_core::CancellationToken;
 use warden_http::{ExpectedHash, Url};
+use warden_launcher::process::HelperProcess;
 use warden_packwiz::{HashFormat, Metafile, Side, clean_path};
 
 use crate::blocked::BlockedFile;
@@ -201,8 +202,8 @@ impl InstallerCommand {
         args
     }
 
-    /// Roda o installer até ele sair, mandando cada linha a `on_line`. Cancelar mata o
-    /// processo.
+    /// Roda o installer até ele sair, mandando cada linha a `on_line`. Cancelar, ou
+    /// fechar o Warden, encerra o processo e o que ele abriu.
     ///
     /// Erros: [`Error::Cancelled`]; [`Error::PlayerInstallFailed`] se o Java não abrir.
     pub async fn run(
@@ -218,19 +219,12 @@ impl InstallerCommand {
             .env_remove("_JAVA_OPTIONS")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            // CREATE_NO_WINDOW: o `java.exe` de console não abre uma janela preta.
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| Error::PlayerInstallFailed {
+            .stderr(Stdio::piped());
+        let mut child =
+            HelperProcess::spawn(command).map_err(|error| Error::PlayerInstallFailed {
                 reason: format!("o Java não abriu: {}", error.kind()),
             })?;
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let (Some(stdout), Some(stderr)) = child.take_output() else {
             return Err(Error::Internal("saída do installer não capturada".into()));
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -1275,5 +1269,61 @@ mod tests {
         );
         assert_eq!(percent_decode("%zz"), None);
         assert_eq!(percent_decode("%2"), None);
+    }
+
+    /// Um "java" que abre outro processo (o "neto"), grava o pid dele em `neto.pid` na pasta de
+    /// trabalho e fica esperando.
+    #[cfg(target_os = "linux")]
+    fn java_with_child(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let java = dir.join("java-falso.sh");
+        let script = "#!/bin/sh\nsleep 30 &\necho $! > neto.tmp\nmv neto.tmp neto.pid\n\
+                      echo pronto\nwait\n";
+        std::fs::write(&java, script).unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        java
+    }
+
+    /// Espera o neto morrer (zumbi conta como morto).
+    #[cfg(target_os = "linux")]
+    async fn assert_child_dies(dir: &Path) {
+        let pid = std::fs::read_to_string(dir.join("neto.pid")).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        let alive = || {
+            std::fs::read_to_string(&stat).is_ok_and(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while alive() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("o processo aberto pelo instalador ficou vivo");
+    }
+
+    /// t-processos-3: o que o instalador abriu morre junto com ele.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cancelar_encerra_o_installer_e_o_que_ele_abriu() {
+        let dir = temp_dir();
+        let command = InstallerCommand {
+            java: java_with_child(dir.path()),
+            jars: InstallerJars {
+                bootstrap: "boot.jar".into(),
+                installer: "inst.jar".into(),
+            },
+            link: Url::parse("http://127.0.0.1/pack.toml").unwrap(),
+            pack_folder: "jogo".into(),
+            work_dir: dir.path().to_path_buf(),
+            extra_jvm_args: Vec::new(),
+            update_url: None,
+        };
+        let cancel = CancellationToken::new();
+        let result = command.run(&cancel, &|_| cancel.cancel()).await;
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert_child_dies(dir.path()).await;
     }
 }

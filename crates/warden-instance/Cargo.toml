@@ -13,6 +13,8 @@ warden-configs.workspace = true
 warden-modrinth.workspace = true
 warden-curseforge.workspace = true
 warden-http.workspace = true
+# Só o processo auxiliar (`process::HelperProcess`), para o installer morrer com o Warden.
+warden-launcher.workspace = true
 hex.workspace = true
 md-5.workspace = true
 notify.workspace = true

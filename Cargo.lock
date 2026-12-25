@@ -6933,6 +6933,7 @@ dependencies = [
  "warden-core",
  "warden-curseforge",
  "warden-http",
+ "warden-launcher",
  "warden-modrinth",
  "warden-packwiz",
  "wiremock",

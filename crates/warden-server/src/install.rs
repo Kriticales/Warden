@@ -27,6 +27,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _};
 use warden_catalog::Catalog;
 use warden_core::{CancellationToken, ProgressSink, atomic_write};
 use warden_http::{DownloadRequest, HttpClient, Url};
+use warden_launcher::process::HelperProcess;
 use warden_launcher::{GameSpec, LoaderSpec};
 use warden_packwiz::HashFormat;
 
@@ -50,10 +51,6 @@ const INSTALLER_OUTPUT_TAIL: usize = 4096;
 
 /// Maior jar aceito nos downloads do servidor.
 const MAX_JAR_BYTES: u64 = 512 * 1024 * 1024;
-
-/// `CREATE_NO_WINDOW`: o instalador não abre janela de console.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Como o servidor abre.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -721,31 +718,27 @@ fn installer_command(java: &Path, installer: &str, dir: &Path) -> tokio::process
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
+        .stderr(Stdio::piped());
     command
 }
 
 /// Roda `java -jar <instalador> --installServer` na pasta do servidor, com a saída guardada
-/// em `installer-output.log` (o fim dela vai para o erro).
+/// em `installer-output.log` (o fim dela vai para o erro). Cancelar, passar do tempo ou fechar
+/// o Warden encerra o instalador e o que ele abriu.
 async fn run_installer(
     java: &Path,
     installer: &str,
     dir: &Path,
     cancel: &CancellationToken,
 ) -> Result<InstallerOutput> {
-    let mut child = installer_command(java, installer, dir)
-        .spawn()
-        .map_err(|source| {
+    let mut child =
+        HelperProcess::spawn(installer_command(java, installer, dir)).map_err(|source| {
             Error::Process(warden_launcher::Error::LaunchFailed {
                 program: java.to_path_buf(),
                 source,
             })
         })?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let (stdout, stderr) = child.take_output();
     let collect = async {
         let (out, err) = tokio::join!(read_all(stdout), read_all(stderr));
         let mut text = out;
@@ -1099,5 +1092,59 @@ mod tests {
         let text = "linha 1\nlinha 2\nlinha 3\n";
         assert_eq!(tail_of(text, 100), text);
         assert_eq!(tail_of(text, 10), "linha 3\n");
+    }
+
+    /// Um "java" que abre outro processo (o "neto"), grava o pid dele em `neto.pid` na pasta de
+    /// trabalho e fica esperando.
+    #[cfg(target_os = "linux")]
+    fn java_with_child(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let java = dir.join("java-falso.sh");
+        let script = "#!/bin/sh\nsleep 30 &\necho $! > neto.tmp\nmv neto.tmp neto.pid\n\
+                      echo pronto\nwait\n";
+        std::fs::write(&java, script).unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        java
+    }
+
+    /// Espera o neto morrer (zumbi conta como morto).
+    #[cfg(target_os = "linux")]
+    async fn assert_child_dies(dir: &Path) {
+        let pid = std::fs::read_to_string(dir.join("neto.pid")).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        let alive = || {
+            std::fs::read_to_string(&stat).is_ok_and(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while alive() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("o processo aberto pelo instalador ficou vivo");
+    }
+
+    /// t-processos-3: o que o instalador abriu morre junto com ele.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cancelar_encerra_o_instalador_e_o_que_ele_abriu() {
+        let dir = tempfile::tempdir().unwrap();
+        let java = java_with_child(dir.path());
+        let cancel = CancellationToken::new();
+        let cancel_when_open = async {
+            while !dir.path().join("neto.pid").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(
+            run_installer(&java, "x-installer.jar", dir.path(), &cancel),
+            cancel_when_open
+        );
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert_child_dies(dir.path()).await;
     }
 }

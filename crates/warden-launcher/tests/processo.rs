@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 use warden_launcher::command::{TargetOs, build};
 use warden_launcher::log::LogSource;
 use warden_launcher::outcome::Outcome;
-use warden_launcher::process::{GameEvent, GameEvents, GameExit, GameProcess, SpawnOptions};
+use warden_launcher::process::{
+    GameEvent, GameEvents, GameExit, GameProcess, HelperProcess, SpawnOptions,
+};
 use warden_launcher::{
     GameSpec, InstalledGame, JavaRuntime, LaunchCommand, LaunchOptions, LoaderSpec, LoggingConfig,
     OfflineProfile, OfflineUuid, PlayerName,
@@ -245,6 +247,11 @@ async fn assert_dead(pid: u32, who: &str) {
     } else {
         Duration::from_secs(2)
     };
+    assert_dies_within(pid, who, limit).await;
+}
+
+/// Espera o processo morrer, até `limit`.
+async fn assert_dies_within(pid: u32, who: &str, limit: Duration) {
     let started = Instant::now();
     while process_alive(pid) {
         assert!(
@@ -553,19 +560,98 @@ async fn filho_abre_o_jogo_e_espera_morrer() {
     }
 }
 
+/// O mesmo com um processo auxiliar, como o Java de um instalador (t-processos-3).
+#[tokio::test]
+#[ignore = "processo filho do teste fechar_o_warden_nao_deixa_o_instalador_orfao"]
+async fn filho_abre_o_instalador_e_espera_morrer() {
+    let Some(dir) = std::env::var_os("WARDEN_TESTE_FILHO_DIR") else {
+        return;
+    };
+    let java = comum::test_java().unwrap();
+    let (mut installer, mut lines) = fake_installer(&java, Path::new(&dir));
+    println!("jogo {}", installer.id().unwrap());
+    while let Some(line) = lines.next_line().await.unwrap() {
+        if !line.ends_with("vivo") {
+            println!("{line}");
+        }
+    }
+    installer.wait().await.unwrap();
+}
+
+/// Um "instalador" que abre dois Javas e fica vivo, com a saída dele.
+fn fake_installer(
+    java: &Path,
+    dir: &Path,
+) -> (
+    HelperProcess,
+    tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+) {
+    let game = command(java, dir, &["filhos", "2"]);
+    let mut process = tokio::process::Command::new(&game.program);
+    process
+        .args(&game.args)
+        .current_dir(&game.cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut installer = HelperProcess::spawn(process).unwrap();
+    let stdout = installer.take_output().0.unwrap();
+    let lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
+    (installer, lines)
+}
+
+/// Cancelar (`kill`) e desistir (`drop`) encerram o instalador e os Javas que ele abriu.
+#[tokio::test]
+async fn processo_auxiliar_encerrado_leva_os_filhos() {
+    let Some(java) = comum::test_java() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for cancel in [true, false] {
+        let (mut installer, mut lines) = fake_installer(&java, dir.path());
+        let mut pids = vec![installer.id().unwrap()];
+        while pids.len() < 3 {
+            let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line())
+                .await
+                .expect("tempo esgotado esperando os filhos")
+                .unwrap()
+                .expect("o instalador fechou antes da hora");
+            if let Some(pid) = line
+                .strip_prefix("filho ")
+                .and_then(|pid| pid.trim().parse::<u32>().ok())
+            {
+                pids.push(pid);
+            }
+        }
+        if cancel {
+            installer.kill().await.unwrap();
+        } else {
+            drop(installer);
+        }
+        for pid in pids {
+            assert_dies_within(pid, "java", Duration::from_secs(5)).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn fechar_o_warden_nao_deixa_java_orfao() {
+    warden_killed_leaves_no_java("filho_abre_o_jogo_e_espera_morrer").await;
+}
+
+#[tokio::test]
+async fn fechar_o_warden_nao_deixa_o_instalador_orfao() {
+    warden_killed_leaves_no_java("filho_abre_o_instalador_e_espera_morrer").await;
+}
+
+/// Roda o modo filho `mode`, mata esse "Warden" sem aviso e confere os Javas que ele abriu.
+async fn warden_killed_leaves_no_java(mode: &str) {
     if comum::test_java().is_none() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let mut helper = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "filho_abre_o_jogo_e_espera_morrer",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-        ])
+        .args([mode, "--exact", "--ignored", "--nocapture"])
         .env("WARDEN_TESTE_FILHO_DIR", dir.path())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
