@@ -77,6 +77,7 @@ import { CurseforgeLinkPanel } from './curseforge/LinkPanel';
 import { DependenciesDialog, type DependenciesRequest } from './dependencies/DependenciesDialog';
 import { useDiscoverCategories, useDiscoverHome } from './discover/api';
 import { DiscoverHome } from './discover/DiscoverHome';
+import { PROJECT_KINDS } from './kinds';
 import { DirectLinkPanel } from './link/DirectLinkPanel';
 import { classifyLink } from './link/link';
 import { ModrinthLinkPanel, resultOfModrinthLink } from './link/ModrinthLinkPanel';
@@ -97,8 +98,6 @@ import {
 import { ResultsView, type ResultsViewProps } from './results/ResultsView';
 import { choicesOf, SelectionBar } from './results/SelectionBar';
 import './common/add.css';
-
-export const PROJECT_KINDS: readonly ProjectKind[] = ['mod', 'resourcePack', 'shader', 'modpack'];
 
 /** Espera entre a última tecla e a busca. */
 const TYPING_DELAY_MS = 300;

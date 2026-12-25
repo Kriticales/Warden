@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { AddPanel, PROJECT_KINDS } from '../../../features/add/AddPanel';
+import { AddPanel } from '../../../features/add/AddPanel';
+import { PROJECT_KINDS } from '../../../features/add/kinds';
 import type { ProjectKind } from '../../../lib/ipc/bindings';
 
 /** Busca da rota: `tipo` abre a página já no tipo de onde você clicou (SPEC T08). */
