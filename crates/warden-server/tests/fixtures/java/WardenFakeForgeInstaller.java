@@ -4,7 +4,7 @@ import java.io.FileOutputStream;
 /**
  * Instalador do Forge simulado dos testes da warden-server (ROADMAP L-09): com
  * `--installServer`, cria o arquivo de argumentos que o Forge 1.17+ deixa
- * (`libraries/net/minecraftforge/forge/1.20.1-47.3.0/{unix,win}_args.txt`) na pasta atual.
+ * (`libraries/net/minecraftforge/forge/1.20.1-47.4.10/{unix,win}_args.txt`) na pasta atual.
  * Com o arquivo `falhar` na pasta, sai com 3; com `nada`, sai com 0 sem instalar (como o
  * instalador real sem rede).
  *
@@ -27,7 +27,7 @@ public final class WardenFakeForgeInstaller {
             System.out.println("Failed to validate certificates");
             System.exit(0);
         }
-        File dir = new File("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
+        File dir = new File("libraries/net/minecraftforge/forge/1.20.1-47.4.10");
         dir.mkdirs();
         for (String name : new String[] {"unix_args.txt", "win_args.txt"}) {
             FileOutputStream out = new FileOutputStream(new File(dir, name));

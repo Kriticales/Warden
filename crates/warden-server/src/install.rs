@@ -104,12 +104,14 @@ struct Marker {
 }
 
 impl InstalledServer {
-    /// O servidor já instalado nesta pasta para este jogo, se houver (sem rede).
+    /// O servidor já instalado nesta pasta para este jogo, se houver (sem rede). Um marcador do
+    /// Forge ou do NeoForge que aponta para o servidor de outra versão não vale (versões do
+    /// Warden até a 1.1.1 podiam gravar isso quando o instalador terminava sem instalar).
     #[must_use]
     pub fn existing(dir: &Path, spec: &GameSpec) -> Option<Self> {
         let marker: Marker =
             serde_json::from_slice(&std::fs::read(dir.join(MARKER_FILE)).ok()?).ok()?;
-        if marker.spec != spec.to_string() {
+        if marker.spec != spec.to_string() || !launch_matches(&marker.launch, spec) {
             return None;
         }
         let present = match &marker.launch {
@@ -814,7 +816,9 @@ fn tail_of(text: &str, max: usize) -> String {
 }
 
 /// Como abrir o que o instalador deixou: o arquivo de argumentos do sistema (Forge 1.17+ e
-/// NeoForge) ou o jar executável (Forge até a 1.16.5).
+/// NeoForge) ou o jar executável (Forge até a 1.16.5), só da `version` pedida (a do Maven:
+/// `1.20.1-47.4.10`). A pasta é reaproveitada na troca de versão: o que sobrou de outra não
+/// conta como instalado.
 fn find_launch(dir: &Path, version: &str) -> Option<ServerLaunch> {
     let wanted = if cfg!(windows) {
         "win_args.txt"
@@ -824,18 +828,17 @@ fn find_launch(dir: &Path, version: &str) -> Option<ServerLaunch> {
     let mut args_files = Vec::new();
     collect_named(&dir.join("libraries"), wanted, 12, &mut args_files);
     args_files.sort();
-    let pick = args_files
-        .iter()
-        .find(|path| path.to_string_lossy().contains(version))
-        .or_else(|| args_files.first());
-    if let Some(file) = pick {
-        let relative = file.strip_prefix(dir).ok()?;
-        let text = relative
+    let args_file = args_files.iter().find_map(|path| {
+        let relative = path.strip_prefix(dir).ok()?;
+        let file = relative
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        return Some(ServerLaunch::ArgsFile { file: text });
+        (args_file_version(&file) == Some(version)).then_some(file)
+    });
+    if let Some(file) = args_file {
+        return Some(ServerLaunch::ArgsFile { file });
     }
     let mut jars: Vec<String> = std::fs::read_dir(dir)
         .ok()?
@@ -843,20 +846,57 @@ fn find_launch(dir: &Path, version: &str) -> Option<ServerLaunch> {
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| {
-            (name.starts_with("forge-") || name.starts_with("neoforge-"))
-                && Path::new(name)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
-                && !name.contains("installer")
+            !name.contains("installer")
+                && jar_version(name).is_some_and(|found| is_version_or_variant(found, version))
         })
         .collect();
     jars.sort();
-    let jar = jars
-        .iter()
-        .find(|name| name.contains(version))
-        .or_else(|| jars.first())?
-        .clone();
+    let jar = jars.into_iter().next()?;
     Some(ServerLaunch::Jar { jar })
+}
+
+/// A versão no caminho do arquivo de argumentos: a pasta que o guarda
+/// (`libraries/net/minecraftforge/forge/1.20.1-47.4.10/win_args.txt`).
+fn args_file_version(file: &str) -> Option<&str> {
+    file.rsplit('/').nth(1)
+}
+
+/// O que vem depois de `forge-` ou `neoforge-` no nome do jar do servidor, sem a extensão
+/// (`1.16.5-36.2.34`, `1.7.10-10.13.4.1614-1.7.10-universal`).
+fn jar_version(name: &str) -> Option<&str> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    if !extension.eq_ignore_ascii_case("jar") {
+        return None;
+    }
+    stem.strip_prefix("forge-")
+        .or_else(|| stem.strip_prefix("neoforge-"))
+}
+
+/// Se `found` é `version`, sozinha ou com um complemento (`-universal`): `36.2.34` não é a
+/// `36.2.3`.
+fn is_version_or_variant(found: &str, version: &str) -> bool {
+    found
+        .strip_prefix(version)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// Se o que está gravado no marcador é mesmo a versão de `spec`. Só o Forge e o NeoForge têm a
+/// versão no nome do que abre; o caminho do Maven traz a do Minecraft antes (menos no NeoForge
+/// a partir da 1.20.2).
+fn launch_matches(launch: &ServerLaunch, spec: &GameSpec) -> bool {
+    let (LoaderSpec::Forge { version } | LoaderSpec::NeoForge { version }) = &spec.loader else {
+        return true;
+    };
+    let minecraft = format!("{}-", spec.minecraft.as_str());
+    let loader_part = |found: &str| found.strip_prefix(&minecraft).unwrap_or(found).to_owned();
+    match launch {
+        ServerLaunch::ArgsFile { file } => {
+            args_file_version(file).is_some_and(|found| loader_part(found) == *version)
+        }
+        ServerLaunch::Jar { jar } => jar_version(jar)
+            .is_some_and(|found| is_version_or_variant(&loader_part(found), version)),
+        ServerLaunch::Class { .. } => true,
+    }
 }
 
 /// Arquivos com o nome dado, até `depth` pastas abaixo.
@@ -893,34 +933,127 @@ mod tests {
         assert!(MavenArtifact::parse("a:b:c:d").is_none());
     }
 
+    /// O arquivo de argumentos deste sistema.
+    const ARGS_NAME: &str = if cfg!(windows) {
+        "win_args.txt"
+    } else {
+        "unix_args.txt"
+    };
+
+    /// Deixa em `dir` o arquivo de argumentos de um servidor (`pasta` relativa a `libraries`) e
+    /// devolve o caminho relativo.
+    fn write_args(dir: &Path, folder: &str) -> String {
+        let args = dir.join("libraries").join(folder);
+        std::fs::create_dir_all(&args).unwrap();
+        std::fs::write(args.join(ARGS_NAME), "-cp x").unwrap();
+        format!("libraries/{folder}/{ARGS_NAME}")
+    }
+
     #[test]
     fn acha_o_arquivo_de_argumentos_ou_o_jar() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(find_launch(dir.path(), "47.3.0"), None);
-        std::fs::write(dir.path().join("forge-1.16.5-36.2.34-installer.jar"), "x").unwrap();
+        assert_eq!(find_launch(dir.path(), "1.20.1-47.3.0"), None);
+        for name in [
+            "forge-1.16.5-36.2.34-installer.jar",
+            "forge-1.16.5-36.2.34.jar",
+            "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar",
+        ] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let jar = |jar: &str| Some(ServerLaunch::Jar { jar: jar.into() });
+        assert_eq!(
+            find_launch(dir.path(), "1.16.5-36.2.34"),
+            jar("forge-1.16.5-36.2.34.jar")
+        );
+        assert_eq!(
+            find_launch(dir.path(), "1.7.10-10.13.4.1614-1.7.10"),
+            jar("forge-1.7.10-10.13.4.1614-1.7.10-universal.jar")
+        );
+        for (folder, version) in [
+            ("net/minecraftforge/forge/1.20.1-47.3.0", "1.20.1-47.3.0"),
+            ("net/neoforged/forge/1.20.1-47.1.106", "1.20.1-47.1.106"),
+            ("net/neoforged/neoforge/21.1.252", "21.1.252"),
+        ] {
+            let file = write_args(dir.path(), folder);
+            assert_eq!(
+                find_launch(dir.path(), version),
+                Some(ServerLaunch::ArgsFile { file })
+            );
+        }
+    }
+
+    /// server-scripts-1 e t-processos-2: a pasta do servidor é reaproveitada, então o que sobrou
+    /// de outra versão não conta como instalado.
+    #[test]
+    fn servidor_de_outra_versao_na_pasta_nao_conta() {
+        let dir = tempfile::tempdir().unwrap();
+        write_args(dir.path(), "net/minecraftforge/forge/1.20.1-47.4.10");
+        assert_eq!(find_launch(dir.path(), "1.20.1-47.4.0"), None);
+        assert_eq!(find_launch(dir.path(), "1.20.1-47.4.1"), None);
+        // Do 1.17+ para o 1.16.5: o jar certo ganha do arquivo de argumentos velho.
         std::fs::write(dir.path().join("forge-1.16.5-36.2.34.jar"), "x").unwrap();
         assert_eq!(
-            find_launch(dir.path(), "36.2.34"),
+            find_launch(dir.path(), "1.16.5-36.2.34"),
             Some(ServerLaunch::Jar {
                 jar: "forge-1.16.5-36.2.34.jar".into()
             })
         );
-        let name = if cfg!(windows) {
-            "win_args.txt"
-        } else {
-            "unix_args.txt"
+        assert_eq!(find_launch(dir.path(), "1.16.5-36.2.3"), None);
+        assert_eq!(find_launch(dir.path(), "1.16.5-36.2.39"), None);
+    }
+
+    /// Quem já caiu no defeito tem o marcador da versão nova apontando para a antiga: essa pasta
+    /// é instalada de novo.
+    #[test]
+    fn marcador_que_aponta_para_outra_versao_nao_vale() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = |minecraft: &str, loader: LoaderSpec, launch: ServerLaunch| {
+            let spec = GameSpec::new(minecraft, loader).unwrap();
+            InstalledServer {
+                dir: dir.path().to_path_buf(),
+                spec: spec.clone(),
+                release_time: String::new(),
+                launch,
+            }
+            .record()
+            .unwrap();
+            InstalledServer::existing(dir.path(), &spec).is_some()
         };
-        let args = dir
-            .path()
-            .join("libraries/net/minecraftforge/forge/1.20.1-47.3.0");
-        std::fs::create_dir_all(&args).unwrap();
-        std::fs::write(args.join(name), "-cp x").unwrap();
-        assert_eq!(
-            find_launch(dir.path(), "47.3.0"),
-            Some(ServerLaunch::ArgsFile {
-                file: format!("libraries/net/minecraftforge/forge/1.20.1-47.3.0/{name}")
-            })
-        );
+        let forge = |version: &str| LoaderSpec::Forge {
+            version: version.into(),
+        };
+        let neoforge = |version: &str| LoaderSpec::NeoForge {
+            version: version.into(),
+        };
+        let args = |folder: &str| ServerLaunch::ArgsFile {
+            file: write_args(dir.path(), folder),
+        };
+        let jar = |jar: &str| {
+            std::fs::write(dir.path().join(jar), "x").unwrap();
+            ServerLaunch::Jar { jar: jar.into() }
+        };
+
+        let old = args("net/minecraftforge/forge/1.20.1-47.3.0");
+        assert!(existing("1.20.1", forge("47.3.0"), old.clone()));
+        assert!(!existing("1.20.1", forge("47.4.10"), old.clone()));
+        assert!(!existing("1.16.5", forge("36.2.34"), old));
+        let neo = args("net/neoforged/neoforge/21.1.252");
+        assert!(existing("1.21.1", neoforge("21.1.252"), neo.clone()));
+        assert!(!existing("1.21.1", neoforge("21.1.25"), neo));
+        let legacy = args("net/neoforged/forge/1.20.1-47.1.106");
+        assert!(existing("1.20.1", neoforge("47.1.106"), legacy));
+        let old_jar = jar("forge-1.16.5-36.2.34.jar");
+        assert!(existing("1.16.5", forge("36.2.34"), old_jar.clone()));
+        assert!(!existing("1.16.5", forge("36.2.3"), old_jar));
+        let universal = jar("forge-1.7.10-10.13.4.1614-1.7.10-universal.jar");
+        assert!(existing("1.7.10", forge("10.13.4.1614"), universal));
+        // O servidor simulado (`Class`) não tem versão no nome.
+        let class = ServerLaunch::Class {
+            class_dir: dir.path().to_path_buf(),
+            main_class: "X".into(),
+            args: Vec::new(),
+        };
+        assert!(existing("1.20.1", forge("47.4.10"), class));
     }
 
     #[test]

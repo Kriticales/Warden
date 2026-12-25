@@ -262,15 +262,17 @@ async fn forge_pelo_instalador_oficial_com_o_sha1_do_maven() {
             .join("tests/fixtures/java/forge-simulado-installer.jar"),
     )
     .unwrap();
-    let base = "/net/minecraftforge/forge/1.20.1-47.4.10/forge-1.20.1-47.4.10-installer.jar";
-    Mock::given(path(base))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(jar.clone()))
-        .mount(&server)
-        .await;
-    Mock::given(path(format!("{base}.sha1")))
-        .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&jar)))
-        .mount(&server)
-        .await;
+    for version in ["1.20.1-47.4.10", "1.20.1-47.4.0"] {
+        let base = format!("/net/minecraftforge/forge/{version}/forge-{version}-installer.jar");
+        Mock::given(path(base.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(jar.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(path(format!("{base}.sha1")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&jar)))
+            .mount(&server)
+            .await;
+    }
     let root = tempfile::tempdir().unwrap();
     let setup = installer(&server, &root.path().join("cache"));
     let cancel = CancellationToken::new();
@@ -297,12 +299,25 @@ async fn forge_pelo_instalador_oficial_com_o_sha1_do_maven() {
     assert_eq!(
         installed.launch,
         ServerLaunch::ArgsFile {
-            file: format!("libraries/net/minecraftforge/forge/1.20.1-47.3.0/{name}")
+            file: format!("libraries/net/minecraftforge/forge/1.20.1-47.4.10/{name}")
         }
     );
     // O instalador sai da pasta do servidor; o cache fica.
     assert!(!dir.join("forge-1.20.1-47.4.10-installer.jar").exists());
     assert!(dir.join("installer-output.log").is_file());
+
+    // Troca de versão na mesma pasta com um instalador que termina com 0 sem instalar: o que
+    // sobrou da 47.4.10 não vira a 47.4.0 (server-scripts-1).
+    std::fs::write(dir.join("nada"), "").unwrap();
+    let error = setup
+        .install(&forge("47.4.0"), &dir, &java, &NoProgress, &cancel)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::InstallerOutputMissing { .. }),
+        "{error:?}"
+    );
+    std::fs::remove_file(dir.join("nada")).unwrap();
 
     // Versão que não existe no Maven.
     let error = setup
