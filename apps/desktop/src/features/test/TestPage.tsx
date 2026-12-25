@@ -135,6 +135,8 @@ function Finished({
   const stored = useTestSession(packId, fromRun ? null : wantedId);
 
   let body;
+  // A tabela lê a mesma lista: com o erro dela já no lugar do resultado, não aparece de novo.
+  let showSessions = pack.status === 'ready';
   if (fromRun?.result) {
     body = (
       <ResultView
@@ -149,8 +151,17 @@ function Finished({
   } else if (!sessionId && run?.status === 'failed' && run.error) {
     body = <FailedView packId={packId} run={run} error={run.error} onRetry={testAgain} />;
   } else if (wantedId === null) {
+    showSessions &&= !sessions.isError;
     body = sessions.isPending ? (
       <LoadingState label={t('sessoes.carregando')} />
+    ) : sessions.isError ? (
+      <ErrorPanel
+        title={t('sessoes.erro')}
+        error={sessions.error}
+        onRetry={() => {
+          void sessions.refetch();
+        }}
+      />
     ) : (
       <EmptyState
         title={t('nenhum.titulo')}
@@ -196,7 +207,7 @@ function Finished({
         </Alert>
       ) : null}
       {body}
-      {pack.status === 'ready' ? <SessionsTable packId={packId} currentId={currentId} /> : null}
+      {showSessions ? <SessionsTable packId={packId} currentId={currentId} /> : null}
     </>
   );
 }

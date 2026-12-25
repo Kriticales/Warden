@@ -180,7 +180,9 @@ function ThisTest({ pack }: { pack: PackRow }) {
             ? userJava
               ? t('esteTeste.javaEscolhido', { major: choice.data.major })
               : t('esteTeste.javaAuto', { major: choice.data.major })
-            : '…'}
+            : choice.isError || profiles.isError
+              ? t('esteTeste.javaErro')
+              : '…'}
         </dd>
         <dt>{t('esteTeste.memoria')}</dt>
         <dd>{memory?.mode === 'fixed' ? formatMemory(memory.mb) : t('esteTeste.memoriaAuto')}</dd>

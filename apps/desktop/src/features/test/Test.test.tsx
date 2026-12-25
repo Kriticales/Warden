@@ -424,6 +424,59 @@ describe('tela do teste sem testes', () => {
   });
 });
 
+describe('tela do teste quando não dá para ler os dados', () => {
+  it('falha ao ler os testes gravados: mostra o erro uma vez, sem dizer que o pack nunca foi testado; tentar de novo lê outra vez', async () => {
+    let broken = true;
+    const { url } = editorBackend({
+      handlers: {
+        test_sessions_list: () => (broken ? ipcError(makeAppError()) : []),
+      },
+    });
+    renderApp(`${url}/teste`);
+    expect(
+      (await screen.findAllByText('Não foi possível ler os testes anteriores.')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Este pack ainda não foi testado')).toBeNull();
+    // Um painel só: `getByRole` reprova com dois.
+    const retry = screen.getByRole('button', { name: 'Tentar de novo' });
+
+    broken = false;
+    await userEvent.setup().click(retry);
+    expect(
+      await screen.findByRole('heading', { name: 'Este pack ainda não foi testado' }),
+    ).toBeDefined();
+    expect(screen.queryByText('Não foi possível ler os testes anteriores.')).toBeNull();
+  });
+
+  it('a releitura falha com a sessão já na tela: a sessão continua', async () => {
+    const session = makeSession();
+    let broken = false;
+    const { backend, row, url } = editorBackend({
+      handlers: {
+        test_sessions_list: () => (broken ? ipcError(makeAppError()) : [session]),
+        test_session_get: () => makeSessionView(session),
+      },
+    });
+    renderApp(`${url}/teste`);
+    await screen.findByRole('heading', { level: 1, name: 'O jogo fechou normalmente' });
+    broken = true;
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'exited'));
+    });
+    expect(await screen.findByText('Não foi possível ler os testes anteriores.')).toBeDefined();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'O jogo fechou normalmente' }),
+    ).toBeDefined();
+  });
+
+  it('falha ao escolher o Java: "Este teste" diz que não conseguiu, em vez de esperar para sempre', async () => {
+    const { url } = withGame('preparing', { java_choice: () => ipcError(makeAppError()) });
+    renderApp(`${url}/teste`);
+    const panel = await screen.findByRole('complementary', { name: 'Este teste' });
+    expect(await within(panel).findByText('Não foi possível descobrir')).toBeDefined();
+  });
+});
+
 describe('busca do culpado em andamento', () => {
   it('abrir uma sessão gravada mostra o resultado dela, sem inventar um teste em preparação', async () => {
     const session = makeSession();
