@@ -72,6 +72,8 @@ function Mark({ mark }: { mark: RoundMark }) {
 export interface TrackEntry {
   number: number;
   mark: RoundMark;
+  /** A palavra do veredito, a mesma da tabela; sem veredito, vale a da marca. */
+  word?: string;
   enabled?: number;
 }
 
@@ -80,6 +82,7 @@ export function trackOf(view: BisectView, withUpcoming = true): TrackEntry[] {
   const entries: TrackEntry[] = view.rounds.map((round) => ({
     number: round.number,
     mark: markOf(round.verdict),
+    word: verdictWord(round.verdict),
     enabled: round.enabledCount,
   }));
   if (view.current) {
@@ -110,25 +113,28 @@ export function RoundsTrack({
   return (
     <>
       <ol className="rounds" aria-label={t('trilha.rotulo')}>
-        {entries.map((entry) => (
-          <li
-            key={entry.number}
-            className={`round round--${entry.mark}`}
-            aria-current={entry.mark === 'now' || entry.mark === 'ask' ? 'step' : undefined}
-          >
-            <span className="round__n">{entry.number}</span>
-            <Mark mark={entry.mark} />
-            <span className="sr-only">
-              {entry.enabled === undefined
-                ? t('trilha.rodada', { rodada: entry.number, resultado: markWord(entry.mark) })
-                : t('trilha.rodadaMods', {
-                    rodada: entry.number,
-                    count: entry.enabled,
-                    resultado: markWord(entry.mark),
-                  })}
-            </span>
-          </li>
-        ))}
+        {entries.map((entry) => {
+          const resultado = entry.word ?? markWord(entry.mark);
+          return (
+            <li
+              key={entry.number}
+              className={`round round--${entry.mark}`}
+              aria-current={entry.mark === 'now' || entry.mark === 'ask' ? 'step' : undefined}
+            >
+              <span className="round__n">{entry.number}</span>
+              <Mark mark={entry.mark} />
+              <span className="sr-only">
+                {entry.enabled === undefined
+                  ? t('trilha.rodada', { rodada: entry.number, resultado })
+                  : t('trilha.rodadaMods', {
+                      rodada: entry.number,
+                      count: entry.enabled,
+                      resultado,
+                    })}
+              </span>
+            </li>
+          );
+        })}
       </ol>
       {legend ? (
         <ul className="rounds-legend" aria-label={t('trilha.legenda')}>

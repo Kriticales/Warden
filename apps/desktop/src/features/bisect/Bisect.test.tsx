@@ -270,6 +270,35 @@ describe('modo da busca na tela do teste', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('a trilha diz a palavra do veredito de cada rodada que não conta', async () => {
+    const { url } = setup({
+      bisect_get: () =>
+        makeView({
+          rounds: [
+            makeRound(0, { verdict: { kind: 'userSkip' } }),
+            makeRound(1, { verdict: { kind: 'environment' } }),
+            makeRound(2, {
+              verdict: { kind: 'inferred', from: 'mods/a.jar', to: 'mods/b.jar' },
+            }),
+            makeRound(3, { verdict: { kind: 'failedOther' } }),
+          ],
+          current: null,
+        }),
+    });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    const track = screen.getByRole('list', { name: 'Rodadas da busca' });
+    const words = within(track)
+      .getAllByRole('listitem')
+      .slice(0, 4)
+      .map((item) => item.querySelector('.sr-only')?.textContent.replace(/^.*: /, ''));
+    expect(words).toEqual([
+      'Não deu para testar (não conta)',
+      'Problema do Java ou do computador',
+      'Faltou uma dependência; refeita',
+      'Travou diferente (não conta)',
+    ]);
+  });
+
   it('antes da primeira rodada, diz que está criando o mundo de teste até a busca avisar o fim', async () => {
     const run = deferred<BisectView>();
     let view = makeView({ rounds: [], current: null, creatingWorld: true });
