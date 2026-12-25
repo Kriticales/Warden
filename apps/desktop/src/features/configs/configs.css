@@ -298,6 +298,16 @@
     flex-basis: 100%;
   }
 }
+/* A janela abre com 1280 px e Detalhes aberto: ali os botões, com o arquivo alterado, não cabem
+   numa linha só, e o Salvar cairia sozinho. O nome deixa na linha dele lugar para um item (o par
+   Formulário/Texto ou, nos scripts, a etiqueta), e os outros ficam juntos com o Salvar. Abaixo
+   de 550 px nem assim caberiam: o nome volta a tomar a linha, e "Desfazer as alterações" desce
+   junto com o Salvar. */
+@container (min-width: 550px) and (max-width: 695px) {
+  .cfg-editor > .cfg-edhead:has(> .segmented) > .cfg-edhead__t {
+    flex-basis: calc(100% - 180px);
+  }
+}
 @media (max-width: 1180px) {
   .cfg-editor > .cfg-edhead {
     column-gap: var(--space-1);
