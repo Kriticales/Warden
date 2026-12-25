@@ -209,7 +209,7 @@ describe('Exportar (E-01; T19)', () => {
   it('Excluir do pack grava a regra no .packwizignore e tira o arquivo do índice', async () => {
     await dismissToasts();
     await $('summary*=mods/').click();
-    await $('//button[.//span[text()="Excluir do pack: mods/modmenu.pw.toml"]]').click();
+    await $('button[aria-label="Excluir do pack: mods/modmenu.pw.toml"]').click();
     const dialog = $('[role="alertdialog"]');
     await dialog.waitForDisplayed();
     await expect(dialog).toHaveText(expect.stringContaining('/mods/modmenu.pw.toml'));

@@ -5,7 +5,7 @@
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ExportPreview, PreviewFile } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
@@ -13,6 +13,18 @@ import { deferred, ipcError } from '../../test/backend';
 import { makeAppError, makeHygieneFinding, makeOperation, nextPackId } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
+import type * as Model from './model';
+import { buildTree, canExclude } from './model';
+
+// As contas de verdade, com um contador: provam o que a tela refaz.
+vi.mock('./model', async (importOriginal) => {
+  const model = await importOriginal<typeof Model>();
+  return {
+    ...model,
+    buildTree: vi.fn(model.buildTree),
+    canExclude: vi.fn(model.canExclude),
+  };
+});
 
 function file(path: string, overrides: Partial<PreviewFile> = {}): PreviewFile {
   const reference = path.endsWith('.pw.toml');
@@ -174,6 +186,57 @@ describe('Exportar (T19)', () => {
     await waitFor(() => {
       expect(backend.callsOf('export_exclude')[0]?.args).toMatchObject({ path: 'config' });
     });
+  });
+
+  it('pasta fechada não monta as linhas dos arquivos; abrir mostra todas', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 300 }, (_, n) => file(`config/opcao-${String(n)}.toml`));
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          files: [file('index.toml'), file('pack.toml'), file('servers.dat'), ...many],
+          folders: [{ path: 'config', files: 300, bytes: 300 * 2048 }],
+        }),
+    });
+    const tree = screen.getByRole('region', { name: '3. O que vai no pack' });
+    // Só o arquivo solto na raiz, que começa aberta; a contagem da pasta fechada não muda.
+    expect(tree.querySelectorAll('li')).toHaveLength(1);
+    expect(tree.textContent).toContain('config/300 arquivos');
+
+    await user.click(within(tree).getByText('config/'));
+    expect(await within(tree).findByText('opcao-299.toml')).toBeDefined();
+    // Os 300 arquivos, "Excluir a pasta" e o solto na raiz.
+    expect(tree.querySelectorAll('li')).toHaveLength(302);
+
+    await user.click(within(tree).getByText('config/'));
+    await waitFor(() => {
+      expect(tree.querySelectorAll('li')).toHaveLength(1);
+    });
+  });
+
+  it('abrir e fechar o diálogo Excluir não refaz a árvore nem as linhas', async () => {
+    const user = userEvent.setup();
+    const options = file('options.txt', { alerts: [{ kind: 'looseRootFile' }] });
+    await openExport({
+      export_preview: () =>
+        makePreview({ files: [file('index.toml'), file('pack.toml'), options] }),
+    });
+    const tree = screen.getByRole('region', { name: '3. O que vai no pack' });
+    const name = 'Excluir do pack: options.txt';
+    const button = within(tree).getByRole('button', { name });
+
+    vi.mocked(buildTree).mockClear();
+    vi.mocked(canExclude).mockClear();
+    await user.click(button);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Excluir do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(buildTree).not.toHaveBeenCalled();
+    expect(canExclude).not.toHaveBeenCalled();
+    // Dica do próprio navegador: um Tooltip por linha pesa num pack grande.
+    expect(button.title).toBe(name);
   });
 
   it('CA-T19-03: crash-reports/x.txt aparece na higiene e some depois de Limpar', async () => {

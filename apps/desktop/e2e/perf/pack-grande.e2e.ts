@@ -14,8 +14,9 @@
  *   relatório), pelo comando que o botão chama; meta < 3 s.
  * - Configs: o índice da busca em todas as configs pronto ao abrir a seção (< 2 s) e cada busca
  *   (< 200 ms, pelo mesmo comando que a tela usa).
- * - Exportar (E-01): o .zip do pack, com o `packwiz refresh` em staging; a SPEC não dá meta
- *   própria, vale a de "Atualizar índice" (< 5 s), o passo mais pesado dela.
+ * - Exportar (E-01): abrir a seção até a árvore "O que vai no pack" (só no log, sem meta) e o
+ *   .zip do pack, com o `packwiz refresh` em staging; a SPEC não dá meta própria, vale a de
+ *   "Atualizar índice" (< 5 s), o passo mais pesado dela.
  *
  * Cada medida roda várias vezes e o teste confere a mediana, com a folga do build de debug na CI
  * (`DEBUG_MARGIN`, em `comum.ts`); mediana e pior caso saem no log (`A-04 E2E | …`), contra a
@@ -79,7 +80,7 @@ async function expectRowName(row: string, name: string): Promise<void> {
 }
 
 /** Quando a medida termina (avaliado no WebView, quadro a quadro). */
-type Done = 'mods' | 'exported';
+type Done = 'mods' | 'exportTree' | 'exported';
 
 /**
  * Teto de cada medida dentro do WebView, só para o teste não ficar preso: a meta é conferida
@@ -89,7 +90,7 @@ type Done = 'mods' | 'exported';
  * "Exportar `.zip` no Windows da CI"). O `script` do WebDriver (30 s por padrão) sobe junto, em
  * `before`.
  */
-const GUARD_MS: Record<Done, number> = { mods: 25_000, exported: 60_000 };
+const GUARD_MS: Record<Done, number> = { mods: 25_000, exportTree: 60_000, exported: 60_000 };
 const SCRIPT_TIMEOUT_MS = 90_000;
 
 /**
@@ -119,6 +120,9 @@ async function clickAndTime(selector: string, text: string, done: Done): Promise
                 main()?.querySelector('h1')?.textContent === 'Mods' &&
                 document.querySelector('tr.modrow') !== null
               );
+            // A árvore "O que vai no pack", com o resumo de cada pasta.
+            case 'exportTree':
+              return main()?.querySelector('.export-tree summary') != null;
             // O diálogo do resultado ou o erro.
             case 'exported':
               return (
@@ -449,7 +453,14 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
 
   it('Exportar: o .zip do pack grande (mediana de 3; referência de 5 s, com o dobro de folga)', async () => {
     await browser.keys(['Escape']);
-    await sectionLink('Exportar').click();
+    const opened = await clickAndTime(
+      'nav[aria-label="Seções do pack"] a',
+      'Exportar',
+      'exportTree',
+    );
+    process.stdout.write(
+      `A-04 E2E | abrir Exportar no pack grande até a árvore | ${opened.toFixed(0)} ms\n`,
+    );
     await $('h1=Exportar').waitForDisplayed();
     await $('h2=3. O que vai no pack').waitForDisplayed({ timeout: 60_000 });
     await $('label*=Arquivo .zip do pack packwiz').click();

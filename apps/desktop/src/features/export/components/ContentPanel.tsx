@@ -2,12 +2,15 @@
  * "3. O que vai no pack" (SPEC T19, pré-visualização): os arquivos que pedem atenção (alertas)
  * e a árvore com exatamente o que vai, com contagem e tamanho por pasta. Cada arquivo (e cada
  * pasta) tem "Excluir do pack", que mostra a regra do `.packwizignore` antes de gravar.
+ *
+ * Um pack grande passa de mil arquivos: as linhas de uma pasta só existem com ela aberta, e o
+ * diálogo de excluir não refaz a árvore (por isso os painéis em `memo`).
  */
 import { ChevronRight, EyeOff, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button } from '../../../components/ui/button';
+import { Button, buttonVariants } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import type { ExportPreview, PackId, PreviewFile } from '../../../lib/ipc/bindings';
 import { formatBytes } from '../../../lib/format';
@@ -28,8 +31,8 @@ export function ContentPanel({
 }) {
   const { t } = useTranslation('exportar');
   const [target, setTarget] = useState<ExcludeTarget | null>(null);
-  const tree = buildTree(preview);
-  const alerts = collectAlerts(preview);
+  const tree = useMemo(() => buildTree(preview), [preview]);
+  const alerts = useMemo(() => collectAlerts(preview), [preview]);
   const onExclude: OnExclude = readOnly ? null : setTarget;
 
   return (
@@ -72,7 +75,13 @@ export function ContentPanel({
   );
 }
 
-function AlertsPanel({ alerts, onExclude }: { alerts: FileAlert[]; onExclude: OnExclude }) {
+const AlertsPanel = memo(function AlertsPanel({
+  alerts,
+  onExclude,
+}: {
+  alerts: FileAlert[];
+  onExclude: OnExclude;
+}) {
   const { t } = useTranslation('exportar');
   const alertText = useAlertText();
   const files = new Set(alerts.map((item) => item.path)).size;
@@ -106,11 +115,18 @@ function AlertsPanel({ alerts, onExclude }: { alerts: FileAlert[]; onExclude: On
       </ul>
     </section>
   );
-}
+});
 
-function Group({ group, onExclude }: { group: TreeGroup; onExclude: OnExclude }) {
+const Group = memo(function Group({
+  group,
+  onExclude,
+}: {
+  group: TreeGroup;
+  onExclude: OnExclude;
+}) {
   const { t } = useTranslation('exportar');
   const folder = group.folder;
+  const [open, setOpen] = useState(folder === null);
   const refs = t('conteudo.referencias', { count: group.references });
   const files = `${t('conteudo.arquivos', { count: group.count })}, ${formatBytes(group.bytes)}`;
   const summary =
@@ -120,39 +136,46 @@ function Group({ group, onExclude }: { group: TreeGroup; onExclude: OnExclude })
         ? `${files} · ${refs}`
         : files;
   return (
-    <details open={folder === null}>
+    <details
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
       <summary>
         <Icon icon={ChevronRight} size="sm" />
         <b>{folder === null ? t('conteudo.raiz') : `${folder}/`}</b>
         <span>{summary}</span>
       </summary>
-      <ul className="export-files">
-        {folder !== null && onExclude && canExclude(folder) ? (
-          <li>
-            <Button
-              variant="link"
-              size="sm"
-              icon={EyeOff}
-              onClick={() => {
-                onExclude({ path: folder, folder: true });
-              }}
-            >
-              {t('conteudo.excluirPasta', { path: `${folder}/` })}
-            </Button>
-          </li>
-        ) : null}
-        {group.files.map((file) => (
-          <FileRow
-            key={file.path}
-            file={file}
-            name={folder === null ? file.path : file.path.slice(folder.length + 1)}
-            onExclude={onExclude}
-          />
-        ))}
-      </ul>
+      {open ? (
+        <ul className="export-files">
+          {folder !== null && onExclude && canExclude(folder) ? (
+            <li>
+              <Button
+                variant="link"
+                size="sm"
+                icon={EyeOff}
+                onClick={() => {
+                  onExclude({ path: folder, folder: true });
+                }}
+              >
+                {t('conteudo.excluirPasta', { path: `${folder}/` })}
+              </Button>
+            </li>
+          ) : null}
+          {group.files.map((file) => (
+            <FileRow
+              key={file.path}
+              file={file}
+              name={folder === null ? file.path : file.path.slice(folder.length + 1)}
+              onExclude={onExclude}
+            />
+          ))}
+        </ul>
+      ) : null}
     </details>
   );
-}
+});
 
 function FileRow({
   file,
@@ -165,6 +188,7 @@ function FileRow({
 }) {
   const { t } = useTranslation('exportar');
   const alertText = useAlertText();
+  const excludeLabel = t('conteudo.excluirArquivo', { path: file.path });
   const warning = file.alerts.map(alertText).join(' ');
   return (
     <li>
@@ -185,17 +209,18 @@ function FileRow({
       ) : null}
       {file.reference ? null : <span className="t-3">{formatBytes(file.bytes)}</span>}
       {onExclude && canExclude(file.path) ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon={EyeOff}
+        // Sem o `Button` só de ícone: ele cria um Tooltip por linha.
+        <button
+          type="button"
+          className={buttonVariants({ variant: 'ghost', size: 'sm', iconOnly: true })}
+          aria-label={excludeLabel}
+          title={excludeLabel}
           onClick={() => {
             onExclude({ path: file.path, folder: false });
           }}
         >
-          {t('conteudo.excluirArquivo', { path: file.path })}
-        </Button>
+          <Icon icon={EyeOff} />
+        </button>
       ) : null}
     </li>
   );
