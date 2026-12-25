@@ -25,9 +25,9 @@ use sha2::Sha256;
 use warden_core::{CancellationToken, NoProgress};
 use warden_curseforge::CurseforgeClient;
 use warden_export::{
-    ExportErrorCode, ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackOptions,
-    ServerPackRequest, ServerPackVariant, WaitFuture, analyze_server_pack, export_server_pack,
-    preview,
+    ExportErrorCode, ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackDownloads,
+    ServerPackOptions, ServerPackRequest, ServerPackStageRequest, ServerPackVariant, WaitFuture,
+    analyze_server_pack, export_server_pack, finish_server_pack, preview, stage_server_pack,
 };
 use warden_http::{ExpectedHash, HttpClient, HttpConfig, Url};
 use warden_instance::{BlockedFile, DownloadCache, FileOrigin, InstallerJars, Sources};
@@ -789,6 +789,59 @@ async fn link_simbolico_em_server_overrides_e_recusado() {
     .unwrap_err();
     assert_eq!(code(&error), ExportErrorCode::LinkInPack);
     assert_eq!(error.params()["path"], "server-overrides/config/b.txt");
+}
+
+/// app-configs-versoes-1: depois da cópia o pack fica livre. Mudar a versão, um mod, uma config
+/// ou o `server-overrides/` nesse meio-tempo não muda o pacote.
+#[tokio::test]
+async fn editar_o_pack_depois_da_copia_nao_muda_o_pacote() {
+    let Some(w) = world().await else { return };
+    let before = embedded_zip(&w, &ExportSource::Current).await;
+
+    let destination = w.temp.join("depois.zip");
+    let options = options(ServerPackVariant::Embedded, true);
+    let cancel = CancellationToken::new();
+    let staged = stage_server_pack(
+        &ServerPackStageRequest {
+            root: &w.root,
+            source: &ExportSource::Current,
+            destination: &destination,
+            staging_parent: &w.temp.join("staging"),
+            packwiz: &w.cli,
+            options: &options,
+            link: None,
+        },
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let edited = fs::read_to_string(w.root.join("pack.toml"))
+        .unwrap()
+        .replace("1.20.1", "1.21.1");
+    write(&w.root, "pack.toml", edited.as_bytes());
+    write(&w.root, "config/a.txt", b"editado");
+    write(&w.root, "server-overrides/config/a.txt", b"editado");
+    write(&w.root, "server-overrides/mods/novo.jar", b"NOVO");
+    fs::remove_file(w.root.join("mods/servidor.pw.toml")).unwrap();
+    w.cli
+        .refresh(&w.root, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+    assert_eq!(
+        staged.manifest().versions.as_ref().unwrap()["minecraft"],
+        "1.20.1"
+    );
+    let downloads = ServerPackDownloads {
+        loader: &fabric_download(),
+        java: JavaRange { min: 17, max: None },
+        installer: None,
+        sources: Some(&w.sources),
+        manual: None,
+    };
+    finish_server_pack(staged, &downloads, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(read_zip(&destination) == before, "o pacote mudou");
 }
 
 #[tokio::test]
