@@ -225,12 +225,36 @@ pub(super) struct Gap {
     pub new: Range<usize>,
 }
 
+/// Maior tabela (itens antigos vezes novos, sem os iguais das pontas) que [`gaps`] monta: 16 MB
+/// de memória e uma fração de segundo.
+const MAX_GAP_CELLS: usize = 4_000_000;
+
 /// Os trechos que mudam entre duas listas com `old` e `new` itens, de modo que fique o maior
-/// número de itens no lugar; `same(i, j)` diz se o item antigo `i` é igual ao novo `j`.
+/// número de itens no lugar; `same(i, j)` diz se o item antigo `i` é igual ao novo `j`. Os itens
+/// iguais do começo e do fim ficam de fora da conta; com um miolo acima de [`MAX_GAP_CELLS`],
+/// ele muda como um trecho só.
 pub(super) fn gaps(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) -> Vec<Gap> {
+    let shorter = old.min(new);
+    let head = (0..shorter).take_while(|&i| same(i, i)).count();
+    let tail = (1..=shorter - head)
+        .take_while(|&back| same(old - back, new - back))
+        .count();
+    let whole = Gap {
+        old: head..old - tail,
+        new: head..new - tail,
+    };
+    let (old, new) = (whole.old.len(), whole.new.len());
+    if old == 0 && new == 0 {
+        return Vec::new();
+    }
+    if old == 0 || new == 0 || old.saturating_mul(new) > MAX_GAP_CELLS {
+        return vec![whole];
+    }
+    // Daqui em diante, `i` e `j` contam do começo do miolo.
+    let same = |i: usize, j: usize| same(head + i, head + j);
     // `common[i][j]`: a maior sequência comum entre os itens antigos de `i` em diante e os
     // novos de `j` em diante.
-    let mut common = vec![vec![0_usize; new + 1]; old + 1];
+    let mut common = vec![vec![0_u32; new + 1]; old + 1];
     for i in (0..old).rev() {
         for j in (0..new).rev() {
             common[i][j] = if same(i, j) {
@@ -245,8 +269,8 @@ pub(super) fn gaps(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) 
     let mut close = |from: (usize, usize), i: usize, j: usize| {
         if from != (i, j) {
             found.push(Gap {
-                old: from.0..i,
-                new: from.1..j,
+                old: head + from.0..head + i,
+                new: head + from.1..head + j,
             });
         }
     };

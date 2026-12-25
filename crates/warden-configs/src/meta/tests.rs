@@ -508,3 +508,66 @@ fn esvaziar_lista_com_comentario_de_bloco_nao_deixa_linha_em_branco() {
     .unwrap();
     assert_eq!(out, "{\n  \"lista\": [\n  ]\n}\n");
 }
+
+/// [`edit::gaps`] entre duas listas de números e quantas comparações ele fez.
+fn counted_gaps(old: &[usize], new: &[usize]) -> (Vec<edit::Gap>, usize) {
+    let compared = std::cell::Cell::new(0);
+    let found = edit::gaps(old.len(), new.len(), |i, j| {
+        compared.set(compared.get() + 1);
+        old[i] == new[j]
+    });
+    (found, compared.get())
+}
+
+/// configs-5: acrescentar no fim de uma lista grande não compara todos os itens com todos.
+#[test]
+fn mudanca_no_fim_da_lista_grande_compara_cada_item_poucas_vezes() {
+    let old: Vec<usize> = (0..1_000).collect();
+    let mut new = old.clone();
+    new.push(1_000);
+    let (found, compared) = counted_gaps(&old, &new);
+    assert_eq!(
+        found,
+        [edit::Gap {
+            old: 1_000..1_000,
+            new: 1_000..1_001
+        }]
+    );
+    assert!(compared <= 4 * old.len(), "{compared} comparações");
+}
+
+/// configs-5: acima do teto, o miolo inteiro vira um trecho só, sem montar a tabela.
+#[test]
+fn miolo_grande_demais_vira_um_trecho_so() {
+    let old: Vec<usize> = (0..2_100).collect();
+    // O primeiro e o último ficam; os outros trocam de lugar.
+    let mut new = old.clone();
+    new[1..2_099].reverse();
+    let (found, compared) = counted_gaps(&old, &new);
+    assert_eq!(
+        found,
+        [edit::Gap {
+            old: 1..2_099,
+            new: 1..2_099
+        }]
+    );
+    assert!(compared <= 4 * old.len(), "{compared} comparações");
+}
+
+#[test]
+fn trechos_no_miolo_contam_do_comeco_da_lista() {
+    let (found, _) = counted_gaps(&[0, 1, 2, 3, 4, 5], &[0, 2, 9, 4, 5]);
+    assert_eq!(
+        found,
+        [
+            edit::Gap {
+                old: 1..2,
+                new: 1..1
+            },
+            edit::Gap {
+                old: 3..4,
+                new: 2..3
+            },
+        ]
+    );
+}
