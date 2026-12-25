@@ -8208,7 +8208,7 @@ export type RestoreReport = {
 	deleted: string[],
 	/**
 	 *  Temporários que não puderam ser apagados no fim (o antivírus pode segurá-los por um
-	 *  instante); a limpeza de sobras `.warden-tmp` os apaga depois.
+	 *  instante); a próxima restauração que der certo os apaga.
 	 */
 	leftoverTempFiles: string[],
 };

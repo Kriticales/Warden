@@ -67,7 +67,7 @@ pub struct RestoreReport {
     /// Arquivos apagados.
     pub deleted: Vec<String>,
     /// Temporários que não puderam ser apagados no fim (o antivírus pode segurá-los por um
-    /// instante); a limpeza de sobras `.warden-tmp` os apaga depois.
+    /// instante); a próxima restauração que der certo os apaga.
     pub leftover_temp_files: Vec<String>,
 }
 

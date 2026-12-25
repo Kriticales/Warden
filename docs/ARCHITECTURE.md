@@ -456,7 +456,7 @@ Toda mutação do pack segue o mesmo caminho (`warden-project::PackTransaction`)
 6. Em qualquer falha: restaura o conteúdo anterior, roda `refresh` de novo e devolve o erro original.
 7. Libera a trava e emite `pack-changed`.
 
-Sobras `*.warden-tmp` (encerramento à força) são apagadas ao abrir o pack.
+Sobras `*.warden-tmp` (encerramento à força) são apagadas ao abrir o pack. A exceção é a pasta de preparação de uma restauração (`.warden-restore-*.warden-tmp`), que só sai na próxima restauração que der certo (§11).
 
 Exceções (ADR-0081): no Limpar e no Remover, o que o Histórico não guarda vai para a Lixeira do sistema depois da transação; no Limpar, os atalhos saem antes dela e as pastas que ficaram vazias são removidas depois, com `remove_dir`. Nada disso entra na reversão do item 6.
 
