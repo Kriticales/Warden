@@ -4,6 +4,7 @@
  * relidos), descartar, o conflito de três vias, os mods colocados à mão, o aviso do cabeçalho e a
  * pergunta antes de testar de novo.
  */
+import { EditorView } from '@codemirror/view';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -323,6 +324,14 @@ describe('O que mudou durante o teste no resultado (T15)', () => {
   });
 });
 
+/** O CodeMirror do diálogo "Editar e combinar". */
+async function mergeView(dialog: HTMLElement): Promise<EditorView> {
+  const textbox = await within(dialog).findByRole('textbox', { name: /^Texto combinado de/ });
+  const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor') ?? textbox);
+  if (!view) throw new Error('O editor não abriu.');
+  return view;
+}
+
 describe('conflito de três vias (CA-T15-05)', () => {
   const conflict = () =>
     makeCapture({
@@ -422,6 +431,54 @@ describe('conflito de três vias (CA-T15-05)', () => {
       (backend.callsOf('capture_apply')[0]?.args.request as CaptureApplyRequest).files[0]
         ?.resolution,
     ).toEqual({ kind: 'edited', text: texts().pack });
+  });
+
+  /** Abre "Editar e combinar" num pack com os textos dados. */
+  async function openMerge(captureTexts: Handler = texts) {
+    const { backend, url } = setup(conflict, {
+      capture_texts: captureTexts,
+      capture_apply: () => ({ count: 1, files: ['config/create-common.toml'] }),
+    });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    await waitFor(() => {
+      expect(edit).toHaveProperty('disabled', false);
+    });
+    await user.click(edit);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Editar e combinar: config/create-common.toml',
+    });
+    return { backend, user, block, dialog, view: await mergeView(dialog) };
+  }
+
+  it.each([
+    { name: 'LF', pack: '\n', game: '\r\n' },
+    { name: 'CRLF', pack: '\r\n', game: '\n' },
+  ])('o editor segue o fim de linha do pack ($name), não o do jogo', async ({ pack, game }) => {
+    const { backend, user, block, dialog, view } = await openMerge(() => ({
+      ...texts(),
+      pack: `a = 1${pack}b = 2${pack}`,
+      instance: `a = 1${game}b = 3${game}`,
+      lineEnding: '\r\n',
+    }));
+    // Uma linha na tela por linha do arquivo, mais a vazia do fim.
+    expect(dialog.querySelectorAll('.cm-line')).toHaveLength(3);
+    act(() => {
+      view.focus();
+    });
+    await user.keyboard('{Enter}');
+    await user.click(within(dialog).getByRole('button', { name: 'Usar este texto' }));
+    await user.click(
+      await within(block).findByRole('button', { name: 'Trazer 1 selecionado para o pack' }),
+    );
+    await waitFor(() => {
+      expect(backend.callsOf('capture_apply')).toHaveLength(1);
+    });
+    expect(
+      (backend.callsOf('capture_apply')[0]?.args.request as CaptureApplyRequest).files[0]
+        ?.resolution,
+    ).toEqual({ kind: 'edited', text: `${pack}a = 1${pack}b = 2${pack}` });
   });
 
   const NOT_TEXT = 'Este arquivo não é texto: a diferença não pode ser mostrada.';
@@ -626,6 +683,30 @@ describe('o pack muda com a revisão aberta: a tela, o contador e o pedido são 
       resolution: { kind: 'edited', text: 'a = 2\n' },
       expectedPackSha256: 'pack-2',
     });
+  });
+
+  it('o texto combinado antes abre com o próprio fim de linha, mesmo que o do pack mude', async () => {
+    let capture = conflicted('pack-1');
+    let texts = textsOf('a = 2\nb = 1\n', 'pack-1');
+    const { backend, url } = setup(() => capture, { capture_texts: () => texts });
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const edit = within(block).getByRole('radio', { name: /Editar e combinar/ });
+    await waitFor(() => {
+      expect(edit).toHaveProperty('disabled', false);
+    });
+    await user.click(edit);
+    await user.click(await screen.findByRole('button', { name: 'Usar este texto' }));
+
+    capture = conflicted('pack-2');
+    texts = { ...textsOf('a = 9\r\nb = 1\r\n', 'pack-2'), lineEnding: '\r\n' };
+    await externalChange(backend, async () => {
+      expect((await within(block).findAllByText('a = 9')).length).toBeGreaterThan(0);
+    });
+    await user.click(within(block).getByRole('button', { name: 'Abrir o texto combinado antes' }));
+    const dialog = await screen.findByRole('dialog', { name: `Editar e combinar: ${PATH}` });
+    await mergeView(dialog);
+    expect(dialog.querySelectorAll('.cm-line')).toHaveLength(3);
   });
 
   it('depois de combinar, o arquivo do pack deixa de ser texto: não dá para reabrir o editor', async () => {

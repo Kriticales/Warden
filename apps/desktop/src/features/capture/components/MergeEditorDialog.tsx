@@ -25,6 +25,15 @@ export interface MergeEditorDialogProps {
   onCancel: () => void;
 }
 
+/**
+ * O fim de linha do texto que abre: o `lineEnding` da captura vale para as três versões juntas e
+ * pode ser só o do jogo. Só um texto sem nenhuma quebra de linha segue o da captura.
+ */
+function lineSeparatorOf(text: string, captured: string): '\n' | '\r\n' {
+  const sample = text.includes('\n') ? text : captured;
+  return sample.includes('\r\n') ? '\r\n' : '\n';
+}
+
 export function MergeEditorDialog({
   file,
   texts,
@@ -38,7 +47,7 @@ export function MergeEditorDialog({
   const start = initial ?? texts.pack ?? texts.instance ?? '';
   const [text, setText] = useState(start);
   const shownText = useDeferredValue(text);
-  const separator = texts.lineEnding === '\r\n' ? '\r\n' : '\n';
+  const separator = lineSeparatorOf(start, texts.lineEnding);
   return (
     <Dialog
       open
