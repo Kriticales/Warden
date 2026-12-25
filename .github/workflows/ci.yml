@@ -66,11 +66,16 @@ jobs:
       cache-key: linux-cobertura
       timeout-minutes: 90
       installer: true
-      # Num repositório privado a máquina tem 14 GB livres, e o build da cobertura não coube.
-      # Android, .NET e Haskell vêm na imagem e o Warden não usa.
+      # Num repositório privado a máquina tem 14 GB livres, e o build da cobertura não coube: lá,
+      # Android, .NET e Haskell, que vêm na imagem e o Warden não usa, são apagados. No público
+      # sobra disco e apagar custa mais de 1 min (ADR-0076). O primeiro `df` roda sempre, para
+      # explicar uma falha futura por falta de espaço.
       prepare: |
-        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
         df -h /
+        if [ "${{ github.event.repository.private }}" = "true" ]; then
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+        fi
       # A cobertura roda todos os testes, menos os do xtask e os da documentação.
       run: |
         cargo xtask coverage --only rust
