@@ -4,6 +4,9 @@ O portablemc 5.0.5 espera o processor sem prazo: um travado prendia a instalaç�
 `process::output_with_limit` faz o papel do `Command::output`, lê as duas saídas ao mesmo tempo e
 encerra o processo no fim do prazo; `try_install` devolve então `InstallerProcessorStuck`.
 
+As variáveis do sistema que mudam as opções de qualquer Java (`_JAVA_OPTIONS`,
+`JAVA_TOOL_OPTIONS` e `JDK_JAVA_OPTIONS`) não chegam ao processor.
+
 O teste é `crates/warden-launcher/tests/processor_do_motor.rs`.
 
 diff --git a/src/forge/mod.rs b/src/forge/mod.rs
@@ -81,10 +84,10 @@ index b866f590..4d593741 100644
  
 diff --git a/src/process.rs b/src/process.rs
 new file mode 100644
-index 00000000..b9439276
+index 00000000..bae05c8e
 --- /dev/null
 +++ b/src/process.rs
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,82 @@
 +//! Warden: run the Java processes of an installation with a time limit.
 +
 +use std::io::{self, Read};
@@ -95,10 +98,16 @@ index 00000000..b9439276
 +
 +
 +/// Run the command to its end and return its output, like [`Command::output`], but kill it
-+/// and return none if it's still running, or holding its output, after the given limit.
++/// and return none if it's still running, or holding its output, after the given limit. The 
++/// environment variables that change the options of any Java are removed.
 +pub fn output_with_limit(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
 +
 +    let deadline = Instant::now() + limit;
++
++    // The user's options would win over the ones of the command, a memory limit for example.
++    for name in ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"] {
++        command.env_remove(name);
++    }
 +
 +    let mut child = command
 +        .stdin(Stdio::null())

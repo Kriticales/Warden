@@ -18,6 +18,7 @@
 //! - `travar <endereço>`: faz o papel de um processor do Forge que não termina. Conecta no
 //!   endereço e espera, sem fim, o outro lado fechar: enquanto este processo vive, a conexão vive.
 //! - `falar <bytes>`: escreve essa quantidade na saída e nos erros, e termina.
+//! - `ambiente`: escreve quais variáveis que mudam o Java por fora chegaram aqui.
 //! - `-version` (o modo "Java"): grava em `WARDEN_JAVA_FAKE_REPORT` uma linha `console=<n>`,
 //!   com o `GetConsoleWindow()` do processo (0: sem janela de console; no Linux, sempre 0) e
 //!   imprime a versão como o Java imprime.
@@ -36,6 +37,7 @@ use std::time::Duration;
 use portablemc::base::{Event, Handler, Installer, JvmPolicy};
 use portablemc::download::Batch;
 use warden_core::error_chain;
+use warden_java::JAVA_ENV_OVERRIDES;
 
 /// Variável com o arquivo do relatório do modo "Java".
 const REPORT_ENV: &str = "WARDEN_JAVA_FAKE_REPORT";
@@ -110,6 +112,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             io::stdout().write_all(&text)?;
             Ok(())
         }
+        Some("ambiente") => {
+            for name in JAVA_ENV_OVERRIDES {
+                if std::env::var_os(name).is_some() {
+                    writeln!(io::stdout(), "{name}")?;
+                }
+            }
+            Ok(())
+        }
         Some("-version") => {
             let report = std::env::var_os(REPORT_ENV).ok_or("relatório ausente")?;
             fs::write(report, format!("console={}\n", console_window()))?;
@@ -118,7 +128,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         _ => Err(
             "uso: java-fake instalar <pasta> [jar] | baixar <pasta> <url> [tamanho] | \
-             lote <pasta> <url> <n> | travar <endereço> | falar <bytes> | -version"
+             lote <pasta> <url> <n> | travar <endereço> | falar <bytes> | ambiente | -version"
                 .into(),
         ),
     }

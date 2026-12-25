@@ -8,10 +8,16 @@ use std::time::{Duration, Instant};
 
 
 /// Run the command to its end and return its output, like [`Command::output`], but kill it
-/// and return none if it's still running, or holding its output, after the given limit.
+/// and return none if it's still running, or holding its output, after the given limit. The 
+/// environment variables that change the options of any Java are removed.
 pub fn output_with_limit(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
 
     let deadline = Instant::now() + limit;
+
+    // The user's options would win over the ones of the command, a memory limit for example.
+    for name in ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"] {
+        command.env_remove(name);
+    }
 
     let mut child = command
         .stdin(Stdio::null())

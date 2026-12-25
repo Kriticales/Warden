@@ -1,5 +1,5 @@
 //! Emenda do processor do Forge no `portablemc` (ADR-0110; `third_party/portablemc/WARDEN.md`): cada
-//! passo do instalador tem um limite de tempo.
+//! passo do instalador tem um limite de tempo e roda sem as opções de Java do sistema.
 //!
 //! O instalador de verdade exige a rede; aqui a função que o motor usa para cada processor roda o
 //! Java falso (`src/bin/java_fake.rs`).
@@ -61,4 +61,14 @@ fn processor_que_termina_devolve_as_duas_saidas_inteiras() {
     let output = run(command, Duration::from_mins(1)).unwrap();
     assert!(output.status.success());
     assert_eq!((output.stdout.len(), output.stderr.len()), (BYTES, BYTES));
+}
+
+#[test]
+fn processor_nao_recebe_as_opcoes_de_java_do_sistema() {
+    let mut command = java("ambiente");
+    for name in warden_java::JAVA_ENV_OVERRIDES {
+        command.env(name, "-Xmx1G");
+    }
+    let output = run(command, Duration::from_mins(1)).unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
 }

@@ -50,7 +50,7 @@ O teste `crates/warden-launcher/tests/download_do_motor.rs` usa um servidor loca
 
 ### `0005-processor-do-forge-com-prazo.patch`
 
-Cada processor do instalador do Forge e do NeoForge rodava sem prazo: um travado prendia a instalação e todas as seguintes. O patch dá 10 minutos a cada um; depois disso, encerra o processo e devolve `InstallerProcessorStuck` ([ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md)). O texto desse erro não pode parecer erro de rede ("timed out"), porque o adaptador reconhece a falta de internet pelo texto.
+Cada processor do instalador do Forge e do NeoForge rodava sem prazo: um travado prendia a instalação e todas as seguintes. O patch dá 10 minutos a cada um; depois disso, encerra o processo e devolve `InstallerProcessorStuck` ([ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md)). O texto desse erro não pode parecer erro de rede ("timed out"), porque o adaptador reconhece a falta de internet pelo texto. O patch também tira do processor as variáveis `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` e `JDK_JAVA_OPTIONS` do sistema.
 
 O teste `crates/warden-launcher/tests/processor_do_motor.rs` roda a função do patch (`portablemc::process::output_with_limit`) com o Java falso. O processor dentro do instalador não tem teste automático, como no patch 0001.
 
