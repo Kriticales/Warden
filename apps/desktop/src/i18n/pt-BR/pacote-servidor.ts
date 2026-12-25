@@ -113,6 +113,9 @@ export const pacoteServidor = {
     montar: 'Montando o pacote',
     testar: 'Testando o pacote no servidor deste computador',
   },
+  /** Aviso do teste reprovado com o painel fora da tela; o título é o do resultado. */
+  aviso:
+    'Veja o motivo em Exportar, no formato Pacote para servidor (.zip). O pacote está em {{caminho}}.',
   resultado: {
     titulo: 'Pacote para servidor gerado',
     resumo_one: '{{count}} arquivo ({{tamanho}}), salvo em',

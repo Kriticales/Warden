@@ -8,7 +8,7 @@
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type {
   ExportPreview,
@@ -17,12 +17,18 @@ import type {
   ServerPackRun,
   Settings,
 } from '../../../lib/ipc/bindings';
+import { useToastStore } from '../../../components/ui/toast';
 import { axePage } from '../../../test/axe';
 import { deferred, ipcError, type Handler } from '../../../test/backend';
-import { makeAppError, makeOperation } from '../../../test/factories';
+import { makeAppError, makeOperation, nextPackId } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
+import { useServerPackResults } from './store';
+
+afterEach(() => {
+  useServerPackResults.setState({ results: {}, visible: null });
+});
 
 const PREVIEW: ExportPreview = {
   files: [],
@@ -516,6 +522,111 @@ describe('Pacote para servidor (T19)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     await waitFor(() => {
       expect(document.activeElement).toBe(button);
+    });
+  });
+
+  describe('resultado que chega com o painel fora da tela', () => {
+    const crashed = () =>
+      generated({
+        check: {
+          kind: 'crashed',
+          crash: {
+            foundCause: true,
+            mods: [{ name: 'Zoom de Cliente', path: 'mods/zoom.pw.toml', side: 'both' }],
+            clientClass: null,
+            excerpt: [],
+            titleKey: null,
+          },
+        },
+      });
+    const resultDialog = { name: 'Pacote para servidor gerado' };
+    const warning = 'O servidor travou com este pacote.';
+
+    /** Começa a gerar e deixa a resposta de `server_pack_run` na mão do teste. */
+    async function startGenerating() {
+      const pending = deferred<ServerPackRun | null>();
+      const opened = await openServerPack({ server_pack_run: () => pending.promise });
+      await opened.user.click(generateButton());
+      await waitFor(() => {
+        expect(opened.backend.callsOf('server_pack_run')).toHaveLength(1);
+      });
+      return { ...opened, pending };
+    }
+
+    function section(name: RegExp) {
+      const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+      return within(menu).getByRole('link', { name });
+    }
+
+    async function closeResult(user: ReturnType<typeof userEvent.setup>) {
+      const dialog = await screen.findByRole('dialog', resultDialog);
+      const [close] = within(dialog).getAllByRole('button', { name: 'Fechar' });
+      if (!close) throw new Error('sem o botão Fechar');
+      await user.click(close);
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    }
+
+    it('trocar de formato durante o teste: avisa que travou, e a volta mostra o resultado uma vez', async () => {
+      const { user, pending } = await startGenerating();
+      await user.click(screen.getByRole('radio', { name: /^Pasta packwiz/ }));
+      expect(screen.queryByRole('region', { name: 'Como os mods chegam ao servidor' })).toBeNull();
+      act(() => {
+        pending.resolve(crashed());
+      });
+      expect(await screen.findByText(warning)).toBeDefined();
+      expect(screen.getByText(/Veja o motivo em Exportar/).textContent).toContain(
+        'D:\\Exportados\\vale-sereno-1.4.0-servidor.zip',
+      );
+
+      await user.click(screen.getByRole('radio', { name: /^Pacote para servidor/ }));
+      const dialog = await screen.findByRole('dialog', resultDialog);
+      expect(dialog.textContent).toContain(warning);
+      expect(dialog.textContent).toContain('Zoom de Cliente');
+      await closeResult(user);
+      // Resultado visto: o aviso sai junto, e abrir o formato de novo não o repete.
+      expect(screen.queryByText(warning)).toBeNull();
+      await user.click(screen.getByRole('radio', { name: /^Pasta packwiz/ }));
+      await user.click(screen.getByRole('radio', { name: /^Pacote para servidor/ }));
+      await screen.findByRole('region', { name: 'Como os mods chegam ao servidor' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('sair de Exportar durante o teste: a volta abre no formato de servidor, com o resultado', async () => {
+      const { user, pending } = await startGenerating();
+      await user.click(section(/Histórico/));
+      await waitFor(() => {
+        expect(screen.queryByRole('heading', { level: 1, name: 'Exportar' })).toBeNull();
+      });
+      act(() => {
+        pending.resolve(generated());
+      });
+      await waitFor(() => {
+        expect(Object.keys(useServerPackResults.getState().results)).toHaveLength(1);
+      });
+      // Pacote testado e sem defeito: basta o "Concluída" de Tarefas.
+      expect(useToastStore.getState().toasts).toEqual([]);
+
+      await user.click(section(/Exportar/));
+      const dialog = await screen.findByRole('dialog', resultDialog);
+      expect(dialog.textContent).toContain('o servidor abriu em 34 s');
+    });
+
+    it('com o painel na tela, o travamento aparece só no diálogo', async () => {
+      const { pending } = await startGenerating();
+      act(() => {
+        pending.resolve(crashed());
+      });
+      await screen.findByRole('dialog', resultDialog);
+      expect(useToastStore.getState().toasts).toEqual([]);
+    });
+
+    it('o resultado de um pack não aparece em outro', async () => {
+      useServerPackResults.getState().keep(nextPackId(), crashed());
+      const { packId } = await openServerPack();
+      expect(useServerPackResults.getState().results[packId]).toBeUndefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
 });

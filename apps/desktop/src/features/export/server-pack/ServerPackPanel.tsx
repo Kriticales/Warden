@@ -13,7 +13,7 @@
  */
 import { useNavigate } from '@tanstack/react-router';
 import { ExternalLink, FolderOpen, Server } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -52,6 +52,7 @@ import {
   useServerPackRun,
 } from './api';
 import { memoryArg, memoryOptions } from './model';
+import { useServerPackResults } from './store';
 
 /** O grupo de rádio "Como os mods chegam ao servidor". */
 const RADIO_NAME = 'server-pack-variant';
@@ -88,9 +89,18 @@ export function ServerPackPanel({
   const [validate, setValidate] = useState<boolean | null>(null);
   const [eulaOpen, setEulaOpen] = useState(false);
   const [serverTestOpen, setServerTestOpen] = useState(false);
-  const [result, setResult] = useState<ServerPackRun | null>(null);
+  const result = useServerPackResults((state) => state.results[packId]?.run ?? null);
+  const clearResult = useServerPackResults((state) => state.clear);
+  const setVisible = useServerPackResults((state) => state.setVisible);
   const testButton = useRef<HTMLButtonElement>(null);
   const validateBox = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisible(packId);
+    return () => {
+      setVisible(null);
+    };
+  }, [packId, setVisible]);
 
   if (info.isPending) return <LoadingState label={t('carregando')} />;
   if (info.isError) {
@@ -128,17 +138,10 @@ export function ServerPackPanel({
         : null;
 
   const start = () => {
-    run.mutate(
-      {
-        options: { variant, memoryMb, confirmThirdParty: confirm },
-        validate: validating,
-      },
-      {
-        onSuccess: (value) => {
-          if (value) setResult(value);
-        },
-      },
-    );
+    run.mutate({
+      options: { variant, memoryMb, confirmThirdParty: confirm },
+      validate: validating,
+    });
   };
 
   return (
@@ -319,7 +322,7 @@ export function ServerPackPanel({
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
-          if (!open) setResult(null);
+          if (!open) clearResult(packId);
         }}
       >
         {result ? <ResultDialog run={result} loader={analysis.loader} /> : null}
