@@ -25,6 +25,11 @@ const OVERSCAN = 12;
 export interface ItemGroupTableProps {
   kind: ItemKind;
   items: readonly InventoryItem[];
+  /**
+   * O que muda a altura do conteúdo acima do grupo sem mudar `items` (grupos recolhidos, barra de
+   * seleção, avisos). Quando ela muda, o grupo virtualizado mede de novo onde está.
+   */
+  layoutKey: string;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   /** Todos os itens do grupo estão selecionados? (`'some'`: só alguns). */
@@ -38,6 +43,7 @@ export interface ItemGroupTableProps {
 export function ItemGroupTable({
   kind,
   items,
+  layoutKey,
   collapsed,
   onToggleCollapsed,
   allSelected,
@@ -113,7 +119,7 @@ export function ItemGroupTable({
                 </tr>
               </thead>
               {items.length >= VIRTUALIZE_FROM ? (
-                <VirtualBody items={items} renderRow={renderRow} />
+                <VirtualBody items={items} layoutKey={layoutKey} renderRow={renderRow} />
               ) : (
                 <tbody>{items.map((item) => renderRow(item, undefined))}</tbody>
               )}
@@ -127,9 +133,11 @@ export function ItemGroupTable({
 
 function VirtualBody({
   items,
+  layoutKey,
   renderRow,
 }: {
   items: readonly InventoryItem[];
+  layoutKey: string;
   renderRow: ItemGroupTableProps['renderRow'];
 }) {
   const body = useRef<HTMLTableSectionElement>(null);
@@ -157,14 +165,14 @@ function VirtualBody({
 
   // Distância do começo das linhas até o topo do conteúdo rolável (muda com avisos, filtros e
   // grupos acima deste). A altura entra porque uma lista montada escondida não tem medidas: ela
-  // mede de novo quando aparece.
+  // mede de novo quando aparece. Sem a lista de dependências, cada linha rolada leria o layout.
   useLayoutEffect(() => {
     const main = scroller();
     if (!body.current || !main) return;
     const top =
       body.current.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
     if (margin === null || Math.abs(top - margin) > 1) setMargin(top);
-  }, [items, margin, height]);
+  }, [items, layoutKey, margin, height]);
 
   const rows = margin === null ? [] : virtualizer.getVirtualItems();
   const first = rows[0];

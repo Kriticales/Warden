@@ -41,16 +41,20 @@ function measure(top: number) {
 const ignore = vi.fn();
 
 function renderGroup(items: InventoryItem[]) {
+  let move: (layoutKey: string) => void = () => undefined;
   const renderRow = vi.fn((item: InventoryItem) => (
     <tr key={item.path} className="modrow">
       <td>{item.name}</td>
     </tr>
   ));
-  renderWithProviders(
-    <main id={MAIN_ID}>
+  function Group() {
+    const [layoutKey, setLayoutKey] = useState('');
+    move = setLayoutKey;
+    return (
       <ItemGroupTable
         kind="resourcePack"
         items={items}
+        layoutKey={layoutKey}
         collapsed={false}
         onToggleCollapsed={ignore}
         allSelected={false}
@@ -59,9 +63,24 @@ function renderGroup(items: InventoryItem[]) {
         onSort={ignore}
         renderRow={renderRow}
       />
+    );
+  }
+  renderWithProviders(
+    <main id={MAIN_ID}>
+      <Group />
     </main>,
   );
-  return renderRow;
+  return {
+    renderRow,
+    /** O que fica acima do grupo mudou (com os mesmos itens). */
+    moveTo: (top: number) => {
+      vi.restoreAllMocks();
+      measure(top);
+      act(() => {
+        move(`começa em ${String(top)}`);
+      });
+    },
+  };
 }
 
 const ITEMS = Array.from({ length: 300 }, (_, index) =>
@@ -74,7 +93,7 @@ const SCREEN_ROWS = Math.ceil(900 / ROW_HEIGHT);
 describe('ItemGroupTable virtualizado', () => {
   it('um grupo bem abaixo da tela não monta uma tela de linhas antes de medir onde está', () => {
     measure(20_000);
-    const renderRow = renderGroup(ITEMS);
+    const { renderRow } = renderGroup(ITEMS);
     // Só as linhas de folga do fim da área visível, nunca uma tela inteira.
     expect(renderRow.mock.calls.length).toBeLessThan(SCREEN_ROWS);
     // A altura de todas as linhas fica nos espaçadores: a barra de rolagem continua certa.
@@ -91,6 +110,19 @@ describe('ItemGroupTable virtualizado', () => {
       SCREEN_ROWS,
     );
     expect(screen.getByText('Item 000')).toBeDefined();
+  });
+
+  it('ui-pack-editor-2: mede de novo quando o que está acima muda, com os mesmos itens', () => {
+    const rows = () => document.querySelectorAll('tbody tr.modrow').length;
+    measure(20_000);
+    const { moveTo } = renderGroup(ITEMS);
+    expect(rows()).toBeLessThan(SCREEN_ROWS);
+    // O grupo de cima foi recolhido: este subiu para a tela.
+    moveTo(300);
+    expect(rows()).toBeGreaterThan(SCREEN_ROWS);
+    // E foi aberto de novo.
+    moveTo(20_000);
+    expect(rows()).toBeLessThan(SCREEN_ROWS);
   });
 
   it('acab-30: grupo montado com a moldura do pack escondida mede de novo quando ela aparece', () => {
@@ -150,6 +182,7 @@ describe('ItemGroupTable virtualizado', () => {
         <ItemGroupTable
           kind="resourcePack"
           items={ITEMS}
+          layoutKey=""
           collapsed={false}
           onToggleCollapsed={ignore}
           allSelected={false}

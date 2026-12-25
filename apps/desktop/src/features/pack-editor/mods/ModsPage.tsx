@@ -213,6 +213,14 @@ function ModsList({
   const invalid = items.filter((item) => item.state === 'invalid').length;
   const outside = items.filter((item) => item.state === 'outsideIndex').length;
   const chosen = selectedItems(items, selected);
+  // Filtros, itens, avisos de itens e atualizações já trocam as listas de `groups`; aqui entra o
+  // resto do que muda a altura acima de um grupo.
+  const layoutKey = [
+    ...collapsed,
+    chosen.length > 0 && 'selection',
+    inventory.indexError !== null && 'indexError',
+    include.isError && 'includeError',
+  ].join(' ');
 
   const toggle = useCallback((path: string) => {
     setSelected((current) => {
@@ -389,6 +397,7 @@ function ModsList({
               key={group.key}
               kind={group.key}
               items={group.items}
+              layoutKey={layoutKey}
               collapsed={collapsed.has(group.key)}
               onToggleCollapsed={() => {
                 setCollapsed((current) => {
