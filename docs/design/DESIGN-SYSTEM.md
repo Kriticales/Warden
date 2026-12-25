@@ -120,7 +120,7 @@ Estados desabilitados usam `text-3` sobre `surface-1` (7,24:1): continuam legív
 
 | Família | Token | Uso |
 |---|---|---|
-| **Pixelify Sans** | `--font-display` | Títulos curtos de tela e de painel, nome do pack, menu de seções, Testar, números grandes |
+| **Pixelify Sans** | `--font-display` | Títulos curtos de tela e de painel, nome do pack no cabeçalho dele, menu de seções, Testar, números grandes |
 | **Manrope** | `--font-ui` | Todo o texto de leitura, botões, campos, tabelas, títulos de diálogo |
 | **IBM Plex Mono** | `--font-mono` | Console, versões, caminhos, configs, diff |
 
@@ -248,7 +248,7 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | **Cabeçalho do pack** | Topo de toda tela do pack | padrão, com aviso, testando, jogo aberto, nada para salvar | Menu de navegação aqui |
 | **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores; descrição na dica e na descrição acessível | Item sem descrição na dica; reordenar |
 | Barra do app e rodapé | Nível do app; Tarefas no rodapé | rodapé ocioso, ocupado, com falha | Menu lateral no nível do app |
-| Linha de pack | Meus packs | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
+| Linha de pack | Meus packs, na largura toda; nome em Manrope negrito, situação em selos, pack que não abre com selo, motivo e ações na mesma linha (ADR-0170) | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
 | Cartão de pack | Resumo de UM pack (abrir existente, criar pack) | — | Vários cartões em grade |
 | **Barra de progresso em blocos** | Downloads, verificação, exportação | determinada, indeterminada, esperando você, erro, concluída, pequena | Spinner para tarefa longa |
 | **Etapas** | Teste (5 etapas), assistentes | em andamento, esperando você, erro, concluído | Etapas clicáveis |
@@ -277,7 +277,7 @@ Na galeria, grupo “Funções avançadas (D4)”. Mesmas regras de sempre: só 
 
 | Componente | Quando usar | Estados mostrados | Evite |
 |---|---|---|---|
-| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com item ignorado riscado | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
+| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena: a nota e a faixa num selo) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com item ignorado riscado | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
 | **Rodadas da busca** (`rounds`, `suspects`) | No lugar das 5 etapas, quando a tela do teste está buscando o culpado | travou igual, passou, travou diferente (não conta), tempo esgotado, em andamento, pausada, esperando você, ainda não | Resultado só na cor; barra de progresso de 0 a 100% (o número de rodadas é estimado) |
 | **Mensagem de conversa** (`chatMsg`) | Conversa com a IA | sua, da IA | Balões arredondados de app de mensagem |
 | **Bloco “Enviado à IA”** (`toolCall`) | Cada consulta da IA, com o texto exato | recolhido, aberto, em andamento, erro; variante “Enviado ao GitHub” | Resumir o que foi enviado em vez de mostrar |

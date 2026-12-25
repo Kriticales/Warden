@@ -63,7 +63,7 @@ export const packs = {
     ilegiveisTexto: 'Os outros packs não são afetados.',
   },
   linha: {
-    pastaSumiu: 'Pasta não encontrada: {{path}}',
+    pastaSumiu: 'Pasta não encontrada',
     pastaSumiuMotivo: 'Foi movida ou apagada fora do Warden.',
     ilegivel: 'Não foi possível ler este pack',
     ilegivelMotivo: 'O pack.toml tem um erro ou não pôde ser lido.',

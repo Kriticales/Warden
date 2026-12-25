@@ -94,7 +94,7 @@ Coluna “Classes” = classes de `components.css` que o componente aplica. Colu
 | `PackHeader` | — | `.packhead`, `.packhead__row`, `.packhead__alerts` | `pack`, `unsaved`, `alerts`, `testState` | Faixa de avisos só se `alerts.length > 0`, com `role="status"` |
 | `SectionMenu` | TanStack Router `<Link>` | `.secmenu`, `.secmenu__item` | `active` | `aria-current="page"` (o Link já faz). Ordem fixa das 6 seções. Descrição no tooltip e em `aria-describedby`, fora da tela (ADR-0160) |
 | `TopBar`, `StatusBar` | — | `.topbar`, `.statusbar`, `.statusbar__tasks--busy/error` | | O indicador de Tarefas abre o `Sheet` de Tarefas |
-| `PackRow`, `PackCard` | `Table` | `.packrow`, `.packcard` | | Nada de grade de cartões |
+| `PackRow`, `PackCard` | `Table` | `.packrow`, `.packcard` | | Nada de grade de cartões. Nome, versões e caminho cortam com reticências e ficam inteiros no `title`; o pack que não abre usa `.packrow__state` (selo, motivo e ações) numa célula só (ADR-0170) |
 | `BlockProgress` | shadcn `Progress` (Radix) | `.progress`, `--indeterminate/--waiting/--error/--done/--sm` | `value` (ou `null`), `label`, `meta` | `aria-valuetext` com o tempo restante |
 | `Steps` | — | `.steps`, `.steps__item--done/--waiting/--error` | `items`, `current`, `waiting`, `error` | `<ol>` com `aria-current="step"`; não clicável |
 | `Console` | — + TanStack Virtual | `.console`, `.console__line--warn/--error/--warden` | `lines`, `state` | `role="log"`, `aria-live="off"` (alto volume); filtros e busca acima. Texto cru, nunca traduzido |
@@ -180,7 +180,7 @@ Coluna “Classes” = classes de `components.css` que o componente aplica. Colu
 | Faixa | O que muda |
 |---|---|
 | ≥ 1181 px | Padrão: menu de seções 208 px (em qualquer largura); conteúdo até 1180 px; padding 32 px |
-| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna; só a linha de baixo atravessa a área principal inteira (ADR-0160). As telas em colunas (Configs, Adicionar, Sensor Sculk) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
+| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Mods). **Meus packs** ocupa a largura toda, com a margem da área principal (ADR-0170). O cabeçalho de página e as ações dele ficam na mesma coluna; só a linha de baixo atravessa a área principal inteira (ADR-0160). As telas em colunas (Configs, Adicionar, Sensor Sculk) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"/"full"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
 | 1024 a 1180 px | Descrição do mod até 210 px; “Salvar versão · 5” (sem a palavra “alterações”, que continua no `aria-label`); padding 20 px; busca da lista 220 px |
 | < 1024 px | Não suportado: a janela tem mínimo de 1024 × 640 (configurar no `tauri.conf.json`) |
 

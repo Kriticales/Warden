@@ -665,10 +665,17 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 
 /* Linha de pack (Meus packs). A lista é em linhas: nada de grade de cartões iguais. */
 .packrow__name { display: flex; align-items: center; gap: var(--space-3); }
-.packrow__title { padding: 0; border: 0; background: none; color: var(--color-text); font-family: var(--font-display); font-size: var(--text-md); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); text-align: left; }
-.packrow__title:hover { text-decoration: underline; text-underline-offset: 4px; }
-.packrow td { height: 60px; }
-.packrow--missing td { color: var(--color-text-3); }
+.packrow__id { flex: 1 1 auto; min-width: 0; }
+.packrow__title { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--color-text); font-family: var(--font-ui); font-weight: var(--font-weight-bold); font-size: var(--text-md); line-height: var(--text-md--line-height); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.packrow__title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.packrow__sub { display: flex; align-items: center; gap: var(--space-2); }
+.packrow__detail { display: block; min-width: 0; font-size: var(--text-xs); line-height: var(--text-xs--line-height); color: var(--color-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.packrow td { height: 56px; }
+/* Pack que não abre: selo, motivo e ações na mesma linha; sem espaço, só o motivo quebra. */
+.packrow__state { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.packrow__why { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.packrow__reason { flex: 1 1 180px; color: var(--color-text-2); }
+.packrow--missing .packrow__title { color: var(--color-text-2); }
 .packrow--missing .tile { opacity: 0.45; }
 .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .status .icon { width: 14px; height: 14px; }
@@ -1027,7 +1034,7 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 .health__blocks i { width: 14px; height: 10px; background: var(--color-surface-3); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
 .health__blocks i.on { background: var(--h); box-shadow: none; }
 .health__note { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-3); }
-.health--sm { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--h-text); font-size: var(--text-sm); font-weight: var(--font-weight-semibold); }
+.health--sm { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-sm); }
 .health--sm .health__num { min-width: 26px; font-family: var(--font-mono); font-weight: var(--font-weight-semibold); }
 /* O que tirou pontos */
 .losses { display: grid; gap: 0; font-size: var(--text-sm); }

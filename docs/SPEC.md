@@ -240,13 +240,13 @@ Convenção dos CA: "Dado / Quando / Então" condensado numa frase. "Mensagem" s
 
 **Objetivo:** ver e abrir os seus packs. É a tela inicial do app ("Meus packs").
 
-**Conteúdo:** uma lista, uma linha por pack, com nome, ícone (se houver), versão do Minecraft, loader e versão, versão do pack, **saúde do pack** (P1: nota e faixa, iguais às de Problemas, T14), data da última alteração, resultado do último teste ("nunca testado", "abriu normalmente", "travou") e quantidade de alterações não salvas.
+**Conteúdo:** uma lista na largura toda da janela, uma linha por pack (pedido do dono de 25/12/2026, ADR-0170), com nome, ícone (se houver), versão do Minecraft, loader e versão, versão do pack, **saúde do pack** (P1: nota e faixa, iguais às de Problemas, T14), data da última alteração, resultado do último teste ("nunca testado", "abriu normalmente", "travou") e quantidade de alterações não salvas.
 
 **Ações:** Abrir; **Criar pack** (T03); **Abrir ou importar…** (T04, e T24 para arquivos de outros apps); **Configurações** (T21), no topo; menu **⋯** de cada pack: Mostrar na pasta, Remover da lista (não apaga arquivos), Apagar pack (P1: move para a Lixeira após digitar o nome do pack).
 
 **Estados:**
 - Vazio: "Você ainda não tem packs." com os botões Criar pack e Abrir ou importar…, centralizado na área abaixo do título (D38).
-- Pasta sumiu: linha em destaque "Pasta não encontrada" com **Localizar…** (escolher a nova pasta) e **Remover da lista**.
+- Pasta sumiu: selo "Pasta não encontrada", o caminho e o motivo, na mesma linha de **Localizar…** (escolher a nova pasta) e **Remover da lista**.
 - Pack inválido (`pack.toml` ilegível): linha "Não foi possível ler este pack" com **Ver detalhes** (erro técnico) e **Mostrar na pasta**.
 
 | CA | Critério |
