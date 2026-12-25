@@ -109,7 +109,7 @@
 .modrow__desc {
   max-width: none;
 }
-/* A versão nova inteira está na dica do botão Atualizar, ao lado. */
+/* A versão nova inteira está na dica do próprio texto e na do botão Atualizar. */
 .modrow__update > .t-mono {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -63,6 +63,8 @@ describe('atualizações na lista de Mods (T10)', () => {
     expect(
       within(rowOf('Gama')).getByRole('button', { name: 'Atualizar Gama para gama-2' }),
     ).toBeDefined();
+    // A versão nova pode cortar com reticências na coluna: inteira na dica do próprio texto.
+    expect(within(rowOf('Gama')).getByText('gama-2').title).toBe('gama-2');
     expect(within(rowOf('Beta')).queryByRole('button', { name: /^Atualizar/ })).toBeNull();
     expect(within(rowOf('Fixado')).queryByRole('button', { name: /^Atualizar/ })).toBeNull();
     expect(rowOf('Fixado').textContent).toContain('Fixado');
