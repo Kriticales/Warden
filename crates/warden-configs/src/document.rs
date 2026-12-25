@@ -57,12 +57,20 @@ struct Replacement {
     text: String,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Quantas vezes esta thread leu um arquivo inteiro (cada teste roda na sua).
+    pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ConfigDocument {
     /// Lê os bytes de um arquivo no formato dado.
     ///
     /// Erros: [`ConfigError::TooLarge`], [`ConfigError::NotUtf8`] e [`ConfigError::Parse`]
     /// (com linha e coluna). Nenhuma entrada, por pior que seja, causa pânico.
     pub fn parse(format: ConfigFormat, bytes: &[u8]) -> Result<Self> {
+        #[cfg(test)]
+        PARSES.with(|parses| parses.set(parses.get() + 1));
         let doc = DocText::new(bytes)?;
         let parsed = formats::parse(format, &doc)?;
         let mut entries = parsed.entries;
@@ -249,6 +257,47 @@ impl ConfigDocument {
     /// texto (ARCHITECTURE §10.1, "a leitura de teste não volta").
     #[must_use]
     pub fn rewrite_problems(&self) -> Vec<RewriteProblem> {
+        let edits = self.rewrite_edits();
+        if self.apply_inner(&edits, true).is_ok() {
+            return Vec::new();
+        }
+        edits
+            .iter()
+            .filter_map(|edit| self.rewrite_problem(edit))
+            .collect()
+    }
+
+    /// Uma das chaves de [`rewrite_problems`](Self::rewrite_problems), em geral a primeira, ou
+    /// `None` se não há nenhuma. Basta para saber que o arquivo só se edita como texto, e relê o
+    /// arquivo poucas vezes em vez de uma vez por chave.
+    #[must_use]
+    pub fn first_rewrite_problem(&self) -> Option<RewriteProblem> {
+        let edits = self.rewrite_edits();
+        if self.apply_inner(&edits, true).is_ok() {
+            return None;
+        }
+        // Busca binária: as `fine` primeiras chaves se reescrevem juntas, as `broken` primeiras não.
+        let (mut fine, mut broken) = (0, edits.len());
+        while broken - fine > 1 {
+            let middle = fine + (broken - fine) / 2;
+            let rewritten = edits
+                .get(..middle)
+                .is_some_and(|first| self.apply_inner(first, true).is_ok());
+            if rewritten {
+                fine = middle;
+            } else {
+                broken = middle;
+            }
+        }
+        // Se a chave achada só falha junto com as outras, resta testar uma por uma.
+        edits
+            .get(fine)
+            .and_then(|edit| self.rewrite_problem(edit))
+            .or_else(|| edits.iter().find_map(|edit| self.rewrite_problem(edit)))
+    }
+
+    /// Cada valor do arquivo reescrito com ele mesmo (de uma chave repetida, só o último).
+    fn rewrite_edits(&self) -> Vec<ConfigEdit> {
         let edits: Vec<ConfigEdit> = self
             .tree
             .values()
@@ -259,22 +308,16 @@ impl ConfigDocument {
                     .map(|value| ConfigEdit::new(entry.path.clone(), value))
             })
             .collect();
-        let unique = dedup_last(edits);
-        if self.apply_inner(&unique, true).is_ok() {
-            return Vec::new();
-        }
-        unique
-            .into_iter()
-            .filter_map(|edit| {
-                let path = edit.path.clone();
-                self.apply_inner(&[edit], true)
-                    .err()
-                    .map(|error| RewriteProblem {
-                        path,
-                        reason: error.to_string(),
-                    })
-            })
-            .collect()
+        dedup_last(edits)
+    }
+
+    /// O problema de reescrever só essa chave, se há algum.
+    fn rewrite_problem(&self, edit: &ConfigEdit) -> Option<RewriteProblem> {
+        let error = self.apply_inner(std::slice::from_ref(edit), true).err()?;
+        Some(RewriteProblem {
+            path: edit.path.clone(),
+            reason: error.to_string(),
+        })
     }
 }
 
@@ -467,6 +510,34 @@ mod tests {
         let problems = broken.rewrite_problems();
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].path, key(&["b"]));
+    }
+
+    /// configs-6: o problema pode só aparecer na releitura (a escrita da chave dá certo); mesmo
+    /// assim ele é achado com poucas leituras do arquivo.
+    #[test]
+    fn primeiro_problema_de_reescrita_com_poucas_leituras() {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for number in 0..500 {
+            writeln!(text, "k{number}={number}").unwrap();
+        }
+        let mut document = doc(ConfigFormat::Properties, &text);
+        assert_eq!(document.first_rewrite_problem(), None);
+        for bad in [0, 321, 499] {
+            let style = document.styles[bad].clone();
+            // A chave já tem `=`: mais um muda o valor que o jogo lê.
+            document.styles[bad] = EditStyle::Properties {
+                needs_separator: true,
+                escape_unicode: true,
+            };
+            let before = PARSES.get();
+            let problem = document.first_rewrite_problem().unwrap();
+            let parses = PARSES.get() - before;
+            assert_eq!(problem.path, key(&[&format!("k{bad}")]));
+            assert!(parses <= 12, "{parses} leituras do arquivo");
+            assert_eq!(document.rewrite_problems(), [problem]);
+            document.styles[bad] = style;
+        }
     }
 
     fn strings(items: &[&str]) -> ConfigValue {

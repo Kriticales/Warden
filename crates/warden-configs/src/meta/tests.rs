@@ -667,3 +667,26 @@ fn texto_com_quebra_de_linha_escapada_fica_no_texto() {
     let properties = form("config/x.properties", "t=a\\nb\nok=a\\\\nb\n");
     assert_eq!(snippet_reasons(&properties), multiline(&["t"]));
 }
+
+/// configs-6: uma chave que não se reescreve não faz o arquivo ser relido uma vez por chave.
+#[test]
+fn chave_malformada_nao_rele_o_arquivo_por_chave() {
+    use std::fmt::Write as _;
+    let mut text = "geral {\n".to_owned();
+    for number in 0..500 {
+        writeln!(text, "    I:k{number}={number}").unwrap();
+    }
+    text.push_str("    I:ruim=\n}\n");
+    let before = crate::document::PARSES.get();
+    let form = form("config/x.cfg", &text);
+    let parses = crate::document::PARSES.get() - before;
+    assert_eq!(
+        form.availability,
+        FormAvailability::TextOnly {
+            reason: TextOnlyReason::NotIdentical {
+                key: "geral.ruim".to_owned()
+            }
+        }
+    );
+    assert!(parses <= 12, "{parses} leituras do arquivo");
+}

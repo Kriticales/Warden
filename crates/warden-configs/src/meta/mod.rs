@@ -16,7 +16,7 @@
 //! formulário, `.cfg` que não é do Forge, arquivo acima de 2 MB ou fora de UTF-8, texto que não
 //! se lê, arquivo sem nenhuma chave e, principalmente, arquivo que **não volta idêntico** na
 //! leitura de teste (o Warden reescreve cada valor com ele mesmo e compara;
-//! [`ConfigDocument::rewrite_problems`]). Listas de objetos, listas dentro de listas, `null` e
+//! [`ConfigDocument::first_rewrite_problem`]). Listas de objetos, listas dentro de listas, `null` e
 //! seções muito fundas viram um [`FormSnippet`] ("editar este trecho como texto").
 //!
 //! [`apply_form_edits`] aplica as edições do formulário ao texto e devolve o texto novo, que a
@@ -404,7 +404,7 @@ pub fn build_form(path: &str, bytes: &[u8], labels: Option<&ConfigLang>) -> Conf
         Ok(document) => document,
         Err(error) => return ConfigForm::text_only(reason_of(&error)),
     };
-    if let Some(problem) = document.rewrite_problems().first() {
+    if let Some(problem) = document.first_rewrite_problem() {
         return ConfigForm::text_only(TextOnlyReason::NotIdentical {
             key: problem.path.to_string(),
         });
