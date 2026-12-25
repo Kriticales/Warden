@@ -19,9 +19,9 @@ use warden_instance::{InstanceDirs, OptionalChoices, PlayerToolsMode};
 use warden_jarmeta::{JarMetadata, Loader};
 use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion, RuntimeId};
 use warden_packwiz::{ModOption, Side};
-use warden_project::dedup::{CrossIdentity, same_across};
+use warden_project::dedup::{CrossIdentity, kind_of_path, same_across};
 use warden_project::inventory::{InventoryItem, ItemKind, ItemSource, ItemState};
-use warden_project::search::SourceId;
+use warden_project::search::{ProjectKind, SourceId};
 
 use super::report::CheckSetup;
 use crate::commands::graph::{existing, jar_locations, read_jars};
@@ -503,7 +503,8 @@ async fn api_metadata(
 ///
 /// - pelo SHA-1 que o `.pw.toml` da CurseForge guarda, conferido no Modrinth (uma requisição);
 /// - para as dependências que nenhum item atende pela mesma fonte, pelo slug ou nome
-///   normalizado do projeto pedido (uma requisição por fonte, com o cache de cada uma).
+///   normalizado do projeto pedido, do mesmo tipo (uma requisição por fonte, com o cache de
+///   cada uma).
 ///
 /// A impressão digital da CurseForge (murmur2) pediria os bytes dos jars, que a passagem
 /// rápida não tem; o nome cobre o caminho do Modrinth para a CurseForge. Falha de rede: o
@@ -551,6 +552,7 @@ async fn link_equivalents(
             let identity = CrossIdentity {
                 source: Some(source_id(api.source)),
                 project_id: Some(&api.project_id),
+                kind: kind_of_path(&item.path),
                 sha1: None,
                 equivalents: &[],
                 slug: api
@@ -568,10 +570,11 @@ async fn link_equivalents(
 }
 
 /// Um projeto pedido por algum item (obrigatório ou incompatível) que nenhum item atende pela
-/// mesma fonte, com o slug e o nome que a fonte informa.
+/// mesma fonte, com o tipo, o slug e o nome que a fonte informa.
 struct Target {
     source: Source,
     id: String,
+    kind: Option<ProjectKind>,
     slug: String,
     title: String,
 }
@@ -581,6 +584,7 @@ impl Target {
         CrossIdentity {
             source: Some(source_id(self.source)),
             project_id: Some(&self.id),
+            kind: self.kind,
             sha1: None,
             equivalents: &[],
             slug: &self.slug,
@@ -621,6 +625,7 @@ async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -
         match state.modrinth.projects(&modrinth, None).await {
             Ok(projects) => targets.extend(projects.into_iter().map(|project| Target {
                 source: Source::Modrinth,
+                kind: warden_project::add::modrinth::kind_of(project.project_type),
                 id: project.id,
                 slug: project.slug,
                 title: project.title,
@@ -635,6 +640,7 @@ async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -
             Ok(projects) => targets.extend(projects.into_iter().map(|project| Target {
                 source: Source::CurseForge,
                 id: project.id.to_string(),
+                kind: warden_project::add::curseforge::kind_of(project.class_id),
                 slug: project.slug,
                 title: project.name,
             })),

@@ -313,6 +313,52 @@ async fn dependencia_pela_outra_fonte_e_duplicata_pelo_slug_da_curseforge() {
     assert!(found.contains(&"E_DUPLICATE_FILE"), "{report:#?}");
 }
 
+/// proj-add-4: um resource pack da CurseForge com o nome da biblioteca que falta não atende quem
+/// a pede: a dependência continua faltando.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_pack_de_mesmo_nome_nao_atende_a_dependencia() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let modrinth = mezz_modrinth(&mut state).await;
+    let _curseforge = mezz_curseforge(&mut state).await;
+    let project = |id: &str, slug: &str, title: &str| {
+        serde_json::json!({
+            "id": id, "slug": slug, "project_type": "mod", "title": title, "status": "approved",
+            "client_side": "required", "server_side": "required"
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            project("mrJei0001", "jei", "Just Enough Items"),
+            project("mrMezz001", "mezzconfig", "MezzConfig"),
+        ])))
+        .with_priority(1)
+        .mount(&modrinth)
+        .await;
+
+    let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+    let namesake = curseforge_metafile(
+        "MezzConfig",
+        920_002,
+        9_200_020,
+        "2222222222222222222222222222222222222222",
+    );
+    let (pack, _root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[
+            ("mods/jei.pw.toml", jei.as_bytes()),
+            ("resourcepacks/mezzconfig.pw.toml", namesake.as_bytes()),
+        ],
+    )
+    .await;
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert!(rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+}
+
 fn rules(report: &DiagnosticsReport) -> Vec<&str> {
     report
         .findings

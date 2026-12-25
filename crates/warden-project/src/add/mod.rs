@@ -466,8 +466,8 @@ async fn fetch_chosen(
 }
 
 /// Tira do pedido o item equivalente a um anterior (o mesmo mod por outra fonte, pelo SHA-1 do
-/// arquivo ou pelo nome): o pack fica com um `.pw.toml` só, o do primeiro. Só entre itens do
-/// mesmo tipo: um mod e um shader com o mesmo nome não são o mesmo projeto.
+/// arquivo ou pelo nome, este só entre itens do mesmo tipo): o pack fica com um `.pw.toml` só, o
+/// do primeiro.
 fn without_equivalents<'a>(
     wanted: Vec<&'a ApplyItem>,
     projects: &HashMap<String, SourceProject>,
@@ -476,27 +476,23 @@ fn without_equivalents<'a>(
     let identity = |item: &ApplyItem| {
         let project = projects.get(&item.source.key(&item.project_id))?;
         let version = versions.get(&item.source.key(&item.version_id));
-        let identity = CrossIdentity {
+        Some(CrossIdentity {
             source: Some(item.source),
             project_id: Some(&project.id),
+            kind: project.kind,
             sha1: version
                 .and_then(|version| version.file.as_ref())
                 .and_then(|file| file.sha1.as_deref()),
             equivalents: &[],
             slug: &project.slug,
             title: &project.title,
-        };
-        Some((identity, project.kind))
+        })
     };
-    let same_kind =
-        |a: Option<ProjectKind>, b: Option<ProjectKind>| a.is_none() || b.is_none() || a == b;
     let mut kept: Vec<&ApplyItem> = Vec::new();
     for item in wanted {
-        let twin = identity(item).and_then(|(mine, kind)| {
+        let twin = identity(item).and_then(|mine| {
             kept.iter().find(|known| {
-                identity(known).is_some_and(|(other, other_kind)| {
-                    same_kind(kind, other_kind) && same_across(&mine, &other).is_some()
-                })
+                identity(known).is_some_and(|other| same_across(&mine, &other).is_some())
             })
         });
         if let Some(known) = twin {

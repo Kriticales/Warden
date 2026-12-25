@@ -6,7 +6,8 @@
 //!   diagnóstico): [`same_across`] é a peça única que diz se dois projetos de fontes
 //!   diferentes são o mesmo, pelo projeto equivalente achado pelo hash (o SHA-1 que a
 //!   CurseForge informa, conferido no Modrinth), pelo SHA-1 do arquivo e, em último caso, pelo
-//!   slug ou nome normalizado ([`CrossIdentity`]).
+//!   slug ou nome normalizado ([`CrossIdentity`]). O nome só vale entre projetos do mesmo tipo:
+//!   um mod e um shader com o mesmo nome não são o mesmo projeto.
 //! - **No pack:** um item que vai entrar por uma fonte e já está no pack por outra é achado
 //!   por essa mesma peça ([`PackItems::equivalent`]).
 //!
@@ -20,7 +21,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 use warden_packwiz::{Metafile, metafile_stem};
 
-use crate::search::SourceId;
+use crate::search::{ProjectKind, SourceId};
 
 /// Texto normalizado para comparar nomes, slugs e autores.
 #[must_use]
@@ -83,6 +84,8 @@ pub struct CrossIdentity<'a> {
     pub source: Option<SourceId>,
     /// ID do projeto na fonte.
     pub project_id: Option<&'a str>,
+    /// Tipo do projeto (nenhum: desconhecido, casa com qualquer um).
+    pub kind: Option<ProjectKind>,
     /// SHA-1 do arquivo, quando conhecido.
     pub sha1: Option<&'a str>,
     /// Chaves do mesmo projeto noutras fontes, achadas pelo hash (`modrinth:u6dRKJwZ`).
@@ -107,7 +110,8 @@ impl CrossIdentity<'_> {
 
 /// Se `a` e `b`, de **fontes diferentes**, são o mesmo projeto, e como: pelo projeto
 /// equivalente achado pelo hash (num sentido ou no outro), pelo SHA-1 do arquivo, ou pelo slug
-/// ou nome normalizado. Da mesma fonte, nunca (o mesmo projeto ali é a mesma chave).
+/// ou nome normalizado, se os tipos não forem conhecidos e diferentes. Da mesma fonte, nunca (o
+/// mesmo projeto ali é a mesma chave).
 #[must_use]
 pub fn same_across(a: &CrossIdentity<'_>, b: &CrossIdentity<'_>) -> Option<DuplicateMatch> {
     if a.source == b.source {
@@ -125,11 +129,29 @@ pub fn same_across(a: &CrossIdentity<'_>, b: &CrossIdentity<'_>) -> Option<Dupli
     {
         return Some(DuplicateMatch::Hash);
     }
+    if let (Some(x), Some(y)) = (a.kind, b.kind)
+        && x != y
+    {
+        return None;
+    }
     let names = b.names();
     a.names()
         .iter()
         .any(|name| !name.is_empty() && names.contains(name))
         .then_some(DuplicateMatch::Name)
+}
+
+/// O tipo de um item do pack, pela pasta onde ele fica (nenhum: datapack ou outra pasta).
+#[must_use]
+pub fn kind_of_path(path: &str) -> Option<ProjectKind> {
+    let (folder, _) = path.split_once('/')?;
+    [
+        ProjectKind::Mod,
+        ProjectKind::ResourcePack,
+        ProjectKind::Shader,
+    ]
+    .into_iter()
+    .find(|kind| kind.folder() == folder)
 }
 
 /// Um item do pack, com o que serve para achar o mesmo projeto em outra fonte.
@@ -190,13 +212,14 @@ impl PackItem {
         Some(self.source?.key(self.project_id.as_deref()?))
     }
 
-    /// A identidade entre fontes (o slug é o nome base do `.pw.toml`), com as chaves
-    /// equivalentes achadas pelo hash.
+    /// A identidade entre fontes (o slug é o nome base do `.pw.toml` e o tipo vem da pasta), com
+    /// as chaves equivalentes achadas pelo hash.
     #[must_use]
     pub fn identity<'a>(&'a self, equivalents: &'a [String]) -> CrossIdentity<'a> {
         CrossIdentity {
             source: self.source,
             project_id: self.project_id.as_deref(),
+            kind: kind_of_path(&self.path),
             sha1: self.sha1.as_deref(),
             equivalents,
             slug: metafile_stem(&self.path).unwrap_or_default(),
@@ -268,18 +291,20 @@ impl PackItems {
 
     /// O item do pack que é este projeto **por outra fonte** (ou por link), e como foi achado:
     /// pelo projeto equivalente achado pelo hash, pelo SHA-1 do arquivo, ou pelo nome/slug
-    /// normalizado.
+    /// normalizado (só entre itens do mesmo tipo; `kind` nenhum casa com qualquer um).
     #[must_use]
     pub fn equivalent(
         &self,
         source: SourceId,
         project_id: &str,
+        kind: Option<ProjectKind>,
         identity: Identity<'_>,
         sha1: Option<&str>,
     ) -> Option<(&PackItem, DuplicateMatch)> {
         let wanted = CrossIdentity {
             source: Some(source),
             project_id: Some(project_id),
+            kind,
             sha1,
             equivalents: &[],
             slug: identity.slug,
@@ -385,13 +410,13 @@ mod tests {
         let jei = identity("mezz", "jei", "Just Enough Items");
         // Pelo SHA-1 do arquivo.
         assert_eq!(
-            pack.equivalent(SourceId::Modrinth, "u6dRKJwZ", jei, Some("ABC"))
+            pack.equivalent(SourceId::Modrinth, "u6dRKJwZ", None, jei, Some("ABC"))
                 .map(|(item, how)| (item.path.as_str(), how)),
             Some(("mods/jei.pw.toml", DuplicateMatch::Hash))
         );
         // Pelo nome do metafile (stem).
         assert_eq!(
-            pack.equivalent(SourceId::Modrinth, "u6dRKJwZ", jei, None)
+            pack.equivalent(SourceId::Modrinth, "u6dRKJwZ", None, jei, None)
                 .map(|(item, how)| (item.path.as_str(), how)),
             Some(("mods/jei.pw.toml", DuplicateMatch::Name))
         );
@@ -399,7 +424,7 @@ mod tests {
         pack.set_equivalent("mods/jei.pw.toml", "modrinth:XYZ".into());
         let other = identity("x", "nada", "Nada");
         assert_eq!(
-            pack.equivalent(SourceId::Modrinth, "XYZ", other, None)
+            pack.equivalent(SourceId::Modrinth, "XYZ", None, other, None)
                 .map(|(item, how)| (item.path.as_str(), how)),
             Some(("mods/jei.pw.toml", DuplicateMatch::Project))
         );
@@ -411,7 +436,7 @@ mod tests {
         assert!(pack.keys().contains("curseforge:238222"));
         // A mesma fonte não conta como duplicado entre fontes.
         assert!(
-            pack.equivalent(SourceId::Curseforge, "1", jei, Some("abc"))
+            pack.equivalent(SourceId::Curseforge, "1", None, jei, Some("abc"))
                 .is_none()
         );
         assert!(pack.same_source(SourceId::Curseforge, "238222").is_some());
@@ -420,6 +445,7 @@ mod tests {
             pack.equivalent(
                 SourceId::Modrinth,
                 "AANobbMI",
+                Some(ProjectKind::Mod),
                 identity("jellysquid3", "sodium", "Sodium"),
                 None
             )
@@ -427,6 +453,36 @@ mod tests {
             .0
             .path,
             "mods/sodium.pw.toml"
+        );
+    }
+
+    #[test]
+    fn nome_igual_so_casa_entre_itens_do_mesmo_tipo() {
+        let find = |path: &str, kind: Option<ProjectKind>, sha1: Option<&str>| {
+            let mut namesake = item(path, "Fresh", Some(SourceId::Curseforge), Some("1"));
+            namesake.sha1 = Some("abc".into());
+            PackItems::new(vec![namesake])
+                .equivalent(
+                    SourceId::Modrinth,
+                    "mr1",
+                    kind,
+                    identity("", "fresh", "Fresh"),
+                    sha1,
+                )
+                .map(|(_, how)| how)
+        };
+        let (by_name, by_hash) = (Some(DuplicateMatch::Name), Some(DuplicateMatch::Hash));
+        let (mods, packs) = ("mods/fresh.pw.toml", "resourcepacks/fresh.pw.toml");
+        assert_eq!(find(mods, Some(ProjectKind::Mod), None), by_name);
+        assert_eq!(find(packs, Some(ProjectKind::Mod), None), None);
+        assert_eq!(find(packs, Some(ProjectKind::Shader), None), None);
+        // O mesmo arquivo é o mesmo projeto, seja qual for a pasta.
+        assert_eq!(find(packs, Some(ProjectKind::Mod), Some("abc")), by_hash);
+        // Tipo desconhecido (datapack, outra pasta, fonte que não informa): vale o nome.
+        assert_eq!(find(packs, None, None), by_name);
+        assert_eq!(
+            find("datapacks/fresh.pw.toml", Some(ProjectKind::Mod), None),
+            by_name
         );
     }
 }

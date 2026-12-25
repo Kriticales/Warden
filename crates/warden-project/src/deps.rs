@@ -508,7 +508,13 @@ impl Resolver<'_> {
                 .find_map(|key| pack.items.by_key(key))
                 .or_else(|| {
                     pack.items
-                        .equivalent(project.source, &project.id, identity, sha1.as_deref())
+                        .equivalent(
+                            project.source,
+                            &project.id,
+                            project.kind,
+                            identity,
+                            sha1.as_deref(),
+                        )
                         .map(|(item, _)| item)
                 });
             if let Some(item) = in_pack {
@@ -523,6 +529,7 @@ impl Resolver<'_> {
         let identity = CrossIdentity {
             source: Some(project.source),
             project_id: Some(&project.id),
+            kind: project.kind,
             sha1: sha1.as_deref(),
             equivalents: &equivalents,
             slug: &project.slug,
@@ -554,6 +561,7 @@ impl Resolver<'_> {
                 let other = CrossIdentity {
                     source: Some(node.source),
                     project_id: Some(&node.project_id),
+                    kind: Some(node.kind),
                     sha1: self.sha1.get(&node.key).map(String::as_str),
                     equivalents,
                     slug: &node.slug,
@@ -931,9 +939,13 @@ impl Resolver<'_> {
                     .find_map(|key| self.pack.items.by_key(key))
                     .map(|item| (item, DuplicateMatch::Project));
                 let (item, matched_by) = by_hash.or_else(|| {
-                    self.pack
-                        .items
-                        .equivalent(node.source, &node.project_id, identity, sha1)
+                    self.pack.items.equivalent(
+                        node.source,
+                        &node.project_id,
+                        Some(node.kind),
+                        identity,
+                        sha1,
+                    )
                 })?;
                 Some(PlanDuplicate {
                     key: node.key.clone(),
