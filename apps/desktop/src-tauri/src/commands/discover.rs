@@ -50,13 +50,21 @@ pub(crate) async fn discover_home(
     pack_id: PackId,
     kind: ProjectKind,
 ) -> Result<DiscoverHome, AppError> {
+    home_impl(&state, pack_id, kind).await
+}
+
+pub(crate) async fn home_impl(
+    state: &AppState,
+    pack_id: PackId,
+    kind: ProjectKind,
+) -> Result<DiscoverHome, AppError> {
     let pack = {
         let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         PackState::read(&root).map_err(domain)?
     };
     warden_discovery::home::home(
-        &search_sources(&state),
+        &search_sources(state),
         &pack.target,
         &pack.installed_keys(),
         kind,
@@ -131,13 +139,22 @@ pub(crate) async fn version_dependencies(
     source: SourceId,
     version_id: String,
 ) -> Result<VersionDependencies, AppError> {
+    dependencies_impl(&state, pack_id, source, &version_id).await
+}
+
+pub(crate) async fn dependencies_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: SourceId,
+    version_id: &str,
+) -> Result<VersionDependencies, AppError> {
     let installed = {
         let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         PackState::read(&root).map_err(domain)?.installed_keys()
     };
     warden_discovery::preview::version_dependencies(
-        &add_sources(&state),
+        &add_sources(state),
         &installed,
         source,
         version_id.trim(),

@@ -48,7 +48,7 @@ use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
 
 /// "Salvar versão".
-const SAVE: OperationKind = OperationKind::new("versioning.save");
+pub(crate) const SAVE: OperationKind = OperationKind::new("versioning.save");
 /// "Voltar para esta versão" e "Recuperar" um ponto de segurança.
 const RESTORE: OperationKind = OperationKind::new("versioning.restore");
 /// "Descartar" a alteração de um arquivo.
@@ -294,7 +294,7 @@ pub(crate) async fn history_get(
 }
 
 /// O git numa trava de leitura só; os nomes do Modrinth depois, com ela solta.
-async fn history_view(
+pub(crate) async fn history_view(
     modrinth: Option<&ModrinthClient>,
     lock: ReadLock<'_>,
     root: &Path,
@@ -375,7 +375,7 @@ pub(crate) async fn version_save_preview(
 
 /// O git numa trava de leitura só; o Modrinth (nomes e projetos de geração de mundo) depois,
 /// com ela solta.
-async fn save_preview(
+pub(crate) async fn save_preview(
     modrinth: Option<&ModrinthClient>,
     lock: ReadLock<'_>,
     root: &Path,
@@ -480,7 +480,7 @@ pub(crate) async fn version_save(
 /// antes de pedir a trava: com ela, só disco e git, para uma resposta lenta ou parada do
 /// Modrinth nunca segurar o resto do pack. Um item que mudar entre a consulta e a trava sai no
 /// changelog com o nome do arquivo.
-async fn save_core(
+pub(crate) async fn save_core(
     state: &AppState,
     cli: &warden_packwiz_cli::Packwiz,
     pack_id: PackId,

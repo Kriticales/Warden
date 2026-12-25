@@ -70,7 +70,7 @@ pub(crate) async fn modpack_contents(
     .await
 }
 
-async fn contents_operation(
+pub(crate) async fn contents_operation(
     state: &AppState,
     pack_id: PackId,
     source: SourceId,

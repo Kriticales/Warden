@@ -74,9 +74,17 @@ pub(crate) async fn search_projects(
     pack_id: PackId,
     request: SearchRequest,
 ) -> Result<SearchPage, AppError> {
+    search_impl(&state, pack_id, &request).await
+}
+
+pub(crate) async fn search_impl(
+    state: &AppState,
+    pack_id: PackId,
+    request: &SearchRequest,
+) -> Result<SearchPage, AppError> {
     let pack = {
         let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         PackState::read(&root).map_err(domain)?
     };
     // A categoria curada vira as categorias de cada fonte (P1-16; SPEC T08).
@@ -92,10 +100,10 @@ pub(crate) async fn search_projects(
         ),
     };
     warden_project::search::search_in_category(
-        &search_sources(&state),
+        &search_sources(state),
         &pack.target,
         &pack.installed_keys(),
-        &request,
+        request,
         category.as_ref(),
         &CancellationToken::new(),
     )
@@ -132,15 +140,24 @@ pub(crate) async fn project_versions(
     source: SourceId,
     project_id: String,
 ) -> Result<ProjectVersions, AppError> {
+    versions_impl(&state, pack_id, source, &project_id).await
+}
+
+pub(crate) async fn versions_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: SourceId,
+    project_id: &str,
+) -> Result<ProjectVersions, AppError> {
     let pack = {
         let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         PackState::read(&root).map_err(domain)?
     };
     warden_project::search::project_versions(
-        &add_sources(&state),
+        &add_sources(state),
         &pack.target,
-        channel_policy(&state),
+        channel_policy(state),
         source,
         project_id.trim(),
         &CancellationToken::new(),

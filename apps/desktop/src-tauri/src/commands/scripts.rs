@@ -298,8 +298,12 @@ pub(crate) async fn scripts_ids(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<ScriptIds, AppError> {
+    ids_impl(&state, pack_id).await
+}
+
+pub(crate) async fn ids_impl(state: &AppState, pack_id: PackId) -> Result<ScriptIds, AppError> {
     let lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
+    let root = pack_root(state, pack_id)?;
     let paths = state.paths.clone();
     let (mut ids, env) = tauri::async_runtime::spawn_blocking(move || {
         let (pack, env) = read_env(&paths, &root, pack_id)?;
@@ -334,7 +338,7 @@ pub(crate) async fn scripts_ids(
     .map_err(join_error)??;
     drop(lock);
     if has_kubejs_web(&env)
-        && game_running(&state, pack_id)
+        && game_running(state, pack_id)
         && let Some(web) = kubejs_web(&game_dir(&state.paths, pack_id))
     {
         match web.ids().await {
