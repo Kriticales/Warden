@@ -189,6 +189,10 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
+/// Tudo o que um executável baixado recebe do ambiente para dizer a versão (o `SystemRoot`, só no
+/// Windows). As chaves de quem chamou o xtask ficam de fora: o teste de rede roda com elas.
+const VERSION_ENV: &[&str] = &["PATH", "HOME", "SystemRoot"];
+
 impl Tool {
     /// Pacote pronto para a máquina `triple`.
     fn prebuilt_for(&self, triple: &str) -> Option<&'static Prebuilt> {
@@ -206,7 +210,10 @@ impl Tool {
     fn reported_version(&self, path: &Path) -> Result<String> {
         // Como o cargo chama: `cargo-deny deny ...`. O `cargo-llvm-cov` só responde assim.
         let subcommand = self.executable.trim_start_matches("cargo-");
-        let output = Cmd::new(path).args([subcommand, "--version"]).read()?;
+        let output = Cmd::new(path)
+            .env_only(VERSION_ENV)
+            .args([subcommand, "--version"])
+            .read()?;
         parse_version(&output)
             .map(str::to_owned)
             .with_context(|| format!("versão não reconhecida em: {output}"))
@@ -391,6 +398,7 @@ mod tests {
             ]
         );
     }
+
     fn tool(name: &str) -> &'static Tool {
         TOOLS.iter().find(|tool| tool.name == name).unwrap()
     }
@@ -517,6 +525,46 @@ mod tests {
         zip.finish()?;
         let path = extract(&archive, "cargo-x.exe", temp.path())?;
         assert_eq!(fs::read(path)?, b"novo");
+        Ok(())
+    }
+
+    /// O teste se chama de novo num processo com uma chave falsa no ambiente, e esse processo
+    /// pede a versão a um programa que grava tudo o que recebeu.
+    #[cfg(unix)]
+    #[test]
+    fn o_programa_baixado_nao_recebe_as_chaves() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        const PROGRAM: &str = "WARDEN_TESTE_PROGRAMA";
+        if let Some(program) = std::env::var_os(PROGRAM) {
+            assert!(std::env::var_os("FALSA_API_KEY").is_some());
+            let version = tool("cargo-deny").reported_version(Path::new(&program))?;
+            assert_eq!(version, "1.2.3");
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let program = temp.path().join("cargo-x");
+        fs::write(
+            &program,
+            "#!/bin/sh\nenv > \"$0.ambiente\"\necho cargo-x 1.2.3\n",
+        )?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+        Cmd::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "setup::tests::o_programa_baixado_nao_recebe_as_chaves",
+            ])
+            .env(PROGRAM, &program)
+            .env("FALSA_API_KEY", "chave-falsa")
+            .run()?;
+        let received = fs::read_to_string(temp.path().join("cargo-x.ambiente"))?;
+        assert!(received.lines().any(|line| line.starts_with("PATH=")));
+        // Só os nomes: numa falha, os valores não vão para o log.
+        let names: Vec<_> = received
+            .lines()
+            .filter_map(|line| Some(line.split_once('=')?.0))
+            .collect();
+        assert!(!names.contains(&"FALSA_API_KEY"), "{names:?}");
         Ok(())
     }
 
