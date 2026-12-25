@@ -293,6 +293,16 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
   });
 
+  it('os marcados já tinham saído da pasta: abre com o aviso normal, sem "0 arquivos limpos"', async () => {
+    const user = userEvent.setup();
+    openBackend(makeImportPreview({ hygiene: DIRTY }), { pack_hygiene_fix: () => [] });
+    renderOpen();
+    await user.click(await screen.findByRole('button', { name: 'Limpar 3 arquivos e abrir' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Meu pack antigo' })).toBeDefined();
+    expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
+    expect(screen.getByText('“Meu pack antigo” está em Meus packs.')).toBeDefined();
+  });
+
   it('abre como diálogo por cima de Meus packs; Cancelar fecha sem escrever nada', async () => {
     const user = userEvent.setup();
     const backend = openBackend(makeImportPreview({ hygiene: DIRTY }));

@@ -81,8 +81,29 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
     const readOnly = data.readOnlyReason !== null;
     const canClean = !readOnly && data.hygiene.length > 0;
 
-    const run = (clean: boolean) => {
-      const paths = clean ? [...selected] : [];
+    const finish = (packId: PackId, title: string) => {
+      showToast({ kind: 'ok', title });
+      openPack(packId);
+    };
+    const opened = t('abrir.feito', { name: data.name });
+
+    const clean = (packId: PackId, paths: string[]) => {
+      fix.mutate(
+        { packId, paths },
+        {
+          onSuccess: (deleted) => {
+            // Vazio: os marcados já tinham saído da pasta e do índice, por outro programa.
+            finish(
+              packId,
+              deleted.length > 0 ? t('abrir.limpos', { count: deleted.length }) : opened,
+            );
+          },
+        },
+      );
+    };
+
+    const run = (withCleanup: boolean) => {
+      const paths = withCleanup ? [...selected] : [];
       importPack.mutate(
         { path: data.path, addControls: addControls && !readOnly },
         {
@@ -97,19 +118,10 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
               });
             }
             if (paths.length === 0) {
-              showToast({ kind: 'ok', title: t('abrir.feito', { name: data.name }) });
-              openPack(pack.id);
+              finish(pack.id, opened);
               return;
             }
-            fix.mutate(
-              { packId: pack.id, paths },
-              {
-                onSuccess: (deleted) => {
-                  showToast({ kind: 'ok', title: t('abrir.limpos', { count: deleted.length }) });
-                  openPack(pack.id);
-                },
-              },
-            );
+            clean(pack.id, paths);
           },
         },
       );
