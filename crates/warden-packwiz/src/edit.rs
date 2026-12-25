@@ -239,7 +239,19 @@ pub fn set_pack_curseforge_project_id(text: &str, project_id: Option<u32>) -> Re
 fn edit(text: &str, change: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<String> {
     let mut doc = parse_document(text)?;
     change(&mut doc)?;
-    Ok(doc.to_string())
+    let edited = doc.to_string();
+    // O `toml_edit` grava `\n` (menos dentro de um texto de várias linhas, que fica como veio).
+    // Num arquivo todo em CRLF, o fim de linha volta, para o histórico mostrar só o que mudou.
+    if is_all_crlf(text) {
+        return Ok(edited.replace("\r\n", "\n").replace('\n', "\r\n"));
+    }
+    Ok(edited)
+}
+
+/// Se o texto tem fim de linha e todos são `\r\n`.
+fn is_all_crlf(text: &str) -> bool {
+    let crlf = text.matches("\r\n").count();
+    crlf > 0 && crlf == text.matches('\n').count()
 }
 
 fn internal(reason: &str) -> Error {
@@ -553,5 +565,33 @@ mod tests {
             "{edited}"
         );
         assert!(set_metafile_side("x = ", &Side::Both).is_err());
+    }
+
+    #[test]
+    fn edicao_mantem_o_fim_de_linha_do_windows() {
+        let crlf = |text: &str| text.replace('\n', "\r\n");
+        let option = ModOption {
+            optional: true,
+            description: "Mapa".to_owned(),
+            default: true,
+        };
+        let edits: [fn(&str, &ModOption) -> Result<String>; 3] = [
+            |text, _| set_metafile_side(text, &Side::Both),
+            |text, _| set_metafile_pin(text, true),
+            |text, option| set_metafile_option(text, Some(option)),
+        ];
+        // Com um texto de várias linhas, que também tem fim de linha.
+        let original = format!("{MODMENU}\n[nota]\ntexto = \"\"\"\num\ndois\"\"\"\n");
+        for edit in edits {
+            let expected = edit(&original, &option).unwrap();
+            assert!(!expected.contains('\r'));
+            assert_eq!(edit(&crlf(&original), &option).unwrap(), crlf(&expected));
+        }
+        // Com fins de linha misturados, o resultado continua em LF.
+        let mixed = original.replacen('\n', "\r\n", 1);
+        assert_eq!(
+            set_metafile_pin(&mixed, true).unwrap(),
+            set_metafile_pin(&original, true).unwrap()
+        );
     }
 }
