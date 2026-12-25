@@ -270,6 +270,30 @@ describe('Configurações → Teste → Java (T21)', () => {
     expect(screen.queryByText('21.0.12.1 · Temurin')).toBeNull();
   });
 
+  it.each([
+    { folders: 1, notice: '1 pasta de Java incompleta apagada.' },
+    { folders: 2, notice: '2 pastas de Java incompletas apagadas.' },
+  ])(
+    'só com pastas incompletas ($folders), o aviso diz que elas foram apagadas',
+    async ({ folders, notice }) => {
+      const user = userEvent.setup();
+      mockBackend({
+        java_runtimes_list: () => overview(java17New, { brokenCount: folders }),
+        java_runtimes_remove_unused: () => overview(java17New),
+      });
+      renderWithProviders(<JavaSettings />);
+      await screen.findByRole('table');
+      await user.click(screen.getByRole('button', { name: 'Remover Javas sem uso' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'Remover os Javas sem uso?' });
+      expect(
+        within(dialog).getByText('As pastas de Java incompletas serão apagadas.'),
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Remover Javas sem uso' }));
+      expect(await screen.findByText(notice)).toBeDefined();
+      expect(screen.queryByText('Nenhum Java sem uso para remover.')).toBeNull();
+    },
+  );
+
   it('sem nada para remover, avisa sem abrir confirmação', async () => {
     const user = userEvent.setup();
     const backend = mockBackend({ java_runtimes_list: () => overview(java17New) });
