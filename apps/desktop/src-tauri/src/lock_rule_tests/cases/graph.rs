@@ -1,4 +1,5 @@
-//! Grafo de dependências, raio-x e proposta de mudar o lado (app-diag-4): leem o pack só do disco. Só o grafo consulta o
+//! Grafo de dependências, raio-x, prévia da busca do culpado e proposta de mudar o lado
+//! (app-diag-4 e app-sessao-culpado-servidor-6): leem o pack só do disco. Só o grafo consulta o
 //! Modrinth, já sem a trava, pelas dependências dos mods sem jar na instância.
 
 use std::fmt::Debug;
@@ -12,6 +13,7 @@ use warden_ai::tools::ToolSource as _;
 use warden_core::PackId;
 
 use crate::ai_tools::PackTools;
+use crate::bisect_session;
 use crate::commands::graph::{dependents_impl, focus_impl, orphans_impl, why_impl};
 use crate::commands::inventory::pack_root;
 use crate::commands::xray::xray_mod_impl;
@@ -70,6 +72,15 @@ pub(crate) async fn xray_mod() -> Result<(), Failure> {
     Ok(())
 }
 
+/// `bisect_plan`: a entrada do grafo da busca (a mesma que a busca monta ao começar).
+pub(crate) async fn bisect_plan() -> Result<(), Failure> {
+    let (_dir, gate, state, pack) = setup().await;
+    let command = async move { bisect_session::plan(&state, pack).await };
+    let plan = no_network(&gate, pack, command).await?.unwrap();
+    assert_eq!(plan.searched, 2);
+    Ok(())
+}
+
 /// A proposta "mudar o lado" da IA.
 pub(crate) async fn proposal_set_side() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup().await;
@@ -113,6 +124,11 @@ mod tests {
     #[tokio::test]
     async fn xray_mod() {
         super::xray_mod().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bisect_plan() {
+        super::bisect_plan().await.unwrap();
     }
 
     #[tokio::test]
