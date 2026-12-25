@@ -3,9 +3,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use warden_core::{
-    CancellationToken, atomic_write, error_chain, remove_file_with_retry, resolve_inside,
+    CancellationToken, TEMP_SUFFIX, atomic_write, error_chain, fault, remove_file_with_retry,
+    rename_with_retry, resolve_inside,
 };
 use warden_packwiz::hygiene::ensure_required_block;
 use warden_packwiz::{PACKWIZIGNORE_FILE, ignore_text};
@@ -18,11 +21,45 @@ enum Change {
     Delete,
 }
 
+/// Acima deste tamanho, um arquivo a apagar não vai para a memória: a transação o renomeia para
+/// um vizinho temporário e só o apaga no fim.
+const LARGE_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Numera os vizinhos temporários dos arquivos grandes apagados neste processo.
+static ASIDE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Como o arquivo estava quando a mudança foi planejada. Sem `Clone`: o conteúdo passa para
+/// [`Before`] sem uma segunda cópia na memória.
+#[derive(PartialEq, Eq)]
+enum Planned {
+    Missing,
+    Bytes(Vec<u8>),
+    /// Arquivo grande a apagar, reconhecido pelo tamanho e pela data.
+    Large {
+        len: u64,
+        modified: SystemTime,
+    },
+}
+
+/// Como devolver um arquivo ao estado anterior.
+enum Before {
+    Missing,
+    Bytes(Vec<u8>),
+    /// O arquivo original, renomeado para este caminho.
+    SetAside(PathBuf),
+}
+
+impl Before {
+    fn read(path: &Path) -> Result<Self> {
+        Ok(read_optional(path)?.map_or(Self::Missing, Self::Bytes))
+    }
+}
+
 /// Plano de mutação. O chamador mantém a trava de escrita do pack até `commit` terminar.
 pub struct PackTransaction {
     root: PathBuf,
     changes: BTreeMap<PathBuf, Change>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    expected: BTreeMap<PathBuf, Planned>,
     #[cfg(test)]
     fail_after: Option<usize>,
 }
@@ -43,7 +80,7 @@ impl PackTransaction {
     /// Planeja escrever bytes em um caminho relativo seguro.
     pub fn write(&mut self, relative: &str, bytes: Vec<u8>) -> Result<()> {
         let path = self.path(relative)?;
-        self.remember(&path)?;
+        self.remember(&path, Planned::read)?;
         self.changes.insert(path, Change::Write(bytes));
         Ok(())
     }
@@ -51,7 +88,9 @@ impl PackTransaction {
     /// Planeja apagar um arquivo relativo seguro.
     pub fn delete(&mut self, relative: &str) -> Result<()> {
         let path = self.path(relative)?;
-        self.remember(&path)?;
+        self.remember(&path, |path| {
+            Planned::large(path).map_or_else(|| Planned::read(path), Ok)
+        })?;
         self.changes.insert(path, Change::Delete);
         Ok(())
     }
@@ -64,12 +103,14 @@ impl PackTransaction {
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))
     }
 
-    fn remember(&mut self, path: &Path) -> Result<()> {
-        if self.expected.contains_key(path) {
-            return Ok(());
+    fn remember(
+        &mut self,
+        path: &Path,
+        current: impl FnOnce(&Path) -> Result<Planned>,
+    ) -> Result<()> {
+        if !self.expected.contains_key(path) {
+            self.expected.insert(path.to_path_buf(), current(path)?);
         }
-        self.expected
-            .insert(path.to_path_buf(), read_optional(path)?);
         Ok(())
     }
 
@@ -94,7 +135,19 @@ impl PackTransaction {
         Ok(())
     }
 
-    /// Confere os bytes planejados, grava cada arquivo, atualiza o índice e reverte em falha.
+    /// Quantos bytes do conteúdo anterior o plano mantém na memória.
+    #[cfg(test)]
+    fn retained_bytes(&self) -> usize {
+        self.expected
+            .values()
+            .map(|planned| match planned {
+                Planned::Bytes(bytes) => bytes.len(),
+                Planned::Missing | Planned::Large { .. } => 0,
+            })
+            .sum()
+    }
+
+    /// Confere o estado planejado, grava cada arquivo, atualiza o índice e reverte em falha.
     pub async fn commit(
         self,
         packwiz: &Packwiz,
@@ -114,7 +167,7 @@ impl PackTransaction {
     ) -> Result<Vec<String>> {
         self.required_block()?;
         for (path, expected) in &self.expected {
-            if &read_optional(path)? != expected {
+            if !expected.still_matches(path)? {
                 return Err(Error::new(
                     Code::PackChangedExternally,
                     path.display().to_string(),
@@ -132,7 +185,7 @@ impl PackTransaction {
             .unwrap_or_else(|| self.root.join("index.toml"));
         let refresh_files = [manifest_path, index_path];
         for path in &refresh_files {
-            previous.insert(path.clone(), read_optional(path)?);
+            previous.insert(path.clone(), Before::read(path)?);
         }
         for (step, (path, change)) in self.changes.iter().enumerate() {
             if let Some(parent) = path.parent() {
@@ -142,12 +195,20 @@ impl PackTransaction {
                     cursor = cursor.parent().unwrap_or(&self.root);
                 }
             }
-            previous.insert(
-                path.clone(),
-                self.expected.get(path).cloned().unwrap_or(None),
-            );
-            touched.push(path.clone());
-            let result = apply(path, change);
+            let before = match self.expected.remove(path) {
+                Some(Planned::Bytes(bytes)) => Ok(Before::Bytes(bytes)),
+                Some(Planned::Large { .. }) => match previous.remove(path) {
+                    // O manifesto e o índice já estão na memória, e o `refresh` pode recriá-los.
+                    Some(read) => Ok(read),
+                    None => set_aside(path).map(Before::SetAside),
+                },
+                Some(Planned::Missing) | None => Ok(Before::Missing),
+            };
+            let result = before.and_then(|before| {
+                previous.insert(path.clone(), before);
+                touched.push(path.clone());
+                apply(path, change)
+            });
             #[cfg(test)]
             let result = result.and_then(|()| {
                 if self.fail_after == Some(step) {
@@ -159,7 +220,7 @@ impl PackTransaction {
             #[cfg(not(test))]
             let _ = step;
             if let Err(error) = result {
-                let not_undone = restore(&self.root, &previous, &touched);
+                let not_undone = restore(&self.root, &mut previous, &touched);
                 remove_created_dirs(&created_dirs);
                 return Err(error.not_undone(&not_undone));
             }
@@ -172,20 +233,50 @@ impl PackTransaction {
             let mut rollback = touched.clone();
             rollback.extend(refresh_files);
             // O que faltar aqui ainda tem a segunda restauração, a que vale para o erro.
-            restore(&self.root, &previous, &rollback);
+            restore(&self.root, &mut previous, &rollback);
             // O erro que interessa é o do primeiro `refresh`; o resultado deste não muda nada,
             // porque a restauração seguinte devolve o índice e o manifesto anteriores.
             let _ = packwiz
                 .refresh(&self.root, false, RunContext::new(cancel))
                 .await;
-            let not_undone = restore(&self.root, &previous, &rollback);
+            let not_undone = restore(&self.root, &mut previous, &rollback);
             remove_created_dirs(&created_dirs);
             return Err(Error::from(error).not_undone(&not_undone));
         }
+        discard_set_aside(&self.root, &previous);
         Ok(touched
             .iter()
             .map(|path| relative_to(&self.root, path))
             .collect())
+    }
+}
+
+impl Planned {
+    fn read(path: &Path) -> Result<Self> {
+        Ok(read_optional(path)?.map_or(Self::Missing, Self::Bytes))
+    }
+
+    /// O arquivo pelo tamanho e pela data, se for grande. `None` também quando o disco não
+    /// responde: quem chama cai na leitura, que devolve o erro.
+    fn large(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() <= LARGE_FILE_BYTES {
+            return None;
+        }
+        Some(Self::Large {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+
+    /// Se o arquivo no disco continua como estava no plano.
+    fn still_matches(&self, path: &Path) -> Result<bool> {
+        if matches!(self, Self::Large { .. })
+            && let Some(current) = Self::large(path)
+        {
+            return Ok(&current == self);
+        }
+        Ok(&Self::read(path)? == self)
     }
 }
 
@@ -215,6 +306,53 @@ fn apply(path: &Path, change: &Change) -> Result<()> {
     }
 }
 
+/// Tira do lugar um arquivo grande a apagar, sem copiar o conteúdo, e devolve o vizinho
+/// temporário. O nome é curto (o original pode já estar no limite do sistema) e nunca o de um
+/// arquivo que existe: a sobra de uma queda pode ser a única cópia do que havia ali. O
+/// `.packwizignore` do pack deixa `*.warden-tmp` fora do índice.
+fn set_aside(path: &Path) -> Result<PathBuf> {
+    let aside = loop {
+        let counter = ASIDE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!(
+            ".warden-delete-{}-{counter}{TEMP_SUFFIX}",
+            std::process::id()
+        );
+        let candidate = path.with_file_name(name);
+        if fs::symlink_metadata(&candidate).is_err() {
+            break candidate;
+        }
+    };
+    rename_with_retry(path, &aside).map_err(|e| {
+        Error::new(
+            Code::Internal,
+            format!("não foi possível apagar {}: {e}", path.display()),
+        )
+    })?;
+    Ok(aside)
+}
+
+/// Devolve ao lugar um arquivo que [`set_aside`] tirou.
+fn return_large(aside: &Path, path: &Path) -> std::io::Result<()> {
+    fault::check("pack_transaction.return_large")?;
+    rename_with_retry(aside, path)
+}
+
+/// Apaga de vez os arquivos grandes, com a mudança já concluída. Falhar aqui não desfaz nada: a
+/// sobra é um `*.warden-tmp`, que não entra no índice.
+fn discard_set_aside(root: &Path, previous: &BTreeMap<PathBuf, Before>) {
+    for before in previous.values() {
+        if let Before::SetAside(aside) = before
+            && let Err(error) = remove_if_present(aside)
+        {
+            tracing::warn!(
+                arquivo = %relative_to(root, aside),
+                erro = %error,
+                "temporário de arquivo grande não apagado"
+            );
+        }
+    }
+}
+
 /// Caminho relativo à pasta do pack, com `/`: o que pode aparecer num erro sem expor a pasta
 /// pessoal.
 fn relative_to(root: &Path, path: &Path) -> String {
@@ -228,18 +366,30 @@ fn relative_to(root: &Path, path: &Path) -> String {
 /// caminhos relativos dos que não voltaram, com o motivo no registro do app.
 fn restore(
     root: &Path,
-    previous: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+    previous: &mut BTreeMap<PathBuf, Before>,
     touched: &[PathBuf],
 ) -> Vec<String> {
     let mut not_undone = Vec::new();
     for path in touched.iter().rev() {
+        let mut relative = relative_to(root, path);
         let restored = match previous.get(path) {
-            Some(Some(bytes)) => atomic_write(path, bytes).map_err(|e| error_chain(&e)),
-            Some(None) => remove_if_present(path).map_err(|e| e.to_string()),
+            Some(Before::Bytes(bytes)) => atomic_write(path, bytes).map_err(|e| error_chain(&e)),
+            Some(Before::Missing) => remove_if_present(path).map_err(|e| e.to_string()),
+            Some(Before::SetAside(aside)) => match return_large(aside, path) {
+                Ok(()) => {
+                    // Já está no lugar: a segunda restauração não tem mais o que devolver.
+                    previous.remove(path);
+                    Ok(())
+                }
+                Err(e) => {
+                    let aside = relative_to(root, aside);
+                    relative = format!("{relative} (o conteúdo ficou em {aside})");
+                    Err(e.to_string())
+                }
+            },
             None => Ok(()),
         };
         if let Err(reason) = restored {
-            let relative = relative_to(root, path);
             tracing::error!(arquivo = %relative, erro = %reason, "arquivo do pack não restaurado");
             not_undone.push(relative);
         }
@@ -269,7 +419,7 @@ fn remove_created_dirs(paths: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
-    use warden_core::{CoreErrorCode, DomainCode, DomainError as _, fault};
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
 
     use super::*;
 
@@ -411,6 +561,121 @@ mod tests {
             assert!(!root.join("b.txt").exists());
             assert!(!root.join(".packwizignore").exists());
             assert!(!root.join(".warden").exists());
+        }
+    }
+
+    /// Grava um arquivo acima de [`LARGE_FILE_BYTES`] e devolve o conteúdo dele.
+    fn write_large(path: &Path) -> Vec<u8> {
+        let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(3 * 1024 * 1024).collect();
+        fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    /// Compara sem `assert_eq!`, que imprimiria megabytes numa falha.
+    fn has_bytes(path: &Path, expected: &[u8]) -> bool {
+        fs::read(path).unwrap() == expected
+    }
+
+    fn temporaries(root: &Path) -> Vec<String> {
+        fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".warden-tmp"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn exclusao_de_arquivo_grande_nao_guarda_o_conteudo_na_memoria() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_large(&root.join("grande.dat"));
+        fs::write(root.join("pequeno.txt"), b"12345").unwrap();
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.delete("grande.dat").unwrap();
+        tx.delete("pequeno.txt").unwrap();
+        assert_eq!(tx.retained_bytes(), 5);
+        let changed = tx.commit_without_refresh().await.unwrap();
+        assert_eq!(changed, [".packwizignore", "grande.dat", "pequeno.txt"]);
+        assert!(!root.join("grande.dat").exists());
+        assert!(!root.join("pequeno.txt").exists());
+        assert_eq!(temporaries(root), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn falha_depois_de_apagar_arquivo_grande_devolve_os_mesmos_bytes() {
+        // A falha logo depois da exclusão e a do `refresh`, que restaura duas vezes.
+        for with_refresh in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut tx = change_a_txt(root);
+            let bytes = write_large(&root.join("grande.dat"));
+            tx.delete("grande.dat").unwrap();
+            let error = if with_refresh {
+                let cli = packwiz_at(root.join("inexistente.exe"), root);
+                tx.commit(&cli, &CancellationToken::new()).await
+            } else {
+                tx.fail_after = Some(2);
+                tx.commit_without_refresh().await
+            }
+            .unwrap_err();
+            assert!(!error.detail.contains("desfazer"), "{}", error.detail);
+            assert!(has_bytes(&root.join("grande.dat"), &bytes));
+            assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"antes");
+            assert_eq!(temporaries(root), Vec::<String>::new());
+        }
+    }
+
+    #[tokio::test]
+    async fn arquivo_grande_que_nao_volta_diz_onde_o_conteudo_ficou() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bytes = write_large(&root.join("grande.dat"));
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.delete("grande.dat").unwrap();
+        tx.fail_after = Some(1);
+        let _armed = fault::arm("pack_transaction.return_large");
+        let error = tx.commit_without_refresh().await.unwrap_err();
+        let kept = temporaries(root);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(
+            error.detail.contains(&format!(
+                "não foi possível desfazer: grande.dat (o conteúdo ficou em {})",
+                kept[0]
+            )),
+            "{}",
+            error.detail
+        );
+        assert!(has_bytes(&root.join(&kept[0]), &bytes));
+    }
+
+    #[tokio::test]
+    async fn arquivo_grande_mudado_por_fora_nao_e_apagado() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut bytes = write_large(&root.join("grande.dat"));
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.delete("grande.dat").unwrap();
+        bytes.push(0);
+        fs::write(root.join("grande.dat"), &bytes).unwrap();
+        let error = tx.commit_without_refresh().await.unwrap_err();
+        assert_eq!(error.code, Code::PackChangedExternally);
+        assert!(has_bytes(&root.join("grande.dat"), &bytes));
+    }
+
+    #[tokio::test]
+    async fn escrever_depois_de_apagar_arquivo_grande_vale_a_escrita() {
+        for fails in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let bytes = write_large(&root.join("grande.dat"));
+            let mut tx = PackTransaction::new(root.to_path_buf());
+            tx.delete("grande.dat").unwrap();
+            tx.write("grande.dat", b"novo".to_vec()).unwrap();
+            tx.fail_after = fails.then_some(1);
+            assert_eq!(tx.commit_without_refresh().await.is_err(), fails);
+            let expected = if fails { bytes } else { b"novo".to_vec() };
+            assert!(has_bytes(&root.join("grande.dat"), &expected));
+            assert_eq!(temporaries(root), Vec::<String>::new());
         }
     }
 

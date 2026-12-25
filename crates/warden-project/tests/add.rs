@@ -31,6 +31,7 @@ use warden_project::search::{
     SourceId, project_versions, search,
 };
 use warden_project::side::SideChoice;
+use warden_project::transaction::PackTransaction;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -1439,4 +1440,34 @@ async fn dependencias_demais_param_no_limite() {
 
     assert_eq!(plan.nodes.len(), 201);
     assert!(!planned(&plan).contains(&"funda"));
+}
+
+/// Um arquivo grande apagado fica ao lado, renomeado, até o fim do `refresh`: ele não pode ir
+/// para o índice nem sobrar no pack.
+#[tokio::test]
+async fn arquivo_grande_apagado_nao_entra_no_indice_nem_sobra_no_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    pack(root, "1.21.1", Loader::Fabric, &[]);
+    write(root, "config/grande.dat", &"x".repeat(2 * 1024 * 1024));
+    write(root, "config/fica.txt", "fica");
+    let Some(cli) = packwiz(root) else { return };
+    refresh(root).await;
+
+    let mut tx = PackTransaction::new(root.to_path_buf());
+    tx.delete("config/grande.dat").unwrap();
+    tx.commit(&cli, &CancellationToken::new()).await.unwrap();
+
+    let index = PackIndex::parse(&fs::read_to_string(root.join("index.toml")).unwrap()).unwrap();
+    // O teste guarda a configuração e o cache do packwiz na raiz do pack.
+    let files: Vec<&str> = (index.value.files.iter())
+        .map(|entry| entry.file.as_str())
+        .filter(|file| file.starts_with("config/"))
+        .collect();
+    assert_eq!(files, ["config/fica.txt"]);
+    let left: Vec<_> = fs::read_dir(root.join("config"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["fica.txt"]);
 }
