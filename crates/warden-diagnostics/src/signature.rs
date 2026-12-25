@@ -486,18 +486,19 @@ static REGISTRY_ELEMENT: LazyLock<Regex> =
 
 /// O primeiro elemento de registro com erro (`registry_element=betterwitchhuts:birch`), quando o
 /// travamento foi a queda ao carregar os registros: sem ele, datapacks e mods diferentes com um
-/// JSON quebrado teriam a mesma assinatura.
+/// JSON quebrado teriam a mesma assinatura. As frases fixas são procuradas no texto cru: quase
+/// todo travamento é de outra causa, e limpar todos os logs só para isso custa caro.
 fn registry_subject(sources: &[LogSource]) -> Option<String> {
-    let failed = sources.iter().any(|source| {
-        source
-            .clean_lines()
-            .iter()
-            .any(|line| line.text.contains(REGISTRY_FAILURE))
-    });
-    if !failed {
+    if !sources
+        .iter()
+        .any(|source| source.contains_raw(REGISTRY_FAILURE))
+    {
         return None;
     }
     sources.iter().find_map(|source| {
+        if !source.contains_raw(REGISTRY_ERRORS) {
+            return None;
+        }
         let lines = source.clean_lines();
         let header = lines
             .iter()
@@ -2967,6 +2968,48 @@ java.lang.ArithmeticException: / by zero
             native_frame(&lines, 3).as_deref(),
             Some("J net.minecraft.client.Foo.bar")
         );
+    }
+
+    /// O cabeçalho de uma queda nativa da JVM com o frame problemático dado.
+    fn native_header(frame: &str) -> String {
+        format!(
+            "#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ff9081c99ee, pid=13332, tid=7876
+#
+# JRE version: OpenJDK Runtime Environment (21.0.7+6) (build 21.0.7+6-LTS)
+# Problematic frame:
+# {frame}
+#
+"
+        )
+    }
+
+    #[test]
+    fn sem_falha_de_registros_a_assinatura_limpa_so_o_log_da_evidencia() {
+        let sources = [
+            source(
+                "logs/latest.log",
+                SourceKind::LatestLog,
+                "[12:00:00] [main/INFO]: oi\n",
+            ),
+            source(
+                "output.log",
+                SourceKind::Output,
+                &native_header("C  [a.dll+0x1]"),
+            ),
+            source(
+                "logs/debug.log",
+                SourceKind::DebugLog,
+                "[12:00:00] [main/INFO]: oi\n",
+            ),
+        ];
+        let analysis = analyze(&sources, &AnalysisContext::default(), None).unwrap();
+        let before = crate::postcrash::sources_cleaned();
+        let found = signature(&analysis, &sources);
+        assert_eq!(found.rule.as_deref(), Some("native.problematic_frame"));
+        assert_eq!(crate::postcrash::sources_cleaned() - before, 1);
     }
 
     #[test]
