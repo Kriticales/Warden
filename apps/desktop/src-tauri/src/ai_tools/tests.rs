@@ -943,6 +943,169 @@ async fn ferramentas_sobre_o_pack_de_verdade() {
     assert!(known.get("turbofix").is_none());
 }
 
+/// Mais que qualquer espera destes testes. Com o relógio pausado ele vence na hora, mas nunca
+/// durante uma leitura de disco (`tokio::task::spawn_blocking`): quem não espera a trava termina
+/// antes dele.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// Primeira metade de uma remoção: o arquivo do Railways sai e o índice ainda o lista.
+fn remove_railways_file(root: &Path) {
+    fs::remove_file(root.join("mods/railways.pw.toml")).unwrap();
+}
+
+/// Segunda metade: o índice sem o Railways.
+fn remove_railways_from_index(root: &Path) {
+    let path = root.join("index.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut index = warden_packwiz::PackIndex::parse(&text).unwrap().value;
+    index
+        .files
+        .retain(|entry| entry.file != "mods/railways.pw.toml");
+    fs::write(path, index.to_toml_string()).unwrap();
+}
+
+/// Uma ferramenta sem argumentos, pedida no meio de uma remoção: ela espera e responde depois.
+async fn call_during_a_removal(name: &str) -> String {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let args = json!({});
+    tokio::time::pause();
+    let writing = setup.state.locks.write(setup.pack).await;
+    remove_railways_file(&setup.root);
+    let mut call = tools.call(name, &args);
+    let early = tokio::time::timeout(WAIT, &mut call).await;
+    assert!(early.is_err(), "não esperou a gravação: {early:?}");
+    remove_railways_from_index(&setup.root);
+    drop(writing);
+    let texts: Vec<String> = call
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.text)
+        .collect();
+    texts.join("\n")
+}
+
+/// app-ia-8: a lista lida no meio de uma gravação trazia o mod removido como inválido.
+#[tokio::test]
+async fn lista_de_mods_espera_a_gravacao_em_curso() {
+    let list = call_during_a_removal("list_mods").await;
+    assert_eq!(list.lines().count(), 2, "{list}");
+    assert!(!list.contains("railways"), "{list}");
+    assert!(!list.contains("situação"), "{list}");
+}
+
+#[tokio::test]
+async fn visao_geral_espera_a_gravacao_em_curso() {
+    let overview = call_during_a_removal("get_pack_overview").await;
+    assert!(overview.contains("Itens: 2 mods,"), "{overview}");
+}
+
+/// O retrato que fica na conversa é a base do aviso "o pack mudou". Uma gravação que entra entre
+/// a visão geral e ele não pode ser vista pela metade.
+#[tokio::test]
+async fn retrato_da_previa_espera_a_gravacao_em_curso() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let preview = || {
+        let request = AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::PackOnly,
+            note: None,
+            mode: None,
+        };
+        Box::pin(preview_impl(&setup.state, setup.pack, request))
+    };
+    // A primeira guarda os modelos e a contagem: a segunda não usa a rede e o relógio pode parar.
+    preview().await.unwrap();
+    tokio::time::pause();
+
+    let locks = &setup.state.locks;
+    let first = locks.write(setup.pack).await;
+    let mut preview = preview();
+    let early = tokio::time::timeout(WAIT, &mut preview).await;
+    assert!(early.is_err(), "a visão geral não esperou: {early:?}");
+    // Entra na fila depois da visão geral, que já espera, e antes do retrato.
+    let mut second = Box::pin(locks.write(setup.pack));
+    assert!(tokio::time::timeout(WAIT, &mut second).await.is_err());
+    drop(first);
+    let second = tokio::select! {
+        biased;
+        early = &mut preview => panic!("o retrato não esperou: {early:?}"),
+        guard = &mut second => guard,
+    };
+    remove_railways_file(&setup.root);
+    let early = tokio::time::timeout(WAIT, &mut preview).await;
+    assert!(early.is_err(), "o retrato não esperou: {early:?}");
+    remove_railways_from_index(&setup.root);
+    drop(second);
+
+    let ready = preview.await.unwrap();
+    let permissions = AiPermissions::default();
+    let id = start_impl(&setup.state, setup.pack, &ready.preview_id, permissions).unwrap();
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert!(!view.pack_changes.any(), "{:?}", view.pack_changes);
+}
+
+/// app-ia-8: com o índice ilegível a lista vinha vazia e os mods "não estavam no pack".
+#[tokio::test]
+async fn indice_ilegivel_e_erro_de_leitura_e_nao_pack_vazio() {
+    const UNREADABLE: &str = "A lista de itens não pôde ser lida";
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let index = setup.root.join("index.toml");
+    let good = fs::read(&index).unwrap();
+    fs::write(&index, "files = [").unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let of_mod = json!({ "mod_id": "create", "query": "NullPointerException" });
+    let mut wrong = Vec::new();
+    for (name, args) in [
+        ("list_mods", json!({})),
+        ("get_mod_details", of_mod.clone()),
+        ("get_dependents", of_mod.clone()),
+        ("why_in_pack", of_mod.clone()),
+        ("get_mod_changelog", of_mod.clone()),
+        ("search_mod_issues", of_mod.clone()),
+        ("get_mixin_report", of_mod.clone()),
+        ("get_mixin_report", json!({})),
+    ] {
+        match tools.call(name, &args).await {
+            Err(message) if message.starts_with(UNREADABLE) => {}
+            other => wrong.push(format!("{name}: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    assert!(tools.known_mods().await.get("create").is_none());
+
+    // A visão geral diz a mesma coisa, sem contar zero mods, e mantém o resto.
+    let overview = tools.call("get_pack_overview", &json!({})).await.unwrap();
+    let text = &overview.items[0].text;
+    assert!(text.contains(UNREADABLE), "{text}");
+    assert!(!text.contains("Itens:"), "{text}");
+    assert!(text.contains("Minecraft 1.20.1, fabric 0.16.10"), "{text}");
+    assert!(text.contains("Nenhum teste"), "{text}");
+
+    // O erro não fica guardado: com o índice de volta, a mesma pergunta lê a lista.
+    fs::write(&index, good).unwrap();
+    let mods = tools.call("list_mods", &json!({})).await.unwrap();
+    assert_eq!(mods.items.len(), 3);
+}
+
+/// f-sculk-6: contar os itens não abre os jars. Os inválidos e os que estão fora do índice contam.
+#[tokio::test]
+async fn visao_geral_conta_os_itens_sem_ler_os_jars() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    fs::write(setup.root.join("mods/create.pw.toml"), "name = [").unwrap();
+    fs::write(setup.root.join("mods/avulso.jar"), "jar").unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let overview = tools.call("get_pack_overview", &json!({})).await.unwrap();
+    let text = &overview.items[0].text;
+    assert!(
+        text.contains("Itens: 4 mods, 0 resource packs, 0 shaders, 0 outros"),
+        "{text}"
+    );
+    assert!(tools.mods.get().is_none(), "leu os jars para contar");
+}
+
 #[tokio::test]
 async fn testador_da_chave_do_gemini() {
     let setup = setup(Box::new(|_, _| unreachable!())).await;

@@ -87,7 +87,7 @@ fn source_of(item: &InventoryItem) -> Result<(SourceId, String), String> {
 async fn item_of(tools: &PackTools<'_>, mod_id: &str) -> Result<InventoryItem, String> {
     tools
         .pack_mods()
-        .await
+        .await?
         .find_item(mod_id)
         .cloned()
         .ok_or_else(|| {

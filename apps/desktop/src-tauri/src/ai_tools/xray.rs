@@ -71,7 +71,7 @@ pub(super) async fn mixin_report(
     if mod_id.is_empty() {
         return pack_overlaps(tools).await;
     }
-    let mods = tools.pack_mods().await;
+    let mods = tools.pack_mods().await?;
     let item = mods.find_item(&mod_id).ok_or_else(|| {
         format!("O mod '{mod_id}' não está no pack; use um id devolvido por list_mods.")
     })?;
@@ -120,7 +120,7 @@ pub(super) async fn mixin_report(
 
 /// Sem `mod_id`: os avisos "alteram o mesmo ponto do jogo" do pack inteiro.
 async fn pack_overlaps(tools: &PackTools<'_>) -> Result<ToolOutput, String> {
-    let mods = tools.pack_mods().await;
+    let mods = tools.pack_mods().await?;
     let items: Vec<_> = mods.items().cloned().collect();
     let loader = {
         let _lock = tools.state.locks.read(tools.pack_id).await;

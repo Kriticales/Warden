@@ -91,7 +91,7 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 
 Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia de mudanças. Só conferem que o caminho existe ou recebem avisos do sistema.
 
-**Leem hoje sem trava, não cumprem a condição e passam a pedi-la:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, lida depois da rede na prévia de publicar; `PackMods::load`, `overview` e o retrato de `preview_impl` da IA.
+**Leem hoje sem trava, não cumprem a condição e passam a pedi-la:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, lida depois da rede na prévia de publicar.
 
 **Para refazer a lista:** em `apps/desktop/src-tauri/src`, fora dos testes, listar as funções que recebem ou calculam a pasta do pack e as que pedem a trava; procurar as leituras (`read_pack`, `read_meta`, `PackRepo::open`, `inventory`, `read_ignored`, `excluded_paths`, `read_jars`, `list_files`, `fs::read`…); subir até **todos** os chamadores, inclusive o que roda depois de a guarda acabar no mesmo comando; e descer nas funções das crates que recebem a pasta. Leitor novo entra com motivo ou passa a pedir a trava. Refeita em 25/12/2026, só por leitura do código.
 
@@ -157,6 +157,7 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - `github_status` abre o cofre do sistema com a trava na mão.
 - Um equivalente que entra pelo Modrinth durante um pedido da CurseForge, com nome e slug diferentes, não é reconhecido; o plano seguinte o acha.
 - "Como o jogador recebe" sem link publicado lê o `pack.toml` antes de exportar e compara com o pack do fim do teste.
+- "Parar" na conversa da IA não interrompe uma ferramenta que já espera a trava: vale quando a gravação em curso termina. A espera é a do disco e do `packwiz refresh`; enquanto publicar não passar para a regra, também a do envio ao GitHub.
 - Uma config editada entre a última cópia e a base da captura entra na comparação com a versão nova.
 - Envio que chegou ao GitHub e perdeu a resposta: a prévia mostra que o GitHub mudou; publicar de novo registra sem reenviar.
 - A busca do culpado retomada depois de o pack mudar usa a lista de itens salva.

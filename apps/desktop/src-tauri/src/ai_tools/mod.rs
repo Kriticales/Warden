@@ -125,8 +125,12 @@ impl<'a> PackTools<'a> {
         lines
     }
 
-    async fn pack_mods(&self) -> &read::PackMods {
-        self.mods.get_or_init(|| read::PackMods::load(self)).await
+    /// A lista de mods da rodada. Pede a trava do pack na primeira vez: quem chama não pode estar
+    /// com ela. O erro não fica guardado, e a próxima ferramenta tenta de novo.
+    async fn pack_mods(&self) -> Result<&read::PackMods, String> {
+        self.mods
+            .get_or_try_init(|| read::PackMods::load(self))
+            .await
     }
 }
 
@@ -157,7 +161,13 @@ impl ToolSource for PackTools<'_> {
     }
 
     async fn known_mods(&self) -> KnownMods {
-        self.pack_mods().await.known()
+        match self.pack_mods().await {
+            Ok(mods) => mods.known(),
+            Err(error) => {
+                tracing::warn!(pack_id = %self.pack_id, %error, "a IA ficou sem a lista de mods");
+                KnownMods::default()
+            }
+        }
     }
 
     async fn check_proposal(&self, change: &ProposalKind) -> Result<ProposalSummary, String> {

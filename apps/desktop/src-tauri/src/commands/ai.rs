@@ -843,16 +843,18 @@ pub(crate) async fn preview_impl(
         .map(str::trim)
         .filter(|note| !note.is_empty())
         .map(|note| note.chars().take(MAX_QUESTION_CHARS).collect::<String>());
-    let tools = PackTools::new(state, pack_id, root.clone(), None);
+    let tools = PackTools::new(state, pack_id, root, None);
     let built = initial::build(&tools, request.symptom, subject, note.as_deref()).await?;
     let client = state.ai.client(provider, key)?;
     let base = base_tokens(state, client.as_ref(), &model).await;
     let bytes = u64::try_from(built.text.len()).unwrap_or(u64::MAX);
+    // A base do aviso "o pack mudou": não pode sair de uma gravação pela metade.
     let snapshot = {
-        let root = root.clone();
-        tauri::async_runtime::spawn_blocking(move || initial::snapshot(&root))
+        let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
+        tokio::task::spawn_blocking(move || initial::snapshot(&root))
             .await
-            .unwrap_or_default()
+            .map_err(|error| AppError::internal(format!("ler o retrato do pack: {error}")))?
     };
     let preview_id = new_id();
     let view = AiPreview {

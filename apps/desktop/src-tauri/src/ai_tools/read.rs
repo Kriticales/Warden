@@ -7,7 +7,7 @@
 //! saem uma linha por item (`#L<n>`), para o selo de evidência levar à linha. Tudo passa pelo
 //! [`Redactor`](warden_diagnostics::Redactor) do pack antes de sair.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -16,10 +16,13 @@ use warden_ai::tools::{KnownMod, KnownMods, ToolItem, ToolOutput};
 use warden_instance::InstanceDirs;
 use warden_jarmeta::JarMetadata;
 use warden_project::configs::ConfigOrigin;
-use warden_project::inventory::{InventoryItem, ItemKind, ItemState};
+use warden_project::inventory::{
+    InventoryItem, ItemKind, ItemState, enrich_inventory, read_inventory,
+};
 use warden_versioning::Snapshot;
 
 use super::{LINK_SESSION, LOCAL_FILE_SESSION, PackTools};
+use crate::commands::inventory::pack_root;
 use crate::error::AppError;
 use crate::test_session::TestSessionSummary;
 
@@ -42,10 +45,9 @@ pub(super) struct ModEntry {
 }
 
 /// Os mods do pack, lidos uma vez por rodada.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct PackMods {
     entries: Vec<ModEntry>,
-    error: Option<String>,
 }
 
 /// `mods/create.pw.toml` → `create`; `mods/foo-1.0.jar` → `foo-1.0`.
@@ -62,53 +64,55 @@ pub(crate) fn slug_of(path: &str) -> String {
     }
 }
 
-impl PackMods {
-    pub(super) async fn load(tools: &PackTools<'_>) -> Self {
-        let inventory =
-            match warden_project::inventory::inventory(&tools.root, Some(&tools.state.modrinth))
-                .await
-            {
-                Ok(inventory) => inventory,
-                Err(error) => {
-                    return Self {
-                        entries: Vec::new(),
-                        error: Some(error.to_string()),
-                    };
-                }
-            };
-        let game_dir = InstanceDirs::for_pack(&tools.state.paths, tools.pack_id).game_dir;
-        let root = tools.root.clone();
-        let items = inventory.items;
-        tauri::async_runtime::spawn_blocking(move || {
-            let paths: Vec<(usize, std::path::PathBuf)> = items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
-                .filter_map(|(index, item)| {
-                    let places = crate::commands::graph::jar_locations(item, &root, &game_dir);
-                    crate::commands::graph::existing(&places)
-                        .map(|(path, ..)| (index, path.clone()))
-                })
-                .collect();
-            let mut jars: Vec<Option<JarMetadata>> = vec![None; items.len()];
-            for (index, meta) in crate::commands::graph::read_jars(paths) {
-                jars[index] = Some(meta);
-            }
-            Self {
-                entries: items
-                    .into_iter()
-                    .zip(jars)
-                    .map(|(item, jar)| ModEntry {
-                        slug: slug_of(&item.path),
-                        item,
-                        jar,
-                    })
-                    .collect(),
-                error: None,
-            }
+/// O que cada item declara no jar dele, na ordem dos itens (`None`: não é mod ou o jar não está
+/// neste computador).
+fn jars_of(items: &[InventoryItem], root: &Path, game_dir: &Path) -> Vec<Option<JarMetadata>> {
+    let paths = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
+        .filter_map(|(index, item)| {
+            let places = crate::commands::graph::jar_locations(item, root, game_dir);
+            crate::commands::graph::existing(&places).map(|(path, ..)| (index, path.clone()))
         })
-        .await
-        .unwrap_or_default()
+        .collect();
+    let mut jars: HashMap<usize, JarMetadata> = crate::commands::graph::read_jars(paths)
+        .into_iter()
+        .collect();
+    (0..items.len()).map(|index| jars.remove(&index)).collect()
+}
+
+impl PackMods {
+    /// Lê a lista e os jars com a trava do pack, solta e só então completa os itens no Modrinth.
+    pub(super) async fn load(tools: &PackTools<'_>) -> Result<Self, String> {
+        let (mut inventory, jars) = {
+            let _lock = tools.state.locks.read(tools.pack_id).await;
+            let root = pack_root(tools.state, tools.pack_id).map_err(|error| failed(&error))?;
+            let game_dir = InstanceDirs::for_pack(&tools.state.paths, tools.pack_id).game_dir;
+            tokio::task::spawn_blocking(move || {
+                let inventory = read_inventory(&root).map_err(unreadable_list)?;
+                if let Some(error) = &inventory.index_error {
+                    return Err(unreadable_list(error));
+                }
+                let jars = jars_of(&inventory.items, &root, &game_dir);
+                Ok((inventory, jars))
+            })
+            .await
+            .map_err(unreadable_list)??
+        };
+        // Só preenche campos dos itens: a ordem, a mesma dos jars, não muda.
+        enrich_inventory(&mut inventory, &tools.state.modrinth).await;
+        let entries = inventory
+            .items
+            .into_iter()
+            .zip(jars)
+            .map(|(item, jar)| ModEntry {
+                slug: slug_of(&item.path),
+                item,
+                jar,
+            })
+            .collect();
+        Ok(Self { entries })
     }
 
     pub(super) fn known(&self) -> KnownMods {
@@ -260,15 +264,39 @@ fn game(items: Vec<ToolItem>) -> ToolOutput {
     }
 }
 
+fn unreadable_list(error: impl std::fmt::Display) -> String {
+    format!("A lista de itens não pôde ser lida: {error}")
+}
+
+/// Conta os itens pelo inventário do disco: não abre os jars nem usa a rede.
 async fn overview(tools: &PackTools<'_>) -> Result<ToolOutput, String> {
-    let root = tools.root.clone();
-    let pack = tauri::async_runtime::spawn_blocking(move || warden_packwiz::read_pack(&root))
+    let (manifest, inventory) = {
+        let _lock = tools.state.locks.read(tools.pack_id).await;
+        let root = pack_root(tools.state, tools.pack_id).map_err(|error| failed(&error))?;
+        tokio::task::spawn_blocking(move || {
+            let manifest = warden_packwiz::read_manifest(&root)
+                .map_err(|error| error.to_string())?
+                .value;
+            let inventory = read_inventory(&root).map_err(|error| error.to_string())?;
+            Ok::<_, String>((manifest, inventory))
+        })
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    let manifest = &pack.pack.value;
-    let mods = tools.pack_mods().await;
-    let count = |kind: ItemKind| mods.entries.iter().filter(|e| e.item.kind == kind).count();
+        .map_err(|error| error.to_string())??
+    };
+    let count = |kind: ItemKind| {
+        let of_kind = inventory.items.iter().filter(|item| item.kind == kind);
+        of_kind.count()
+    };
+    let items = match &inventory.index_error {
+        Some(error) => unreadable_list(error),
+        None => format!(
+            "Itens: {} mods, {} resource packs, {} shaders, {} outros",
+            count(ItemKind::Mod),
+            count(ItemKind::ResourcePack),
+            count(ItemKind::Shader),
+            count(ItemKind::Other),
+        ),
+    };
     let loaders: Vec<String> = manifest
         .loaders()
         .into_iter()
@@ -293,17 +321,8 @@ async fn overview(tools: &PackTools<'_>) -> Result<ToolOutput, String> {
                 format!(", {}", loaders.join(", "))
             }
         ),
-        format!(
-            "Itens: {} mods, {} resource packs, {} shaders, {} outros",
-            count(ItemKind::Mod),
-            count(ItemKind::ResourcePack),
-            count(ItemKind::Shader),
-            count(ItemKind::Other),
-        ),
+        items,
     ];
-    if let Some(error) = &mods.error {
-        lines.push(format!("A lista de itens não pôde ser lida: {error}"));
-    }
     let sessions = sessions(tools)?;
     match sessions.first() {
         Some(last) => {
@@ -324,10 +343,7 @@ async fn overview(tools: &PackTools<'_>) -> Result<ToolOutput, String> {
 }
 
 async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, String> {
-    let mods = tools.pack_mods().await;
-    if let Some(error) = &mods.error {
-        return Err(format!("A lista de itens não pôde ser lida: {error}"));
-    }
+    let mods = tools.pack_mods().await?;
     let filter = filter.to_lowercase();
     Ok(plain(
         mods.entries
@@ -343,7 +359,7 @@ async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, St
 }
 
 async fn mod_details(tools: &PackTools<'_>, id: &str) -> Result<ToolOutput, String> {
-    let mods = tools.pack_mods().await;
+    let mods = tools.pack_mods().await?;
     let entry = mods
         .find(id)
         .ok_or_else(|| format!("O mod '{id}' não está no pack."))?;
@@ -809,7 +825,7 @@ async fn diff(tools: &PackTools<'_>, from: &str, to: &str) -> Result<ToolOutput,
 }
 
 async fn graph(tools: &PackTools<'_>, id: &str, dependents: bool) -> Result<ToolOutput, String> {
-    let mods = tools.pack_mods().await;
+    let mods = tools.pack_mods().await?;
     let entry = mods
         .find(id)
         .ok_or_else(|| format!("O mod '{id}' não está no pack."))?;

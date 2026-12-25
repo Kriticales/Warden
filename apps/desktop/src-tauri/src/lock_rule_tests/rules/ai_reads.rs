@@ -1,7 +1,7 @@
 //! As conversas da IA com pack e as ferramentas de leitura dela. As ferramentas `propose_*` estão
 //! nas linhas `proposal:`.
 
-use crate::lock_rule_tests::{Phase, Row, Rule};
+use crate::lock_rule_tests::{Phase, Proof, Row, Rule, case};
 
 pub(super) const ROWS: &[Row] = &[
     (
@@ -15,31 +15,16 @@ pub(super) const ROWS: &[Row] = &[
     (
         "ai_conversation_preview",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-                package: "leituras-da-ia",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "chamar o provedor de IA, sem a trava; falta o caso",
-                package: "leituras-da-ia",
-                failing: None,
-            },
+            Phase::Proven(case!(ai_reads::conversation_preview_models)),
+            Phase::Proven(case!(ai_reads::conversation_preview_tokens)),
         ]),
     ),
     (
         "ai_conversation_run",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-                package: "leituras-da-ia",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "chamar o provedor de IA, sem a trava; falta o caso",
-                package: "leituras-da-ia",
-                failing: None,
-            },
+            Phase::Proven(case!(ai_reads::conversation_run_tokens)),
+            Phase::Proven(case!(ai_reads::conversation_run_reply)),
+            Phase::Proven(case!(ai_reads::conversation_run_cited_mods)),
         ]),
     ),
     (
@@ -56,11 +41,7 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "tool:diff_versions",
-        Rule::Phases(&[Phase::Pending {
-            phase: "buscar os nomes no Modrinth, já sem a trava; falta o caso",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::Phases(&[Phase::Proven(case!(ai_reads::diff_versions))]),
     ),
     (
         "tool:get_bisect_result",
@@ -73,16 +54,8 @@ pub(super) const ROWS: &[Row] = &[
     (
         "tool:get_dependents",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-                package: "leituras-da-ia",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "consultar as dependências no Modrinth, já sem a trava; falta o caso",
-                package: "leituras-da-ia",
-                failing: None,
-            },
+            Phase::Proven(case!(ai_reads::get_dependents)),
+            Phase::Proven(case!(graph::graph_dependents)),
         ]),
     ),
     (
@@ -95,59 +68,40 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "tool:get_mixin_report",
-        Rule::Phases(&[Phase::Pending {
-            phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::Phases(&[Phase::Proven(case!(ai_reads::get_mixin_report))]),
     ),
     (
         "tool:get_mod_details",
-        Rule::Phases(&[Phase::Pending {
-            phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::Phases(&[Phase::Proven(case!(ai_reads::get_mod_details))]),
     ),
     (
         "tool:get_pack_overview",
-        Rule::Phases(&[Phase::Pending {
-            phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoNetwork {
+            reason: "conta os itens pelo inventário do disco",
+            proof: Proof::Case(case!(ai_reads::get_pack_overview)),
+        },
     ),
     (
         "tool:get_performance_profile",
-        Rule::Phases(&[Phase::Pending {
-            phase: "nenhuma: só disco; falta conferir",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoLock("lê só as sessões de teste, nos dados do Warden"),
     ),
     (
         "tool:get_session",
-        Rule::Phases(&[Phase::Pending {
-            phase: "nenhuma: só disco; falta conferir",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoNetwork {
+            reason: "a análise do travamento lê o pack e a sessão do disco",
+            proof: Proof::Case(case!(ai_reads::get_session)),
+        },
     ),
     (
         "tool:get_test_performance",
-        Rule::Phases(&[Phase::Pending {
-            phase: "nenhuma: só disco; falta conferir",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoLock("lê as versões salvas do git sem a trava (ADR-0078, item 6)"),
     ),
     (
         "tool:list_mods",
-        Rule::Phases(&[Phase::Pending {
-            phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::Phases(&[
+            Phase::Proven(case!(ai_reads::list_mods)),
+            Phase::Proven(case!(ai_reads::list_mods_versions)),
+        ]),
     ),
     (
         "tool:list_sessions",
@@ -155,11 +109,10 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "tool:read_config",
-        Rule::Phases(&[Phase::Pending {
-            phase: "nenhuma: só disco; falta conferir",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoNetwork {
+            reason: "lê a config do disco",
+            proof: Proof::Case(case!(ai_reads::read_config)),
+        },
     ),
     (
         "tool:read_log",
@@ -167,11 +120,10 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "tool:search_configs",
-        Rule::Phases(&[Phase::Pending {
-            phase: "nenhuma: só disco; falta conferir",
-            package: "leituras-da-ia",
-            failing: None,
-        }]),
+        Rule::NoNetwork {
+            reason: "lê as configs do disco",
+            proof: Proof::Case(case!(ai_reads::search_configs)),
+        },
     ),
     (
         "tool:search_log",
@@ -180,31 +132,16 @@ pub(super) const ROWS: &[Row] = &[
     (
         "tool:search_mod_issues",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-                package: "leituras-da-ia",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "ler a página do mod e buscar no GitHub, sem a trava; falta o caso",
-                package: "leituras-da-ia",
-                failing: None,
-            },
+            Phase::Proven(case!(ai_reads::search_mod_issues)),
+            Phase::Proven(case!(ai_reads::search_mod_issues_page)),
+            Phase::Proven(case!(ai_reads::search_mod_issues_github)),
         ]),
     ),
     (
         "tool:why_in_pack",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "completar os itens no Modrinth, sem a trava; falta ler o pack com ela",
-                package: "leituras-da-ia",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "consultar as dependências no Modrinth, já sem a trava; falta o caso",
-                package: "leituras-da-ia",
-                failing: None,
-            },
+            Phase::Proven(case!(ai_reads::why_in_pack)),
+            Phase::Proven(case!(graph::graph_why_in_pack)),
         ]),
     ),
 ];
