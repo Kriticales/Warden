@@ -21,7 +21,7 @@
 //! O modo "como o jogador recebe" (L-07) troca os passos 2 e 3 pela instalação do zero pelo
 //! link do pack numa instância limpa ([`as_player`]); o resto é o mesmo.
 
-mod as_player;
+pub(crate) mod as_player;
 mod console;
 mod fake;
 mod launch_plan;

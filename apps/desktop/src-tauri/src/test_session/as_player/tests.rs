@@ -10,6 +10,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::poll_fn;
+use std::pin::{Pin, pin};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use warden_instance::player_install::{PlayerItemKind, PlayerSource};
@@ -24,11 +27,12 @@ use warden_core::PackId;
 use warden_launcher::{EngineDirs, PortableMcEngine};
 
 use super::super::tests::{
-    Seen, class_dir, java, java_major, spawn_test, wait_running, write_pack,
+    Seen, class_dir, java, java_major, register, sink, spawn_test, wait_running, write_pack,
 };
 use super::*;
 use crate::error::ErrorCode;
 use crate::events::{GamePhase, OperationEvent};
+use crate::operations::{OperationHandle, OperationState};
 use crate::state::AppState;
 use crate::state::tests::test_state;
 use crate::test_session::fake::FakeGame;
@@ -38,7 +42,7 @@ use crate::test_session::{TestMode, TestRequest, TestSessions, session_dir, sess
 const NO_INTERNET: [&str; 2] = ["-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=9"];
 
 /// O repositório simulado.
-const REPO: &str = "dono/vale";
+pub(crate) const REPO: &str = "dono/vale";
 
 /// Os jars do `cargo xtask installer` (`externals.json`).
 fn installer_jars() -> Option<(PathBuf, PathBuf)> {
@@ -85,6 +89,56 @@ fn metafile(server: &MockServer, name: &str, file: &str, side: &str, extra: &str
         "name = \"{name}\"\nfilename = \"{file}\"\nside = \"{side}\"\n\n[download]\nurl = \"{}/files/{file}\"\nhash-format = \"sha256\"\nhash = \"{}\"\n{extra}",
         server.uri(),
         sha256_hex(file.as_bytes())
+    )
+}
+
+/// A versão 1.0.0 salva, final e publicada com os arquivos de `tree` (a linha de publicação
+/// local).
+pub(crate) fn publish(root: &Path, tree: &PublishTree) {
+    let identity = Identity::for_pack("Autor", None);
+    let repo = PackRepo::init(root, InitialPoint::Created, &identity, Moment::now_utc()).unwrap();
+    fs::write(root.join("README.md"), "Vale\n").unwrap();
+    repo.save_version(&SaveVersion {
+        version: "1.0.0",
+        tag_message: "## 1.0.0\n",
+        identity: &identity,
+        when: Moment::now_utc(),
+        mark_final: true,
+    })
+    .unwrap();
+    let prepared = repo
+        .prepare_publication(&PublishRequest {
+            version: "1.0.0",
+            tree,
+            notes: "",
+            pack_name: "Vale de Teste",
+            identity: &identity,
+            when: Moment::now_utc(),
+        })
+        .unwrap();
+    repo.record_publication(&prepared).unwrap();
+}
+
+/// O repositório [`REPO`] ligado ao pack.
+pub(crate) fn link_repository(state: &AppState, pack: PackId) {
+    let (owner, name) = REPO.split_once('/').unwrap();
+    let link = serde_json::json!({ "owner": owner, "name": name, "private": false });
+    state.packs.set_extra(pack, "github", Some(link)).unwrap();
+}
+
+/// O Java do computador e os jars do instalador (`(nome, bytes)`). Falha se faltarem: os casos da
+/// trava do pack não pulam.
+pub(crate) fn real_installer() -> (PathBuf, [(&'static str, Vec<u8>); 2]) {
+    let java = java().expect("falta o Java: defina WARDEN_TEST_JAVA ou JAVA_HOME");
+    let (bootstrap, installer) =
+        installer_jars().expect("faltam os jars do instalador: rode `cargo xtask installer`");
+    let jars = [
+        (warden_instance::BOOTSTRAP.file_name, bootstrap),
+        (warden_instance::INSTALLER.file_name, installer),
+    ];
+    (
+        java,
+        jars.map(|(name, path)| (name, fs::read(path).unwrap())),
     )
 }
 
@@ -172,20 +226,12 @@ impl Ctx {
             "[player-tools]\ncrash-assistant = \"mods/crash.pw.toml\"\n",
         )
         .unwrap();
-        let mut extra = BTreeMap::new();
-        if published {
-            let (owner, name) = REPO.split_once('/').unwrap();
-            extra.insert(
-                "github".to_owned(),
-                serde_json::json!({ "owner": owner, "name": name, "private": false }),
-            );
-        }
         let record = PackRecord {
             id: PackId::new(),
             name: "Vale de Teste".into(),
             path: root.clone(),
             last_test: None,
-            extra,
+            extra: BTreeMap::new(),
         };
         let pack = record.id;
         state.packs.insert(record).unwrap();
@@ -197,7 +243,8 @@ impl Ctx {
             pack,
         };
         if published {
-            ctx.publish();
+            link_repository(&ctx.state, pack);
+            publish(&ctx.root, &ctx.tree());
         }
         Some(ctx)
     }
@@ -205,51 +252,18 @@ impl Ctx {
     /// Os arquivos do pack que vão para o GitHub (sem `.warden/` e sem o arquivo do jogo
     /// simulado).
     fn tree(&self) -> PublishTree {
-        let mut tree = PublishTree::new();
-        for path in [
+        let paths = [
             "pack.toml",
             "index.toml",
             "config/sodium.json",
             "mods/sodium.pw.toml",
             "mods/crash.pw.toml",
             "mods/zoom.pw.toml",
-        ] {
-            tree.insert(path.to_owned(), fs::read(self.root.join(path)).unwrap());
-        }
-        tree
-    }
-
-    /// A versão 1.0.0 salva, final e publicada (a linha de publicação local).
-    fn publish(&self) {
-        let identity = Identity::for_pack("Autor", None);
-        let repo = PackRepo::init(
-            &self.root,
-            InitialPoint::Created,
-            &identity,
-            Moment::now_utc(),
-        )
-        .unwrap();
-        fs::write(self.root.join("README.md"), "Vale\n").unwrap();
-        repo.save_version(&SaveVersion {
-            version: "1.0.0",
-            tag_message: "## 1.0.0\n",
-            identity: &identity,
-            when: Moment::now_utc(),
-            mark_final: true,
-        })
-        .unwrap();
-        let tree = self.tree();
-        let prepared = repo
-            .prepare_publication(&PublishRequest {
-                version: "1.0.0",
-                tree: &tree,
-                notes: "",
-                pack_name: "Vale de Teste",
-                identity: &identity,
-                when: Moment::now_utc(),
-            })
-            .unwrap();
-        repo.record_publication(&prepared).unwrap();
+        ];
+        paths
+            .into_iter()
+            .map(|path| (path.to_owned(), fs::read(self.root.join(path)).unwrap()))
+            .collect()
     }
 
     /// O `raw` simulado entrega `tree`.
@@ -564,4 +578,115 @@ fn bloqueados_sem_lugar_viram_erro_com_os_nomes() {
     ]);
     assert_eq!(error.params["count"], "2");
     assert_eq!(error.params["names"], "culling.jar, b.jar");
+}
+
+/// O pack registrado e ligado ao repositório, sem Java nem instalador: para os passos do teste que
+/// só leem o pack.
+struct Reading {
+    _dir: tempfile::TempDir,
+    state: AppState,
+    pack: PackId,
+    root: PathBuf,
+    operation: OperationHandle,
+}
+
+impl Reading {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let root = dir.path().join("pack");
+        write_pack(&root, &[("config/a.txt", b"1\n")], "");
+        let pack = register(&state, &root);
+        link_repository(&state, pack);
+        let operation = state
+            .operations
+            .start(crate::test_session::TEST_START, Some(pack), true);
+        Self {
+            _dir: dir,
+            state,
+            pack,
+            root,
+            operation,
+        }
+    }
+
+    fn runner(&self) -> Runner<'_> {
+        Runner {
+            state: &self.state,
+            pack_id: self.pack,
+            request: TestRequest::default(),
+            profile: crate::test_profiles::resolve(&self.state, self.pack, None).unwrap(),
+            sink: sink().0,
+            handle: &self.operation,
+        }
+    }
+
+    /// Dá um passo em `reading` e confere que ela parou na fila da trava do pack.
+    async fn assert_queued<T>(&self, mut reading: Pin<&mut impl Future<Output = T>>) {
+        poll_fn(|cx| Poll::Ready(assert!(reading.as_mut().poll(cx).is_pending()))).await;
+        let operation = self.state.operations.get(self.operation.id()).unwrap();
+        assert_eq!(
+            operation.state,
+            OperationState::WaitingForLock,
+            "leu o pack sem esperar a gravação em curso"
+        );
+    }
+}
+
+/// A publicação testada fica na sessão: a origem espera a gravação em curso e a vê inteira.
+#[tokio::test]
+async fn a_origem_espera_a_gravacao_em_curso_no_pack() {
+    let ctx = Reading::new();
+    let runner = ctx.runner();
+    let writing = ctx.state.locks.write(ctx.pack).await;
+    let mut origin = pin!(runner.origin());
+    ctx.assert_queued(origin.as_mut()).await;
+
+    let tree = ["pack.toml", "index.toml"]
+        .map(|name| (name.to_owned(), fs::read(ctx.root.join(name)).unwrap()));
+    publish(&ctx.root, &tree.into());
+    drop(writing);
+    match origin.await.unwrap().source {
+        PlayerSource::Published { version, .. } => assert_eq!(version.as_deref(), Some("1.0.0")),
+        PlayerSource::Local => panic!("a publicação terminou antes da leitura"),
+    }
+}
+
+/// O resultado fica na sessão: a comparação espera a gravação em curso, com o índice pela metade.
+#[tokio::test]
+async fn a_comparacao_espera_a_gravacao_em_curso_no_pack() {
+    let ctx = Reading::new();
+    let runner = ctx.runner();
+    let index = ctx.root.join("index.toml");
+    let whole = fs::read(&index).unwrap();
+    let writing = ctx.state.locks.write(ctx.pack).await;
+    fs::write(&index, "[[files").unwrap();
+    let installed = Installed {
+        received: Received::default(),
+        blocked: Vec::new(),
+    };
+    let game_dir = ctx.root.join("../jogo");
+    let mut report = pin!(runner.report(game_dir, installed, PlayerSource::Local, None, None));
+    ctx.assert_queued(report.as_mut()).await;
+
+    fs::write(&index, whole).unwrap();
+    drop(writing);
+    let report = report.await.unwrap();
+    let missing: Vec<&str> = report.items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(missing, ["config/a.txt"]);
+}
+
+/// Cancelar o teste encerra na hora a espera pela trava antes da exportação.
+#[tokio::test]
+async fn cancelar_encerra_a_espera_da_exportacao() {
+    let ctx = Reading::new();
+    let runner = ctx.runner();
+    let _writing = ctx.state.locks.write(ctx.pack).await;
+    ctx.state.operations.cancel(ctx.operation.id()).unwrap();
+    let staging = ctx.root.join("../saida");
+    let error = tokio::time::timeout(Duration::from_secs(10), runner.export_now(&staging))
+        .await
+        .expect("a exportação continuou na fila depois de cancelada")
+        .unwrap_err();
+    assert!(error.is_cancelled(), "{error:?}");
 }

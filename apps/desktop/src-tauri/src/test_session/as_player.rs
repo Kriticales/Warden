@@ -44,7 +44,9 @@ use super::{
     Moment, Prepared, Runner, TestSessionSummary, blocking, game_spec, materialize_sources,
     read_pack_info,
 };
+use crate::commands::inventory::pack_root;
 use crate::error::{AppError, AppErrorCode};
+use crate::locks::PackReadGuard;
 use crate::test_hooks::{ExitContext, HookContext, TestHooks};
 
 /// Em build de debug, troca a URL do Release de onde vêm os jars do instalador (servidor de
@@ -99,6 +101,15 @@ impl PlayerConfig {
     }
 }
 
+#[cfg(test)]
+impl super::TestSessions {
+    /// O mesmo, com o link do pack publicado em `base` no lugar do `raw.githubusercontent.com`.
+    pub(crate) fn with_raw_base(mut self, base: Url) -> Self {
+        self.player.raw_base = Some(base);
+        self
+    }
+}
+
 /// De onde o jogador recebe o pack.
 struct Origin {
     source: PlayerSource,
@@ -148,7 +159,7 @@ struct Installed {
 
 impl Runner<'_> {
     pub(super) async fn run_as_player(&self) -> Result<TestSessionSummary, AppError> {
-        let pack_root = crate::commands::inventory::pack_root(self.state, self.pack_id)?;
+        let pack_root = pack_root(self.state, self.pack_id)?;
         let mut hooks = crate::test_hooks::registered();
         hooks.retain(|hook| hook.name() != "capture");
         let tmp = self.state.paths.tmp_dir();
@@ -224,7 +235,7 @@ impl Runner<'_> {
         dirs: &InstanceDirs,
         work_dir: PathBuf,
     ) -> Result<Receipt, AppError> {
-        let origin = self.origin(pack_root).await?;
+        let origin = self.origin().await?;
         let pack_toml = if let Some(link) = &origin.link {
             self.fetch_pack_toml(link).await?
         } else {
@@ -251,7 +262,7 @@ impl Runner<'_> {
                 _server: None,
                 _staging: None,
             },
-            None => self.serve_export(pack_root).await?,
+            None => self.serve_export().await?,
         };
         let installed = self
             .install(pack_root, dirs, &java.java, &served.link, work_dir)
@@ -260,24 +271,15 @@ impl Runner<'_> {
 
         let received_version =
             Some(manifest.version.trim().to_owned()).filter(|version| !version.is_empty());
-        let report = {
-            let (root, game_dir) = (pack_root.to_path_buf(), dirs.game_dir.clone());
-            let (source, published) = (origin.source, origin.published_sha256);
-            let version = received_version.clone();
-            blocking(move || {
-                compare(&CompareInput {
-                    pack_root: &root,
-                    game_dir: &game_dir,
-                    received: &installed.received,
-                    blocked: &installed.blocked,
-                    source,
-                    received_version: version,
-                    published_sha256: published,
-                })
-                .map_err(|error| AppError::from_domain(&error))
-            })
-            .await?
-        };
+        let report = self
+            .report(
+                dirs.game_dir.clone(),
+                installed,
+                origin.source,
+                received_version.clone(),
+                origin.published_sha256,
+            )
+            .await?;
         if report.outdated {
             self.handle
                 .warn(AppError::new(AppErrorCode::TestPlayerOldVersion));
@@ -299,25 +301,44 @@ impl Runner<'_> {
         })
     }
 
+    /// A trava de leitura do pack, com a espera cancelável.
+    async fn read_pack(&self) -> Result<PackReadGuard, AppError> {
+        let locks = &self.state.locks;
+        locks.read_cancellable(self.pack_id, self.handle).await
+    }
+
+    /// O que o jogador recebeu × o pack do Warden. O resultado fica na sessão: uma gravação em
+    /// curso no pack termina antes.
+    async fn report(
+        &self,
+        game_dir: PathBuf,
+        installed: Installed,
+        source: PlayerSource,
+        received_version: Option<String>,
+        published_sha256: Option<String>,
+    ) -> Result<PlayerReport, AppError> {
+        let _lock = self.read_pack().await?;
+        let root = pack_root(self.state, self.pack_id)?;
+        blocking(move || {
+            compare(&CompareInput {
+                pack_root: &root,
+                game_dir: &game_dir,
+                received: &installed.received,
+                blocked: &installed.blocked,
+                source,
+                received_version,
+                published_sha256,
+            })
+            .map_err(|error| AppError::from_domain(&error))
+        })
+        .await
+    }
+
     /// O link do pack publicado ou, sem publicação (ou com o repositório privado, cujo link não
     /// abre para os jogadores), o aviso de que o pack exportado agora vai ser servido aqui.
-    async fn origin(&self, pack_root: &Path) -> Result<Origin, AppError> {
+    async fn origin(&self) -> Result<Origin, AppError> {
         let link = crate::commands::github::stored_link(self.state, self.pack_id)?;
-        let root = pack_root.to_path_buf();
-        let published = blocking(move || {
-            // Sem histórico de versões, não há publicação.
-            let Ok(repo) = PackRepo::open(&root) else {
-                return Ok(None);
-            };
-            let version = repo
-                .last_published()
-                .map_err(|error| AppError::from_domain(&error))?;
-            let pack_toml = repo
-                .published_file("pack.toml")
-                .map_err(|error| AppError::from_domain(&error))?;
-            Ok(version.zip(pack_toml))
-        })
-        .await?;
+        let published = self.published().await?;
         if let (Some(link), Some((version, pack_toml))) = (link.filter(|l| !l.private), published) {
             let text = self.endpoints().pack_link(&link.repo());
             let url = Url::parse(&text)
@@ -325,7 +346,7 @@ impl Runner<'_> {
             return Ok(Origin {
                 source: PlayerSource::Published {
                     link: text,
-                    version: Some(version.to_string()),
+                    version: Some(version),
                 },
                 link: Some(url),
                 published_sha256: Some(hex::encode(Sha256::digest(&pack_toml))),
@@ -340,10 +361,31 @@ impl Runner<'_> {
         })
     }
 
+    /// A versão publicada e o `pack.toml` dela (`None`: nenhuma). A sessão guarda qual foi testada:
+    /// uma gravação em curso no pack termina antes.
+    async fn published(&self) -> Result<Option<(String, Vec<u8>)>, AppError> {
+        let _lock = self.read_pack().await?;
+        let root = pack_root(self.state, self.pack_id)?;
+        blocking(move || {
+            // Sem histórico de versões, não há publicação.
+            let Ok(repo) = PackRepo::open(&root) else {
+                return Ok(None);
+            };
+            let version = repo
+                .last_published()
+                .map_err(|error| AppError::from_domain(&error))?;
+            let pack_toml = repo
+                .published_file("pack.toml")
+                .map_err(|error| AppError::from_domain(&error))?;
+            Ok(version.map(|version| version.to_string()).zip(pack_toml))
+        })
+        .await
+    }
+
     /// Exporta o estado atual e serve só em `127.0.0.1`.
-    async fn serve_export(&self, pack_root: &Path) -> Result<Served, AppError> {
+    async fn serve_export(&self) -> Result<Served, AppError> {
         let staging = StagingGuard(self.state.paths.staging_dir(self.handle.id()));
-        let exported = self.export_now(pack_root, &staging.0).await?;
+        let exported = self.export_now(&staging.0).await?;
         let server = LocalPackServer::start(exported)
             .await
             .map_err(|error| AppError::from_domain(&error))?;
@@ -366,7 +408,7 @@ impl Runner<'_> {
     }
 
     /// Exporta o estado atual (E-01) para `<staging>/pack`.
-    async fn export_now(&self, pack_root: &Path, staging: &Path) -> Result<PathBuf, AppError> {
+    async fn export_now(&self, staging: &Path) -> Result<PathBuf, AppError> {
         self.handle.stage(STAGE_EXPORT, STAGE_EXPORT_LABEL);
         let paths: &AppPaths = &self.state.paths;
         let destination = staging.join("pack");
@@ -384,9 +426,9 @@ impl Runner<'_> {
         };
         #[cfg(not(test))]
         let packwiz = crate::commands::export::packwiz(self.state)?;
-        let _read = self.state.locks.read_for(self.pack_id, self.handle).await;
+        let _read = self.read_pack().await?;
         warden_export::export(
-            pack_root,
+            &pack_root(self.state, self.pack_id)?,
             &ExportSource::Current,
             ExportFormat::Folder,
             &destination,
@@ -595,4 +637,4 @@ pub(crate) fn report_of(record: &warden_launcher::session::SessionRecord) -> Opt
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
