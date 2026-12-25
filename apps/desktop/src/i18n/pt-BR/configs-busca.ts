@@ -19,6 +19,11 @@ export const configsBusca = {
   nada: 'Nenhuma config com “{{busca}}”.',
   nadaTexto:
     'Confira a grafia ou use menos palavras: cada palavra precisa aparecer na mesma chave, no comentário ou no valor dela.',
+  nadaDifereTexto:
+    'A busca está só nos arquivos em que o teste local está diferente do pack. Desligue o filtro para buscar em todos.',
+  nadaDifereCortado: 'Nada diferente do pack entre os primeiros resultados para “{{busca}}”.',
+  nadaDifereCortadoTexto:
+    'A busca achou mais resultados do que cabe mostrar. Use mais palavras ou o filtro por mod para ver o resto.',
   semInstancia:
     'A instância de teste ainda não existe. Teste o pack uma vez para buscar nas configs dela.',
   cortado:

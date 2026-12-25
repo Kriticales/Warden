@@ -2,9 +2,9 @@
  * Os resultados de "Buscar em todas as configs" (SPEC T12; protótipo `configs-busca`): no
  * lugar do editor enquanto a busca está ativa, agrupados por arquivo ("8 resultados em 5
  * arquivos"), com a chave, o valor e o trecho do comentário, e os trechos que casaram
- * destacados. Clicar abre o arquivo na linha da chave. Filtro "Só deste mod"; o filtro "Só o
- * que mudou do padrão" (C-06) vem da página, e cada chave alterada leva a marca "Mudou do
- * padrão".
+ * destacados. Clicar abre o arquivo na linha da chave. Filtro "Só deste mod"; os filtros "Só o
+ * que mudou do padrão" (C-06) e "Só o que difere do pack" vêm da página, e cada chave alterada
+ * leva a marca "Mudou do padrão".
  *
  * A busca espera a última tecla (`TYPING_DELAY_MS`); a resposta anterior continua na tela
  * até a nova chegar, e o Rust cancela a busca que ficou para trás.
@@ -21,6 +21,7 @@ import type {
   ConfigOrigin,
   ConfigSearchGroup,
   ConfigSearchHit,
+  ConfigSearchResults as SearchResults,
   MarkedText,
   PackId,
 } from '../../../lib/ipc/bindings';
@@ -34,6 +35,8 @@ export interface ConfigSearchResultsProps {
   query: string;
   /** "Só o que mudou do padrão" (C-06). */
   onlyChanged?: boolean;
+  /** "Só o que difere do pack": só estes arquivos; `null` = desligado. */
+  onlyPaths?: ReadonlySet<string> | null;
   onOpen: (path: string, line: number) => void;
   onClear: () => void;
 }
@@ -145,11 +148,29 @@ function Group({
   );
 }
 
+/**
+ * Só os arquivos de `paths`, com os totais refeitos. O índice não sabe o que difere do pack, então
+ * o filtro vale para os arquivos que couberam na resposta: `truncated` diz se falta algum.
+ */
+function inPaths(results: SearchResults, paths: ReadonlySet<string>): SearchResults {
+  const groups = results.groups.filter((group) => paths.has(group.path));
+  return {
+    ...results,
+    groups,
+    totalHits: groups.reduce((sum, group) => sum + group.total, 0),
+    totalFiles: groups.length,
+    truncated:
+      results.groups.length < results.totalFiles ||
+      groups.some((group) => group.hits.length < group.total),
+  };
+}
+
 export function ConfigSearchResults({
   packId,
   origin,
   query,
   onlyChanged = false,
+  onlyPaths = null,
   onOpen,
   onClear,
 }: ConfigSearchResultsProps) {
@@ -161,7 +182,10 @@ export function ConfigSearchResults({
   const [modId, setModId] = useState<string | null>(null);
   const search = useConfigSearch(packId, origin, settled, modId, settledText !== null, onlyChanged);
   const response = search.data;
-  const results = response?.cancelled ? null : (response?.results ?? null);
+  const found = response?.cancelled ? null : (response?.results ?? null);
+  const results = found && onlyPaths ? inPaths(found, onlyPaths) : found;
+  // Nada nos arquivos que couberam, mas a busca achou outros: não dá para dizer que não há.
+  const cutBeforeFilter = onlyPaths !== null && results?.truncated === true;
   const busy = settledText !== typed || search.isPlaceholderData || response?.cancelled;
   const status = response?.status;
   const mods = results?.mods ?? [];
@@ -186,7 +210,7 @@ export function ConfigSearchResults({
                       arquivos: tp('busca.arquivos', { count: results.totalFiles }),
                     })
                 : results.totalHits === 0
-                  ? t('nada', { busca: label })
+                  ? t(cutBeforeFilter ? 'nadaDifereCortado' : 'nada', { busca: label })
                   : t('titulo', {
                       resultados: t('resultados', { count: results.totalHits }),
                       arquivos: t('arquivos', { count: results.totalFiles }),
@@ -245,7 +269,15 @@ export function ConfigSearchResults({
       ) : !results ? (
         <LoadingState label={t('buscando')} />
       ) : results.groups.length === 0 ? (
-        <p className="t-sm t-2">{onlyChanged ? tp('busca.nadaTexto') : t('nadaTexto')}</p>
+        <p className="t-sm t-2">
+          {cutBeforeFilter
+            ? t('nadaDifereCortadoTexto')
+            : onlyPaths
+              ? t('nadaDifereTexto')
+              : onlyChanged
+                ? tp('busca.nadaTexto')
+                : t('nadaTexto')}
+        </p>
       ) : (
         <>
           <div className="hits">

@@ -305,6 +305,11 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const changedCount = changedPaths
     ? files.filter((entry) => changedPaths.has(entry.path)).length
     : null;
+  // Os mesmos filtros valem para os resultados da busca (SPEC T12).
+  const differingPaths =
+    onlyDiffers && view !== 'pack'
+      ? new Set(files.filter((entry) => entry.differs).map((entry) => entry.path))
+      : null;
   const filtering = onlyChanged || (onlyDiffers && view !== 'pack');
 
   const go = (next: View, nextPath: string | null = path, line?: number) => {
@@ -628,6 +633,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               packId={packId}
               origin={searchOrigin}
               query={searchText}
+              onlyChanged={onlyChanged}
+              onlyPaths={differingPaths}
               onOpen={(nextPath, line) => {
                 setResultsOpen(false);
                 // O resultado que já está na URL: ela não muda, então o pedido novo nasce aqui.

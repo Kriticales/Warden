@@ -28,7 +28,7 @@ import { axePage } from '../../../test/axe';
 import { ipcError } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
-import { editorBackend } from '../../pack-editor/testing';
+import { editorBackend, overviewFromTree } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
 import { setEditorMode } from '../form/model';
 
@@ -116,6 +116,8 @@ interface Options {
   /** Resposta de `config_search` para cada busca (a vazia só prepara). */
   answer?: (args: Record<string, unknown>) => ConfigSearchResponse;
   instance?: boolean;
+  /** Arquivos em que o teste local está diferente do pack. */
+  differs?: string[];
 }
 
 function results(groups: ConfigSearchGroup[], extra: Partial<ConfigSearchResponse> = {}) {
@@ -145,23 +147,35 @@ function defaultAnswer(args: Record<string, unknown>): ConfigSearchResponse {
 
 function openConfigs(path = '', options: Options = {}) {
   const disk: Record<string, string> = { [CREATE]: CREATE_TEXT, [SUPP]: SUPP_TEXT };
+  const tree = (args: Record<string, unknown>) =>
+    args.origin === 'instance' && !options.instance
+      ? { available: false, files: [], truncated: false }
+      : {
+          available: true,
+          files: Object.keys(disk).map((file) => ({
+            path: file,
+            size: 10,
+            modifiedAtMs: 1,
+            binary: false,
+          })),
+          truncated: false,
+        };
   const { backend, url } = editorBackend({
     pack: { loader: 'forge', minecraft: '1.20.1' },
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: true }),
-      config_tree: (args) =>
-        args.origin === 'instance' && !options.instance
-          ? { available: false, files: [], truncated: false }
-          : {
-              available: true,
-              files: Object.keys(disk).map((file) => ({
-                path: file,
-                size: 10,
-                modifiedAtMs: 1,
-                binary: false,
-              })),
-              truncated: false,
-            },
+      config_tree: tree,
+      config_overview: async (args) => {
+        const overview = await overviewFromTree(tree, args.packId);
+        return {
+          ...overview,
+          files: overview.files.map((file) =>
+            options.differs?.includes(file.path)
+              ? { ...file, differs: true, differences: 1 }
+              : file,
+          ),
+        };
+      },
       config_read: (args) => {
         const text = disk[args.path as string] ?? '';
         return {
@@ -393,6 +407,48 @@ describe('Buscar em todas as configs (C-05)', () => {
     await screen.findByRole('heading', { name: '1 resultado em 1 arquivo para “spawn”' });
     expect(backend.callsOf('config_search').at(-1)?.args.modId).toBe('create');
     expect(screen.queryByRole('region', { name: SUPP })).toBeNull();
+  });
+
+  it('"Só o que difere do pack" vale também para os resultados', async () => {
+    const user = userEvent.setup();
+    let cut = false;
+    openConfigs('', {
+      instance: true,
+      differs: [CREATE],
+      answer: (args) => {
+        const response = defaultAnswer(args);
+        // O limite acabou antes de chegar ao arquivo diferente do pack.
+        return cut && response.results
+          ? results(GROUPS.slice(0, 1), {
+              results: {
+                ...response.results,
+                groups: GROUPS.slice(0, 1),
+                totalFiles: 2,
+                truncated: true,
+              },
+            })
+          : response;
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: /Só o que difere do pack/ }));
+    await user.type(await searchBox(), 'spawn');
+    await screen.findByRole('heading', { name: '1 resultado em 1 arquivo para “spawn”' });
+    expect(screen.getByRole('region', { name: CREATE })).toBeDefined();
+    expect(screen.queryByRole('region', { name: SUPP })).toBeNull();
+
+    // Sem o filtro, volta tudo.
+    await user.click(screen.getByRole('button', { name: /Só o que difere do pack/ }));
+    await screen.findByRole('heading', { name: '3 resultados em 2 arquivos para “spawn”' });
+    await user.click(screen.getByRole('button', { name: /Só o que difere do pack/ }));
+
+    // Com a resposta cortada, "nada" vale só para o que coube.
+    cut = true;
+    await user.clear(await searchBox());
+    await user.type(await searchBox(), 'spawn');
+    await screen.findByRole('heading', {
+      name: 'Nada diferente do pack entre os primeiros resultados para “spawn”.',
+    });
+    expect(screen.getByText(/Use mais palavras ou o filtro por mod/)).toBeDefined();
   });
 
   it('sem resultado, Esc e Limpar busca', async () => {

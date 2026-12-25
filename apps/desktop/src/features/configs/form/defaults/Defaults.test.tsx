@@ -368,6 +368,19 @@ describe('Busca em todas as configs com "Só o que mudou do padrão" (C-05 + C-0
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('com o filtro ligado, a busca procura só nas chaves alteradas', async () => {
+    const user = userEvent.setup();
+    const { backend, url } = setup({ config_search: answer });
+    renderApp(`${url}/configs`);
+    await user.click(
+      await screen.findByRole('button', { name: /Só o que mudou do padrão/ }, { timeout: 10_000 }),
+    );
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar em todas as configs' }), 'max');
+    await screen.findByRole('heading', { name: '1 resultado em 1 arquivo para “max”' });
+    const typed = backend.callsOf('config_search').filter((call) => call.args.query === 'max');
+    expect(typed.map((call) => call.args.onlyChanged)).toEqual([true]);
+  });
+
   it('se a lista dos alterados falha, o filtro avisa em vez de contar 0', async () => {
     const user = userEvent.setup();
     let broken = true;
