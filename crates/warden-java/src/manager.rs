@@ -17,9 +17,10 @@
 //! Uma instalação por vez (trava interna): duas preparações de teste pedindo o mesmo Java não
 //! baixam duas vezes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::Serialize;
 use warden_core::{CancellationToken, NoProgress, PackId, ProgressSink};
@@ -31,7 +32,7 @@ use crate::archive;
 use crate::compat::CompatibilityTable;
 use crate::error::{Error, JavaSource, Result};
 use crate::mojang::{MojangComponent, MojangRuntimeClient};
-use crate::policy::{self, JavaChoice, JavaChoiceRequest, JavaRequirement};
+use crate::policy::{self, JavaChoice, JavaChoiceReason, JavaChoiceRequest, JavaRequirement};
 use crate::probe::{JavaProbe, ValidationCache};
 use crate::runtime::{InstalledRuntime, Platform, RuntimeId, RuntimeSource};
 use crate::store::{RuntimeStore, now_ms, remove_dir_with_retry};
@@ -47,6 +48,10 @@ pub mod stages {
     /// Conferindo o Java (executando-o).
     pub const VALIDATE: &str = "java.validate";
 }
+
+/// Quanto esperar pela consulta ao Adoptium quando já há um Java instalado que serve: sem
+/// internet, o teste segue logo com ele (CA-T13-05).
+const RESERVE_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// Configuração do serviço.
 #[derive(Debug, Clone)]
@@ -221,6 +226,9 @@ struct Inner {
     validations: ValidationCache,
     table: &'static CompatibilityTable,
     leases: Arc<Leases>,
+    /// Majors cujo Java com teto já teve a troca tentada neste uso do app
+    /// ([`JavaRuntimes::ensure`]).
+    capped_tried: Mutex<HashSet<u32>>,
     install_lock: tokio::sync::Mutex<()>,
 }
 
@@ -255,6 +263,7 @@ impl JavaRuntimes {
                 validations: ValidationCache::default(),
                 table: CompatibilityTable::builtin()?,
                 leases: Arc::default(),
+                capped_tried: Mutex::default(),
                 install_lock: tokio::sync::Mutex::new(()),
             }),
         })
@@ -321,17 +330,22 @@ impl JavaRuntimes {
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        if let Some(runtime) = &choice.runtime {
-            return Ok(runtime.clone());
-        }
         let requirement = JavaRequirement {
             major: choice.major,
             max_update: choice.max_update,
         };
+        if let Some(runtime) = &choice.runtime
+            && (choice.reason == JavaChoiceReason::UserChoice
+                || !self.is_reserve(&requirement, runtime))
+        {
+            return Ok(runtime.clone());
+        }
         self.ensure(requirement, progress, cancel).await
     }
 
-    /// O Java instalado mais novo que atende, ou instala um.
+    /// O Java instalado mais novo que atende, ou instala um. Um Java instalado com teto (o
+    /// "8 ≤ u312" do Forge 1.16.5 antigo) é só reserva para um pedido sem teto: uma vez por
+    /// uso do app, tenta antes a atualização mais nova.
     pub async fn ensure(
         &self,
         requirement: JavaRequirement,
@@ -339,10 +353,64 @@ impl JavaRuntimes {
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
         let _guard = self.inner.install_lock.lock().await;
-        if let Some(runtime) = policy::pick_runtime(&requirement, &self.installed()?) {
-            return Ok(runtime.clone());
+        let installed = self.installed()?;
+        match policy::pick_runtime(&requirement, &installed) {
+            Some(reserve) if self.is_reserve(&requirement, reserve) => {
+                self.replace_reserve(reserve, requirement, progress, cancel)
+                    .await
+            }
+            Some(runtime) => Ok(runtime.clone()),
+            None => self.install_newest(requirement, progress, cancel).await,
         }
-        self.install_newest(requirement, progress, cancel).await
+    }
+
+    /// Se o Java instalado tem teto, o pedido não, e a troca ainda não foi tentada neste uso.
+    fn is_reserve(&self, requirement: &JavaRequirement, runtime: &InstalledRuntime) -> bool {
+        requirement.max_update.is_none()
+            && runtime.update_cap.is_some()
+            && !self.capped_tried().contains(&requirement.major)
+    }
+
+    fn capped_tried(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.inner
+            .capped_tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Instala o Temurin mais novo no lugar da reserva; se não der, a reserva serve. Só o
+    /// cancelamento sobe como erro. Precisa da trava de instalação.
+    async fn replace_reserve(
+        &self,
+        reserve: &InstalledRuntime,
+        requirement: JavaRequirement,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledRuntime> {
+        progress.stage(stages::RESOLVE, "java:etapa.resolve");
+        let lookup = self.find_temurin(requirement, cancel);
+        let result = match tokio::time::timeout(RESERVE_LOOKUP_LIMIT, lookup).await {
+            Ok(Ok(build)) if build.version > reserve.version => {
+                self.install_temurin(&build, requirement, progress, cancel)
+                    .await
+            }
+            Ok(Ok(_)) => Ok(reserve.clone()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => {
+                tracing::warn!(id = %reserve.id, "Adoptium não respondeu a tempo; usando o Java instalado");
+                Ok(reserve.clone())
+            }
+        };
+        let runtime = match result {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error) => {
+                tracing::warn!(%error, id = %reserve.id, "Java mais novo não instalado; usando o instalado");
+                reserve.clone()
+            }
+            Ok(runtime) => runtime,
+        };
+        self.capped_tried().insert(requirement.major);
+        Ok(runtime)
     }
 
     /// Instala a atualização mais nova que atende ao requisito: Temurin; se a fonte falhar,

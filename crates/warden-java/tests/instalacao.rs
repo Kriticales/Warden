@@ -558,9 +558,8 @@ async fn sem_nenhuma_fonte_o_erro_e_o_do_adoptium() {
     assert!(env.runtime_dir_entries().is_empty());
 }
 
-#[tokio::test]
-async fn forge_1165_antigo_instala_o_java_8_ate_312() {
-    let server = MockServer::start().await;
+/// Publica o Java 8 até o 8u312 (o canal com teto do Forge 1.16.5 antigo).
+async fn publish_java8_up_to_312(server: &MockServer) {
     // A resposta real do endpoint de intervalo (8u312 e 8u302), com o link apontando para cá.
     let mut releases: serde_json::Value = serde_json::from_str(&fixture(&format!(
         "2026-10-05-adoptium-version-8-ate-312-{}-x64-jre.json",
@@ -579,13 +578,19 @@ async fn forge_1165_antigo_instala_o_java_8_ate_312() {
     Mock::given(method("GET"))
         .and(path("/v3/assets/version/%5B8.0.0%2C8.0.313%29"))
         .respond_with(ResponseTemplate::new(200).set_body_json(releases))
-        .mount(&server)
+        .mount(server)
         .await;
     Mock::given(method("GET"))
         .and(path(format!("/dl/{name}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
-        .mount(&server)
+        .mount(server)
         .await;
+}
+
+#[tokio::test]
+async fn forge_1165_antigo_instala_o_java_8_ate_312() {
+    let server = MockServer::start().await;
+    publish_java8_up_to_312(&server).await;
     let env = env(&base(&server), &no_mojang(&server));
     let request = JavaChoiceRequest::automatic("1.16.5", LoaderKind::Forge, Some("36.2.25"));
     let choice = env.runtimes.choose(&request).unwrap();
@@ -935,6 +940,18 @@ async fn publish_latest_21_with_broken_package(server: &MockServer) {
         .await;
 }
 
+/// Quantas vezes o Java mais novo de um major foi consultado no Adoptium.
+async fn latest_lookups(server: &MockServer, major: u32) -> usize {
+    let wanted = format!("/v3/assets/latest/{major}/hotspot");
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == wanted)
+        .count()
+}
+
 #[tokio::test]
 async fn pacote_do_temurin_fora_do_ar_usa_o_runtime_da_mojang() {
     let server = MockServer::start().await;
@@ -1055,4 +1072,104 @@ async fn java_da_mojang_com_o_adoptium_fora_do_ar_nao_conta_como_em_dia() {
     assert_eq!(report.updated.len(), 1);
     assert_eq!(report.updated[0].to.source, RuntimeSource::Mojang);
     assert_eq!(report.updated[0].to.version.security, 8);
+}
+
+/// Instala só o 8u312, com o teto do Forge 1.16.5 antigo.
+async fn with_java8_312(server: &MockServer) -> (Env, InstalledRuntime) {
+    publish_java8_up_to_312(server).await;
+    let env = env(&base(server), &no_mojang(server));
+    let capped = JavaRequirement {
+        major: 8,
+        max_update: Some(312),
+    };
+    let runtime = env
+        .runtimes
+        .ensure(capped, &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(runtime.version.security, 312);
+    (env, runtime)
+}
+
+/// Um pack de Java 8 sem teto (Forge 1.12.2).
+fn forge_1122() -> JavaChoiceRequest {
+    JavaChoiceRequest::automatic("1.12.2", LoaderKind::Forge, Some("14.23.5.2860"))
+}
+
+#[tokio::test]
+async fn java_8_com_teto_nao_serve_de_vez_aos_packs_sem_teto() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    publish_latest(&server, 8, "8u504-b01", "jdk8u504-b01").await;
+    let cancel = CancellationToken::new();
+
+    // Quem escolheu o 8u312 à mão continua com ele, sem consulta à internet.
+    let mut chosen = forge_1122();
+    chosen.user_choice = Some(java312.id.clone());
+    let choice = env.runtimes.choose(&chosen).unwrap();
+    let kept = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(kept.id, java312.id);
+    assert_eq!(latest_lookups(&server, 8).await, 0);
+
+    // No automático, o pack recebe a atualização mais nova.
+    let choice = env.runtimes.choose(&forge_1122()).unwrap();
+    let newest = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(newest.version.security, 504);
+    assert_eq!(newest.update_cap, None);
+
+    // O Forge 1.16.5 antigo continua no 8u312.
+    let old = JavaChoiceRequest::automatic("1.16.5", LoaderKind::Forge, Some("36.2.25"));
+    let choice = env.runtimes.choose(&old).unwrap();
+    let same = env
+        .runtimes
+        .ensure_choice(&choice, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(same.id, java312.id);
+}
+
+#[tokio::test]
+async fn sem_o_adoptium_o_java_8_com_teto_serve_e_a_consulta_nao_se_repete() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    latest_answers(&server, 8, ResponseTemplate::new(503)).await;
+    let mut lookups = Vec::new();
+    for _ in 0..2 {
+        let choice = env.runtimes.choose(&forge_1122()).unwrap();
+        let runtime = env
+            .runtimes
+            .ensure_choice(&choice, &NoProgress, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(runtime.id, java312.id);
+        lookups.push(latest_lookups(&server, 8).await);
+    }
+    assert!(lookups[0] > 0);
+    assert_eq!(lookups[0], lookups[1], "consultou de novo no mesmo uso");
+}
+
+#[tokio::test]
+async fn adoptium_que_nao_responde_nao_segura_o_teste_com_java_instalado() {
+    let server = MockServer::start().await;
+    let (env, java312) = with_java8_312(&server).await;
+    let silent = ResponseTemplate::new(200).set_delay(Duration::from_secs(600));
+    latest_answers(&server, 8, silent).await;
+    let cancel = CancellationToken::new();
+    // O limite largo só separa "desistiu logo" dos 30 s por tentativa do cliente HTTP.
+    let runtime = tokio::time::timeout(
+        Duration::from_secs(25),
+        env.runtimes.ensure(req(8), &NoProgress, &cancel),
+    )
+    .await
+    .expect("a consulta ao Adoptium segurou o teste")
+    .unwrap();
+    assert_eq!(runtime.id, java312.id);
 }
