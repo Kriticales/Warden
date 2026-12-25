@@ -90,6 +90,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0160](0160-menu-e-cabecalho-enxutos.md) | Menu do pack em uma linha por seção, com a descrição na dica, e cabeçalho de página em uma faixa só | dono |
 | [0170](0170-meus-packs-na-largura-toda.md) | Meus packs na largura toda da janela, nome do pack em Manrope, situação em selos e o pack que não abre numa linha só (muda, nesta tela, a D38) | dono |
 | [0180](0180-tela-do-sensor-sculk-com-menu-aberto.md) | Sensor Sculk com o menu do pack aberto, cabeçalho de tela com Nova conversa e colunas pela largura da tela (muda o item 2 da 0064) | dono |
+| [0198](0198-e2e-do-linux-em-fatias.md) | O E2E do Linux roda em 3 máquinas, cada uma com uma fatia seguida da lista de arquivos; quem depende de outro arquivo fica na mesma fatia | técnica |
 | [0200](0200-tela-de-mods-numa-linha-e-compacta.md) | Mods com os filtros e Ver como numa linha só, colunas fixas e linhas de 48 px, pela largura da seção | dono |
 
 A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.

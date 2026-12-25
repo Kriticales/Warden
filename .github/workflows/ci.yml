@@ -5,7 +5,7 @@
 #     typecheck), sem rodar testes;
 #   - testes do Rust e testes da interface, já com a cobertura (mínimos da QUALITY §4.2) e com o
 #     packwiz real obrigatório;
-#   - e2e-linux: testes ponta a ponta com o app real, assim que o harness da F0-06 existir;
+#   - e2e-linux: testes ponta a ponta com o app real, em 3 máquinas (ADR-0198);
 #   - gitleaks (histórico inteiro, com `.gitleaks.toml`) e actionlint.
 #
 # Windows (`windows.yml`: check, cofre real e instalador NSIS como artefato
@@ -87,34 +87,17 @@ jobs:
       timeout-minutes: 45
       run: cargo xtask coverage --only frontend
 
-  detectar-e2e:
-    name: Linux · E2E existe?
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      e2e: ${{ steps.detectar.outputs.e2e }}
-    steps:
-      - name: Baixar o código
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # O E2E liga sozinho quando o harness da F0-06 chegar: `apps/desktop/wdio.conf.ts` e o
-      # script `e2e:run` (o que o job roda) no `apps/desktop/package.json`.
-      - name: Detectar o harness de E2E
-        id: detectar
-        run: |
-          if [ -f apps/desktop/wdio.conf.ts ] && jq -e '.scripts["e2e:run"]' apps/desktop/package.json > /dev/null; then
-            echo "e2e=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "e2e=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::E2E Linux pulado: ainda não há apps/desktop/wdio.conf.ts com o script e2e:run (F0-06)."
-          fi
-
   e2e-linux:
-    name: Linux · E2E
-    needs: detectar-e2e
-    if: needs.detectar-e2e.outputs.e2e == 'true'
+    name: Linux · E2E (${{ matrix.fatia }} de ${{ strategy.job-total }})
+    if: github.event_name != 'pull_request'
+    # O `--shard` do WebdriverIO corta em pedaços seguidos a lista em ordem alfabética: a soma das
+    # fatias é sempre a lista inteira. Alguns arquivos dependem de quem roda antes (ADR-0198):
+    # ao mudar o número de fatias, confira se continuam juntos.
+    strategy:
+      # Uma fatia vermelha não cancela as outras: cada uma mostra as suas falhas.
+      fail-fast: false
+      matrix:
+        fatia: [1, 2, 3]
     uses: ./.github/workflows/comum.yml
     with:
       runner: ubuntu-24.04
@@ -129,7 +112,7 @@ jobs:
       run: |
         cargo xtask e2e-driver
         (cd apps/desktop && cargo tauri build --ci --debug --no-bundle)
-        xvfb-run --auto-servernum pnpm -C apps/desktop e2e:run
+        xvfb-run --auto-servernum pnpm -C apps/desktop e2e:run --shard ${{ matrix.fatia }}/${{ strategy.job-total }}
 
   gitleaks:
     name: gitleaks
