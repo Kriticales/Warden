@@ -526,6 +526,19 @@ struct Ranked {
     finding: Finding,
 }
 
+/// Junta ao achado as evidências dos outros membros do grupo, já em ordem, até [`MAX_EVIDENCE`].
+/// Para no limite: cada evidência é comparada com as anteriores, e um erro repetido a cada tick
+/// tem dezenas de milhares delas.
+fn append_evidence(finding: &mut Finding, sorted: impl Iterator<Item = Evidence>) {
+    for item in sorted {
+        if finding.evidence().len() >= MAX_EVIDENCE {
+            break;
+        }
+        finding.push_evidence(item);
+    }
+    finding.truncate_evidence(MAX_EVIDENCE);
+}
+
 fn merge(catalog: &Catalog, candidates: Vec<Candidate>) -> Vec<Ranked> {
     let mut groups: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
     let present: BTreeSet<usize> = candidates
@@ -588,10 +601,10 @@ fn merge(catalog: &Catalog, candidates: Vec<Candidate>) -> Vec<Ranked> {
             ));
         }
         evidence.sort_by_key(|(tier, order, line, _)| (std::cmp::Reverse(*tier), *order, *line));
-        for (_, _, _, item) in evidence {
-            finding.push_evidence(item);
-        }
-        finding.truncate_evidence(MAX_EVIDENCE);
+        append_evidence(
+            &mut finding,
+            evidence.into_iter().map(|(_, _, _, item)| item),
+        );
         merged.push((
             fallback,
             Ranked {
@@ -822,6 +835,43 @@ mod tests {
                 }
             }]
         );
+    }
+
+    #[test]
+    fn erro_repetido_para_de_juntar_evidencias_no_limite() {
+        let at = |line: u32| Evidence::log("latest.log", line, "java.lang.OutOfMemoryError");
+        let mut finding = Finding::new(
+            RuleCode::parse("E_OUT_OF_MEMORY").unwrap(),
+            Severity::Error,
+            "x",
+            at(1),
+        );
+        // A mesma linha pode vir de dois padrões: a repetida não conta para o limite.
+        let mut read = 0;
+        append_evidence(
+            &mut finding,
+            std::iter::once(1)
+                .chain(1..=1000)
+                .map(at)
+                .inspect(|_| read += 1),
+        );
+        assert_eq!(finding.evidence(), &[at(1), at(2), at(3), at(4), at(5)]);
+        assert!(read <= MAX_EVIDENCE + 2, "evidências lidas: {read}");
+    }
+
+    #[test]
+    fn erro_repetido_no_log_guarda_as_primeiras_linhas() {
+        let analysis = run(&"java.lang.OutOfMemoryError: Java heap space\n".repeat(200));
+        let lines: Vec<u32> = analysis.findings[0]
+            .finding
+            .evidence()
+            .iter()
+            .filter_map(|evidence| match evidence {
+                Evidence::Log { line, .. } => Some(*line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [1, 2, 3, 4, 5]);
     }
 
     #[test]
