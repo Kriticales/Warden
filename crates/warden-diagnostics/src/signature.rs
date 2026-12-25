@@ -90,7 +90,8 @@ use crate::postcrash::{
 /// do `latest.log` (`registry_element=…`).
 /// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
 /// entra; o começo de registro é reconhecido com o mês em qualquer idioma; frames de camadas com
-/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos e o Kotlin for Forge conta como loader.
+/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos e o Kotlin for Forge conta como loader;
+/// o frame nativo de um método compilado traz o método em todo Java (`J 4321% c2 …`).
 pub const SIGNATURE_VERSION: u32 = 7;
 
 /// Até quantas linhas depois da evidência a exceção do achado é procurada.
@@ -128,11 +129,12 @@ static JAVA_FRAME: LazyLock<Regex> = LazyLock::new(|| {
 static HIDDEN_CLASS: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r"/(?:0x[0-9a-fA-F]+|\d+)(?P<method>\.[\w$<>\-]+\()"));
 
-/// Frame nativo do `hs_err`: `C  [ig9icd64.dll+0x8599ee]`, `J 123 C2 pacote.Classe.m()V …`,
+/// Frame nativo do `hs_err`: `C  [ig9icd64.dll+0x8599ee]`, `J 123 C2 pacote.Classe.m()V …`
+/// (`c2` ou `jvmci` do Java 9 em diante; `123%` na compilação de um laço em andamento),
 /// `v  ~StubRoutines::jbyte_disjoint_arraycopy`, `C  0x00007ff8…` (sem módulo).
 static NATIVE_FRAME: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(
-        r"^#?\s*(?P<kind>[CJjVv])\s+(?:\[(?P<module>[^\]+]+)|(?:\d+\s+)?(?:C\d\s+)?(?P<method>~?[\w$.<>/:]+))",
+        r"^#?\s*(?P<kind>[CJjVv])\s+(?:\[(?P<module>[^\]+]+)|(?:\d+%?\s+)?(?:(?:[Cc]\d|jvmci)\s+)?(?P<method>~?[\w$.<>/:]+))",
     )
 });
 
@@ -2978,6 +2980,32 @@ java.lang.ArithmeticException: / by zero
             native_frame(&lines, 3).as_deref(),
             Some("J net.minecraft.client.Foo.bar")
         );
+    }
+
+    #[test]
+    fn frame_nativo_de_metodo_compilado_em_todo_java() {
+        // O Java 8 escreve o compilador em maiúscula (`C2`) e os seguintes em minúscula (`c2`,
+        // `jvmci` no GraalVM); `%` marca a compilação no meio de um laço (OSR); um método nativo
+        // não tem compilador.
+        for compiled in [
+            "4321 C2",
+            "4321 c1",
+            "4321 c2",
+            "4321% c2",
+            "7710% C2",
+            "812 jvmci",
+            "812",
+        ] {
+            let text = format!(
+                "# Problematic frame:\n# J {compiled} net.minecraft.client.Foo.bar()V (45 bytes) @ 0x0000000003a1b2c3 [0x0000000003a1b000+0x2c3]\n"
+            );
+            let lines = source("hs_err_pid1.log", SourceKind::JvmCrash, &text).clean_lines();
+            assert_eq!(
+                native_frame(&lines, 0).as_deref(),
+                Some("J net.minecraft.client.Foo.bar"),
+                "{compiled}"
+            );
+        }
     }
 
     /// O cabeçalho de uma queda nativa da JVM com o frame problemático dado.
