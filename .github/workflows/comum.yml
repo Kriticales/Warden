@@ -150,8 +150,8 @@ jobs:
         if: runner.os == 'Linux'
         env:
           E2E: ${{ inputs.e2e }}
-          PRAZO_LISTAS: "120"
-          PRAZO_PACOTES: "150"
+          PRAZO_LISTAS: "1"
+          PRAZO_PACOTES: "1"
         run: |
           pacotes=(build-essential file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev)
           if [ "$E2E" = "true" ]; then
