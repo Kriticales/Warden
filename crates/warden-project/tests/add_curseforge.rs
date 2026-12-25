@@ -25,7 +25,7 @@ use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, NodeRole, add_plan};
 use warden_project::add::{
     AddApplyRequest, AddChoice, AddSource, AddSources, ApplyItem, ChannelPolicy, SideNote,
-    add_apply,
+    SourceProject, add_apply,
 };
 use warden_project::search::curseforge::CurseforgeSearch;
 use warden_project::search::modrinth::ModrinthSearch;
@@ -1881,6 +1881,11 @@ const NEOFORGE_1_21_1: On = On {
     loader: "NeoForge",
     loader_type: 6,
 };
+const NEOFORGE_1_20_1: On = On {
+    minecraft: "1.20.1",
+    loader: "NeoForge",
+    loader_type: 6,
+};
 const FORGE_1_21_1: On = On {
     minecraft: "1.21.1",
     loader: "Forge",
@@ -2311,4 +2316,80 @@ async fn gravar_dois_itens_equivalentes_grava_um_so() {
         .collect();
     assert_eq!(mods, ["mezz-lib.pw.toml"]);
     assert_conforming(root).await;
+}
+
+/// proj-add-6: num pack que aceita dois loaders (NeoForge 1.20.1 também roda mods de Forge), a
+/// CurseForge é consultada uma vez por loader, ao mesmo tempo. O servidor só responde depois de
+/// receber as duas consultas: em série, a primeira nunca teria resposta.
+#[tokio::test]
+async fn curseforge_consulta_os_loaders_ao_mesmo_tempo() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let server = async move {
+        let mut waiting = Vec::new();
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                assert_ne!(stream.read_buf(&mut head).await.unwrap(), 0);
+            }
+            let head = String::from_utf8(head).unwrap();
+            asked.push(head.lines().next().unwrap().to_owned());
+            waiting.push(stream);
+        }
+        for (request, mut stream) in asked.into_iter().zip(waiting) {
+            // `modLoaderType`: 1 é o Forge, 6 é o NeoForge.
+            let (on, file_id) = if request.contains("modLoaderType=6") {
+                (NEOFORGE_1_20_1, 9_006)
+            } else {
+                assert!(request.contains("modLoaderType=1"), "{request}");
+                (FORGE_1_20_1, 9_001)
+            };
+            let file = xaero_file(on, file_id, "2026-08-01T10:00:00Z", None);
+            let body = json!({
+                "data": [file],
+                "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+            })
+            .to_string();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    };
+    let temp = tempfile::tempdir().unwrap();
+    pack(temp.path(), "1.20.1", Loader::NeoForge);
+    let target = PackTarget::read(temp.path()).unwrap();
+    let client =
+        CurseforgeClient::with_base_url(http(), &base, Some(SecretString::from(KEY.to_owned())))
+            .unwrap();
+    let source = CurseforgeAdd::new(client);
+    let project = SourceProject {
+        source: SourceId::Curseforge,
+        id: CF_XAERO.to_string(),
+        slug: "xaeros-minimap".into(),
+        title: "Xaero's Minimap".into(),
+        summary: String::new(),
+        kind: Some(ProjectKind::Mod),
+        icon_url: None,
+        side: None,
+    };
+    let cancel = CancellationToken::new();
+    // O prazo só serve para o teste acabar quando as consultas não andam juntas.
+    let (versions, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(
+            source.compatible_versions(&project, &target, &cancel),
+            server
+        )
+    })
+    .await
+    .expect("as consultas por loader não foram feitas ao mesmo tempo");
+    let ids: Vec<String> = versions.unwrap().into_iter().map(|v| v.id).collect();
+    assert_eq!(ids, ["9006", "9001"], "o loader do pack primeiro");
 }

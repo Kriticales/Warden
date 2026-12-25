@@ -43,6 +43,10 @@ use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
 use plan::PackState;
 
+/// Consultas de versões feitas ao mesmo tempo a uma fonte ao montar o plano. O limite de
+/// requisições de cada servidor continua sendo o do cliente HTTP (ARCHITECTURE §17).
+pub(crate) const CONCURRENT_REQUESTS: usize = 4;
+
 /// Um item escolhido pelo usuário.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

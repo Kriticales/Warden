@@ -7120,6 +7120,7 @@ version = "1.1.1"
 dependencies = [
  "async-trait",
  "criterion",
+ "futures-util",
  "git2",
  "hex",
  "notify",
