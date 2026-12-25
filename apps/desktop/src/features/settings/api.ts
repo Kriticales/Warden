@@ -112,6 +112,9 @@ function useSecretsMutation<V>(
 ) {
   const queryClient = useQueryClient();
   return useCommandMutation(command, {
+    // A variável pode ser a chave inteira, que não fica na memória do Query (QUALITY §9): sai
+    // assim que nenhum componente usa a gravação, e não 5 minutos depois.
+    gcTime: 0,
     onSuccess: async (status: SecretsStatus) => {
       queryClient.setQueryData(settingsKeys.secrets, status);
       // As chaves dos provedores mudam o "tem chave", o provedor das conversas novas e os

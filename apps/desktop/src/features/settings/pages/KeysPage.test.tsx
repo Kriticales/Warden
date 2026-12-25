@@ -405,6 +405,28 @@ describe('Chaves e contas (ADR-0069)', () => {
     });
   });
 
+  it('QUALITY §9: depois de salva, a chave digitada não fica na memória do TanStack Query', async () => {
+    const { backend } = setup();
+    const queryClient = createQueryClient();
+    const user = userEvent.setup();
+    await openKeys('', queryClient);
+    await user.type(within(detail('CurseForge')).getByLabelText('Chave da CurseForge'), CF_KEY);
+    await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Salvar' }));
+    expect(
+      await within(screen.getByTestId('chave-curseforge')).findByText('Funcionando'),
+    ).toBeDefined();
+    expect(backend.callsOf('secrets_set')).toHaveLength(1);
+    // Só a contagem: uma falha deste teste não pode imprimir a chave.
+    const copies = () =>
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .filter((mutation) => JSON.stringify(mutation.state).includes(CF_KEY)).length;
+    await waitFor(() => {
+      expect(copies()).toBe(0);
+    });
+  });
+
   it('passa no axe (chaves em vários estados)', async () => {
     setup(
       {

@@ -431,6 +431,8 @@ function KeyEditor({
       // O erro fica em `setSecret.error`, mostrado abaixo do campo.
       return;
     }
+    // A gravação guarda a chave enquanto o campo estiver na tela (QUALITY §9).
+    setSecret.reset();
     setValue('');
     showToast({ kind: 'ok', title: t('chaves.salva', { nome: words.name, cofre: vault }) });
     onSaved();
