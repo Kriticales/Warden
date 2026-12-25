@@ -83,6 +83,11 @@ pub(crate) fn curseforge(state: &AppState) -> Result<CurseforgeClient, AppError>
 }
 
 pub(crate) fn packwiz(state: &AppState) -> Result<Packwiz, AppError> {
+    // Nos testes o sidecar fica em `binaries/`, e não ao lado do executável.
+    #[cfg(test)]
+    if let Some(binary) = tests::packwiz_binary() {
+        return Ok(tests::test_packwiz(state, binary));
+    }
     let binary = Packwiz::locate_binary().map_err(|e| AppError::from_domain(&e))?;
     Ok(Packwiz::new(
         binary,
