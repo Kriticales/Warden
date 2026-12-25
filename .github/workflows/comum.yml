@@ -9,7 +9,8 @@
 #      `packageManager`, Go e, se `java`, o Java 21;
 #   3. caches: ferramentas do `cargo install` (versões do `xtask/src/setup.rs`), dependências
 #      do cargo e pasta `target` (rust-cache), loja do pnpm, módulos do Go e o sidecar do
-#      packwiz, por commit do packwiz e SHA dos patches;
+#      packwiz, por commit do packwiz e SHA dos patches. O rust-cache só é gravado pela `main`;
+#      as outras branches e os pull requests o leem (ADR-0190);
 #   4. `cargo xtask build-packwiz` com novas tentativas (o GitHub e o proxy do Go às vezes não
 #      respondem), `cargo xtask setup` e, quando pedido, `cargo xtask installer`.
 #
@@ -48,6 +49,12 @@ on:
         description: Comandos (bash, para em qualquer erro) rodados depois da preparação.
         type: string
         required: true
+      save-cache:
+        description: >-
+          Grava o cache da pasta `target` quando roda na `main`. `false` nos jobs só manuais, que
+          ocupariam o limite de 10 GB sem ajudar a CI (ADR-0190).
+        type: boolean
+        default: true
       timeout-minutes:
         description: Tempo-limite do job.
         type: number
@@ -206,11 +213,23 @@ jobs:
           key: ferramentas-${{ runner.os }}-${{ hashFiles('xtask/src/setup.rs', 'xtask/src/notices.rs', 'rust-toolchain.toml') }}
 
       # Nunca num job que recebe chaves: o que ele deixa em `target` não vai para cache nenhum.
+      #
+      # Só a `main` grava (ADR-0190): o cache dela é o único que todas as branches leem, e o que
+      # cada branch gravava enchia os 10 GB do repositório até o GitHub apagar o da `main`.
+      # Não ligue o `cache-on-failure`: guardaria uma pasta pela metade numa chave que não é
+      # regravada.
       - name: Cache do cargo e da pasta target
         if: ${{ !inputs.env-file && runner.environment == 'github-hosted' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # Ponto único para renovar todos estes caches. O rust-cache não regrava uma chave que já
+          # existe, e a chave só muda com o Rust, os `Cargo.toml`, o `Cargo.lock`, o
+          # `.cargo/config.toml` e as variáveis `CARGO*`, `RUST*` e do compilador C do workflow.
+          # Mudou o que os comandos compilam (opções, etapas, o xtask) sem mudar nada disso? Suba o
+          # número (v2, v3...). Se foi num job só, basta trocar o `cache-key` dele.
+          prefix-key: v1-rust
           shared-key: ${{ inputs.cache-key }}
+          save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache }}
           # As ferramentas têm cache próprio, com chave pelas versões fixadas.
           cache-bin: "false"
 

@@ -53,6 +53,8 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: linux-smoke-game
+          # Só a `main` grava, como no `comum.yml` (ADR-0190).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: 'false'
 
       - name: Conferir os golden logs
