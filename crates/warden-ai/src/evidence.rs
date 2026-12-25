@@ -142,7 +142,8 @@ pub struct CheckedAnswer {
 }
 
 /// Uma linha de chat do Minecraft: `[CHAT]`, `<jogador> mensagem` depois do prefixo do log
-/// (`[Server thread/INFO]: <Steve> oi`) ou `[Not Secure] <Steve> oi`.
+/// (`[Server thread/INFO]: <Steve> oi`) ou `[Not Secure] <Steve> oi`. O nome pode vir redigido
+/// (`<<jogador>> oi`).
 #[must_use]
 pub fn player_message(text: &str) -> bool {
     if text.contains("[CHAT]") || text.contains("/ChatComponent]") {
@@ -151,7 +152,7 @@ pub fn player_message(text: &str) -> bool {
     ["]: <", "[Not Secure] <"].iter().any(|prefix| {
         text.match_indices(prefix).any(|(at, matched)| {
             let rest = &text[at + matched.len()..];
-            rest.find('>').is_some_and(|end| {
+            closing_sign(rest).is_some_and(|end| {
                 let name = &rest[..end];
                 (1..=40).contains(&name.chars().count())
                     && !name.chars().any(char::is_whitespace)
@@ -159,6 +160,22 @@ pub fn player_message(text: &str) -> bool {
             })
         })
     })
+}
+
+/// Onde fecha o sinal `<` aberto logo antes de `text`. Os pares de dentro são pulados: o redator
+/// troca o nome por um marcador com sinais próprios (`<jogador>`), às vezes um dentro do outro.
+fn closing_sign(text: &str) -> Option<usize> {
+    let mut inside = 0_usize;
+    for (at, sign) in text.match_indices(['<', '>']) {
+        if sign == "<" {
+            inside += 1;
+        } else if inside == 0 {
+            return Some(at);
+        } else {
+            inside -= 1;
+        }
+    }
+    None
 }
 
 fn normalized(text: &str) -> String {
@@ -538,6 +555,18 @@ mod tests {
         assert!(player_message("[Render thread/INFO]: [CHAT] <Steve> oi"));
         assert!(player_message(
             "[Server thread/INFO]: [Not Secure] <Alex> olá"
+        ));
+        // O nome redigido (inteiro ou em parte) deixa os sinais do marcador dentro dos do chat.
+        for chat in [
+            "[12:00:00] [Server thread/INFO]: <<jogador>> oi",
+            "[Server thread/INFO]: [Not Secure] <<usuário>> oi",
+            "[Server thread/INFO]: <xX<jogador>Xx> oi",
+            "[Server thread/INFO]: <<<jogador>>> oi",
+        ] {
+            assert!(player_message(chat), "{chat}");
+        }
+        assert!(!player_message(
+            "[main/INFO]: <<jogador> entrou sem fechar o nome"
         ));
         assert!(!player_message(
             "at net.minecraft.world.entity.LivingEntity.<init>(LivingEntity.java:1)"
