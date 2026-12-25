@@ -88,7 +88,9 @@ use crate::postcrash::{
 /// duas e recalcula tudo o que foi gravado antes.
 /// 6: as regras da 5 juntas; a queda ao carregar os registros leva o primeiro elemento com erro
 /// do `latest.log` (`registry_element=…`).
-pub const SIGNATURE_VERSION: u32 = 6;
+/// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
+/// entra; o começo de registro é reconhecido com o mês em qualquer idioma.
+pub const SIGNATURE_VERSION: u32 = 7;
 
 /// Até quantas linhas depois da evidência a exceção do achado é procurada.
 const EXCEPTION_WITHIN: usize = 60;
@@ -739,9 +741,9 @@ fn exception_and_frame(
     where_matters: bool,
 ) -> (Option<String>, Place) {
     let end = lines.len().min(index + EXCEPTION_WITHIN);
-    let start = (index..end).find(|&at| {
-        (at == index || !lines[at].record_start) && EXCEPTION_LINE.is_match(&lines[at].text)
-    });
+    let start = (index..end)
+        .take_while(|&at| at == index || !lines[at].record_start)
+        .find(|&at| EXCEPTION_LINE.is_match(&lines[at].text));
     let Some(start) = start else {
         return (None, Place::default());
     };
@@ -1251,6 +1253,8 @@ mod tests {
         });
         static CLOCK: LazyLock<Regex> =
             LazyLock::new(|| fixed_regex(r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b"));
+        static MONTH: LazyLock<Regex> =
+            LazyLock::new(|| fixed_regex(r"\[(?P<day>\d{2})[A-Z][a-z]{2}(?P<year>\d{4}) "));
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| fixed_regex(r"-?\d+(?:\.\d+)?"));
 
         let bump = |captures: &regex::Captures<'_>, add: u64| {
@@ -1277,6 +1281,8 @@ mod tests {
         let text = MIXIN.replace_all(&text, "$$qqxfed$$");
         let text = UUID.replace_all(&text, "0f0e0d0c-0b0a-0908-0706-050403020100");
         let text = CLOCK.replace_all(&text, "23:59:58");
+        // O mesmo jogo num Windows em português: o mês do carimbo segue o idioma do Java.
+        let text = MONTH.replace_all(&text, "[${day}out.${year} ");
         let mut out = String::new();
         if matches!(kind_of(name), SourceKind::Output | SourceKind::LatestLog) {
             if text.contains("<log4j:Event") {
@@ -2987,6 +2993,50 @@ java.lang.ArithmeticException: / by zero
     }
 
     #[test]
+    fn excecao_de_outro_registro_do_log_nao_entra_na_assinatura() {
+        // A dependência que falta e, logo abaixo, a falha de internet de outra thread.
+        let log = |date: &str, other: &str| {
+            format!(
+                "[{date} 19:53:33.123] [main/ERROR] [ne.ne.fm.ModSorter/]: Missing or unsupported mandatory dependencies:
+\tMod ID: 'moonlight', Requested by: 'supplementaries', Expected range: '[1.21-3.6.4,]', Actual version: '[MISSING]'
+{other}"
+            )
+        };
+        let sign = |text: &str| of(&[source("logs/latest.log", SourceKind::LatestLog, text)]);
+        let alone = sign(&log("04Oct2026", ""));
+        assert_eq!(
+            alone.rule.as_deref(),
+            Some("forge.mandatory_dependency_missing")
+        );
+        for date in [
+            "04Oct2026",
+            "04out.2026",
+            "06févr.2026",
+            "02янв.2026",
+            "1810月2026",
+            "18thg 102026",
+        ] {
+            let found = sign(&log(
+                date,
+                &format!(
+                    "[{date} 19:53:33.456] [Download-1/WARN] [mojang/YggdrasilMinecraftSessionService]: Couldn't look up profile properties
+java.lang.NullPointerException: nulo
+\tat com.example.outro.Perfil.ler(Perfil.java:10)
+"
+                ),
+            ));
+            assert_eq!(found.exception, None, "{date}");
+            assert_eq!(found, alone, "{date}");
+        }
+        // Log real: logo depois da dependência, outra thread registra a falha de login do authlib
+        // (`InvalidCredentialsException`).
+        let real = of(&sources_from(&files_of(
+            &corpus_dir().join("spike-forge-dep-faltando"),
+        )));
+        assert_eq!(real.exception, None);
+    }
+
+    #[test]
     fn sem_falha_de_registros_a_assinatura_limpa_so_o_log_da_evidencia() {
         let sources = [
             source(
@@ -3059,7 +3109,7 @@ java.lang.ArithmeticException: / by zero
         assert_eq!(one, two);
         assert_eq!(one.mods, ["mod:a", "mod:b"]);
         // Fixo: mudar a normalização ou o formato exige subir SIGNATURE_VERSION.
-        assert_eq!(one.hash, "56beae619317313a");
+        assert_eq!(one.hash, "a0ec73f65eca3c7e");
         let with_subject = CrashSignature::new(
             Some("r".into()),
             Some("E".into()),
