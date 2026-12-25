@@ -66,6 +66,18 @@ function sectionLink(name: string) {
   return $('nav[aria-label="Seções do pack"]').$(`a*=${name}`);
 }
 
+/**
+ * Confere que a linha mostra o nome do item. O nome tem `overflow: hidden` (corta na largura da
+ * coluna), e o WebKitWebDriver não devolve texto assim no `getText()`, mesmo à vista na tela: lê o
+ * `textContent` e confere que o nome está visível e ocupa largura.
+ */
+async function expectRowName(row: string, name: string): Promise<void> {
+  const title = $(row).$('.modrow__title');
+  await expect(title).toHaveElementProperty('textContent', expect.stringContaining(name));
+  await expect(title).toBeDisplayed();
+  expect(await title.getSize('width')).toBeGreaterThan(0);
+}
+
 /** Quando a medida termina (avaliado no WebView, quadro a quadro). */
 type Done = 'mods' | 'exported';
 
@@ -259,7 +271,7 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     process.stdout.write(
       `A-04 E2E | importar o pack grande (git do zero) | ${String(Date.now() - started)} ms\n`,
     );
-    await expect($('main')).toHaveText(expect.stringContaining('Item de Bancada mods 000'));
+    await expectRowName('tr.modrow', 'Item de Bancada mods 000');
   });
 
   it('abrir o pack de 300 mods com o cache (mediana de 5; meta de 1 s, com a folga do debug)', async () => {
@@ -335,18 +347,18 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const table = 'table[aria-label="Itens do pack: Resource packs"]';
     // O título da tabela é a linha 1.
-    const lastRow = $(`${table} tr[aria-rowindex="${String(BIG_PACK.resourcePacks + 1)}"]`);
+    const last = `${table} tr[aria-rowindex="${String(BIG_PACK.resourcePacks + 1)}"]`;
     // A lista troca de linha depois da rolagem: rola ao fim do grupo até a última estar lá.
     await browser.waitUntil(
       async () => {
         await browser.execute((css: string) => {
           document.querySelector(css)?.scrollIntoView({ block: 'end' });
         }, table);
-        return lastRow.isExisting();
+        return $(last).isExisting();
       },
       { timeout: 10_000, timeoutMsg: 'o fim do grupo Resource packs ficou em branco' },
     );
-    await expect(lastRow).toHaveText(expect.stringContaining('Item de Bancada'));
+    await expectRowName(last, 'Item de Bancada');
   });
 
   it('Problemas: passagem rápida (mediana de 5; meta de 3 s, com a folga do debug)', async () => {
