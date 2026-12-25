@@ -6,7 +6,7 @@
 
 O GitHub guarda até 10 GB de cache por repositório e, ao passar disso, apaga primeiro o que ficou mais tempo sem uso. Uma branch lê os caches dela e os da `main`, nunca os de outra branch.
 
-Cada branch que mudava o `Cargo.lock` ou um `Cargo.toml` gravava a sua cópia do cache de compilação (rust-cache), cerca de 2,8 GB por execução. Em 24/12/2026, com muitas branches ao mesmo tempo, essas cópias expulsaram os caches da `main`. Sem eles, toda branch passou a gravar os seus, o que expulsava os seguintes.
+Cada branch que mudava o `Cargo.lock` ou um `Cargo.toml` gravava a sua cópia do cache de compilação (rust-cache), cerca de 2,8 GB. Em 24/12/2026, com muitas branches ao mesmo tempo, essas cópias expulsaram os caches da `main`. Sem eles, toda branch passou a gravar os seus, o que expulsava os seguintes.
 
 | CI sem o Windows (mediana) | Execuções | Do primeiro job ao último |
 |---|---|---|
@@ -16,12 +16,12 @@ Cada branch que mudava o `Cargo.lock` ou um `Cargo.toml` gravava a sua cópia do
 
 A maior parte da perda é das ferramentas do `cargo install`, expulsas junto pelo volume do rust-cache.
 
-O rust-cache também não regrava uma chave que já existe. A chave só muda com o Rust, os `Cargo.toml`, o `Cargo.lock`, o `.cargo/config.toml` e algumas variáveis do workflow (`CARGO*`, `RUST*` e as do compilador C). Quando o job dos testes do Rust passou a compilar também os testes da documentação, o cache da `main` continuou sem eles, e essa etapa levava 3,1 min em vez de 1,0.
+O rust-cache também não regrava uma chave que já existe. A chave só muda com o Rust, os `Cargo.toml`, o `Cargo.lock`, o `.cargo/config.toml` e algumas variáveis do workflow (`CARGO*`, `RUST*` e as do compilador C). Quando o job dos testes do Rust passou a compilar também os testes da documentação, o cache da `main` continuou sem eles, e essa etapa levava 3,2 min em vez de 1,0.
 
 ## Decisão
 
 - **Só a `main` grava o rust-cache** (`save-if` no `comum.yml` e no `smoke-game.yml`). As outras branches e os pull requests só leem o da `main`.
-- **Os dois jobs que só rodam à mão não gravam** (`save-cache: false`): desempenho em release e memória da JVM, no Windows. Eram 1,5 GB usados poucas vezes, e o GitHub apaga em 7 dias o cache que ninguém lê.
+- **Os dois jobs só manuais do `testes-longos.yml` não gravam** (`save-cache: false`): desempenho em release e memória da JVM, no Windows. Eram 1,5 GB usados poucas vezes, e o GitHub apaga em 7 dias o cache que ninguém lê. O `smoke-game.yml` também é só manual, mas ainda grava quando disparado na `main`: é um cache só, lido pelas quatro máquinas da matriz, e o jogo real costuma ser repetido várias vezes seguidas.
 - **Um ponto único renova todos os caches do `comum.yml`:** o número no `prefix-key`. Quem muda o que os jobs compilam sem mudar o `Cargo.lock`, um `Cargo.toml` ou o Rust sobe o número no mesmo pull request; se a mudança é de um job só, basta trocar o `cache-key` dele. O valor inicial, `v0-rust`, é o padrão da ação: os caches que a `main` já tinha continuam valendo, e nada recomeça do zero com esta decisão.
 - **O `cache-on-failure` fica desligado:** guardaria uma pasta pela metade numa chave que não é regravada.
 - Os caches pequenos (pnpm, Go, packwiz, instalador e ferramentas) ficam como estavam: com os da `main` presentes, a chave bate e a branch não grava.
