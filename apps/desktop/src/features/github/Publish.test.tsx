@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddResult, GithubStatus, Published, PublishPlan } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError } from '../../test/backend';
-import { makeAppError } from '../../test/factories';
+import { makeAppError, makeHygieneFinding } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
 import { makeHistory, makeSavedVersion } from '../versioning/versioning.fixtures';
@@ -344,6 +344,39 @@ describe('Publicar versão (T18)', () => {
     expect((publish as HTMLButtonElement).disabled).toBe(true);
     await user.click(publish);
     expect(backend.callsOf('publish_run')).toHaveLength(0);
+  });
+
+  /** A 1.5.0 bloqueada pela higiene: vem da versão salva, então limpar a pasta não tira o bloqueio. */
+  const blockedByHygiene = (deleted: string[]): Options['handlers'] => ({
+    github_status: () => publishedStatus(),
+    publish_plan: (): PublishPlan =>
+      makePublishPlan({
+        findings: [{ kind: 'hygiene', finding: makeHygieneFinding({ path: 'config/x.toml.bak' }) }],
+        blocked: true,
+      }),
+    pack_hygiene_fix: () => deleted,
+  });
+
+  it('Limpar um bloqueio: diz que falta uma versão nova e onde recuperar', async () => {
+    const { backend, user } = await openHistory(blockedByHygiene(['config/x.toml.bak']));
+    await openPublish(user);
+    await user.click(await within(await planDialog()).findByRole('button', { name: 'Limpar' }));
+    expect(
+      await screen.findByText(
+        '1 arquivo limpo. Salve uma versão nova e publique essa. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+      ),
+    ).toBeDefined();
+    expect(backend.callsOf('pack_hygiene_fix')[0]?.args.paths).toEqual(['config/x.toml.bak']);
+  });
+
+  it('Limpar de novo o que já saiu da pasta: diz o que falta, sem "0 arquivos limpos"', async () => {
+    const { user } = await openHistory(blockedByHygiene([]));
+    await openPublish(user);
+    await user.click(await within(await planDialog()).findByRole('button', { name: 'Limpar' }));
+    const toast = await screen.findByText(/Salve uma versão nova e publique essa\./);
+    expect(toast.textContent).toBe(
+      'Este arquivo já saiu da pasta do pack. Salve uma versão nova e publique essa.',
+    );
   });
 
   it('CA-T18-08: os 2 mods só da CurseForge, Trocar pelo Modrinth só no que existe lá', async () => {

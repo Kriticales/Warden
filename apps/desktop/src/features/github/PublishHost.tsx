@@ -661,10 +661,16 @@ function BlockingFindings({ packId, findings }: { packId: PackId; findings: Publ
                 { packId, paths: hygienePaths },
                 {
                   onSuccess: (deleted) => {
-                    showToast({
-                      kind: 'ok',
-                      title: t('achado.limpo', { count: deleted.length }),
-                    });
+                    // O bloqueio vem da versão salva e continua na tela depois de limpar a pasta:
+                    // numa segunda vez, nada mais sai dela.
+                    showToast(
+                      deleted.length > 0
+                        ? { kind: 'ok', title: t('achado.limpo', { count: deleted.length }) }
+                        : {
+                            kind: 'info',
+                            title: t('achado.jaLimpo', { count: hygienePaths.length }),
+                          },
+                    );
                   },
                 },
               );
