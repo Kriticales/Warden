@@ -7,7 +7,7 @@
  * instância não mudam o pack: invalidam a própria query, o relatório de Problemas (a verificação
  * confere os opcionais ligados) e a nota de saúde.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryKey } from '@tanstack/react-query';
 
 import { commands, type OptionSettings, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
@@ -15,6 +15,7 @@ import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
 import { diagnosticsKeys } from '../../diagnostics/api';
 import { healthKeys } from '../../diagnostics/health/api';
 import { packsKeys } from '../../packs/api';
+import { editorKeys } from '../api';
 
 export const optionKeys = {
   /** A tabela `[option]` de um item (some junto quando o inventário muda). */
@@ -24,8 +25,13 @@ export const optionKeys = {
   choices: (packId: PackId) => [...queryKeys.pack(packId), 'optionalChoices'] as const,
 };
 
-function packWritten(packId: PackId) {
+/**
+ * O que a escrita invalida. Os controles esperam só a lista (e o que mais mostram, em `shown`): os
+ * detalhes do item, na mesma área, vão à internet e são relidos em segundo plano.
+ */
+function packWritten(packId: PackId, shown: readonly QueryKey[] = []) {
   return {
+    waitForInvalidation: [editorKeys.inventory(packId), ...shown],
     announcedKeys: [queryKeys.packArea(packId, 'inventory')],
     invalidates: [packsKeys.row(packId), packsKeys.list],
   } as const;
@@ -43,7 +49,7 @@ export function useItemOption(packId: PackId, path: string, enabled: boolean) {
 export function useSetOptional(packId: PackId, path: string) {
   return useCommandMutation(
     (settings: OptionSettings | null) => commands.itemSetOptional(packId, path, settings),
-    packWritten(packId),
+    packWritten(packId, [optionKeys.option(packId, path)]),
   );
 }
 

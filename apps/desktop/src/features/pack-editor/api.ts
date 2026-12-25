@@ -93,7 +93,8 @@ export function useSetSide(packId: PackId) {
   return useCommandMutation(
     ({ paths, side }: { paths: string[]; side: SideChoice }) =>
       commands.itemsSetSide(packId, paths, side),
-    inventoryChanged(packId),
+    // O controle mostra o lado da lista: libera quando ela chega, sem esperar os detalhes (rede).
+    { ...inventoryChanged(packId), waitForInvalidation: [editorKeys.inventory(packId)] },
   );
 }
 

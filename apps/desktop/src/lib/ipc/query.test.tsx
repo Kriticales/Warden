@@ -151,6 +151,87 @@ describe('useCommandMutation', () => {
   });
 });
 
+describe('mutation que espera só algumas das consultas invalidadas', () => {
+  const AREA = ['pack', 'p1', 'inventory'] as const;
+  const LIST = [...AREA, 'list'] as const;
+  const DETAILS = [...AREA, 'details', 'mod'] as const;
+
+  /** A lista e os detalhes na tela; `first`: a primeira leitura da lista também fica presa. */
+  function listAndDetails(first?: Promise<CommandResult<string>>) {
+    const { wrapper } = wrapperWith();
+    const list = deferred<CommandResult<string>>();
+    const readList = vi
+      .fn<() => Promise<CommandResult<string>>>()
+      .mockImplementationOnce(() => first ?? ok('velha'))
+      .mockImplementation(() => list.promise);
+    // Os detalhes vão à internet: a releitura nunca volta.
+    const readDetails = vi
+      .fn<() => Promise<CommandResult<string>>>()
+      .mockImplementationOnce(() => ok('detalhes'))
+      .mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(
+      () => ({
+        list: useQuery(commandQuery(LIST, readList)),
+        details: useQuery(commandQuery(DETAILS, readDetails)),
+        mutation: useCommandMutation(() => ok('gravado'), {
+          invalidates: [AREA],
+          waitForInvalidation: [LIST],
+        }),
+      }),
+      { wrapper },
+    );
+    return { result, list, readList, readDetails };
+  }
+
+  it('termina com a lista já nova, sem esperar os detalhes', async () => {
+    const { result, list, readList, readDetails } = listAndDetails();
+    await waitFor(() => {
+      expect(result.current.list.data).toBe('velha');
+      expect(result.current.details.data).toBe('detalhes');
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(readList).toHaveBeenCalledTimes(2);
+    });
+    expect(readDetails).toHaveBeenCalledTimes(2);
+    expect(result.current.mutation.isPending).toBe(true);
+    list.resolve({ status: 'ok', data: 'nova' });
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(result.current.list.data).toBe('nova');
+    expect(result.current.details.isFetching).toBe(true);
+    // A espera se junta à releitura que a invalidação começou.
+    expect(readList).toHaveBeenCalledTimes(2);
+  });
+
+  it('gravação durante a primeira leitura da lista: espera a repetição, não o dado velho', async () => {
+    const first = deferred<CommandResult<string>>();
+    const { result, list, readList } = listAndDetails(first.promise);
+    await waitFor(() => {
+      expect(result.current.details.data).toBe('detalhes');
+    });
+    act(() => {
+      result.current.mutation.mutate(undefined);
+    });
+    await waitFor(() => {
+      expect(result.current.mutation.isPending).toBe(true);
+    });
+    first.resolve({ status: 'ok', data: 'velha' });
+    await waitFor(() => {
+      expect(readList).toHaveBeenCalledTimes(2);
+    });
+    expect(result.current.mutation.isPending).toBe(true);
+    list.resolve({ status: 'ok', data: 'nova' });
+    await waitFor(() => {
+      expect(result.current.mutation.isSuccess).toBe(true);
+    });
+    expect(result.current.list.data).toBe('nova');
+  });
+});
+
 describe('chaves que o comando avisa por `pack-changed` (`announcedKeys`)', () => {
   const AREA = ['pack', 'p1', 'inventory'] as const;
 

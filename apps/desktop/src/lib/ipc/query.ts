@@ -50,15 +50,16 @@ export type CommandMutationOptions<T, V> = Omit<
   /**
    * A mutation só termina depois de as consultas invalidadas serem relidas (padrão). `false` relê
    * em segundo plano: para quando há consultas de rede entre elas (a busca de Adicionar), que não
-   * podem segurar uma gravação que já terminou.
+   * podem segurar uma gravação que já terminou. Uma lista de chaves (exatas) espera só essas
+   * consultas e relê as outras em segundo plano: para um controle que mostra o valor lido por elas.
    */
-  waitForInvalidation?: boolean;
+  waitForInvalidation?: boolean | readonly QueryKey[];
 };
 
 /**
  * Mutation de um comando. O erro é sempre `CommandError` (com `appError`); as chaves de
  * `invalidates` e `announcedKeys` são invalidadas ao terminar, e a releitura faz parte da espera
- * (salvo `waitForInvalidation: false`).
+ * (`waitForInvalidation` muda o que se espera).
  */
 export function useCommandMutation<T, V>(
   command: (variables: V) => Promise<CommandResult<T>>,
@@ -84,7 +85,17 @@ export function useCommandMutation<T, V>(
             : queryClient.invalidateQueries({ queryKey }),
         ),
       ]);
-      if (waitForInvalidation) await reread;
+      if (waitForInvalidation === true) {
+        await reread;
+      } else if (waitForInvalidation !== false) {
+        // Pela invalidação, e não por `refetchQueries`: durante a primeira leitura, só ela espera
+        // a repetição (ADR-0150). `exact`, porque uma chave pode ser o começo de outras.
+        await Promise.all(
+          waitForInvalidation.map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey, exact: true }, JOIN_READING),
+          ),
+        );
+      }
       await onSettled?.(...args);
     },
   });
