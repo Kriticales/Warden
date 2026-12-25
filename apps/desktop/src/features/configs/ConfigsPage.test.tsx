@@ -25,7 +25,7 @@ import type {
   KeyDifference,
 } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { deferred, ipcError, type MockBackend } from '../../test/backend';
+import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend, overviewFromTree } from '../pack-editor/testing';
@@ -71,6 +71,8 @@ interface Options {
   writeWaits?: Promise<void>;
   /** Chaves diferentes entre o teste e o pack, por arquivo (`config_compare`). */
   differences?: Record<string, KeyDifference[]>;
+  /** Resposta de `config_search`. */
+  search?: Handler;
 }
 
 function isBinary(options: Options, path: string): boolean {
@@ -121,6 +123,7 @@ function openConfigs(path: string, options: Options = {}) {
           packText: disks.pack?.[String(args.path)]?.text ?? null,
           testText: disks.instance?.[String(args.path)]?.text ?? null,
         }) satisfies ConfigComparison,
+      ...(options.search ? { config_search: options.search } : {}),
       config_bring: () => ({ hash: 'x', size: 1, changed: true }),
       config_revert: () => ({ hash: 'x', size: 1, changed: true }),
       config_mark_personal: () => 0,
@@ -1113,6 +1116,103 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
     first?.focus();
     await user.keyboard('{ArrowDown}');
     expect(document.activeElement).toBe(screen.getAllByRole('treeitem')[1]);
+  });
+
+  describe('a pasta do arquivo aberto', () => {
+    const inTest = { name: 'Configs que estão só no teste' };
+    const inPack = { name: 'Configs que estão no pack' };
+    const folder = (tree: { name: string }, name = /^config/) =>
+      within(screen.getByRole('tree', tree)).getByRole('treeitem', { name });
+    const tabStops = () => screen.getAllByRole('treeitem').filter((item) => item.tabIndex === 0);
+
+    it('fecha pelo clique e pelas setas, só no grupo dela, e fica no Tab', async () => {
+      const user = userEvent.setup();
+      tested(`?origem=instancia&arquivo=${CREATE}`);
+      await screen.findByRole('tree', inTest, { timeout: 10_000 });
+      expect(tabStops()).toEqual([
+        within(screen.getByRole('tree', inTest)).getByRole('treeitem', { name: /create-common/ }),
+      ]);
+
+      await user.click(folder(inTest));
+      expect(folder(inTest).getAttribute('aria-expanded')).toBe('false');
+      expect(screen.queryByRole('treeitem', { name: /create-common/ })).toBeNull();
+      expect(folder(inPack).getAttribute('aria-expanded')).toBe('true');
+      expect(tabStops()).toEqual([folder(inTest)]);
+
+      await user.keyboard('{ArrowRight}');
+      expect(folder(inTest).getAttribute('aria-expanded')).toBe('true');
+      await user.keyboard('{ArrowDown}');
+      const file = screen.getByRole('treeitem', { name: /create-common/ });
+      expect(document.activeElement).toBe(file);
+      expect(tabStops()).toEqual([file]);
+      await user.keyboard('{ArrowUp}{ArrowLeft}');
+      expect(folder(inTest).getAttribute('aria-expanded')).toBe('false');
+      expect(tabStops()).toEqual([folder(inTest)]);
+
+      // Depois de andar com as setas, o clique em outra pasta não deixa dois itens no Tab.
+      await user.keyboard('{Home}');
+      expect(tabStops()).toEqual([folder(inPack)]);
+      await user.click(folder(inTest));
+      expect(tabStops()).toEqual([folder(inTest)]);
+    });
+
+    it('abre de novo quando outro arquivo dela é aberto por fora da árvore', async () => {
+      const user = userEvent.setup();
+      const other = 'config/outra.toml';
+      const hit = (path: string) => ({
+        path,
+        modId: null,
+        total: 1,
+        hits: [
+          {
+            line: 1,
+            field: 'key' as const,
+            key: { parts: [{ text: `spawn em ${path}`, marked: false }] },
+            label: null,
+            value: null,
+            comment: null,
+            text: null,
+            changed: false,
+          },
+        ],
+      });
+      const search: Handler = (args) => ({
+        status: { available: true, ready: true, indexedFiles: 2, totalFiles: 2, entries: 2 },
+        cancelled: false,
+        results:
+          args.query === ''
+            ? null
+            : {
+                groups: [hit(CREATE), hit(other)],
+                totalHits: 2,
+                totalFiles: 2,
+                truncated: false,
+                mods: [],
+              },
+      });
+      openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), [other]: entry('spawn = 1\n') },
+        search,
+      });
+      await screen.findByRole('tree', inPack, { timeout: 10_000 });
+      const box = screen.getByRole('searchbox', { name: 'Buscar em todas as configs' });
+      await user.click(folder(inPack));
+      expect(folder(inPack).getAttribute('aria-expanded')).toBe('false');
+      // Outro arquivo da pasta, e depois o que já está aberto (a URL só ganha a linha).
+      for (const path of [other, other, CREATE]) {
+        await user.clear(box);
+        await user.type(box, 'spawn');
+        await user.click(await screen.findByRole('button', { name: new RegExp(`em ${path}`) }));
+        await waitFor(() => {
+          expect(folder(inPack).getAttribute('aria-expanded')).toBe('true');
+        });
+        expect(tabStops()).toEqual([
+          screen.getByRole('treeitem', { name: new RegExp(path.replace('config/', '')) }),
+        ]);
+        await user.click(folder(inPack));
+        expect(folder(inPack).getAttribute('aria-expanded')).toBe('false');
+      }
+    });
   });
 
   it('teste diferente do pack: faixa, Trazer só as chaves e Detalhes com as diferenças', async () => {

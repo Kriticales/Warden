@@ -69,6 +69,7 @@ import {
   friendlyKey,
   groupFiles,
   initiallyOpen,
+  openPathTo,
   paramOf,
   viewOf,
   type OriginParam,
@@ -188,6 +189,16 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   // As pastas abertas ficam aqui, não na árvore: ela é refeita quando a vista muda, e a vista
   // muda sozinha quando a releitura descobre que o pack já tem um teste local.
   const [openDirs, setOpenDirs] = useState(() => initiallyOpen(path));
+  // Abrir um arquivo (pela busca, por um link, pela URL) ou ele mudar de grupo abre uma vez as
+  // pastas que levam a ele; depois, fechar é escolha da pessoa.
+  const place = placed?.place;
+  const [revealed, setRevealed] = useState({ path, place });
+  if (revealed.path !== path || revealed.place !== place) {
+    setRevealed({ path, place });
+    if (path !== null && (place !== undefined || revealed.path !== path)) {
+      setOpenDirs(openPathTo(openDirs, path, place));
+    }
+  }
   const [showDetails, setShowDetails] = useState(
     () => remembered.details ?? window.innerWidth >= DETAILS_MIN_WIDTH,
   );
@@ -641,6 +652,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
                 if (nextPath === path && line === search.linha) {
                   setAsked({ path, line, request: asked.request + 1 });
                 }
+                // O arquivo já aberto não muda o caminho, e a pasta dele pode estar fechada.
+                if (nextPath === path) setOpenDirs(openPathTo(openDirs, path, place));
                 select(nextPath, line);
               }}
               onClear={clearSearch}

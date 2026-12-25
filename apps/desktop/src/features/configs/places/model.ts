@@ -39,18 +39,30 @@ export function paramOf(view: View): OriginParam {
 export const PACK = 'p:';
 export const TEST = 't:';
 
+/**
+ * As pastas abertas mais as que levam ao arquivo, no grupo dele. Sem `place` (a lista ainda não
+ * chegou), nos dois grupos de pastas; as preferências pessoais são uma lista sem pastas.
+ */
+export function openPathTo(
+  open: ReadonlySet<string>,
+  path: string,
+  place: PlacedConfig['place'] | undefined,
+): ReadonlySet<string> {
+  const prefixes =
+    place === 'pack' ? [PACK] : place === 'test' ? [TEST] : place ? [] : [PACK, TEST];
+  const next = new Set(open);
+  const parts = path.split('/').slice(0, -1);
+  for (let index = 1; index <= parts.length; index += 1) {
+    const dir = parts.slice(0, index).join('/');
+    for (const prefix of prefixes) next.add(`${prefix}${dir}`);
+  }
+  return next;
+}
+
 /** Pastas abertas no começo: `config/` e as que levam ao arquivo escolhido. */
 export function initiallyOpen(selected: string | null): ReadonlySet<string> {
   const open = new Set<string>([`${PACK}config`, `${TEST}config`]);
-  if (selected) {
-    const parts = selected.split('/').slice(0, -1);
-    for (let index = 1; index <= parts.length; index += 1) {
-      const path = parts.slice(0, index).join('/');
-      open.add(`${PACK}${path}`);
-      open.add(`${TEST}${path}`);
-    }
-  }
-  return open;
+  return selected ? openPathTo(open, selected, undefined) : open;
 }
 
 /** De onde o editor lê o arquivo na vista: o pack, ou o teste quando o arquivo existe lá. */

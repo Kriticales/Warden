@@ -3,9 +3,10 @@
  * opção 1): **No pack**, **Só no teste** e **Só neste computador**. Cada grupo é uma árvore de
  * pastas (as preferências pessoais, uma lista com nomes amigáveis e cadeado).
  *
- * Teclado: só um item por vez fica na ordem do Tab (o escolhido, ou o primeiro); as setas para
- * cima e para baixo andam entre os itens visíveis dos três grupos, a seta para a direita abre a
- * pasta e a para a esquerda fecha. O foco é um contorno fino por dentro do item (o contorno
+ * Teclado: só um item por vez fica na ordem do Tab (o último que recebeu o foco; senão o
+ * escolhido, ou a pasta fechada que o esconde; senão o primeiro); as setas para cima e para baixo
+ * andam entre os itens visíveis dos três grupos, a seta para a direita abre a pasta e a para a
+ * esquerda fecha. O foco é um contorno fino por dentro do item (o contorno
  * grosso do botão era a "borda branca" do relatório de bugs nº 1).
  */
 import {
@@ -21,7 +22,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
@@ -45,20 +46,18 @@ export interface PlacesTreeProps {
   onShowTest: () => void;
 }
 
-/** A chave do primeiro item desenhado: a pasta (`prefixo+caminho`) ou o arquivo (caminho). */
-function firstKey(groups: Groups, view: View): string | null {
-  const lists: [string, PlacedConfig[]][] =
-    view === 'pack'
-      ? [[PACK, groups.pack]]
-      : [
-          [PACK, groups.pack],
-          [TEST, groups.test],
-        ];
-  for (const [prefix, files] of lists) {
-    const node = buildTree(files)[0];
-    if (node) return node.kind === 'dir' ? `${prefix}${node.path}` : node.path;
-  }
-  return view === 'pack' ? null : (groups.personal[0]?.path ?? null);
+/** As chaves dos itens desenhados, na ordem da tela: a pasta (`prefixo+caminho`) ou o arquivo
+ * (caminho). */
+function visibleKeys(
+  nodes: readonly TreeNode[],
+  prefix: string,
+  isOpen: (prefix: string, node: DirNode) => boolean,
+): string[] {
+  return nodes.flatMap((node) => {
+    if (node.kind === 'file') return [node.path];
+    const key = `${prefix}${node.path}`;
+    return isOpen(prefix, node) ? [key, ...visibleKeys(node.children, prefix, isOpen)] : [key];
+  });
 }
 
 function fileIcon(path: string): LucideIcon {
@@ -84,11 +83,7 @@ function moveFocus(root: HTMLElement, step: 1 | -1 | 'first' | 'last') {
         ? items.length - 1
         : Math.min(Math.max(current + step, 0), items.length - 1);
   const target = items[next];
-  if (target) {
-    for (const item of items) item.tabIndex = -1;
-    target.tabIndex = 0;
-    target.focus();
-  }
+  target?.focus();
 }
 
 export function PlacesTree({
@@ -109,13 +104,6 @@ export function PlacesTree({
   for (const file of [...groups.pack, ...groups.test, ...groups.personal]) {
     byPath.set(file.path, file);
   }
-  // O item que fica no Tab: o escolhido, se estiver visível; senão o primeiro.
-  const allPaths = [...groups.pack, ...groups.test, ...groups.personal].map((file) => file.path);
-  const tabStop = selected !== null && allPaths.includes(selected) ? selected : null;
-  // Sem item escolhido visível, o primeiro item desenhado fica no Tab.
-  const tabKey = tabStop ?? firstKey(groups, view);
-  const tabFor = (key: string): 0 | -1 => (key === tabKey ? 0 : -1);
-
   const toggle = (key: string, force?: boolean) => {
     onOpenChange((current) => {
       const next = new Set(current);
@@ -125,10 +113,36 @@ export function PlacesTree({
       return next;
     });
   };
-  const isOpen = (prefix: string, node: DirNode) =>
-    expandAll ||
-    open.has(`${prefix}${node.path}`) ||
-    (selected?.startsWith(`${node.path}/`) ?? false);
+  const isOpen = (prefix: string, node: DirNode) => expandAll || open.has(`${prefix}${node.path}`);
+
+  // O item que fica no Tab. O último com foco vale até outro arquivo ser escolhido.
+  const [focused, setFocused] = useState<{ key: string; selected: string | null } | null>(null);
+  const packTree = useMemo(() => buildTree(groups.pack), [groups.pack]);
+  const testTree = useMemo(() => buildTree(groups.test), [groups.test]);
+  const visible = [
+    ...visibleKeys(packTree, PACK, isOpen),
+    ...(view === 'pack'
+      ? []
+      : [...visibleKeys(testTree, TEST, isOpen), ...groups.personal.map((file) => file.path)]),
+  ];
+  const place = selected === null ? undefined : byPath.get(selected)?.place;
+  const selectedPrefix = place === 'pack' ? PACK : TEST;
+  // O escolhido vem depois das pastas dele: o último que serve é ele, ou a pasta fechada.
+  const selectedKey =
+    selected === null || place === undefined
+      ? undefined
+      : visible.findLast(
+          (key) => key === selected || `${selectedPrefix}${selected}`.startsWith(`${key}/`),
+        );
+  const tabKey =
+    focused?.selected === selected && visible.includes(focused.key)
+      ? focused.key
+      : (selectedKey ?? visible[0]);
+  const tabFor = (key: string): 0 | -1 => (key === tabKey ? 0 : -1);
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const key = (event.target as HTMLElement).dataset.item;
+    if (key !== undefined && key !== tabKey) setFocused({ key, selected });
+  };
 
   const marks = (file: PlacedConfig) => (
     <span className="ctree__end">
@@ -172,6 +186,7 @@ export function PlacesTree({
             tabIndex={tabFor(`${prefix}${node.path}`)}
             className="ctree__item ctree__item--dir"
             style={{ '--lvl': level - 1 } as React.CSSProperties}
+            data-item={`${prefix}${node.path}`}
             data-dir={`${prefix}${node.path}`}
             onClick={() => {
               toggle(`${prefix}${node.path}`, !expanded);
@@ -203,6 +218,7 @@ export function PlacesTree({
         aria-level={level}
         aria-selected={selected === node.path}
         tabIndex={tabFor(node.path)}
+        data-item={node.path}
         className="ctree__item ctree__item--file"
         style={{ '--lvl': level - 1 } as React.CSSProperties}
         title={node.path}
@@ -218,9 +234,16 @@ export function PlacesTree({
     );
   };
 
-  const folderTree = (prefix: string, files: PlacedConfig[], label: string) => (
-    <div role="tree" aria-label={label} className="ctree" tabIndex={-1} onKeyDown={onKeyDown}>
-      {buildTree(files).map((node) => render(prefix, node, 1))}
+  const folderTree = (prefix: string, nodes: TreeNode[], label: string) => (
+    <div
+      role="tree"
+      aria-label={label}
+      className="ctree"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      onFocus={onFocus}
+    >
+      {nodes.map((node) => render(prefix, node, 1))}
     </div>
   );
 
@@ -265,7 +288,7 @@ export function PlacesTree({
       {view === 'pack' ? (
         <>
           {groups.pack.length > 0 ? (
-            folderTree(PACK, groups.pack, t('grupos.packArvore'))
+            folderTree(PACK, packTree, t('grupos.packArvore'))
           ) : (
             <p className="ctree__note">{t('arvore.nenhumNoPack')}</p>
           )}
@@ -290,7 +313,7 @@ export function PlacesTree({
             <span className="tgroup__n">{groups.pack.length}</span>
           </div>
           {groups.pack.length > 0 ? (
-            folderTree(PACK, groups.pack, t('grupos.packArvore'))
+            folderTree(PACK, packTree, t('grupos.packArvore'))
           ) : (
             <p className="ctree__note">{t('grupos.vazio')}</p>
           )}
@@ -300,7 +323,7 @@ export function PlacesTree({
             <span className="tgroup__n">{groups.test.length}</span>
           </div>
           <p className="ctree__note">{t('grupos.testeNota')}</p>
-          {groups.test.length > 0 ? folderTree(TEST, groups.test, t('grupos.testeArvore')) : null}
+          {groups.test.length > 0 ? folderTree(TEST, testTree, t('grupos.testeArvore')) : null}
           <div className="tgroup tgroup--own">
             <Lock className="icon" aria-hidden="true" />
             {t('grupos.pessoal')}
@@ -314,6 +337,7 @@ export function PlacesTree({
               className="ctree"
               tabIndex={-1}
               onKeyDown={onKeyDown}
+              onFocus={onFocus}
             >
               {groups.personal.map((file) => {
                 const key = friendlyKey(file.path);
@@ -326,6 +350,7 @@ export function PlacesTree({
                     aria-level={1}
                     aria-selected={selected === file.path}
                     tabIndex={tabFor(file.path)}
+                    data-item={file.path}
                     className="ctree__item ctree__item--file ctree__item--friendly"
                     title={file.path}
                     onClick={() => {
