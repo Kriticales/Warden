@@ -9702,6 +9702,11 @@ export type TurnFailure = {
 export type Unavailable = 
 /**  Item da CurseForge e a CurseForge não está ligada (sem chave). */
 "curseforgeOff" | 
+/**
+ *  Item da CurseForge, que está ligada mas não atendeu à consulta (fora do ar ou chave
+ *  recusada).
+ */
+"sourceUnavailable" | 
 /**  A fonte não tem versão para este Minecraft e loader. */
 "noVersion";
 

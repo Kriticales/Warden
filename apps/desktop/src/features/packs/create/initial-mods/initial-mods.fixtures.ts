@@ -68,6 +68,19 @@ export const OLD_OFFER: InitialOffer = {
   ],
 };
 
+/** `OLD_OFFER` com o motivo do spark trocado. */
+function oldOfferWith(unavailable: OfferItem['unavailable']): InitialOffer {
+  return {
+    items: OLD_OFFER.items.map((item) => (item.id === 'spark' ? { ...item, unavailable } : item)),
+  };
+}
+
+/** Forge 1.12.2 com a chave salva e a CurseForge sem atender. */
+export const OLD_OFFER_FAILING = oldOfferWith('sourceUnavailable');
+
+/** Forge 1.12.2 com a CurseForge respondendo. */
+export const OLD_OFFER_ONLINE = oldOfferWith(null);
+
 export function makeKitItem(patch: Partial<KitItem> & Pick<KitItem, 'name'>): KitItem {
   return {
     source: 'modrinth',

@@ -11,14 +11,18 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use warden_core::CancellationToken;
+use warden_curseforge::{CurseforgeClient, SecretString};
 use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz::{Loader, PackIndex, PackManifest};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::ProjectErrorCode as Code;
+use warden_project::add::curseforge::CurseforgeAdd;
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::{AddSources, ChannelPolicy};
-use warden_project::initial_mods::{InitialModsRequest, KitChoice, Unavailable, apply, offer};
+use warden_project::initial_mods::{
+    InitialModsData, InitialModsRequest, KitChoice, Unavailable, apply, offer, offer_with,
+};
 use warden_project::kits::kits_for;
 use warden_project::player_tools;
 use warden_project::search::SourceId;
@@ -190,6 +194,19 @@ impl Api {
         AddSources::new().with(Arc::new(ModrinthAdd::new(self.client.clone())))
     }
 
+    /// O Modrinth simulado e a CurseForge ligada em `base`.
+    fn sources_with_curseforge(&self, base: &str) -> AddSources {
+        let mut config = HttpConfig::for_version("1");
+        config.max_retries = 0;
+        let client = CurseforgeClient::with_base_url(
+            HttpClient::new(config).unwrap(),
+            base,
+            Some(SecretString::from("chave".to_owned())),
+        )
+        .unwrap();
+        self.sources().with(Arc::new(CurseforgeAdd::new(client)))
+    }
+
     /// Servidor que não responde: simula estar sem internet.
     async fn requests(&self) -> usize {
         self.server
@@ -302,6 +319,83 @@ async fn oferta_do_forge_1_12_2_sem_curseforge_desabilita_o_spark_e_mantem_o_cra
         offer_1710.items[1].unavailable,
         Some(Unavailable::NoVersion)
     );
+}
+
+#[tokio::test]
+async fn curseforge_ligada_e_falhando_desabilita_so_o_spark_e_mantem_o_crash_assistant() {
+    // A CurseForge fora do ar, com erro no servidor e recusando a chave.
+    let api = Api::start().await;
+    let broken = MockServer::start().await;
+    Mock::given(path("/500/v1/mods"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&broken)
+        .await;
+    Mock::given(path("/403/v1/mods"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&broken)
+        .await;
+    for base in [
+        "http://127.0.0.1:9/v1".to_owned(),
+        format!("{}/500/v1", broken.uri()),
+        format!("{}/403/v1", broken.uri()),
+    ] {
+        let offer = offer(
+            &api.sources_with_curseforge(&base),
+            ChannelPolicy::default(),
+            "1.12.2",
+            Some("forge"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{base}: {error:?}"));
+        let spark = &offer.items[0];
+        assert_eq!(spark.source, SourceId::Curseforge);
+        assert_eq!(spark.unavailable, Some(Unavailable::SourceUnavailable));
+        // Sem resposta da fonte, ficam o nome e a versão dos dados.
+        assert_eq!(spark.title, "spark");
+        assert_eq!(spark.version.as_deref(), Some("1.6.3"));
+        let crash = &offer.items[1];
+        assert_eq!(crash.source, SourceId::Modrinth);
+        assert!(crash.unavailable.is_none());
+        assert_eq!(crash.version.as_deref(), Some("1.11.12"));
+    }
+    // As duas respostas de erro vieram mesmo do servidor simulado.
+    assert_eq!(broken.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn consulta_cancelada_na_curseforge_nao_vira_item_indisponivel() {
+    // Só com a ferramenta da CurseForge: nenhuma consulta seguinte devolveria o cancelamento.
+    let data = InitialModsData::parse(
+        r#"
+schema = 1
+
+[[tool]]
+id = "spark"
+name = "spark"
+role = "spark"
+checked = true
+
+  [[tool.band]]
+  loaders = ["forge"]
+  source = "curseforge"
+  project = "361579"
+"#,
+    )
+    .unwrap();
+    let api = Api::start().await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let result = offer_with(
+        &data,
+        &api.sources_with_curseforge("http://127.0.0.1:9/v1"),
+        ChannelPolicy::default(),
+        "1.12.2",
+        Some("forge"),
+        &cancel,
+    )
+    .await;
+    assert!(result.is_err(), "{result:?}");
 }
 
 #[tokio::test]

@@ -30,7 +30,7 @@ export const NO_INITIAL: InitialChoice = { tools: [], kit: null };
 /** A escolha enquanto a oferta está em erro: deixa seguir sem os mods, sem valer como decisão. */
 export const PROVISIONAL: InitialChoice = { ...NO_INITIAL, provisional: true };
 
-/** Se o item pode ser marcado (a CurseForge desligada ou a falta de versão desabilitam). */
+/** Se o item pode ser marcado (a CurseForge desligada ou sem atender e a falta de versão desabilitam). */
 export function selectable(item: OfferItem): boolean {
   return item.unavailable === null;
 }

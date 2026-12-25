@@ -42,6 +42,9 @@ export const modsIniciais = {
   semChave: 'Precisa da chave da CurseForge',
   semChaveDica:
     'Este item só existe na CurseForge. Coloque a chave nas Configurações para poder adicioná-lo. O pack é criado do mesmo jeito.',
+  semResposta: 'CurseForge indisponível agora',
+  semRespostaDica:
+    'Este item só existe na CurseForge, e não foi possível consultá-la agora. O pack é criado do mesmo jeito. Volte a esta etapa para tentar de novo ou adicione o mod depois pela página Mods.',
   semVersao: 'Sem versão para este pack',
   kit: {
     legenda: 'Kit de desempenho',

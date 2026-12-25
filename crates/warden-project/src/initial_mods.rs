@@ -314,6 +314,9 @@ fn loader_of(key: &str) -> Option<Loader> {
 pub enum Unavailable {
     /// Item da CurseForge e a CurseForge não está ligada (sem chave).
     CurseforgeOff,
+    /// Item da CurseForge, que está ligada mas não atendeu à consulta (fora do ar ou chave
+    /// recusada).
+    SourceUnavailable,
     /// A fonte não tem versão para este Minecraft e loader.
     NoVersion,
 }
@@ -390,7 +393,8 @@ async fn pick_version(
 /// O que a etapa "Mods iniciais" mostra para a versão do Minecraft e o loader.
 ///
 /// Vanilla (`loader` ausente) e faixas sem a ferramenta não oferecem nada. Item da CurseForge sem
-/// a CurseForge ligada vem desabilitado (CA-T03-08). Se a fonte do Modrinth não responder, o
+/// a CurseForge ligada vem desabilitado (CA-T03-08); com ela ligada e sem atender, também, com
+/// [`Unavailable::SourceUnavailable`], e os itens do Modrinth seguem. Se o Modrinth não responder, o
 /// erro é [`Code::SearchSourceUnavailable`]: a interface mostra "Não foi possível consultar os
 /// mods iniciais agora" e deixa seguir sem eles.
 pub async fn offer(
@@ -439,12 +443,22 @@ pub async fn offer_with(
             items.push(item);
             continue;
         }
-        match pick_version(sources, source, &band.project, &target, policy, cancel).await? {
-            Some((project, version)) => {
+        match pick_version(sources, source, &band.project, &target, policy, cancel).await {
+            Ok(Some((project, version))) => {
                 item.title = project.title;
                 item.version = Some(version.number);
             }
-            None => item.unavailable = Some(Unavailable::NoVersion),
+            Ok(None) => item.unavailable = Some(Unavailable::NoVersion),
+            // A consulta cancelada chega com o mesmo código da fonte fora do ar: não é o item.
+            Err(error)
+                if source == SourceId::Curseforge
+                    && error.code == Code::SearchSourceUnavailable
+                    && !cancel.is_cancelled() =>
+            {
+                tracing::warn!(item = %tool.id, erro = %error, "mod inicial sem a CurseForge");
+                item.unavailable = Some(Unavailable::SourceUnavailable);
+            }
+            Err(error) => return Err(error),
         }
         items.push(item);
     }

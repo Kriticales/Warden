@@ -25,7 +25,11 @@ export function useInitialOffer(minecraft: string | null, loader: Loader | null)
     ),
     enabled: minecraft !== null && loader !== null,
     // Os dados mudam devagar e o assistente volta para esta etapa: não reconsulta a cada visita.
-    staleTime: 5 * 60_000,
+    // Com um item sem resposta da CurseForge, a volta é a nova tentativa.
+    staleTime: (query) =>
+      query.state.data?.items.some((item) => item.unavailable === 'sourceUnavailable')
+        ? 0
+        : 5 * 60_000,
     retry: false,
   });
 }

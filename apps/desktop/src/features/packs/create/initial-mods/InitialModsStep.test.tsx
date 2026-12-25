@@ -14,7 +14,13 @@ import { ipcError, mockBackend } from '../../../../test/backend';
 import { makeAppError } from '../../../../test/factories';
 import { renderWithProviders } from '../../../../test/render';
 import { InitialModsStep } from './InitialModsStep';
-import { FABRIC_KIT, FABRIC_OFFER, OLD_OFFER } from './initial-mods.fixtures';
+import {
+  FABRIC_KIT,
+  FABRIC_OFFER,
+  OLD_OFFER,
+  OLD_OFFER_FAILING,
+  OLD_OFFER_ONLINE,
+} from './initial-mods.fixtures';
 import type { InitialChoice } from './model';
 
 interface Setup {
@@ -45,6 +51,32 @@ function Harness({
         onChoice(next);
       }}
     />
+  );
+}
+
+/** A etapa num assistente em que dá para sair dela e voltar; a escolha fica no rascunho. */
+function Wizard({ minecraft, loader }: { minecraft: string; loader: Loader }) {
+  const [choice, setChoice] = useState<InitialChoice | null>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        Trocar de etapa
+      </button>
+      {open ? (
+        <InitialModsStep
+          minecraft={minecraft}
+          loader={loader}
+          choice={choice}
+          onChange={setChoice}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -130,6 +162,43 @@ describe('etapa Mods iniciais', () => {
     expect(
       screen.getByText('Sem kit de desempenho para esta versão do Minecraft e este loader.'),
     ).toBeDefined();
+  });
+
+  it('CurseForge sem resposta: só o spark antigo fica desabilitado, com o motivo; voltar à etapa consulta de novo', async () => {
+    const user = userEvent.setup();
+    let online = false;
+    const backend = mockBackend({
+      initial_mods_offer: () => (online ? OLD_OFFER_ONLINE : OLD_OFFER_FAILING),
+      kits_list: () => [],
+    });
+    renderWithProviders(<Wizard minecraft="1.12.2" loader="forge" />);
+    const spark = await screen.findByRole('checkbox', { name: 'Adicionar spark' });
+    expect(spark).toHaveProperty('disabled', true);
+    expect(screen.getByText('CurseForge indisponível agora').title).toMatch(
+      /^Este item só existe na CurseForge, e não foi possível consultá-la agora\./,
+    );
+    expect(screen.queryByText('Precisa da chave da CurseForge')).toBeNull();
+    const crash = screen.getByRole('checkbox', { name: 'Adicionar Crash Assistant' });
+    expect(crash).toHaveProperty('disabled', false);
+    await waitFor(() => {
+      expect(crash).toHaveProperty('checked', true);
+    });
+
+    const toggle = screen.getByRole('button', { name: 'Trocar de etapa' });
+    await user.click(toggle);
+    online = true;
+    await user.click(toggle);
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: 'Adicionar spark' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
+    // Com a oferta completa, voltar à etapa não consulta outra vez.
+    await user.click(toggle);
+    await user.click(toggle);
+    await screen.findByRole('checkbox', { name: 'Adicionar spark' });
+    expect(backend.callsOf('initial_mods_offer')).toHaveLength(2);
   });
 
   it('o kit vem desmarcado; marcar mostra os mods com o C2ME desmarcado e avisado; dá para mudar', async () => {
@@ -240,31 +309,7 @@ describe('etapa Mods iniciais', () => {
       initial_mods_offer: () => (online ? FABRIC_OFFER : ipcError(offerError())),
       kits_list: () => [],
     });
-    function Wizard() {
-      const [choice, setChoice] = useState<InitialChoice | null>(null);
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(!open);
-            }}
-          >
-            Trocar de etapa
-          </button>
-          {open ? (
-            <InitialModsStep
-              minecraft="1.21.1"
-              loader="fabric"
-              choice={choice}
-              onChange={setChoice}
-            />
-          ) : null}
-        </>
-      );
-    }
-    renderWithProviders(<Wizard />);
+    renderWithProviders(<Wizard minecraft="1.21.1" loader="fabric" />);
     await screen.findByText('Não foi possível consultar os mods iniciais agora');
     const toggle = screen.getByRole('button', { name: 'Trocar de etapa' });
     await user.click(toggle);
