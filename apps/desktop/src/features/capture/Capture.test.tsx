@@ -131,7 +131,28 @@ describe('O que mudou durante o teste no resultado (T15)', () => {
     expect(
       within(block).getByText('No pack, esta opção foi apagada durante o teste.'),
     ).toBeDefined();
-    expect(within(block).queryByText(/^No pack mudou para/)).toBeNull();
+    expect(within(block).queryByText(/^No pack, o valor desta opção é/)).toBeNull();
+  });
+
+  it('opção com outro valor no pack começa desmarcada e a tela mostra o valor do pack', async () => {
+    const { url } = setup(() =>
+      makeCapture({
+        files: [
+          {
+            ...OPTIONS,
+            conflict: {
+              packValues: [{ key: 'renderDistance', before: '12', after: '10' }],
+              mergeable: true,
+            },
+          },
+        ],
+      }),
+    );
+    const block = await openResult(url);
+    expect(
+      within(block).getByRole('checkbox', { name: 'Trazer renderDistance para o pack' }),
+    ).toHaveProperty('checked', false);
+    expect(within(block).getByText('No pack, o valor desta opção é 10.')).toBeDefined();
   });
 
   it('CA-T15-01: trazer manda só as escolhas e relê tudo o que mostra o pack', async () => {
