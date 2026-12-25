@@ -379,8 +379,18 @@ static COMPUTER_SIGNALS: LazyLock<Regex> = LazyLock::new(|| {
 static DEFAULT_COMPUTER: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r"(?i)\b(?:DESKTOP|LAPTOP)-[A-Z0-9]{5,15}\b"));
 
-static UNC_SERVER: LazyLock<Regex> =
-    LazyLock::new(|| fixed_regex(r"\\\\(?P<name>[A-Za-z0-9][A-Za-z0-9-]{0,14})\\"));
+/// Servidor de um caminho de rede (`\\servidor\pasta`, ou com as barras dobradas do JSON). Só no
+/// começo do caminho: as barras duplas de `D:\\Games\\x` separam pastas. Os dois-pontos valem
+/// depois de uma palavra (`file:\\srv\x`), não da letra de uma unidade.
+static UNC_SERVER: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r#"(?m)(?:^|[\s"'`=(,;|<>\[{]|[A-Za-z]{2}:)"#,
+        r"\\{2}(?:\\{2})?(?P<name>[A-Za-z0-9][A-Za-z0-9._-]{0,62})\\",
+    ))
+});
+
+/// O "servidor" das pastas do WSL, igual em todos os computadores.
+const WSL_SERVER: &str = "wsl.localhost";
 
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(
@@ -703,6 +713,20 @@ fn group_spans(
     }
 }
 
+fn unc_server_spans(text: &str, out: &mut Vec<Span>) {
+    for captures in UNC_SERVER.captures_iter(text) {
+        if let Some(name) = captures.name("name")
+            && !name.as_str().eq_ignore_ascii_case(WSL_SERVER)
+        {
+            out.push(Span {
+                start: name.start(),
+                end: name.end(),
+                placeholder: Placeholder::Computer,
+            });
+        }
+    }
+}
+
 fn match_spans(regex: &Regex, text: &str, placeholder: &Placeholder, out: &mut Vec<Span>) {
     for found in regex.find_iter(text) {
         if !found.as_str().is_empty() {
@@ -949,13 +973,7 @@ impl Redactor {
             .collect();
         literal_spans(text, &computers, &Placeholder::Computer, &mut spans);
         match_spans(&DEFAULT_COMPUTER, text, &Placeholder::Computer, &mut spans);
-        group_spans(
-            &UNC_SERVER,
-            &["name"],
-            text,
-            &Placeholder::Computer,
-            &mut spans,
-        );
+        unc_server_spans(text, &mut spans);
 
         // Regras extras.
         for rule in &profile.rules {
@@ -1220,6 +1238,34 @@ mod tests {
             assert!(!output.contains(secret), "{secret} → {output}");
         }
         assert!(format!("{profile:?}").contains("usernames: 2"));
+    }
+
+    /// diag-saude-console-redacao-5: as barras duplas de um caminho no meio do texto não são o
+    /// começo de um caminho de rede, e nome de servidor tem ponto e sublinhado.
+    #[test]
+    fn servidor_de_rede_so_no_comeco_do_caminho() {
+        for (text, expected) in [
+            (r"\\nas_da_maria\mods", r"\\<computador>\mods"),
+            (
+                r"em \\SERVIDOR1\share hoje",
+                r"em \\<computador>\share hoje",
+            ),
+            (r"file:\\srv\x", r"file:\\<computador>\x"),
+            (
+                r#"{"pasta":"\\\\NAS.casa.local\\mods"}"#,
+                r#"{"pasta":"\\\\<computador>\\mods"}"#,
+            ),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+        }
+        for same in [
+            r#""D:\\Games\\Warden\\instances\\vale\\mods\\x.jar""#,
+            r"\\wsl$\Ubuntu\opt\x",
+            r"\\wsl.localhost\Ubuntu\opt\x",
+            r"\\?\D:\Games\x",
+        ] {
+            assert_eq!(clean(same, &profile()), same);
+        }
     }
 
     #[test]
