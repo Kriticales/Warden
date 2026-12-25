@@ -79,7 +79,8 @@ pub(crate) async fn xray_mod_impl(
     let (root, inventory, loader) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
-        let inventory = warden_project::inventory::inventory(&root, Some(&state.modrinth))
+        // Sem o Modrinth: nada do que ele acrescenta é usado, e com a trava não há rede (ADR-0078).
+        let inventory = warden_project::inventory::inventory(&root, None)
             .await
             .map_err(|error| AppError::from_domain(&error))?;
         let loader = warden_project::meta::read_meta(&root)

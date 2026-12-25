@@ -1057,7 +1057,9 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **Histórico, Salvar versão e prévia de publicar:** cumprem a regra. O Salvar versão consulta o Modrinth antes de pedir a escrita e com ela só mexe em disco e git.
   - **Conferência do pack, versão do loader, busca de projetos, arquivos locais e o que mudou no teste:** cumprem a regra.
   - **Lista de mods, detalhes e plano de remover:** ainda consultam o Modrinth ou a CurseForge com a leitura na mão.
-  - **Grafo, raio-x e busca do culpado:** ainda consultam o Modrinth com a leitura na mão ao montar o inventário.
+  - **Busca do culpado:** ainda consulta o Modrinth com a leitura na mão ao montar o inventário.
+  - **Grafo, raio-x e a proposta de mudar o lado:** cumprem a regra. Leem o pack só do disco; o grafo consulta o Modrinth depois de soltar a trava, pelas dependências dos mods sem jar na instância.
+  - **Teste da regra:** `lock_rule_tests`, na `warden-app`, prende a rede de um comando num servidor local e exige que o pack continue livre.
   - **Atualizações:** verificar e revisar ainda usam a rede com a leitura na mão; aplicar, com a escrita.
   - **Adicionar:** o plano ainda usa a rede com a leitura na mão; gravar, com a escrita.
   - **Mods iniciais e link da CurseForge:** ainda usam a rede com a trava na mão.

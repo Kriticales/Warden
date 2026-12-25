@@ -356,7 +356,7 @@ async fn set_side(
 ) -> Result<Prepared, AppError> {
     let item = {
         let _lock = state.locks.read(pack_id).await;
-        warden_project::inventory::inventory(root, Some(&state.modrinth))
+        warden_project::inventory::inventory(root, None)
             .await
             .map_err(domain)?
             .items
