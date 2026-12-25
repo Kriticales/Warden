@@ -11,21 +11,31 @@ import { ArrowUpDown, ChevronDown } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { MAIN_ID } from '../../../app/layout/focus';
 import { Icon } from '../../../components/ui/icon';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
 
-/** A partir de quantas linhas o grupo é virtualizado. */
-export const VIRTUALIZE_FROM = 80;
-/** Altura de uma linha (`.modrow td { height: 52px }` mais a borda). */
-export const ROW_HEIGHT = 53;
+/**
+ * A partir de quantas linhas o grupo é virtualizado: cerca de duas telas. Um grupo de 50 shaders
+ * inteiro no DOM pesava em cada quadro da rolagem, mesmo fora da tela (`docs/DESEMPENHO.md`).
+ */
+export const VIRTUALIZE_FROM = 40;
+/**
+ * Altura de uma linha comum: a de `.modtable .modrow td` (`editor.css`). O conteúdo (nome e
+ * descrição) cabe nela; com o selo de atualização a linha passa 1 px, e com **Atualizar**, 11 px.
+ */
+export const ROW_HEIGHT = 48;
 /** Linhas a mais renderizadas acima e abaixo da área visível. */
 const OVERSCAN = 12;
 
 export interface ItemGroupTableProps {
   kind: ItemKind;
   items: readonly InventoryItem[];
+  /**
+   * O que muda a altura do conteúdo acima do grupo sem mudar `items` (grupos recolhidos, barra de
+   * seleção, avisos). Quando ela muda, o grupo virtualizado mede de novo onde está.
+   */
+  layoutKey: string;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   /** Todos os itens do grupo estão selecionados? (`'some'`: só alguns). */
@@ -39,6 +49,7 @@ export interface ItemGroupTableProps {
 export function ItemGroupTable({
   kind,
   items,
+  layoutKey,
   collapsed,
   onToggleCollapsed,
   allSelected,
@@ -65,13 +76,13 @@ export function ItemGroupTable({
           <Icon icon={ChevronDown} />
           {title}
         </button>
-        <span className="t-3 t-sm">{items.length}</span>
+        <span className="count">{items.length}</span>
       </div>
       <div id={bodyId} hidden={collapsed}>
         {collapsed ? null : (
           <div className="tablewrap">
             <table
-              className="table"
+              className="table modtable"
               aria-label={t('mods.tabela.legenda', { grupo: title })}
               aria-rowcount={items.length + 1}
             >
@@ -102,9 +113,9 @@ export function ItemGroupTable({
                       {t('mods.tabela.nome')} <Icon icon={ArrowUpDown} size="sm" />
                     </button>
                   </th>
-                  <th>{t('mods.tabela.versao')}</th>
-                  <th>{t('mods.tabela.fonte')}</th>
-                  <th>
+                  <th className="modtable__ver">{t('mods.tabela.versao')}</th>
+                  <th className="modtable__source">{t('mods.tabela.fonte')}</th>
+                  <th className="modtable__side">
                     <Tooltip content={t('mods.tabela.ladoDica')}>
                       <button type="button" className="modlist__hint">
                         {t('mods.tabela.lado')}
@@ -114,7 +125,7 @@ export function ItemGroupTable({
                 </tr>
               </thead>
               {items.length >= VIRTUALIZE_FROM ? (
-                <VirtualBody items={items} renderRow={renderRow} />
+                <VirtualBody items={items} layoutKey={layoutKey} renderRow={renderRow} />
               ) : (
                 <tbody>{items.map((item) => renderRow(item, undefined))}</tbody>
               )}
@@ -128,26 +139,20 @@ export function ItemGroupTable({
 
 function VirtualBody({
   items,
+  layoutKey,
   renderRow,
 }: {
   items: readonly InventoryItem[];
+  layoutKey: string;
   renderRow: ItemGroupTableProps['renderRow'];
 }) {
   const body = useRef<HTMLTableSectionElement>(null);
   // `null` até a primeira medida (antes da pintura): sem ela, um grupo abaixo da tela se
   // acharia no topo e montaria uma tela de linhas à toa ao abrir o pack (A-04).
   const [margin, setMargin] = useState<number | null>(null);
-  const scroller = () => document.getElementById(MAIN_ID);
-
-  // Distância do começo das linhas até o topo do conteúdo rolável (muda com avisos, filtros e
-  // grupos acima deste).
-  useLayoutEffect(() => {
-    const main = scroller();
-    if (!body.current || !main) return;
-    const top =
-      body.current.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
-    if (margin === null || Math.abs(top - margin) > 1) setMargin(top);
-  }, [items, margin]);
+  // O `<main>` em volta da lista, não o de id `conteudo`: com o pack indisponível, esse é o do
+  // aviso, e a moldura do pack continua montada e escondida (`PackLayout`).
+  const scroller = () => body.current?.closest('main') ?? null;
 
   // O TanStack Virtual devolve funções que o React Compiler não memoiza; este componente fica
   // fora da compilação, o que é o esperado para a lista virtualizada.
@@ -162,6 +167,19 @@ function VirtualBody({
     // Sem medidas (testes, primeira pintura): uma tela de 900 px.
     initialRect: { width: 1200, height: 900 },
   });
+  const height = virtualizer.scrollRect?.height;
+
+  // Distância do começo das linhas até o topo do conteúdo rolável (muda com avisos, filtros e
+  // grupos acima deste). A altura entra porque uma lista montada escondida não tem medidas: ela
+  // mede de novo quando aparece. Sem a lista de dependências, cada linha rolada leria o layout.
+  useLayoutEffect(() => {
+    const main = scroller();
+    if (!body.current || !main) return;
+    const top =
+      body.current.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+    if (margin === null || Math.abs(top - margin) > 1) setMargin(top);
+  }, [items, layoutKey, margin, height]);
+
   const rows = margin === null ? [] : virtualizer.getVirtualItems();
   const first = rows[0];
   const last = rows[rows.length - 1];

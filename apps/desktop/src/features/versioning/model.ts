@@ -62,6 +62,7 @@ export interface ChangelogSummary {
   added: number;
   removed: number;
   updated: number;
+  adjusted: number;
   others: number;
   configs: number;
   platform: boolean;
@@ -71,6 +72,7 @@ const SECTION_TITLES: Record<string, keyof Omit<ChangelogSummary, 'notes'>> = {
   'Mods adicionados': 'added',
   'Mods removidos': 'removed',
   'Mods atualizados': 'updated',
+  'Mods ajustados': 'adjusted',
   'Resource packs e shaders': 'others',
   'Configs alteradas': 'configs',
   'Minecraft e loader': 'platform',
@@ -83,6 +85,7 @@ export function summarizeChangelog(message: string): ChangelogSummary {
     added: 0,
     removed: 0,
     updated: 0,
+    adjusted: 0,
     others: 0,
     configs: 0,
     platform: false,

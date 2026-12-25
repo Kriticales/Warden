@@ -313,6 +313,52 @@ async fn dependencia_pela_outra_fonte_e_duplicata_pelo_slug_da_curseforge() {
     assert!(found.contains(&"E_DUPLICATE_FILE"), "{report:#?}");
 }
 
+/// proj-add-4: um resource pack da CurseForge com o nome da biblioteca que falta não atende quem
+/// a pede: a dependência continua faltando.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_pack_de_mesmo_nome_nao_atende_a_dependencia() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let modrinth = mezz_modrinth(&mut state).await;
+    let _curseforge = mezz_curseforge(&mut state).await;
+    let project = |id: &str, slug: &str, title: &str| {
+        serde_json::json!({
+            "id": id, "slug": slug, "project_type": "mod", "title": title, "status": "approved",
+            "client_side": "required", "server_side": "required"
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            project("mrJei0001", "jei", "Just Enough Items"),
+            project("mrMezz001", "mezzconfig", "MezzConfig"),
+        ])))
+        .with_priority(1)
+        .mount(&modrinth)
+        .await;
+
+    let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+    let namesake = curseforge_metafile(
+        "MezzConfig",
+        920_002,
+        9_200_020,
+        "2222222222222222222222222222222222222222",
+    );
+    let (pack, _root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[
+            ("mods/jei.pw.toml", jei.as_bytes()),
+            ("resourcepacks/mezzconfig.pw.toml", namesake.as_bytes()),
+        ],
+    )
+    .await;
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert!(rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+}
+
 fn rules(report: &DiagnosticsReport) -> Vec<&str> {
     report
         .findings
@@ -422,6 +468,531 @@ async fn sem_o_jar_de_um_mod_a_completa_vira_rapida() {
     assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
 }
 
+/// Um `.pw.toml` por URL (sem fonte para consultar) com o lado e o fim do arquivo dados.
+fn url_metafile(id: &str, side: &str, extra: &str) -> String {
+    format!(
+        "name = \"{id}\"\nfilename = \"{id}.jar\"\nside = \"{side}\"\n\n\
+         [download]\nurl = \"https://example.com/{id}.jar\"\nhash-format = \"sha512\"\n\
+         hash = \"{:0128x}\"\n{extra}",
+        // Hash pelo tamanho do nome: num mesmo pack, nenhum item passa por cópia do outro.
+        id.len()
+    )
+}
+
+/// "Meu Mod" guardado no pack (exige o Sodium) mais um item por URL, sem jar na instância.
+async fn pack_with_item(
+    dir: &Path,
+    state: &AppState,
+    cli: &Packwiz,
+    path: &str,
+    metafile: &str,
+) -> (PackId, PathBuf) {
+    let jar = meu_mod_jar();
+    let files: [(&str, &[u8]); 2] = [
+        ("mods/meu-mod.jar", &jar),
+        (path, metafile.as_bytes()),
+    ];
+    fabric_pack(state, dir, cli, &files).await
+}
+
+/// Confere que a passagem completa valeu e leu os jars (achou a dependência que falta).
+fn assert_complete(report: &DiagnosticsReport) {
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(rules(report).contains(&"E_MISSING_DEP"), "{report:#?}");
+}
+
+/// Um mod só de servidor nunca vai para a instância de teste: não ter o jar dele não impede a
+/// verificação completa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mod_so_de_servidor_nao_impede_a_completa() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let meta = url_metafile("so-servidor", "server", "");
+    let path = "mods/so-servidor.pw.toml";
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// O Crash Assistant marcado em `[player-tools]` fica fora do teste normal (D16): não ter o jar
+/// dele não impede a verificação completa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crash_assistant_marcado_nao_impede_a_completa() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let meta = url_metafile("crash-assistant", "client", "");
+    let path = "mods/crash-assistant.pw.toml";
+    let (pack, root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+
+    // Sem a marcação, é um mod como outro qualquer, ainda sem jar.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        format!("[player-tools]\ncrash-assistant = \"{path}\"\n"),
+    )
+    .unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// Um opcional desligado não vai para a instância de teste. Valem as mesmas escolhas do Testar:
+/// o padrão do item, a gravada na instância e a do perfil ativo, nesta ordem crescente de força.
+/// A cópia que sobrou de um opcional desligado também não conta como presente.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opcional_desligado_nao_impede_a_completa_e_segue_as_escolhas_do_teste() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+
+    // Desligado por padrão: não faz falta.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+
+    // Ligado na instância e ainda sem jar: volta a valer a rápida.
+    let mut saved = warden_instance::OptionalChoices::default();
+    saved.set(path, true);
+    saved.save(&dirs.state_dir).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // Ligado e baixado: a completa vale e a dependência está lá.
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let sodium = fabric_jar(&serde_json::json!({
+        "schemaVersion": 1, "id": "sodium", "version": "0.8.13", "environment": "client"
+    }));
+    fs::write(dirs.game_dir.join("mods/sodium.jar"), sodium).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Complete);
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // O perfil ativo o desliga: o próximo teste tira a cópia, e a dependência vai faltar.
+    let mut fields = crate::test_profiles::resolve(&state, pack, None)
+        .unwrap()
+        .fields;
+    fields.optionals = Some(BTreeMap::from([(path.to_owned(), false)]));
+    let profile =
+        crate::test_profiles::create_profile(&state, pack, "Sem Sodium", fields).unwrap();
+    crate::test_profiles::select_profile(&state, pack, &profile.id).unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
+/// Um Java instalado de mentira (só o que a escolha lê: o `warden-runtime.json` e o programa).
+fn fake_java(state: &AppState, major: u32) -> warden_java::RuntimeId {
+    let platform = warden_java::Platform::current().unwrap();
+    let id = warden_java::RuntimeId::new(
+        warden_java::RuntimeSource::Temurin,
+        &warden_java::JavaVersion::new(major, 0, 1, 0, 1),
+        "teste",
+        platform,
+    );
+    let home = state.paths.runtimes_dir().join(id.as_str());
+    let java = platform.java_in(&home);
+    fs::create_dir_all(java.parent().unwrap()).unwrap();
+    fs::write(&java, "").unwrap();
+    fs::write(
+        home.join(warden_java::METADATA_FILE),
+        serde_json::json!({
+            "schema": 1, "source": "temurin",
+            "version": { "major": major, "minor": 0, "security": 1, "patch": 0, "build": 1 },
+            "vendor": "Teste", "releaseName": "teste", "arch": "x64", "installedAtMs": 0
+        })
+        .to_string(),
+    )
+    .unwrap();
+    id
+}
+
+/// O Java da verificação é o do perfil ativo, como no Testar, e não o do Padrão: com o mod
+/// compilado para o Java 25, só o perfil com o Java 21 acusa `E_JAVA`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn java_da_verificacao_e_o_do_perfil_ativo() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut bytes);
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("fabric.mod.json", options).unwrap();
+    zip.write_all(br#"{"schemaVersion": 1, "id": "novo", "version": "1.0.0"}"#)
+        .unwrap();
+    zip.start_file("novo/Novo.class", options).unwrap();
+    // Classe do Java 25 (versão 69).
+    zip.write_all(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69])
+        .unwrap();
+    zip.finish().unwrap();
+    let jar = bytes.into_inner();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/novo.jar", &jar)]).await;
+    let (java_21, java_25) = (fake_java(&state, 21), fake_java(&state, 25));
+
+    for (default, active, accused) in [(&java_21, &java_25, false), (&java_25, &java_21, true)] {
+        let mut settings = crate::commands::pack_meta::read_test_settings(&state, pack).unwrap();
+        settings.java = Some(default.clone());
+        crate::commands::pack_meta::write_test_settings(&state, pack, settings).unwrap();
+        let mut fields = crate::test_profiles::resolve(&state, pack, Some("default"))
+            .unwrap()
+            .fields;
+        fields.java = Some(active.clone());
+        let name = format!("Com {active}");
+        let profile = crate::test_profiles::create_profile(&state, pack, &name, fields).unwrap();
+        crate::test_profiles::select_profile(&state, pack, &profile.id).unwrap();
+
+        let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+        assert_eq!(report.pass, CheckPass::Complete);
+        assert_eq!(
+            rules(&report).contains(&"E_JAVA"),
+            accused,
+            "Padrão {default}, ativo {active}: {report:#?}"
+        );
+    }
+}
+
+/// Se o relatório gravado ficou velho.
+fn is_stale(state: &AppState, pack: PackId) -> bool {
+    last_report(state, pack).unwrap().unwrap().stale
+}
+
+/// Cria um perfil com os campos do Padrão mudados por `change` e o torna o ativo.
+fn activate_profile(
+    state: &AppState,
+    pack: PackId,
+    name: &str,
+    change: impl FnOnce(&mut crate::test_profiles::ProfileFields),
+) {
+    let mut fields = crate::test_profiles::resolve(state, pack, Some("default"))
+        .unwrap()
+        .fields;
+    change(&mut fields);
+    let profile = crate::test_profiles::create_profile(state, pack, name, fields).unwrap();
+    crate::test_profiles::select_profile(state, pack, &profile.id).unwrap();
+}
+
+/// O relatório depende dos opcionais ligados no teste, que ficam fora do pack: mudar a escolha
+/// da instância, ou trocar para um perfil com outra, deixa o relatório velho. Desfazer a mudança
+/// ou verificar de novo o deixa valendo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mudar_um_opcional_do_teste_deixa_o_relatorio_velho() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, _root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+
+    let mut choices = warden_instance::OptionalChoices::default();
+    choices.set(path, true);
+    choices.save(&dirs.state_dir).unwrap();
+    assert!(is_stale(&state, pack), "opcional ligado na instância");
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+
+    activate_profile(&state, pack, "Sem Sodium", |fields| {
+        fields.optionals = Some(BTreeMap::from([(path.to_owned(), false)]));
+    });
+    assert!(is_stale(&state, pack), "opcional desligado no perfil ativo");
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+    assert!(!is_stale(&state, pack), "de volta ao perfil conferido");
+}
+
+/// O relatório também depende do Java do perfil ativo; o que não muda o resultado (a memória)
+/// não o deixa velho.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mudar_o_java_do_teste_deixa_o_relatorio_velho() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+
+    activate_profile(&state, pack, "Mais memória", |fields| {
+        fields.memory = crate::settings::TestMemory::Fixed { mb: 4096 };
+    });
+    assert!(!is_stale(&state, pack), "só a memória mudou");
+
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert!(is_stale(&state, pack));
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert!(!is_stale(&state, pack));
+}
+
+/// Relatório de uma versão anterior, sem o registro dos ajustes do teste: não fica velho só por
+/// isso (o pack continua o mesmo).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relatorio_antigo_sem_os_ajustes_do_teste_continua_valendo() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+
+    // O arquivo da versão anterior é o relatório como a interface o recebe.
+    let file = super::report::reports_dir(state.paths.data_dir()).join(format!("{pack}.json"));
+    fs::write(&file, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert_eq!(last_report(&state, pack).unwrap(), Some(report));
+}
+
+/// Roda a "Verificação final" pelo gancho do Testar, com as pastas, o modo e o perfil do teste
+/// (`None`: o ativo).
+async fn final_check(
+    state: &AppState,
+    pack: PackId,
+    root: &Path,
+    dirs: &InstanceDirs,
+    mode: crate::test_session::TestMode,
+    profile: Option<&str>,
+) -> Result<DiagnosticsReport, AppError> {
+    let profile = crate::test_profiles::resolve(state, pack, profile)?;
+    let hook = crate::test_hooks::registered()
+        .into_iter()
+        .find(|hook| hook.name() == "diagnostics")
+        .unwrap();
+    let operation = state
+        .operations
+        .start(OperationKind::new("test.start"), Some(pack), true);
+    hook.before_launch(&crate::test_hooks::HookContext {
+        state,
+        paths: &state.paths,
+        pack_id: pack,
+        pack_root: root,
+        dirs,
+        mode,
+        profile: &profile,
+        operation: &operation,
+        ignore_pack_errors: false,
+        perf_profile: false,
+    })
+    .await?;
+    Ok(last_report(state, pack)?.unwrap())
+}
+
+/// "Testar como o jogador recebe" instala todos os opcionais e o Crash Assistant numa instância
+/// limpa: a verificação final confere essa pasta, e não a do teste normal com as escolhas do
+/// perfil.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn como_o_jogador_confere_a_instancia_limpa_com_todos_os_opcionais() {
+    use crate::test_session::TestMode;
+
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let sodium = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let crash = url_metafile("crash-assistant", "client", "");
+    let (pack, root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[
+            ("mods/meu-mod.jar", &jar),
+            ("mods/sodium.pw.toml", sodium.as_bytes()),
+            ("mods/crash-assistant.pw.toml", crash.as_bytes()),
+        ],
+    )
+    .await;
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        "[player-tools]\ncrash-assistant = \"mods/crash-assistant.pw.toml\"\n",
+    )
+    .unwrap();
+    let clean = warden_instance::CleanInstance::create(&state.paths.tmp_dir(), "01").unwrap();
+    let mods = clean.dirs().game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let simple = |id: &str| {
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": id, "version": "1.0.0" }))
+    };
+    fs::write(mods.join("meu-mod.jar"), &jar).unwrap();
+    fs::write(mods.join("sodium.jar"), simple("sodium")).unwrap();
+    fs::write(mods.join("crash-assistant.jar"), simple("crash_assistant")).unwrap();
+
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(!rules(&report).contains(&"E_MISSING_DEP"), "{report:#?}");
+
+    // O relatório vale para o modo dele: as escolhas dos opcionais, que esse modo ignora, não o
+    // deixam velho; o Java do perfil, sim.
+    assert!(!report.stale);
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let mut choices = warden_instance::OptionalChoices::default();
+    choices.set("mods/sodium.pw.toml", true);
+    choices.save(&dirs.state_dir).unwrap();
+    assert!(!is_stale(&state, pack));
+    warden_instance::OptionalChoices::default()
+        .save(&dirs.state_dir)
+        .unwrap();
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    assert!(is_stale(&state, pack));
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+
+    // O teste normal não leva o opcional desligado: a dependência falta mesmo.
+    let error = final_check(&state, pack, &root, &dirs, TestMode::Normal, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        crate::error::ErrorCode::App(crate::error::AppErrorCode::TestPackHasErrors)
+    );
+
+    // O Crash Assistant vai ao jogador: sem o jar dele, falta um arquivo e vale a rápida.
+    fs::remove_file(mods.join("crash-assistant.jar")).unwrap();
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+}
+
+/// O teste em andamento segue com o perfil com que começou, mesmo que outro seja o ativo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verificacao_final_usa_o_perfil_do_teste_em_andamento() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let path = "mods/sodium.pw.toml";
+    let meta = url_metafile("sodium", "client", "\n[option]\noptional = true\n");
+    let (pack, root) = pack_with_item(dir.path(), &state, &cli, path, &meta).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let sodium =
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": "sodium", "version": "1.0.0" }));
+    fs::write(dirs.game_dir.join("mods/sodium.jar"), sodium).unwrap();
+    let mut fields = crate::test_profiles::resolve(&state, pack, None)
+        .unwrap()
+        .fields;
+    fields.optionals = Some(BTreeMap::from([(path.to_owned(), true)]));
+    let profile =
+        crate::test_profiles::create_profile(&state, pack, "Com Sodium", fields).unwrap();
+    crate::test_profiles::select_profile(&state, pack, "default").unwrap();
+
+    let mode = crate::test_session::TestMode::Normal;
+    let report = final_check(&state, pack, &root, &dirs, mode, Some(&profile.id))
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert!(
+        final_check(&state, pack, &root, &dirs, mode, None)
+            .await
+            .is_err(),
+        "no perfil ativo, o Sodium fica desligado"
+    );
+}
+
+/// O link do pack publicado pode entregar um arquivo guardado no pack mais antigo que o da pasta:
+/// no "como o jogador recebe", vale o jar que chegou à instância limpa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn como_o_jogador_le_o_jar_recebido_e_nao_o_da_pasta_do_pack() {
+    use crate::test_session::TestMode;
+
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let simple =
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": "meumod", "version": "0.9.0" }));
+    let (pack, root) =
+        fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &simple)]).await;
+    let clean = warden_instance::CleanInstance::create(&state.paths.tmp_dir(), "02").unwrap();
+
+    // O jogador não recebeu o arquivo: a passagem completa não tem o que ler.
+    let report = final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    // Recebeu um que exige o Sodium, que não está no pack.
+    let mods = clean.dirs().game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("meu-mod.jar"), meu_mod_jar()).unwrap();
+    assert!(
+        final_check(&state, pack, &root, clean.dirs(), TestMode::AsPlayer, None)
+            .await
+            .is_err()
+    );
+    assert_complete(&last_report(&state, pack).unwrap().unwrap());
+}
+
+/// Com o índice numa subpasta, as escolhas dos opcionais usam o caminho relativo ao índice (a
+/// chave da materialização) e a marcação do Crash Assistant, o relativo ao pack.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn indice_em_subpasta_usa_as_chaves_da_copia_do_teste() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let root = dir.path().join("pack");
+    let mods = root.join("meta/mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::create_dir_all(root.join(".warden")).unwrap();
+    fs::write(
+        root.join("pack.toml"),
+        "name = \"Vale\"\npack-format = \"packwiz:1.1.0\"\n\n[index]\nfile = \"meta/index.toml\"\n\
+         hash-format = \"sha256\"\nhash = \"\"\n\n[versions]\nfabric = \"0.16.10\"\nminecraft = \"1.21.1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("meta/index.toml"),
+        "hash-format = \"sha256\"\n\n[[files]]\nfile = \"mods/meu-mod.jar\"\nhash = \"00\"\n\n\
+         [[files]]\nfile = \"mods/opcional.pw.toml\"\nhash = \"00\"\nmetafile = true\n\n\
+         [[files]]\nfile = \"mods/crash-assistant.pw.toml\"\nhash = \"00\"\nmetafile = true\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".warden/project.toml"),
+        "[player-tools]\ncrash-assistant = \"meta/mods/crash-assistant.pw.toml\"\n",
+    )
+    .unwrap();
+    fs::write(mods.join("meu-mod.jar"), meu_mod_jar()).unwrap();
+    fs::write(
+        mods.join("crash-assistant.pw.toml"),
+        url_metafile("crash-assistant", "client", ""),
+    )
+    .unwrap();
+    let option = "\n[option]\noptional = true\ndefault = true\n";
+    fs::write(
+        mods.join("opcional.pw.toml"),
+        url_metafile("opcional", "both", option),
+    )
+    .unwrap();
+    let record = PackRecord {
+        id: PackId::new(),
+        name: "Vale".into(),
+        path: root,
+        last_test: None,
+        extra: BTreeMap::new(),
+    };
+    let pack = record.id;
+    state.packs.insert(record).unwrap();
+
+    // Ligado por padrão e sem jar.
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(report.pass, CheckPass::Quick);
+
+    let mut saved = warden_instance::OptionalChoices::default();
+    saved.set("mods/opcional.pw.toml", false);
+    saved
+        .save(&InstanceDirs::for_pack(&state.paths, pack).state_dir)
+        .unwrap();
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&report);
+}
+
 /// "Mudar lado" de ponta a ponta: o Modrinth diz que o Sodium só funciona no cliente e o pack o
 /// manda para os dois lados (`W_SIDE` com a correção "Só cliente"); o "Alterar lado" da lista
 /// de Mods grava `side = "client"` e a verificação seguinte não acha mais o problema.
@@ -497,6 +1068,11 @@ async fn adicionar_dependencia_acha_o_projeto_pelo_id_do_mod() {
             project_id: "AANobbMI".into(),
             name: "Sodium".into(),
         }
+    );
+    // Os projetos da CurseForge são números: um id de mod num achado dela é procurado no Modrinth.
+    assert_eq!(
+        find_dependency(&state, "sodium", Some(SourceId::Curseforge)).await,
+        Some(found)
     );
     assert!(find_dependency(&state, "nao_existe", None).await.is_none());
     assert!(find_dependency(&state, "  ", None).await.is_none());

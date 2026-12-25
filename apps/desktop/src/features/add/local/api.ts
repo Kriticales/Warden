@@ -9,7 +9,11 @@ import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
 import { packsKeys } from '../../packs/api';
 
-/** Lê os arquivos: uma vez por conjunto de tokens, sem cache (o arquivo pode mudar no disco). */
+/**
+ * Lê os arquivos: uma vez por conjunto de tokens, sem cache (o arquivo pode mudar no disco). Sem
+ * reler ao voltar para a janela: os arquivos que já entraram foram esquecidos pelo backend, e o
+ * cartão deles viraria erro.
+ */
 export function useLocalInspect(packId: PackId, tokens: readonly string[]) {
   return useQuery({
     ...commandQuery(['localInspect', packId, ...tokens] as const, () =>
@@ -19,6 +23,8 @@ export function useLocalInspect(packId: PackId, tokens: readonly string[]) {
     staleTime: 0,
     gcTime: 0,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 
@@ -27,10 +33,13 @@ export function useChooseFiles(packId: PackId) {
   return useCommandMutation(() => commands.addLocalChooseFiles(packId));
 }
 
-/** Grava os arquivos confirmados; o inventário e a linha do pack são relidos ao terminar. */
+/** Grava os arquivos confirmados; o inventário e a linha do pack são relidos em segundo plano. */
 export function useLocalApply(packId: PackId) {
   return useCommandMutation((items: LocalApplyItem[]) => commands.addLocalApply(packId, items), {
-    invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    announcedKeys: [queryKeys.packArea(packId, 'inventory')],
+    invalidates: [packsKeys.row(packId), packsKeys.list],
+    // Como em `useAddApply`: a releitura inclui consultas de rede e não segura a gravação.
+    waitForInvalidation: false,
   });
 }
 

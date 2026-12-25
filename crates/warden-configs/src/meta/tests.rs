@@ -508,3 +508,196 @@ fn esvaziar_lista_com_comentario_de_bloco_nao_deixa_linha_em_branco() {
     .unwrap();
     assert_eq!(out, "{\n  \"lista\": [\n  ]\n}\n");
 }
+
+fn edit_one(path: &str, text: &str, key: &str, value: FormValue) -> String {
+    let edit = FormEdit {
+        path: keys(&[key]),
+        value,
+    };
+    apply_form_edits(path, text, &[edit]).unwrap()
+}
+
+/// configs-10: o que a pessoa digita só vai como está para o `.json` se for número na norma.
+#[test]
+fn numero_digitado_fora_da_norma_do_json_sai_na_forma_normal() {
+    let float = |path: &str, typed: &str| {
+        edit_one(path, "{\"a\": 0.25}", "a", FormValue::Float(typed.into()))
+    };
+    let json = "config/x.json";
+    for (typed, written) in [
+        (".5", "0.5"),
+        ("-.5", "-0.5"),
+        ("5.", "5.0"),
+        ("+0.5", "0.5"),
+        ("00.5", "0.5"),
+        ("0.50", "0.50"),
+        ("-1e3", "-1e3"),
+        ("1.5E+2", "1.5E+2"),
+    ] {
+        assert_eq!(float(json, typed), format!("{{\"a\": {written}}}"));
+    }
+    // O JSON5 aceita as formas curtas: fica como foi digitado.
+    assert_eq!(float("config/x.json5", ".5"), "{\"a\": .5}");
+    assert_eq!(
+        edit_one(json, "{\"a\": 1}", "a", FormValue::Integer("+5".into())),
+        "{\"a\": 5}"
+    );
+    let list = FormValue::List(vec![".5".into(), "0.20".into()]);
+    assert_eq!(
+        edit_one(json, "{\"a\": [0.25]}", "a", list),
+        "{\"a\": [0.5, 0.20]}"
+    );
+}
+
+/// configs-9: num arquivo só ASCII que escreve `§` como `\u00a7`, o texto novo segue igual.
+#[test]
+fn escape_unicode_do_arquivo_continua_escapado() {
+    let text = |value: &str| FormValue::String(value.into());
+    let json = r#"{"n": "\u00a7cA"}"#;
+    let out = edit_one("config/x.json", json, "n", text("§cB \u{1F600}"));
+    assert_eq!(out, r#"{"n": "\u00a7cB \ud83d\ude00"}"#);
+    assert_eq!(edit_one("config/x.json", &out, "n", text("§cA")), json);
+
+    let toml = "n = \"\\u00A7cA\"\n";
+    let out = edit_one("config/x.toml", toml, "n", text("§cB \u{1F600}"));
+    assert_eq!(out, "n = \"\\u00A7cB \\U0001F600\"\n");
+    assert_eq!(edit_one("config/x.toml", &out, "n", text("§cA")), toml);
+
+    let list = FormValue::List(vec!["§cB".into()]);
+    assert_eq!(
+        edit_one("config/x.json", r#"{"n": ["\u00a7cA"]}"#, "n", list),
+        r#"{"n": ["\u00a7cB"]}"#
+    );
+
+    // Sem escape no valor antigo, ou com o caractere cru no arquivo, nada é escapado.
+    for original in [
+        r#"{"n": "A"}"#,
+        r#"{"n": "\\u00a7A"}"#,
+        r#"{"n": "\u0041"}"#,
+        r#"{"n": "\u00a7A", "o": "é"}"#,
+    ] {
+        let out = edit_one("config/x.json", original, "n", text("é"));
+        assert!(out.starts_with(r#"{"n": "é""#), "{out}");
+    }
+}
+
+/// [`edit::gaps`] entre duas listas de números e quantas comparações ele fez.
+fn counted_gaps(old: &[usize], new: &[usize]) -> (Vec<edit::Gap>, usize) {
+    let compared = std::cell::Cell::new(0);
+    let found = edit::gaps(old.len(), new.len(), |i, j| {
+        compared.set(compared.get() + 1);
+        old[i] == new[j]
+    });
+    (found, compared.get())
+}
+
+/// configs-5: acrescentar no fim de uma lista grande não compara todos os itens com todos.
+#[test]
+fn mudanca_no_fim_da_lista_grande_compara_cada_item_poucas_vezes() {
+    let old: Vec<usize> = (0..1_000).collect();
+    let mut new = old.clone();
+    new.push(1_000);
+    let (found, compared) = counted_gaps(&old, &new);
+    assert_eq!(
+        found,
+        [edit::Gap {
+            old: 1_000..1_000,
+            new: 1_000..1_001
+        }]
+    );
+    assert!(compared <= 4 * old.len(), "{compared} comparações");
+}
+
+/// configs-5: acima do teto, o miolo inteiro vira um trecho só, sem montar a tabela.
+#[test]
+fn miolo_grande_demais_vira_um_trecho_so() {
+    let old: Vec<usize> = (0..2_100).collect();
+    // O primeiro e o último ficam; os outros trocam de lugar.
+    let mut new = old.clone();
+    new[1..2_099].reverse();
+    let (found, compared) = counted_gaps(&old, &new);
+    assert_eq!(
+        found,
+        [edit::Gap {
+            old: 1..2_099,
+            new: 1..2_099
+        }]
+    );
+    assert!(compared <= 4 * old.len(), "{compared} comparações");
+}
+
+#[test]
+fn trechos_no_miolo_contam_do_comeco_da_lista() {
+    let (found, _) = counted_gaps(&[0, 1, 2, 3, 4, 5], &[0, 2, 9, 4, 5]);
+    assert_eq!(
+        found,
+        [
+            edit::Gap {
+                old: 1..2,
+                new: 1..1
+            },
+            edit::Gap {
+                old: 3..4,
+                new: 2..3
+            },
+        ]
+    );
+}
+
+/// configs-2: a quebra de linha escapada (`\n`) chega à tela como quebra de verdade, e os
+/// controles do formulário não a devolvem: o campo de texto a apaga e a lista vira dois itens.
+#[test]
+fn texto_com_quebra_de_linha_escapada_fica_no_texto() {
+    let multiline = |keys: &[&'static str]| -> Vec<(&str, SnippetReason)> {
+        keys.iter()
+            .map(|key| (*key, SnippetReason::MultilineValue))
+            .collect()
+    };
+    let json = form(
+        "config/x.json",
+        r#"{"t": "a\nb", "l": ["a\nb", "c"], "r": "a\rb", "ok": "a\tb", "n": ["c"]}"#,
+    );
+    assert_eq!(snippet_reasons(&json), multiline(&["t", "l", "r"]));
+    assert_eq!(fields(&json).len(), 2);
+    let toml = form(
+        "config/x.toml",
+        "t = \"a\\nb\"\nl = [\"a\\nb\"]\nok = 'a\\nb'\n",
+    );
+    assert_eq!(snippet_reasons(&toml), multiline(&["t", "l"]));
+    let properties = form("config/x.properties", "t=a\\nb\nok=a\\\\nb\n");
+    assert_eq!(snippet_reasons(&properties), multiline(&["t"]));
+}
+
+/// configs-6: uma chave que não se reescreve não faz o arquivo ser relido uma vez por chave.
+#[test]
+fn chave_malformada_nao_rele_o_arquivo_por_chave() {
+    use std::fmt::Write as _;
+    let mut text = "geral {\n".to_owned();
+    for number in 0..500 {
+        writeln!(text, "    I:k{number}={number}").unwrap();
+    }
+    text.push_str("    I:ruim=\n}\n");
+    let before = crate::document::PARSES.get();
+    let form = form("config/x.cfg", &text);
+    let parses = crate::document::PARSES.get() - before;
+    assert_eq!(
+        form.availability,
+        FormAvailability::TextOnly {
+            reason: TextOnlyReason::NotIdentical {
+                key: "geral.ruim".to_owned()
+            }
+        }
+    );
+    assert!(parses <= 12, "{parses} leituras do arquivo");
+}
+
+/// configs-7: chave repetida aparece uma vez, no lugar e com o valor da última ocorrência.
+#[test]
+fn chave_repetida_mostra_so_a_ultima() {
+    let form = form("config/x.properties", "a=1\nb=2\na=3\nc=4\na=5\nb=6\n");
+    let shown: Vec<(&str, u32)> = fields(&form)
+        .iter()
+        .map(|field| (field.key.as_str(), field.line))
+        .collect();
+    assert_eq!(shown, [("c", 4), ("a", 5), ("b", 6)]);
+}

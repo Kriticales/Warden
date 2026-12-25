@@ -164,6 +164,36 @@ describe('resultado: como o jogador recebe', () => {
     expect((backend.callsOf('test_start')[0]?.args.request as TestRequest).mode).toBe('asPlayer');
   });
 
+  it('a partir de uma sessão gravada: ao fechar o jogo, mostra o resultado novo, não o antigo', async () => {
+    const newer = makeSession({ id: '2026-10-08_09-00-00', mode: 'asPlayer' });
+    const finished = deferred<TestSessionSummary>();
+    let done = false;
+    const { url } = editorBackend({
+      handlers: {
+        test_sessions_list: () => (done ? [newer, AS_PLAYER] : [AS_PLAYER]),
+        test_session_get: () => makeSessionView(AS_PLAYER, []),
+        test_player_report: ({ sessionId }) =>
+          sessionId === newer.id
+            ? makeReport({ receivedFiles: 43 })
+            : makeReport({ outdated: true }),
+        test_start: () => finished.promise,
+      },
+    });
+    renderApp(`${url}/teste?sessao=${AS_PLAYER.id}`);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Testar de novo como o jogador' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Testando o pack' })).toBeDefined();
+    done = true;
+    await act(async () => {
+      finished.resolve(newer);
+      await Promise.resolve();
+    });
+    const region = await screen.findByRole('region', { name: 'Como o jogador recebe' });
+    expect(region.textContent).toContain('O jogador recebeu 43 arquivos.');
+    expect(within(region).queryByText(/versão anterior/)).toBeNull();
+  });
+
   it('pack não publicado e sem Crash Assistant marcado: diz que veio do pack exportado agora', async () => {
     const { url } = withPlayerSession(
       makeReport({ source: { kind: 'local' }, crashAssistant: null, receivedFiles: 1 }),

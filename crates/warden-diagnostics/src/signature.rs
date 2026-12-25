@@ -88,7 +88,13 @@ use crate::postcrash::{
 /// duas e recalcula tudo o que foi gravado antes.
 /// 6: as regras da 5 juntas; a queda ao carregar os registros leva o primeiro elemento com erro
 /// do `latest.log` (`registry_element=…`).
-pub const SIGNATURE_VERSION: u32 = 6;
+/// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
+/// entra; o começo de registro é reconhecido com o mês em qualquer idioma; frames de camadas com
+/// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos, o Kotlin for Forge conta como loader e
+/// as bibliotecas `kotlinx` como biblioteca;
+/// o frame nativo de um método compilado traz o método em todo Java (`J 4321% c2 …`) e a queda
+/// nativa lida do `output.log` tem o mesmo frame da lida do `hs_err`.
+pub const SIGNATURE_VERSION: u32 = 7;
 
 /// Até quantas linhas depois da evidência a exceção do achado é procurada.
 const EXCEPTION_WITHIN: usize = 60;
@@ -96,6 +102,13 @@ const EXCEPTION_WITHIN: usize = 60;
 /// Padrões cujo problema é do ambiente (memória, versão do Java, opções da JVM): a pilha não
 /// entra na assinatura.
 const ENVIRONMENT_PATTERNS: [&str; 3] = ["memory.", "java.", "jvm."];
+
+/// Padrões de queda nativa da JVM: o frame é o `Problematic frame` do cabeçalho, que sai no
+/// `hs_err` e também na saída do processo.
+const NATIVE_PATTERNS: [&str; 2] = [
+    "native.problematic_frame",
+    "graphics.native_frame_in_driver",
+];
 
 /// Máximo de mods guardados na assinatura.
 const MAX_MODS: usize = 8;
@@ -109,12 +122,13 @@ static EXCEPTION_LINE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Frame Java: `at [módulo/]pacote.Classe.método(Arquivo.java:12) [~jar]`. O método aceita hífen:
+/// Frame Java: `at [camada/][módulo/]pacote.Classe.método(Arquivo.java:12) [~jar]`. O nome da
+/// camada pode ter espaço (`LAYER PLUGIN/`, do Forge 1.17+). O método aceita hífen:
 /// o fork do Mixin do Fabric põe o id do mod no nome do método injetado
 /// (`handler$ddo000$fabric-registry-sync-v0$disconnectAfter`).
 static JAVA_FRAME: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(
-        r"^\s*at\s+(?:[^\s/(]*/)*(?P<method>[\w$.<>\-]+)\((?P<location>[^)]*)\)(?P<rest>.*)$",
+        r"^\s*at\s+(?:[A-Z][A-Z \-]*/)?(?:[^\s/(]*/)*(?P<method>[\w$.<>\-]+)\((?P<location>[^)]*)\)(?P<rest>.*)$",
     )
 });
 
@@ -124,11 +138,12 @@ static JAVA_FRAME: LazyLock<Regex> = LazyLock::new(|| {
 static HIDDEN_CLASS: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r"/(?:0x[0-9a-fA-F]+|\d+)(?P<method>\.[\w$<>\-]+\()"));
 
-/// Frame nativo do `hs_err`: `C  [ig9icd64.dll+0x8599ee]`, `J 123 C2 pacote.Classe.m()V …`,
+/// Frame nativo do `hs_err`: `C  [ig9icd64.dll+0x8599ee]`, `J 123 C2 pacote.Classe.m()V …`
+/// (`c2` ou `jvmci` do Java 9 em diante; `123%` na compilação de um laço em andamento),
 /// `v  ~StubRoutines::jbyte_disjoint_arraycopy`, `C  0x00007ff8…` (sem módulo).
 static NATIVE_FRAME: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(
-        r"^#?\s*(?P<kind>[CJjVv])\s+(?:\[(?P<module>[^\]+]+)|(?:\d+\s+)?(?:C\d\s+)?(?P<method>~?[\w$.<>/:]+))",
+        r"^#?\s*(?P<kind>[CJjVv])\s+(?:\[(?P<module>[^\]+]+)|(?:\d+%?\s+)?(?:(?:[Cc]\d|jvmci)\s+)?(?P<method>~?[\w$.<>/:]+))",
     )
 });
 
@@ -261,7 +276,7 @@ const GAME_MAIN: [&str; 4] = [
 ];
 
 /// Pacotes do jogo e dos loaders: não são de mod, mas dizem onde o jogo quebrou.
-const GAME_PACKAGES: [&str; 7] = [
+const GAME_PACKAGES: [&str; 8] = [
     "net.minecraft.",
     "com.mojang.",
     "net.minecraftforge.",
@@ -269,11 +284,13 @@ const GAME_PACKAGES: [&str; 7] = [
     "cpw.mods.",
     "net.fabricmc.",
     "org.quiltmc.",
+    // Carregador dos mods em Kotlin: está na pilha de qualquer um deles.
+    "thedarkcolour.kotlinforforge.",
 ];
 
 /// Pacotes de bibliotecas, do Java e de launchers: não são de mod nem dizem onde o jogo
 /// quebrou (o frame da queda pula estes).
-const LIBRARY_PACKAGES: [&str; 39] = [
+const LIBRARY_PACKAGES: [&str; 40] = [
     "java.",
     "javax.",
     "jdk.",
@@ -288,6 +305,7 @@ const LIBRARY_PACKAGES: [&str; 39] = [
     "it.unimi.",
     "org.objectweb.",
     "kotlin.",
+    "kotlinx.",
     "scala.",
     "org.slf4j.",
     "oshi.",
@@ -440,7 +458,10 @@ pub fn signature(analysis: &Analysis, sources: &[LogSource]) -> CrashSignature {
         .any(|prefix| primary.pattern.starts_with(prefix));
     let (scanned_exception, place) = at
         .filter(|_| !environment)
-        .and_then(|(source, line)| stack_at(source, line, fabric, where_matters))
+        .and_then(|(source, line)| {
+            let native = NATIVE_PATTERNS.contains(&primary.pattern.as_str());
+            stack_at(source, line, native, fabric, where_matters)
+        })
         .unwrap_or_default();
     let exception = finding
         .param("cause_type")
@@ -486,18 +507,19 @@ static REGISTRY_ELEMENT: LazyLock<Regex> =
 
 /// O primeiro elemento de registro com erro (`registry_element=betterwitchhuts:birch`), quando o
 /// travamento foi a queda ao carregar os registros: sem ele, datapacks e mods diferentes com um
-/// JSON quebrado teriam a mesma assinatura.
+/// JSON quebrado teriam a mesma assinatura. As frases fixas são procuradas no texto cru: quase
+/// todo travamento é de outra causa, e limpar todos os logs só para isso custa caro.
 fn registry_subject(sources: &[LogSource]) -> Option<String> {
-    let failed = sources.iter().any(|source| {
-        source
-            .clean_lines()
-            .iter()
-            .any(|line| line.text.contains(REGISTRY_FAILURE))
-    });
-    if !failed {
+    if !sources
+        .iter()
+        .any(|source| source.contains_raw(REGISTRY_FAILURE))
+    {
         return None;
     }
     sources.iter().find_map(|source| {
+        if !source.contains_raw(REGISTRY_ERRORS) {
+            return None;
+        }
         let lines = source.clean_lines();
         let header = lines
             .iter()
@@ -695,16 +717,18 @@ fn mixin_subject(lines: &[CleanLine], stack: Range<usize>, exception: Option<&st
         .collect()
 }
 
-/// Exceção e frame da pilha que começa na linha `number` (ou logo depois).
+/// Exceção e frame da pilha que começa na linha `number` (ou logo depois). Numa queda nativa
+/// (`native`, ou qualquer achado do `hs_err`), o frame problemático do cabeçalho, sem exceção.
 fn stack_at(
     source: &LogSource,
     number: u32,
+    native: bool,
     fabric: bool,
     where_matters: bool,
 ) -> Option<(Option<String>, Place)> {
     let lines = source.clean_lines();
     let index = lines.iter().position(|line| line.number == number)?;
-    if source.kind() == SourceKind::JvmCrash {
+    if native || source.kind() == SourceKind::JvmCrash {
         return Some((None, Place::of(native_frame(&lines, index))));
     }
     Some(exception_and_frame(&lines, index, fabric, where_matters))
@@ -738,9 +762,9 @@ fn exception_and_frame(
     where_matters: bool,
 ) -> (Option<String>, Place) {
     let end = lines.len().min(index + EXCEPTION_WITHIN);
-    let start = (index..end).find(|&at| {
-        (at == index || !lines[at].record_start) && EXCEPTION_LINE.is_match(&lines[at].text)
-    });
+    let start = (index..end)
+        .take_while(|&at| at == index || !lines[at].record_start)
+        .find(|&at| EXCEPTION_LINE.is_match(&lines[at].text));
     let Some(start) = start else {
         return (None, Place::default());
     };
@@ -1250,6 +1274,8 @@ mod tests {
         });
         static CLOCK: LazyLock<Regex> =
             LazyLock::new(|| fixed_regex(r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b"));
+        static MONTH: LazyLock<Regex> =
+            LazyLock::new(|| fixed_regex(r"\[(?P<day>\d{2})[A-Z][a-z]{2}(?P<year>\d{4}) "));
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| fixed_regex(r"-?\d+(?:\.\d+)?"));
 
         let bump = |captures: &regex::Captures<'_>, add: u64| {
@@ -1276,6 +1302,8 @@ mod tests {
         let text = MIXIN.replace_all(&text, "$$qqxfed$$");
         let text = UUID.replace_all(&text, "0f0e0d0c-0b0a-0908-0706-050403020100");
         let text = CLOCK.replace_all(&text, "23:59:58");
+        // O mesmo jogo num Windows em português: o mês do carimbo segue o idioma do Java.
+        let text = MONTH.replace_all(&text, "[${day}out.${year} ");
         let mut out = String::new();
         if matches!(kind_of(name), SourceKind::Output | SourceKind::LatestLog) {
             if text.contains("<log4j:Event") {
@@ -2970,6 +2998,215 @@ java.lang.ArithmeticException: / by zero
     }
 
     #[test]
+    fn frame_nativo_de_metodo_compilado_em_todo_java() {
+        // O Java 8 escreve o compilador em maiúscula (`C2`) e os seguintes em minúscula (`c2`,
+        // `jvmci` no GraalVM); `%` marca a compilação no meio de um laço (OSR); um método nativo
+        // não tem compilador.
+        for compiled in [
+            "4321 C2",
+            "4321 c1",
+            "4321 c2",
+            "4321% c2",
+            "7710% C2",
+            "812 jvmci",
+            "812",
+        ] {
+            let text = format!(
+                "# Problematic frame:\n# J {compiled} net.minecraft.client.Foo.bar()V (45 bytes) @ 0x0000000003a1b2c3 [0x0000000003a1b000+0x2c3]\n"
+            );
+            let lines = source("hs_err_pid1.log", SourceKind::JvmCrash, &text).clean_lines();
+            assert_eq!(
+                native_frame(&lines, 0).as_deref(),
+                Some("J net.minecraft.client.Foo.bar"),
+                "{compiled}"
+            );
+        }
+    }
+
+    /// O cabeçalho de uma queda nativa da JVM com o frame problemático dado.
+    fn native_header(frame: &str) -> String {
+        format!(
+            "#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ff9081c99ee, pid=13332, tid=7876
+#
+# JRE version: OpenJDK Runtime Environment (21.0.7+6) (build 21.0.7+6-LTS)
+# Problematic frame:
+# {frame}
+#
+"
+        )
+    }
+
+    #[test]
+    fn queda_nativa_lida_do_output_log_tem_o_frame_do_hs_err() {
+        // Sessão recalculada só pelo `output.log`, ou JVM que não conseguiu gravar o `hs_err`.
+        let output = |frame: &str| {
+            let text = format!(
+                "[12:00:00] [Render thread/INFO]: OpenAL initialized\n{}",
+                native_header(frame)
+            );
+            of(&[source("output.log", SourceKind::Output, &text)])
+        };
+        for (frame, rule, expected) in [
+            (
+                "C  [OpenAL.dll+0x1f2e3]",
+                "native.problematic_frame",
+                "C OpenAL.dll",
+            ),
+            (
+                "V  [jvm.dll+0x5a6b7c]",
+                "native.problematic_frame",
+                "V jvm.dll",
+            ),
+            (
+                "C  [ig9icd64.dll+0x8599ee]",
+                "graphics.native_frame_in_driver",
+                "C ig9icd64.dll",
+            ),
+        ] {
+            let found = output(frame);
+            assert_eq!(found.rule.as_deref(), Some(rule), "{frame}");
+            assert_eq!(found.frame.as_deref(), Some(expected), "{frame}");
+            let own = of(&[source(
+                "hs_err_pid1.log",
+                SourceKind::JvmCrash,
+                &native_header(frame),
+            )]);
+            assert_eq!(found, own, "{frame}");
+        }
+        assert_ne!(
+            output("C  [OpenAL.dll+0x1f2e3]").hash,
+            output("V  [jvm.dll+0x5a6b7c]").hash
+        );
+    }
+
+    #[test]
+    fn frame_de_camada_com_espaco_no_nome_e_lido() {
+        // `spike-forge-dep-faltando`: o Forge 1.17+ carrega o loader na camada `LAYER PLUGIN`.
+        let line = "\tat LAYER PLUGIN/fmlcore@1.20.1-47.4.10/net.minecraftforge.fml.ModLoader.get(ModLoader.java:128)\n";
+        let lines = source("output.log", SourceKind::Output, line).clean_lines();
+        let frame = java_frame(&lines, 0, false).map(|frame| (frame.method, frame.of_mod));
+        assert_eq!(
+            frame,
+            Some(("net.minecraftforge.fml.ModLoader.get".to_owned(), false))
+        );
+    }
+
+    #[test]
+    fn carregador_de_linguagem_nao_e_frame_de_mod() {
+        // O Kotlin for Forge constrói os mods em Kotlin: a pilha passa por ele em qualquer mod.
+        let line = "\tat LAYER PLUGIN/thedarkcolour.kotlinforforge@4.11.0/thedarkcolour.kotlinforforge.KotlinModContainer.constructMod(KotlinModContainer.kt:55) ~[kfflang-4.11.0.jar%23210!/:4.11.0]\n";
+        let lines = source("latest.log", SourceKind::LatestLog, line).clean_lines();
+        let frame = java_frame(&lines, 0, false).map(|frame| (frame.method, frame.of_mod));
+        assert_eq!(
+            frame,
+            Some((
+                "thedarkcolour.kotlinforforge.KotlinModContainer.constructMod".to_owned(),
+                false
+            ))
+        );
+        // As bibliotecas `kotlinx` vêm com ele: a exceção sai delas, mas o frame é o do mod.
+        let crash = |frame: &str| {
+            format!(
+                "---- Minecraft Crash Report ----
+Description: Initializing game
+
+kotlinx.serialization.json.internal.JsonDecodingException: Unexpected JSON token at offset 0
+\tat LAYER PLUGIN/thedarkcolour.kotlinforforge@4.12.0/kotlinx.serialization.json.internal.JsonExceptionsKt.JsonDecodingException(JsonExceptions.kt:24) ~[kfflang-4.12.0.jar%23210!/:4.12.0]
+\tat TRANSFORMER/{frame}
+\tat TRANSFORMER/minecraft@1.20.1/net.minecraft.client.main.Main.main(Main.java:182)
+"
+            )
+        };
+        let sign = |frame: &str| {
+            of(&[source(
+                "crash-reports/crash.txt",
+                SourceKind::CrashReport,
+                &crash(frame),
+            )])
+        };
+        let alpha =
+            sign("alpha@1.0/com.alpha.Config.ler(Config.kt:10) ~[alpha-1.0.jar%23211!/:1.0]");
+        let beta =
+            sign("beta@1.0/com.beta.Ajustes.abrir(Ajustes.kt:7) ~[beta-1.0.jar%23212!/:1.0]");
+        assert_eq!(alpha.frame.as_deref(), Some("com.alpha.Config.ler"));
+        assert_eq!(beta.frame.as_deref(), Some("com.beta.Ajustes.abrir"));
+        assert_ne!(alpha.hash, beta.hash);
+    }
+
+    #[test]
+    fn excecao_de_outro_registro_do_log_nao_entra_na_assinatura() {
+        // A dependência que falta e, logo abaixo, a falha de internet de outra thread.
+        let log = |date: &str, other: &str| {
+            format!(
+                "[{date} 19:53:33.123] [main/ERROR] [ne.ne.fm.ModSorter/]: Missing or unsupported mandatory dependencies:
+\tMod ID: 'moonlight', Requested by: 'supplementaries', Expected range: '[1.21-3.6.4,]', Actual version: '[MISSING]'
+{other}"
+            )
+        };
+        let sign = |text: &str| of(&[source("logs/latest.log", SourceKind::LatestLog, text)]);
+        let alone = sign(&log("04Oct2026", ""));
+        assert_eq!(
+            alone.rule.as_deref(),
+            Some("forge.mandatory_dependency_missing")
+        );
+        for date in [
+            "04Oct2026",
+            "04out.2026",
+            "06févr.2026",
+            "02янв.2026",
+            "1810月2026",
+            "18thg 102026",
+        ] {
+            let found = sign(&log(
+                date,
+                &format!(
+                    "[{date} 19:53:33.456] [Download-1/WARN] [mojang/YggdrasilMinecraftSessionService]: Couldn't look up profile properties
+java.lang.NullPointerException: nulo
+\tat com.example.outro.Perfil.ler(Perfil.java:10)
+"
+                ),
+            ));
+            assert_eq!(found.exception, None, "{date}");
+            assert_eq!(found, alone, "{date}");
+        }
+        // Log real: logo depois da dependência, outra thread registra a falha de login do authlib
+        // (`InvalidCredentialsException`).
+        let real = of(&sources_from(&files_of(
+            &corpus_dir().join("spike-forge-dep-faltando"),
+        )));
+        assert_eq!(real.exception, None);
+    }
+
+    #[test]
+    fn sem_falha_de_registros_a_assinatura_limpa_so_o_log_da_evidencia() {
+        let sources = [
+            source(
+                "logs/latest.log",
+                SourceKind::LatestLog,
+                "[12:00:00] [main/INFO]: oi\n",
+            ),
+            source(
+                "output.log",
+                SourceKind::Output,
+                &native_header("C  [a.dll+0x1]"),
+            ),
+            source(
+                "logs/debug.log",
+                SourceKind::DebugLog,
+                "[12:00:00] [main/INFO]: oi\n",
+            ),
+        ];
+        let analysis = analyze(&sources, &AnalysisContext::default(), None).unwrap();
+        let before = crate::postcrash::sources_cleaned();
+        let found = signature(&analysis, &sources);
+        assert_eq!(found.rule.as_deref(), Some("native.problematic_frame"));
+        assert_eq!(crate::postcrash::sources_cleaned() - before, 1);
+    }
+
+    #[test]
     fn nomes_de_jar_e_ids_normalizados() {
         assert_eq!(jar_stem("create-1.20.1-0.5.1.f.jar"), "create");
         assert_eq!(jar_stem("mods/Botania-1.20.1-443.jar"), "botania");
@@ -3016,7 +3253,7 @@ java.lang.ArithmeticException: / by zero
         assert_eq!(one, two);
         assert_eq!(one.mods, ["mod:a", "mod:b"]);
         // Fixo: mudar a normalização ou o formato exige subir SIGNATURE_VERSION.
-        assert_eq!(one.hash, "56beae619317313a");
+        assert_eq!(one.hash, "a0ec73f65eca3c7e");
         let with_subject = CrashSignature::new(
             Some("r".into()),
             Some("E".into()),

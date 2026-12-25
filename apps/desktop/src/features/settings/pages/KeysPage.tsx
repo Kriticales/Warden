@@ -7,6 +7,7 @@
  */
 import { useNavigate } from '@tanstack/react-router';
 import { CircleX, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -62,27 +63,17 @@ export function KeysPage({
       </div>
     );
   } else {
-    const current = selected ?? firstToLookAt(overview.data);
     body = (
-      <>
-        <MigrationNotice overview={overview.data} />
-        <VaultStrip refused={refusedCount(overview.data)} />
-        <div className="keys">
-          <KeyList overview={overview.data} selected={current} tests={tests} />
-          <KeyDetail
-            // Trocar de chave começa do zero (campo vazio, sem "Substituir" aberto).
-            key={`${current}-${replace ? 'substituir' : ''}`}
-            kind={current}
-            keyInfo={keyOf(overview.data, current)}
-            test={tests[current]}
-            startEditing={replace === true}
-            onTest={(kind) => {
-              void run(kind);
-            }}
-            onChanged={forget}
-          />
-        </div>
-      </>
+      <KeysBody
+        overview={overview.data}
+        selected={selected}
+        replace={replace === true}
+        tests={tests}
+        onTest={(kind) => {
+          void run(kind);
+        }}
+        onChanged={forget}
+      />
     );
   }
 
@@ -97,6 +88,47 @@ export function KeysPage({
     >
       {body}
     </SettingsFrame>
+  );
+}
+
+/** A lista e o detalhe, montados só quando a visão das chaves chega. */
+function KeysBody({
+  overview,
+  selected,
+  replace,
+  tests,
+  onTest,
+  onChanged,
+}: {
+  overview: KeysOverview;
+  selected: SecretKind | undefined;
+  replace: boolean;
+  tests: Partial<Record<SecretKind, KeyTest>>;
+  onTest: (kind: SecretKind) => void;
+  onChanged: (kind: SecretKind) => void;
+}) {
+  // Fixada ao abrir: um teste ou uma gravação muda quem está recusada, e a tela não pode pular
+  // para outra chave, apagando o que está sendo digitado.
+  const [initial] = useState(() => firstToLookAt(overview));
+  const current = selected ?? initial;
+  return (
+    <>
+      <MigrationNotice overview={overview} />
+      <VaultStrip refused={refusedCount(overview)} />
+      <div className="keys">
+        <KeyList overview={overview} selected={current} tests={tests} />
+        <KeyDetail
+          // Trocar de chave começa do zero (campo vazio, sem "Substituir" aberto).
+          key={`${current}-${replace ? 'substituir' : ''}`}
+          kind={current}
+          keyInfo={keyOf(overview, current)}
+          test={tests[current]}
+          startEditing={replace}
+          onTest={onTest}
+          onChanged={onChanged}
+        />
+      </div>
+    </>
   );
 }
 

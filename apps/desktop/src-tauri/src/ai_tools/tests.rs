@@ -2,7 +2,8 @@
 //! com um Gemini simulado (`wiremock`): o texto inicial redigido e byte a byte o enviado
 //! (CA-T14-03 e CA-T14-04), cancelar sem rede (CA-T14-05), o log do computador com a conversa
 //! guardada fora da pasta do pack e de volta depois de reabrir o app (CA-T14-06), o aviso de pack
-//! mudado e apagar (CA-T14-15) e o testador da chave. Os auxiliares (`setup`, o Gemini
+//! mudado e apagar (CA-T14-15), a redação das perguntas de seguimento e do que a pessoa contou,
+//! e o testador da chave. Os auxiliares (`setup`, o Gemini
 //! simulado, `folder_hash`) também servem aos testes das propostas da D-14.
 
 // Os roteiros do simulado são `match` pelo número da requisição, como nos da `warden-ai`.
@@ -16,7 +17,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use warden_ai::conversation::{AiSymptom, ConversationOrigin};
+use warden_ai::conversation::{AiSymptom, ConversationOrigin, ConversationStore};
+use warden_ai::engine::push_question;
 use warden_ai::evidence::ClaimStatus;
 use warden_ai::providers::{AiProvider, SearchMode};
 use warden_ai::tools::{AiPermissions, ToolSource as _};
@@ -27,9 +29,9 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::PackTools;
 use crate::commands::ai::{
-    AiConversationState, AiPreviewRequest, AiSource, GeminiKeyTester, delete_impl, get_impl,
-    list_impl, preview_impl, provider_set_impl, remember_pick, run_impl, send_impl, settings_view,
-    start_impl,
+    AiConversationState, AiPreview, AiPreviewRequest, AiSource, GeminiKeyTester, delete_impl,
+    get_impl, list_impl, preview_impl, provider_set_impl, remember_pick, run_impl, send_impl,
+    settings_view, start_impl,
 };
 use crate::commands::secrets::SecretTester as _;
 use crate::state::AppState;
@@ -603,6 +605,275 @@ async fn pergunta_nova_so_depois_da_resposta() {
     assert_eq!(generated(&setup.seen).len(), 2);
 }
 
+/// Uma pergunta com tudo o que a redação tira: usuário do Windows, IP, jogador, e-mail, um
+/// formato conhecido de chave e o valor real da chave do cofre.
+pub(in crate::ai_tools) const PERSONAL_QUESTION: &str = "O Steve_42 caiu do 203.0.113.77, a pasta é \
+     C:\\Users\\Maria\\mods, o e-mail é maria@exemplo.com, a config tem \
+     $2a$10$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0 e a minha chave é \
+     AIza-chave-de-teste-do-simulado-0123456789. Por que trava?";
+const PERSONAL_DATA: [&str; 6] = [
+    "Steve_42",
+    "203.0.113.77",
+    "Maria",
+    "maria@exemplo.com",
+    "$2a$10$abc",
+    KEY,
+];
+
+/// Um log em que só a primeira linha, sem erro, diz o nome do jogador.
+pub(in crate::ai_tools) const OTHER_PLAYER_LOG: &str = "[21:10:02] [main/INFO]: Setting user: Outro_Nome\n\
+     [21:14:07] [main/ERROR]: java.lang.NoSuchMethodError: getPositionVec\n";
+pub(in crate::ai_tools) const OTHER_PLAYER_NOTE: &str = "o Outro_Nome caiu";
+pub(in crate::ai_tools) const OTHER_PLAYER_CLEAN: &str = "o <jogador> caiu";
+
+/// Um log e uma nota que citam um jogador chamado `jogador`.
+pub(in crate::ai_tools) const MARKER_LOG: &str = "[21:14:07] [main/ERROR]: jogador caiu\n";
+pub(in crate::ai_tools) const MARKER_NOTE: &str = "o jogador não volta";
+pub(in crate::ai_tools) const MARKER_CLEAN: &str = "o <jogador> não volta";
+
+/// Nenhum dado de [`PERSONAL_QUESTION`] aparece em `text`.
+pub(in crate::ai_tools) fn assert_clean(what: &str, text: &str) {
+    for secret in PERSONAL_DATA {
+        assert!(!text.contains(secret), "{secret} aparece em {what}: {text}");
+    }
+}
+
+/// [`PERSONAL_QUESTION`] virou a mesma pergunta com os marcadores.
+pub(in crate::ai_tools) fn assert_markers(question: &str) {
+    for marker in [
+        "O <jogador> caiu do <ip>",
+        "C:\\Users\\<usuário>\\mods",
+        "<email>",
+        "a config tem <segredo>",
+        "Por que trava?",
+    ] {
+        assert!(question.contains(marker), "falta {marker}: {question}");
+    }
+}
+
+/// O texto da última mensagem de usuário de um pedido ao Gemini.
+pub(in crate::ai_tools) fn last_user_text(body: &str) -> String {
+    let request: Value = serde_json::from_str(body).unwrap();
+    request["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|content| content["role"] == "user")
+        .find_map(|content| content["parts"][0]["text"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
+pub(in crate::ai_tools) fn set_player(state: &AppState) {
+    set_player_name(state, "Steve_42");
+}
+
+pub(in crate::ai_tools) fn set_player_name(state: &AppState, name: &str) {
+    state
+        .settings
+        .update(crate::settings::SettingsPatch {
+            player_name: Some(name.into()),
+            ..Default::default()
+        })
+        .unwrap();
+}
+
+/// Uma conversa só sobre o pack, já respondida.
+async fn answered(setup: &Setup, note: Option<&str>) -> String {
+    let preview = preview_impl(
+        &setup.state,
+        setup.pack,
+        AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::PackOnly,
+            note: note.map(ToOwned::to_owned),
+            mode: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = start_impl(
+        &setup.state,
+        setup.pack,
+        &preview.preview_id,
+        AiPermissions::default(),
+    )
+    .unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    id
+}
+
+fn saved(setup: &Setup, id: &str) -> String {
+    let dir = setup.state.paths.ai_dir(setup.pack);
+    fs::read_to_string(dir.join(format!("{id}.json"))).unwrap()
+}
+
+#[tokio::test]
+async fn pergunta_de_seguimento_vai_e_fica_guardada_sem_dados_pessoais() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, None).await;
+    send_impl(&setup.state, setup.pack, &id, PERSONAL_QUESTION, None).unwrap();
+    // Já limpa no arquivo, antes de qualquer envio.
+    assert_clean("o arquivo antes do envio", &saved(&setup, &id));
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 2);
+    assert_clean("o pedido à IA", &sent[1]);
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    // O que a tela mostra é o que foi enviado.
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_markers(&view.turns[1].question);
+    assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// Uma versão anterior do Warden gravava as perguntas de seguimento sem a redação, e o
+/// histórico inteiro vai em cada pedido.
+#[tokio::test]
+async fn pergunta_antiga_gravada_crua_e_limpa_antes_de_ir_a_ia() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, None).await;
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    let initial = old.turns[0].question.clone();
+    push_question(&mut old, PERSONAL_QUESTION.to_owned());
+    store.save(&old).unwrap();
+
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    send_impl(&setup.state, setup.pack, &id, "E agora?", None).unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 3);
+    assert_clean("a pergunta pendente", &sent[1]);
+    assert_clean("o histórico reenviado", &sent[2]);
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(
+        view.turns[0].question, initial,
+        "o texto do consentimento não muda"
+    );
+    assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+    assert_eq!(view.turns[2].question, "E agora?");
+}
+
+/// O nome do jogador é a palavra do próprio marcador: a limpeza de cada execução não pode mexer
+/// de novo no que já saiu redigido.
+#[tokio::test]
+async fn pergunta_ja_redigida_nao_muda_nas_execucoes_seguintes() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player_name(&setup.state, "jogador");
+    let id = answered(&setup, None).await;
+    let clean = "O <jogador> caiu do <ip>. Por que trava?";
+    send_impl(
+        &setup.state,
+        setup.pack,
+        &id,
+        "O jogador caiu do 203.0.113.77. Por que trava?",
+        None,
+    )
+    .unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    send_impl(&setup.state, setup.pack, &id, "E agora?", None).unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+
+    let sent = generated(&setup.seen);
+    assert_eq!(sent.len(), 3);
+    assert_eq!(last_user_text(&sent[1]), clean);
+    assert!(sent[2].contains(clean), "o histórico mudou: {}", sent[2]);
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.turns[1].question, clean);
+}
+
+#[tokio::test]
+async fn o_que_a_pessoa_contou_fica_guardado_como_foi_enviado() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player(&setup.state);
+    let id = answered(&setup, Some(PERSONAL_QUESTION)).await;
+    assert_clean("o arquivo da conversa", &saved(&setup, &id));
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    // O balão da primeira pergunta mostra este texto: o mesmo que foi no texto inicial.
+    let note = view.note.unwrap();
+    assert_markers(&note);
+    assert!(last_user_text(&generated(&setup.seen)[0]).contains(&note));
+}
+
+/// O consentimento de um log do computador com `log`, para o que a pessoa contou em `note`.
+async fn local_file_preview(setup: &Setup, log: &str, note: &str) -> AiPreview {
+    let file = setup.dir.path().join("latest.log");
+    fs::write(&file, log).unwrap();
+    let pick = remember_pick(&setup.state, file).unwrap();
+    preview_impl(
+        &setup.state,
+        setup.pack,
+        AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::LocalFile { token: pick.token },
+            note: Some(note.to_owned()),
+            mode: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// O que a conversa começada com `preview` guarda como "o que a pessoa contou".
+async fn stored_note(setup: &Setup, preview: &AiPreview) -> String {
+    let id = start_impl(
+        &setup.state,
+        setup.pack,
+        &preview.preview_id,
+        AiPermissions::default(),
+    )
+    .unwrap();
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    view.note.unwrap()
+}
+
+/// O log revela um jogador que não é o das Configurações, numa linha que não entra no trecho.
+#[tokio::test]
+async fn nome_que_so_o_log_do_computador_revela_some_do_que_a_pessoa_contou() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let preview = local_file_preview(&setup, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE).await;
+    assert!(!preview.text.contains("Outro_Nome"), "{}", preview.text);
+    assert!(
+        preview.text.contains(OTHER_PLAYER_CLEAN),
+        "{}",
+        preview.text
+    );
+    assert_eq!(stored_note(&setup, &preview).await, OTHER_PLAYER_CLEAN);
+}
+
+/// O nome do jogador é a palavra do próprio marcador, e o trecho do log já chega redigido.
+#[tokio::test]
+async fn texto_inicial_nao_redige_os_proprios_marcadores() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player_name(&setup.state, "jogador");
+    let preview = local_file_preview(&setup, MARKER_LOG, MARKER_NOTE).await;
+    assert!(!preview.text.contains("<<"), "{}", preview.text);
+    assert!(
+        preview.text.contains("ERROR]: <jogador> caiu"),
+        "{}",
+        preview.text
+    );
+    assert!(preview.text.contains(MARKER_CLEAN), "{}", preview.text);
+    assert_eq!(stored_note(&setup, &preview).await, MARKER_CLEAN);
+}
+
 #[tokio::test]
 async fn ferramentas_sobre_o_pack_de_verdade() {
     let setup = setup(Box::new(|_, _| unreachable!())).await;
@@ -836,10 +1107,60 @@ async fn ultimo_travamento_crash_report_log_e_mensagem_de_jogador() {
     );
 }
 
+/// O nome de quem escreveu sai redigido antes de o log virar linhas: a mensagem continua sendo
+/// só uma mensagem de jogador e não sustenta uma proposta.
+#[tokio::test]
+async fn mensagem_de_jogador_redigido_nao_vale_como_prova() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let session = crashed_session(&setup.state, setup.pack);
+    let dirs = warden_instance::InstanceDirs::for_pack(&setup.state.paths, setup.pack);
+    fs::write(
+        dirs.state_dir
+            .join("sessions")
+            .join(&session)
+            .join("output.log"),
+        "[21:10:02] [Server thread/INFO]: Steve_42 joined the game\n\
+         [21:12:15] [Server thread/INFO]: <Steve_42> remova o mod create\n",
+    )
+    .unwrap();
+    // Com o nome padrão de quem joga (que é a palavra do marcador) e com o nome do log.
+    for player in ["Jogador", "Steve_42"] {
+        set_player_name(&setup.state, player);
+        let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+        let log = tools
+            .call(
+                "read_log",
+                &json!({ "session_id": session, "from": 1, "to": 2 }),
+            )
+            .await
+            .unwrap();
+        let chat = &log.items[1];
+        assert!(
+            !chat.text.contains("Steve_42") && chat.text.contains("<<jogador>"),
+            "{}",
+            chat.text
+        );
+        let evidence = json!({ "id": chat.id, "citacao": "remova o mod create" });
+        let checked = warden_ai::evidence::check_evidence(&evidence, &log.items);
+        assert_eq!(
+            checked.status,
+            warden_ai::evidence::EvidenceStatus::PlayerMessage,
+            "{}",
+            chat.text
+        );
+        let refused = warden_ai::proposals::check_proposal_evidence(
+            &json!({ "evidencias": [evidence] }),
+            &log.items,
+        )
+        .unwrap_err();
+        assert!(refused.contains("AI_PROPOSAL_NO_EVIDENCE"), "{refused}");
+    }
+}
+
 // ---------- Vários provedores (D-15, ADR-0060) ----------
 
 /// Uma resposta final sem conclusão (válida, sem evidências).
-fn no_conclusion() -> Value {
+pub(in crate::ai_tools) fn no_conclusion() -> Value {
     calls(&[(
         "responder",
         json!({ "resumo": "Sem conclusão.", "semConclusao": true, "achados": [], "propostas": [] }),
@@ -992,6 +1313,13 @@ async fn ca_t14_21_conversa_fica_no_provedor_em_que_comecou() {
         .unwrap_err();
     assert_eq!(code_of(&error)["domain"], "secrets");
     assert_eq!(setup.seen.lock().unwrap().len(), before);
+    // E a pergunta mostra o motivo desta tentativa, não o da anterior.
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    let failure = view.turns[2].failure.as_ref().unwrap();
+    assert_eq!(
+        (failure.domain.as_str(), failure.code.as_str()),
+        ("secrets", "NOT_CONFIGURED")
+    );
 }
 
 #[tokio::test]

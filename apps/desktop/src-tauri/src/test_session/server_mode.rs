@@ -6,11 +6,12 @@
 //! 1. ganchos `before_prepare` ("Verificar o pack");
 //! 2. a EULA: sem o aceite, o teste para com `server.EULA_NOT_ACCEPTED` antes de qualquer
 //!    download, e nenhum `eula=true` é gravado (CA-T27-02);
-//! 3. **Preparar o Minecraft** e **Copiar o pack para o teste** (o jogo; em "Só o servidor",
-//!    só o Java);
+//! 3. **Preparar o Minecraft** (em "Só o servidor", só o Java) e **Copiar o pack para o teste**:
+//!    a cópia inclui `instances/<pack>/server/`, só com os itens de servidor (os "Só cliente"
+//!    ficam de fora; CA-T27-04), do mesmo estado do pack que o jogo recebe
+//!    ([`crate::pack_sync`]);
 //! 4. **Preparar o servidor** ([`STAGE_SERVER`]): instala o servidor do loader na primeira vez
-//!    e copia o pack para `instances/<pack>/server/` só com os itens de servidor (os "Só
-//!    cliente" ficam de fora; CA-T27-04);
+//!    (em "Só o servidor", a cópia da pasta dele também aparece aqui);
 //! 5. ganchos `before_launch` do jogo (não em "Só o servidor");
 //! 6. **Abrir o servidor e o jogo**: `eula.txt` e `server.properties` controlado (porta livre),
 //!    o servidor abre com o console próprio (linhas com a origem `server`; o log fica em
@@ -21,8 +22,8 @@
 //!    60 s), e o `session.json` ganha o campo [`SESSION_FIELD`] com o lado do servidor
 //!    ([`ServerSide`]: como fechou, quando ficou pronto, se o jogo entrou, "Por que travou").
 //!
-//! Se o servidor travar antes do "Done", o jogo não abre e o resultado é "O servidor travou",
-//! com o mod apontado e o trecho do log do servidor.
+//! Se o servidor travar antes do "Done" (ou seja, sair sozinho, com qualquer código), o jogo não
+//! abre e o resultado é "O servidor travou", com o mod apontado e o trecho do log do servidor.
 //!
 //! O dono do processo é o [`ServerGuard`](crate::server_session::ServerGuard) aberto no começo:
 //! se algo falhar com o servidor aberto (o jogo não abre, a linha de comando do jogo é recusada,
@@ -35,9 +36,7 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use warden_core::ProgressSink as _;
-use warden_instance::{
-    InstallSide, InstanceDirs, MaterializeOptions, OnModified, OptionalChoices, OptionalSelection,
-};
+use warden_instance::{InstallSide, InstanceDirs, MaterializeOptions, OnModified};
 use warden_launcher::outcome::Outcome;
 use warden_launcher::process::GameExit;
 use warden_launcher::session::SessionRecord;
@@ -50,11 +49,12 @@ use super::records::{ProfileSignature, SessionExtras};
 use super::system::MachineFingerprint;
 use super::{
     CONSOLE_BATCH, LaunchExtra, Moment, OpenedSession, Runner, STAGE_LAUNCH, STAGE_LAUNCH_LABEL,
-    TestSessionSummary, TestSessions, blocking, game_spec, now_ms, read_pack_info,
+    TestSessionSummary, TestSessions, blocking, game_spec, now_ms,
 };
 use crate::commands::server::ServerPhase;
 use crate::error::AppError;
 use crate::events::{GamePhase, OperationEvent};
+use crate::pack_sync::{CopyTarget, Synced};
 use crate::server_session::{
     READY_TIMEOUT, STAGE_SERVER, STAGE_SERVER_LABEL, ServerCrash, diagnose_crash, eula_accepted_at,
     server_dirs,
@@ -146,6 +146,8 @@ enum Readiness {
 /// O que a leitura do servidor guardou até ele sair.
 #[derive(Debug, Default)]
 struct PumpReport {
+    /// O "Done", mesmo que a saída tenha vindo logo depois e tomado o lugar dele no `watch`.
+    ready_ms: Option<u64>,
     joined: bool,
     tail: Vec<String>,
 }
@@ -201,6 +203,7 @@ async fn pump(
                 }
                 Some(ServerEvent::Ready { elapsed_ms, .. }) => {
                     flush(&mut pending);
+                    report.ready_ms = Some(elapsed_ms);
                     ready.send_replace(Readiness::Ready { elapsed_ms });
                 }
                 Some(ServerEvent::Joined { .. }) => report.joined = true,
@@ -256,11 +259,8 @@ impl ServerLink {
                 }
             }
         };
-        // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
-        let outcome = match exit.outcome {
-            Outcome::StoppedByUser if stop.forced => Outcome::ClosedNormally,
-            outcome => outcome,
-        };
+        let (outcome, ready_ms) =
+            server_outcome(exit.outcome, stop.forced, self.ready_ms, report.ready_ms);
         let crash = if outcome == Outcome::Crashed {
             Some(
                 diagnose_crash(
@@ -283,7 +283,7 @@ impl ServerLink {
             outcome,
             exit_code: exit.exit_code,
             duration_ms: exit.duration_ms,
-            ready_ms: self.ready_ms,
+            ready_ms,
             port: self.port,
             memory_mb: self.memory_mb,
             game: match (self.game_opened, report.joined) {
@@ -300,6 +300,27 @@ impl ServerLink {
         }
         outcome
     }
+}
+
+/// Como o servidor fechou e quando ficou pronto. O "Done" vale tanto visto por quem esperava
+/// (`awaited_ready_ms`) quanto só pela leitura (`pumped_ready_ms`), quando a saída veio logo
+/// depois e tomou o lugar dele no `watch`.
+fn server_outcome(
+    exit: Outcome,
+    stop_forced: bool,
+    awaited_ready_ms: Option<u64>,
+    pumped_ready_ms: Option<u64>,
+) -> (Outcome, Option<u64>) {
+    let ready_ms = awaited_ready_ms.or(pumped_ready_ms);
+    let outcome = match exit {
+        // O servidor que fechou porque o teste acabou "fechou normalmente", mesmo forçado.
+        Outcome::StoppedByUser if stop_forced => Outcome::ClosedNormally,
+        // Sair sozinho antes do "Done" é travar, mesmo com código 0: no Fabric, o `Main` do
+        // servidor registra a exceção do mod e retorna, sem crash report.
+        Outcome::ClosedNormally if ready_ms.is_none() => Outcome::Crashed,
+        outcome => outcome,
+    };
+    (outcome, ready_ms)
 }
 
 /// A linha do Warden com o fim do servidor.
@@ -348,7 +369,6 @@ impl Runner<'_> {
     pub(super) async fn run_server(
         &self,
         hooks: &[Arc<dyn TestHooks>],
-        pack_root: PathBuf,
         dirs: InstanceDirs,
     ) -> Result<TestSessionSummary, AppError> {
         // CA-T27-02: sem o aceite, nada é baixado nem aberto, e nenhum eula=true é gravado.
@@ -363,9 +383,9 @@ impl Runner<'_> {
         }
         let server = self.state.servers.begin(self.pack_id);
         let result = if self.request.server_only {
-            self.run_server_only(pack_root).await
+            self.run_server_only().await
         } else {
-            self.run_server_with_game(hooks, pack_root, dirs).await
+            self.run_server_with_game(hooks, dirs).await
         };
         // Em qualquer saída (erro entre o "Done" e o jogo fechar, inclusive), o servidor morre
         // antes de o registro sair.
@@ -377,14 +397,15 @@ impl Runner<'_> {
     async fn run_server_with_game(
         &self,
         hooks: &[Arc<dyn TestHooks>],
-        pack_root: PathBuf,
         dirs: InstanceDirs,
     ) -> Result<TestSessionSummary, AppError> {
-        let prepared = self.prepare(pack_root, dirs).await?;
+        let server = server_dirs(&self.state.paths, self.pack_id);
+        let prepared = self.prepare(dirs, Some(&server)).await?;
         let minecraft = prepared.spec.minecraft.as_str().to_owned();
         if warden_launcher::quick_play::needs_accessibility_onboarding_off(&minecraft) {
             // A tela de boas-vindas de acessibilidade da 1.21+ segura o Quick Play também no
-            // multiplayer (S-R5-3 §4.1); antes da linha de base da captura (ganchos abaixo).
+            // multiplayer (S-R5-3 §4.1). Depois da última cópia, que veria isto como mudança da
+            // pessoa, e antes da linha de base da captura (ganchos abaixo).
             let game_dir = prepared.dirs.game_dir.clone();
             blocking(move || {
                 warden_launcher::quick_play::disable_accessibility_onboarding(&game_dir)
@@ -444,7 +465,7 @@ impl Runner<'_> {
             .await
     }
 
-    /// Passo 4: instala o servidor e copia o pack só com os itens de servidor.
+    /// Passo 4: instala o servidor na pasta que já recebeu o pack.
     async fn prepare_server(
         &self,
         pack_root: &Path,
@@ -458,26 +479,26 @@ impl Runner<'_> {
         let installed =
             crate::server_session::install(self.state, pack_root, spec, java, &dirs, self.handle)
                 .await?;
-        let options = MaterializeOptions {
-            side: InstallSide::Server,
-            // A pasta do servidor é descartável: o que o servidor mudou volta à versão do pack.
-            on_modified: OnModified::Overwrite,
-            optionals: self
-                .profile
-                .fields
-                .optionals
-                .clone()
-                .map_or(OptionalSelection::Saved, |choices| {
-                    OptionalSelection::Explicit(OptionalChoices { choices })
-                }),
-            ..MaterializeOptions::default()
-        };
-        self.sync_with(pack_root, &dirs, &options).await?;
         Ok(PreparedServer {
             installed,
             dirs,
             memory_mb: warden_server::server_memory_mb(mod_count),
         })
+    }
+
+    /// A pasta do servidor local.
+    pub(super) fn server_target(&self, dirs: &InstanceDirs) -> CopyTarget {
+        let options = MaterializeOptions {
+            side: InstallSide::Server,
+            // A pasta do servidor é descartável: o que o servidor mudou volta à versão do pack.
+            on_modified: OnModified::Overwrite,
+            optionals: self.optionals(),
+            ..MaterializeOptions::default()
+        };
+        CopyTarget {
+            dirs: dirs.clone(),
+            options,
+        }
     }
 
     /// Passo 6: `eula.txt`, `server.properties`, o processo e a espera do "Done". Com o
@@ -617,13 +638,26 @@ impl Runner<'_> {
     }
 
     /// "Só o servidor": prepara, abre e acompanha até "Parar" (ou o servidor fechar).
-    async fn run_server_only(&self, pack_root: PathBuf) -> Result<TestSessionSummary, AppError> {
-        let root = pack_root.clone();
-        let info = blocking(move || read_pack_info(&root)).await?;
-        let spec = game_spec(&info.requirement)?;
-        let (java, java_id, _lease) = self.choose_java(&info.requirement, &spec).await?;
+    async fn run_server_only(&self) -> Result<TestSessionSummary, AppError> {
+        let dirs = server_dirs(&self.state.paths, self.pack_id);
+        let mut sync = self.pack_sync()?;
+        let mut info = self.read_info().await?;
+        let (info, spec, (java, java_id, _lease)) = loop {
+            let spec = game_spec(&info.requirement)?;
+            let java = self.choose_java(&info.requirement, &spec).await?;
+            // A tela deste modo não tem o passo "Copiar o pack": a cópia aparece neste.
+            self.handle.stage(STAGE_SERVER, STAGE_SERVER_LABEL);
+            let targets = || vec![self.server_target(&dirs)];
+            match self
+                .copy_pack(&mut sync, &info.requirement, targets)
+                .await?
+            {
+                Synced::Copied(copied) => break (copied, spec, java),
+                Synced::Stopped(changed) => info = changed,
+            }
+        };
         let server = self
-            .prepare_server(&pack_root, &spec, info.mod_count, &java)
+            .prepare_server(&info.root, &spec, info.mod_count, &java)
             .await?;
         self.handle.ensure_not_cancelled()?;
         self.handle.stage(STAGE_LAUNCH, STAGE_LAUNCH_LABEL);
@@ -631,7 +665,7 @@ impl Runner<'_> {
         let opened = OpenedSession::create(client_dirs.state_dir.join("sessions"))?;
         let log_dir = opened.session.path().to_path_buf();
         let link = self
-            .open_server(server, &pack_root, &spec, &java, &opened, log_dir, true)
+            .open_server(server, &info.root, &spec, &java, &opened, log_dir, true)
             .await?;
         if link.ready_ms.is_some() {
             // "Parar" (ou cancelar no painel Tarefas) com o servidor aberto: `stop`.
@@ -650,8 +684,8 @@ impl Runner<'_> {
         let user_stopped = self.handle.token().is_cancelled();
         let facts = SessionFacts {
             java_id,
-            pack_version: info.version.clone(),
-            pack_tree: info.tree.clone(),
+            pack_version: info.version,
+            pack_tree: info.tree,
             mod_count: info.mod_count,
         };
         self.record_server_only(link, &spec, &java, facts, opened, user_stopped)

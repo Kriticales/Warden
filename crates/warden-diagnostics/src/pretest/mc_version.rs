@@ -33,6 +33,7 @@ pub(super) fn for_fabric(version: &str, release_target: Option<&str>) -> Option<
         && year.len() == 2
         && year.bytes().all(|b| b.is_ascii_digit())
         && rest.len() >= 3
+        && rest.is_ascii()
     {
         let (week, patch) = rest.split_at(rest.len() - 1);
         if week.bytes().all(|b| b.is_ascii_digit()) && patch.bytes().all(|b| b.is_ascii_lowercase())
@@ -97,5 +98,13 @@ mod tests {
         assert_eq!(release_cmp("26.3", "1.21.11"), Some(Ordering::Greater));
         assert_eq!(release_cmp("1.20", "1.20.0"), Some(Ordering::Equal));
         assert_eq!(release_cmp("26w40a", "26.3"), None);
+    }
+
+    /// `pack.toml` escrito à mão: o corte da letra final cairia no meio do "á".
+    #[test]
+    fn texto_fora_do_ascii_volta_como_veio() {
+        for version in ["26w4á", "26w40á", "26wááá"] {
+            assert_eq!(for_fabric(version, Some("26.4")).as_deref(), Some(version));
+        }
     }
 }

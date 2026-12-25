@@ -71,7 +71,6 @@ async fn generate(
     state: &AppState,
     packwiz: &Packwiz,
     pack: PackId,
-    root: &Path,
     destination: &Path,
     request: &ServerPackRunRequest,
 ) -> Result<crate::commands::server_pack::ServerPackRun, AppError> {
@@ -79,7 +78,7 @@ async fn generate(
         state
             .operations
             .start(OperationKind::new("export.serverPack"), Some(pack), true);
-    let result = run(state, pack, root, destination, request, packwiz, &operation).await;
+    let result = run(state, pack, destination, request, packwiz, &operation).await;
     operation.finish(result)
 }
 
@@ -95,7 +94,7 @@ async fn ca_t19_08_pacote_correto_termina_testado_com_o_tempo_ate_done() {
     write_pack(&root, &[("config/a.toml", b"x = 1")], "");
     let pack = register(&state, &root);
     let destination = dir.path().join("vale-servidor.zip");
-    let run = generate(&state, &packwiz, pack, &root, &destination, &embedded(true))
+    let run = generate(&state, &packwiz, pack, &destination, &embedded(true))
         .await
         .unwrap();
     assert!(destination.is_file());
@@ -145,7 +144,7 @@ async fn ca_t19_08_mod_de_cliente_como_dos_dois_lados_reprova_com_log_e_mod() {
     .unwrap();
     let pack = register(&state, &root);
     let destination = dir.path().join("vale-servidor.zip");
-    let run = generate(&state, &packwiz, pack, &root, &destination, &embedded(true))
+    let run = generate(&state, &packwiz, pack, &destination, &embedded(true))
         .await
         .unwrap();
     // O pacote fica gerado; a validação diz por que o servidor não abriu.
@@ -180,7 +179,7 @@ async fn sem_a_eula_aceita_a_validacao_nao_gera_nada_e_sem_validar_gera() {
     write_pack(&root, &[("config/a.toml", b"x = 1")], "");
     let pack = register(&state, &root);
     let destination = dir.path().join("vale-servidor.zip");
-    let error = generate(&state, &packwiz, pack, &root, &destination, &embedded(true))
+    let error = generate(&state, &packwiz, pack, &destination, &embedded(true))
         .await
         .unwrap_err();
     assert_eq!(
@@ -188,16 +187,9 @@ async fn sem_a_eula_aceita_a_validacao_nao_gera_nada_e_sem_validar_gera() {
         ErrorCode::Server(warden_server::ServerErrorCode::EulaNotAccepted)
     );
     assert!(!destination.exists());
-    let run = generate(
-        &state,
-        &packwiz,
-        pack,
-        &root,
-        &destination,
-        &embedded(false),
-    )
-    .await
-    .unwrap();
+    let run = generate(&state, &packwiz, pack, &destination, &embedded(false))
+        .await
+        .unwrap();
     assert!(run.check.is_none());
     assert!(destination.is_file());
 }

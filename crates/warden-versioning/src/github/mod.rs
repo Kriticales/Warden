@@ -10,11 +10,13 @@
 //! `Debug` (CA-T18-02). Os endereços vêm de [`GithubEndpoints`]: os oficiais no app e um
 //! servidor local nos testes.
 
+use std::time::Duration;
+
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use warden_core::{CancellationToken, CoreError};
-use warden_http::{HeaderName, HeaderValue, HttpClient};
+use warden_http::{HeaderName, HeaderValue, HttpClient, HttpConfig};
 
 use crate::error::{Error, Result};
 
@@ -27,6 +29,9 @@ pub const RAW_BASE_ENV: &str = "WARDEN_RAW_BASE_GITHUB";
 
 /// Versão da API pedida em todas as chamadas.
 const API_VERSION: &str = "2022-11-28";
+
+/// Tempo total do envio de uma versão, que pode passar dos 30 s das chamadas de API.
+pub(crate) const PUSH_TIMEOUT: Duration = Duration::from_mins(15);
 
 /// Permissão que o token precisa ter para cada etapa (a mensagem diz qual falta, SPEC T18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -343,6 +348,19 @@ pub(crate) fn http_error(
     }
 }
 
+/// A configuração do [`HttpClient`] do GitHub, a partir da do app.
+///
+/// O `read_timeout` (30 s sem receber dados, no app) corre desde o início do pedido até os
+/// cabeçalhos da resposta, sem reiniciar enquanto o corpo sobe: no envio de uma versão ele
+/// cortava tudo o que passasse de 30 s, mesmo com a internet boa. Aqui ele sobe para o tempo
+/// total do envio (15 min, `PUSH_TIMEOUT`); as chamadas da API continuam limitadas pelo
+/// `request_timeout`.
+#[must_use]
+pub fn http_config(mut config: HttpConfig) -> HttpConfig {
+    config.read_timeout = config.read_timeout.max(PUSH_TIMEOUT);
+    config
+}
+
 /// Cliente da API do GitHub com o token do usuário (lido do cofre na hora do uso).
 #[derive(Clone)]
 pub struct GithubClient {
@@ -360,7 +378,7 @@ impl std::fmt::Debug for GithubClient {
 }
 
 impl GithubClient {
-    /// Cliente com o token dado.
+    /// Cliente com o token dado. O `http` deve vir de [`http_config`].
     #[must_use]
     pub fn new(http: HttpClient, endpoints: GithubEndpoints, token: SecretString) -> Self {
         Self {

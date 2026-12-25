@@ -13,7 +13,8 @@
 //! a interface com `pack-changed`.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use secrecy::SecretString;
 use tauri::{AppHandle, State};
@@ -25,9 +26,12 @@ use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz_cli::Packwiz;
 use warden_project::ProjectErrorCode;
-use warden_project::details::ItemDetails;
-use warden_project::inventory::Inventory;
-use warden_project::remove::RemovalPlan;
+use warden_project::details::{ItemDetails, fetch_details, read_details};
+use warden_project::hygiene::system_trash;
+use warden_project::inventory::{
+    Inventory, ItemKind, ItemState, enrich_inventory, read_inventory,
+};
+use warden_project::remove::{ItemRecovery, RemovalPlan};
 use warden_project::side::SideChoice;
 use warden_project::transaction::PackTransaction;
 use warden_secrets::SecretKind;
@@ -83,6 +87,11 @@ pub(crate) fn curseforge(state: &AppState) -> Result<CurseforgeClient, AppError>
 }
 
 pub(crate) fn packwiz(state: &AppState) -> Result<Packwiz, AppError> {
+    // Nos testes o sidecar fica em `binaries/`, e não ao lado do executável.
+    #[cfg(test)]
+    if let Some(binary) = tests::packwiz_binary() {
+        return Ok(tests::test_packwiz(state, binary));
+    }
     let binary = Packwiz::locate_binary().map_err(|e| AppError::from_domain(&e))?;
     Ok(Packwiz::new(
         binary,
@@ -128,11 +137,20 @@ pub(crate) async fn inventory_list(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<Inventory, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::inventory::inventory(&root, Some(&state.modrinth))
-        .await
-        .map_err(domain)
+    inventory_list_impl(&state, pack_id).await
+}
+
+pub(crate) async fn inventory_list_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<Inventory, AppError> {
+    let mut inventory = {
+        let _lock = state.locks.read(pack_id).await;
+        read_inventory(&pack_root(state, pack_id)?).map_err(domain)?
+    };
+    // Sem a trava: com ela na mão não há rede (ADR-0078).
+    enrich_inventory(&mut inventory, &state.modrinth).await;
+    Ok(inventory)
 }
 
 /// Detalhes de um item (painel lateral). `path`: o caminho do item na lista.
@@ -143,18 +161,22 @@ pub(crate) async fn item_details(
     pack_id: PackId,
     path: String,
 ) -> Result<ItemDetails, AppError> {
-    let curseforge = curseforge(&state)?;
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::details::item_details(
-        &root,
-        &path,
-        Some(&state.modrinth),
-        Some(&curseforge),
-        None,
-    )
-    .await
-    .map_err(domain)
+    item_details_impl(&state, pack_id, &path).await
+}
+
+pub(crate) async fn item_details_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<ItemDetails, AppError> {
+    let curseforge = curseforge(state)?;
+    let mut details = {
+        let _lock = state.locks.read(pack_id).await;
+        read_details(&pack_root(state, pack_id)?, path).map_err(domain)?
+    };
+    // Sem a trava: com ela na mão não há rede (ADR-0078).
+    fetch_details(&mut details, Some(&state.modrinth), Some(&curseforge), None).await;
+    Ok(details)
 }
 
 /// Muda o lado de um ou vários itens: uma escrita só, com um único `packwiz refresh`.
@@ -196,8 +218,9 @@ pub(crate) async fn set_side_impl(
     handle.finish(result)
 }
 
-/// O que "Remover" vai apagar, o que deixa de funcionar (a cadeia inteira, pelo grafo da D-07)
-/// e as dependências que ficam sem uso (diálogo de confirmação; P1-15).
+/// O que "Remover" vai tirar do pack e como cada item volta, o que deixa de funcionar (a cadeia
+/// inteira, pelo grafo da D-07) e as dependências que ficam sem uso (diálogo de confirmação;
+/// P1-15).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn items_remove_plan(
@@ -208,22 +231,58 @@ pub(crate) async fn items_remove_plan(
     remove_plan_impl(&state, pack_id, &paths).await
 }
 
-/// A trava de leitura é pega uma vez só, aqui; as consultas do grafo recebem o que foi lido
-/// com ela (pedir a mesma trava de novo trava se uma escrita entrar na fila no meio).
+/// O que o plano de remover lê do pack, tudo de uma vez e com a trava.
+struct RemovalRead {
+    inventory: Inventory,
+    loader: Option<String>,
+    ways: Vec<ItemRecovery>,
+}
+
+/// Quais mods ficariam sem uso só se sabe depois da rede, já sem a trava. Por isso a leitura
+/// confere como voltam os pedidos e todos os mods que o grafo conhece; o plano usa o que precisa.
+/// Destes, o que não se consegue conferir (um atalho para fora do pack) não impede o plano.
+fn read_for_removal(root: &Path, paths: &[String]) -> Result<RemovalRead, AppError> {
+    let inventory = read_inventory(root).map_err(domain)?;
+    let loader = warden_project::meta::read_meta(root)
+        .map_err(domain)?
+        .loader;
+    let others: Vec<_> = inventory
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
+        .collect();
+    let ways = warden_project::remove::recovery_with_others(root, &inventory, paths, &others)
+        .map_err(domain)?;
+    Ok(RemovalRead {
+        inventory,
+        loader,
+        ways,
+    })
+}
+
+/// Lê o pack com a trava e a solta antes das consultas do grafo, que recebem o que foi lido e
+/// podem usar a rede pelas dependências dos mods sem jar na instância (ADR-0078).
 pub(crate) async fn remove_plan_impl(
     state: &AppState,
     pack_id: PackId,
     paths: &[String],
 ) -> Result<RemovalPlan, AppError> {
     ensure_paths(paths)?;
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(state, pack_id)?;
-    let inventory = warden_project::inventory::inventory(&root, Some(&state.modrinth))
-        .await
-        .map_err(domain)?;
-    let loader = warden_project::meta::read_meta(&root)
-        .map_err(domain)?
-        .loader;
+    let (root, read) = {
+        let _lock = state.locks.read(pack_id).await;
+        let root = pack_root(state, pack_id)?;
+        let (pack, wanted) = (root.clone(), paths.to_vec());
+        // Fora das tarefas do Tokio: compara os arquivos inteiros com as versões salvas.
+        let read = tauri::async_runtime::spawn_blocking(move || read_for_removal(&pack, &wanted))
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))??;
+        (root, read)
+    };
+    let RemovalRead {
+        inventory,
+        loader,
+        ways,
+    } = read;
     let (affected, orphans) = crate::commands::versions_change::removal_queries(
         state,
         pack_id,
@@ -233,11 +292,11 @@ pub(crate) async fn remove_plan_impl(
         paths,
     )
     .await?;
-    warden_project::remove::removal_plan(&inventory, paths, &affected, orphans).map_err(domain)
+    warden_project::remove::removal_plan(&inventory, paths, &affected, orphans, &ways).map_err(domain)
 }
 
-/// Remove os itens (apaga o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve os
-/// arquivos apagados.
+/// Remove os itens (tira da pasta o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve
+/// os arquivos que saíram.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn items_remove(
@@ -247,9 +306,30 @@ pub(crate) async fn items_remove(
     paths: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
     let cli = packwiz(&state)?;
-    let removed = remove_impl(&state, &cli, pack_id, &paths).await?;
-    notify_changed(&app, pack_id, vec![PackArea::Inventory]);
-    Ok(removed)
+    remove_and_notify(&state, &cli, pack_id, &paths, system_trash, |areas| {
+        notify_changed(&app, pack_id, areas);
+    })
+    .await
+}
+
+/// Remove e passa a `notify` as partes do pack que mudaram. Avisa também no erro: quando a
+/// Lixeira recusa um arquivo, os outros já saíram e o ponto de segurança já existe.
+async fn remove_and_notify(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: &[String],
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
+    notify: impl FnOnce(Vec<PackArea>),
+) -> Result<Vec<String>, AppError> {
+    let result = remove_impl_with(state, cli, pack_id, paths, send_to_trash).await;
+    let mut areas = vec![PackArea::Inventory];
+    if paths.iter().collect::<BTreeSet<_>>().len() > 1 {
+        // Remover vários cria um ponto de segurança, que o Histórico lista.
+        areas.push(PackArea::History);
+    }
+    notify(areas);
+    result
 }
 
 pub(crate) async fn remove_impl(
@@ -258,12 +338,23 @@ pub(crate) async fn remove_impl(
     pack_id: PackId,
     paths: &[String],
 ) -> Result<Vec<String>, AppError> {
+    remove_impl_with(state, cli, pack_id, paths, system_trash).await
+}
+
+/// [`remove_impl`] com a Lixeira de quem chama (nenhum teste usa a do sistema).
+async fn remove_impl_with(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: &[String],
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<Vec<String>, AppError> {
     ensure_paths(paths)?;
     let handle = state.operations.start(REMOVE, Some(pack_id), false);
     let result = async {
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let root = pack_root(state, pack_id)?;
-        warden_project::remove::remove(&root, paths, cli, handle.token())
+        warden_project::remove::remove_with(&root, paths, cli, handle.token(), send_to_trash)
             .await
             .map_err(domain)
     }
@@ -326,9 +417,9 @@ fn file_inside(state: &AppState, pack_id: PackId, path: &str) -> Result<PathBuf,
 pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    use std::path::Path;
     use std::sync::Arc;
 
+    use warden_project::remove::Recovery;
     use warden_project::registry::PackRecord;
 
     use super::*;
@@ -513,6 +604,118 @@ pub(crate) mod tests {
             let error = file_inside(&state, id, bad).unwrap_err();
             assert_eq!(error.params["field"], "path", "{bad}");
         }
+    }
+
+    /// Pack com dois mods de loja e `mods/caseiro.jar`, versionado e sem versão salva.
+    async fn pack_with_own_jar(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 2).await;
+        fs::write(root.join("mods/caseiro.jar"), "feito em casa").unwrap();
+        PackTransaction::new(root.clone())
+            .commit(cli, &warden_core::CancellationToken::new())
+            .await
+            .unwrap();
+        warden_versioning::PackRepo::init(
+            &root,
+            warden_versioning::InitialPoint::Created,
+            &warden_versioning::Identity::for_pack("Autor", None),
+            warden_versioning::Moment::new(1_790_787_600, -180),
+        )
+        .unwrap();
+        (id, root)
+    }
+
+    /// O plano sabe como volta também o que ainda pode ser oferecido como sem uso.
+    #[tokio::test]
+    async fn a_leitura_do_plano_confere_os_pedidos_e_os_mods_que_podem_sair_junto() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (_, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+
+        let read = read_for_removal(&root, &["mods/mod-0.pw.toml".to_owned()]).unwrap();
+        let way = |path: &str| {
+            read.ways
+                .iter()
+                .find(|item| item.path == path)
+                .map(|item| item.way)
+        };
+        assert_eq!(way("mods/mod-0.pw.toml"), Some(Recovery::AddAgain));
+        assert_eq!(way("mods/caseiro.jar"), Some(Recovery::Trash));
+    }
+
+    /// Um mod que é atalho para fora do pack não impede o plano dos outros; só o pedido dele
+    /// mesmo é recusado.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn um_atalho_para_fora_do_pack_nao_derruba_o_plano_dos_outros() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (_, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+        let built = dir.path().join("compilado.jar");
+        fs::rename(root.join("mods/caseiro.jar"), &built).unwrap();
+        std::os::unix::fs::symlink(&built, root.join("mods/caseiro.jar")).unwrap();
+
+        let read = read_for_removal(&root, &["mods/mod-0.pw.toml".to_owned()]).unwrap();
+        assert!(
+            read.inventory
+                .items
+                .iter()
+                .any(|item| item.path == "mods/caseiro.jar" && item.state == ItemState::Ok)
+        );
+        let mut checked: Vec<&str> = read.ways.iter().map(|item| item.path.as_str()).collect();
+        checked.sort_unstable();
+        assert_eq!(checked, ["mods/mod-0.pw.toml", "mods/mod-1.pw.toml"]);
+
+        let Err(error) = read_for_removal(&root, &["mods/caseiro.jar".to_owned()]) else {
+            panic!("o atalho pedido tem de ser recusado");
+        };
+        assert_eq!(
+            error.code,
+            ErrorCode::Project(ProjectErrorCode::InvalidInput)
+        );
+    }
+
+    /// Com a Lixeira recusando um arquivo, o resto já saiu e o ponto de segurança já existe: a
+    /// lista e o Histórico precisam saber.
+    #[tokio::test]
+    async fn remocao_que_termina_com_erro_da_lixeira_avisa_inventario_e_historico() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+        let paths = [
+            "mods/caseiro.jar".to_owned(),
+            "mods/mod-0.pw.toml".to_owned(),
+        ];
+        let mut areas = Vec::new();
+
+        let result = remove_and_notify(
+            &state,
+            &cli,
+            id,
+            &paths,
+            |_| Err("arquivo em uso".to_owned()),
+            |changed| areas = changed,
+        )
+        .await;
+
+        assert_eq!(
+            result.unwrap_err().code,
+            ErrorCode::Project(ProjectErrorCode::TrashFailed)
+        );
+        assert!(root.join("mods/caseiro.jar").is_file());
+        assert!(!root.join("mods/mod-0.pw.toml").exists());
+        assert_eq!(areas, [PackArea::Inventory, PackArea::History]);
     }
 
     /// CA-T05-02: duas escritas disparadas em sequência rápida no mesmo pack rodam uma depois

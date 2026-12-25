@@ -15,8 +15,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use warden_core::{DomainCode, DomainError, NoProgress, Progress, ProgressSink};
 use warden_http::{
-    DownloadRequest, Error, HeaderName, HttpClient, HttpConfig, HttpErrorCode, ManualTimer, Url,
-    part_path,
+    DownloadRequest, Error, HeaderName, HttpClient, HttpConfig, HttpErrorCode, ManualTimer,
+    RangeOptions, RemoteFile, Url, part_path,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::{curseforge_fingerprint, hash_bytes};
@@ -520,4 +520,176 @@ async fn cancelado_deixa_o_part_para_retomar() {
         .unwrap_err();
     assert!(matches!(error, Error::Cancelled), "{error}");
     assert!(!destination.exists());
+}
+
+/// http-catalog-2: a compressão é só das consultas. Num arquivo, ela mudaria o tamanho, o
+/// `Range` e o que vai para o `.part`.
+#[tokio::test]
+async fn downloads_e_leitura_por_partes_nao_pedem_compressao() {
+    let data = Arc::new(payload());
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(NoRange)
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists("range"))
+        .respond_with(partial(Arc::clone(&data)))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (client, _) = client();
+    let whole = DownloadRequest::new(url(&server.uri(), "/a"), dir.path().join("a"));
+    client.download(&whole, &NoProgress, None).await.unwrap();
+    let resumed = DownloadRequest::new(url(&server.uri(), "/b"), dir.path().join("b"));
+    fs::write(part_path(&resumed.destination), &data[..10]).unwrap();
+    client.download(&resumed, &NoProgress, None).await.unwrap();
+    // Só interessam os cabeçalhos do pedido: o mock não entende a faixa `bytes=-N`.
+    let options = RangeOptions::default();
+    let _ = RemoteFile::open(&client, url(&server.uri(), "/c"), options, None).await;
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().any(|r| r.url.path() == "/c"));
+    for request in requests {
+        let accepted = request.headers.get("accept-encoding");
+        assert!(accepted.is_none(), "{} pediu {accepted:?}", request.url);
+    }
+}
+
+/// http-catalog-3: a parte é pedida direto no endereço final; se ele for de outro site, a
+/// chave não vai junto.
+#[tokio::test]
+async fn retomada_em_outro_site_nao_leva_a_chave() {
+    let data = Arc::new(payload());
+    let origin = MockServer::start().await;
+    let other = MockServer::start().await;
+    // `localhost` é outro site para o Warden (o original é o IP 127.0.0.1).
+    let other_url = other.uri().replace("127.0.0.1", "localhost");
+    Mock::given(path("/a.jar"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", format!("{other_url}/b.jar")),
+        )
+        .mount(&origin)
+        .await;
+    Mock::given(method("HEAD"))
+        .and(path("/b.jar"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&other)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/b.jar"))
+        .and(header_exists("range"))
+        .and(header("accept", "application/java-archive"))
+        .respond_with(partial(Arc::clone(&data)))
+        .expect(1)
+        .mount(&other)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("a.jar");
+    fs::write(part_path(&destination), &data[..100_000]).unwrap();
+    let (client, _) = client();
+    let request = DownloadRequest::new(url(&origin.uri(), "/a.jar"), &destination)
+        .header(
+            HeaderName::from_static("accept"),
+            "application/java-archive".parse().unwrap(),
+        )
+        .secret_header(
+            HeaderName::from_static("x-api-key"),
+            &secrecy::SecretString::from("$2a$10$teste"),
+        )
+        .unwrap()
+        .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, &data));
+    let downloaded = client.download(&request, &NoProgress, None).await.unwrap();
+    assert_eq!(downloaded.resumed_from, 100_000);
+    assert_eq!(fs::read(&destination).unwrap(), *data);
+    let requests = origin.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.headers.contains_key("x-api-key")));
+    let requests = other.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.headers.contains_key("x-api-key")),
+        "a chave foi para outro site"
+    );
+}
+
+/// Servidor que aceita `Range` e entrega `data`.
+async fn range_server(data: &[u8]) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists("range"))
+        .respond_with(partial(Arc::new(data.to_vec())))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(NoRange)
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data.to_vec()))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Os `GET` recebidos, na ordem: `true` para os que pediram uma parte.
+async fn ranged_gets(server: &MockServer) -> Vec<bool> {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == "GET")
+        .map(|r| r.headers.contains_key("range"))
+        .collect()
+}
+
+/// http-catalog-4: um `.part` de outra sessão com um trecho zerado (queda de energia) não
+/// derruba o download, nem quando já tem o tamanho completo.
+#[tokio::test]
+async fn part_estragado_de_outra_sessao_recomeca_do_zero() {
+    let data = &payload()[..5000];
+    for (leftover, expected_size, gets) in [
+        (1000, None, vec![true, false]),
+        (5000, Some(5000), vec![false]),
+    ] {
+        let server = range_server(data).await;
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("a");
+        fs::write(part_path(&destination), vec![0_u8; leftover]).unwrap();
+        let (client, _) = client();
+        let mut request = DownloadRequest::new(url(&server.uri(), "/a"), &destination)
+            .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, data));
+        request.expected_size = expected_size;
+        let downloaded = client.download(&request, &NoProgress, None).await.unwrap();
+        assert_eq!(downloaded.resumed_from, 0);
+        assert_all_hashes(&downloaded.hashes, data);
+        assert_eq!(fs::read(&destination).unwrap(), data);
+        assert!(!part_path(&destination).exists());
+        assert_eq!(ranged_gets(&server).await, gets);
+    }
+}
+
+/// Se o servidor entrega o arquivo errado, a passada do zero acontece uma vez só.
+#[tokio::test]
+async fn part_estragado_e_servidor_errado_baixa_do_zero_uma_vez_so() {
+    let server = range_server(&payload()[..5000]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("a");
+    fs::write(part_path(&destination), vec![0_u8; 1000]).unwrap();
+    let (client, _) = client();
+    let request = DownloadRequest::new(url(&server.uri(), "/a"), &destination)
+        .expect_hash(HashFormat::Sha1, hash_bytes(HashFormat::Sha1, b"original"));
+    let error = client
+        .download(&request, &NoProgress, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::HashMismatch { .. }), "{error}");
+    assert_eq!(ranged_gets(&server).await, vec![true, false]);
+    assert_no_files(&destination);
 }

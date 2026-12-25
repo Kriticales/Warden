@@ -180,6 +180,7 @@ fn fake_base(root: &Path) -> (ServerDirs, ServerBase) {
                 index_hash: String::new(),
                 expected: String::new(),
                 origin: warden_instance::EntryOrigin::Pack,
+                pack_source: None,
             },
         );
     }

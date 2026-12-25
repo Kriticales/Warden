@@ -9,13 +9,21 @@
 //!   `session.json`, com quantas mudanças e se pede revisão). Um erro aqui vira aviso do teste
 //!   (a sessão é gravada do mesmo jeito).
 
+use std::time::Duration;
+
 use serde_json::{Map, Value, json};
 use warden_instance::{capture_after_exit_with, load_capture, take_baseline};
 
 use crate::commands::configs_places::personal_paths;
+use crate::commands::inventory::pack_root;
 
 use super::{ExitContext, HookContext, TestHooks};
 use crate::error::{AppError, AppErrorCode};
+
+/// Quanto a captura espera uma gravação em curso no pack. A sessão só é gravada depois dela, e o
+/// "Fechar o Warden" espera ao todo [`crate::test_session::QUIT_WAIT`], que também paga o
+/// fechamento do jogo e os outros ganchos.
+const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 /// Os ganchos da captura.
 pub(crate) struct CaptureHooks;
@@ -51,7 +59,13 @@ impl TestHooks for CaptureHooks {
 
     async fn before_launch(&self, context: &HookContext<'_>) -> Result<(), AppError> {
         let dirs = context.dirs.clone();
-        let pack_root = context.pack_root.to_path_buf();
+        // A linha de base lê o pack: uma gravação em curso termina antes.
+        let _lock = context
+            .state
+            .locks
+            .read_cancellable(context.pack_id, context.operation)
+            .await?;
+        let pack_root = pack_root(context.state, context.pack_id)?;
         blocking(move || {
             take_baseline(&dirs, &pack_root)
                 .map(|_| ())
@@ -66,7 +80,18 @@ impl TestHooks for CaptureHooks {
         exit: &ExitContext<'_>,
     ) -> Result<Map<String, Value>, AppError> {
         let dirs = context.dirs.clone();
-        let pack_root = context.pack_root.to_path_buf();
+        // Sem o cancelamento: "Parar" já cancelou a operação, e a captura não pode se perder.
+        // A espera tem limite: uma escrita longa (a publicação) prenderia o fim do teste, e a
+        // sessão se perderia ao fechar o Warden (ADR-0078, item 6, leitor 24). O limite é só da
+        // captura: a análise do travamento e o perfil de desempenho esperam sem prazo (item 12).
+        let lock = tokio::time::timeout(LOCK_WAIT, context.state.locks.read(context.pack_id)).await;
+        if lock.is_err() {
+            tracing::warn!(
+                pack = %context.pack_id,
+                "captura do teste sem a trava do pack: outra operação ainda grava nele"
+            );
+        }
+        let pack_root = pack_root(context.state, context.pack_id)?;
         // Configs pessoais (ADR-0067) nunca aparecem como candidatas ao pack.
         let personal = personal_paths(context.state, context.pack_id);
         let session_id = exit

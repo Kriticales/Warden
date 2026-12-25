@@ -15,11 +15,12 @@
 //! - **incompatibilidades** declaradas nos dois sentidos: as que os itens novos declaram (com o
 //!   pack e entre si) e as que os itens do pack declaram contra os novos.
 //!
-//! Limites: [`MAX_DEPTH`] níveis e [`MAX_NODES`] itens (uma cadeia maior que isso é defeito
-//! nos dados da fonte; o que passar fica registrado no log).
+//! Limites: [`MAX_DEPTH`] níveis e [`MAX_NODES`] itens além dos escolhidos (uma cadeia maior que
+//! isso é defeito nos dados da fonte; o que passar fica registrado no log).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 use warden_core::CancellationToken;
 
 use crate::Result;
@@ -28,8 +29,8 @@ use crate::add::plan::{
     PlanMissing, PlanNode, PlanTarget,
 };
 use crate::add::{
-    AddChoice, AddSource, AddSources, ChannelPolicy, DependencyKind, SideNote, SourceProject,
-    SourceVersion, curseforge, source_off,
+    AddChoice, AddSource, AddSources, CONCURRENT_REQUESTS, ChannelPolicy, DependencyKind, SideNote,
+    SourceProject, SourceVersion, curseforge, source_off,
 };
 use crate::dedup::{CrossIdentity, DuplicateMatch, Identity, PackItem, PackItems, same_across};
 use crate::search::SourceId;
@@ -39,7 +40,8 @@ use crate::{Error, ProjectErrorCode as Code};
 /// Níveis de dependência seguidos.
 pub const MAX_DEPTH: usize = 12;
 
-/// Itens no plano, no máximo.
+/// Dependências no plano, no máximo: atingido o limite, os níveis seguintes ficam de fora. Os
+/// itens escolhidos não contam (o usuário pode marcar quantos quiser).
 pub const MAX_NODES: usize = 200;
 
 /// Acha, pelo SHA-1 dos arquivos, o projeto equivalente noutra fonte de cada item do pack (o
@@ -116,6 +118,18 @@ struct Candidate {
     edges: Vec<Edge>,
 }
 
+/// Um projeto pedido (escolhido ou dependência ainda desconhecida), antes de se saber a versão.
+#[derive(Debug)]
+struct Wanted {
+    key: String,
+    project_id: String,
+    role: NodeRole,
+    /// A versão exata pedida; nenhuma: a padrão do pack.
+    exact: Option<SourceVersion>,
+    /// As dependências que o pedem (nenhuma num escolhido).
+    edges: Vec<Edge>,
+}
+
 struct Resolver<'a> {
     sources: &'a AddSources,
     pack: &'a PackState,
@@ -165,9 +179,11 @@ pub(crate) async fn resolve(
     };
     let chosen = resolver.chosen(choices).await?;
     let mut queue = resolver.settle_all(chosen).await?;
+    let chosen_count = resolver.nodes.len();
     let mut depth = 0;
     while !queue.is_empty() {
-        if depth >= MAX_DEPTH || resolver.nodes.len() >= MAX_NODES {
+        let dependencies = resolver.nodes.len().saturating_sub(chosen_count);
+        if depth >= MAX_DEPTH || dependencies >= MAX_NODES {
             tracing::warn!(
                 restantes = queue.len(),
                 "cadeia de dependências longa demais; o resto fica de fora"
@@ -262,26 +278,23 @@ impl Resolver<'_> {
             }
         }
         let pack = self.pack;
-        let mut candidates = Vec::new();
+        let mut wanted = Vec::new();
         for choice in choices {
             let key = choice.source.key(&choice.project_id);
             if let Some(item) = pack.items.same_source(choice.source, &choice.project_id) {
                 self.installed(&key, item, true, None);
                 continue;
             }
-            let Some(project) = self.projects.get(&key).cloned() else {
-                self.add_missing(&key, &choice.project_id, NodeRole::Chosen, None);
-                continue;
-            };
-            if project.kind.is_none() {
-                return Err(Error::new(
-                    Code::InvalidInput,
-                    format!("{} não é mod, resource pack nem shader", project.title),
-                )
-                .param("field", "kind"));
-            }
-            let (version, picked) = match &choice.version_id {
-                Some(id) => {
+            let mut exact = None;
+            if let Some(project) = self.projects.get(&key) {
+                if project.kind.is_none() {
+                    return Err(Error::new(
+                        Code::InvalidInput,
+                        format!("{} não é mod, resource pack nem shader", project.title),
+                    )
+                    .param("field", "kind"));
+                }
+                if let Some(id) = &choice.version_id {
                     let version = explicit
                         .get(id)
                         .filter(|version| version.project_id == project.id)
@@ -293,24 +306,84 @@ impl Resolver<'_> {
                             )
                             .param("field", "versionId")
                         })?;
-                    (Some(version), false)
+                    exact = Some(version);
                 }
-                None => (self.default_version(&project).await?, true),
-            };
-            let Some(version) = version else {
-                self.add_missing(&key, &project.title, NodeRole::Chosen, None);
-                continue;
-            };
-            candidates.push(Candidate {
+            }
+            wanted.push(Wanted {
                 key,
+                project_id: choice.project_id.clone(),
                 role: NodeRole::Chosen,
-                project,
-                version,
-                picked,
+                exact,
                 edges: Vec::new(),
             });
         }
+        self.candidates(wanted).await
+    }
+
+    /// Escolhe a versão de cada projeto pedido e devolve os candidatos, na ordem do pedido. Os
+    /// que ficam sem projeto ou sem versão vão para "sem versão compatível".
+    async fn candidates(&mut self, wanted: Vec<Wanted>) -> Result<Vec<Candidate>> {
+        let mut defaults = self.default_versions(&wanted).await?;
+        let mut candidates = Vec::new();
+        for Wanted {
+            key,
+            project_id,
+            role,
+            exact,
+            edges,
+        } in wanted
+        {
+            let project = self.projects.get(&key).cloned();
+            let title = project
+                .as_ref()
+                .map_or(project_id, |project| project.title.clone());
+            let picked = exact.is_none();
+            let version = exact.or_else(|| defaults.remove(&key));
+            if let (Some(project), Some(version)) =
+                (project.filter(|project| project.kind.is_some()), version)
+            {
+                candidates.push(Candidate {
+                    key,
+                    role,
+                    project,
+                    version,
+                    picked,
+                    edges,
+                });
+                continue;
+            }
+            let mut edges = edges.iter();
+            let parent = edges.next().map(|edge| edge.parent.as_str());
+            self.add_missing(&key, &title, role, parent);
+            for edge in edges {
+                self.link_known(edge, &key);
+            }
+        }
         Ok(candidates)
+    }
+
+    /// A versão padrão de cada projeto pedido sem versão exata, por chave, com até
+    /// [`CONCURRENT_REQUESTS`] consultas ao mesmo tempo. As consultas andam na mesma tarefa de
+    /// quem chama (nada de tarefa filha) e o primeiro erro, na ordem do pedido, para tudo.
+    async fn default_versions(&self, wanted: &[Wanted]) -> Result<HashMap<String, SourceVersion>> {
+        let requests: Vec<_> = wanted
+            .iter()
+            .filter(|item| item.exact.is_none())
+            .filter_map(|item| self.projects.get(&item.key))
+            .filter(|project| project.kind.is_some())
+            .map(|project| async move {
+                let version = self.default_version(project).await?;
+                Ok::<_, Error>((project.source.key(&project.id), version))
+            })
+            .collect();
+        let found: Vec<(String, Option<SourceVersion>)> = stream::iter(requests)
+            .buffered(CONCURRENT_REQUESTS)
+            .try_collect()
+            .await?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(key, version)| Some((key, version?)))
+            .collect())
     }
 
     /// A versão padrão de um projeto para o pack.
@@ -435,7 +508,13 @@ impl Resolver<'_> {
                 .find_map(|key| pack.items.by_key(key))
                 .or_else(|| {
                     pack.items
-                        .equivalent(project.source, &project.id, identity, sha1.as_deref())
+                        .equivalent(
+                            project.source,
+                            &project.id,
+                            project.kind,
+                            identity,
+                            sha1.as_deref(),
+                        )
                         .map(|(item, _)| item)
                 });
             if let Some(item) = in_pack {
@@ -450,6 +529,7 @@ impl Resolver<'_> {
         let identity = CrossIdentity {
             source: Some(project.source),
             project_id: Some(&project.id),
+            kind: project.kind,
             sha1: sha1.as_deref(),
             equivalents: &equivalents,
             slug: &project.slug,
@@ -481,6 +561,7 @@ impl Resolver<'_> {
                 let other = CrossIdentity {
                     source: Some(node.source),
                     project_id: Some(&node.project_id),
+                    kind: Some(node.kind),
                     sha1: self.sha1.get(&node.key).map(String::as_str),
                     equivalents,
                     slug: &node.slug,
@@ -685,7 +766,7 @@ impl Resolver<'_> {
                 self.load_projects(source, &ids).await?;
             }
         }
-        let mut candidates: Vec<Candidate> = Vec::new();
+        let mut wanted: Vec<Wanted> = Vec::new();
         for edge in edges {
             let Some(project_id) = edge.project_id.clone() else {
                 tracing::debug!(pai = %edge.parent, "dependência sem projeto nem versão conhecida");
@@ -696,16 +777,40 @@ impl Resolver<'_> {
                 continue;
             }
             // A mesma dependência pedida por outro item deste nível.
-            if let Some(known) = candidates.iter_mut().find(|known| known.key == key) {
+            if let Some(known) = wanted.iter_mut().find(|known| known.key == key) {
                 known.role = stronger(known.role, edge.role);
                 known.edges.push(edge);
                 continue;
             }
-            if let Some(candidate) = self.candidate(edge, &project_id, key, &pinned).await? {
-                candidates.push(candidate);
-            }
+            wanted.push(Wanted {
+                exact: self.exact_version(&edge, &key, &pinned),
+                key,
+                project_id,
+                role: edge.role,
+                edges: vec![edge],
+            });
         }
+        // Os candidatos ainda podem ser o mesmo mod de um nó ou do pack por outra fonte
+        // ([`Resolver::settle`]).
+        let candidates = self.candidates(wanted).await?;
         self.settle_all(candidates).await
+    }
+
+    /// A versão exata que a dependência pede, se ela é do projeto e serve para o pack.
+    fn exact_version(
+        &self,
+        edge: &Edge,
+        key: &str,
+        pinned: &HashMap<String, SourceVersion>,
+    ) -> Option<SourceVersion> {
+        let project = self.projects.get(key)?;
+        pinned
+            .get(edge.version_id.as_ref()?)
+            .filter(|version| {
+                version.project_id == project.id
+                    && version.compatible(project.kind, &self.pack.target)
+            })
+            .cloned()
     }
 
     /// Busca, em lote, as versões exatas pedidas; dependências que só informam a versão
@@ -787,51 +892,6 @@ impl Resolver<'_> {
         false
     }
 
-    /// Uma dependência ainda desconhecida: projeto e versão (ou "sem versão"). O candidato
-    /// ainda pode ser o mesmo mod de um nó ou do pack por outra fonte ([`Resolver::settle`]).
-    async fn candidate(
-        &mut self,
-        edge: Edge,
-        project_id: &str,
-        key: String,
-        pinned: &HashMap<String, SourceVersion>,
-    ) -> Result<Option<Candidate>> {
-        let parent = Some(edge.parent.as_str());
-        let Some(project) = self.projects.get(&key).cloned() else {
-            self.add_missing(&key, project_id, edge.role, parent);
-            return Ok(None);
-        };
-        if project.kind.is_none() {
-            self.add_missing(&key, &project.title, edge.role, parent);
-            return Ok(None);
-        }
-        let wanted = edge
-            .version_id
-            .as_ref()
-            .and_then(|id| pinned.get(id))
-            .filter(|version| {
-                version.project_id == project.id
-                    && version.compatible(project.kind, &self.pack.target)
-            })
-            .cloned();
-        let (version, picked) = match wanted {
-            Some(version) => (Some(version), false),
-            None => (self.default_version(&project).await?, true),
-        };
-        let Some(version) = version else {
-            self.add_missing(&key, &project.title, edge.role, parent);
-            return Ok(None);
-        };
-        Ok(Some(Candidate {
-            key,
-            role: edge.role,
-            project,
-            version,
-            picked,
-            edges: vec![edge],
-        }))
-    }
-
     fn installed(&mut self, key: &str, item: &PackItem, chosen: bool, parent: Option<&str>) {
         if let Some(entry) = self.installed.iter_mut().find(|entry| entry.key == key) {
             entry.chosen |= chosen;
@@ -879,9 +939,13 @@ impl Resolver<'_> {
                     .find_map(|key| self.pack.items.by_key(key))
                     .map(|item| (item, DuplicateMatch::Project));
                 let (item, matched_by) = by_hash.or_else(|| {
-                    self.pack
-                        .items
-                        .equivalent(node.source, &node.project_id, identity, sha1)
+                    self.pack.items.equivalent(
+                        node.source,
+                        &node.project_id,
+                        Some(node.kind),
+                        identity,
+                        sha1,
+                    )
                 })?;
                 Some(PlanDuplicate {
                     key: node.key.clone(),

@@ -35,6 +35,7 @@ import { $, browser, expect } from '@wdio/globals';
 import { seriousViolationSummaries } from './axe';
 import { storedZip } from './mock-server/jars';
 import { openOrImport } from './open-or-import';
+import { clickStable } from './steps';
 import { dismissToasts } from './toasts';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
@@ -155,14 +156,6 @@ async function screenshot(name: string): Promise<void> {
 
 async function waitHeading(text: string, timeout = 60_000): Promise<void> {
   await $(`h1*=${text}`).waitForDisplayed({ timeout });
-}
-
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
 }
 
 /**

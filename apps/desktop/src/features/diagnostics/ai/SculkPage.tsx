@@ -1,19 +1,21 @@
 /**
  * Sensor Sculk, a seção de IA do pack (SPEC T14; ESTRUTURA §13; protótipo aprovado
- * `design/bug-01/sensor-sculk.html`, versão 2 "Clássico de desktop"; ADR-0064): a coluna de
- * conversas à esquerda, a conversa (ou Nova conversa) no meio e a gaveta **Detalhes**
- * recolhível à direita, usando a área inteira do pack (o menu fica só com os ícones).
+ * `design/bug-01/sensor-sculk.html`, versão 2 "Clássico de desktop"; ADR-0064; layout da
+ * ADR-0180): o cabeçalho da tela com **Nova conversa** e, embaixo, a coluna de conversas à
+ * esquerda, a conversa (ou Nova conversa) no meio e a gaveta **Detalhes** recolhível à direita,
+ * usando a área inteira ao lado do menu do pack.
  *
  * Sem a chave do provedor ativo (D-18: Gemini, OpenAI ou Claude), o meio mostra o caminho para
  * Configurações, citando os três provedores, com o Gemini sugerido; as conversas continuam na
  * lista, e cada uma continua no provedor em que começou.
  */
 import { Link, useNavigate } from '@tanstack/react-router';
-import { KeyRound, PanelRight } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { KeyRound, PanelRight, Plus } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { PAGE_TITLE_ATTRIBUTE } from '../../../app/layout/focus';
+import { INNER_TITLE, PAGE_TITLE_ATTRIBUTE } from '../../../app/layout/focus';
+import { PageHead } from '../../../app/layout/PageHead';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { LoadingState } from '../../../components/common/LoadingState';
@@ -46,7 +48,7 @@ import { ConversationList, conversationTitle } from './ConversationList';
 import { DetailsDrawer, DRAWER_ID } from './DetailsDrawer';
 import { NewConversation } from './NewConversation';
 import { lastMode, noticesOf } from './status';
-import { Thread } from './Thread';
+import { answerDomId, questionDomId, scrollTo, Thread } from './Thread';
 import './sculk.css';
 
 export function SculkPage({
@@ -64,6 +66,7 @@ export function SculkPage({
   symptom?: AiSymptom | null;
 }) {
   const { t } = useTranslation('ia');
+  const { t: te } = useTranslation('editor');
   const navigate = useNavigate();
   const secrets = useSecretsStatus();
   const settings = useAiSettings();
@@ -128,26 +131,64 @@ export function SculkPage({
 
   return (
     <div className="sculk" data-testid="sensor-sculk">
-      <ConversationList
-        conversations={list}
-        selectedId={conversationId}
-        onNew={goNew}
-        renderLink={(id, props) => (
-          <Link to="/packs/$packId/ia/$conversaId" params={{ packId, conversaId: id }} {...props} />
-        )}
-        provider={provider}
-        keyConfigured={keyConfigured}
-      />
-      {main}
+      <SculkHead title={te('secoes.ia.nome')} sub={te('secoes.ia.desc')} onNew={goNew} />
+      <div className="sculk__cols">
+        <ConversationList
+          conversations={list}
+          selectedId={conversationId}
+          renderLink={(id, props) => (
+            <Link
+              to="/packs/$packId/ia/$conversaId"
+              params={{ packId, conversaId: id }}
+              {...props}
+            />
+          )}
+          provider={provider}
+          keyConfigured={keyConfigured}
+        />
+        {main}
+      </div>
     </div>
   );
 }
 
-/** O topo da coluna do meio: o título (recebe o foco ao trocar de tela) e o que vier ao lado. */
+/** O cabeçalho da tela (na seção do pack e em "Analisar um log"), com Nova conversa à direita. */
+export function SculkHead({
+  title,
+  sub,
+  onNew,
+}: {
+  title: string;
+  sub: string;
+  onNew: () => void;
+}) {
+  const { t } = useTranslation('ia');
+  return (
+    <PageHead
+      title={title}
+      sub={sub}
+      actions={
+        <Button icon={Plus} onClick={onNew}>
+          {t('lista.nova')}
+        </Button>
+      }
+    />
+  );
+}
+
+/**
+ * O topo da coluna do meio: o título e o que vier ao lado. Ao trocar de conversa, o foco vai para
+ * este título, e não para o da tela, que não muda.
+ */
 export function ChatHead({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="colhead">
-      <h2 className="sculk__title" title={title} tabIndex={-1} {...{ [PAGE_TITLE_ATTRIBUTE]: '' }}>
+      <h2
+        className="sculk__title"
+        title={title}
+        tabIndex={-1}
+        {...{ [PAGE_TITLE_ATTRIBUTE]: INNER_TITLE }}
+      >
         {title}
       </h2>
       {children}
@@ -276,6 +317,63 @@ export function KeyMissing({ provider }: { provider: AiProvider }) {
   );
 }
 
+/** Até esta distância do fim (px), a pessoa está acompanhando a conversa. */
+const NEAR_END_PX = 80;
+
+const isNearEnd = (area: HTMLElement): boolean =>
+  area.scrollHeight - area.clientHeight - area.scrollTop <= NEAR_END_PX;
+
+/**
+ * A conversa acompanha a pergunta e a resposta: ao enviar, rola até a pergunta nova; quando a
+ * resposta (ou o erro) chega, rola até o começo dela, mas só se a pessoa estava no fim. Abrir uma
+ * conversa não rola. Devolve o que vai na área que rola.
+ */
+function useFollowConversation(view: AiConversationView) {
+  const area = useRef<HTMLDivElement>(null);
+  /** A pessoa está no fim. Só muda quando ela rola ou abre algo, nunca porque chegou conteúdo. */
+  const following = useRef(true);
+  const lastTop = useRef(0);
+  const seen = useRef<{ id: string; turns: number; settled: boolean } | null>(null);
+
+  const id = view.summary.id;
+  const turns = view.turns.length;
+  const last = view.turns.at(-1);
+  const settled = !!last?.answer || (!!last?.failure && view.live === null);
+
+  // Antes da pintura: depois dela, o navegador pode mexer na rolagem por conta do conteúdo novo.
+  useLayoutEffect(() => {
+    const before = seen.current;
+    seen.current = { id, turns, settled };
+    if (before?.id !== id) {
+      if (area.current) following.current = isNearEnd(area.current);
+      return;
+    }
+    let target: HTMLElement | null = null;
+    if (turns > before.turns) {
+      following.current = true;
+      target = document.getElementById(questionDomId(id, turns - 1));
+    } else if (settled && !before.settled && following.current) {
+      target = document.getElementById(answerDomId(id, turns - 1));
+    }
+    if (target) scrollTo(target, 'start');
+  }, [id, turns, settled]);
+
+  return {
+    ref: area,
+    onScroll: () => {
+      if (!area.current) return;
+      const top = area.current.scrollTop;
+      // Descer não tira do fim: a rolagem suave passa pelo meio do caminho.
+      following.current = isNearEnd(area.current) || (following.current && top >= lastTop.current);
+      lastTop.current = top;
+    },
+    // Abrir uma consulta para ler empurra o fim para baixo sem rolar.
+    onToggleCapture: () => {
+      if (area.current) following.current = isNearEnd(area.current);
+    },
+  };
+}
+
 /** A conversa aberta: topo, mensagens, campo de pergunta e a gaveta Detalhes. */
 export function ChatColumn({
   packId,
@@ -307,6 +405,7 @@ export function ChatColumn({
   const { t } = useTranslation('ia');
   const notices = noticesOf(view, view.provider);
   const last = view.turns.at(-1);
+  const follow = useFollowConversation(view);
   return (
     <>
       <section className="sculk__chat" aria-label={conversationTitle(view.summary)}>
@@ -325,7 +424,7 @@ export function ChatColumn({
             }}
           />
         </ChatHead>
-        <div className="sculk__scroll">
+        <div className="sculk__scroll" {...follow}>
           <Thread packId={packId} view={view} onRetry={onRetry} />
         </div>
         <div className="composer__key">

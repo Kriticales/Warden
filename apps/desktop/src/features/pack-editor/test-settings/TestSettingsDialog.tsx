@@ -52,6 +52,7 @@ import {
 } from '../../settings/java/lib/java-table';
 import { useSaveProfiles, useTestProfiles } from '../../test/profiles/api';
 import { DEFAULT_PROFILE, memoryAboveRam, removePerfFlags } from '../../test/profiles/text';
+import { useGame } from '../../test/store';
 import { formatMemory } from '../../test/text';
 import { editorKeys, useRecreateInstance, useTestSettings } from '../api';
 import { OptionalChoicesSection } from '../item-options/OptionalChoicesSection';
@@ -481,9 +482,18 @@ function warningText(t: EditorT, warning: JvmArgWarning): string {
   }
 }
 
-/** "Recriar instância de teste" (apaga a instância; pergunta se mantém os mundos). */
+/**
+ * "Recriar instância de teste" (apaga a instância; pergunta se mantém os mundos). Com o jogo
+ * deste pack aberto (ou em preparação, ou na busca do culpado), fica bloqueado como no menu ▾:
+ * este diálogo também abre durante o jogo, pelo menu e pelo aviso de memória.
+ */
 function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsView }) {
   const { t } = useTranslation('editor');
+  const { t: tt } = useTranslation('teste');
+  const gameHere = useGame()?.packId === packId;
+  // Sem instância, o botão já está bloqueado por outro motivo: fechar o jogo não o libera.
+  const blockedByGame = view.instanceExists && gameHere;
+  const blockedId = useId();
   const recreate = useRecreateInstance(packId);
   const [keepWorlds, setKeepWorlds] = useState(true);
   return (
@@ -502,7 +512,12 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
           confirmingLabel={t('ajustesTeste.recriando')}
           cancelLabel={t('ajustesTeste.cancelar')}
           trigger={
-            <Button size="sm" icon={RotateCcw} disabled={!view.instanceExists}>
+            <Button
+              size="sm"
+              icon={RotateCcw}
+              disabled={!view.instanceExists || gameHere}
+              aria-describedby={blockedByGame ? blockedId : undefined}
+            >
               {t('ajustesTeste.recriar')}
             </Button>
           }
@@ -529,6 +544,11 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
           ) : null}
         </ConfirmDialog>
       </div>
+      {blockedByGame ? (
+        <p className="t-xs t-3" id={blockedId}>
+          {tt('menu.comJogoAberto')}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -16,7 +16,7 @@
 //! formulário, `.cfg` que não é do Forge, arquivo acima de 2 MB ou fora de UTF-8, texto que não
 //! se lê, arquivo sem nenhuma chave e, principalmente, arquivo que **não volta idêntico** na
 //! leitura de teste (o Warden reescreve cada valor com ele mesmo e compara;
-//! [`ConfigDocument::rewrite_problems`]). Listas de objetos, listas dentro de listas, `null` e
+//! [`ConfigDocument::first_rewrite_problem`]). Listas de objetos, listas dentro de listas, `null` e
 //! seções muito fundas viram um [`FormSnippet`] ("editar este trecho como texto").
 //!
 //! [`apply_form_edits`] aplica as edições do formulário ao texto e devolve o texto novo, que a
@@ -25,10 +25,10 @@
 //! toca a linha, número sai como foi digitado e lista muda item por item, com o estilo, a
 //! indentação e os comentários dela (`edit.rs`, `list.rs`). Se a releitura ou a comparação byte
 //! a byte fora do valor falhar, nada é devolvido e o formulário cai para o texto com o motivo.
-//! Valor escrito em várias linhas e lista que a leitura item por item não entende também viram
-//! "trecho em texto".
+//! Valor escrito em várias linhas, texto com quebra de linha (mesmo escapada, `\n`) e lista que a
+//! leitura item por item não entende também viram "trecho em texto".
 
-mod edit;
+pub(crate) mod edit;
 pub(crate) mod explicit;
 mod inferred;
 mod labels;
@@ -404,7 +404,7 @@ pub fn build_form(path: &str, bytes: &[u8], labels: Option<&ConfigLang>) -> Conf
         Ok(document) => document,
         Err(error) => return ConfigForm::text_only(reason_of(&error)),
     };
-    if let Some(problem) = document.rewrite_problems().first() {
+    if let Some(problem) = document.first_rewrite_problem() {
         return ConfigForm::text_only(TextOnlyReason::NotIdentical {
             key: problem.path.to_string(),
         });
@@ -433,9 +433,9 @@ fn items(document: &ConfigDocument, path: &str, labels: Option<&ConfigLang>) -> 
         .filter(|entry| matches!(entry.path.last(), Some(PathSegment::Index(_))))
         .map(|entry| KeyPath(entry.path.segments()[..entry.path.len() - 1].to_vec()))
         .collect();
+    let last = document.last_positions();
     let mut out = Vec::new();
     let mut collapsed: Option<KeyPath> = None;
-    let mut seen = HashSet::new();
     for (position, entry) in tree.entries.iter().enumerate() {
         if let Some(prefix) = &collapsed {
             if entry.path.starts_with(prefix) {
@@ -473,11 +473,7 @@ fn items(document: &ConfigDocument, path: &str, labels: Option<&ConfigLang>) -> 
             continue;
         }
         // Chave repetida (`.properties`, `options.txt`): vale a última, a que o jogo lê.
-        let repeated = tree
-            .entries
-            .get(position + 1..)
-            .is_some_and(|rest| rest.iter().any(|later| later.path == entry.path));
-        if repeated || !seen.insert(entry.path.clone()) {
+        if last.get(&entry.path) != Some(&position) {
             continue;
         }
         out.push(field_item(entry, tree, text, path, labels));
@@ -615,9 +611,21 @@ fn untyped_control(text: &str) -> (FieldControl, Confidence) {
     (FieldControl::Text, Confidence::Medium)
 }
 
+/// `true` se o texto (ou algum item de texto da lista) tem quebra de linha depois de lido.
+fn has_line_break(value: &ConfigValue) -> bool {
+    match value {
+        ConfigValue::String(text) => text.contains(['\n', '\r']),
+        ConfigValue::List(items) => items.iter().any(has_line_break),
+        _ => false,
+    }
+}
+
 /// O texto de cada item de uma lista no arquivo, ou o motivo de o valor ficar só no texto: a
 /// lista que a leitura item por item não entende, o valor escrito em várias linhas e a chave do
 /// `.properties` sem valor nem separador.
+///
+/// O texto com quebra de linha escapada (`\n`) também fica só no texto: ele chegaria à tela com a
+/// quebra de verdade, que o campo de uma linha apaga e a lista (um item por linha) divide em dois.
 fn written_items<'t>(
     entry: &ConfigEntry,
     value: &ConfigValue,
@@ -625,6 +633,9 @@ fn written_items<'t>(
     text: &'t str,
 ) -> std::result::Result<Vec<&'t str>, SnippetReason> {
     let span = entry.value_span;
+    if has_line_break(value) {
+        return Err(SnippetReason::MultilineValue);
+    }
     if let ConfigValue::List(items) = value {
         // A lista só entra no formulário se a leitura item por item achar os mesmos itens.
         let layout = span

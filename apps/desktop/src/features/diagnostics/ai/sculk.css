@@ -1,10 +1,10 @@
 /* Sensor Sculk (protótipo aprovado `design/bug-01/sensor-sculk.html`, versão 2: "Clássico de
-   desktop"). Conversas | conversa | Detalhes, usando a largura e a altura inteiras da área do
-   pack. O que já existe no design system (`.segmented`, `.tag`, `.count`, `.alert`, `.kv`,
-   `.evid`, `.meter`, `.proposal`, `.diff`) vem de `design/system/components.css`; aqui fica só o
-   que é desta tela. */
+   desktop"; layout da ADR-0180). Cabeçalho da tela e, embaixo, Conversas | conversa | Detalhes,
+   usando a largura e a altura inteiras da área. O que já existe no design system (`.segmented`,
+   `.tag`, `.count`, `.alert`, `.kv`, `.evid`, `.meter`, `.proposal`, `.diff`) vem de
+   `design/system/components.css`; aqui fica só o que é desta tela. */
 
-/* A seção ocupa a área inteira: sem o respiro e sem a rolagem da coluna de conteúdo. */
+/* A tela ocupa a área inteira: sem o respiro e sem a rolagem da coluna de conteúdo. */
 .app__main:has(> .content > .sculk) {
   padding: 0;
   overflow: hidden;
@@ -14,25 +14,50 @@
   height: 100%;
 }
 
+/* As colunas seguem a largura da tela do Sculk, e não a da janela: o menu do pack fica ao lado
+   (com a largura dele) e "Analisar um log" não tem menu. */
 .sculk {
-  --sculk-convs: 300px;
-  --sculk-drawer: 360px;
-  --sculk-read: 820px;
-  display: grid;
-  grid-template-columns: var(--sculk-convs) minmax(0, 1fr) auto;
+  container: sculk / inline-size;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
 }
-/* Fora de um pack ("Analisar um log"), a página ocupa a área do app inteira. */
-.sculk--app {
-  flex: 1 1 auto;
-  height: auto;
+.sculk > .pagehead {
+  flex: none;
+  align-items: center;
+  margin: 0;
+  padding: var(--space-2) var(--space-6);
+  border-bottom: var(--border-thin) solid var(--color-border);
+}
+.sculk > .pagehead .pagehead__sub {
+  max-width: none;
+}
+.sculk__cols {
+  --sculk-convs: 320px;
+  --sculk-drawer: 360px;
+  --sculk-read: 960px;
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--sculk-convs) minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+}
+/* As colunas não têm respiro: quem está carregando ou deu erro fica alinhado ao resto. */
+.sculk__list > .loading,
+.sculk__chat > .loading,
+.sculk__cols > .loading {
+  padding-inline: var(--space-4);
+}
+.sculk__list > .alert,
+.sculk__cols > .alert {
+  align-self: start;
+  margin: var(--space-4);
 }
 
 .sculk .colhead {
   flex: none;
-  height: 56px;
+  height: 48px;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -43,12 +68,11 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-family: var(--font-display);
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--text-lg);
-  letter-spacing: var(--tracking-display);
-  text-shadow: var(--shadow-pixel-text);
+  font-weight: var(--font-weight-bold);
+  font-size: var(--text-md);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Coluna de conversas ---------- */
@@ -56,7 +80,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-surface-1);
   border-right: var(--border-thin) solid var(--color-border);
 }
 .sculk__search {
@@ -87,7 +110,7 @@
   padding-bottom: var(--space-4);
 }
 .sculk__group {
-  padding: var(--space-5) var(--space-4) var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-2);
   font-size: var(--text-2xs);
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--tracking-caps);
@@ -113,18 +136,18 @@
   outline-offset: -2px;
 }
 .conv[aria-current='page'] {
-  background: var(--color-bg-sunken);
-  box-shadow:
-    var(--inset-slot),
-    inset 0 0 0 1px var(--color-border);
+  background: var(--color-primary-soft);
+}
+.conv[aria-current='page'] .conv__meta {
+  color: var(--color-text-2);
 }
 .conv[aria-current='page']::before {
   content: '';
   position: absolute;
   left: 0;
-  top: var(--space-2);
-  bottom: var(--space-2);
-  width: 3px;
+  top: 0;
+  bottom: 0;
+  width: var(--border-bar);
   background: var(--color-primary);
   box-shadow: 0 0 10px var(--color-primary-glow);
 }
@@ -155,7 +178,6 @@
   flex: none;
   padding: var(--space-3) var(--space-4);
   border-top: var(--border-thin) solid var(--color-border);
-  background: var(--color-bg);
   font-size: var(--text-xs);
   color: var(--color-text-3);
 }
@@ -166,25 +188,15 @@
 
 /* ---------- Coluna da conversa ---------- */
 .sculk__chat {
+  container: sculk-conversa / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--color-bg);
 }
 .sculk__chat > .colhead {
   padding: 0 var(--space-6);
   gap: var(--space-4);
-  background: var(--color-surface-1);
-}
-.sculk .colhead h2.sculk__title {
-  font-family: var(--font-ui);
-  letter-spacing: 0;
-  text-shadow: none;
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-bold);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .sculk__title:focus {
   outline: none;
@@ -203,10 +215,10 @@
 .thread {
   max-width: calc(var(--sculk-read) + 2 * var(--space-6));
   margin: 0 auto;
-  padding: var(--space-8) var(--space-6) var(--space-10);
+  padding: var(--space-5) var(--space-6) var(--space-8);
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 .thread__start {
   display: flex;
@@ -219,12 +231,8 @@
 .thread__start::after {
   content: '';
   flex: 1;
-  height: 2px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--color-border-strong) 0 4px,
-    transparent 4px 8px
-  );
+  height: 1px;
+  background: var(--color-border-strong);
 }
 
 /* Mensagens: as suas num balão à direita; as do Sculk sem caixa, só com o fio à esquerda. */
@@ -233,6 +241,7 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  scroll-margin-top: var(--space-4);
 }
 .sculk .msg__head {
   display: flex;
@@ -255,6 +264,14 @@
   box-shadow: inset 0 0 0 1px var(--color-border-strong);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A pergunta aonde Detalhes levou. */
+.msg--me:focus-visible > .bubble {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.msg--me.is-flash > .bubble {
+  animation: sculk-flash 1400ms var(--ease-out);
 }
 .att {
   width: max-content;
@@ -464,15 +481,12 @@ code.req {
 .tc.is-flash > summary {
   animation: sculk-flash 1400ms var(--ease-out);
 }
+/* Sem o passo final: cada elemento termina na aparência dele. */
 @keyframes sculk-flash {
   0%,
   30% {
     background: var(--color-primary-soft);
     box-shadow: inset 0 0 0 1px var(--color-primary-line);
-  }
-  100% {
-    background: transparent;
-    box-shadow: none;
   }
 }
 .sculk .claims {
@@ -554,19 +568,20 @@ code.req {
   flex: none;
   padding: var(--space-3) var(--space-6) 0;
   border-top: var(--border-thin) solid var(--color-border);
-  background: var(--color-surface-1);
 }
 .composer__key:empty {
   display: none;
 }
-.composer__key + .composer {
+.composer__key:not(:empty) + .composer {
   border-top: 0;
 }
 .composer {
   flex: none;
-  padding: var(--space-4) var(--space-6);
+  display: block;
+  padding: var(--space-3) var(--space-6) var(--space-4);
+  border: 0;
   border-top: var(--border-thin) solid var(--color-border);
-  background: var(--color-surface-1);
+  background: transparent;
 }
 .composer__inner {
   width: 100%;
@@ -608,8 +623,9 @@ code.req {
 }
 .cbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   padding: var(--space-1) var(--space-2) var(--space-2);
 }
 .cbar__send {
@@ -623,18 +639,9 @@ code.req {
 .newconv {
   max-width: calc(640px + 2 * var(--space-6));
   margin: 0 auto;
-  padding: var(--space-8) var(--space-6) var(--space-10);
-}
-.newconv h3 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--text-xl);
-  letter-spacing: var(--tracking-display);
-  text-shadow: var(--shadow-pixel-text);
+  padding: var(--space-6) var(--space-6) var(--space-8);
 }
 .newconv__sub {
-  margin-top: var(--space-2);
   max-width: 72ch;
   font-size: var(--text-sm);
   color: var(--color-text-2);
@@ -643,6 +650,9 @@ code.req {
   margin-top: var(--space-6);
   border: 0;
   padding: 0;
+}
+.newconv > .fgroup:first-child {
+  margin-top: 0;
 }
 .flabel {
   display: block;
@@ -744,7 +754,6 @@ code.req {
   min-height: 0;
   background: var(--color-surface-1);
   border-left: var(--border-thin) solid var(--color-border-strong);
-  box-shadow: -1px 0 0 var(--color-pixel-shadow);
   animation: sculk-drawer-in var(--duration-slow) var(--ease-out);
 }
 @keyframes sculk-drawer-in {
@@ -938,15 +947,58 @@ code.req {
   grid-template-columns: 120px minmax(0, 1fr);
 }
 
-@media (max-width: 1100px) {
-  .sculk {
+/* ---------- Janela estreita ----------
+   A conversa nunca fica com menos de ~440 px. Quando as três colunas não cabem, a gaveta Detalhes
+   toma o lugar da lista enquanto está aberta (o X, o Esc e o botão Detalhes trazem a lista). */
+@container sculk (max-width: 1180px) {
+  .sculk__cols {
+    --sculk-convs: 300px;
+  }
+}
+@container sculk (max-width: 1100px) {
+  .sculk__cols {
     --sculk-convs: 260px;
     --sculk-drawer: 320px;
   }
 }
+@container sculk (max-width: 1019px) {
+  .sculk__cols:has(> .sculk__drawer) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sculk__cols:has(> .sculk__drawer) > .sculk__convs {
+    display: none;
+  }
+}
+/* Conversa estreita: quem responde e desde quando ficam embaixo do título, sem espremê-lo. */
+@container sculk-conversa (max-width: 640px) {
+  .sculk__chat > .colhead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 0 var(--space-4);
+    padding: 0 var(--space-4);
+  }
+  .sculk__chat > .colhead .sculk__meta {
+    grid-area: 2 / 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sculk__chat > .colhead > .btn {
+    grid-area: 1 / 2 / 3;
+    align-self: center;
+  }
+  .thread,
+  .newconv,
+  .composer,
+  .composer__key {
+    padding-inline: var(--space-4);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .sculk__drawer,
-  .tc.is-flash > summary {
+  .tc.is-flash > summary,
+  .msg--me.is-flash > .bubble {
     animation: none;
   }
 }

@@ -2,8 +2,9 @@
 //!
 //! Um único produtor ([`check`]) calcula o estado de cada item; a lista, os contadores e a
 //! revisão leem desse mesmo [`ModUpdateReport`] (R4 §2.4). O Modrinth é consultado em lote para o
-//! pack inteiro (`POST /version_files/update` e `POST /version_files`: duas requisições para
-//! até mil arquivos); a CurseForge, em dois lotes (projetos e arquivos novos).
+//! pack inteiro (`POST /version_files` e `POST /version_files/update`: duas requisições para
+//! até mil mods, e mais uma do segundo tipo por conjunto de loaders dos resource packs, shaders
+//! e datapacks, que não são os do pack); a CurseForge, em dois lotes (projetos e arquivos novos).
 //!
 //! Regras que valem para todas as fontes:
 //! - falha de rede, chave ausente ou recusada nunca vira "Em dia" (CA-T10-04): o item fica em
@@ -13,6 +14,10 @@
 //!   que a instalada também nunca é oferecida;
 //! - nada é gravado por [`check`] nem por [`plan`]; [`apply`] grava tudo numa transação só
 //!   (um `packwiz refresh`) e, quando pedido, cria antes um ponto de segurança.
+//!
+//! Cada operação é a sequência de etapas que usam **ou** o disco **ou** a rede (ADR-0078), para o
+//! app só segurar a trava do pack nas de disco: [`read_check`], [`run_check`] e [`reconcile`];
+//! [`read_plan`] e [`run_plan`]; [`read_updates`], [`fetch_updates`] e [`write_updates`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -31,7 +36,8 @@ use warden_packwiz_cli::Packwiz;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use crate::inventory::{
-    InventoryItem, ItemSource, ItemState, modrinth_projects, readable_file_version, scan,
+    InventoryItem, ItemKind, ItemSource, ItemState, Scan, modrinth_projects, readable_file_version,
+    scan,
 };
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -148,14 +154,10 @@ pub struct ModUpdateReport {
 
 impl ModUpdateReport {
     fn new(items: Vec<UpdateItem>) -> Self {
-        let available = items
-            .iter()
-            .filter(|item| item.status == UpdateStatus::Available)
-            .count();
         Self {
             checked_at: Moment::now_utc().rfc3339(),
+            available: count_available(&items),
             items,
-            available: u32::try_from(available).unwrap_or(u32::MAX),
         }
     }
 
@@ -165,27 +167,34 @@ impl ModUpdateReport {
         self.items.iter().find(|item| item.path == path)
     }
 
-    /// Marca itens como atualizados, sem consultar de novo (depois de [`apply`]).
+    /// Marca itens como atualizados, sem consultar de novo (depois de [`apply`]). Se o relatório
+    /// é de uma verificação mais nova, que achou outra versão, o item continua com atualização.
     pub fn mark_applied(&mut self, applied: &[AppliedUpdate]) {
         for done in applied {
             if let Some(item) = self.items.iter_mut().find(|item| item.path == done.path) {
-                item.status = UpdateStatus::UpToDate;
+                item.new_version = item.new_version.take().filter(|new| new.id != done.to_id);
+                item.status = if item.new_version.is_some() {
+                    UpdateStatus::Available
+                } else {
+                    UpdateStatus::UpToDate
+                };
                 item.current_id = Some(done.to_id.clone());
                 item.current = Some(done.to.clone());
                 item.current_published = None;
-                item.new_version = None;
                 item.reason = None;
                 item.detail = None;
             }
         }
-        self.available = u32::try_from(
-            self.items
-                .iter()
-                .filter(|item| item.status == UpdateStatus::Available)
-                .count(),
-        )
-        .unwrap_or(u32::MAX);
+        self.available = count_available(&self.items);
     }
+}
+
+fn count_available(items: &[UpdateItem]) -> u32 {
+    let available = items
+        .iter()
+        .filter(|item| item.status == UpdateStatus::Available)
+        .count();
+    u32::try_from(available).unwrap_or(u32::MAX)
 }
 
 /// Os clientes e as escolhas da verificação.
@@ -215,14 +224,17 @@ impl UpdateContext<'_> {
 
 /// Minecraft e loaders do pack, para filtrar as versões (`strict_loaders`, ADR-0061: uma
 /// atualização nunca troca o loader do pack por outro, como NeoForge por Forge na 1.21.1).
-#[derive(Debug, Clone)]
-struct Target {
+///
+/// Um relatório só vale para o alvo em que foi feito: compare com o do pack de agora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckTarget {
     minecraft: String,
     loaders: Vec<Loader>,
 }
 
-impl Target {
-    fn read(root: &Path) -> Result<Self> {
+impl CheckTarget {
+    /// Lê o alvo do `pack.toml`. Erro [`Code::InvalidPack`] sem a versão do Minecraft.
+    pub fn read(root: &Path) -> Result<Self> {
         let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
         let manifest = &pack.pack.value;
         let minecraft = manifest
@@ -325,11 +337,30 @@ pub async fn check(
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
 ) -> Result<ModUpdateReport> {
-    let scan = scan(root)?;
-    if let Some(error) = &scan.inventory.index_error {
-        return Err(Error::new(Code::InvalidPack, error.clone()));
+    Ok(run_check(&read_check(root)?, ctx, cancel).await)
+}
+
+/// O que a verificação precisa do pack, já lido: os itens como estão, sem a resposta das fontes.
+#[derive(Debug)]
+pub struct CheckBase {
+    target: CheckTarget,
+    items: Vec<UpdateItem>,
+    modrinth: Vec<ModrinthJob>,
+    curseforge: Vec<CurseforgeJob>,
+}
+
+impl CheckBase {
+    /// O Minecraft e os loaders lidos.
+    #[must_use]
+    pub fn target(&self) -> &CheckTarget {
+        &self.target
     }
-    let target = Target::read(root)?;
+}
+
+/// A leitura de [`check`]: só disco.
+pub fn read_check(root: &Path) -> Result<CheckBase> {
+    let scan = readable_scan(root)?;
+    let target = CheckTarget::read(root)?;
     let mut items: Vec<UpdateItem> = Vec::new();
     let mut modrinth_jobs: Vec<ModrinthJob> = Vec::new();
     let mut curseforge_jobs: Vec<CurseforgeJob> = Vec::new();
@@ -347,7 +378,7 @@ pub async fn check(
                     set_status(&mut item, UpdateStatus::NotApplicable);
                 }
                 ItemSource::Modrinth => match scan.metafiles.get(&entry.path) {
-                    Some(metafile) => match modrinth_job(index, metafile) {
+                    Some(metafile) => match modrinth_job(index, entry.kind, metafile) {
                         Some(job) => modrinth_jobs.push(job),
                         None => fail(
                             &mut item,
@@ -375,19 +406,95 @@ pub async fn check(
         }
         items.push(item);
     }
-    check_modrinth(ctx, &target, &modrinth_jobs, &mut items, cancel).await;
-    check_curseforge(ctx, &target, &curseforge_jobs, &mut items, cancel).await;
-    Ok(ModUpdateReport::new(items))
+    Ok(CheckBase {
+        target,
+        items,
+        modrinth: modrinth_jobs,
+        curseforge: curseforge_jobs,
+    })
 }
 
+/// O inventário, ou [`Code::InvalidPack`] se o índice não puder ser lido.
+fn readable_scan(root: &Path) -> Result<Scan> {
+    let scan = scan(root)?;
+    match &scan.inventory.index_error {
+        Some(error) => Err(Error::new(Code::InvalidPack, error.clone())),
+        None => Ok(scan),
+    }
+}
+
+/// As consultas de [`check`]: só rede, sem o pack.
+pub async fn run_check(
+    base: &CheckBase,
+    ctx: &UpdateContext<'_>,
+    cancel: Option<&CancellationToken>,
+) -> ModUpdateReport {
+    let mut items = base.items.clone();
+    check_modrinth(ctx, &base.target, &base.modrinth, &mut items, cancel).await;
+    check_curseforge(ctx, &base.target, &base.curseforge, &mut items, cancel).await;
+    ModUpdateReport::new(items)
+}
+
+/// Acerta o relatório de [`run_check`] com o pack relido (`now`), que pode ter mudado durante as
+/// consultas: item removido sai; fixado ou que não se consulta mais fica como o pack diz; item
+/// novo ou em outra versão aproveita o relatório `previous`, se ele for da versão de agora (o que
+/// acabou de ser atualizado), e senão fica "Não verificado".
+///
+/// `report` e `previous` precisam ser do mesmo [`CheckTarget`] que `now`.
+#[must_use]
+pub fn reconcile(
+    report: ModUpdateReport,
+    now: &CheckBase,
+    previous: Option<&ModUpdateReport>,
+) -> ModUpdateReport {
+    let result_in = |known: &ModUpdateReport, item: &UpdateItem| {
+        known
+            .item(&item.path)
+            .filter(|found| {
+                found.key == item.key
+                    && found.current_id == item.current_id
+                    && !matches!(
+                        found.status,
+                        UpdateStatus::Pinned | UpdateStatus::NotApplicable
+                    )
+            })
+            .cloned()
+    };
+    let items: Vec<UpdateItem> = now
+        .items
+        .iter()
+        .map(|item| {
+            if item.status != UpdateStatus::NotChecked {
+                return item.clone();
+            }
+            result_in(&report, item)
+                .or_else(|| result_in(previous?, item))
+                .map_or_else(
+                    || item.clone(),
+                    |found| UpdateItem {
+                        name: item.name.clone(),
+                        ..found
+                    },
+                )
+        })
+        .collect();
+    ModUpdateReport {
+        available: count_available(&items),
+        items,
+        ..report
+    }
+}
+
+#[derive(Debug)]
 struct ModrinthJob {
     index: usize,
+    kind: ItemKind,
     hash: String,
     algorithm: HashAlgorithm,
     installed_id: String,
 }
 
-fn modrinth_job(index: usize, metafile: &Metafile) -> Option<ModrinthJob> {
+fn modrinth_job(index: usize, kind: ItemKind, metafile: &Metafile) -> Option<ModrinthJob> {
     let algorithm = match metafile.download.hash_format.to_ascii_lowercase().as_str() {
         "sha512" => HashAlgorithm::Sha512,
         "sha1" => HashAlgorithm::Sha1,
@@ -400,6 +507,7 @@ fn modrinth_job(index: usize, metafile: &Metafile) -> Option<ModrinthJob> {
     let (_, installed_id) = metafile.modrinth_ids()?;
     Some(ModrinthJob {
         index,
+        kind,
         hash,
         algorithm,
         installed_id: installed_id.to_owned(),
@@ -415,15 +523,54 @@ fn is_newer(candidate: &str, installed: &str) -> bool {
     candidate[..19] > installed[..19]
 }
 
-/// Os filtros do `version_files/update`: um por loader, na ordem de preferência do pack
-/// (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova do loader do pack
-/// vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um loader, um filtro.
-fn modrinth_filters(ctx: &UpdateContext<'_>, target: &Target) -> Vec<UpdateFilter> {
-    let loaders = target.modrinth_loaders();
-    let groups: Vec<Vec<String>> = if loaders.len() > 1 {
-        loaders.iter().map(|loader| vec![loader.clone()]).collect()
+/// Loaders com que o Modrinth marca resource packs, shaders e datapacks (`GET /tag/loader`).
+const RESOURCE_PACK_LOADERS: &[&str] = &["minecraft"];
+const SHADER_LOADERS: &[&str] = &["canvas", "iris", "optifine", "vanilla"];
+const DATAPACK_LOADERS: &[&str] = &["datapack"];
+
+/// Os loaders que valem para a próxima versão de um item que não é mod: os da versão instalada
+/// (`installed`), porque os do pack não servem para resource pack, shader nem datapack. Só os
+/// do tipo do item: um datapack que também sai como mod (`datapack` e `fabric`) nunca é trocado
+/// pelo jar. `None`: valem os loaders do pack (mods, em qualquer pasta).
+fn content_loaders(kind: ItemKind, installed: &[String]) -> Option<Vec<String>> {
+    let families: &[&[&str]] = match kind {
+        ItemKind::Mod => &[],
+        // O packwiz também grava em `resourcepacks/` os shaders `vanilla` e `canvas`.
+        ItemKind::ResourcePack => &[RESOURCE_PACK_LOADERS, SHADER_LOADERS],
+        ItemKind::Shader => &[SHADER_LOADERS],
+        ItemKind::Other => &[DATAPACK_LOADERS, RESOURCE_PACK_LOADERS, SHADER_LOADERS],
+    };
+    families
+        .iter()
+        .map(|family| -> Vec<String> {
+            family
+                .iter()
+                .filter(|tag| installed.iter().any(|has| has.eq_ignore_ascii_case(tag)))
+                .map(|tag| (*tag).to_owned())
+                .collect()
+        })
+        .find(|loaders| !loaders.is_empty())
+}
+
+/// Os filtros do `version_files/update` para os loaders do pack: um por loader, na ordem de
+/// preferência do pack (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova
+/// do loader do pack vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um
+/// loader, um filtro.
+/// Itens que não são mods levam um filtro só, com os seus [`content_loaders`].
+fn modrinth_filters(
+    ctx: &UpdateContext<'_>,
+    target: &CheckTarget,
+    content: Option<&[String]>,
+) -> Vec<UpdateFilter> {
+    let groups: Vec<Vec<String>> = if let Some(loaders) = content {
+        vec![loaders.to_vec()]
     } else {
-        vec![loaders]
+        let loaders = target.modrinth_loaders();
+        if loaders.len() > 1 {
+            loaders.into_iter().map(|loader| vec![loader]).collect()
+        } else {
+            vec![loaders]
+        }
     };
     groups
         .into_iter()
@@ -467,83 +614,113 @@ async fn newest_by_loader(
 
 async fn check_modrinth(
     ctx: &UpdateContext<'_>,
-    target: &Target,
+    target: &CheckTarget,
     jobs: &[ModrinthJob],
     items: &mut [UpdateItem],
     cancel: Option<&CancellationToken>,
 ) {
-    let filters = modrinth_filters(ctx, target);
     for algorithm in [HashAlgorithm::Sha512, HashAlgorithm::Sha1] {
-        let group: Vec<&ModrinthJob> = jobs
+        let same_hash: Vec<&ModrinthJob> = jobs
             .iter()
             .filter(|job| job.algorithm == algorithm)
             .collect();
-        if group.is_empty() {
+        if same_hash.is_empty() {
             continue;
         }
-        let hashes: Vec<String> = group.iter().map(|job| job.hash.clone()).collect();
-        let result = async {
-            let newest = newest_by_loader(ctx, &filters, &hashes, algorithm, cancel).await?;
-            let installed = ctx
-                .modrinth
-                .version_files(&hashes, algorithm, cancel)
-                .await?;
-            Ok::<_, warden_modrinth::Error>((newest, installed))
-        }
-        .await;
-        let (newest, installed) = match result {
-            Ok(pair) => pair,
+        let hashes = hashes_of(&same_hash);
+        let installed = match ctx.modrinth.version_files(&hashes, algorithm, cancel).await {
+            Ok(installed) => installed,
             Err(error) => {
-                for job in &group {
-                    fail(
-                        &mut items[job.index],
-                        modrinth_reason(&error),
-                        error.to_string(),
-                    );
-                }
+                fail_all(items, &same_hash, &error);
                 continue;
             }
         };
-        for job in group {
-            let item = &mut items[job.index];
-            let Some(current) = installed.get(&job.hash) else {
-                fail(
-                    item,
+        // Um grupo por conjunto de loaders; os mods ficam todos no grupo `None`.
+        let mut groups: BTreeMap<Option<Vec<String>>, Vec<&ModrinthJob>> = BTreeMap::new();
+        for job in same_hash {
+            match installed.get(&job.hash) {
+                Some(current) => groups
+                    .entry(content_loaders(job.kind, &current.loaders))
+                    .or_default()
+                    .push(job),
+                None => fail(
+                    &mut items[job.index],
                     UpdateReason::FileUnknown,
                     "o Modrinth não conhece o arquivo deste item",
-                );
-                continue;
-            };
-            if !current.version_number.trim().is_empty() {
-                item.current = Some(current.version_number.clone());
+                ),
             }
-            item.current_published =
-                (!current.date_published.is_empty()).then(|| current.date_published.clone());
-            let offered = newest.get(&job.hash).filter(|candidate| {
-                candidate.id != job.installed_id
-                    && candidate.id != current.id
-                    && ctx.allows(channel_of_modrinth(candidate.version_type))
-                    && is_newer(&candidate.date_published, &current.date_published)
-            });
-            match offered {
-                Some(candidate) => {
-                    item.status = UpdateStatus::Available;
-                    item.reason = None;
-                    item.detail = None;
-                    item.new_version = Some(NewVersion {
-                        id: candidate.id.clone(),
-                        number: candidate.version_number.clone(),
-                        channel: channel_of_modrinth(candidate.version_type),
-                        published: (!candidate.date_published.is_empty())
-                            .then(|| candidate.date_published.clone()),
-                    });
+        }
+        for (content, group) in groups {
+            let filters = modrinth_filters(ctx, target, content.as_deref());
+            let hashes = hashes_of(&group);
+            let newest = match newest_by_loader(ctx, &filters, &hashes, algorithm, cancel).await {
+                Ok(newest) => newest,
+                Err(error) => {
+                    fail_all(items, &group, &error);
+                    continue;
                 }
-                None => set_status(item, UpdateStatus::UpToDate),
+            };
+            for job in group {
+                if let Some(current) = installed.get(&job.hash) {
+                    let candidate = newest.get(&job.hash);
+                    set_modrinth_result(ctx, &mut items[job.index], job, current, candidate);
+                }
             }
         }
     }
 }
 
+fn hashes_of(jobs: &[&ModrinthJob]) -> Vec<String> {
+    jobs.iter().map(|job| job.hash.clone()).collect()
+}
+
+fn fail_all(items: &mut [UpdateItem], jobs: &[&ModrinthJob], error: &warden_modrinth::Error) {
+    for job in jobs {
+        fail(
+            &mut items[job.index],
+            modrinth_reason(error),
+            error.to_string(),
+        );
+    }
+}
+
+/// Preenche a linha de um item com a versão instalada e, se couber oferecer, a nova.
+fn set_modrinth_result(
+    ctx: &UpdateContext<'_>,
+    item: &mut UpdateItem,
+    job: &ModrinthJob,
+    current: &Version,
+    candidate: Option<&Version>,
+) {
+    if !current.version_number.trim().is_empty() {
+        item.current = Some(current.version_number.clone());
+    }
+    item.current_published =
+        (!current.date_published.is_empty()).then(|| current.date_published.clone());
+    let offered = candidate.filter(|candidate| {
+        candidate.id != job.installed_id
+            && candidate.id != current.id
+            && ctx.allows(channel_of_modrinth(candidate.version_type))
+            && is_newer(&candidate.date_published, &current.date_published)
+    });
+    match offered {
+        Some(candidate) => {
+            item.status = UpdateStatus::Available;
+            item.reason = None;
+            item.detail = None;
+            item.new_version = Some(NewVersion {
+                id: candidate.id.clone(),
+                number: candidate.version_number.clone(),
+                channel: channel_of_modrinth(candidate.version_type),
+                published: (!candidate.date_published.is_empty())
+                    .then(|| candidate.date_published.clone()),
+            });
+        }
+        None => set_status(item, UpdateStatus::UpToDate),
+    }
+}
+
+#[derive(Debug)]
 struct CurseforgeJob {
     index: usize,
     project: u32,
@@ -555,7 +732,7 @@ struct CurseforgeJob {
 /// loader, o mais novo.
 fn best_curseforge_file(
     ctx: &UpdateContext<'_>,
-    target: &Target,
+    target: &CheckTarget,
     loaders: &[ModLoaderType],
     project: &warden_curseforge::Mod,
 ) -> Option<u64> {
@@ -584,7 +761,7 @@ fn best_curseforge_file(
 
 async fn check_curseforge(
     ctx: &UpdateContext<'_>,
-    target: &Target,
+    target: &CheckTarget,
     jobs: &[CurseforgeJob],
     items: &mut [UpdateItem],
     cancel: Option<&CancellationToken>,
@@ -780,13 +957,21 @@ fn not_updatable(path: &str) -> Error {
     .param("path", path)
 }
 
+/// Algo que a operação usou não está mais como foi lido antes das consultas.
+fn changed_meanwhile(detail: impl Into<String>) -> Error {
+    Error::new(Code::PackChangedMeanwhile, detail)
+}
+
+/// Um item escolhido: a linha do relatório e o item do inventário.
+type Chosen = (UpdateItem, InventoryItem);
+
 /// Itens do relatório que podem ser atualizados agora: com atualização disponível e ainda na
-/// versão em que foram consultados. Devolve (item do relatório, item do inventário).
-fn selected<'a>(
-    report: &'a ModUpdateReport,
-    inventory: &'a [InventoryItem],
+/// versão em que foram consultados.
+fn selected(
+    report: &ModUpdateReport,
+    inventory: &[InventoryItem],
     paths: &[String],
-) -> Result<Vec<(&'a UpdateItem, &'a InventoryItem)>> {
+) -> Result<Vec<Chosen>> {
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     for path in paths {
@@ -805,7 +990,7 @@ fn selected<'a>(
         if reported.current_id != entry.source_version_id || entry.pinned {
             return Err(stale(path));
         }
-        result.push((reported, entry));
+        result.push((reported.clone(), entry.clone()));
     }
     Ok(result)
 }
@@ -823,24 +1008,51 @@ pub async fn plan(
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
 ) -> Result<UpdatePlan> {
+    Ok(run_plan(&read_plan(root, report, paths)?, ctx, cancel).await)
+}
+
+/// O que a revisão precisa do pack, já lido.
+#[derive(Debug)]
+pub struct PlanBase {
+    target: CheckTarget,
+    chosen: Vec<Chosen>,
+    /// Projetos do pack em cada fonte: ID → nome do item.
+    in_pack_modrinth: HashMap<String, String>,
+    in_pack_curseforge: HashMap<String, String>,
+}
+
+/// A leitura de [`plan`], com os erros dela: só disco.
+pub fn read_plan(root: &Path, report: &ModUpdateReport, paths: &[String]) -> Result<PlanBase> {
     let scan = scan(root)?;
-    let target = Target::read(root)?;
+    let target = CheckTarget::read(root)?;
     let chosen = selected(report, &scan.inventory.items, paths)?;
-    let in_pack = |source: ItemSource| -> HashMap<&str, &InventoryItem> {
+    let in_pack = |source: ItemSource| -> HashMap<String, String> {
         scan.inventory
             .items
             .iter()
             .filter(|item| item.source == source)
-            .filter_map(|item| Some((item.project_id.as_deref()?, item)))
+            .filter_map(|item| Some((item.project_id.clone()?, item.name.clone())))
             .collect()
     };
-    let in_pack_modrinth = in_pack(ItemSource::Modrinth);
-    let in_pack_curseforge = in_pack(ItemSource::Curseforge);
-    let new_versions = fetch_targets(&chosen, ctx, cancel).await;
+    Ok(PlanBase {
+        target,
+        in_pack_modrinth: in_pack(ItemSource::Modrinth),
+        in_pack_curseforge: in_pack(ItemSource::Curseforge),
+        chosen,
+    })
+}
+
+/// As consultas de [`plan`]: só rede, sem o pack.
+pub async fn run_plan(
+    base: &PlanBase,
+    ctx: &UpdateContext<'_>,
+    cancel: Option<&CancellationToken>,
+) -> UpdatePlan {
+    let new_versions = fetch_targets(&base.chosen, ctx, cancel).await;
 
     let mut findings = Findings::default();
     let mut items = Vec::new();
-    for (reported, entry) in &chosen {
+    for (reported, entry) in &base.chosen {
         let Some(new_version) = reported.new_version.clone() else {
             continue;
         };
@@ -850,10 +1062,11 @@ pub async fn plan(
             ItemSource::Modrinth => {
                 let version = new_versions.modrinth.get(&new_version.id);
                 if let Some(version) = version {
-                    findings.modrinth(&entry.name, version, &in_pack_modrinth);
+                    findings.modrinth(&entry.name, version, &base.in_pack_modrinth);
                 }
                 changelog =
-                    modrinth_changelog(entry, &new_version, version, &target, ctx, cancel).await;
+                    modrinth_changelog(entry, &new_version, version, &base.target, ctx, cancel)
+                        .await;
             }
             ItemSource::Curseforge => {
                 let file = new_version
@@ -863,7 +1076,7 @@ pub async fn plan(
                     .and_then(|id| new_versions.curseforge.get(&id));
                 if let Some(file) = file {
                     manual_download = file.is_distribution_blocked();
-                    findings.curseforge(&entry.name, file, &in_pack_curseforge);
+                    findings.curseforge(&entry.name, file, &base.in_pack_curseforge);
                     changelog = curseforge_changelog(file, &new_version, ctx, cancel).await;
                 }
             }
@@ -881,26 +1094,26 @@ pub async fn plan(
         });
     }
     let new_dependencies = resolve_names(ctx, findings.needed, cancel).await;
-    Ok(UpdatePlan {
+    UpdatePlan {
         items,
         new_dependencies,
         conflicts: findings.conflicts,
-    })
+    }
 }
 
 /// As versões novas dos itens escolhidos, buscadas em lote (Modrinth: cache primeiro).
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct NewVersions {
     modrinth: HashMap<String, Version>,
     curseforge: HashMap<u64, CfFile>,
-    /// A consulta que falhou, para [`apply`] dizer o motivo.
+    /// A consulta que falhou, para [`fetch_updates`] dizer o motivo.
     error: Option<String>,
 }
 
 /// Busca as versões novas dos itens escolhidos. Falha de rede deixa o mapa vazio e o motivo em
-/// `error`: a revisão continua (sem novidades nem dependências) e [`apply`] recusa de verdade.
+/// `error`: a revisão continua (sem novidades nem dependências) e [`fetch_updates`] recusa de verdade.
 async fn fetch_targets(
-    chosen: &[(&UpdateItem, &InventoryItem)],
+    chosen: &[Chosen],
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
 ) -> NewVersions {
@@ -948,7 +1161,7 @@ struct Findings {
 }
 
 impl Findings {
-    fn modrinth(&mut self, name: &str, version: &Version, in_pack: &HashMap<&str, &InventoryItem>) {
+    fn modrinth(&mut self, name: &str, version: &Version, in_pack: &HashMap<String, String>) {
         for dependency in &version.dependencies {
             let Some(project) = dependency.project_id.as_deref() else {
                 continue;
@@ -968,7 +1181,7 @@ impl Findings {
         }
     }
 
-    fn curseforge(&mut self, name: &str, file: &CfFile, in_pack: &HashMap<&str, &InventoryItem>) {
+    fn curseforge(&mut self, name: &str, file: &CfFile, in_pack: &HashMap<String, String>) {
         for dependency in &file.dependencies {
             let id = dependency.mod_id.to_string();
             match dependency.relation_type {
@@ -986,11 +1199,11 @@ impl Findings {
         }
     }
 
-    fn conflict(&mut self, name: &str, other: Option<&&InventoryItem>) {
+    fn conflict(&mut self, name: &str, other: Option<&String>) {
         if let Some(other) = other {
             let conflict = NewConflict {
                 item: name.to_owned(),
-                with: other.name.clone(),
+                with: other.clone(),
             };
             if !self.conflicts.contains(&conflict) {
                 self.conflicts.push(conflict);
@@ -1084,7 +1297,7 @@ async fn modrinth_changelog(
     entry: &InventoryItem,
     new_version: &NewVersion,
     version: Option<&Version>,
-    target: &Target,
+    target: &CheckTarget,
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
 ) -> Vec<ChangelogEntry> {
@@ -1110,7 +1323,9 @@ async fn modrinth_changelog(
         return fallback();
     };
     let filter = VersionFilter {
-        loaders: target.modrinth_loaders(),
+        loaders: version
+            .and_then(|version| content_loaders(entry.kind, &version.loaders))
+            .unwrap_or_else(|| target.modrinth_loaders()),
         game_versions: vec![target.minecraft.clone()],
         include_changelog: true,
         ..VersionFilter::default()
@@ -1183,7 +1398,8 @@ pub struct AppliedUpdates {
 /// todos" (ARCHITECTURE §11).
 ///
 /// Erros: os de [`plan`] para um caminho; [`Code::InvalidInput`] se a versão pedida não é a
-/// que a revisão mostrou ou a fonte não entrega o arquivo.
+/// que a revisão mostrou ou a fonte não entrega o arquivo; [`Code::PackChangedMeanwhile`] se o que
+/// a operação usou mudou durante as consultas.
 pub async fn apply(
     root: &Path,
     report: &ModUpdateReport,
@@ -1193,32 +1409,90 @@ pub async fn apply(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<AppliedUpdates> {
-    let scan = scan(root)?;
-    if let Some(error) = &scan.inventory.index_error {
-        return Err(Error::new(Code::InvalidPack, error.clone()));
-    }
+    let target = CheckTarget::read(root)?;
+    let base = read_updates(root, report, &target, selections)?;
+    let ready = fetch_updates(base, ctx, cancel).await?;
+    write_updates(root, &ready, safety_author, packwiz, cancel).await
+}
+
+/// O que o Atualizar leu do pack antes das consultas.
+#[derive(Debug)]
+pub struct UpdatesBase {
+    target: CheckTarget,
+    chosen: Vec<Chosen>,
+}
+
+/// A leitura de [`apply`]: só disco. `target` é o alvo com que o relatório foi feito; se o pack já
+/// tem outro, recusa com [`Code::PackChangedExternally`] sem esperar a internet.
+pub fn read_updates(
+    root: &Path,
+    report: &ModUpdateReport,
+    target: &CheckTarget,
+    selections: &[UpdateSelection],
+) -> Result<UpdatesBase> {
+    let scan = readable_scan(root)?;
     let paths: Vec<String> = selections.iter().map(|s| s.path.clone()).collect();
     let chosen = selected(report, &scan.inventory.items, &paths)?;
     check_versions(&chosen, selections)?;
-    let new_versions = fetch_targets(&chosen, ctx, Some(cancel)).await;
-    if let Some(error) = &new_versions.error {
+    if CheckTarget::read(root)? != *target {
+        return Err(Error::new(
+            Code::PackChangedExternally,
+            "o Minecraft ou o loader do pack mudou depois da verificação",
+        ));
+    }
+    Ok(UpdatesBase {
+        target: target.clone(),
+        chosen,
+    })
+}
+
+/// As versões novas dos itens escolhidos, prontas para gravar. Só o que veio da fonte: o
+/// `.pw.toml` sai do arquivo relido em [`write_updates`].
+#[derive(Debug)]
+pub struct ReadyUpdates {
+    base: UpdatesBase,
+    versions: NewVersions,
+}
+
+/// As consultas de [`apply`]: só rede, sem o pack.
+pub async fn fetch_updates(
+    base: UpdatesBase,
+    ctx: &UpdateContext<'_>,
+    cancel: &CancellationToken,
+) -> Result<ReadyUpdates> {
+    let versions = fetch_targets(&base.chosen, ctx, Some(cancel)).await;
+    if let Some(error) = &versions.error {
         return Err(Error::new(
             Code::Internal,
             format!("consulta da versão nova: {error}"),
         ));
     }
+    Ok(ReadyUpdates { base, versions })
+}
 
+/// A gravação de [`apply`]: relê o pack, confere o que a operação usou e só então cria o ponto de
+/// segurança e grava. Se algo usado mudou, nada é gravado ([`Code::PackChangedMeanwhile`]).
+pub async fn write_updates(
+    root: &Path,
+    ready: &ReadyUpdates,
+    safety_author: Option<&str>,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<AppliedUpdates> {
+    let scan = readable_scan(root)?;
+    if CheckTarget::read(root)? != ready.base.target {
+        return Err(changed_meanwhile(
+            "o Minecraft ou o loader do pack mudou durante a consulta",
+        ));
+    }
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut updated = Vec::new();
-    for (reported, entry) in &chosen {
+    for (reported, before) in &ready.base.chosen {
         let Some(new_version) = reported.new_version.as_ref() else {
             continue;
         };
-        let old = scan
-            .metafiles
-            .get(&entry.path)
-            .ok_or_else(|| not_updatable(&entry.path))?;
-        let mut metafile = new_metafile(entry, old, new_version, &new_versions)?;
+        let (entry, old) = same_item(&scan, before)?;
+        let mut metafile = new_metafile(entry, old, new_version, &ready.versions)?;
         metafile.option.clone_from(&old.option);
         tx.write(&entry.path, metafile.to_toml_string().into_bytes())?;
         updated.push(AppliedUpdate {
@@ -1236,7 +1510,7 @@ pub async fn apply(
         });
     }
     let safety_point = safety_author
-        .map(|author| create_safety_point(root, author))
+        .map(|author| create_safety_point(root, &SafetyReason::UpdateAll, author))
         .transpose()?;
     tx.commit(packwiz, cancel).await?;
     Ok(AppliedUpdates {
@@ -1245,11 +1519,27 @@ pub async fn apply(
     })
 }
 
+/// O item relido, se ainda é o que foi escolhido: mesma fonte, projeto e versão, sem fixar.
+fn same_item<'a>(
+    scan: &'a Scan,
+    before: &InventoryItem,
+) -> Result<(&'a InventoryItem, &'a Metafile)> {
+    scan.item(&before.path)
+        .filter(|now| {
+            now.source == before.source
+                && now.project_id == before.project_id
+                && now.source_version_id == before.source_version_id
+                && !now.pinned
+        })
+        .and_then(|now| Some((now, scan.metafiles.get(&now.path)?)))
+        .ok_or_else(|| {
+            changed_meanwhile(format!("{} mudou durante a consulta", before.path))
+                .param("path", &before.path)
+        })
+}
+
 /// Cada item escolhido precisa pedir a versão que a revisão mostrou.
-fn check_versions(
-    chosen: &[(&UpdateItem, &InventoryItem)],
-    selections: &[UpdateSelection],
-) -> Result<()> {
+fn check_versions(chosen: &[Chosen], selections: &[UpdateSelection]) -> Result<()> {
     let wanted: HashMap<String, &str> = selections
         .iter()
         .map(|selection| {
@@ -1303,17 +1593,18 @@ fn new_metafile(
     }
 }
 
-/// O ponto de segurança de "Atualizar todos" (ARCHITECTURE §11). Devolve o nome.
-fn create_safety_point(root: &Path, author: &str) -> Result<String> {
+/// Grava um ponto de segurança do pack (ARCHITECTURE §11) e devolve o nome. Recusa com
+/// [`Code::ReadOnly`] se o repositório está em estado especial.
+pub(crate) fn create_safety_point(
+    root: &Path,
+    reason: &SafetyReason,
+    author: &str,
+) -> Result<String> {
     let repo = PackRepo::open(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     repo.check_writable()
         .map_err(|e| Error::new(Code::ReadOnly, e.to_string()))?;
     let point = repo
-        .create_safety_point(
-            &SafetyReason::UpdateAll,
-            &Identity::for_pack(author, None),
-            Moment::now_utc(),
-        )
+        .create_safety_point(reason, &Identity::for_pack(author, None), Moment::now_utc())
         .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     Ok(point.name)
 }
@@ -1378,3 +1669,6 @@ fn curseforge_metafile(old: &Metafile, file: &CfFile, path: &str) -> Result<Meta
     metafile.pin = old.pin;
     Ok(metafile)
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,6 +14,7 @@
 //! compatível ([`PlanMissing`]), incompatibilidades declaradas ([`PlanConflict`]) e itens que já
 //! estão no pack por outra fonte ([`PlanDuplicate`], com a opção de substituir).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -211,6 +212,8 @@ pub struct PackState {
     pub item_count: u32,
     /// Nomes base de todos os metafiles do índice (nomes únicos, ARCHITECTURE §6.2).
     pub stems: Vec<String>,
+    /// Caminho do item → hash do arquivo dele, para reconhecer o item sem loja.
+    hashes: HashMap<String, String>,
 }
 
 impl PackState {
@@ -223,6 +226,7 @@ impl PackState {
         }
         let mut items = Vec::new();
         let mut stems = Vec::new();
+        let mut hashes = HashMap::new();
         for item in &scan.inventory.items {
             if let Some(stem) = warden_packwiz::metafile_stem(&item.path) {
                 stems.push(stem.to_owned());
@@ -232,6 +236,7 @@ impl PackState {
             }
             if let Some(metafile) = scan.metafiles.get(&item.path) {
                 items.push(PackItem::from_metafile(&item.path, metafile));
+                hashes.insert(item.path.clone(), metafile.download.hash.clone());
             }
         }
         Ok(Self {
@@ -239,7 +244,28 @@ impl PackState {
             items: PackItems::new(items),
             item_count: u32::try_from(scan.inventory.items.len()).unwrap_or(u32::MAX),
             stems,
+            hashes,
         })
+    }
+
+    /// Se `item`, de `before`, continua neste pack: o mesmo caminho, fonte e projeto; sem loja, o
+    /// mesmo arquivo. A versão pode ter mudado.
+    pub(super) fn still_has(&self, before: &Self, item: &PackItem) -> bool {
+        self.items.by_path(&item.path).is_some_and(|now| {
+            now.source == item.source
+                && now.project_id == item.project_id
+                && (item.source.is_some()
+                    || self.hashes.get(&item.path) == before.hashes.get(&item.path))
+        })
+    }
+
+    /// Os itens que não estavam em `before`: outro projeto ou, sem loja, outro caminho ou arquivo.
+    pub(super) fn arrived_since(&self, before: &Self) -> PackItems {
+        let new = |item: &&PackItem| match item.key() {
+            Some(key) => before.items.by_key(&key).is_none(),
+            None => !before.still_has(self, item),
+        };
+        PackItems::new(self.items.items().iter().filter(new).cloned().collect())
     }
 
     /// Chaves dos projetos do pack ("Já no pack" na busca).
@@ -260,10 +286,21 @@ pub async fn add_plan(
     request: &AddPlanRequest,
     cancel: &CancellationToken,
 ) -> Result<AddPlan> {
+    plan_from(PackState::read(root)?, sources, policy, request, cancel).await
+}
+
+/// As consultas de [`add_plan`]: só rede. `pack` é o pack já lido ([`PackState::read`]), para quem
+/// chama soltar a trava antes (ADR-0078).
+pub async fn plan_from(
+    mut pack: PackState,
+    sources: &AddSources,
+    policy: ChannelPolicy,
+    request: &AddPlanRequest,
+    cancel: &CancellationToken,
+) -> Result<AddPlan> {
     if request.items.is_empty() {
         return Err(Error::new(Code::InvalidInput, "nenhum item escolhido").param("field", "items"));
     }
-    let mut pack = PackState::read(root)?;
     crate::deps::find_equivalents(sources, &mut pack.items, cancel).await?;
     crate::deps::resolve(sources, &pack, policy, &request.items, cancel).await
 }

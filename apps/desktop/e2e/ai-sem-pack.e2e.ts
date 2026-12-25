@@ -28,6 +28,7 @@ import { GEMINI_E2E_KEY } from './mock-server/gemini';
 import { OPENAI_E2E_KEY, OPENAI_E2E_MODEL } from './mock-server/openai';
 import { MCLOGS_E2E_ID, PASTEBIN_E2E_ID } from './mock-server/paste';
 import { useProviderFirst } from './keys';
+import { clickStable } from './steps';
 import { dismissToasts } from './toasts';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
@@ -89,14 +90,6 @@ async function waitHeading(text: string, timeout = 60_000): Promise<void> {
   await $(`h1*=${text}`).waitForDisplayed({ timeout });
 }
 
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
-}
-
 /** Texto completo de um elemento (inclusive o que está fora da tela ou recolhido). */
 async function fullText(element: ReturnType<typeof $>): Promise<string> {
   await element.waitForExist({ timeout: 30_000 });
@@ -141,14 +134,25 @@ async function openConsent(): Promise<ReturnType<typeof $>> {
   return dialog;
 }
 
-/** O título da conversa aberta (a coluna do meio). */
-async function waitTitle(text: string, timeout = 60_000): Promise<void> {
-  await $('section.sculk__chat').$(`h2*=${text}`).waitForDisplayed({ timeout });
+/**
+ * O título da conversa aberta (a coluna do meio). O prazo é menor que o do caso (60 s, no
+ * `wdio.conf.ts`), para a falha dizer qual espera parou.
+ */
+async function waitTitle(text: string, timeout = 30_000): Promise<void> {
+  await $('section.sculk__chat')
+    .$(`h2*=${text}`)
+    .waitForDisplayed({
+      timeout,
+      timeoutMsg: `o título "${text}" não apareceu na conversa aberta`,
+    });
 }
 
 /** Espera a resposta do Sculk (o rodapé "O Sculk pode errar…"). */
 async function waitAnswer(): Promise<void> {
-  await $('.ai__foot*=O Sculk pode errar').waitForDisplayed({ timeout: 60_000 });
+  await $('.ai__foot*=O Sculk pode errar').waitForDisplayed({
+    timeout: 30_000,
+    timeoutMsg: 'a resposta do Sculk não apareceu na conversa aberta',
+  });
 }
 
 function standaloneRows() {
@@ -325,7 +329,7 @@ describe('Analisar um log sem pack (D-19)', function () {
       await waitHeading('Meus packs');
       await clickStable($('main').$('a*=Analisar um log'));
       await $('[data-testid="analisar-log"]').waitForDisplayed({ timeout: 60_000 });
-      await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+      await clickStable($('.sculk').$('button*=Nova conversa'));
       await $('section.sculk__chat').$('h2=Nova análise').waitForDisplayed({ timeout: 30_000 });
       await chooseSymptom();
       // "Procurar rápido": o modelo mais econômico da regra (o que o simulado espera).

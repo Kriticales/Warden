@@ -3,8 +3,10 @@
  * packs (decisão D38, relato do dono na issue #1). A pasta escolhida em "Abrir ou importar…" é
  * verificada sem escrita (`pack_import_preview`): loader suportado, estado do git, higiene e
  * arquivos de controle. Só "Abrir pack", "Agora não" ou "Limpar N arquivos e abrir" escrevem:
- * registram o pack (`pack_import`) e, com Limpar, apagam os marcados depois de um ponto de
- * segurança (`pack_hygiene_fix`). Enquanto escreve, o diálogo não fecha.
+ * registram o pack (`pack_import`) e, com Limpar, tiram da pasta os marcados depois de um ponto
+ * de segurança (`pack_hygiene_fix`; o que o ponto não guarda vai para a Lixeira, ADR-0081). Se a
+ * limpeza falhar, dá para tentar de novo ou abrir o pack assim mesmo. Enquanto escreve, o diálogo
+ * não fecha.
  */
 import { useNavigate } from '@tanstack/react-router';
 import { FolderOpen } from 'lucide-react';
@@ -23,6 +25,7 @@ import type { ImportPreview, PackId } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { useHygieneFix, useImportPack, useImportPreview } from '../api';
 import { useOpenOrImport } from '../hooks/useOpenOrImport';
+import { startsUnchecked } from '../lib/hygiene';
 import { loaderName } from '../lib/pack-list';
 import { HygieneTable } from './HygieneTable';
 import '../packs.css';
@@ -43,7 +46,7 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
   const openOrImport = useOpenOrImport();
   const importPack = useImportPack();
   const fix = useHygieneFix();
-  // `null`: todos os arquivos da verificação marcados (o padrão).
+  // `null`: o padrão, com tudo marcado menos os mundos e as capturas de tela.
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
   const [addControls, setAddControls] = useState(true);
   const [imported, setImported] = useState<PackId | null>(null);
@@ -77,18 +80,52 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
     body = <PreviewError error={preview.error} action={chooseOther} />;
   } else {
     const data = preview.data;
-    const selected = chosen ?? new Set(data.hygiene.map((item) => item.path));
+    const selected =
+      chosen ??
+      new Set(data.hygiene.filter((item) => !startsUnchecked(item)).map((item) => item.path));
     const readOnly = data.readOnlyReason !== null;
     const canClean = !readOnly && data.hygiene.length > 0;
 
-    const run = (clean: boolean) => {
-      const paths = clean ? [...selected] : [];
+    const finish = (packId: PackId, title: string) => {
+      showToast({ kind: 'ok', title });
+      openPack(packId);
+    };
+    const opened = t('abrir.feito', { name: data.name });
+
+    const clean = (packId: PackId, paths: string[]) => {
+      fix.mutate(
+        { packId, paths },
+        {
+          onSuccess: (deleted) => {
+            // Vazio: os marcados já tinham saído da pasta e do índice, por outro programa ou na
+            // tentativa que falhou.
+            finish(
+              packId,
+              deleted.length > 0 ? t('abrir.limpos', { count: deleted.length }) : opened,
+            );
+          },
+        },
+      );
+    };
+
+    // A limpeza que falhou, com o que já saiu da pasta (o backend ainda acerta o índice; ADR-0081)
+    // e sem o que foi desmarcado depois. A verificação é relida quando a pessoa volta para a
+    // janela: por isso sai o desmarcado, e não o que falta em `selected`.
+    const failed = fix.isError ? fix.variables : null;
+    const unchecked = new Set(
+      data.hygiene.map((item) => item.path).filter((path) => !selected.has(path)),
+    );
+    const retryPaths = failed?.paths.filter((path) => !unchecked.has(path)) ?? [];
+
+    const run = (withCleanup: boolean) => {
+      const paths = withCleanup ? [...selected] : [];
       importPack.mutate(
         { path: data.path, addControls: addControls && !readOnly },
         {
           onSuccess: (pack) => {
             setImported(pack.id);
             if (pack.copiedIdReplaced) showToast({ kind: 'warn', title: t('abrir.copia') });
+            if (pack.relocated) showToast({ kind: 'warn', title: t('abrir.movido') });
             if (pack.requiredIgnoreAdded.length > 0) {
               showToast({
                 kind: 'info',
@@ -96,19 +133,10 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
               });
             }
             if (paths.length === 0) {
-              showToast({ kind: 'ok', title: t('abrir.feito', { name: data.name }) });
-              openPack(pack.id);
+              finish(pack.id, opened);
               return;
             }
-            fix.mutate(
-              { packId: pack.id, paths },
-              {
-                onSuccess: (deleted) => {
-                  showToast({ kind: 'ok', title: t('abrir.limpos', { count: deleted.length }) });
-                  openPack(pack.id);
-                },
-              },
-            );
+            clean(pack.id, paths);
           },
         },
       );
@@ -124,6 +152,13 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         importError={importPack.isError ? importPack.error : null}
         fixError={fix.isError && imported !== null ? fix.error : null}
         chooseOther={chooseOther}
+        onRetryFix={
+          failed !== null && retryPaths.length > 0
+            ? () => {
+                clean(failed.packId, retryPaths);
+              }
+            : null
+        }
         onOpenAnyway={() => {
           if (imported !== null) openPack(imported);
         }}
@@ -154,7 +189,9 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         >
           {busy
             ? t('abrir.higiene.limpando')
-            : t('abrir.higiene.limparEAbrir', { count: selected.size })}
+            : selected.size === 0
+              ? t('abrir.higiene.limpar')
+              : t('abrir.higiene.limparEAbrir', { count: selected.size })}
         </Button>
       </>
     ) : (
@@ -231,6 +268,7 @@ function PreviewReady({
   importError,
   fixError,
   chooseOther,
+  onRetryFix,
   onOpenAnyway,
 }: {
   preview: ImportPreview;
@@ -241,6 +279,8 @@ function PreviewReady({
   importError: unknown;
   fixError: unknown;
   chooseOther: ReactNode;
+  /** Repete a limpeza que falhou; `null` quando não sobrou nada marcado para repetir. */
+  onRetryFix: (() => void) | null;
   onOpenAnyway: () => void;
 }) {
   const { t } = useTranslation('packs');
@@ -297,6 +337,7 @@ function PreviewReady({
         <ErrorPanel
           error={fixError}
           title={t('abrir.limpezaFalhou')}
+          {...(onRetryFix ? { onRetry: onRetryFix } : {})}
           actions={
             <Button size="sm" onClick={onOpenAnyway}>
               {t('abrir.abrirMesmoAssim')}

@@ -345,6 +345,15 @@ pub struct SearchPage {
     pub warnings: Vec<SourceWarning>,
 }
 
+/// O `pack.toml` da pasta do pack. Erro [`Code::InvalidPack`] se ele não puder ser lido.
+pub(crate) fn read_manifest(root: &std::path::Path) -> Result<PackManifest> {
+    let text = std::fs::read_to_string(root.join(warden_packwiz::PACK_FILE))
+        .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
+    let manifest =
+        PackManifest::parse(&text).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
+    Ok(manifest.value)
+}
+
 /// O que o pack aceita: versões do Minecraft e loaders (filtros travados da busca).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackTarget {
@@ -380,11 +389,7 @@ impl PackTarget {
 
     /// Lê o `pack.toml` da pasta do pack.
     pub fn read(root: &std::path::Path) -> Result<Self> {
-        let text = std::fs::read_to_string(root.join(warden_packwiz::PACK_FILE))
-            .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        let manifest =
-            PackManifest::parse(&text).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        Self::from_manifest(&manifest.value)
+        Self::from_manifest(&read_manifest(root)?)
     }
 
     /// Nomes dos loaders aceitos para um tipo de projeto (vazio: sem filtro de loader).
@@ -860,6 +865,12 @@ pub(crate) async fn search_with_timeout(
                 }
                 let offset = state.map_or(0, |state| state.offset);
                 queried.push(id);
+                // A fonte roda numa tarefa filha, que não tem a trava do pack de quem a cria
+                // (ADR-0078): o aviso sai daqui.
+                warden_core::lock_watch::waiting(
+                    warden_core::lock_watch::Wait::Network,
+                    "project.search",
+                );
                 tasks.spawn(run_source(
                     Arc::clone(source),
                     source_query(request, target, category, offset),
@@ -1075,6 +1086,22 @@ mod tests {
             Duration::from_millis(200),
         )
         .await
+    }
+
+    /// ADR-0078: cada fonte roda numa tarefa filha; o aviso ao detector da trava do pack sai antes
+    /// delas.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn busca_com_a_trava_do_pack_na_mao_e_acusada() {
+        use warden_core::lock_watch::{self, Access};
+
+        let sources = [ready(&Arc::new(Fake::new(SourceId::Modrinth, "m", 1)))];
+        let pack = warden_core::PackId::new();
+        let _hold = lock_watch::hold(pack, Access::Read, std::panic::Location::caller());
+        run(&sources, &request(None)).await.unwrap();
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, "project.search");
     }
 
     #[tokio::test]

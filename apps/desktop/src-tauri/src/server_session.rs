@@ -12,7 +12,7 @@
 //! 1. [`server_dirs`]: a pasta do servidor (`instances/<pack>/server/`) e o estado dele
 //!    (`instances/<pack>/state/server/`, com o `manifest.json` da materialização);
 //! 2. materializar o pack com `InstallSide::Server` nessas pastas (o Testar usa
-//!    `Runner::sync_with`, com os downloads manuais da T20; a E-03 materializa na pasta do
+//!    [`crate::pack_sync`], com os downloads manuais da T20; a E-03 materializa na pasta do
 //!    pacote);
 //! 3. [`install`]: instala (idempotente, com cache) o servidor do loader do pack;
 //! 4. [`configure`]: grava o `eula.txt` (só com o aceite; senão `server.EULA_NOT_ACCEPTED`) e

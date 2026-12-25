@@ -250,6 +250,8 @@ export const configs = {
     titulo: 'Este arquivo foi alterado fora do Warden.',
     texto:
       'Outro programa mudou {{arquivo}} depois que você o abriu. Nada foi gravado. Escolha o que fazer antes de salvar.',
+    textoSemEdicao:
+      'Outro programa mudou {{arquivo}}, e o Warden não consegue mais gravar nele. Copie o que você escreveu antes de recarregar.',
     recarregar: 'Recarregar',
     ver: 'Ver diferenças',
     sobrescrever: 'Sobrescrever',
@@ -270,12 +272,20 @@ export const configs = {
     texto: 'O arquivo volta ao texto que está salvo. O que você escreveu desde então se perde.',
     confirmar: 'Desfazer as alterações',
   },
+  releitura: {
+    arquivo:
+      'Não foi possível reler este arquivo no disco. O que você digitou continua aqui, sem salvar.',
+    lista:
+      'Não foi possível reler a lista de configs. O que você digitou continua aqui, sem salvar.',
+  },
   sair: {
     titulo: 'Sair sem salvar?',
     texto: '{{arquivo}} tem alterações que ainda não foram salvas.',
     salvar: 'Salvar e continuar',
+    salvarFechar: 'Salvar e fechar',
     descartar: 'Descartar alterações',
     ficar: 'Continuar editando',
+    valorRecusado: 'Corrija o valor de “{{campo}}” antes de salvar.',
   },
 } as const;
 

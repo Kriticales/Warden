@@ -2,7 +2,8 @@
 //! pack (caminho e nome), a marca "ignorado por você" e a redação de dados pessoais.
 //!
 //! - O último relatório do pré-teste fica em `<dados>/diagnostics/<pack>.json`, com o resumo do
-//!   pack ([`DiagnosticsReport::pack_hash`]) para a interface saber que ele ficou velho.
+//!   pack ([`DiagnosticsReport::pack_hash`]) e os ajustes do teste conferido ([`CheckSetup`])
+//!   para a interface saber que ele ficou velho.
 //! - "Ignorar este aviso neste pack" grava o [`ReportFinding::id`] em `.warden/project.toml`,
 //!   tabela `[diagnostics]`, chave `ignored` (lista de textos). O resto do arquivo não muda.
 //! - Tudo o que vai para a tela passa pela redação (`warden_diagnostics::Redactor`): trechos de
@@ -15,9 +16,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use warden_core::PackId;
 use warden_diagnostics::{Evidence, Finding, ItemRef, Redactor, Severity, SuggestedFix};
+use warden_java::RuntimeId;
 use warden_project::inventory::InventoryItem;
 
 use crate::error::AppError;
+use crate::test_session::TestMode;
 
 /// Arquivo do Warden dentro do pack.
 pub(crate) const PROJECT_FILE: &str = ".warden/project.toml";
@@ -94,6 +97,7 @@ pub(crate) struct DiagnosticsReport {
     /// Resumo do `pack.toml` e do índice na hora da verificação.
     pub(crate) pack_hash: Option<String>,
     /// O pack mudou depois desta verificação (calculado de novo a cada leitura).
+    // Ou mudaram os ajustes do teste de que o resultado depende ([`CheckSetup`]).
     pub(crate) stale: bool,
 }
 
@@ -454,11 +458,40 @@ fn report_file(data_dir: &Path, pack_id: PackId) -> PathBuf {
     reports_dir(data_dir).join(format!("{pack_id}.json"))
 }
 
+/// O que o resultado da verificação usa e fica fora do pack: o modo do teste conferido, o Java
+/// escolhido e os opcionais ligados. Só no disco; a interface recebe [`DiagnosticsReport::stale`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CheckSetup {
+    /// O modo do teste conferido.
+    pub(crate) mode: TestMode,
+    /// O Java escolhido no perfil (`None`: automático).
+    pub(crate) java: Option<RuntimeId>,
+    /// As escolhas dos opcionais (`None`: o modo liga todos, sem olhar as escolhas).
+    pub(crate) optionals: Option<BTreeMap<String, bool>>,
+}
+
+/// O arquivo do relatório: os campos dele e, ao lado, os ajustes do teste conferido.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredReport<R = DiagnosticsReport> {
+    /// O relatório.
+    #[serde(flatten)]
+    pub(crate) report: R,
+    /// Os ajustes do teste conferido (`None`: relatório gravado antes de eles existirem).
+    #[serde(default)]
+    pub(crate) setup: Option<CheckSetup>,
+}
+
 /// Grava o relatório. Falha de disco só fica registrada: o relatório continua valendo na
 /// resposta.
-pub(crate) fn store_report(data_dir: &Path, pack_id: PackId, report: &DiagnosticsReport) {
+pub(crate) fn store_report(
+    data_dir: &Path,
+    pack_id: PackId,
+    report: &DiagnosticsReport,
+    setup: Option<CheckSetup>,
+) {
     let path = report_file(data_dir, pack_id);
-    let result = serde_json::to_vec_pretty(report)
+    let result = serde_json::to_vec_pretty(&StoredReport { report, setup })
         .map_err(|error| error.to_string())
         .and_then(|bytes| {
             fs::create_dir_all(reports_dir(data_dir)).map_err(|error| error.to_string())?;
@@ -471,6 +504,11 @@ pub(crate) fn store_report(data_dir: &Path, pack_id: PackId, report: &Diagnostic
 
 /// O último relatório gravado. Arquivo ausente ou ilegível (de outra versão): nenhum.
 pub(crate) fn load_report(data_dir: &Path, pack_id: PackId) -> Option<DiagnosticsReport> {
+    load_stored(data_dir, pack_id).map(|stored| stored.report)
+}
+
+/// [`load_report`] com os ajustes do teste conferido.
+pub(crate) fn load_stored(data_dir: &Path, pack_id: PackId) -> Option<StoredReport> {
     let bytes = fs::read(report_file(data_dir, pack_id)).ok()?;
     serde_json::from_slice(&bytes)
         .inspect_err(|error| tracing::info!(%error, "relatório do diagnóstico ilegível"))

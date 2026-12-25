@@ -154,20 +154,23 @@ impl SourceReader {
         check_relative_path(relative).map_err(err)?;
         match self {
             Self::Current(root) => {
-                let path = resolve_inside(root, relative).map_err(err)?;
-                let mut component = root.clone();
+                // Antes do `resolve_inside`, que já recusa o link quebrado ou que sai do pack, mas
+                // sem dizer que é um link.
+                let mut component = String::with_capacity(relative.len());
                 for segment in relative.split('/') {
-                    component.push(segment);
-                    if fs::symlink_metadata(&component)
+                    if !component.is_empty() {
+                        component.push('/');
+                    }
+                    component.push_str(segment);
+                    if fs::symlink_metadata(root.join(&component))
                         .map_err(err)?
                         .file_type()
                         .is_symlink()
                     {
-                        return Err(Error::internal(format!(
-                            "link simbólico no pack: {relative}"
-                        )));
+                        return Err(link_in_pack(&component));
                     }
                 }
+                let path = resolve_inside(root, relative).map_err(err)?;
                 let metadata = fs::symlink_metadata(&path).map_err(err)?;
                 if !metadata.is_file() || metadata.file_type().is_symlink() {
                     return Err(Error::internal(format!(
@@ -182,6 +185,15 @@ impl SourceReader {
                 .ok_or_else(|| Error::internal(format!("arquivo ausente na versão: {relative}"))),
         }
     }
+}
+
+/// Recusa do link simbólico (ou junção) em `path`, relativo ao pack.
+pub(crate) fn link_in_pack(path: &str) -> Error {
+    Error::new(
+        ExportErrorCode::LinkInPack,
+        format!("link simbólico ou junção no pack: {path}"),
+    )
+    .with_param("path", path)
 }
 
 pub(crate) fn err(error: impl std::fmt::Display) -> Error {
@@ -235,6 +247,12 @@ pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Ve
             .or_insert(reader.read(&entry.file)?);
     }
     Ok(files)
+}
+
+/// Os arquivos do pack que uma exportação leva (`pack.toml`, `index.toml` e os do índice), por
+/// caminho relativo e já lidos: quem analisa a partir daqui não volta ao pack.
+pub fn read_source(root: &Path, source: &ExportSource) -> Result<BTreeMap<String, Vec<u8>>> {
+    indexed_files(&SourceReader::open(root, source)?)
 }
 
 /// Lê a prévia sem escrever no pack nem no cache.

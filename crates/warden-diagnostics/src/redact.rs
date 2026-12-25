@@ -65,6 +65,18 @@ pub enum Placeholder {
 }
 
 impl Placeholder {
+    /// Os marcadores de texto fixo (todos menos [`Placeholder::Custom`]), que
+    /// [`Redactor::redact_again`] deixa como estão.
+    const FIXED: [Self; 7] = [
+        Self::User,
+        Self::Player,
+        Self::Uuid,
+        Self::Computer,
+        Self::Ip,
+        Self::Email,
+        Self::Secret,
+    ];
+
     /// O texto que entra no lugar do dado.
     #[must_use]
     pub fn text(&self) -> &str {
@@ -924,6 +936,32 @@ impl Redactor {
 
         apply(text, spans)
     }
+
+    /// Redige um texto que pode já ter saído redigido: os marcadores de texto fixo ficam como
+    /// estão e só o que há entre eles passa pela redação. Com [`Redactor::redact`], um jogador
+    /// chamado `jogador` transformaria `<jogador>` em `<<jogador>>`, com mais uma camada a cada
+    /// vez.
+    #[must_use]
+    pub fn redact_again(&self, text: &str) -> String {
+        // Um nome que só um trecho revela vale para os outros.
+        let redactor = self.learning_from(text);
+        let mut clean = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some((before, marker, after)) = Placeholder::FIXED
+            .iter()
+            .filter_map(|marker| {
+                let (before, after) = rest.split_once(marker.text())?;
+                Some((before, marker.text(), after))
+            })
+            .min_by_key(|(before, ..)| before.len())
+        {
+            clean.push_str(&redactor.redact(before).text);
+            clean.push_str(marker);
+            rest = after;
+        }
+        clean.push_str(&redactor.redact(rest).text);
+        clean
+    }
 }
 
 /// Valores exatos (chaves do cofre): diferenciam maiúsculas e casam em qualquer lugar.
@@ -1266,5 +1304,46 @@ mod tests {
         assert_eq!(cp850_as_cp1252("Zoë"), Some("Zo‰".to_owned()));
         assert_eq!(cp850_as_cp1252("Ω"), None);
         assert!(name_variants("   ").is_empty());
+    }
+
+    /// O marcador seguinte na ordem do enum. O `match` não tem `_`: uma variante nova não compila
+    /// até entrar aqui, e então o teste abaixo cobra a presença dela em `Placeholder::FIXED`.
+    fn next_fixed(placeholder: &Placeholder) -> Option<Placeholder> {
+        match placeholder {
+            Placeholder::User => Some(Placeholder::Player),
+            Placeholder::Player => Some(Placeholder::Uuid),
+            Placeholder::Uuid => Some(Placeholder::Computer),
+            Placeholder::Computer => Some(Placeholder::Ip),
+            Placeholder::Ip => Some(Placeholder::Email),
+            Placeholder::Email => Some(Placeholder::Secret),
+            Placeholder::Secret | Placeholder::Custom(_) => None,
+        }
+    }
+
+    #[test]
+    fn redigir_de_novo_preserva_todos_os_marcadores() {
+        let all: Vec<Placeholder> =
+            std::iter::successors(Some(Placeholder::User), next_fixed).collect();
+        assert_eq!(all, Placeholder::FIXED);
+        for marker in &all {
+            let marker = marker.text();
+            // O nome do jogador é a palavra de dentro do próprio marcador.
+            let word = marker.trim_matches(['<', '>']);
+            let redactor = Redactor::new(profile().with_player(word));
+            let text = format!("antes {marker} depois");
+            assert_eq!(redactor.redact_again(&text), text);
+        }
+    }
+
+    #[test]
+    fn redigir_de_novo_limpa_o_que_ha_entre_os_marcadores() {
+        let redactor = Redactor::new(profile().with_player("jogador"));
+        let raw = "O jogador <jogador> e o Outro_Nome <ip> 203.0.113.77. Setting user: Outro_Nome";
+        let clean = redactor.redact_again(raw);
+        assert_eq!(
+            clean,
+            "O <jogador> <jogador> e o <jogador> <ip> <ip>. Setting user: <jogador>"
+        );
+        assert_eq!(redactor.redact_again(&clean), clean);
     }
 }

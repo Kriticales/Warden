@@ -190,18 +190,26 @@ impl PackIndex {
         Some(self.mixin_owner_of(jar_ref, entry))
     }
 
+    /// Uma declaração por jar: a primeira que o loader do pack lê ou, sem nenhuma, a primeira.
     fn mixin_refs(&self, config: &str) -> Vec<(JarRef, &MixinConfigEntry)> {
         let mut out: Vec<(JarRef, &MixinConfigEntry)> = Vec::new();
         for (jar_ref, position) in self.mixins.get(config.trim()).into_iter().flatten() {
-            if out.iter().any(|(r, _)| r == jar_ref) {
-                continue;
-            }
-            if let Some(entry) = self
+            let Some(entry) = self
                 .items
                 .get(jar_ref.item)
                 .and_then(|(_, index)| index.mixin_configs.get(*position))
-            {
-                out.push((*jar_ref, entry));
+            else {
+                continue;
+            };
+            match out.iter_mut().find(|(r, _)| r == jar_ref) {
+                Some((_, kept)) => {
+                    if !declared_for(kept.declared_in, self.loader)
+                        && declared_for(entry.declared_in, self.loader)
+                    {
+                        *kept = entry;
+                    }
+                }
+                None => out.push((*jar_ref, entry)),
             }
         }
         out

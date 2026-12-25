@@ -170,10 +170,29 @@ impl LogSource {
         self.lines.len()
     }
 
+    /// Se alguma linha, ainda sem limpeza, contém o texto. Bem mais barato que limpar o arquivo.
+    pub(crate) fn contains_raw(&self, text: &str) -> bool {
+        self.lines.iter().any(|line| line.text.contains(text))
+    }
+
     /// As linhas limpas, como a análise as lê (D-06: a assinatura do travamento).
     pub(crate) fn clean_lines(&self) -> Vec<CleanLine> {
+        #[cfg(test)]
+        SOURCES_CLEANED.set(SOURCES_CLEANED.get() + 1);
         text::clean_lines(&self.lines)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Quantas vezes [`LogSource::clean_lines`] limpou um arquivo inteiro nesta thread.
+    static SOURCES_CLEANED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Quantos arquivos já foram limpos nesta thread (os testes provam que não se limpa à toa).
+#[cfg(test)]
+pub(crate) fn sources_cleaned() -> usize {
+    SOURCES_CLEANED.get()
 }
 
 /// O que se sabe do pack testado (opcional). Sem isso, o loader e a versão vêm do log.

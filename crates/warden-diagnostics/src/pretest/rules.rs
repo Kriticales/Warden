@@ -3,12 +3,16 @@
 use std::collections::{HashMap, HashSet};
 
 use warden_jarmeta::{
-    DependencyKind, DescriptorKind, Environment, Loader, MavenFlavor, ModMetadata, Side as JarSide,
-    VersionRange,
+    Dependency, DependencyKind, DescriptorKind, Environment, Loader, LoaderTolerance, MavenFlavor,
+    ModMetadata, Side as JarSide, VersionRange,
 };
 use warden_packwiz::Side;
 
 use crate::Result;
+use crate::graph::{
+    FABRIC_API, builtin, connector_key, normalize_id, original_fabric_api, runs_through_connector,
+    walk_kept,
+};
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
@@ -18,6 +22,59 @@ use crate::pretest::{ApiRelationKind, Input, PackItem, Pass, ReleaseChannel};
 struct SeenMod<'a> {
     item: &'a PackItem,
     meta: &'a ModMetadata,
+    /// O mod do próprio jar, e não uma biblioteca embutida (jar-in-jar).
+    top: bool,
+}
+
+/// Um item que fornece um id: a versão que ele declara é a do mod dono.
+#[derive(Clone, Copy)]
+struct Owner<'a> {
+    item: &'a PackItem,
+    version: Option<&'a str>,
+    /// O mod do próprio jar, e não uma biblioteca embutida (jar-in-jar).
+    top: bool,
+}
+
+/// Quem fornece cada id (o próprio, os `provides` e os das bibliotecas embutidas).
+#[derive(Default)]
+struct Owners<'a> {
+    /// Pelo id em minúsculas.
+    exact: HashMap<String, Vec<Owner<'a>>>,
+    /// Pelo id como o Connector compara ([`connector_key`]).
+    normalized: HashMap<String, Vec<Owner<'a>>>,
+}
+
+impl<'a> Owners<'a> {
+    fn add(&mut self, id: &str, owner: Owner<'a>) {
+        self.exact.entry(id.to_lowercase()).or_default().push(owner);
+        self.normalized
+            .entry(connector_key(id))
+            .or_default()
+            .push(owner);
+    }
+
+    /// Os donos de um id (minúsculo, como nos dados curados).
+    fn get(&self, id: &str) -> Option<&Vec<Owner<'a>>> {
+        self.exact.get(id)
+    }
+
+    /// Quem atende a dependência no lado dela. `connector`: o pedido vem de um mod Fabric no
+    /// Forge ou no NeoForge, onde vale o id normalizado (a Forgified Fabric API se chama
+    /// `fabric_api`, e os mods Fabric pedem `fabric-api`). As duas grafias podem estar no pack ao
+    /// mesmo tempo: a cópia embutida num mod Fabric e a biblioteca nativa.
+    fn serving(&self, dep: &Dependency, connector: bool) -> Vec<Owner<'a>> {
+        let owners = if connector {
+            self.normalized.get(&connector_key(&dep.id))
+        } else {
+            self.exact.get(&dep.id.to_lowercase())
+        };
+        owners
+            .into_iter()
+            .flatten()
+            .filter(|owner| side_applies(dep.side, &owner.item.side))
+            .copied()
+            .collect()
+    }
 }
 
 #[allow(clippy::too_many_lines)] // Uma passagem preserva os índices de mods e evidências entre as regras.
@@ -30,7 +87,14 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     // O mesmo projeto por outra fonte: (fonte, ID) do equivalente → item que o declarou.
     let mut equivalent_of: HashMap<(crate::Source, &str), &PackItem> = HashMap::new();
     let mut cross_pairs: HashSet<(&str, &str)> = HashSet::new();
-    let mut ids: HashMap<String, Vec<(&PackItem, Option<&str>)>> = HashMap::new();
+    let mut ids = Owners::default();
+    let tolerance = LoaderTolerance::of(
+        input.pack.loader,
+        &input.pack.minecraft,
+        &input.pack.loader_version,
+    );
+    let connector = has_connector(input);
+    let forgified = has_forgified(input);
 
     for item in &input.items {
         if let Some(hash) = item.file_hash.as_deref().filter(|s| !s.is_empty())
@@ -44,6 +108,9 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 installed_ev(other, format!("hash dos bytes: {hash}")),
                 installed_ev(item, format!("hash dos bytes: {hash}")),
             ));
+        }
+        if connector {
+            findings.extend(original_fabric_api_finding(input, item, forgified));
         }
         if let Some(api) = &item.api {
             let source = source_key(api.source);
@@ -107,7 +174,12 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 ));
             }
             if !api.loaders.is_empty()
-                && !api_loader_matches(&api.loaders, input.pack.loader, &input.pack.minecraft)
+                && !api_loader_matches(
+                    &api.loaders,
+                    input.pack.loader,
+                    &input.pack.minecraft,
+                    connector,
+                )
             {
                 // Erro também para um mod `forge` num NeoForge 1.20.2+ (ADR-0061): o NeoForge
                 // dessas versões não carrega mods do Forge, como a regra do jar confirma.
@@ -125,7 +197,17 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     item,
                 ));
             }
-            if !api.game_versions.is_empty() && !api.game_versions.contains(&input.pack.minecraft) {
+            // A etiqueta de um mod do loader do pack segue a tolerância dele (ADR-0084): marcado
+            // só como 1.21, o mod carrega no NeoForge 1.21.1. A faixa do jar é conferida à parte.
+            let tolerated = api.loaders.contains(&input.pack.loader)
+                && tolerance
+                    .minecraft
+                    .iter()
+                    .any(|version| api.game_versions.iter().any(|tag| tag == version));
+            if !api.game_versions.is_empty()
+                && !api.game_versions.contains(&input.pack.minecraft)
+                && !tolerated
+            {
                 let acceptable = input
                     .pack
                     .acceptable_game_versions
@@ -204,6 +286,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     }),
                 );
             }
+            // Mod Fabric pelas etiquetas da loja, ou sem etiqueta de loader (há arquivos assim na
+            // CurseForge).
+            let through_connector = !api.loaders.contains(&input.pack.loader)
+                && (api.loaders.is_empty() || api.loaders.contains(&Loader::Fabric));
             for relation in &api.relations {
                 // Presente pela mesma fonte ou pelo projeto equivalente noutra fonte.
                 let present = input.items.iter().find(|other| {
@@ -214,6 +300,16 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             })
                     })
                 });
+                // A loja só conhece a Fabric API original. Num mod Fabric que passa pelo Connector,
+                // que a descarta, quem atende é a Forgified.
+                let forgified_serves = connector
+                    && through_connector
+                    && in_projects(api.source, &relation.project_id, FABRIC_API_PROJECTS);
+                let missing = if forgified_serves {
+                    !forgified
+                } else {
+                    present.is_none()
+                };
                 match (relation.kind, present) {
                     (ApiRelationKind::Incompatible, Some(other)) => findings.push(pair_finding(
                         "W_INCOMPATIBLE_API",
@@ -227,7 +323,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                         },
                         api_ev(other, "project_id"),
                     )),
-                    (ApiRelationKind::Required, None) => findings.push(
+                    (ApiRelationKind::Required, _) if missing => findings.push(
                         single(
                             "E_MISSING_DEP",
                             Severity::Error,
@@ -239,7 +335,11 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             },
                         )
                         .with_fix(SuggestedFix::AddDependency {
-                            mod_id: relation.project_id.clone(),
+                            mod_id: if forgified_serves {
+                                FORGIFIED_SLUG.to_owned()
+                            } else {
+                                relation.project_id.clone()
+                            },
                             version_range: None,
                         }),
                     ),
@@ -288,25 +388,24 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     }
     let mut seen = Vec::new();
     if input.pass == Pass::Complete {
-        let connector = input.items.iter().any(|item| {
-            item.jar.as_ref().is_some_and(|jar| {
-                jar.mods
-                    .iter()
-                    .any(|m| m.id == "connector" || m.id == "sinytra_connector")
-            })
-        });
         for item in &input.items {
             let Some(jar) = &item.jar else { continue };
             let optifine = item.filename.to_ascii_lowercase().starts_with("optifine_");
             if optifine {
-                ids.entry("optifine".into()).or_default().push((item, None));
+                ids.add(
+                    "optifine",
+                    Owner {
+                        item,
+                        version: None,
+                        top: true,
+                    },
+                );
             }
             let mods = jar.effective_mods_for_loader(input.pack.loader);
-            let fabric_only = matches!(input.pack.loader, Loader::Forge | Loader::NeoForge)
-                && !mods.is_empty()
+            let fabric_only = !mods.is_empty()
                 && mods
                     .iter()
-                    .all(|m| m.source == DescriptorKind::FabricModJson);
+                    .all(|m| runs_through_connector(input.pack.loader, m));
             let wrong_neoforge_descriptor = input.pack.loader == Loader::NeoForge
                 && release_cmp(&input.pack.minecraft, "1.20.2")
                     .is_some_and(std::cmp::Ordering::is_ge)
@@ -348,14 +447,22 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     item,
                 ));
             }
-            if !fabric_only || connector {
+            // O que não carrega não fornece nada nem tem o que conferir: o mod Fabric sem o
+            // Connector e, com ele, a Fabric API original.
+            let discarded = mods
+                .iter()
+                .any(|m| original_fabric_api(input.pack.loader, m));
+            if !(fabric_only && !connector || discarded) {
+                findings.extend(environment_finding(item, &mods));
                 let mut local_ids = HashSet::new();
-                for (_, nested) in jar.walk() {
+                // O primeiro de `walk` é o próprio jar; um invólucro (Connector, Kotlin for Forge)
+                // já devolve ali os mods do embutido.
+                for (index, (_, nested, kept)) in walk_kept(input.pack.loader, jar).enumerate() {
+                    if !kept {
+                        continue;
+                    }
                     for meta in nested.effective_mods_for_loader(input.pack.loader) {
-                        if matches!(input.pack.loader, Loader::Forge | Loader::NeoForge)
-                            && meta.source == DescriptorKind::FabricModJson
-                            && !connector
-                        {
+                        if runs_through_connector(input.pack.loader, meta) && !connector {
                             continue;
                         }
                         if input.pack.loader == Loader::NeoForge
@@ -366,14 +473,19 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             continue;
                         }
                         if local_ids.insert(meta.id.as_str()) {
-                            seen.push(SeenMod { item, meta });
+                            seen.push(SeenMod {
+                                item,
+                                meta,
+                                top: index == 0,
+                            });
                         }
                     }
                 }
             }
+            // A versão predominante, para a qual o mod foi compilado. A máxima pode ser só uma
+            // classe esquecida no build, que o Java nunca carrega (JEI da 1.12.2).
             if let Some(major) = jar
-                .max_class_version
-                .or(jar.class_version)
+                .class_version
                 .and_then(warden_jarmeta::ClassVersion::java_feature_version)
                 && major > input.pack.java_major
             {
@@ -444,17 +556,19 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
         }
         for m in &seen {
-            ids.entry(m.meta.id.to_lowercase())
-                .or_default()
-                .push((m.item, m.meta.version.as_deref()));
-            for provided in &m.meta.provides {
-                ids.entry(provided.to_lowercase())
-                    .or_default()
-                    .push((m.item, m.meta.version.as_deref()));
+            let owner = Owner {
+                item: m.item,
+                version: m.meta.version.as_deref(),
+                top: m.top,
+            };
+            for id in std::iter::once(&m.meta.id).chain(&m.meta.provides) {
+                ids.add(id, owner);
             }
         }
+        // Só os mods de cima: a mesma biblioteca embutida em vários mods é normal, e o loader
+        // escolhe uma das cópias.
         let mut declared: HashMap<&str, Vec<&PackItem>> = HashMap::new();
-        for m in &seen {
+        for m in seen.iter().filter(|m| m.top) {
             declared.entry(&m.meta.id).or_default().push(m.item);
         }
         for (id, owners) in &declared {
@@ -482,12 +596,20 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     // exigem IDs do jar para evitar falsos positivos.
     if input.pass == Pass::Complete {
         for category in &catalogs.categories {
-            let matched: Vec<_> = category
+            // Todos os donos de cada membro, uma vez cada: um item pode declarar dois membros (o
+            // Embeddium também se declara `rubidium`) e não disputa com ele mesmo.
+            let present: Vec<_> = category
                 .members
                 .iter()
-                .filter_map(|id| ids.get(id).and_then(|v| v.first().map(|x| x.0)))
+                .filter_map(|id| ids.get(id))
                 .collect();
-            if matched.len() > 1 {
+            let mut paths = HashSet::new();
+            let matched: Vec<_> = present
+                .iter()
+                .flat_map(|owners| owners.iter().map(|owner| owner.item))
+                .filter(|item| paths.insert(item.path.as_str()))
+                .collect();
+            if present.len() > 1 && matched.len() > 1 {
                 let mut finding = pair_finding(
                     "E_EXCLUSIVE",
                     Severity::Error,
@@ -506,18 +628,31 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
         }
         for conflict in &catalogs.conflicts {
-            let (Some(first), Some(second)) = (
-                ids.get(&conflict.first).and_then(|v| v.first()),
-                ids.get(&conflict.second).and_then(|v| v.first()),
-            ) else {
+            let (Some(firsts), Some(seconds)) =
+                (ids.get(&conflict.first), ids.get(&conflict.second))
+            else {
                 continue;
             };
-            if let Some(min) = &conflict.second_min_version {
-                let Some(version) = second.1 else { continue };
-                if warden_jarmeta::version::flexver::compare(version, min).is_lt() {
-                    continue;
-                }
-            }
+            let in_range = |version: Option<&str>| {
+                conflict.second_min_version.as_ref().is_none_or(|min| {
+                    version.is_some_and(|version| {
+                        warden_jarmeta::version::flexver::compare(version, min).is_ge()
+                    })
+                })
+            };
+            // Dois itens diferentes: o Sodium que fornece `indium` não conflita com ele mesmo.
+            let pair = seconds
+                .iter()
+                .filter(|second| in_range(second.version))
+                .find_map(|second| {
+                    firsts
+                        .iter()
+                        .find(|first| first.item.path != second.item.path)
+                        .map(|first| (first.item, second.item))
+                });
+            let Some((first, second)) = pair else {
+                continue;
+            };
             findings.push(pair_finding(
                 if conflict.severity == "error" {
                     "E_KNOWN_CONFLICT"
@@ -529,13 +664,13 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 } else {
                     Severity::Warning
                 },
-                first.0,
-                second.0,
+                first,
+                second,
                 Evidence::Curated {
                     rule_id: conflict.id.clone(),
                     note: conflict.note.clone(),
                 },
-                jar_ev(second.0, "mod id", &conflict.second),
+                jar_ev(second, "mod id", &conflict.second),
             ));
         }
         for entry in &catalogs.obsolete {
@@ -548,7 +683,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             {
                 continue;
             }
-            if let Some((item, _)) = ids.get(&entry.mod_id).and_then(|v| v.first()) {
+            if let Some(Owner { item, .. }) = ids.get(&entry.mod_id).and_then(|v| v.first()) {
                 let mut finding = single(
                     "W_OBSOLETE",
                     Severity::Warning,
@@ -610,41 +745,75 @@ fn merge_loader_findings(findings: &mut Vec<Finding>) {
     *findings = merged;
 }
 
+/// Mod de um lado só marcado para o outro. Vale o que declaram os mods do próprio jar: um módulo
+/// embutido só de cliente (a Fabric API tem vários) não muda o lado do item. Com mais de um mod
+/// no jar, todos precisam concordar.
+fn environment_finding(item: &PackItem, mods: &[&ModMetadata]) -> Option<Finding> {
+    let (main, others) = mods.split_first()?;
+    if others.iter().any(|m| m.environment != main.environment) {
+        return None;
+    }
+    let (excerpt, side) = match main.environment {
+        Environment::Client if item.side.on_server() => ("environment: client", SideChoice::Client),
+        Environment::Server if item.side.on_client() => ("environment: server", SideChoice::Server),
+        _ => return None,
+    };
+    Some(
+        single(
+            "W_SIDE",
+            Severity::Warning,
+            item,
+            jar_ev(item, main.source.path(), excerpt),
+        )
+        .with_fix(SuggestedFix::SetSide {
+            item: item_ref(item),
+            side,
+        }),
+    )
+}
+
 #[allow(clippy::too_many_lines)] // As três faixas e as oito relações usam o mesmo contexto do mod.
-fn inspect_mod(
-    input: &Input,
-    m: &SeenMod<'_>,
-    ids: &HashMap<String, Vec<(&PackItem, Option<&str>)>>,
-    out: &mut Vec<Finding>,
-) {
+fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<Finding>) {
     let meta = m.meta;
     let flavor = match input.pack.loader {
         Loader::Forge => MavenFlavor::for_forge(&input.pack.loader_version),
         Loader::NeoForge => MavenFlavor::for_neoforge(&input.pack.loader_version),
         _ => MavenFlavor::default(),
     };
-    for (range, version, rule) in [
+    let tolerance = LoaderTolerance::of(
+        input.pack.loader,
+        &input.pack.minecraft,
+        &input.pack.loader_version,
+    );
+    for (range, version, tolerated, rule) in [
         (
             meta.minecraft.as_ref(),
             for_fabric(
                 &input.pack.minecraft,
                 input.pack.minecraft_release_target.as_deref(),
             ),
+            tolerance.minecraft,
             "E_MCVERSION",
         ),
         (
-            meta.loader_version.as_ref(),
+            // Num mod do Connector, a faixa é do Fabric Loader, que não é o loader do pack.
+            meta.loader_version
+                .as_ref()
+                .filter(|_| !runs_through_connector(input.pack.loader, meta)),
             Some(input.pack.loader_version.clone()),
+            tolerance.loader,
             "E_LOADERVERSION",
         ),
         (
             meta.java.as_ref(),
             Some(input.pack.java_major.to_string()),
+            Default::default(),
             "E_JAVA",
         ),
     ] {
         if let (Some(range), Some(version)) = (range, version)
             && matches_range(range, &version, flavor) == Some(false)
+            && !range.tolerates(tolerated, flavor)
         {
             if rule == "E_MCVERSION"
                 && m.item
@@ -653,13 +822,18 @@ fn inspect_mod(
             {
                 continue;
             }
+            // O `mcversion` de outra correção da mesma linha (1.12.1 na 1.12.2) é só um aviso: o
+            // Forge antigo não confere esse campo.
             let acceptable = rule == "E_MCVERSION"
-                && input
-                    .pack
-                    .acceptable_game_versions
-                    .iter()
-                    .filter_map(|v| for_fabric(v, input.pack.minecraft_release_target.as_deref()))
-                    .any(|v| matches_range(range, &v, flavor) == Some(true));
+                && (range.same_minecraft_line(&version)
+                    || input
+                        .pack
+                        .acceptable_game_versions
+                        .iter()
+                        .filter_map(|v| {
+                            for_fabric(v, input.pack.minecraft_release_target.as_deref())
+                        })
+                        .any(|v| matches_range(range, &v, flavor) == Some(true)));
             let mut finding = single(
                 rule,
                 if acceptable {
@@ -684,43 +858,11 @@ fn inspect_mod(
             out.push(finding);
         }
     }
-    if meta.environment == Environment::Client && m.item.side.on_server() {
-        out.push(
-            single(
-                "W_SIDE",
-                Severity::Warning,
-                m.item,
-                jar_ev(m.item, meta.source.path(), "environment: client"),
-            )
-            .with_fix(SuggestedFix::SetSide {
-                item: item_ref(m.item),
-                side: SideChoice::Client,
-            }),
-        );
-    }
-    if meta.environment == Environment::Server && m.item.side.on_client() {
-        out.push(
-            single(
-                "W_SIDE",
-                Severity::Warning,
-                m.item,
-                jar_ev(m.item, meta.source.path(), "environment: server"),
-            )
-            .with_fix(SuggestedFix::SetSide {
-                item: item_ref(m.item),
-                side: SideChoice::Server,
-            }),
-        );
-    }
     for dep in &meta.dependencies {
         if builtin(&dep.id) || !side_applies(dep.side, &m.item.side) {
             continue;
         }
-        let present = ids.get(&dep.id.to_lowercase()).and_then(|owners| {
-            owners
-                .iter()
-                .find(|(item, _)| side_applies(dep.side, &item.side))
-        });
+        let owners = ids.serving(dep, runs_through_connector(input.pack.loader, meta));
         let evidence = jar_ev(
             m.item,
             meta.source.path(),
@@ -729,94 +871,141 @@ fn inspect_mod(
                 meta.id, dep.id, dep.kind, dep.range
             ),
         );
-        match (dep.kind, present) {
-            (DependencyKind::Required, None) => out.push(
+        match dep.kind {
+            DependencyKind::Required if owners.is_empty() => out.push(
                 single("E_MISSING_DEP", Severity::Error, m.item, evidence).with_fix(
                     SuggestedFix::AddDependency {
-                        mod_id: dep.id.clone(),
+                        mod_id: if runs_through_connector(input.pack.loader, meta)
+                            && connector_key(&dep.id) == FABRIC_API
+                        {
+                            FORGIFIED_SLUG.to_owned()
+                        } else {
+                            dep.id.clone()
+                        },
                         version_range: Some(format!("{:?}", dep.range)),
                     },
                 ),
             ),
-            (DependencyKind::Required | DependencyKind::Optional, Some((other, Some(version))))
-                if matches_range(&dep.range, version, flavor) == Some(false) =>
-            {
-                out.push(
-                    pair_finding(
-                        "E_DEP_VERSION",
-                        Severity::Error,
-                        m.item,
-                        other,
-                        evidence,
-                        jar_ev(other, "version", *version),
-                    )
-                    .with_fix(SuggestedFix::UpdateItem {
-                        item: item_ref(other),
-                    }),
-                );
+            DependencyKind::Required | DependencyKind::Optional => {
+                if let Some((other, version)) = outside_range(&owners, &dep.range, flavor) {
+                    out.push(
+                        pair_finding(
+                            "E_DEP_VERSION",
+                            Severity::Error,
+                            m.item,
+                            other,
+                            evidence,
+                            jar_ev(other, "version", version),
+                        )
+                        .with_fix(SuggestedFix::UpdateItem {
+                            item: item_ref(other),
+                        }),
+                    );
+                }
             }
-            (DependencyKind::Breaks | DependencyKind::Incompatible, Some((other, version)))
-                if matches!(dep.range, VersionRange::Any)
-                    || version
-                        .is_some_and(|v| matches_range(&dep.range, v, flavor) == Some(true)) =>
-            {
-                out.push(
-                    pair_finding(
-                        "E_BREAKS",
-                        Severity::Error,
+            DependencyKind::Breaks | DependencyKind::Incompatible => {
+                if let Some(other) = refused(&owners, m.item, &dep.range, flavor) {
+                    out.push(
+                        pair_finding(
+                            "E_BREAKS",
+                            Severity::Error,
+                            m.item,
+                            other,
+                            evidence,
+                            jar_ev(other, "mod id", &dep.id),
+                        )
+                        .with_fix(SuggestedFix::RemoveItem {
+                            item: item_ref(other),
+                        }),
+                    );
+                }
+            }
+            DependencyKind::Conflicts | DependencyKind::Discouraged => {
+                if let Some(other) = refused(&owners, m.item, &dep.range, flavor) {
+                    out.push(pair_finding(
+                        "W_CONFLICTS",
+                        Severity::Warning,
                         m.item,
                         other,
                         evidence,
                         jar_ev(other, "mod id", &dep.id),
-                    )
-                    .with_fix(SuggestedFix::RemoveItem {
-                        item: item_ref(other),
-                    }),
-                );
+                    ));
+                }
             }
-            (DependencyKind::Conflicts | DependencyKind::Discouraged, Some((other, version)))
-                if matches!(dep.range, VersionRange::Any)
-                    || version
-                        .is_some_and(|v| matches_range(&dep.range, v, flavor) == Some(true)) =>
-            {
-                out.push(pair_finding(
-                    "W_CONFLICTS",
-                    Severity::Warning,
-                    m.item,
-                    other,
-                    evidence,
-                    jar_ev(other, "mod id", &dep.id),
-                ));
-            }
-            (DependencyKind::Recommends, None) => {
+            DependencyKind::Recommends if owners.is_empty() => {
                 out.push(single("W_CONFLICTS", Severity::Warning, m.item, evidence));
             }
-            (DependencyKind::Recommends, Some((other, Some(version))))
-                if matches_range(&dep.range, version, flavor) == Some(false) =>
-            {
-                out.push(pair_finding(
-                    "W_CONFLICTS",
-                    Severity::Warning,
-                    m.item,
-                    other,
-                    evidence,
-                    jar_ev(other, "version", *version),
-                ));
+            DependencyKind::Recommends => {
+                if let Some((other, version)) = outside_range(&owners, &dep.range, flavor) {
+                    out.push(pair_finding(
+                        "W_CONFLICTS",
+                        Severity::Warning,
+                        m.item,
+                        other,
+                        evidence,
+                        jar_ev(other, "version", version),
+                    ));
+                }
             }
-            _ => {}
+            DependencyKind::Suggests => {}
         }
     }
 }
 
-fn matches_range(range: &VersionRange, version: &str, flavor: MavenFlavor) -> Option<bool> {
-    range.matches_with(version, flavor).ok()
+/// O item a atualizar quando nenhum dono da dependência serve, com a versão dele: de preferência
+/// o que é a própria biblioteca, e não um mod que a embute. `None` se algum dono está na faixa ou
+/// não tem versão que se possa comparar.
+fn outside_range<'a>(
+    owners: &[Owner<'a>],
+    range: &VersionRange,
+    flavor: MavenFlavor,
+) -> Option<(&'a PackItem, &'a str)> {
+    let wrong: Option<Vec<_>> = owners
+        .iter()
+        .map(|owner| {
+            let version = owner.version?;
+            (matches_range(range, version, flavor) == Some(false)).then_some((owner, version))
+        })
+        .collect();
+    let wrong = wrong?;
+    wrong
+        .iter()
+        .find(|(owner, _)| owner.top)
+        .or_else(|| wrong.first())
+        .map(|(owner, version)| (owner.item, *version))
 }
 
-fn builtin(id: &str) -> bool {
-    matches!(
-        id.to_ascii_lowercase().as_str(),
-        "minecraft" | "java" | "fabricloader" | "quilt_loader" | "forge" | "neoforge"
-    )
+/// O item que `item` recusa (`breaks`, `conflicts`), nunca ele mesmo. Se a biblioteca está no pack
+/// como item próprio, vale a versão dela; só com cópias embutidas, o loader escolhe uma que sirva,
+/// e o problema é todas estarem na faixa recusada.
+fn refused<'a>(
+    owners: &[Owner<'a>],
+    item: &PackItem,
+    range: &VersionRange,
+    flavor: MavenFlavor,
+) -> Option<&'a PackItem> {
+    let hit = |owner: &Owner<'a>| {
+        matches!(range, VersionRange::Any)
+            || owner
+                .version
+                .is_some_and(|version| matches_range(range, version, flavor) == Some(true))
+    };
+    let other = |owner: &&Owner<'a>| owner.item.path != item.path;
+    let found = if owners.iter().any(|owner| owner.top) {
+        owners
+            .iter()
+            .filter(other)
+            .find(|owner| owner.top && hit(owner))
+    } else if owners.iter().all(hit) {
+        owners.iter().find(other)
+    } else {
+        None
+    };
+    found.map(|owner| owner.item)
+}
+
+fn matches_range(range: &VersionRange, version: &str, flavor: MavenFlavor) -> Option<bool> {
+    range.matches_with(version, flavor).ok()
 }
 
 fn side_applies(side: JarSide, installed: &Side) -> bool {
@@ -827,8 +1016,141 @@ fn side_applies(side: JarSide, installed: &Side) -> bool {
     }
 }
 
-fn api_loader_matches(loaders: &[Loader], loader: Loader, minecraft: &str) -> bool {
+/// Ids que o mod do Sinytra Connector já declarou: `connectormod` no Forge 1.20.1 e `connector`
+/// no NeoForge 1.21.1.
+const CONNECTOR_IDS: &[&str] = &["connector", "connectormod", "sinytra_connector"];
+
+/// O projeto do Sinytra Connector em cada loja (`connector` no Modrinth, `sinytra-connector` na
+/// CurseForge). O id não muda; o slug pode mudar.
+const CONNECTOR_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "u58R1TMW"),
+    (crate::Source::CurseForge, "890127"),
+];
+
+/// O pack é Forge ou NeoForge e traz o Sinytra Connector, que carrega os mods Fabric. Antes de
+/// baixar os jars, vale o projeto da loja; depois, também o mod que o jar declara (nos jars
+/// publicados, o mod do Connector vem embutido).
+fn has_connector(input: &Input) -> bool {
+    let loader = input.pack.loader;
+    if !matches!(loader, Loader::Forge | Loader::NeoForge) {
+        return false;
+    }
+    input.items.iter().any(|item| {
+        let by_jar = || {
+            input.pass == Pass::Complete
+                && item.jar.as_ref().is_some_and(|jar| {
+                    jar.effective_mods_for_loader(loader)
+                        .iter()
+                        .any(|meta| CONNECTOR_IDS.contains(&meta.id.as_str()))
+                })
+        };
+        is_project(item, CONNECTOR_PROJECTS) || by_jar()
+    })
+}
+
+/// O projeto da Fabric API original em cada loja.
+const FABRIC_API_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "P7dR8mSH"),
+    (crate::Source::CurseForge, "306612"),
+];
+
+/// O projeto da Forgified Fabric API em cada loja.
+const FORGIFIED_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "Aqlf1Shp"),
+    (crate::Source::CurseForge, "889079"),
+];
+
+/// O endereço da Forgified no Modrinth, por onde "Adicionar dependência" a encontra. O id do mod
+/// (`fabric_api`) levaria à original.
+const FORGIFIED_SLUG: &str = "forgified-fabric-api";
+
+/// Título do `E_LOADER` da Fabric API original num pack com o Sinytra Connector.
+const ORIGINAL_FABRIC_API_TITLE: &str = "diagnostico.achados.fabricApiOriginal";
+
+/// O mesmo, quando a Forgified também está no pack e a original não faz falta.
+const LEFTOVER_FABRIC_API_TITLE: &str = "diagnostico.achados.fabricApiOriginalSobrando";
+
+/// O item é um destes projetos na loja de onde veio.
+fn is_project(item: &PackItem, projects: &[(crate::Source, &str)]) -> bool {
+    item.api
+        .as_ref()
+        .is_some_and(|api| in_projects(api.source, &api.project_id, projects))
+}
+
+/// O projeto `project_id` da loja `source` é um destes.
+fn in_projects(
+    source: crate::Source,
+    project_id: &str,
+    projects: &[(crate::Source, &str)],
+) -> bool {
+    projects.contains(&(source, project_id))
+}
+
+/// O pack já tem a Forgified Fabric API, pelo projeto da loja ou por um jar.
+fn has_forgified(input: &Input) -> bool {
+    let loader = input.pack.loader;
+    input.items.iter().any(|item| {
+        is_project(item, FORGIFIED_PROJECTS)
+            || input.pass == Pass::Complete
+                && item.jar.as_ref().is_some_and(|jar| {
+                    jar.walk().iter().any(|(_, nested)| {
+                        nested.mods_for_loader(loader).iter().any(|meta| {
+                            normalize_id(&meta.id) == FABRIC_API
+                                && !original_fabric_api(loader, meta)
+                        })
+                    })
+                })
+    })
+}
+
+/// A Fabric API original num pack com o Sinytra Connector, que nunca a carrega: reconhecida pelo
+/// projeto da loja e, depois de baixar os jars, pelo mod do próprio jar. O mod Fabric que a traz
+/// embutida carrega normalmente. É erro só sem a Forgified: com ela (`forgified`), os mods Fabric
+/// estão atendidos e a original é um arquivo sem efeito.
+fn original_fabric_api_finding(input: &Input, item: &PackItem, forgified: bool) -> Option<Finding> {
+    let loader = input.pack.loader;
+    let by_store = is_project(item, FABRIC_API_PROJECTS).then(|| api_ev(item, "project_id"));
+    let by_jar = item
+        .jar
+        .as_ref()
+        .filter(|_| input.pass == Pass::Complete)
+        .and_then(|jar| {
+            jar.mods_for_loader(loader)
+                .into_iter()
+                .find(|meta| original_fabric_api(loader, meta))
+        })
+        .map(|meta| jar_ev(item, meta.source.path(), format!("id = {}", meta.id)));
+    let mut evidence = by_store.into_iter().chain(by_jar);
+    let (severity, title) = if forgified {
+        (Severity::Warning, LEFTOVER_FABRIC_API_TITLE)
+    } else {
+        (Severity::Error, ORIGINAL_FABRIC_API_TITLE)
+    };
+    let mut finding =
+        Finding::new(code("E_LOADER"), severity, title, evidence.next()?).with_item(item_ref(item));
+    for more in evidence {
+        finding = finding.with_evidence(more);
+    }
+    if !forgified {
+        finding = finding.with_fix(SuggestedFix::AddDependency {
+            mod_id: FORGIFIED_SLUG.to_owned(),
+            version_range: None,
+        });
+    }
+    Some(finding.with_fix(SuggestedFix::RemoveItem {
+        item: item_ref(item),
+    }))
+}
+
+/// `connector`: o pack traz o Sinytra Connector, que carrega os mods Fabric ([`has_connector`]).
+fn api_loader_matches(
+    loaders: &[Loader],
+    loader: Loader,
+    minecraft: &str,
+    connector: bool,
+) -> bool {
     loaders.contains(&loader)
+        || connector && loaders.contains(&Loader::Fabric)
         || loader == Loader::NeoForge
             && loaders.contains(&Loader::Forge)
             && release_cmp(minecraft, "1.20.2").is_some_and(std::cmp::Ordering::is_lt)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { FileReport, HashMatch } from '../../../lib/ipc/bindings';
 import { makeAppError } from '../../../test/factories';
-import { fileErrorReason, initialKind, loaderList, referenceMatch } from './model';
+import { fileErrorReason, initialKind, loaderList, referenceMatch, referencePath } from './model';
 
 function report(overrides: Partial<FileReport> = {}): FileReport {
   return {
@@ -46,6 +46,13 @@ describe('arquivo do computador', () => {
     expect(referenceMatch(report({ matches: [modpack] }))).toBeNull();
     const curseforge = { ...MATCH, source: 'curseforge' as const, projectId: '394468' };
     expect(referenceMatch(report({ matches: [modpack, MATCH, curseforge] }))).toBe(MATCH);
+  });
+
+  it('o caminho da referência que entrou, pela chave do achado', () => {
+    const references = new Map([['modrinth:AANobbMI', 'mods/sodium.pw.toml']]);
+    expect(referencePath(report({ matches: [MATCH] }), references)).toBe('mods/sodium.pw.toml');
+    expect(referencePath(report({ matches: [MATCH] }), new Map())).toBeNull();
+    expect(referencePath(report(), references)).toBeNull();
   });
 
   it('tipo inicial pelo conteúdo, pelo achado ou mod', () => {

@@ -35,6 +35,7 @@ import { type ChainablePromiseElement, Key } from 'webdriverio';
 import { CHAVE_BOA } from './mock-server/curseforge';
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { openAddPage } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -242,8 +243,7 @@ describe('Descoberta (P1-16)', () => {
       line.includes('/modrinth/v2/search'),
     ).length;
 
-    await $('a=Adicionar').click();
-    await $('h1=Adicionar ao pack').waitForDisplayed();
+    await openAddPage(PACK);
     await $('h2=Populares').waitForDisplayed({ timeout: 30_000 });
     await $('h2=Atualizados recentemente').waitForDisplayed();
     expect((await names('Populares')).length).toBeGreaterThan(0);

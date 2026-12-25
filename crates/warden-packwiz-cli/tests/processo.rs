@@ -554,3 +554,59 @@ fn localizacao_do_executavel() {
         Err(error) => panic!("{error}"),
     }
 }
+
+/// Pedir um arquivo que o pack já tem: o packwiz regrava o mesmo `.pw.toml`, com os mesmos
+/// bytes. Nada muda, e o resultado é o metafile que já estava lá (packwiz-1).
+#[tokio::test]
+async fn arquivo_que_o_pack_ja_tem_devolve_o_metafile_existente() {
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    // O executável falso regrava este metafile, do projeto 1 e do arquivo 2.
+    fake_pack(&pack, "file=mods/falso.pw.toml\n");
+    let packwiz = packwiz(fake_binary(), temp.path());
+    let cancel = CancellationToken::new();
+    let add = |target: CurseForgeTarget| {
+        let (packwiz, pack, cancel) = (&packwiz, &pack, &cancel);
+        async move {
+            packwiz
+                .curseforge_add(pack, &target, None, RunContext::new(cancel))
+                .await
+        }
+    };
+    let ids = |addon_id, file_id| CurseForgeTarget::Ids { addon_id, file_id };
+    let url = |rest: &str| {
+        CurseForgeTarget::Url(format!(
+            "https://www.curseforge.com/minecraft/mc-mods/falso{rest}"
+        ))
+    };
+    assert_eq!(
+        add(ids(1, 2)).await.unwrap().metafiles,
+        ["mods/falso.pw.toml"]
+    );
+    // Um `.pw.toml` inválido de outro mod não atrapalha a procura.
+    fs::write(pack.join("mods/a.pw.toml"), "name = ").unwrap();
+
+    for target in [
+        ids(1, 2),
+        url("/files/2"),
+        url("/files/2/"),
+        url("/files/2?utm=1#x"),
+        url("/download/2"),
+    ] {
+        let report = add(target.clone()).await;
+        assert_eq!(
+            report.map(|report| report.metafiles).unwrap(),
+            ["mods/falso.pw.toml"],
+            "{target:?}"
+        );
+    }
+
+    // Outro projeto, outro arquivo ou link sem arquivo: o pedido não foi atendido.
+    for target in [ids(9, 2), ids(1, 3), url("/files/3"), url("")] {
+        let error = add(target.clone()).await.unwrap_err();
+        assert!(
+            matches!(&error, Error::Postcondition { reason, .. } if reason.contains("nenhum metafile")),
+            "{target:?}: {error}"
+        );
+    }
+}

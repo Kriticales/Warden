@@ -4,7 +4,7 @@
 //! diálogo Rust). "Abrir pasta" do resultado reaproveita `export_reveal`.
 #![allow(clippy::needless_pass_by_value)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use secrecy::{ExposeSecret as _, SecretString};
 use tauri::{AppHandle, State, WebviewWindow};
@@ -12,14 +12,14 @@ use tauri_plugin_dialog::DialogExt as _;
 use warden_core::{CancellationToken, PackId};
 use warden_curseforge::CurseforgeClient;
 use warden_export::{
-    ExportSource, FormatAnalysis, FormatChoices, FormatExportResult, FormatRequest, LauncherFormat,
-    Lookups,
+    ExportSource, FormatAnalysis, FormatChoices, FormatExportResult, LauncherFormat, Lookups,
 };
 use warden_secrets::SecretKind;
 
 #[cfg(debug_assertions)]
 use super::export::E2E_PICK_FOLDER_ENV;
-use super::export::{pack_path, packwiz, remember_export};
+use super::export::{pack_path, remember_export};
+use super::inventory;
 use crate::error::AppError;
 use crate::operations::OperationKind;
 use crate::state::AppState;
@@ -41,7 +41,7 @@ fn curseforge(
         .map_err(|error| AppError::from_domain(&error))?
         .filter(|key| !key.expose_secret().trim().is_empty());
     let client = match key {
-        Some(_) => Some(super::inventory::curseforge(state)?),
+        Some(_) => Some(inventory::curseforge(state)?),
         None => None,
     };
     Ok((key, client))
@@ -57,14 +57,26 @@ pub(crate) async fn export_format_analyze(
     source: ExportSource,
     format: LauncherFormat,
 ) -> Result<FormatAnalysis, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_path(&state, pack_id)?;
-    let (_, client) = curseforge(&state)?;
+    analyze_impl(&state, pack_id, &source, format).await
+}
+
+pub(crate) async fn analyze_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: &ExportSource,
+    format: LauncherFormat,
+) -> Result<FormatAnalysis, AppError> {
+    let files = {
+        let _lock = state.locks.read(pack_id).await;
+        warden_export::read_source(&pack_path(state, pack_id)?, source)
+            .map_err(|error| domain(&error))?
+    };
+    let (_, client) = curseforge(state)?;
     let lookups = Lookups {
         modrinth: &state.modrinth,
         curseforge: client.as_ref(),
     };
-    warden_export::analyze_format(&root, &source, format, &lookups, &CancellationToken::new())
+    warden_export::analyze_format_files(&files, format, &lookups, &CancellationToken::new())
         .await
         .map_err(|error| domain(&error))
 }
@@ -88,44 +100,62 @@ pub(crate) async fn export_format_run(
     if !destination.is_absolute() {
         return Err(AppError::internal("o diálogo devolveu um caminho relativo"));
     }
+    run_impl(&state, pack_id, &source, format, &choices, &destination)
+        .await
+        .map(Some)
+}
+
+/// A geração inteira, como uma operação. A trava do pack só dura a cópia dele: as lojas e os
+/// jars que o packwiz baixa vêm depois (ADR-0078).
+pub(crate) async fn run_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: &ExportSource,
+    format: LauncherFormat,
+    choices: &FormatChoices,
+    destination: &Path,
+) -> Result<FormatExportResult, AppError> {
     let operation = state
         .operations
         .start(EXPORT_FORMAT_RUN, Some(pack_id), true);
-    let token = operation.token().clone();
-    let _lock = state.locks.read_for(pack_id, &operation).await;
-    let root = pack_path(&state, pack_id)?;
-    let packwiz = packwiz(&state)?;
-    let (key, client) = curseforge(&state)?;
-    let staging = state.paths.cache_dir().join("staging");
-    let result = warden_export::export_format(
-        &FormatRequest {
-            root: &root,
-            source: &source,
-            format,
-            choices: &choices,
-            destination: &destination,
-            staging_parent: &staging,
-            packwiz: &packwiz,
-            key: key.as_ref(),
-            lookups: Lookups {
-                modrinth: &state.modrinth,
-                curseforge: client.as_ref(),
-            },
-        },
-        &token,
-    )
-    .await
-    .map(|result| {
-        remember_export(&result.path);
-        Some(result)
-    })
-    .map_err(|error| {
+    let token = operation.token();
+    let failed = |error: warden_export::Error| {
         if token.is_cancelled() {
             AppError::cancelled()
         } else {
             domain(&error)
         }
-    });
+    };
+    let result = async {
+        let packwiz = inventory::packwiz(state)?;
+        let (key, client) = curseforge(state)?;
+        let lookups = Lookups {
+            modrinth: &state.modrinth,
+            curseforge: client.as_ref(),
+        };
+        let staging = state.paths.cache_dir().join("staging");
+        let staged = {
+            let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
+            let root = pack_path(state, pack_id)?;
+            warden_export::stage_format(&root, source, destination, &staging, &packwiz, token)
+                .await
+                .map_err(failed)?
+        };
+        let result = warden_export::finish_format(
+            staged,
+            format,
+            choices,
+            &packwiz,
+            key.as_ref(),
+            &lookups,
+            token,
+        )
+        .await
+        .map_err(failed)?;
+        remember_export(&result.path);
+        Ok(result)
+    }
+    .await;
     operation.finish(result)
 }
 
@@ -165,4 +195,51 @@ async fn pick_destination(
     receiver
         .await
         .map_err(|error| AppError::internal(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::prism::tests::{not_found, run_after_waiting};
+    use crate::operations::{OperationSnapshot, OperationState};
+
+    async fn run(
+        state: &AppState,
+        pack: PackId,
+        destination: &Path,
+    ) -> Result<FormatExportResult, AppError> {
+        let choices = FormatChoices::default();
+        Box::pin(run_impl(
+            state,
+            pack,
+            &ExportSource::Current,
+            LauncherFormat::Mrpack,
+            &choices,
+            destination,
+        ))
+        .await
+    }
+
+    /// app-configs-versoes-3: "Cancelar" vale também enquanto a geração espera outra tarefa.
+    #[tokio::test]
+    async fn cancelar_vale_enquanto_a_geracao_espera_a_trava() {
+        let cancel = |state: &AppState, waiting: &OperationSnapshot| {
+            state.operations.cancel(waiting.id).unwrap();
+        };
+        let (result, last) = run_after_waiting(run, cancel, true).await;
+        assert!(result.unwrap_err().is_cancelled());
+        assert_eq!(last.state, OperationState::Cancelled);
+    }
+
+    /// app-configs-versoes-3: a falha antes de gerar aparece em Tarefas com o código dela, e não
+    /// como erro interno.
+    #[tokio::test]
+    async fn pack_retirado_durante_a_espera_falha_com_o_codigo_certo() {
+        let forget = |state: &AppState, waiting: &OperationSnapshot| {
+            state.packs.forget(waiting.pack_id.unwrap()).unwrap();
+        };
+        let (result, last) = run_after_waiting(run, forget, false).await;
+        assert_eq!(result.unwrap_err().code, not_found());
+        assert_eq!(last.error.unwrap().code, not_found());
+    }
 }

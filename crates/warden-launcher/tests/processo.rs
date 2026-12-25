@@ -196,7 +196,8 @@ async fn wait_for_child_pids(events: &mut GameEvents, count: usize) -> Vec<u32> 
     pids
 }
 
-/// Se um processo com esse pid ainda existe.
+/// Se o processo com esse pid ainda roda. No Linux, o morto que ninguém recolheu continua em
+/// `/proc` como zumbi (`Z`) e conta como morto.
 fn process_alive(pid: u32) -> bool {
     if cfg!(windows) {
         let output = std::process::Command::new("tasklist")
@@ -205,8 +206,88 @@ fn process_alive(pid: u32) -> bool {
             .unwrap();
         String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
     } else {
-        Path::new(&format!("/proc/{pid}")).exists()
+        linux_state(pid).is_some_and(|state| state != 'Z')
     }
+}
+
+/// O estado do processo no Linux; `None` se ele já saiu de `/proc`.
+fn linux_state(pid: u32) -> Option<char> {
+    // `ESRCH`: o processo sumiu entre abrir e ler o arquivo.
+    const ESRCH: i32 = 3;
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            let stat = String::from_utf8_lossy(&stat);
+            Some(state_from_stat(&stat).unwrap_or_else(|| panic!("stat de {pid}: {stat}")))
+        }
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(ESRCH) =>
+        {
+            None
+        }
+        Err(error) => panic!("ler /proc/{pid}/stat: {error}"),
+    }
+}
+
+/// O estado (`R`, `S`, `Z`...) numa linha de `/proc/<pid>/stat`. O nome do processo vem antes,
+/// entre parênteses, e pode ter espaços e parênteses: vale o que vem depois do último `)`.
+fn state_from_stat(stat: &str) -> Option<char> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.trim_start().chars().next()
+}
+
+/// Confere que o processo morreu. No Linux tolera até 2 s: ao morrer, o processo fecha os pipes
+/// um instante antes de virar zumbi. No Windows confere uma vez só, porque o Job Object já
+/// contou zero processos.
+async fn assert_dead(pid: u32, who: &str) {
+    let limit = if cfg!(windows) {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(2)
+    };
+    let started = Instant::now();
+    while process_alive(pid) {
+        assert!(
+            started.elapsed() < limit,
+            "{who} {pid} ficou vivo (estado em /proc: {:?})",
+            linux_state(pid)
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn estado_do_processo_com_parenteses_e_espacos_no_nome() {
+    assert_eq!(state_from_stat("42 (java) S 1 42 42 0 -1"), Some('S'));
+    assert_eq!(state_from_stat("42 (a) R (b c) Z 1 42 42 0 -1"), Some('Z'));
+    assert_eq!(state_from_stat("42 java S 1"), None);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn filho_morto_e_nao_recolhido_conta_como_morto() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    // Espera o filho morrer sem recolhê-lo (`WNOWAIT`): ele fica zumbi até o `wait`.
+    waitid(
+        WaitId::Pid(Pid::from_child(&child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    )
+    .unwrap();
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!process_alive(pid), "zumbi {pid} contou como vivo");
+    child.wait().unwrap();
+    assert!(!process_alive(pid), "{pid} já recolhido contou como vivo");
+}
+
+#[tokio::test]
+#[should_panic(expected = "ficou vivo")]
+async fn processo_vivo_reprova_depois_do_prazo() {
+    let pid = std::process::id();
+    assert!(process_alive(pid), "{pid} é este teste e está vivo");
+    assert_dead(pid, "teste").await;
 }
 
 #[tokio::test]
@@ -331,9 +412,9 @@ async fn parar_jogo_encerra_o_jogo_e_os_filhos_em_ate_5_segundos() {
         assert_eq!(active, 0);
     }
     for pid in children {
-        assert!(!process_alive(pid), "filho {pid} ficou vivo");
+        assert_dead(pid, "filho").await;
     }
-    assert!(!process_alive(game.pid()));
+    assert_dead(game.pid(), "jogo").await;
 }
 
 #[tokio::test]

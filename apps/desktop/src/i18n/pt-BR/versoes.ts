@@ -83,6 +83,8 @@ export const versoes = {
     resumoRemovidos_other: '{{count}} removidos',
     resumoAtualizados_one: '{{count}} atualizado',
     resumoAtualizados_other: '{{count}} atualizados',
+    resumoAjustados_one: '{{count}} ajustado',
+    resumoAjustados_other: '{{count}} ajustados',
     resumoConfigs_one: '{{count}} config alterada',
     resumoConfigs_other: '{{count}} configs alteradas',
     resumoOutros_one: '{{count}} resource pack ou shader',

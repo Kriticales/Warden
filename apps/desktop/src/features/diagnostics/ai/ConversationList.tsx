@@ -1,15 +1,15 @@
 /**
- * A coluna de conversas do Sensor Sculk (protótipo `design/bug-01/sensor-sculk.html`): título com
- * **Nova conversa**, busca (título e origem, sem diferenciar acentos), grupos por data (Hoje,
- * Ontem, Esta semana, Antes), cada conversa com o selo (Lendo, Respondida, Esperando você,
- * Aplicada, Parou com erro, Sem resposta) e o rodapé com o provedor das conversas novas. As setas
- * para cima e para baixo andam entre as conversas.
+ * A coluna de conversas do Sensor Sculk (protótipo `design/bug-01/sensor-sculk.html`): busca
+ * (título e origem, sem diferenciar acentos), grupos por data (Hoje, Ontem, Esta semana, Antes),
+ * cada conversa com o selo (Lendo, Respondida, Esperando você, Aplicada, Parou com erro, Sem
+ * resposta) e o rodapé com o provedor das conversas novas. As setas para cima e para baixo andam
+ * entre as conversas. **Nova conversa** fica no cabeçalho da tela (ADR-0180).
  *
  * A mesma coluna serve à seção do pack e ao "Analisar um log" (sem pack): quem usa dá o link de
- * cada conversa e o de Nova conversa.
+ * cada conversa.
  */
 import { Link } from '@tanstack/react-router';
-import { Check, CircleAlert, CircleCheck, Clock, Plus, Search, X } from 'lucide-react';
+import { Check, CircleAlert, CircleCheck, Clock, Search, X } from 'lucide-react';
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -37,8 +37,6 @@ export interface ConversationListProps {
   selectedId: string | null;
   /** O link de uma conversa (seção do pack ou "Analisar um log"). */
   renderLink: (id: string, props: ConversationLinkProps) => ReactNode;
-  /** O botão Nova conversa. */
-  onNew: () => void;
   /** O provedor das conversas novas e se a chave dele está no cofre. */
   provider: AiProvider | null;
   keyConfigured: boolean;
@@ -59,7 +57,6 @@ export function ConversationList({
   conversations,
   selectedId,
   renderLink,
-  onNew,
   provider,
   keyConfigured,
   empty,
@@ -72,9 +69,6 @@ export function ConversationList({
     <aside className="sculk__convs" aria-labelledby={titleId}>
       <div className="colhead">
         <h2 id={titleId}>{t('lista.titulo')}</h2>
-        <Button size="sm" icon={Plus} onClick={onNew}>
-          {t('lista.nova')}
-        </Button>
       </div>
       <div className="sculk__search">
         <Icon icon={Search} />
@@ -278,8 +272,12 @@ function Groups({
                     onKeyDown,
                     children: (
                       <>
-                        <span className="conv__title">{title}</span>
-                        <span className="conv__meta">{origin}</span>
+                        <span className="conv__title" title={title}>
+                          {title}
+                        </span>
+                        <span className="conv__meta" title={origin}>
+                          {origin}
+                        </span>
                         <TagBadge tag={tag} />
                       </>
                     ),

@@ -36,12 +36,25 @@ fn services(state: &AppState) -> Result<PrismServices, AppError> {
         .map_err(|error| AppError::from_domain(&error))?;
     let cache = DownloadCache::open(&state.paths.downloads_cache_dir())
         .map_err(|error| AppError::from_domain(&error))?;
-    Ok(PrismServices::new(
+    let services = PrismServices::new(
         http,
         Some(curseforge),
         state.modrinth.clone(),
         Arc::new(cache),
-    ))
+    );
+    // A CDN da CurseForge simulada dos testes, no mesmo servidor da API.
+    #[cfg(test)]
+    let services = PrismServices {
+        cdn_download_base: state
+            .tests
+            .curseforge_base
+            .as_deref()
+            .map(warden_http::Url::parse)
+            .transpose()
+            .map_err(|error| AppError::internal(error.to_string()))?,
+        ..services
+    };
+    Ok(services)
 }
 
 /// O que a geração vai fazer: contagens, mods bloqueados com a troca possível e arquivos de
@@ -53,16 +66,22 @@ pub(crate) async fn prism_analyze(
     pack_id: PackId,
     source: ExportSource,
 ) -> Result<PrismAnalysis, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_export::analyze_prism(
-        &root,
-        &source,
-        &services(&state)?,
-        &CancellationToken::new(),
-    )
-    .await
-    .map_err(|error| AppError::from_domain(&error))
+    analyze_impl(&state, pack_id, &source).await
+}
+
+pub(crate) async fn analyze_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: &ExportSource,
+) -> Result<PrismAnalysis, AppError> {
+    let files = {
+        let _lock = state.locks.read(pack_id).await;
+        warden_export::read_source(&pack_root(state, pack_id)?, source)
+            .map_err(|error| AppError::from_domain(&error))?
+    };
+    warden_export::analyze_prism_files(&files, &services(state)?, &CancellationToken::new())
+        .await
+        .map_err(|error| AppError::from_domain(&error))
 }
 
 /// Abre o diálogo de destino e gera o `.mrpack`. `None` = a pessoa desistiu do diálogo.
@@ -83,36 +102,50 @@ pub(crate) async fn prism_run(
     if !destination.is_absolute() {
         return Err(AppError::internal("o diálogo devolveu um caminho relativo"));
     }
-    let services = services(&state)?;
+    run_impl(&state, pack_id, &source, &options, &destination)
+        .await
+        .map(Some)
+}
+
+/// A geração inteira, como uma operação. A trava do pack só dura a cópia dele: as lojas e os
+/// downloads vêm depois (ADR-0078).
+pub(crate) async fn run_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: &ExportSource,
+    options: &PrismOptions,
+    destination: &Path,
+) -> Result<PrismResult, AppError> {
     let operation = state.operations.start(PRISM_RUN, Some(pack_id), true);
-    let token = operation.token().clone();
-    let _lock = state.locks.read_for(pack_id, &operation).await;
-    let result = warden_export::export_prism(
-        &root,
-        &source,
-        &destination,
-        &state.paths.cache_dir().join("staging"),
-        &inventory::packwiz(&state)?,
-        &services,
-        &options,
-        &operation,
-        &token,
-    )
-    .await
-    .map(|result| {
-        GENERATED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(result.path.clone());
-        Some(result)
-    })
-    .map_err(|error| {
+    let token = operation.token();
+    let failed = |error: warden_export::Error| {
         if token.is_cancelled() {
             AppError::cancelled()
         } else {
             AppError::from_domain(&error)
         }
-    });
+    };
+    let result = async {
+        let services = services(state)?;
+        let packwiz = inventory::packwiz(state)?;
+        let staging = state.paths.cache_dir().join("staging");
+        let staged = {
+            let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
+            let root = pack_root(state, pack_id)?;
+            warden_export::stage_prism(&root, source, destination, &staging, &packwiz, token)
+                .await
+                .map_err(failed)?
+        };
+        let result = warden_export::finish_prism(staged, &services, options, &operation, token)
+            .await
+            .map_err(failed)?;
+        GENERATED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(result.path.clone());
+        Ok(result)
+    }
+    .await;
     operation.finish(result)
 }
 
@@ -196,8 +229,96 @@ async fn pick_destination(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::operations::tests::channel_registry;
+    use crate::operations::{OperationSnapshot, OperationState};
+
+    /// Uma geração que está na fila da trava do pack, porque outra tarefa o está gravando:
+    /// roda `while_waiting` nesse momento, solta a trava e devolve o resultado da geração com o
+    /// último retrato da operação em Tarefas.
+    pub(crate) async fn run_after_waiting<T>(
+        run: impl AsyncFnOnce(&AppState, PackId, &Path) -> Result<T, AppError>,
+        while_waiting: impl FnOnce(&AppState, &OperationSnapshot),
+        keep_lock: bool,
+    ) -> (Result<T, AppError>, OperationSnapshot) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = crate::state::tests::test_state(dir.path());
+        let (registry, mut notices) = channel_registry();
+        state.operations = registry;
+        let pack = crate::commands::modpacks::tests::register_pack(&state, dir.path());
+        let destination = dir.path().join("vale.mrpack");
+
+        let mut held = Some(state.locks.write(pack).await);
+        let waiting = async {
+            loop {
+                let notice = notices.recv().await.unwrap();
+                if notice.state == OperationState::WaitingForLock {
+                    break notice.id;
+                }
+            }
+        };
+        let interrupt = async {
+            let id = waiting.await;
+            while_waiting(&state, &state.operations.get(id).unwrap());
+            if !keep_lock {
+                held.take();
+            }
+            id
+        };
+        let both = async { tokio::join!(run(&state, pack, &destination), interrupt) };
+        let (result, id) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("a geração não saiu da fila da trava");
+        let last = state.operations.get(id).unwrap();
+        (result, last)
+    }
+
+    async fn run(
+        state: &AppState,
+        pack: PackId,
+        destination: &Path,
+    ) -> Result<PrismResult, AppError> {
+        let options = PrismOptions::default();
+        Box::pin(run_impl(
+            state,
+            pack,
+            &ExportSource::Current,
+            &options,
+            destination,
+        ))
+        .await
+    }
+
+    /// app-configs-versoes-3: "Cancelar" vale também enquanto a geração espera outra tarefa.
+    #[tokio::test]
+    async fn cancelar_vale_enquanto_a_geracao_espera_a_trava() {
+        let cancel = |state: &AppState, waiting: &OperationSnapshot| {
+            state.operations.cancel(waiting.id).unwrap();
+        };
+        let (result, last) = run_after_waiting(run, cancel, true).await;
+        assert!(result.unwrap_err().is_cancelled());
+        assert_eq!(last.state, OperationState::Cancelled);
+    }
+
+    /// app-configs-versoes-3: a pasta do pack é a de quando a trava chega, e a falha aparece em
+    /// Tarefas com o código dela.
+    #[tokio::test]
+    async fn pack_retirado_durante_a_espera_falha_com_o_codigo_certo() {
+        let forget = |state: &AppState, waiting: &OperationSnapshot| {
+            state.packs.forget(waiting.pack_id.unwrap()).unwrap();
+        };
+        let (result, last) = run_after_waiting(run, forget, false).await;
+        let error = result.unwrap_err();
+        assert_eq!(error.code, not_found());
+        assert_eq!(last.error.unwrap().code, not_found());
+    }
+
+    pub(crate) fn not_found() -> crate::error::ErrorCode {
+        AppError::new(warden_project::ProjectErrorCode::PackNotFound).code
+    }
 
     #[test]
     fn nome_padrao_usa_pack_e_versao_sem_caracteres_perigosos() {

@@ -22,8 +22,9 @@ use warden_core::{CancellationToken, DomainCode, DomainError as _};
 use warden_curseforge::CurseforgeClient;
 use warden_export::{
     CurseforgeRules, ExportErrorCode, ExportSource, FormatChoices, FormatRequest, ItemOrigin,
-    ItemOutcome, LauncherFormat, Lookups, MrpackRules, analyze_format, export_format, read_mrpack,
-    validate_curseforge, validate_mrpack,
+    ItemOutcome, LauncherFormat, Lookups, MrpackRules, analyze_format, analyze_format_files,
+    export_format, finish_format, read_mrpack, read_source, stage_format, validate_curseforge,
+    validate_mrpack,
 };
 use warden_http::{HttpClient, HttpConfig, ManualTimer};
 use warden_modrinth::ModrinthClient;
@@ -759,4 +760,75 @@ async fn version_e_exigida_e_informada_so_no_arquivo_gerado() {
         before,
         "o pack.toml do Warden não pode mudar"
     );
+}
+
+/// app-configs-versoes-3: depois da cópia, o app solta a trava e o pack pode ser editado
+/// enquanto a exportação usa a rede. O arquivo e a análise saem do que foi lido.
+#[tokio::test]
+async fn editar_o_pack_depois_da_copia_nao_muda_o_arquivo() {
+    let Some(binary) = sidecar() else { return };
+    let f = fixture(
+        &binary,
+        "1.0.0",
+        true,
+        Some("https://edge.forgecdn.net/files/0/200/swap.jar"),
+    )
+    .await;
+    let cancel = CancellationToken::new();
+    let source = ExportSource::Current;
+    let before = f.analyze(LauncherFormat::Mrpack).await.unwrap();
+    let files = read_source(&f.root, &source).unwrap();
+    let mut staged = Vec::new();
+    for format in [LauncherFormat::Mrpack, LauncherFormat::Curseforge] {
+        let destination = f.temp.path().join(format!("saida.{}", format.extension()));
+        let copy = stage_format(
+            &f.root,
+            &source,
+            &destination,
+            &f.staging,
+            &f.packwiz,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        staged.push((format, copy));
+    }
+
+    write(&f.root, "config/a.txt", "editado durante a rede");
+    fs::remove_file(f.root.join("mods/local.jar")).unwrap();
+    f.packwiz
+        .refresh(&f.root, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+
+    let analysis = analyze_format_files(&files, LauncherFormat::Mrpack, &f.lookups(), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(analysis, before);
+    for (format, copy) in staged {
+        let choices = confirmed(match format {
+            LauncherFormat::Mrpack => &["mods/swap.pw.toml"],
+            LauncherFormat::Curseforge => &[],
+        });
+        let result = finish_format(
+            copy,
+            format,
+            &choices,
+            &f.packwiz,
+            None,
+            &f.lookups(),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&result.path).unwrap()).unwrap();
+        let config = std::io::read_to_string(zip.by_name("overrides/config/a.txt").unwrap());
+        assert_eq!(config.unwrap(), "ajuste", "{format:?}");
+        assert!(
+            zip.by_name("overrides/mods/local.jar").is_ok(),
+            "{format:?}"
+        );
+    }
+    let left: Vec<_> = fs::read_dir(&f.staging).unwrap().collect();
+    assert!(left.is_empty(), "cópias que sobraram: {left:?}");
 }

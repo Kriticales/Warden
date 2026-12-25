@@ -1,10 +1,12 @@
 /**
  * Menu lateral do pack (SPEC T05; `design/system/components.js` → `sectionMenu`): as 6 seções,
- * com nome em pixel, descrição e contador. Seção sem página registrada aparece desabilitada,
- * com o motivo na dica. Recolhido (`compact`, página de descoberta da P1-09; ESTRUTURA N6):
- * só os ícones, com nome e descrição na dica e no nome acessível.
+ * com ícone, nome em pixel e contador numa linha só; a descrição fica na dica e na descrição
+ * acessível do item (ADR-0160). Seção sem página registrada aparece desabilitada, com o motivo
+ * no lugar da descrição. Recolhido (`compact`, página de descoberta da P1-09; ESTRUTURA N6): só
+ * os ícones, com nome e descrição na dica.
  */
 import { Link } from '@tanstack/react-router';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
@@ -56,7 +58,8 @@ function SectionItem({ packId, section, page, compact }: SectionItemProps) {
   // A lista de seções é fixa: o hook do contador é chamado sempre na mesma ordem.
   const count = (page?.useCount ?? noCount)(packId);
   const name = t(`secoes.${section.id}.nome`);
-  const desc = t(`secoes.${section.id}.desc`);
+  const hint = page ? t(`secoes.${section.id}.desc`) : t('secoes.indisponivel');
+  const hintId = useId();
   const className = cn('secmenu__item', section.ai && 'secmenu__item--ai');
 
   const content = compact ? (
@@ -82,32 +85,42 @@ function SectionItem({ packId, section, page, compact }: SectionItemProps) {
           {count.value}
         </span>
       ) : null}
-      <span className="secmenu__desc">{desc}</span>
     </>
   );
 
-  if (!page) {
-    return (
-      <Tooltip
-        content={compact ? `${name}: ${t('secoes.indisponivel')}` : t('secoes.indisponivel')}
-      >
-        <button type="button" className={cn(className, 'is-unavailable')} aria-disabled="true">
-          {content}
-        </button>
-      </Tooltip>
-    );
-  }
-  const link = (
+  // No menu aberto a descrição está sempre ligada ao item, com a dica aberta ou fechada.
+  const describedBy = compact ? {} : { 'aria-describedby': hintId };
+  const item = page ? (
     <Link
       to={page.to}
       params={{ packId }}
       className={className}
       activeProps={{ 'aria-current': 'page' }}
+      {...describedBy}
     >
       {content}
     </Link>
+  ) : (
+    <button
+      type="button"
+      className={cn(className, 'is-unavailable')}
+      aria-disabled="true"
+      {...describedBy}
+    >
+      {content}
+    </button>
   );
-  return compact ? <Tooltip content={`${name}: ${desc}`}>{link}</Tooltip> : link;
+  if (compact) return <Tooltip content={`${name}: ${hint}`}>{item}</Tooltip>;
+  return (
+    <>
+      <Tooltip content={hint} side="right">
+        {item}
+      </Tooltip>
+      <span id={hintId} hidden>
+        {hint}
+      </span>
+    </>
+  );
 }
 
 function noCount(): SectionCount | null {

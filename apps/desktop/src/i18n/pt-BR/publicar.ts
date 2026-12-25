@@ -115,8 +115,17 @@ export const publicar = {
       'Encontramos algo que parece uma chave em {{path}}, linha {{line}}. Remova antes de publicar.',
     higiene: '{{path}} não pode ir para os jogadores.',
     limpar: 'Limpar',
-    limpo_one: '{{count}} arquivo limpo. Salve uma versão nova e publique essa.',
-    limpo_other: '{{count}} arquivos limpos. Salve uma versão nova e publique essa.',
+    limpo_one:
+      '{{count}} arquivo limpo. Salve uma versão nova e publique essa. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+    limpo_other:
+      '{{count}} arquivos limpos. Salve uma versão nova e publique essa. Para recuperar, veja os pontos de segurança no Histórico ou a Lixeira do sistema.',
+    jaLimpo_one: 'Este arquivo já saiu da pasta do pack. Salve uma versão nova e publique essa.',
+    jaLimpo_other:
+      'Estes arquivos já saíram da pasta do pack. Salve uma versão nova e publique essa.',
+    pastasMantidas_one:
+      'A pasta {{pastas}} não foi limpa e continua no seu computador. Salve uma versão nova e publique essa.',
+    pastasMantidas_other:
+      'As pastas {{pastas}} não foram limpas e continuam no seu computador. Salve uma versão nova e publique essa.',
     bloqueados_one:
       '{{count}} mod da CurseForge não pode ser baixado automaticamente pelos jogadores.',
     bloqueados_other:

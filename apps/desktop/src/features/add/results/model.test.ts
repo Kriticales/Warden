@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { FABRIC_API, LITHIUM, MODMENU, SODIUM } from '../add.fixtures';
-import { nextNameSort, readViewMode, saveViewMode, shownItems, sortByName } from './model';
+import { FABRIC_API, LITHIUM, makeResult, MODMENU, ref, SODIUM } from '../add.fixtures';
+import {
+  nextNameSort,
+  readViewMode,
+  saveViewMode,
+  shownItems,
+  sortByName,
+  withoutProjects,
+} from './model';
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -33,6 +40,17 @@ describe('resultados: modo, o que aparece e a ordem pelo nome', () => {
     expect(() => {
       saveViewMode('cartoes', broken);
     }).not.toThrow();
+  });
+
+  it('o que entrou sai dos marcados, por qualquer das fontes dele', () => {
+    const both = makeResult({
+      title: 'JEI',
+      sources: [ref('u6dRKJwZ'), ref('238222', { source: 'curseforge' })],
+    });
+    const selected = new Map([both, MODMENU].map((result) => [result.key, result]));
+    const kept = withoutProjects(selected, new Set(['curseforge:238222', 'local:mods/x.jar']));
+    expect([...kept.values()]).toEqual([MODMENU]);
+    expect(withoutProjects(selected, new Set(['modrinth:outro']))).toBe(selected);
   });
 
   it('bibliotecas escondidas à parte; o que já está no pack some só quando pedido', () => {

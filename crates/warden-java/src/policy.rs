@@ -269,7 +269,8 @@ const fn source_rank(source: RuntimeSource) -> u8 {
 }
 
 /// O Java escolhido pelo usuário: o mesmo id ou, se ele foi trocado por uma atualização e
-/// removido, o mais novo da mesma fonte e do mesmo major.
+/// removido, o mais novo da mesma fonte e do mesmo major. Sem outro da mesma fonte, vale o
+/// Temurin do mesmo major: é por ele que a atualização troca o Java da Mojang.
 fn resolve_user_choice<'a>(
     id: &RuntimeId,
     installed: &'a [InstalledRuntime],
@@ -278,22 +279,54 @@ fn resolve_user_choice<'a>(
         return Some(runtime);
     }
     let (source, major) = id.source_and_major()?;
-    installed
-        .iter()
-        .filter(|runtime| runtime.source == source && runtime.version.major == major)
-        .max_by(|a, b| a.version.cmp(&b.version))
+    let newest_from = |source: RuntimeSource| {
+        installed
+            .iter()
+            .filter(|runtime| runtime.source == source && runtime.version.major == major)
+            .max_by(|a, b| a.version.cmp(&b.version))
+    };
+    newest_from(source).or_else(|| newest_from(RuntimeSource::Temurin))
 }
 
-/// Escolha completa: aplica a política e acha o Java instalado.
+/// O que acompanha a escolha do usuário numa versão que a política não sabe decidir. O major
+/// mais novo, sem faixa, não explica nada de errado na interface; quem vale é a escolha.
+fn undecided(minecraft: &str, table: &CompatibilityTable) -> JavaDecision {
+    let newest_major = table.newest_major();
+    JavaDecision {
+        requirement: JavaRequirement {
+            major: newest_major,
+            max_update: None,
+        },
+        reason: JavaChoiceReason::NewestAvailable,
+        rule_id: None,
+        range_label: None,
+        explanation: format!(
+            "A tabela do Warden não tem o Minecraft {minecraft}; vale o Java escolhido por você."
+        ),
+        newest_major,
+        version_json_major: None,
+    }
+}
+
+/// Escolha completa: aplica a política e acha o Java instalado. Fora da tabela, a escolha do
+/// usuário vale; sem ela (ou com um Java que não está instalado), o erro de [`decide`] sobe.
 pub fn choose(
     request: &JavaChoiceRequest,
     table: &CompatibilityTable,
     installed: &[InstalledRuntime],
 ) -> Result<JavaChoice> {
-    let automatic = decide(request, table)?;
-    if let Some(id) = &request.user_choice
-        && let Some(runtime) = resolve_user_choice(id, installed)
-    {
+    let chosen = request
+        .user_choice
+        .as_ref()
+        .and_then(|id| resolve_user_choice(id, installed));
+    let automatic = match decide(request, table) {
+        // A escolha do usuário é a primeira regra: vale mesmo sem decisão automática.
+        Err(Error::VersionRequirementUnknown { .. }) if chosen.is_some() => {
+            undecided(&request.minecraft, table)
+        }
+        decision => decision?,
+    };
+    if let Some(runtime) = chosen {
         return Ok(JavaChoice {
             major: runtime.version.major,
             max_update: None,

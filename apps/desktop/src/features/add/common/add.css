@@ -159,9 +159,9 @@
   box-shadow: inset 0 0 0 1px var(--color-border-strong);
 }
 
-/* Lista: a tabela densa. */
+/* Lista: a tabela densa. O nome do mod leva mais espaço que o resumo. */
 .tbl {
-  --tcols: 18px minmax(220px, 1.25fr) minmax(0, 2fr) 72px 92px 40px 132px;
+  --tcols: 18px minmax(220px, 1.6fr) minmax(0, 1.4fr) 72px 92px 40px 132px;
 }
 .trow {
   display: grid;
@@ -264,8 +264,10 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* O autor ocupa só o que sobra do nome do mod: o nome não perde nem uma fração de pixel (que já
+   bastaria para as reticências) enquanto o autor ainda tiver o que ceder. */
 .tname__a {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 36px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -647,6 +649,12 @@
   text-transform: uppercase;
   color: var(--color-text-3);
 }
+/* Filtros de três opções: cada botão tem a largura do próprio texto e as três dividem a sobra. Em
+   partes iguais, "CurseForge" não cabia na dela. */
+.side .segmented--full button {
+  flex: 1 1 auto;
+  padding: 0 var(--space-1);
+}
 .fchecks {
   display: flex;
   flex-direction: column;
@@ -743,11 +751,18 @@
   .add-page--detail {
     --add-side: 340px;
   }
+  /* Sem o resumo e com as colunas mais juntas, a linha cabe em 1024 px mesmo com o detalhe aberto. */
   .tbl {
-    --tcols: 18px minmax(200px, 1fr) 0 72px 92px 40px 128px;
+    --tcols: 18px minmax(0, 1fr) 72px 88px 40px 128px;
   }
   .tbl .tsum {
-    visibility: hidden;
+    display: none;
+  }
+  .trow {
+    column-gap: var(--space-2);
+  }
+  .tname__a {
+    min-width: 0;
   }
   .addsearch__kind {
     display: none !important;

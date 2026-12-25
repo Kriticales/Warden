@@ -77,6 +77,7 @@ export const teste = {
     java: 'Java',
     javaAuto: '{{major}} (automático)',
     javaEscolhido: '{{major}} (escolhido em Ajustes)',
+    javaErro: 'Não foi possível descobrir',
     memoria: 'Memória',
     memoriaAuto: 'Automática, pela quantidade de mods',
     memoriaGb: '{{gb}} GB',

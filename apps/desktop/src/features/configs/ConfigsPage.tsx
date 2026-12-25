@@ -17,11 +17,16 @@
  *
  * O arquivo, a vista e a linha moram na URL (`arquivo`, `origem`, `linha`). Com alterações não
  * salvas, qualquer saída (outro arquivo, outra vista, outra seção, fechar o app) pede
- * confirmação: Salvar e continuar, Descartar ou Continuar editando.
+ * confirmação: Salvar e continuar, Descartar ou Continuar editando. Fechar o app passa por
+ * `closing.ts`.
+ *
+ * Com alterações não salvas, a releitura do disco nunca troca o editor por outra coisa: ele fica
+ * com a vista e a origem em que foi aberto (`Editing`), mesmo que a lista ou o arquivo não possam
+ * ser relidos (uma faixa avisa) ou que o arquivo passe a existir em outro lugar.
  */
 import { useBlocker } from '@tanstack/react-router';
 import { PanelRight, RotateCcw } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EmptyState } from '../../components/common/EmptyState';
@@ -33,15 +38,24 @@ import {
   AlertDialogContent,
 } from '../../components/ui/alert-dialog';
 import { Button } from '../../components/ui/button';
-import type { ConfigOrigin, PackId } from '../../lib/ipc/bindings';
+import { showToast } from '../../components/ui/toast';
+import type {
+  ConfigComparison,
+  ConfigContent,
+  ConfigOrigin,
+  PackId,
+  PlacedConfig,
+} from '../../lib/ipc/bindings';
 import { cn } from '../../lib/cn';
 import { usePack } from '../packs/api';
 import { useSettings } from '../settings/api';
 import { useConfigFile } from './api';
+import { useCloseGuard } from './closing';
 import type { LineRequest } from './components/CodeEditor';
-import { ConfigEditor, type EditorGuard } from './components/ConfigEditor';
+import { ConfigEditor, type EditorGuard, type EditorPackDiff } from './components/ConfigEditor';
+import type { RefusedField } from './form/ConfigForm';
 import { ChangedFilter } from './form/defaults/ChangedFilter';
-import { usePlaceActions } from './places/actions';
+import { usePlaceActions, type PlaceActions } from './places/actions';
 import { useConfigCompare, useConfigOverview } from './places/api';
 import { CompareView } from './places/CompareView';
 import { DetailsPanel } from './places/DetailsPanel';
@@ -93,11 +107,55 @@ const DETAILS_ID = 'cfgx-det';
 // Aberto de começo só quando cabe ao lado do editor (o esboço aprovado tem 1440 px).
 const remembered: { details: boolean | null } = { details: null };
 
+/** O arquivo com alterações não salvas e onde o editor o abriu. */
+interface Editing {
+  path: string;
+  view: View;
+  origin: ConfigOrigin;
+}
+
 const VIEWS: { view: View; label: 'pack' | 'test' | 'compare' }[] = [
   { view: 'pack', label: 'pack' },
   { view: 'test', label: 'test' },
   { view: 'compare', label: 'compare' },
 ];
+
+/**
+ * As diferenças do arquivo aberto com o outro lado. É o mesmo objeto enquanto elas não mudam: o
+ * formulário refaz as linhas diferentes quando ele muda.
+ */
+function usePackDiff(
+  file: PlacedConfig | undefined,
+  comparison: ConfigComparison | undefined,
+  origin: ConfigOrigin,
+  { busy, bring }: PlaceActions,
+): EditorPackDiff | null {
+  const path = file?.place === 'pack' && file.differs ? file.path : null;
+  const latestBring = useRef(bring);
+  useEffect(() => {
+    latestBring.current = bring;
+  });
+  return useMemo(() => {
+    if (path === null || !comparison) return null;
+    const inTest = origin === 'instance';
+    if (!comparison.byKey) {
+      return inTest ? { keys: new Map(), side: 'test', packText: comparison.packText } : null;
+    }
+    return {
+      keys: new Map(comparison.keys.map((key) => [key.key, key])),
+      side: inTest ? 'test' : 'pack',
+      packText: comparison.packText,
+      busyKey: busy?.startsWith(`${path}|`) ? busy.slice(path.length + 1) : null,
+      ...(inTest
+        ? {
+            onBring: (key: string) => {
+              latestBring.current(path, [key]);
+            },
+          }
+        : {}),
+    };
+  }, [path, comparison, origin, busy]);
+}
 
 export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const { t } = useTranslation('configs');
@@ -105,10 +163,20 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const settings = useSettings();
   const overview = useConfigOverview(packId);
   const testAvailable = overview.data?.testAvailable ?? false;
-  const view = viewOf(search.origem, testAvailable, search.arquivo !== undefined);
   const path = search.arquivo ?? null;
   const placed = byPath(overview.data?.files, path);
-  const origin: ConfigOrigin = editorOrigin(view, placed);
+  // Com alterações não salvas, a vista e a origem só mudam por escolha da pessoa (que passa pela
+  // guarda de saída), nunca porque a releitura achou o arquivo em outro lugar.
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const dirty = editing !== null;
+  const held =
+    editing !== null &&
+    editing.path === path &&
+    (search.origem === undefined || search.origem === paramOf(editing.view))
+      ? editing
+      : null;
+  const view = held?.view ?? viewOf(search.origem, testAvailable, search.arquivo !== undefined);
+  const origin: ConfigOrigin = held?.origin ?? editorOrigin(view, placed);
   const file = useConfigFile(packId, origin, path);
   const compareWanted = placed?.place === 'pack' && placed.inTest && placed.differs;
   const comparison = useConfigCompare(packId, path, compareWanted);
@@ -123,12 +191,16 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const [showDetails, setShowDetails] = useState(
     () => remembered.details ?? window.innerWidth >= DETAILS_MIN_WIDTH,
   );
-  // Cada clique num resultado é um pedido novo, mesmo para a mesma linha.
-  const [lineRequest, setLineRequest] = useState(0);
+  // Cada linha que chega pela URL é um pedido novo. O número muda junto com ela, e não no clique:
+  // a URL só muda depois, e o editor atenderia o pedido novo com a linha antiga.
+  const [asked, setAsked] = useState({ path, line: search.linha, request: 0 });
+  if (asked.path !== path || asked.line !== search.linha) {
+    setAsked({ path, line: search.linha, request: asked.request + 1 });
+  }
   const searching = resultsOpen && searchText.trim() !== '';
   const searchOrigin: ConfigOrigin = view === 'pack' || !testAvailable ? 'pack' : 'instance';
   const goTo: LineRequest | null =
-    search.linha === undefined ? null : { line: search.linha, request: lineRequest };
+    asked.line === undefined ? null : { line: asked.line, request: asked.request };
 
   // "Mudou do padrão": os arquivos com alguma chave diferente do padrão (pelo índice da busca).
   const changed = useConfigSearch(packId, searchOrigin, '', null, true, true);
@@ -139,11 +211,18 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
 
   // As alterações não salvas do editor aberto; a referência é para a guarda ler o valor atual.
   const guard = useRef<EditorGuard | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const onGuard = useCallback((next: EditorGuard | null) => {
-    guard.current = next;
-    setDirty(next?.dirty ?? false);
-  }, []);
+  // Onde está o editor que está na tela, para a guarda saber o que manter.
+  const shown = useRef<Editing | null>(null);
+  useEffect(() => {
+    shown.current = path === null ? null : { path, view, origin };
+  }, [path, view, origin]);
+  const onGuard = useCallback(
+    (next: EditorGuard | null) => {
+      guard.current = next;
+      setEditing(next?.dirty ? shown.current : null);
+    },
+    [setEditing],
+  );
 
   // Sem `origem` na URL vale a vista calculada: escolher outra linha do mesmo arquivo não é
   // trocar de vista.
@@ -160,6 +239,59 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     enableBeforeUnload: () => guard.current?.dirty ?? false,
     withResolver: true,
   });
+
+  // Fechar o app com alterações não salvas: a mesma pergunta, e a janela só fecha depois dela.
+  const [closing, setClosing] = useState(false);
+  // Enquanto grava, a pergunta fica aberta e ocupada: ninguém digita no meio (o que viesse depois
+  // do texto enviado se perderia), e outro pedido de sair não conta.
+  const [savingToLeave, setSavingToLeave] = useState(false);
+  const closeWindow = useCloseGuard(dirty, () => {
+    if (!savingToLeave) setClosing(true);
+  });
+  const stay = () => {
+    setClosing(false);
+    blocker.reset?.();
+  };
+  // A saída que a pergunta segura pode mudar durante a gravação (o botão Voltar do mouse).
+  const latestStay = useRef(stay);
+  useEffect(() => {
+    latestStay.current = stay;
+  });
+  const discardAndLeave = () => {
+    // O editor pode continuar na tela: a outra vista mostra o mesmo arquivo do pack, ou a pessoa
+    // desiste de fechar com o jogo aberto. O descarte vale antes de seguir.
+    guard.current?.discard();
+    if (!closing) {
+      blocker.proceed?.();
+      return;
+    }
+    stay();
+    void closeWindow();
+  };
+  // O campo recusado por "Salvar e continuar" ou "Salvar e fechar": o foco vai para ele quando a
+  // pergunta fecha (antes disso, ela prende o foco).
+  const refusedField = useRef<RefusedField | null>(null);
+  const saveAndLeave = async () => {
+    refusedField.current = null;
+    setSavingToLeave(true);
+    let saved: boolean;
+    try {
+      saved =
+        (await guard.current?.save((field) => {
+          refusedField.current = field;
+          showToast({ kind: 'warn', title: t('sair.valorRecusado', { campo: field.name }) });
+        })) ?? true;
+    } finally {
+      setSavingToLeave(false);
+    }
+    if (saved && !closing) {
+      blocker.proceed?.();
+      return;
+    }
+    // A pergunta sai da frente: do erro da gravação, no editor, ou da pergunta do jogo aberto.
+    latestStay.current();
+    if (saved) await closeWindow();
+  };
 
   const files = overview.data?.files ?? [];
   const filtered = filterFiles(files, {
@@ -222,30 +354,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   };
 
   const perKeys = (comparison.data?.keys ?? []).filter((key) => key.perKey).map((key) => key.key);
-  const packDiff =
-    placed?.place === 'pack' && placed.differs && comparison.data?.byKey
-      ? {
-          keys: new Map(comparison.data.keys.map((key) => [key.key, key])),
-          side: origin === 'instance' ? ('test' as const) : ('pack' as const),
-          packText: comparison.data.packText,
-          busyKey: actions.busy?.startsWith(`${placed.path}|`)
-            ? actions.busy.slice(placed.path.length + 1)
-            : null,
-          ...(origin === 'instance'
-            ? {
-                onBring: (key: string) => {
-                  actions.bring(placed.path, [key]);
-                },
-              }
-            : {}),
-        }
-      : placed?.place === 'pack' && placed.differs && comparison.data && origin === 'instance'
-        ? {
-            keys: new Map(),
-            side: 'test' as const,
-            packText: comparison.data.packText,
-          }
-        : null;
+  const packDiff = usePackDiff(placed, comparison.data, origin, actions);
 
   const detailsButton = placed ? (
     <Button
@@ -265,8 +374,71 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   // `compareMode` já garante o arquivo; o TypeScript não acompanha.
   const compared = compareMode ? placed : undefined;
 
+  // Só com alterações não salvas: a releitura falhou, mas o que foi digitado continua no editor.
+  const rereadError = !held
+    ? null
+    : file.isError
+      ? { title: t('releitura.arquivo'), error: file.error }
+      : overview.isError
+        ? { title: t('releitura.lista'), error: overview.error }
+        : null;
+
+  const editorOf = (content: ConfigContent) => (
+    <ConfigEditor
+      key={`${origin}:${content.path}`}
+      packId={packId}
+      origin={origin}
+      file={content}
+      loader={pack.data?.loader ?? null}
+      minecraft={pack.data?.minecraft ?? null}
+      showDiff={settings.data?.configDiffBeforeSave ?? true}
+      onGuard={onGuard}
+      goTo={goTo}
+      addon={scriptAddon}
+      headActions={detailsButton}
+      title={friendly ? t(`pessoal.nomes.${friendly}`) : undefined}
+      packDiff={packDiff}
+      band={
+        <>
+          {rereadError ? (
+            <div className="cfg-editor__notice">
+              <ErrorPanel
+                compact
+                title={rereadError.title}
+                error={rereadError.error}
+                onRetry={() => {
+                  void overview.refetch();
+                  void file.refetch();
+                }}
+              />
+            </div>
+          ) : null}
+          {view === 'compare' && placed && placed.place !== 'pack' ? (
+            <div className="band band--own" role="note">
+              <span className="band__t">{t('comparar.soVale')}</span>
+            </div>
+          ) : null}
+          {placed ? (
+            <EditorBand
+              file={placed}
+              view={view}
+              testAvailable={testAvailable}
+              perKeys={perKeys}
+              actions={actions}
+              onShowTest={() => {
+                go('test');
+              }}
+            />
+          ) : null}
+        </>
+      }
+    />
+  );
+
   let main;
-  if (overview.isPending) {
+  if (held && file.data) {
+    main = editorOf(file.data);
+  } else if (overview.isPending) {
     main = <LoadingState label={t('carregando')} />;
   } else if (overview.isError) {
     main = (
@@ -348,44 +520,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       />
     );
   } else {
-    main = (
-      <ConfigEditor
-        key={`${origin}:${file.data.path}`}
-        packId={packId}
-        origin={origin}
-        file={file.data}
-        loader={pack.data?.loader ?? null}
-        minecraft={pack.data?.minecraft ?? null}
-        showDiff={settings.data?.configDiffBeforeSave ?? true}
-        onGuard={onGuard}
-        goTo={goTo}
-        addon={scriptAddon}
-        headActions={detailsButton}
-        title={friendly ? t(`pessoal.nomes.${friendly}`) : undefined}
-        packDiff={packDiff}
-        band={
-          <>
-            {view === 'compare' && placed && placed.place !== 'pack' ? (
-              <div className="band band--own" role="note">
-                <span className="band__t">{t('comparar.soVale')}</span>
-              </div>
-            ) : null}
-            {placed ? (
-              <EditorBand
-                file={placed}
-                view={view}
-                testAvailable={testAvailable}
-                perKeys={perKeys}
-                actions={actions}
-                onShowTest={() => {
-                  go('test');
-                }}
-              />
-            ) : null}
-          </>
-        }
-      />
-    );
+    main = editorOf(file.data);
   }
 
   return (
@@ -491,7 +626,10 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               query={searchText}
               onOpen={(nextPath, line) => {
                 setResultsOpen(false);
-                setLineRequest((count) => count + 1);
+                // O resultado que já está na URL: ela não muda, então o pedido novo nasce aqui.
+                if (nextPath === path && line === search.linha) {
+                  setAsked({ path, line, request: asked.request + 1 });
+                }
                 select(nextPath, line);
               }}
               onClear={clearSearch}
@@ -543,37 +681,41 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       {actions.dialogs}
 
       <AlertDialog
-        open={blocker.status === 'blocked'}
+        open={closing || blocker.status === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
+          if (!open && !savingToLeave) stay();
         }}
       >
         <AlertDialogContent
           title={t('sair.titulo')}
           description={t('sair.texto', { arquivo: path ?? '' })}
+          focusOnClose={() => {
+            const field = refusedField.current;
+            refusedField.current = null;
+            return field?.input() ?? null;
+          }}
           footer={
             <>
               <AlertDialogCancel asChild>
-                <Button variant="ghost">{t('sair.ficar')}</Button>
+                <Button variant="ghost" disabled={savingToLeave}>
+                  {t('sair.ficar')}
+                </Button>
               </AlertDialogCancel>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  blocker.proceed?.();
-                }}
-              >
+              <Button variant="danger" disabled={savingToLeave} onClick={discardAndLeave}>
                 {t('sair.descartar')}
               </Button>
               <Button
                 variant="primary"
+                loading={savingToLeave}
                 onClick={() => {
-                  void (guard.current?.save() ?? Promise.resolve(true)).then((saved) => {
-                    if (saved) blocker.proceed?.();
-                    else blocker.reset?.();
-                  });
+                  void saveAndLeave();
                 }}
               >
-                {t('sair.salvar')}
+                {savingToLeave
+                  ? t('editor.salvando')
+                  : closing
+                    ? t('sair.salvarFechar')
+                    : t('sair.salvar')}
               </Button>
             </>
           }

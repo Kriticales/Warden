@@ -350,6 +350,27 @@ describe('menu ▾ e instância de teste', () => {
     expect(await screen.findByText('2 mundos de teste apagados.')).toBeDefined();
   });
 
+  it('"Recriar instância de teste…" avisa que somem o histórico e a busca do culpado pausada', async () => {
+    const { url } = editorBackend({
+      handlers: {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+      },
+    });
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    const item = await screen.findByRole('menuitem', { name: /Recriar instância de teste/ });
+    await waitFor(() => {
+      expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    });
+    await user.click(item);
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Recriar a instância de teste?',
+    });
+    expect(dialog.textContent).toContain('o histórico de testes e travamentos');
+    expect(dialog.textContent).toContain('a busca do culpado pausada');
+  });
+
   it('sem instância, as ações da instância ficam indisponíveis e dizem por quê', async () => {
     const { url } = editorBackend();
     await openPack(url);
@@ -399,6 +420,128 @@ describe('tela do teste sem testes', () => {
     ).toBeDefined();
     expect(
       screen.getByText('Os testes deste pack aparecem aqui depois do primeiro.'),
+    ).toBeDefined();
+  });
+});
+
+describe('tela do teste quando não dá para ler os dados', () => {
+  it('falha ao ler os testes gravados: mostra o erro uma vez, sem dizer que o pack nunca foi testado; tentar de novo lê outra vez', async () => {
+    let broken = true;
+    const { url } = editorBackend({
+      handlers: {
+        test_sessions_list: () => (broken ? ipcError(makeAppError()) : []),
+      },
+    });
+    renderApp(`${url}/teste`);
+    expect(
+      (await screen.findAllByText('Não foi possível ler os testes anteriores.')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Este pack ainda não foi testado')).toBeNull();
+    // Um painel só: `getByRole` reprova com dois.
+    const retry = screen.getByRole('button', { name: 'Tentar de novo' });
+
+    broken = false;
+    await userEvent.setup().click(retry);
+    expect(
+      await screen.findByRole('heading', { name: 'Este pack ainda não foi testado' }),
+    ).toBeDefined();
+    expect(screen.queryByText('Não foi possível ler os testes anteriores.')).toBeNull();
+  });
+
+  it('a releitura falha com a sessão já na tela: a sessão continua', async () => {
+    const session = makeSession();
+    let broken = false;
+    const { backend, row, url } = editorBackend({
+      handlers: {
+        test_sessions_list: () => (broken ? ipcError(makeAppError()) : [session]),
+        test_session_get: () => makeSessionView(session),
+      },
+    });
+    renderApp(`${url}/teste`);
+    await screen.findByRole('heading', { level: 1, name: 'O jogo fechou normalmente' });
+    broken = true;
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'exited'));
+    });
+    expect(await screen.findByText('Não foi possível ler os testes anteriores.')).toBeDefined();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'O jogo fechou normalmente' }),
+    ).toBeDefined();
+  });
+
+  it('falha ao escolher o Java: "Este teste" diz que não conseguiu, em vez de esperar para sempre', async () => {
+    const { url } = withGame('preparing', { java_choice: () => ipcError(makeAppError()) });
+    renderApp(`${url}/teste`);
+    const panel = await screen.findByRole('complementary', { name: 'Este teste' });
+    expect(await within(panel).findByText('Não foi possível descobrir')).toBeDefined();
+  });
+});
+
+describe('busca do culpado em andamento', () => {
+  it('abrir uma sessão gravada mostra o resultado dela, sem inventar um teste em preparação', async () => {
+    const session = makeSession();
+    const { backend, row, url } = withGame('bisecting', {
+      test_sessions_list: () => [session],
+      test_session_get: () => makeSessionView(session),
+      test_live_console: () => [],
+    });
+    renderApp(`${url}/teste?sessao=${session.id}`);
+    await screen.findByRole('button', { name: /Buscando o culpado/ }, { timeout: 10_000 });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'O jogo fechou normalmente' }),
+    ).toBeDefined();
+    expect(backend.callsOf('test_live_console')).toHaveLength(0);
+    expect(useTestStore.getState().runs[row.id]).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull();
+  });
+
+  it('linhas de console que chegam depois de a busca começar não viram um teste', () => {
+    const packId = '01J9ZQ0000000000000000BUSCA' as PackId;
+    useTestStore.setState({ game: makeGame(packId, 'bisecting') });
+    useTestStore.getState().adoptLiveConsole(packId, []);
+    expect(useTestStore.getState().runs[packId]).toBeUndefined();
+  });
+
+  it('o aviso "O pack mudou" do cabeçalho leva à tela da busca', async () => {
+    const setup = withGame('bisecting', { bisect_get: () => null });
+    await openPack(setup.url);
+    await within(header()).findByRole('button', { name: /Buscando o culpado/ });
+    await act(async () => {
+      await setup.backend.emit('pack-changed', { packId: setup.row.id, areas: ['inventory'] });
+    });
+    await userEvent
+      .setup()
+      .click(await within(header()).findByRole('button', { name: /O pack mudou desde/ }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Buscando o mod culpado' }),
+    ).toBeDefined();
+  });
+
+  it('teste recusado porque a busca está aberta: "Ir para o teste" leva à tela da busca', async () => {
+    let packId = '';
+    const { backend, row, url } = editorBackend({
+      handlers: {
+        bisect_get: () => null,
+        test_start: () =>
+          ipcError(
+            makeAppError(
+              { domain: 'app', code: 'GAME_ALREADY_RUNNING' },
+              { params: { packId, packName: 'Vale Sereno' } },
+            ),
+          ),
+      },
+    });
+    packId = row.id;
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Testar' }));
+    const go = await screen.findByRole('button', { name: 'Ir para o teste' });
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'bisecting'));
+    });
+    await user.click(go);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Buscando o mod culpado' }),
     ).toBeDefined();
   });
 });

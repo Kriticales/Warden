@@ -7,6 +7,10 @@
 //!   impede (mod da CurseForge bloqueado para terceiros).
 //! - [`export_format`]: gera o arquivo com as escolhas da pessoa, valida e só então grava no
 //!   destino.
+//! - As duas são a soma de uma etapa que lê o pack, sem rede ([`read_source`] e
+//!   [`stage_format`]), e outra que consulta as lojas e não volta ao pack
+//!   ([`analyze_format_files`] e [`finish_format`]): a rede fica fora da trava do pack
+//!   (ADR-0078).
 //! - [`validate_mrpack`], [`validate_curseforge`] e [`read_mrpack`]: o validador reaproveitado
 //!   pela E-04 e pela importação (P1-19).
 
@@ -14,10 +18,10 @@ mod model;
 mod plan;
 mod validate;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use secrecy::SecretString;
 use warden_core::{CancellationToken, DomainError as _};
@@ -35,9 +39,7 @@ pub use validate::{
     validate_mrpack,
 };
 
-use crate::native::{
-    ExportSource, SourceReader, check_destination, err, indexed_files, prepare_stage,
-};
+use crate::native::{ExportSource, Staged, check_destination, err, prepare_stage, read_source};
 use crate::{Error, ExportErrorCode, Result};
 
 /// Tamanho máximo do texto da versão digitada.
@@ -52,9 +54,18 @@ pub async fn analyze_format(
     lookups: &Lookups<'_>,
     cancel: &CancellationToken,
 ) -> Result<FormatAnalysis> {
-    let reader = SourceReader::open(root, source)?;
-    let files = indexed_files(&reader)?;
-    Ok(plan::plan(&files, format, lookups, cancel).await?.analysis)
+    analyze_format_files(&read_source(root, source)?, format, lookups, cancel).await
+}
+
+/// A análise a partir dos arquivos já lidos por [`read_source`]: consulta as lojas e não volta
+/// ao pack.
+pub async fn analyze_format_files(
+    files: &BTreeMap<String, Vec<u8>>,
+    format: LauncherFormat,
+    lookups: &Lookups<'_>,
+    cancel: &CancellationToken,
+) -> Result<FormatAnalysis> {
+    Ok(plan::plan(files, format, lookups, cancel).await?.analysis)
 }
 
 /// Tudo o que [`export_format`] precisa.
@@ -132,8 +143,7 @@ fn is_cancelled(cancel: &CancellationToken) -> Result<()> {
 
 /// Gera o `.mrpack` ou o zip da CurseForge, confere o arquivo e só então o grava em
 /// `destination`. O pack no Warden não muda: trocas de fonte e a `version` informada valem só
-/// para a cópia de staging.
-#[allow(clippy::too_many_lines)]
+/// para a cópia de staging. É [`stage_format`] seguida de [`finish_format`].
 pub async fn export_format(
     request: &FormatRequest<'_>,
     cancel: &CancellationToken,
@@ -149,9 +159,54 @@ pub async fn export_format(
         key,
         lookups,
     } = request;
+    let staged = stage_format(root, source, destination, staging_parent, packwiz, cancel).await?;
+    finish_format(staged, *format, choices, packwiz, *key, lookups, cancel).await
+}
+
+/// A cópia do pack pronta para virar um arquivo, com o destino já conferido. Apaga a pasta
+/// temporária ao sair de escopo.
+pub struct StagedFormat {
+    copy: Staged,
+    destination: PathBuf,
+    staging_parent: PathBuf,
+}
+
+/// Confere o destino e copia o pack para `staging_parent`. Só disco: é a etapa que precisa da
+/// trava do pack.
+pub async fn stage_format(
+    root: &Path,
+    source: &ExportSource,
+    destination: &Path,
+    staging_parent: &Path,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<StagedFormat> {
     check_destination(root, destination, false)?;
-    let staged = prepare_stage(root, source, staging_parent, packwiz, cancel).await?;
-    let plan = plan::plan(&staged.files, *format, lookups, cancel).await?;
+    Ok(StagedFormat {
+        copy: prepare_stage(root, source, staging_parent, packwiz, cancel).await?,
+        destination: destination.to_path_buf(),
+        staging_parent: staging_parent.to_path_buf(),
+    })
+}
+
+/// Consulta as lojas, gera o arquivo a partir da cópia, confere e grava no destino. Não volta
+/// ao pack: mudá-lo nesse meio-tempo não muda o arquivo.
+#[allow(clippy::too_many_lines)]
+pub async fn finish_format(
+    staged: StagedFormat,
+    format: LauncherFormat,
+    choices: &FormatChoices,
+    packwiz: &Packwiz,
+    key: Option<&SecretString>,
+    lookups: &Lookups<'_>,
+    cancel: &CancellationToken,
+) -> Result<FormatExportResult> {
+    let StagedFormat {
+        copy,
+        destination,
+        staging_parent,
+    } = staged;
+    let plan = plan::plan(&copy.files, format, lookups, cancel).await?;
 
     let version = match &plan.analysis.version {
         Some(version) => version.clone(),
@@ -213,7 +268,7 @@ pub async fn export_format(
         .with_param("count", embeds.len().to_string()));
     }
 
-    let stage = staged.dir.path();
+    let stage = copy.dir.path();
     for path in &swap_set {
         let (Some(target), Some(old)) = (
             plan.swaps.get(*path),
@@ -244,13 +299,13 @@ pub async fn export_format(
     }
     is_cancelled(cancel)?;
 
-    fs::create_dir_all(staging_parent).map_err(err)?;
+    fs::create_dir_all(&staging_parent).map_err(err)?;
     let out_dir = tempfile::Builder::new()
         .prefix("export-out-")
-        .tempdir_in(staging_parent)
+        .tempdir_in(&staging_parent)
         .map_err(err)?;
     let output = out_dir.path().join(format!("pack.{}", format.extension()));
-    let needs_key = *format == LauncherFormat::Mrpack
+    let needs_key = format == LauncherFormat::Mrpack
         && embeds.iter().any(|embed| {
             plan.contents
                 .mods
@@ -307,9 +362,9 @@ pub async fn export_format(
         expected_references,
         allowed_overrides.len(),
     )?;
-    let bytes = copy_new(&output, destination)?;
+    let bytes = copy_new(&output, &destination)?;
     Ok(FormatExportResult {
-        path: destination.to_path_buf(),
+        path: destination,
         bytes,
         swapped: swap_set.len(),
         validation,

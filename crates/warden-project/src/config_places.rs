@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 use warden_configs::{ConfigDocument, ConfigEdit, ConfigFormat, ConfigValue, SemanticChange};
@@ -34,6 +35,9 @@ use crate::{Error, ProjectErrorCode as Code, Result};
 
 /// Acima disso (linhas × linhas), as linhas diferentes são contadas pela posição.
 const MAX_LINE_DIFF_CELLS: usize = 4_000_000;
+
+/// A partir de quantas configs nos dois lados a comparação se divide entre threads.
+const PARALLEL_FROM: usize = 64;
 
 /// Grupo de uma config na seção.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
@@ -214,6 +218,71 @@ fn differences(path: &str, pack: &[u8], test: &[u8]) -> (u32, bool) {
     }
 }
 
+/// Lê os dois lados de uma config da lista e conta as [`differences`]. Um lado que sumiu depois
+/// da listagem conta como igual (não há o que comparar). Um lado que não se lê (preso por outro
+/// programa, sem permissão) não derruba a lista: conta como diferente, sem contar, e abrir a
+/// comparação ([`compare_places`]) mostra o erro.
+fn place_differences(pack_root: &Path, game_dir: &Path, path: &str) -> (u32, bool) {
+    let sides = read_optional(&pack_root.join(path))
+        .and_then(|pack| Ok((pack, read_optional(&game_dir.join(path))?)));
+    match sides {
+        Ok((Some(pack), Some(test))) => differences(path, &pack, &test),
+        Ok(_) => (0, true),
+        Err(error) => {
+            tracing::debug!(%error, path, "config que não se lê: fica como diferente na lista");
+            (1, false)
+        }
+    }
+}
+
+/// Compara cada config de `paths` uma vez (`compare`) e devolve os resultados na mesma ordem.
+/// Com mais de um leitor (`workers`), cada um pega a próxima config da fila: uma config grande
+/// não segura as outras, e só um par por leitor fica na memória.
+fn compare_all(
+    paths: &[&str],
+    workers: usize,
+    compare: impl Fn(&str) -> (u32, bool) + Sync,
+) -> Vec<(u32, bool)> {
+    if workers <= 1 {
+        return paths.iter().map(|path| compare(path)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut slots: Vec<Option<(u32, bool)>> = vec![None; paths.len()];
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let position = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = paths.get(position) else {
+                            break done;
+                        };
+                        done.push((position, compare(path)));
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            // Uma comparação não entra em pânico (QUALITY §2); se entrar, as configs daquele
+            // leitor ficam como diferentes, sem contar (abaixo), em vez de sumir da lista.
+            let done = handle.join().unwrap_or_else(|_| {
+                tracing::warn!("uma thread da comparação das configs parou");
+                Vec::new()
+            });
+            for (position, result) in done {
+                if let Some(slot) = slots.get_mut(position) {
+                    *slot = Some(result);
+                }
+            }
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.unwrap_or((1, false)))
+        .collect()
+}
+
 /// Se o arquivo pode estar no pack (pasta que o pack leva, fora do que o packwiz gerencia).
 /// Configs de mundo (`saves/<mundo>/serverconfig/`) não: vão para `defaultconfigs/` pelo "O que
 /// mudou durante o teste".
@@ -229,7 +298,8 @@ fn fits_pack(scope: &Scope, path: &str) -> bool {
 /// A lista juntada: o pack (`pack_root`), a instância (`game_dir`, a pasta do jogo) e as
 /// configs pessoais (`personal`).
 ///
-/// Erros: só os de disco da leitura dos arquivos que existem nos dois lados.
+/// Erros: só os da listagem das duas pastas. Um arquivo que não se lê não derruba a lista:
+/// aparece como diferente, sem contar.
 pub fn overview(
     pack_root: &Path,
     game_dir: &Path,
@@ -249,6 +319,30 @@ pub fn overview(
         .map(|file| (file.path.as_str(), file))
         .collect();
     let paths: BTreeSet<&str> = in_pack.keys().chain(in_test.keys()).copied().collect();
+
+    // O que se lê e compara: está nos dois lados, não é pessoal e não é binário nos dois.
+    let compared: Vec<&str> = paths
+        .iter()
+        .copied()
+        .filter(|path| {
+            !personal.contains(*path)
+                && matches!(
+                    (in_pack.get(path), in_test.get(path)),
+                    (Some(pack_file), Some(test_file)) if !pack_file.binary || !test_file.binary
+                )
+        })
+        .collect();
+    let workers = if compared.len() < PARALLEL_FROM {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .min(8)
+    };
+    let results = compare_all(&compared, workers, |path| {
+        place_differences(pack_root, game_dir, path)
+    });
+    let results: BTreeMap<&str, (u32, bool)> = compared.into_iter().zip(results).collect();
 
     let mut files = Vec::with_capacity(paths.len());
     let mut personal_in_pack = Vec::new();
@@ -270,19 +364,7 @@ pub fn overview(
         let Some(shown_file) = shown_file else {
             continue;
         };
-        let (differences, by_key) = match (pack_file, test_file) {
-            (Some(pack_file), Some(test_file))
-                if !is_personal && (!pack_file.binary || !test_file.binary) =>
-            {
-                let pack_bytes = read_optional(&pack_root.join(path))?;
-                let test_bytes = read_optional(&game_dir.join(path))?;
-                match (pack_bytes, test_bytes) {
-                    (Some(a), Some(b)) => differences(path, &a, &b),
-                    _ => (0, true),
-                }
-            }
-            _ => (0, true),
-        };
+        let (differences, by_key) = results.get(path).copied().unwrap_or((0, true));
         files.push(PlacedConfig {
             path: path.to_owned(),
             place,
@@ -553,6 +635,157 @@ mod tests {
         assert_eq!(jei.differences, 1);
     }
 
+    /// Impede a leitura de um arquivo, como um programa que o abre em modo exclusivo. Vale
+    /// enquanto o arquivo devolvido estiver aberto.
+    fn block_reading(path: &Path) -> fs::File {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            options.share_mode(0);
+        }
+        let file = options.open(path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        file
+    }
+
+    /// proj-busca-registro-5: um arquivo preso por outro programa não derruba a lista.
+    #[test]
+    #[allow(clippy::print_stderr)] // diz por que foi pulado
+    fn config_presa_por_outro_programa_nao_derruba_a_lista() {
+        let path = "config/crash_assistant/config.toml";
+        for in_pack in [false, true] {
+            let p = places();
+            let expected = overview(&p.pack, &p.game, &personal()).unwrap();
+            let blocked = if in_pack { &p.pack } else { &p.game }.join(path);
+            let held = block_reading(&blocked);
+            if fs::read(&blocked).is_ok() {
+                eprintln!("pulado: este usuário lê qualquer arquivo (root)");
+                return;
+            }
+            let view = overview(&p.pack, &p.game, &personal()).unwrap();
+            // O preso aparece como diferente, sem contar; o resto da lista não muda.
+            for (file, before) in view.files.iter().zip(&expected.files) {
+                if file.path == path {
+                    assert!(file.in_pack && file.in_test && file.differs && !file.by_key);
+                    assert_eq!(file.differences, 1);
+                } else {
+                    assert_eq!(file, before);
+                }
+            }
+            assert_eq!(view.files.len(), expected.files.len());
+            // Abrir a comparação dele mostra o erro de verdade.
+            assert_eq!(
+                compare_places(&p.pack, &p.game, path).unwrap_err().code,
+                Code::Internal
+            );
+            drop(held);
+        }
+    }
+
+    /// proj-busca-registro-4: as configs se dividem entre as threads, cada uma comparada uma vez
+    /// só, e o resultado sai na ordem pedida.
+    #[test]
+    fn muitas_configs_comparadas_ao_mesmo_tempo_uma_vez_cada() {
+        use std::sync::{Condvar, Mutex};
+        use std::time::Duration;
+
+        let paths: Vec<String> = (0..200).map(|n| format!("config/c{n:03}.toml")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let result_of = |path: &str| (u32::try_from(path.len()).unwrap(), path.contains('7'));
+        let seen = Mutex::new(Vec::new());
+        let arrived = Condvar::new();
+        let results = compare_all(&paths, 4, |path| {
+            let mut guard = seen.lock().unwrap();
+            guard.push(path.to_owned());
+            arrived.notify_all();
+            // A primeira só termina quando outra começa: em série, isso nunca acontece.
+            let (_guard, waited) = arrived
+                .wait_timeout_while(guard, Duration::from_secs(10), |seen| seen.len() < 2)
+                .unwrap();
+            assert!(!waited.timed_out(), "as configs foram comparadas em série");
+            result_of(path)
+        });
+        let expected: Vec<(u32, bool)> = paths.iter().map(|path| result_of(path)).collect();
+        assert_eq!(results, expected);
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort();
+        assert_eq!(seen, paths);
+    }
+
+    /// Uma comparação que entra em pânico não some com nenhuma config nem derruba a lista.
+    #[test]
+    fn comparacao_em_panico_fica_como_diferente_sem_contar() {
+        let paths: Vec<String> = (0..100).map(|n| format!("config/c{n:03}.toml")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let results = compare_all(&paths, 3, |path| {
+            assert!(path != "config/c050.toml", "pânico de propósito");
+            (0, true)
+        });
+        assert_eq!(results.len(), paths.len());
+        assert_eq!(results[50], (1, false));
+        assert!(
+            results
+                .iter()
+                .all(|result| matches!(result, (0, true) | (1, false)))
+        );
+    }
+
+    /// A lista de um pack grande (em paralelo) é a mesma de comparar arquivo por arquivo.
+    #[test]
+    fn lista_grande_igual_a_comparar_uma_por_uma() {
+        use std::fmt::Write as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (pack, game) = (dir.path().join("pack"), dir.path().join("minecraft"));
+        let count = PARALLEL_FROM * 2 + 5;
+        for n in 0..count {
+            // Iguais, com 1 a 4 chaves diferentes, texto (por linha) e binário de um lado só.
+            let (mut old, mut new) = (String::new(), String::new());
+            for key in 0..4 {
+                let _ = writeln!(old, "k{key} = 1");
+                let _ = writeln!(new, "k{key} = {}", if key < n % 5 { 2 } else { 1 });
+            }
+            let name = match n % 7 {
+                5 => format!("config/c{n:03}.txt"),
+                6 => {
+                    new.push('\0');
+                    format!("config/c{n:03}.dat")
+                }
+                _ => format!("config/c{n:03}.toml"),
+            };
+            write(&pack, &name, &old);
+            write(&game, &name, &new);
+        }
+        let view = overview(&pack, &game, &BTreeSet::new()).unwrap();
+        assert_eq!(view.files.len(), count);
+        let paths: Vec<&str> = view.files.iter().map(|file| file.path.as_str()).collect();
+        assert!(paths.is_sorted());
+        for file in &view.files {
+            assert_eq!(
+                (file.differences, file.by_key),
+                place_differences(&pack, &game, &file.path),
+                "{}",
+                file.path
+            );
+            assert_eq!(file.differs, file.differences > 0);
+        }
+        // As três formas de contar apareceram.
+        for expected in [(0, true), (4, true), (4, false), (1, false)] {
+            assert!(
+                view.files
+                    .iter()
+                    .any(|file| (file.differences, file.by_key) == expected),
+                "{expected:?}"
+            );
+        }
+    }
+
     #[test]
     fn sem_instancia_so_o_pack() {
         let p = places();
@@ -646,5 +879,22 @@ mod tests {
         assert_eq!(changed_lines("a\nb\nc", "a\nx\nc"), 1);
         assert_eq!(changed_lines("a\nb", "a\nb\nc\nd"), 2);
         assert_eq!(changed_lines("a\r\nb", "a\nb\n"), 1);
+    }
+
+    /// configs-4 (CA-T12-11): a lista do pack mantém as linhas e os comentários.
+    #[test]
+    fn trazer_uma_lista_muda_so_as_linhas_dos_itens() {
+        let pack = "l = [\n  \"a\", # do a\n  \"b\"\n]\nx = 1\n";
+        let test = "l = [\"a\", \"b\", \"c\"]\nx = 2\n";
+        let keys = ["l".to_owned()];
+        let path = "config/a.toml";
+        let brought = copy_keys(path, test.as_bytes(), pack.as_bytes(), &keys).unwrap();
+        assert_eq!(
+            String::from_utf8(brought.clone()).unwrap(),
+            "l = [\n  \"a\", # do a\n  \"b\",\n  \"c\"\n]\nx = 1\n"
+        );
+        // Voltar a chave devolve os mesmos bytes.
+        let back = copy_keys(path, pack.as_bytes(), &brought, &keys).unwrap();
+        assert_eq!(String::from_utf8(back).unwrap(), pack);
     }
 }

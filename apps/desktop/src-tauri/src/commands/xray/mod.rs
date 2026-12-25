@@ -79,7 +79,8 @@ pub(crate) async fn xray_mod_impl(
     let (root, inventory, loader) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
-        let inventory = warden_project::inventory::inventory(&root, Some(&state.modrinth))
+        // Sem o Modrinth: nada do que ele acrescenta é usado, e com a trava não há rede (ADR-0078).
+        let inventory = warden_project::inventory::inventory(&root, None)
             .await
             .map_err(|error| AppError::from_domain(&error))?;
         let loader = warden_project::meta::read_meta(&root)
@@ -180,8 +181,20 @@ impl PretestXray {
     /// Os jars do pack, as configs da instância, o cache e o último travamento.
     pub(crate) fn new(state: &AppState, pack_id: PackId, items: &[InventoryItem], root: &Path) -> Self {
         let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+        Self::in_game_dir(state, pack_id, items, root, &game_dir)
+    }
+
+    /// [`PretestXray::new`] com outra pasta do jogo (a instância limpa do "como o jogador
+    /// recebe").
+    pub(crate) fn in_game_dir(
+        state: &AppState,
+        pack_id: PackId,
+        items: &[InventoryItem],
+        root: &Path,
+        game_dir: &Path,
+    ) -> Self {
         Self {
-            jars: pack_jars(items, root, &game_dir),
+            jars: pack_jars(items, root, game_dir),
             config_dir: game_dir.join("config"),
             cache_dir: state.paths.cache_dir(),
             key: pack_id.to_string(),
