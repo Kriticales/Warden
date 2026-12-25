@@ -20,6 +20,7 @@ use warden_project::registry::PackRecord;
 
 use super::*;
 use crate::error::ErrorCode;
+use crate::lock_rule_tests::gate::{Answer, NetGate};
 use crate::state::tests::test_state;
 
 /// O `java` dos testes.
@@ -487,7 +488,7 @@ impl FileServer {
 }
 
 /// Metafile de um mod baixado do link dado.
-fn metafile(name: &str, filename: &str, url: &str, jar: &[u8]) -> String {
+pub(super) fn metafile(name: &str, filename: &str, url: &str, jar: &[u8]) -> String {
     format!(
         "name = \"{name}\"\nfilename = \"{filename}\"\nside = \"both\"\n\n[download]\n\
          url = \"{url}\"\nhash-format = \"sha256\"\nhash = \"{}\"\n",
@@ -1361,7 +1362,7 @@ fn sha1_hex(bytes: &[u8]) -> String {
 
 /// CurseForge simulada: o arquivo existe, mas o autor bloqueou o download por apps de
 /// terceiros (sem `downloadUrl`), e o projeto tem a página no site.
-async fn blocked_curseforge(
+pub(super) async fn blocked_curseforge(
     project: u64,
     file: u64,
     filename: &str,
@@ -1419,7 +1420,7 @@ async fn blocked_curseforge(
 }
 
 /// Estado com a CurseForge simulada e a chave, e um pack com o Entity Culling bloqueado.
-fn blocked_pack(
+pub(super) fn blocked_pack(
     dir: &Path,
     server: &wiremock::MockServer,
     jar: &[u8],
@@ -2052,4 +2053,247 @@ async fn ca_t11_05_entrar_direto_no_mundo_de_teste() {
             .join("options.txt")
             .exists()
     );
+}
+
+/// Só para um defeito não prender o teste: o caso certo nunca espera o limite.
+pub(super) const LIMIT: Duration = Duration::from_secs(60);
+
+/// Muda o pack como o Warden faz, com a trava de escrita. Ela tem de entrar mesmo com a rede do
+/// teste presa.
+pub(super) async fn change_pack(state: &AppState, pack: PackId, change: impl FnOnce()) {
+    let _lock = tokio::time::timeout(Duration::from_secs(5), state.locks.write(pack))
+        .await
+        .expect("a mudança no pack esperou a rede do teste");
+    change();
+}
+
+pub(super) fn set_pack_version(root: &Path, version: &str) {
+    let text = std::fs::read_to_string(root.join("pack.toml")).unwrap();
+    let mut manifest = PackManifest::parse(&text).unwrap().value;
+    manifest.version = version.into();
+    std::fs::write(root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+}
+
+/// Um mod baixado do portão.
+pub(super) fn gate_mod(gate: &NetGate, filename: &str) -> String {
+    let url = gate.url(&format!("/files/{filename}"));
+    metafile(filename, filename, &url, filename.as_bytes())
+}
+
+/// O portão entrega o jar de [`gate_mod`].
+pub(super) fn answer_mod(gate: &NetGate, filename: &str) {
+    let path = format!("/files/{filename}");
+    gate.answer("GET", &path, Answer::bytes(filename.as_bytes()));
+}
+
+/// Espera o teste pedir o jar ao portão.
+pub(super) async fn wait_download(gate: &NetGate, filename: &str) {
+    let path = format!("/files/{filename}");
+    tokio::time::timeout(LIMIT, gate.reached("GET", &path))
+        .await
+        .unwrap_or_else(|_| panic!("sem o pedido de {filename}: {}", gate.summary()));
+}
+
+/// O teste para nos downloads manuais.
+pub(super) async fn wait_manual_downloads(state: &AppState, pack: PackId) -> String {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if let Some(item) = state.manual_downloads.list(pack).first() {
+            return item.metafile.clone();
+        }
+        assert!(Instant::now() < deadline, "a lista não apareceu");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A sessão diz a árvore, a versão e os mods do pack como ele está agora.
+pub(super) fn assert_session_of(
+    state: &AppState,
+    pack: PackId,
+    root: &Path,
+    summary: &TestSessionSummary,
+    mods: usize,
+) {
+    let session = session_dir(&state.paths, pack, &summary.id).unwrap();
+    let record = session.read_record().unwrap();
+    assert_eq!(
+        record.extra["packTree"]["hash"],
+        pack_tree_hash(root, "index.toml").unwrap(),
+        "a sessão tem de guardar a árvore que foi testada"
+    );
+    let now = read_pack_info(root).unwrap();
+    assert_eq!(record.pack_version, now.version);
+    assert_eq!(record.extra["modCount"], mods);
+}
+
+/// O pack muda enquanto um mod baixa: a mudança não espera a rede, e o teste roda, inteiro, o
+/// pack mais novo, com o loader dele. Nada do que saiu do pack chega à instância.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_mudado_durante_o_download_e_o_que_o_teste_abre() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let gate = NetGate::start().await;
+    let root = dir.path().join("pack");
+    let old = gate_mod(&gate, "vale-1.jar");
+    write_pack(&root, &[("mods/vale.pw.toml", old.as_bytes())], "acentos");
+    let pack = register(&state, &root);
+    let request = TestRequest {
+        ignore_pack_errors: true,
+        ..TestRequest::default()
+    };
+    let (task, _) = spawn_test(&state, pack, request);
+    wait_download(&gate, "vale-1.jar").await;
+
+    change_pack(&state, pack, || {
+        let new = gate_mod(&gate, "vale-2.jar");
+        write_pack(
+            &root,
+            &[
+                ("mods/vale.pw.toml", new.as_bytes()),
+                ("mods/outro.jar", b"outro mod"),
+            ],
+            "acentos",
+        );
+        use_fabric(&root);
+        set_pack_version(&root, "2.0.0");
+    })
+    .await;
+    answer_mod(&gate, "vale-1.jar");
+    answer_mod(&gate, "vale-2.jar");
+
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary.loader.as_deref(), Some("Fabric"));
+    assert_eq!(summary.loader_version.as_deref(), Some("0.16.10"));
+    assert_session_of(&state, pack, &root, &summary, 2);
+    let mods = InstanceDirs::for_pack(&state.paths, pack)
+        .game_dir
+        .join("mods");
+    assert!(!mods.join("vale-1.jar").exists());
+    assert_eq!(
+        std::fs::read(mods.join("vale-2.jar")).unwrap(),
+        b"vale-2.jar"
+    );
+    assert!(mods.join("outro.jar").is_file());
+}
+
+/// O pack muda durante a espera, sem limite, pelo download manual: a sessão guarda o pack que
+/// rodou, e não o de antes da espera.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_mudado_durante_o_download_manual_e_o_que_a_sessao_guarda() {
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"jar do Entity Culling".to_vec();
+    let server = blocked_curseforge(448_233, 6_000_001, "entityculling-1.0.jar", &jar).await;
+    let Some((state, pack, root)) = blocked_pack(dir.path(), &server, &jar) else {
+        return;
+    };
+    let (task, _) = spawn_test(&state, pack, TestRequest::default());
+    let item = wait_manual_downloads(&state, pack).await;
+    change_pack(&state, pack, || {
+        let meta = std::fs::read(root.join("mods/entityculling.pw.toml")).unwrap();
+        let files: &[(&str, &[u8])] = &[
+            ("mods/entityculling.pw.toml", &meta),
+            ("mods/outro.jar", b"outro mod"),
+        ];
+        write_pack(&root, files, "acentos");
+        set_pack_version(&root, "2.0.0");
+    })
+    .await;
+    let chosen = dir.path().join("entityculling-1.0.jar");
+    std::fs::write(&chosen, &jar).unwrap();
+    state
+        .manual_downloads
+        .provide(pack, &item, chosen)
+        .await
+        .unwrap();
+
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    assert!(game_dir.join("mods/outro.jar").is_file());
+    assert_session_of(&state, pack, &root, &summary, 2);
+}
+
+/// Uma config marcada como pessoal enquanto um mod baixa já vale na cópia: a versão da pessoa
+/// fica na instância.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_marcada_como_pessoal_durante_o_download_nao_e_sobrescrita() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let gate = NetGate::start().await;
+    let root = dir.path().join("pack");
+    write_pack(&root, &[("config/a.toml", b"x = 1")], "acentos");
+    let pack = register(&state, &root);
+    let (first, _) = sink();
+    run_test(&state, pack, TestRequest::default(), first)
+        .await
+        .unwrap();
+
+    let meta = gate_mod(&gate, "vale-1.jar");
+    let files: &[(&str, &[u8])] = &[
+        ("mods/vale.pw.toml", meta.as_bytes()),
+        ("config/a.toml", b"x = 3"),
+    ];
+    write_pack(&root, files, "acentos");
+    let (task, _) = spawn_test(&state, pack, TestRequest::default());
+    wait_download(&gate, "vale-1.jar").await;
+    let config = InstanceDirs::for_pack(&state.paths, pack)
+        .game_dir
+        .join("config/a.toml");
+    std::fs::write(&config, b"x = 9").unwrap();
+    warden_instance::PersonalConfigs::load(&state.paths.personal_dir(pack))
+        .unwrap()
+        .mark("config/a.toml")
+        .unwrap();
+    answer_mod(&gate, "vale-1.jar");
+    tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(&config).unwrap(), b"x = 9");
+}
+
+/// Um pack que muda a cada download não prende o teste para sempre: ele para depois de 3 buscas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_que_nao_para_de_mudar_para_o_teste_depois_de_3_buscas() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let gate = NetGate::start().await;
+    let root = dir.path().join("pack");
+    let version = |number: u32| gate_mod(&gate, &format!("vale-{number}.jar"));
+    write_pack(
+        &root,
+        &[("mods/vale.pw.toml", version(1).as_bytes())],
+        "acentos",
+    );
+    // Cada jar entregue troca o pack para o seguinte.
+    for number in 1..=8 {
+        let (root, next) = (root.clone(), version(number + 1));
+        let path = format!("/files/vale-{number}.jar");
+        gate.answer_with("GET", &path, move |_| {
+            write_pack(&root, &[("mods/vale.pw.toml", next.as_bytes())], "acentos");
+            Answer::bytes(format!("vale-{number}.jar"))
+        });
+    }
+    let pack = register(&state, &root);
+    let (sink, _) = sink();
+    let error = run_test(&state, pack, TestRequest::default(), sink)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code.to_string(), "app.TEST_PACK_KEEPS_CHANGING");
+    assert_eq!(gate.requests().len(), 3, "{}", gate.summary());
+    assert!(sessions_of(&state.paths, pack).unwrap().is_empty());
 }

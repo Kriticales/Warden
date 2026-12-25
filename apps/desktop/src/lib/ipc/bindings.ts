@@ -1635,6 +1635,11 @@ export type AppErrorCode =
  *  substituídos (`params.count`, `params.files`).
  */
 "TEST_INSTANCE_CHANGED" | 
+/**
+ *  O pack mudou em todas as tentativas de baixar os arquivos dele e copiá-lo para o teste
+ *  (ADR-0078, item 11).
+ */
+"TEST_PACK_KEEPS_CHANGING" | 
 /**  O loader do pack não é aceito pelo Testar (`params.loader`). */
 "TEST_LOADER_UNSUPPORTED" | 
 /**  A sessão de teste pedida não existe mais (`params.sessionId`). */

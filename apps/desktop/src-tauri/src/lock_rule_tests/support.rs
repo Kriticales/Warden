@@ -12,6 +12,9 @@ use secrecy::SecretString;
 use warden_catalog::{Catalog, CatalogCache, Endpoints};
 use warden_core::PackId;
 use warden_http::{HttpClient, HttpConfig};
+use warden_java::adoptium::AdoptiumClient;
+use warden_java::mojang::MojangRuntimeClient;
+use warden_java::{JavaRuntimes, JavaRuntimesConfig, ProcessProbe};
 use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz::{IndexEntry, Loader, Metafile, ModrinthFile, PackIndex, PackManifest, Side};
 use warden_packwiz_cli::Packwiz;
@@ -26,7 +29,7 @@ use crate::state::tests::test_state;
 use crate::test_session::TestSessions;
 
 /// Um estado novo com o Modrinth, o catálogo e a CurseForge apontados para o portão e os caches
-/// vazios. O Java (`state.java`) continua com os endereços oficiais.
+/// vazios. O Java (`state.java`) continua com os endereços oficiais ([`java_on_gate`] o troca).
 pub(crate) fn case_state(root: &Path, gate: &NetGate) -> AppState {
     let http = || HttpClient::new(HttpConfig::for_version("teste")).unwrap();
     let mut state = test_state(root);
@@ -46,6 +49,29 @@ pub(crate) fn case_state(root: &Path, gate: &NetGate) -> AppState {
         TestSessions::new(&state.paths, &state.catalog).with_curseforge_base(gate.url("/v1/")),
     );
     state
+}
+
+/// Aponta o Java para o portão: o Temurin em `/java/` e o da Mojang em `/java/mojang.json`.
+pub(crate) fn java_on_gate(state: &mut AppState, gate: &NetGate) {
+    let http = HttpClient::new(HttpConfig::for_version("teste")).unwrap();
+    state.java = JavaRuntimes::with_clients(
+        JavaRuntimesConfig::for_app(&state.paths).unwrap(),
+        http.clone(),
+        AdoptiumClient::with_base_url(http.clone(), &gate.url("/java/")).unwrap(),
+        MojangRuntimeClient::with_index_url(http, &gate.url("/java/mojang.json")).unwrap(),
+        Arc::new(ProcessProbe::default()),
+    )
+    .unwrap();
+}
+
+/// Troca o Java e o jogo pelos simulados: o caso passa por eles sem rede e sem abrir nada. O
+/// programa não existe, então o caso tem de acabar antes de o jogo abrir.
+pub(crate) fn simulate_game(state: &mut AppState, root: &Path, gate: &NetGate) {
+    let missing = root.join("sem-java");
+    state.tests = Arc::new(
+        TestSessions::with_fake_game(&root.join("shared"), missing.clone(), missing, 17)
+            .with_curseforge_base(gate.url("/v1/")),
+    );
 }
 
 /// Guarda uma chave da CurseForge no cofre de teste. Cada chamada usa outra chave: a memória de

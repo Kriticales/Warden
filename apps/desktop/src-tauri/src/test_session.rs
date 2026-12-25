@@ -5,8 +5,9 @@
 //! 1. ganchos `before_prepare` ([`crate::test_hooks`]; "Verificar o pack", da D-03);
 //! 2. **Preparar o Minecraft**: escolhe e, se faltar, baixa o Java (`warden-java`, ADR-0029)
 //!    e instala o jogo e o loader com a versão exata do `pack.toml` (`warden-launcher`);
-//! 3. **Copiar o pack para o teste**: a materialização da `warden-instance` (só o que mudou;
-//!    remove o que saiu; nunca toca nos mundos);
+//! 3. **Copiar o pack para o teste** ([`crate::pack_sync`]): só o que mudou; remove o que saiu;
+//!    nunca toca nos mundos. O pack fica livre durante os downloads, e o que roda e vai para a
+//!    sessão é o estado dele na última cópia;
 //! 4. ganchos `before_launch` ("Verificação final", da D-03; linha de base da C-03);
 //! 5. **Abrir o jogo**: memória automática, argumentos do teste (com o G1 no perfil padrão),
 //!    jogador offline; o processo é supervisionado pela `warden-launcher` e as linhas vão para
@@ -36,8 +37,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use warden_core::{AppPaths, CancellationToken, PackId, ProgressSink as _};
 use warden_instance::{
-    DownloadCache, GameRequirement, InstallerCache, InstanceDirs, MaterializeOptions, OnModified,
-    OptionalChoices, OptionalSelection, Sources,
+    DownloadCache, GameRequirement, InstallerCache, InstanceDirs, MaterializeOptions, ModifiedFile,
+    OnModified, OptionalChoices, OptionalSelection, Sources,
 };
 use warden_java::{JavaChoiceRequest, LoaderKind, RuntimeLease};
 use warden_launcher::outcome::Outcome;
@@ -69,6 +70,7 @@ use self::system::MachineFingerprint;
 use crate::error::{AppError, AppErrorCode};
 use crate::events::{GamePhase, GameState, OperationEvent};
 use crate::operations::{OperationHandle, OperationKind};
+use crate::pack_sync::{CopyTarget, PackSync, Reading, SyncRules, Synced};
 use crate::state::AppState;
 use crate::test_hooks::{ExitContext, GameContext, HookContext, TestHooks};
 use crate::test_profiles::{OnLaunch, TestProfile};
@@ -88,9 +90,6 @@ const STAGE_JAVA_LABEL: &str = "teste:etapa.java";
 
 /// Intervalo dos lotes de linhas do console (ARCHITECTURE §4.3).
 const CONSOLE_BATCH: Duration = Duration::from_millis(50);
-
-/// Quantos arquivos do pack editados fora do Warden o registro do app cita pelo nome.
-const STALE_FILES_LOGGED: usize = 20;
 
 /// Quanto o "Fechar o Warden" espera o jogo fechar e a sessão ser gravada.
 pub(crate) const QUIT_WAIT: Duration = Duration::from_secs(10);
@@ -295,7 +294,7 @@ impl TestSessions {
 
     /// Confere que nada usa a instância do pack: teste em preparação, jogo aberto (sozinho ou
     /// com o servidor local) ou busca do culpado, que também se registram aqui. A trava do pack
-    /// não responde isso: ela só dura a cópia (ARCHITECTURE §15). Erros:
+    /// não responde isso: o teste só a segura para ler e copiar (ARCHITECTURE §15). Erros:
     /// `app.GAME_ALREADY_RUNNING`.
     pub(crate) fn ensure_closed(&self, pack_id: PackId) -> Result<(), AppError> {
         match self.current().filter(|game| game.pack_id == pack_id) {
@@ -496,6 +495,18 @@ pub(crate) async fn run_test(
     handle.finish(result)
 }
 
+/// O erro dos arquivos que mudaram na instância e a cópia substituiria.
+fn instance_changed(files: &[ModifiedFile]) -> AppError {
+    let list: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    AppError::new(AppErrorCode::TestInstanceChanged)
+        .with_param("count", files.len().to_string())
+        .with_param(
+            "files",
+            list.iter().take(20).copied().collect::<Vec<_>>().join("\n"),
+        )
+        .with_detail(list.join("\n"))
+}
+
 /// O que a preparação descobriu.
 struct Prepared {
     pack_root: PathBuf,
@@ -528,6 +539,14 @@ struct Runner<'a> {
 
 impl Runner<'_> {
     async fn run(self) -> Result<TestSessionSummary, AppError> {
+        // Quem apaga arquivos da instância segura a escrita e confere antes se há um teste
+        // registrado, como este já está: daqui em diante, ninguém mexe nela (ARCHITECTURE §15).
+        drop(
+            self.state
+                .locks
+                .read_cancellable(self.pack_id, self.handle)
+                .await?,
+        );
         if self.request.mode == TestMode::AsPlayer {
             // Em caixa: o estado deste caminho não pesa no futuro do teste normal.
             return Box::pin(self.run_as_player()).await;
@@ -538,9 +557,9 @@ impl Runner<'_> {
         self.run_hooks(&hooks, &pack_root, &dirs, Moment::BeforePrepare)
             .await?;
         if self.request.mode == TestMode::Server {
-            return self.run_server(&hooks, pack_root, dirs).await;
+            return self.run_server(&hooks, dirs).await;
         }
-        let prepared = self.prepare(pack_root, dirs).await?;
+        let prepared = self.prepare(dirs, None).await?;
         self.run_hooks(
             &hooks,
             &prepared.pack_root,
@@ -590,18 +609,37 @@ impl Runner<'_> {
         }
     }
 
-    /// Passos 2 e 3: Java, Minecraft e a cópia do pack.
-    async fn prepare(&self, pack_root: PathBuf, dirs: InstanceDirs) -> Result<Prepared, AppError> {
-        let root = pack_root.clone();
-        let info = blocking(move || read_pack_info(&root)).await?;
-        let spec = game_spec(&info.requirement)?;
-        let (java, java_id, lease) = self.choose_java(&info.requirement, &spec).await?;
-        let game = self.install_game(&spec, &java, &pack_root).await?;
-        self.sync_instance(&pack_root, &dirs).await?;
+    /// Passos 2 e 3: Java, Minecraft e a cópia do pack, também para a pasta do servidor local
+    /// (`server`), se houver. Se o Minecraft ou o loader do pack mudar até a cópia, o Java e o
+    /// jogo são preparados de novo: o jogo nunca abre com o loader de antes.
+    async fn prepare(
+        &self,
+        dirs: InstanceDirs,
+        server: Option<&InstanceDirs>,
+    ) -> Result<Prepared, AppError> {
+        let mut sync = self.pack_sync()?;
+        let mut info = self.read_info().await?;
+        let (info, spec, (java, java_id, lease), game) = loop {
+            let spec = game_spec(&info.requirement)?;
+            let java = self.choose_java(&info.requirement, &spec).await?;
+            let game = self.install_game(&spec, &java.0, &info.root).await?;
+            let targets = || {
+                let game = self.game_target(&dirs);
+                let server = server.map(|dirs| self.server_target(dirs));
+                std::iter::once(game).chain(server).collect()
+            };
+            match self
+                .copy_pack(&mut sync, &info.requirement, targets)
+                .await?
+            {
+                Synced::Copied(copied) => break (copied, spec, java, game),
+                Synced::Stopped(changed) => info = changed,
+            }
+        };
         let quick_play_world = self.prepare_quick_play(&spec, &dirs).await?;
         Ok(Prepared {
             sessions_dir: dirs.state_dir.join("sessions"),
-            pack_root,
+            pack_root: info.root,
             dirs,
             spec,
             pack_version: info.version,
@@ -613,6 +651,18 @@ impl Runner<'_> {
             quick_play_world,
             _lease: lease,
         })
+    }
+
+    /// O pack como está agora, para escolher o Java e o jogo. O que a sessão guarda é o da
+    /// cópia ([`Runner::copy_pack`]).
+    async fn read_info(&self) -> Result<PackInfo, AppError> {
+        let _lock = self
+            .state
+            .locks
+            .read_cancellable(self.pack_id, self.handle)
+            .await?;
+        let root = crate::commands::inventory::pack_root(self.state, self.pack_id)?;
+        blocking(move || read_pack_info(&root)).await
     }
 
     /// Escolhe e, se faltar, baixa o Java do jogo (`warden-java`, ADR-0029), respeitando o
@@ -723,113 +773,67 @@ impl Runner<'_> {
         })
     }
 
-    /// Passo 3: copia o pack para a instância de teste. Mods da CurseForge bloqueados para
-    /// apps de terceiros abrem os downloads manuais (T20; `commands::cf_blocked`, L-06): o
-    /// teste espera todos chegarem ao cache de downloads e copia de novo, sozinho.
-    async fn sync_instance(&self, pack_root: &Path, dirs: &InstanceDirs) -> Result<(), AppError> {
+    /// A cópia do teste: arquivo alterado na instância pede a decisão da pessoa.
+    fn pack_sync(&self) -> Result<PackSync<'_>, AppError> {
+        let rules = SyncRules {
+            failures_first: true,
+            needs_review: instance_changed,
+        };
+        PackSync::new(self.state, self.pack_id, self.handle, rules)
+    }
+
+    /// Passo 3: copia o pack para as pastas de `targets`, montadas a cada volta porque as
+    /// configs pessoais e os opcionais podem mudar durante os downloads. Para antes de copiar se
+    /// o pack não pede mais o jogo instalado (`installed`).
+    async fn copy_pack(
+        &self,
+        sync: &mut PackSync<'_>,
+        installed: &GameRequirement,
+        targets: impl Fn() -> Vec<CopyTarget>,
+    ) -> Result<Synced<PackInfo>, AppError> {
+        let targets = &targets;
+        sync.copy(|root| async move {
+            let info = blocking(move || read_pack_info(&root)).await?;
+            Ok(if info.requirement == *installed {
+                Reading::Copy {
+                    read: info,
+                    targets: targets(),
+                }
+            } else {
+                Reading::Stop(info)
+            })
+        })
+        .await
+    }
+
+    /// A instância de teste.
+    fn game_target(&self, dirs: &InstanceDirs) -> CopyTarget {
         let options = MaterializeOptions {
             on_modified: if self.request.replace_instance_changes {
                 OnModified::Overwrite
             } else {
                 OnModified::Pause
             },
-            // Perfil com escolhas próprias de opcionais (L-08); sem elas, as da instância.
-            optionals: self
-                .profile
-                .fields
-                .optionals
-                .clone()
-                .map_or(OptionalSelection::Saved, |choices| {
-                    OptionalSelection::Explicit(OptionalChoices { choices })
-                }),
+            optionals: self.optionals(),
             // Configs pessoais (ADR-0067): a cópia do pack não toca nelas.
             personal: crate::commands::configs_places::personal_paths(self.state, self.pack_id),
             ..MaterializeOptions::default()
         };
-        self.sync_with(pack_root, dirs, &options).await
-    }
-
-    /// A materialização com os downloads manuais (T20), com as opções dadas (a instância de
-    /// teste, ou a pasta do servidor local com o lado `server`, L-09).
-    async fn sync_with(
-        &self,
-        pack_root: &Path,
-        dirs: &InstanceDirs,
-        options: &MaterializeOptions,
-    ) -> Result<(), AppError> {
-        let sources = materialize_sources(self.state)?;
-        loop {
-            let report = self
-                .materialize_once(&sources, pack_root, dirs, options)
-                .await?;
-            if report.blocked.is_empty() {
-                // Arquivos do pack editados fora do Warden: o teste usa a versão do disco.
-                let stale_files = (!report.stale_index.is_empty()).then(|| {
-                    let first: Vec<_> =
-                        report.stale_index.iter().take(STALE_FILES_LOGGED).collect();
-                    tracing::field::debug(first)
-                });
-                tracing::info!(
-                    written = report.written,
-                    downloaded = report.downloaded,
-                    removed = report.removed,
-                    unchanged = report.unchanged,
-                    side = options.side.as_str(),
-                    stale_index = report.stale_index.len(),
-                    stale_files,
-                    "pack copiado para o teste"
-                );
-                return Ok(());
-            }
-            // A trava do pack fica livre durante a espera (a pessoa pode demorar).
-            self.state
-                .manual_downloads
-                .wait(
-                    self.pack_id,
-                    report.blocked,
-                    Arc::clone(&sources.cache),
-                    self.handle,
-                )
-                .await?;
-        }
-    }
-
-    /// Uma materialização com a trava de leitura do pack.
-    async fn materialize_once(
-        &self,
-        sources: &Sources,
-        pack_root: &Path,
-        dirs: &InstanceDirs,
-        options: &MaterializeOptions,
-    ) -> Result<warden_instance::Report, AppError> {
-        let _read = self.state.locks.read_for(self.pack_id, self.handle).await;
-        let outcome = warden_instance::materialize(
-            sources,
-            pack_root,
-            dirs,
+        CopyTarget {
+            dirs: dirs.clone(),
             options,
-            self.handle,
-            self.handle.token(),
-        )
-        .await
-        .map_err(|error| AppError::from_domain(&error))?;
-        let report = match outcome {
-            warden_instance::Outcome::Done(report) => report,
-            warden_instance::Outcome::NeedsReview(files) => {
-                let list: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-                return Err(AppError::new(AppErrorCode::TestInstanceChanged)
-                    .with_param("count", files.len().to_string())
-                    .with_param(
-                        "files",
-                        list.iter().take(20).copied().collect::<Vec<_>>().join("\n"),
-                    )
-                    .with_detail(list.join("\n")));
-            }
-        };
-        if let Some(error) = report.incomplete_error() {
-            return Err(AppError::from_domain(&error));
         }
-        Ok(report)
+    }
+
+    /// Os opcionais do perfil com escolhas próprias (L-08); sem elas, os da instância.
+    fn optionals(&self) -> OptionalSelection {
+        self.profile
+            .fields
+            .optionals
+            .clone()
+            .map_or(OptionalSelection::Saved, |choices| {
+                OptionalSelection::Explicit(OptionalChoices { choices })
+            })
     }
 
     /// Passo 5: a linha de comando com a memória, os argumentos e o jogador do teste.
@@ -1229,11 +1233,12 @@ fn silent_sink() -> TestSink {
 
 impl BisectGame {
     /// Escolhe o Java e instala o jogo do pack (com o jogo simulado do E2E, o programa
-    /// simulado). `dirs` são as pastas da instância da rodada.
+    /// simulado). `info` é o pack copiado para a base da busca; `dirs`, as pastas da instância
+    /// da rodada.
     pub(crate) async fn prepare(
         state: &AppState,
         pack_id: PackId,
-        pack_root: PathBuf,
+        info: PackInfo,
         dirs: InstanceDirs,
         handle: &OperationHandle,
     ) -> Result<Self, AppError> {
@@ -1246,15 +1251,13 @@ impl BisectGame {
             sink: silent_sink(),
             handle,
         };
-        let root = pack_root.clone();
-        let info = blocking(move || read_pack_info(&root)).await?;
         let spec = game_spec(&info.requirement)?;
         let (java, java_id, lease) = runner.choose_java(&info.requirement, &spec).await?;
-        let game = runner.install_game(&spec, &java, &pack_root).await?;
+        let game = runner.install_game(&spec, &java, &info.root).await?;
         Ok(Self {
             prepared: Prepared {
                 sessions_dir: dirs.state_dir.join("sessions"),
-                pack_root,
+                pack_root: info.root,
                 dirs,
                 spec,
                 pack_version: info.version,
@@ -1398,15 +1401,17 @@ fn session_name(session: &SessionDir) -> String {
         .unwrap_or_default()
 }
 
-/// O que o teste lê do pack.
-struct PackInfo {
-    requirement: GameRequirement,
+/// O que o teste lê do pack, de uma vez.
+pub(crate) struct PackInfo {
+    pub(crate) root: PathBuf,
+    pub(crate) requirement: GameRequirement,
     version: Option<String>,
     tree: Option<PackTree>,
     mod_count: usize,
 }
 
-fn read_pack_info(root: &Path) -> Result<PackInfo, AppError> {
+/// Só disco. O que vai para a sessão é lido com a trava do pack na mão.
+pub(crate) fn read_pack_info(root: &Path) -> Result<PackInfo, AppError> {
     let read = warden_packwiz::read_pack(root).map_err(|error| AppError::from_domain(&error))?;
     let manifest = &read.pack.value;
     let requirement = warden_instance::game_requirement(manifest)
@@ -1437,6 +1442,7 @@ fn read_pack_info(root: &Path) -> Result<PackInfo, AppError> {
     });
     let version = Some(manifest.version.trim().to_owned()).filter(|version| !version.is_empty());
     Ok(PackInfo {
+        root: root.to_path_buf(),
         requirement,
         version,
         tree,

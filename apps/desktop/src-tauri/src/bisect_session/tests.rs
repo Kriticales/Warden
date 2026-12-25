@@ -20,6 +20,7 @@ use warden_packwiz::{IndexEntry, PackIndex, PackManifest};
 use warden_project::registry::PackRecord;
 
 use super::*;
+use crate::lock_rule_tests::gate::{Answer, NetGate};
 use crate::state::tests::test_state;
 use crate::test_session::TestSessions;
 
@@ -101,7 +102,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
 }
 
 /// Um jar Fabric mínimo (`fabric.mod.json` com o id e as dependências).
-fn fabric_jar(id: &str, depends: &[&str]) -> Vec<u8> {
+pub(crate) fn fabric_jar(id: &str, depends: &[&str]) -> Vec<u8> {
     let depends: Vec<String> = depends
         .iter()
         .map(|dep| format!("\"{dep}\": \"*\""))
@@ -186,6 +187,17 @@ pub(crate) fn register(state: &AppState, root: &Path) -> PackId {
     let id = record.id;
     state.packs.insert(record).unwrap();
     id
+}
+
+/// O mundo de teste modelo já gerado, para a busca não precisar do servidor que o gera.
+pub(crate) fn write_ready_world(state: &AppState, pack: PackId, minecraft: &str) {
+    let worlds = world::WorldDirs::of(&state.paths, pack);
+    std::fs::create_dir_all(worlds.world()).unwrap();
+    std::fs::write(worlds.world().join("level.dat"), "mundo").unwrap();
+    let marker = serde_json::json!({ "minecraft": minecraft, "seed": world::WORLD_SEED });
+    let file = worlds.world().with_file_name(world::MARKER_FILE);
+    std::fs::write(file, marker.to_string()).unwrap();
+    assert!(worlds.ready(minecraft));
 }
 
 /// Um mundo do usuário na instância de teste (salvo com todos os mods: a busca nunca o usa).
@@ -1106,4 +1118,103 @@ async fn mundo_de_teste_com_servidor_vanilla_real() {
         .await
         .unwrap();
     assert!(clock.elapsed() < Duration::from_secs(1));
+}
+
+/// O pack muda enquanto a base da busca baixa um mod: a mudança não espera a rede, e a busca
+/// começa com os itens e o loader do pack que foi copiado.
+#[tokio::test(flavor = "multi_thread")]
+async fn pack_mudado_durante_a_copia_da_base_e_o_que_a_busca_usa() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let gate = NetGate::start().await;
+    let root = dir.path().join("pack");
+    write_pack(&root, "charlie");
+    let jar = fabric_jar("golfe", &[]);
+    let url = gate.url("/files/golfe.jar");
+    let meta = format!(
+        "name = \"Golfe\"\nfilename = \"golfe.jar\"\nside = \"both\"\n\n[download]\n\
+         url = \"{url}\"\nhash-format = \"sha256\"\nhash = \"{}\"\n",
+        sha256(&jar)
+    );
+    std::fs::write(root.join("mods/golfe.pw.toml"), &meta).unwrap();
+    let text = std::fs::read_to_string(root.join("index.toml")).unwrap();
+    let mut index = PackIndex::parse(&text).unwrap().value;
+    let mut entry = IndexEntry::new("mods/golfe.pw.toml", &sha256(meta.as_bytes()));
+    entry.metafile = true;
+    index.files.push(entry);
+    std::fs::write(root.join("index.toml"), index.to_toml_string()).unwrap();
+    let pack = register(&state, &root);
+    let (task, _) = spawn(&state, pack, start(Symptom::CrashOnOpen));
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        gate.reached("GET", "/files/golfe.jar"),
+    )
+    .await
+    .expect("a busca não pediu o jar");
+
+    {
+        let _lock = tokio::time::timeout(Duration::from_secs(5), state.locks.write(pack))
+            .await
+            .expect("a mudança no pack esperou a rede da busca");
+        index.files.retain(|entry| entry.file != "mods/echo.jar");
+        std::fs::write(root.join("index.toml"), index.to_toml_string()).unwrap();
+        std::fs::remove_file(root.join("mods/echo.jar")).unwrap();
+        let text = std::fs::read_to_string(root.join("pack.toml")).unwrap();
+        std::fs::write(root.join("pack.toml"), text.replace("fabric", "quilt")).unwrap();
+    }
+    gate.answer("GET", "/files/golfe.jar", Answer::bytes(jar));
+    let dirs = Dirs::of(&state.paths, pack);
+    wait_until("a busca nova", || {
+        dirs.state_dir.join("bisect.json").is_file()
+    })
+    .await;
+    let saved = BisectState::load(&dirs.state_dir).unwrap().unwrap();
+    let _ = cancel(&state.paths, pack).await;
+    let _ = task.await.unwrap();
+    let items: Vec<&str> = saved
+        .search
+        .universe()
+        .items()
+        .iter()
+        .map(|item| item.path.as_str())
+        .collect();
+    assert!(items.contains(&"mods/golfe.pw.toml"), "{items:?}");
+    assert!(!items.contains(&"mods/echo.jar"), "{items:?}");
+    assert_eq!(saved.loader.as_deref(), Some("quilt"));
+}
+
+/// Uma busca que começa enquanto a instância é recriada espera, e só então lê o que sobrou.
+#[tokio::test(flavor = "multi_thread")]
+async fn continuar_a_busca_espera_a_instancia_ser_recriada() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "charlie");
+    let pack = register(&state, &root);
+    // Uma busca pausada antes da primeira rodada.
+    fake_server_mode(&root, Some("sair 3"));
+    let (task, _) = spawn(&state, pack, start(Symptom::CrashOnWorld));
+    task.await.unwrap().unwrap_err();
+    let state_dir = Dirs::of(&state.paths, pack).state_dir;
+    assert!(state_dir.join("bisect.json").is_file());
+
+    let recreating = state.locks.write(pack).await;
+    let (task, _) = spawn(&state, pack, RunMode::Resume);
+    wait_until("a busca na fila da trava", || {
+        assert!(!task.is_finished(), "a busca não esperou a trava");
+        state
+            .operations
+            .list()
+            .iter()
+            .any(|operation| operation.state == crate::operations::OperationState::WaitingForLock)
+    })
+    .await;
+    std::fs::remove_dir_all(&state_dir).unwrap();
+    drop(recreating);
+    let error = task.await.unwrap().unwrap_err();
+    assert_eq!(error.code.to_string(), "bisect.NOT_FOUND");
 }

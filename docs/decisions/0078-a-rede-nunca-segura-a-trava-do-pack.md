@@ -72,7 +72,7 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 | 6 | `graph_parts_from` e `load_items` (`graph.rs`), também por `removal_queries` e pela ferramenta de grafo da IA | jars guardados no pack, para o grafo |
 | 7 | `xray_mod_impl` e `pack_overlaps`, depois da guarda | jars guardados no pack, para o raio-x |
 | 8 | `check_loader` e `check_loader_between` (`versions_change.rs`) | `pack.toml` e jars, para o aviso de compatibilidade |
-| 9 | a prévia da busca do culpado (`bisect_plan`): `pack_facts`, `universe_of` e os jars de `graph_input` | `pack.toml`, `.warden/project.toml` e jars. Ao **iniciar** a busca, tudo isso tem de sair da guarda da cópia |
+| 9 | a prévia da busca do culpado (`bisect_plan`): `pack_facts`, `universe_of` e os jars de `graph_input` | `pack.toml`, `.warden/project.toml` e jars. Ao **iniciar** a busca, o `pack.toml`, o `project.toml` e a lista de itens saem da guarda da cópia (`copy_base`) |
 | 10 | `scripts_problems`, `scripts_reload` e `scripts_reload_route` (`read_env`) | pack e jars, para saber se há KubeJS ou CraftTweaker |
 | 11 | índice da busca de configs (`configs_search.rs`), numa thread própria | configs do pack; o índice se refaz a cada mudança |
 | 12 | `pack_hygiene_scan` | a lista da higiene; `pack_hygiene_fix` confere de novo com a escrita |
@@ -90,7 +90,7 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 
 Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia de mudanças. Só conferem que o caminho existe ou recebem avisos do sistema.
 
-**Leem hoje sem trava, não cumprem a condição e passam a pedi-la:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, lida depois da rede na prévia de publicar; `PackMods::load`, `overview` e o retrato de `preview_impl` da IA; `read_pack_info` do Testar, do servidor local e da busca, com `pack_facts` e `universe_of` ao iniciar a busca; `take_baseline` e `capture_after_exit_with`; `origin` e `compare` de "Como o jogador recebe".
+**Leem hoje sem trava, não cumprem a condição e passam a pedi-la:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, lida depois da rede na prévia de publicar; `PackMods::load`, `overview` e o retrato de `preview_impl` da IA; `origin` e `compare` de "Como o jogador recebe".
 
 **Para refazer a lista:** em `apps/desktop/src-tauri/src`, fora dos testes, listar as funções que recebem ou calculam a pasta do pack e as que pedem a trava; procurar as leituras (`read_pack`, `read_meta`, `PackRepo::open`, `inventory`, `read_ignored`, `excluded_paths`, `read_jars`, `list_files`, `fs::read`…); subir até **todos** os chamadores, inclusive o que roda depois de a guarda acabar no mesmo comando; e descer nas funções das crates que recebem a pasta. Leitor novo entra com motivo ou passa a pedir a trava. Refeita em 25/12/2026, só por leitura do código.
 
@@ -100,7 +100,7 @@ Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia d
 - **`packwiz refresh`:** não usa rede (conferido no código do commit fixado). O `curseforge add` e as exportações do packwiz usam, e não podem.
 - **A Lixeira do sistema**, com a trava de **escrita**, em três pontos: Remover (`remove_impl`), a limpeza da higiene (`pack_hygiene_fix`) e apagar o pack (`pack_trash`). É uma chamada ao sistema. No Windows ele pode perguntar algo à pessoa quando a Lixeira não aceita o item; é inferência a partir da [ADR-0081](0081-limpeza-usa-a-lixeira.md), ninguém viu acontecer. Fica registrado, sem mudança.
 
-`instance_delete_worlds` não pede a trava: só confere, antes, que o jogo está fechado, e um teste pode começar durante a remoção. Quem apaga arquivos da instância deve conferir, pegar a escrita e conferir de novo, como `instance_recreate`.
+Quem apaga arquivos da instância (`instance_recreate`, `instance_delete_worlds`) confere que o jogo está fechado, pega a escrita e confere de novo. O teste e a busca pegam e soltam a leitura logo no começo, para esperar uma remoção já em curso.
 
 ### 8. Quem não pede a trava de publicação
 

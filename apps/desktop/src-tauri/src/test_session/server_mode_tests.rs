@@ -9,9 +9,14 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
-use super::super::tests::{Seen, fake_state, register, sink, spawn_test, write_pack};
+use super::super::tests::{
+    LIMIT, Seen, answer_mod, assert_session_of, blocked_curseforge, blocked_pack, change_pack,
+    fake_state, gate_mod, register, set_pack_version, sink, spawn_test, wait_download,
+    wait_manual_downloads, write_pack,
+};
 use super::*;
 use crate::error::ErrorCode;
+use crate::lock_rule_tests::gate::NetGate;
 use crate::state::AppState;
 use crate::test_session::{LaunchTweak, TestMode, TestRequest, run_test};
 
@@ -31,7 +36,11 @@ fn server_state(root: &Path) -> Option<Arc<AppState>> {
 
 /// O mesmo, com a abertura do jogo ajustada.
 fn server_state_with(root: &Path, tweak: Option<LaunchTweak>) -> Option<Arc<AppState>> {
-    let state = fake_state(root)?;
+    with_server(fake_state(root)?, tweak)
+}
+
+/// Põe o servidor simulado num estado que só o teste ainda usa.
+fn with_server(state: Arc<AppState>, tweak: Option<LaunchTweak>) -> Option<Arc<AppState>> {
     let mut state = Arc::try_unwrap(state).ok()?;
     let mut tests = Arc::try_unwrap(state.tests)
         .ok()?
@@ -650,4 +659,98 @@ async fn panico_com_o_servidor_aberto_encerra_o_servidor_antes_do_exited() {
             .any(|text| text == "servidor:console.pronto")
     );
     assert_nothing_left(&state, dir.path(), &exits).await;
+}
+
+/// Um mod trocado no pack enquanto outro baixa: o jogo e o servidor recebem a mesma versão.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_mudado_durante_o_download_chega_igual_ao_jogo_e_ao_servidor() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let gate = NetGate::start().await;
+    answer_mod(&gate, "vale-1.jar");
+    answer_mod(&gate, "vale-2.jar");
+    let root = dir.path().join("pack");
+    let slow = gate_mod(&gate, "lento.jar");
+    let write = |vale: &str| {
+        let vale = gate_mod(&gate, vale);
+        let files: &[(&str, &[u8])] = &[
+            ("mods/lento.pw.toml", slow.as_bytes()),
+            ("mods/vale.pw.toml", vale.as_bytes()),
+        ];
+        write_pack(&root, files, "conectar");
+    };
+    write("vale-1.jar");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn_test(&state, pack, server_request(false));
+    wait_download(&gate, "lento.jar").await;
+    // Uma edição fora do Warden, que não passa pela trava.
+    write("vale-2.jar");
+    answer_mod(&gate, "lento.jar");
+    wait_console(&seen, "jogo conectado").await;
+    state.tests.stop(pack).await.unwrap();
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_session_of(&state, pack, &root, &summary, 2);
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    let server = server_dirs(&state.paths, pack).game_dir;
+    for mods in [game_dir.join("mods"), server.join("mods")] {
+        assert!(mods.join("vale-2.jar").is_file(), "{}", mods.display());
+        assert!(!mods.join("vale-1.jar").exists(), "{}", mods.display());
+    }
+}
+
+/// "Só o servidor": o que muda durante o download manual vale para a sessão e para a memória do
+/// servidor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn so_o_servidor_guarda_o_pack_que_rodou() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"jar do Entity Culling".to_vec();
+    let curseforge = blocked_curseforge(448_233, 6_000_001, "entityculling-1.0.jar", &jar).await;
+    let Some((state, pack, root)) = blocked_pack(dir.path(), &curseforge, &jar) else {
+        return;
+    };
+    let state = with_server(state, None).unwrap();
+    accept_eula(&state);
+    let (task, seen) = spawn_test(&state, pack, server_request(true));
+    let item = wait_manual_downloads(&state, pack).await;
+    let mods = 41;
+    change_pack(&state, pack, || {
+        let meta = std::fs::read(root.join("mods/entityculling.pw.toml")).unwrap();
+        let more: Vec<String> = (1..mods).map(|n| format!("mods/mod-{n}.jar")).collect();
+        let mut files: Vec<(&str, &[u8])> = more
+            .iter()
+            .map(|path| (path.as_str(), path.as_bytes()))
+            .collect();
+        files.push(("mods/entityculling.pw.toml", &meta));
+        write_pack(&root, &files, "acentos");
+        set_pack_version(&root, "2.0.0");
+    })
+    .await;
+    let chosen = dir.path().join("entityculling-1.0.jar");
+    std::fs::write(&chosen, &jar).unwrap();
+    state
+        .manual_downloads
+        .provide(pack, &item, chosen)
+        .await
+        .unwrap();
+    wait_console(&seen, "servidor:console.pronto").await;
+    state.tests.stop(pack).await.unwrap();
+    let summary = tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    assert_session_of(&state, pack, &root, &summary, mods);
+    assert_eq!(
+        summary.server.unwrap().memory_mb,
+        warden_server::server_memory_mb(mods)
+    );
 }

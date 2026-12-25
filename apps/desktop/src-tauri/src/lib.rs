@@ -27,6 +27,7 @@ mod lock_rule_tests;
 pub mod locks;
 pub mod logging;
 pub mod operations;
+mod pack_sync;
 mod server_session;
 pub mod settings;
 pub mod state;

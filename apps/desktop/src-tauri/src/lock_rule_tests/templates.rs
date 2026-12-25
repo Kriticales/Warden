@@ -1,7 +1,8 @@
 //! Os três moldes de caso. Recebem o comando como um futuro, rodam-no numa tarefa própria e
 //! repassam o pânico dela:
 //!
-//! - [`uses_network`] (A): com a rede de uma fase presa, o pack continua livre;
+//! - [`uses_network`] (A): com a rede de uma fase presa, o pack continua livre
+//!   ([`waits_unlocked`]: o mesmo para a espera de uma pessoa);
 //! - [`no_network`] (B): o comando termina com o portão todo preso e sem nenhum pedido;
 //! - [`to_the_end`] (C): só para comando que grava. Vai até o fim com todas as respostas, porque
 //!   o molde A para antes da gravação e não veria uma consulta feita com a trava retomada.
@@ -75,10 +76,23 @@ pub(crate) async fn uses_network<T: Debug + Send + 'static>(
     (method, path): (&str, &str),
     command: impl Future<Output = T> + Send + 'static,
 ) -> Result<(), Failure> {
-    let reached = timeout(REACH_LIMIT, gate.reached(method, path));
+    let wait = (format!("{method} {path}"), gate.reached(method, path));
+    waits_unlocked(locks, gate, pack, wait, command).await
+}
+
+/// Molde A para outra espera, como a de uma pessoa: `reached` termina quando o comando chega a
+/// ela, e `what` a descreve.
+pub(crate) async fn waits_unlocked<T: Debug + Send + 'static>(
+    locks: &PackLocks,
+    gate: &NetGate,
+    pack: PackId,
+    (what, reached): (String, impl Future<Output = ()>),
+    command: impl Future<Output = T> + Send + 'static,
+) -> Result<(), Failure> {
+    let reached = timeout(REACH_LIMIT, reached);
     let not_reached = |why: String| {
         let summary = gate.summary();
-        Failure::NotReached(format!("esperava {method} {path}; {why}; {summary}"))
+        Failure::NotReached(format!("esperava {what}; {why}; {summary}"))
     };
     let running = match run_until(command, reached).await {
         Ok(output) => return Err(not_reached(format!("terminou antes com {output:?}"))),
@@ -93,7 +107,7 @@ pub(crate) async fn uses_network<T: Debug + Send + 'static>(
     let output = stop(running).await;
     if let Err(access) = freed {
         return Err(Failure::LockHeld(format!(
-            "a {access} não entrou em {} s com {method} {path} preso; {}",
+            "a {access} não entrou em {} s com o comando esperando {what}; {}",
             LOCK_LIMIT.as_secs(),
             accused(pack)
         )));

@@ -191,7 +191,7 @@ async fn recreate_impl(
     keep_worlds: bool,
 ) -> Result<(), AppError> {
     state.packs.get(pack_id).map_err(domain)?;
-    // Antes da trava, para responder na hora (a cópia do pack para o teste pode segurá-la por minutos);
+    // Antes da trava, para responder na hora (a cópia do pack para o teste a segura enquanto lê o disco);
     // e de novo com ela, porque um teste pode ter começado durante a espera.
     state.tests.ensure_closed(pack_id)?;
     let _lock = state.locks.write(pack_id).await;
