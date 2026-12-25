@@ -154,7 +154,8 @@ pub enum CurseForgeTarget {
 /// Resultado de um `curseforge add` conferido.
 #[derive(Debug, Clone)]
 pub struct AddReport {
-    /// Metafiles criados ou alterados (caminhos relativos, com `/`), em ordem.
+    /// Metafiles criados ou alterados (caminhos relativos, com `/`), em ordem. Se o arquivo
+    /// pedido já estava no pack e nada mudou, os metafiles que o têm.
     pub metafiles: Vec<String>,
     /// A saída do packwiz.
     pub output: RunOutput,
@@ -368,7 +369,8 @@ impl Packwiz {
 
     /// `packwiz curseforge add` no pack (que deve ser uma cópia de staging: o packwiz
     /// sobrescreve arquivos em silêncio, ARCHITECTURE §6.1), respondendo `n` à pergunta das
-    /// dependências. Conferido: pelo menos um metafile novo ou alterado, todos válidos.
+    /// dependências. Conferido: pelo menos um metafile novo ou alterado, todos válidos; ou, se
+    /// nada mudou, o arquivo pedido já estava no pack.
     ///
     /// Erros: os de [`Self::run_checked`] e [`Error::Postcondition`].
     pub async fn curseforge_add(
@@ -389,7 +391,7 @@ impl Packwiz {
         let before = snapshot(pack_dir, is_metafile)?;
         let output = self.run_checked(pack_dir, &command, key, ctx).await?;
         let after = snapshot(pack_dir, is_metafile)?;
-        match changed_metafiles(pack_dir, &before, &after) {
+        match added_metafiles(pack_dir, target, &before, &after) {
             Ok(metafiles) => Ok(AddReport { metafiles, output }),
             Err(reason) => Err(postcondition(&command, reason, &output)),
         }
@@ -760,9 +762,11 @@ pub(crate) fn verify_index(pack_dir: &Path, build: bool) -> std::result::Result<
     Ok(index)
 }
 
-/// Metafiles novos ou alterados entre dois retratos; todos precisam ser válidos.
-fn changed_metafiles(
+/// Os metafiles que atendem ao pedido, entre dois retratos: os novos ou alterados (todos
+/// precisam ser válidos) ou, se nada mudou, os que já tinham o arquivo pedido.
+fn added_metafiles(
     pack_dir: &Path,
+    target: &CurseForgeTarget,
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
 ) -> std::result::Result<Vec<String>, String> {
@@ -772,7 +776,11 @@ fn changed_metafiles(
         .map(|(path, _)| path.clone())
         .collect();
     if changed.is_empty() {
-        return Err("nenhum metafile foi criado".to_owned());
+        let present = metafiles_of_target(pack_dir, target, after);
+        if present.is_empty() {
+            return Err("nenhum metafile foi criado".to_owned());
+        }
+        return Ok(present);
     }
     for path in &changed {
         let text = fs::read_to_string(pack_dir.join(path))
@@ -780,6 +788,48 @@ fn changed_metafiles(
         Metafile::parse(&text).map_err(|error| format!("{path} inválido: {error}"))?;
     }
     Ok(changed)
+}
+
+/// Os metafiles que já têm o arquivo pedido: o packwiz regrava o item presente com os mesmos
+/// bytes e sai com 0.
+fn metafiles_of_target(
+    pack_dir: &Path,
+    target: &CurseForgeTarget,
+    metafiles: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let (addon_id, file_id) = match target {
+        CurseForgeTarget::Ids { addon_id, file_id } => (Some(*addon_id), *file_id),
+        CurseForgeTarget::Url(url) => match file_id_of_url(url) {
+            Some(file_id) => (None, file_id),
+            None => return Vec::new(),
+        },
+    };
+    let matches_target = |path: &str| {
+        // Um metafile ilegível ou inválido de outro item não impede de achar o pedido.
+        let parsed = fs::read_to_string(pack_dir.join(path))
+            .ok()
+            .and_then(|text| Metafile::parse(&text).ok());
+        parsed
+            .and_then(|parsed| parsed.value.curseforge_ids())
+            .is_some_and(|(project, file)| {
+                file == file_id && addon_id.is_none_or(|addon_id| project == addon_id)
+            })
+    };
+    metafiles
+        .keys()
+        .filter(|path| matches_target(path))
+        .cloned()
+        .collect()
+}
+
+/// O ID do arquivo de um link (`…/files/<id>` ou `…/download/<id>`).
+fn file_id_of_url(url: &str) -> Option<u32> {
+    let path = url.split(['?', '#']).next()?;
+    let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+    let id = segments.next()?;
+    matches!(segments.next()?, "files" | "download")
+        .then(|| id.parse().ok())
+        .flatten()
 }
 
 /// O arquivo existe e é um zip com a entrada `manifest`.
@@ -987,23 +1037,24 @@ mod tests {
 
     #[test]
     fn metafiles_alterados() {
+        let target = CurseForgeTarget::Url("jei".to_owned());
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir_all(temp.path().join("mods")).unwrap();
         let before = BTreeMap::from([("mods/a.pw.toml".to_owned(), "1".to_owned())]);
         let same = before.clone();
-        assert!(changed_metafiles(temp.path(), &before, &same).is_err());
+        assert!(added_metafiles(temp.path(), &target, &before, &same).is_err());
         fs::write(temp.path().join("mods/b.pw.toml"), "name = \"B\"\nfilename = \"b.jar\"\nside = \"both\"\n\n[download]\nurl = \"https://x/b.jar\"\nhash-format = \"sha1\"\nhash = \"aa\"\n").unwrap();
         let after = BTreeMap::from([
             ("mods/a.pw.toml".to_owned(), "1".to_owned()),
             ("mods/b.pw.toml".to_owned(), "2".to_owned()),
         ]);
         assert_eq!(
-            changed_metafiles(temp.path(), &before, &after).unwrap(),
+            added_metafiles(temp.path(), &target, &before, &after).unwrap(),
             ["mods/b.pw.toml"]
         );
         fs::write(temp.path().join("mods/b.pw.toml"), "= quebrado").unwrap();
         assert!(
-            changed_metafiles(temp.path(), &before, &after)
+            added_metafiles(temp.path(), &target, &before, &after)
                 .unwrap_err()
                 .contains("inválido")
         );

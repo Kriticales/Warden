@@ -1570,6 +1570,58 @@ mod link {
         assert_conforming(&root).await;
     }
 
+    /// Colar o link (ou escolher a versão) de um arquivo que já está no pack devolve o mesmo
+    /// item, e a gravação o deixa de fora por já estar presente (packwiz-1).
+    #[tokio::test]
+    async fn link_do_arquivo_que_ja_esta_no_pack_e_o_item_presente() {
+        let curseforge = jei_server().await;
+        let modrinth = modrinth_empty().await;
+        let temp = tempfile::tempdir().unwrap();
+        let Some(cli) = real_packwiz(temp.path(), &curseforge) else {
+            return;
+        };
+        let root = temp.path().join("pack");
+        forge_pack(&root, &cli).await;
+        let (staging, key, cancel) = (temp.path().join("copia"), key(), CancellationToken::new());
+        let url = format!("https://www.curseforge.com/minecraft/mc-mods/jei/files/{JEI_NEW}");
+        let first = import_file_link(&root, &staging, &cli, Some(&key), &url, &cancel)
+            .await
+            .unwrap();
+        let sources = jei_sources(&curseforge, &modrinth);
+        apply(&root, &sources, vec![first.choice()], &cli).await;
+        let before = fs::read_to_string(root.join("mods/jei.pw.toml")).unwrap();
+
+        let by_file = import_file_link(&root, &staging, &cli, Some(&key), &url, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(by_file, first);
+        let (project, file) = (CF_JEI.to_string(), JEI_NEW.to_string());
+        let by_version =
+            import_project_file(&root, &staging, &cli, Some(&key), &project, &file, &cancel)
+                .await
+                .unwrap();
+        assert_eq!(by_version, first);
+
+        let request = AddApplyRequest {
+            items: vec![ApplyItem {
+                source: SourceId::Curseforge,
+                project_id: by_file.project_id,
+                version_id: by_file.file_id,
+                side: None,
+                replaces: None,
+            }],
+        };
+        let result = add_apply(&root, &sources, &request, &cli, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(result.skipped, [format!("curseforge:{CF_JEI}")]);
+        assert_eq!(
+            fs::read_to_string(root.join("mods/jei.pw.toml")).unwrap(),
+            before
+        );
+        assert_conforming(&root).await;
+    }
+
     /// O packwiz não acha o arquivo: o erro dele chega, e nada fica no pack.
     #[tokio::test]
     async fn falha_do_packwiz_no_link_chega_como_erro_do_packwiz() {
