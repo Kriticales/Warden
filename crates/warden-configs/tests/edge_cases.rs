@@ -362,3 +362,15 @@ fn toml_quebra_escapada_continua_numa_linha() {
         "m = \"\"\"\na\nc\"\"\"\n"
     );
 }
+
+/// t-entrada-hostil-4: cada categoria guarda o caminho inteiro, então o aninhamento tem teto.
+#[test]
+fn cfg_com_categorias_aninhadas_demais_e_recusado() {
+    let nested = |levels: usize| format!("{}{}", "a{\n".repeat(levels), "}\n".repeat(levels));
+    let parse = |text: &str| ConfigDocument::parse(ConfigFormat::LegacyCfg, text.as_bytes());
+    assert_eq!(parse(&nested(64)).unwrap().tree().entries.len(), 64);
+    match parse(&nested(65)) {
+        Err(ConfigError::Parse { line, .. }) => assert_eq!(line, 65),
+        other => panic!("esperava erro de leitura, veio {other:?}"),
+    }
+}
