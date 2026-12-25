@@ -364,8 +364,7 @@ impl JavaPackSource for RegistryJavaPacks {
             .records()
             .into_iter()
             .filter_map(|record| {
-                let pack = warden_packwiz::read_pack(&record.path).ok()?;
-                let manifest = pack.pack.value;
+                let manifest = warden_packwiz::read_manifest(&record.path).ok()?.value;
                 let minecraft = manifest.minecraft_version()?.to_owned();
                 let loaders = manifest.loaders();
                 let (loader, version) = match loaders.first() {
@@ -588,6 +587,21 @@ mod tests {
         assert_eq!(choices(in_profile), vec![None, Some(java21.clone())]);
         assert_eq!(choices(repeated), vec![Some(java21), Some(java17)]);
         assert_eq!(choices(unreadable), vec![None]);
+    }
+
+    #[test]
+    fn tabela_de_java_le_so_o_pack_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let path = dir.path().join("pack");
+        write_pack(&path, "Vale", "1.20.1", None);
+        // Fora de UTF-8: quem lê o pack inteiro falha aqui.
+        fs::write(path.join(".packwizignore"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(warden_packwiz::read_pack(&path).is_err());
+        state.packs.insert(record(path, "Vale")).unwrap();
+        let packs = state.java_packs.packs().unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].name, "Vale");
     }
 
     #[test]

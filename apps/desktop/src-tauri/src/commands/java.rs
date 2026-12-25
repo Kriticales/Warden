@@ -40,9 +40,10 @@ pub trait JavaPackSource: Send + Sync {
 }
 
 /// A fonte de packs registrada (registro acréscimo-apenas: a P1-07 registra a sua).
-#[derive(Default)]
+/// As cópias dividem o mesmo registro, para levar a leitura dos packs a outra thread.
+#[derive(Clone, Default)]
 pub struct JavaPackSources {
-    source: RwLock<Option<Arc<dyn JavaPackSource>>>,
+    source: Arc<RwLock<Option<Arc<dyn JavaPackSource>>>>,
 }
 
 impl std::fmt::Debug for JavaPackSources {
@@ -64,7 +65,7 @@ impl JavaPackSources {
         *self.source.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
     }
 
-    /// Os packs da fonte registrada (vazio sem fonte).
+    /// Os packs da fonte registrada (vazio sem fonte). Lê o disco: chame dentro de `blocking`.
     pub fn packs(&self) -> Result<Vec<PackJavaInput>, AppError> {
         let source = self
             .source
@@ -101,9 +102,13 @@ pub(crate) async fn java_choice(
 pub(crate) async fn java_runtimes_list(
     state: State<'_, AppState>,
 ) -> Result<JavaOverview, AppError> {
-    let packs = state.java_packs.packs()?;
+    runtimes_list_impl(&state).await
+}
+
+async fn runtimes_list_impl(state: &AppState) -> Result<JavaOverview, AppError> {
+    let sources = state.java_packs.clone();
     let java = state.java.clone();
-    blocking(move || list_impl(&java, &packs)).await
+    blocking(move || list_impl(&java, &sources.packs()?)).await
 }
 
 /// "Procurar atualizações do Java": instala a atualização mais nova de cada Java instalado e
@@ -144,9 +149,14 @@ pub(crate) async fn java_runtime_remove(
     state: State<'_, AppState>,
     id: RuntimeId,
 ) -> Result<JavaOverview, AppError> {
-    let packs = state.java_packs.packs()?;
+    runtime_remove_impl(&state, id).await
+}
+
+async fn runtime_remove_impl(state: &AppState, id: RuntimeId) -> Result<JavaOverview, AppError> {
+    let sources = state.java_packs.clone();
     let java = state.java.clone();
     blocking(move || {
+        let packs = sources.packs()?;
         java.remove(&id)?;
         tracing::info!(%id, "Java removido");
         list_impl(&java, &packs)
@@ -160,9 +170,14 @@ pub(crate) async fn java_runtime_remove(
 pub(crate) async fn java_runtimes_remove_unused(
     state: State<'_, AppState>,
 ) -> Result<JavaOverview, AppError> {
-    let packs = state.java_packs.packs()?;
+    runtimes_remove_unused_impl(&state).await
+}
+
+async fn runtimes_remove_unused_impl(state: &AppState) -> Result<JavaOverview, AppError> {
+    let sources = state.java_packs.clone();
     let java = state.java.clone();
     blocking(move || {
+        let packs = sources.packs()?;
         let removed = java.remove_unused(&packs)?;
         tracing::info!(removed = removed.len(), "Javas sem uso removidos");
         list_impl(&java, &packs)
@@ -176,6 +191,9 @@ fn list_impl(java: &JavaRuntimes, packs: &[PackJavaInput]) -> Result<JavaOvervie
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
     use super::*;
     use crate::error::ErrorCode;
     use crate::state::tests::test_state;
@@ -221,6 +239,35 @@ mod tests {
             overview.packs_to_download[0].choice.reason,
             JavaChoiceReason::ForgeLegacyJava8
         );
+    }
+
+    /// Anota em que thread os packs foram lidos.
+    #[derive(Default)]
+    struct WhereRead(Mutex<Vec<ThreadId>>);
+
+    impl JavaPackSource for WhereRead {
+        fn packs(&self) -> Result<Vec<PackJavaInput>, AppError> {
+            self.0.lock().unwrap().push(std::thread::current().id());
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn os_packs_sao_lidos_fora_da_thread_do_comando() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let source = Arc::new(WhereRead::default());
+        state.java_packs.register(source.clone());
+
+        runtimes_list_impl(&state).await.unwrap();
+        runtimes_remove_unused_impl(&state).await.unwrap();
+        let id = RuntimeId::parse("temurin-21-jdk-21.0.12.1+1-x64").unwrap();
+        let error = runtime_remove_impl(&state, id).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Java(JavaErrorCode::RuntimeNotFound));
+
+        let threads = source.0.lock().unwrap();
+        assert_eq!(threads.len(), 3);
+        assert!(!threads.contains(&std::thread::current().id()));
     }
 
     #[test]
