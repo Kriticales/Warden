@@ -175,7 +175,7 @@ impl PackTransaction {
                 .await;
             restore(&previous, &rollback);
             remove_created_dirs(&created_dirs);
-            return Err(Error::new(Code::Internal, error.to_string()));
+            return Err(error.into());
         }
         Ok(touched
             .iter()
@@ -240,7 +240,75 @@ fn remove_created_dirs(paths: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
+
     use super::*;
+
+    /// Um pack mínimo com `a.txt` e uma transação que o troca de `antes` para `depois`.
+    fn change_a_txt(root: &Path) -> PackTransaction {
+        let manifest = warden_packwiz::PackManifest::new("Teste", "1.20.1").to_toml_string();
+        let index = warden_packwiz::PackIndex::default().to_toml_string();
+        fs::write(root.join("pack.toml"), manifest).unwrap();
+        fs::write(root.join("index.toml"), index).unwrap();
+        fs::write(root.join("a.txt"), b"antes").unwrap();
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.write("a.txt", b"depois".to_vec()).unwrap();
+        tx
+    }
+
+    fn packwiz_at(binary: PathBuf, root: &Path) -> Packwiz {
+        Packwiz::new(binary, root.join("cache"), root.join("config.toml"))
+    }
+
+    #[tokio::test]
+    async fn erro_do_packwiz_guarda_a_causa_e_os_parametros() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let binary = root.join("inexistente.exe");
+        let error = change_a_txt(root)
+            .commit(&packwiz_at(binary.clone(), root), &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, Code::Internal);
+        assert_eq!(
+            error.params().get("path"),
+            Some(&binary.display().to_string())
+        );
+        assert!(!error.retryable());
+    }
+
+    #[tokio::test]
+    async fn erro_do_packwiz_traz_as_ultimas_linhas_da_saida() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // O próprio executável de teste faz o papel de um packwiz que recusa o comando: ele não
+        // conhece `--config`, explica isso na saída e termina com erro.
+        let cli = packwiz_at(std::env::current_exe().unwrap(), root);
+        let error = change_a_txt(root)
+            .commit(&cli, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        let detail = error.detail().unwrap();
+        assert!(
+            detail.starts_with("packwiz refresh terminou com o código"),
+            "{detail}"
+        );
+        assert!(detail.contains("Saída do packwiz"), "{detail}");
+        assert!(detail.contains("Unrecognized option"), "{detail}");
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"antes");
+    }
+
+    #[tokio::test]
+    async fn cancelar_durante_o_packwiz_sai_como_cancelamento() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let cli = packwiz_at(std::env::current_exe().unwrap(), root);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = change_a_txt(root).commit(&cli, &cancel).await.unwrap_err();
+        assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"antes");
+    }
 
     #[tokio::test]
     async fn reverte_falha_injetada_em_cada_escrita() {

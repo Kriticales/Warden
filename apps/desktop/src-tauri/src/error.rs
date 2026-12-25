@@ -8,6 +8,7 @@
 //! Registro acréscimo-apenas: cada domínio novo entra como variante de [`ErrorCode`] com o
 //! seu `INTERNAL`; códigos novos entram só no enum da própria crate (ROADMAP §1).
 
+use std::any::Any;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -60,7 +61,8 @@ impl AppError {
         Self::new(CoreErrorCode::Cancelled)
     }
 
-    /// Converte o erro de uma crate de domínio.
+    /// Converte o erro de uma crate de domínio. A falha do packwiz numa gravação do pack chega
+    /// com o código do `packwizCli`, que tem a frase certa (ARCHITECTURE §6.5, item 6).
     #[must_use]
     pub fn from_domain<E>(error: &E) -> Self
     where
@@ -69,7 +71,7 @@ impl AppError {
     {
         let code = match error.code() {
             DomainCode::Core(code) => ErrorCode::Core(code),
-            DomainCode::Domain(code) => code.into(),
+            DomainCode::Domain(code) => packwiz_code(error).unwrap_or_else(|| code.into()),
         };
         let mut app_error = Self::new(code);
         app_error.params = error.params();
@@ -116,6 +118,16 @@ impl From<warden_secrets::SecretsError> for AppError {
     fn from(error: warden_secrets::SecretsError) -> Self {
         Self::from_domain(&error)
     }
+}
+
+/// O código da falha do packwiz guardada num erro do serviço de packs. Fica na conversão
+/// central para valer em todos os comandos que gravam no pack.
+fn packwiz_code(error: &dyn Any) -> Option<ErrorCode> {
+    let origin = error.downcast_ref::<warden_project::Error>()?.packwiz()?;
+    Some(match origin.code() {
+        DomainCode::Core(code) => ErrorCode::Core(code),
+        DomainCode::Domain(code) => code.into(),
+    })
 }
 
 /// Trunca em [`MAX_DETAIL_BYTES`], sem cortar um caractere ao meio.
@@ -453,6 +465,44 @@ mod tests {
         )));
         assert_eq!(io.code, ErrorCode::Core(CoreErrorCode::Io));
         assert!(io.retryable);
+    }
+
+    #[tokio::test]
+    async fn falha_do_packwiz_na_transacao_do_pack_chega_com_o_codigo_dela() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = warden_packwiz::PackManifest::new("Teste", "1.20.1").to_toml_string();
+        std::fs::write(root.join("pack.toml"), manifest).unwrap();
+        let binary = root.join("inexistente.exe");
+        let cli = warden_packwiz_cli::Packwiz::new(
+            binary.clone(),
+            root.join("cache"),
+            root.join("config.toml"),
+        );
+        let token = warden_core::CancellationToken::new();
+        let commit = async || {
+            warden_project::transaction::PackTransaction::new(root.to_path_buf())
+                .commit(&cli, &token)
+                .await
+                .unwrap_err()
+        };
+
+        let error = AppError::from_domain(&commit().await);
+        assert_eq!(
+            error.code,
+            ErrorCode::PackwizCli(warden_packwiz_cli::PackwizCliErrorCode::BinaryNotFound)
+        );
+        assert_eq!(error.params["path"], binary.display().to_string());
+
+        // Sem o packwiz no meio, o erro do pack continua com o código dele.
+        let other = AppError::from_domain(&warden_project::Error::new(
+            warden_project::ProjectErrorCode::InvalidPack,
+            "x",
+        ));
+        assert_eq!(
+            other.code,
+            ErrorCode::Project(warden_project::ProjectErrorCode::InvalidPack)
+        );
     }
 
     #[test]

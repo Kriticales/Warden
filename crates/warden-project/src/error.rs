@@ -65,6 +65,8 @@ pub struct Error {
     pub detail: String,
     /// Parâmetros para tradução.
     pub params: BTreeMap<String, String>,
+    /// A falha do packwiz que causou este erro, para a interface dizer o motivo real.
+    packwiz: Option<Box<warden_packwiz_cli::Error>>,
 }
 
 impl Error {
@@ -74,7 +76,15 @@ impl Error {
             code,
             detail: detail.into(),
             params: BTreeMap::new(),
+            packwiz: None,
         }
+    }
+
+    /// A falha do packwiz por trás deste erro, se foi ele que falhou. O código, os parâmetros
+    /// e o "vale tentar de novo" dela chegam à interface (ARCHITECTURE §6.5, item 6).
+    #[must_use]
+    pub fn packwiz(&self) -> Option<&warden_packwiz_cli::Error> {
+        self.packwiz.as_deref()
     }
 
     /// Acrescenta um parâmetro de tradução.
@@ -85,16 +95,34 @@ impl Error {
     }
 }
 
+impl From<warden_packwiz_cli::Error> for Error {
+    fn from(error: warden_packwiz_cli::Error) -> Self {
+        let detail = error.detail().unwrap_or_else(|| error.to_string());
+        Self {
+            packwiz: Some(Box::new(error)),
+            ..Self::new(ProjectErrorCode::Internal, detail)
+        }
+    }
+}
+
 impl DomainError for Error {
     type Code = ProjectErrorCode;
 
+    /// Cancelamento, tempo esgotado e falha de disco do packwiz saem com o código comum. Os
+    /// códigos próprios dele não cabem neste enum: o app os lê por [`Error::packwiz`].
     fn code(&self) -> DomainCode<Self::Code> {
-        DomainCode::Domain(self.code)
+        match self.packwiz().map(DomainError::code) {
+            Some(DomainCode::Core(code)) => DomainCode::Core(code),
+            Some(DomainCode::Domain(_)) | None => DomainCode::Domain(self.code),
+        }
     }
     fn params(&self) -> BTreeMap<String, String> {
-        self.params.clone()
+        let mut params = self.packwiz().map(DomainError::params).unwrap_or_default();
+        params.extend(self.params.clone());
+        params
     }
     fn retryable(&self) -> bool {
         self.code == ProjectErrorCode::SearchSourceUnavailable
+            || self.packwiz().is_some_and(DomainError::retryable)
     }
 }
