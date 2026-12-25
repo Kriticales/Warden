@@ -25,7 +25,7 @@ import type {
   KeyDifference,
 } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError, type MockBackend } from '../../test/backend';
+import { deferred, ipcError, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend, overviewFromTree } from '../pack-editor/testing';
@@ -67,6 +67,8 @@ interface Options {
   overviewFails?: () => boolean;
   /** `config_write` falha com um erro que não é de alteração por fora. */
   writeError?: boolean;
+  /** `config_write` só responde quando esta promessa terminar. */
+  writeWaits?: Promise<void>;
   /** Chaves diferentes entre o teste e o pack, por arquivo (`config_compare`). */
   differences?: Record<string, KeyDifference[]>;
 }
@@ -144,7 +146,8 @@ function openConfigs(path: string, options: Options = {}) {
           modifiedAtMs: 1,
         } satisfies ConfigContent;
       },
-      config_write: (args) => {
+      config_write: async (args) => {
+        await options.writeWaits;
         if (options.writeError) {
           return ipcError(makeAppError(undefined, { detail: 'disco' }));
         }
@@ -745,6 +748,86 @@ describe('Configs (T12)', () => {
       expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}\nmeu = 1`);
     });
 
+    it('enquanto Salvar e fechar grava, a pergunta fica aberta e ocupada; a janela espera', async () => {
+      const user = userEvent.setup();
+      const writing = deferred<undefined>();
+      const { backend, row, disks } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        writeWaits: writing.promise,
+      });
+      const appWindow = simulateWindow(backend, makeGame(row.id, 'running'));
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e fechar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('config_write')).toHaveLength(1);
+      });
+
+      // Ninguém digita, desiste nem pede para sair de novo no meio da gravação.
+      const game = 'Fechar o Warden com o jogo aberto?';
+      expect(ask.isConnected).toBe(true);
+      const saving = within(ask).getByRole('button', { name: 'Salvando…' });
+      expect(saving.getAttribute('aria-busy')).toBe('true');
+      for (const button of within(ask).getAllByRole('button')) {
+        expect(button).toHaveProperty('disabled', true);
+      }
+      await user.keyboard('{Escape}');
+      await appWindow.clickClose();
+      expect(ask.isConnected).toBe(true);
+      expect(screen.queryByText(game)).toBeNull();
+
+      await act(async () => {
+        writing.resolve(undefined);
+        await writing.promise;
+      });
+      const quit = await screen.findByRole('alertdialog', { name: game });
+      expect(ask.isConnected).toBe(false);
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}\nmeu = 1`);
+
+      // Desistiu de fechar: o que se digita depois volta a segurar a janela, com a pergunta livre.
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(quit.isConnected).toBe(false);
+      });
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const again = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      expect(within(again).getByRole('button', { name: 'Salvar e fechar' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
+
+    it('fechar a janela enquanto Salvar e continuar grava não pergunta de novo no outro arquivo', async () => {
+      const user = userEvent.setup();
+      const writing = deferred<undefined>();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+        writeWaits: writing.promise,
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await user.click(screen.getByRole('treeitem', { name: /outro\.toml/ }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e continuar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('config_write')).toHaveLength(1);
+      });
+      await user.keyboard('{Escape}');
+      await appWindow.clickClose();
+      expect(ask.isConnected).toBe(true);
+
+      await act(async () => {
+        writing.resolve(undefined);
+        await writing.promise;
+      });
+      await screen.findByRole('textbox', { name: 'Conteúdo de config/outro.toml' });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(appWindow.closed()).toBe(false);
+    });
+
     it('Descartar alterações fecha sem gravar', async () => {
       const user = userEvent.setup();
       const { backend } = openConfigs(`?arquivo=${CREATE}`, {
@@ -775,6 +858,9 @@ describe('Configs (T12)', () => {
       await screen.findByText('Não foi possível salvar create-common.toml.');
       expect(appWindow.closed()).toBe(false);
       expect(appWindow.listeners()).toBe(1);
+      // A pergunta sai da frente do erro, que não é de valor recusado.
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByText(/^Corrija o valor de/)).toBeNull();
       expect((await editorText()).textContent).toContain('meu = 1');
     });
 

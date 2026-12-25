@@ -190,13 +190,21 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
 
   // Fechar o app com alterações não salvas: a mesma pergunta, e a janela só fecha depois dela.
   const [closing, setClosing] = useState(false);
+  // Enquanto grava, a pergunta fica aberta e ocupada: ninguém digita no meio (o que viesse depois
+  // do texto enviado se perderia), e outro pedido de sair não conta.
+  const [savingToLeave, setSavingToLeave] = useState(false);
   const closeWindow = useCloseGuard(dirty, () => {
-    setClosing(true);
+    if (!savingToLeave) setClosing(true);
   });
   const stay = () => {
     setClosing(false);
     blocker.reset?.();
   };
+  // A saída que a pergunta segura pode mudar durante a gravação (o botão Voltar do mouse).
+  const latestStay = useRef(stay);
+  useEffect(() => {
+    latestStay.current = stay;
+  });
   const discardAndLeave = () => {
     // O editor pode continuar na tela: a outra vista mostra o mesmo arquivo do pack, ou a pessoa
     // desiste de fechar com o jogo aberto. O descarte vale antes de seguir.
@@ -209,15 +217,20 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     void closeWindow();
   };
   const saveAndLeave = async () => {
-    const save = guard.current?.save() ?? Promise.resolve(true);
-    if (closing) {
-      stay();
-      if (await save) await closeWindow();
-    } else if (await save) {
-      blocker.proceed?.();
-    } else {
-      blocker.reset?.();
+    setSavingToLeave(true);
+    let saved: boolean;
+    try {
+      saved = (await guard.current?.save()) ?? true;
+    } finally {
+      setSavingToLeave(false);
     }
+    if (saved && !closing) {
+      blocker.proceed?.();
+      return;
+    }
+    // A pergunta sai da frente: do erro da gravação, no editor, ou da pergunta do jogo aberto.
+    latestStay.current();
+    if (saved) await closeWindow();
   };
 
   const files = overview.data?.files ?? [];
@@ -630,7 +643,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       <AlertDialog
         open={closing || blocker.status === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) stay();
+          if (!open && !savingToLeave) stay();
         }}
       >
         <AlertDialogContent
@@ -639,18 +652,25 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
           footer={
             <>
               <AlertDialogCancel asChild>
-                <Button variant="ghost">{t('sair.ficar')}</Button>
+                <Button variant="ghost" disabled={savingToLeave}>
+                  {t('sair.ficar')}
+                </Button>
               </AlertDialogCancel>
-              <Button variant="danger" onClick={discardAndLeave}>
+              <Button variant="danger" disabled={savingToLeave} onClick={discardAndLeave}>
                 {t('sair.descartar')}
               </Button>
               <Button
                 variant="primary"
+                loading={savingToLeave}
                 onClick={() => {
                   void saveAndLeave();
                 }}
               >
-                {closing ? t('sair.salvarFechar') : t('sair.salvar')}
+                {savingToLeave
+                  ? t('editor.salvando')
+                  : closing
+                    ? t('sair.salvarFechar')
+                    : t('sair.salvar')}
               </Button>
             </>
           }
