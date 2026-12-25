@@ -11,7 +11,9 @@
 //!   incompatível (`breaks`), conflito (`conflicts`) e **inferida** (busca do culpado ou log,
 //!   guardada por pack em [`InferredStore`]). Um mod que `provides` outro id satisfaz as
 //!   dependências desse id; um mod embutido satisfaz as dependências de quem o traz e, se
-//!   outro item precisa daquele id, a ligação vai para o item que o embute.
+//!   outro item precisa daquele id, a ligação vai para o item que o embute. Num pack Forge ou
+//!   NeoForge, o que um mod Fabric pede (Sinytra Connector) e ninguém tem com o id exato é
+//!   procurado de novo pelo id normalizado ([`normalize_id`]).
 //! - **Ciclos** de dependência formam um só nó ([`Graph::cycles`]); as consultas tratam os
 //!   membros de um ciclo como um grupo.
 //!
@@ -55,6 +57,12 @@ use serde::{Deserialize, Serialize};
 use warden_jarmeta::{JarMetadata, Loader};
 
 use crate::pretest::PackItem;
+
+/// O id como o Sinytra Connector compara: minúsculas, `-` = `_` (`fabric-api` = `fabric_api`).
+#[must_use]
+pub fn normalize_id(id: &str) -> String {
+    id.trim().to_ascii_lowercase().replace('-', "_")
+}
 
 /// Tipo de uma ligação entre itens.
 #[derive(

@@ -128,6 +128,16 @@ fn versao_do_fabric_loader_nao_e_comparada_com_a_do_loader_do_pack() {
     }
 }
 
+/// A Forgified Fabric API se chama `fabric_api`; os mods Fabric pedem `fabric-api`.
+#[test]
+fn fabric_api_atendida_pela_forgified() {
+    for (pack, connector, fabric_api) in packs() {
+        let items = vec![fabric_mod(&pack), connector, fabric_api];
+        let missing = found(pack, items, "E_MISSING_DEP");
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}
+
 #[test]
 fn fabric_api_ausente_com_o_connector_continua_faltando() {
     for (pack, connector, _) in packs() {
@@ -135,4 +145,19 @@ fn fabric_api_ausente_com_o_connector_continua_faltando() {
         let missing = found(pack, items, "E_MISSING_DEP");
         assert_eq!(missing.len(), 1, "{missing:?}");
     }
+}
+
+/// Entre mods nativos o loader não troca `-` por `_`: são ids diferentes.
+#[test]
+fn id_parecido_so_vale_para_pedido_de_mod_fabric() {
+    let mut native = item("nativo", Loader::NeoForge);
+    native.jar.as_mut().unwrap().mods[0].dependencies.push(
+        serde_json::from_value(json!({
+            "id": "fabric-api", "kind": "required", "range": {"dialect": "any"},
+        }))
+        .unwrap(),
+    );
+    let items = vec![native, corpus("neoforge-1.21.1-forgified-fabric-api")];
+    let missing = found(neoforge_1211(), items, "E_MISSING_DEP");
+    assert_eq!(missing.len(), 1, "{missing:?}");
 }

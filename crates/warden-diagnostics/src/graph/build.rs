@@ -9,6 +9,7 @@ use warden_jarmeta::{
 use super::libraries::is_known_library;
 use super::{
     EmbeddedNode, Graph, GraphInput, ItemNode, ModNode, Provider, RelationKind, Requirement, State,
+    normalize_id,
 };
 
 /// Ids que o loader ou o jogo fornecem: nunca são itens do pack.
@@ -64,6 +65,8 @@ struct Declared {
     range: Option<String>,
     /// Declarada por um mod embutido (jar-in-jar), não pelo jar de cima.
     embedded: bool,
+    /// Pedida por um mod Fabric que o Sinytra Connector carrega.
+    connector: bool,
 }
 
 /// O que se tira de um jar (e dos jars dentro dele).
@@ -106,6 +109,7 @@ fn collect(loader: Loader, jar: &JarMetadata) -> Collected {
                     kind: relation_kind(dependency.kind),
                     range: range_text(&dependency.range),
                     embedded: !top,
+                    connector: runs_through_connector(loader, module),
                 });
             }
         }
@@ -230,26 +234,50 @@ pub(super) fn build(input: &GraphInput) -> Graph {
     }
 }
 
-/// Índice id (minúsculas) → quem satisfaz, com os `provides` como apelidos.
-fn provider_index(
-    items: &[ItemNode],
-    aliases_of: &[Vec<Vec<String>>],
-) -> HashMap<String, Vec<Provider>> {
-    let mut index: HashMap<String, Vec<Provider>> = HashMap::new();
+/// Quem satisfaz cada id, com os `provides` como apelidos.
+#[derive(Default)]
+struct ProviderIndex {
+    /// Pelo id em minúsculas.
+    exact: HashMap<String, Vec<Provider>>,
+    /// Pelo id como o Connector compara ([`normalize_id`]).
+    normalized: HashMap<String, Vec<Provider>>,
+}
+
+impl ProviderIndex {
+    /// Quem satisfaz a relação: o id exato e, só para o que um mod do Connector pede e ninguém
+    /// tem, o normalizado.
+    fn providers(&self, decl: &Declared) -> &[Provider] {
+        self.exact
+            .get(&decl.id.to_ascii_lowercase())
+            .or_else(|| {
+                decl.connector
+                    .then(|| self.normalized.get(&normalize_id(&decl.id)))
+                    .flatten()
+            })
+            .map_or(&[][..], Vec::as_slice)
+    }
+}
+
+fn provider_index(items: &[ItemNode], aliases_of: &[Vec<Vec<String>>]) -> ProviderIndex {
+    let mut index = ProviderIndex::default();
     for (i, node) in items.iter().enumerate() {
         let own = node.mods.iter().map(|m| (&m.id, false));
         let nested = node.embedded.iter().map(|m| (&m.id, true));
         for (position, (id, embedded)) in own.chain(nested).enumerate() {
             let mut push = |key: &str, alias: bool| {
-                let known = index.entry(key.to_ascii_lowercase()).or_default();
                 let provider = Provider {
                     item: i,
                     mod_id: id.clone(),
                     embedded,
                     alias,
                 };
-                if !known.contains(&provider) {
-                    known.push(provider);
+                for known in [
+                    index.exact.entry(key.to_ascii_lowercase()).or_default(),
+                    index.normalized.entry(normalize_id(key)).or_default(),
+                ] {
+                    if !known.contains(&provider) {
+                        known.push(provider.clone());
+                    }
                 }
             };
             push(id, false);
@@ -262,24 +290,19 @@ fn provider_index(
 }
 
 /// Resolve as relações declaradas por um item contra o índice de fornecedores.
-fn resolve_requirements(
-    i: usize,
-    decls: Vec<Declared>,
-    index: &HashMap<String, Vec<Provider>>,
-) -> Vec<Requirement> {
+fn resolve_requirements(i: usize, decls: Vec<Declared>, index: &ProviderIndex) -> Vec<Requirement> {
     let mut requirements: Vec<Requirement> = Vec::new();
     for decl in decls {
         if builtin(&decl.id) {
             continue;
         }
-        let key = decl.id.to_ascii_lowercase();
         if requirements
             .iter()
-            .any(|known| known.kind == decl.kind && known.id.eq_ignore_ascii_case(&key))
+            .any(|known| known.kind == decl.kind && known.id.eq_ignore_ascii_case(&decl.id))
         {
             continue;
         }
-        let all = index.get(&key).map_or(&[][..], Vec::as_slice);
+        let all = index.providers(&decl);
         let own = all.iter().any(|provider| provider.item == i);
         let mut found: Vec<Provider> = all
             .iter()

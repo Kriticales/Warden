@@ -3,13 +3,13 @@
 use std::collections::{HashMap, HashSet};
 
 use warden_jarmeta::{
-    DependencyKind, DescriptorKind, Environment, Loader, LoaderTolerance, MavenFlavor, ModMetadata,
-    Side as JarSide, VersionRange,
+    Dependency, DependencyKind, DescriptorKind, Environment, Loader, LoaderTolerance, MavenFlavor,
+    ModMetadata, Side as JarSide, VersionRange,
 };
 use warden_packwiz::Side;
 
 use crate::Result;
-use crate::graph::{builtin, runs_through_connector};
+use crate::graph::{builtin, normalize_id, runs_through_connector};
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
@@ -23,6 +23,56 @@ struct SeenMod<'a> {
     top: bool,
 }
 
+/// Um item que fornece um id: a versão que ele declara é a do mod dono.
+#[derive(Clone, Copy)]
+struct Owner<'a> {
+    item: &'a PackItem,
+    version: Option<&'a str>,
+}
+
+/// Quem fornece cada id (o próprio, os `provides` e os das bibliotecas embutidas).
+#[derive(Default)]
+struct Owners<'a> {
+    /// Pelo id em minúsculas.
+    exact: HashMap<String, Vec<Owner<'a>>>,
+    /// Pelo id como o Connector compara ([`normalize_id`]).
+    normalized: HashMap<String, Vec<Owner<'a>>>,
+}
+
+impl<'a> Owners<'a> {
+    fn add(&mut self, id: &str, owner: Owner<'a>) {
+        self.exact.entry(id.to_lowercase()).or_default().push(owner);
+        self.normalized
+            .entry(normalize_id(id))
+            .or_default()
+            .push(owner);
+    }
+
+    /// Os donos de um id (minúsculo, como nos dados curados).
+    fn get(&self, id: &str) -> Option<&Vec<Owner<'a>>> {
+        self.exact.get(id)
+    }
+
+    /// Quem atende a dependência no lado dela. `connector`: o pedido vem de um mod Fabric no
+    /// Forge ou no NeoForge; se ninguém tem o id exato, vale o normalizado (a Forgified Fabric
+    /// API se chama `fabric_api`, e os mods Fabric pedem `fabric-api`).
+    fn serving(&self, dep: &Dependency, connector: bool) -> Vec<Owner<'a>> {
+        let on_side = |owners: Option<&Vec<Owner<'a>>>| -> Vec<Owner<'a>> {
+            owners
+                .into_iter()
+                .flatten()
+                .filter(|owner| side_applies(dep.side, &owner.item.side))
+                .copied()
+                .collect()
+        };
+        let exact = on_side(self.exact.get(&dep.id.to_lowercase()));
+        if exact.is_empty() && connector {
+            return on_side(self.normalized.get(&normalize_id(&dep.id)));
+        }
+        exact
+    }
+}
+
 #[allow(clippy::too_many_lines)] // Uma passagem preserva os índices de mods e evidências entre as regras.
 pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     let catalogs = curated::get()?;
@@ -33,7 +83,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     // O mesmo projeto por outra fonte: (fonte, ID) do equivalente → item que o declarou.
     let mut equivalent_of: HashMap<(crate::Source, &str), &PackItem> = HashMap::new();
     let mut cross_pairs: HashSet<(&str, &str)> = HashSet::new();
-    let mut ids: HashMap<String, Vec<(&PackItem, Option<&str>)>> = HashMap::new();
+    let mut ids = Owners::default();
     let tolerance = LoaderTolerance::of(
         input.pack.loader,
         &input.pack.minecraft,
@@ -316,7 +366,13 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             let Some(jar) = &item.jar else { continue };
             let optifine = item.filename.to_ascii_lowercase().starts_with("optifine_");
             if optifine {
-                ids.entry("optifine".into()).or_default().push((item, None));
+                ids.add(
+                    "optifine",
+                    Owner {
+                        item,
+                        version: None,
+                    },
+                );
             }
             let mods = jar.effective_mods_for_loader(input.pack.loader);
             let fabric_only = !mods.is_empty()
@@ -465,13 +521,12 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
         }
         for m in &seen {
-            ids.entry(m.meta.id.to_lowercase())
-                .or_default()
-                .push((m.item, m.meta.version.as_deref()));
-            for provided in &m.meta.provides {
-                ids.entry(provided.to_lowercase())
-                    .or_default()
-                    .push((m.item, m.meta.version.as_deref()));
+            let owner = Owner {
+                item: m.item,
+                version: m.meta.version.as_deref(),
+            };
+            for id in std::iter::once(&m.meta.id).chain(&m.meta.provides) {
+                ids.add(id, owner);
             }
         }
         // Só os mods de cima: a mesma biblioteca embutida em vários mods é normal, e o loader
@@ -515,7 +570,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             let mut paths = HashSet::new();
             let matched: Vec<_> = present
                 .iter()
-                .flat_map(|owners| owners.iter().map(|(item, _)| *item))
+                .flat_map(|owners| owners.iter().map(|owner| owner.item))
                 .filter(|item| paths.insert(item.path.as_str()))
                 .collect();
             if present.len() > 1 && matched.len() > 1 {
@@ -552,12 +607,12 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             // Dois itens diferentes: o Sodium que fornece `indium` não conflita com ele mesmo.
             let pair = seconds
                 .iter()
-                .filter(|(_, version)| in_range(*version))
-                .find_map(|(second, _)| {
+                .filter(|second| in_range(second.version))
+                .find_map(|second| {
                     firsts
                         .iter()
-                        .find(|(first, _)| first.path != second.path)
-                        .map(|(first, _)| (*first, *second))
+                        .find(|first| first.item.path != second.item.path)
+                        .map(|first| (first.item, second.item))
                 });
             let Some((first, second)) = pair else {
                 continue;
@@ -592,7 +647,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             {
                 continue;
             }
-            if let Some((item, _)) = ids.get(&entry.mod_id).and_then(|v| v.first()) {
+            if let Some(Owner { item, .. }) = ids.get(&entry.mod_id).and_then(|v| v.first()) {
                 let mut finding = single(
                     "W_OBSOLETE",
                     Severity::Warning,
@@ -682,12 +737,7 @@ fn environment_finding(item: &PackItem, mods: &[&ModMetadata]) -> Option<Finding
 }
 
 #[allow(clippy::too_many_lines)] // As três faixas e as oito relações usam o mesmo contexto do mod.
-fn inspect_mod(
-    input: &Input,
-    m: &SeenMod<'_>,
-    ids: &HashMap<String, Vec<(&PackItem, Option<&str>)>>,
-    out: &mut Vec<Finding>,
-) {
+fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<Finding>) {
     let meta = m.meta;
     let flavor = match input.pack.loader {
         Loader::Forge => MavenFlavor::for_forge(&input.pack.loader_version),
@@ -776,11 +826,10 @@ fn inspect_mod(
         if builtin(&dep.id) || !side_applies(dep.side, &m.item.side) {
             continue;
         }
-        let present = ids.get(&dep.id.to_lowercase()).and_then(|owners| {
-            owners
-                .iter()
-                .find(|(item, _)| side_applies(dep.side, &item.side))
-        });
+        let present = ids
+            .serving(dep, runs_through_connector(input.pack.loader, meta))
+            .first()
+            .map(|owner| (owner.item, owner.version));
         let evidence = jar_ev(
             m.item,
             meta.source.path(),
@@ -808,7 +857,7 @@ fn inspect_mod(
                         m.item,
                         other,
                         evidence,
-                        jar_ev(other, "version", *version),
+                        jar_ev(other, "version", version),
                     )
                     .with_fix(SuggestedFix::UpdateItem {
                         item: item_ref(other),
@@ -860,7 +909,7 @@ fn inspect_mod(
                     m.item,
                     other,
                     evidence,
-                    jar_ev(other, "version", *version),
+                    jar_ev(other, "version", version),
                 ));
             }
             _ => {}
