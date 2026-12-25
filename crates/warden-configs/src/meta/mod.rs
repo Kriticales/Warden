@@ -25,8 +25,8 @@
 //! toca a linha, número sai como foi digitado e lista muda item por item, com o estilo, a
 //! indentação e os comentários dela (`edit.rs`, `list.rs`). Se a releitura ou a comparação byte
 //! a byte fora do valor falhar, nada é devolvido e o formulário cai para o texto com o motivo.
-//! Valor escrito em várias linhas e lista que a leitura item por item não entende também viram
-//! "trecho em texto".
+//! Valor escrito em várias linhas, texto com quebra de linha (mesmo escapada, `\n`) e lista que a
+//! leitura item por item não entende também viram "trecho em texto".
 
 pub(crate) mod edit;
 pub(crate) mod explicit;
@@ -615,9 +615,21 @@ fn untyped_control(text: &str) -> (FieldControl, Confidence) {
     (FieldControl::Text, Confidence::Medium)
 }
 
+/// `true` se o texto (ou algum item de texto da lista) tem quebra de linha depois de lido.
+fn has_line_break(value: &ConfigValue) -> bool {
+    match value {
+        ConfigValue::String(text) => text.contains(['\n', '\r']),
+        ConfigValue::List(items) => items.iter().any(has_line_break),
+        _ => false,
+    }
+}
+
 /// O texto de cada item de uma lista no arquivo, ou o motivo de o valor ficar só no texto: a
 /// lista que a leitura item por item não entende, o valor escrito em várias linhas e a chave do
 /// `.properties` sem valor nem separador.
+///
+/// O texto com quebra de linha escapada (`\n`) também fica só no texto: ele chegaria à tela com a
+/// quebra de verdade, que o campo de uma linha apaga e a lista (um item por linha) divide em dois.
 fn written_items<'t>(
     entry: &ConfigEntry,
     value: &ConfigValue,
@@ -625,6 +637,9 @@ fn written_items<'t>(
     text: &'t str,
 ) -> std::result::Result<Vec<&'t str>, SnippetReason> {
     let span = entry.value_span;
+    if has_line_break(value) {
+        return Err(SnippetReason::MultilineValue);
+    }
     if let ConfigValue::List(items) = value {
         // A lista só entra no formulário se a leitura item por item achar os mesmos itens.
         let layout = span

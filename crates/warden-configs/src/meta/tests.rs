@@ -643,3 +643,27 @@ fn trechos_no_miolo_contam_do_comeco_da_lista() {
         ]
     );
 }
+
+/// configs-2: a quebra de linha escapada (`\n`) chega à tela como quebra de verdade, e os
+/// controles do formulário não a devolvem: o campo de texto a apaga e a lista vira dois itens.
+#[test]
+fn texto_com_quebra_de_linha_escapada_fica_no_texto() {
+    let multiline = |keys: &[&'static str]| -> Vec<(&str, SnippetReason)> {
+        keys.iter()
+            .map(|key| (*key, SnippetReason::MultilineValue))
+            .collect()
+    };
+    let json = form(
+        "config/x.json",
+        r#"{"t": "a\nb", "l": ["a\nb", "c"], "r": "a\rb", "ok": "a\tb", "n": ["c"]}"#,
+    );
+    assert_eq!(snippet_reasons(&json), multiline(&["t", "l", "r"]));
+    assert_eq!(fields(&json).len(), 2);
+    let toml = form(
+        "config/x.toml",
+        "t = \"a\\nb\"\nl = [\"a\\nb\"]\nok = 'a\\nb'\n",
+    );
+    assert_eq!(snippet_reasons(&toml), multiline(&["t", "l"]));
+    let properties = form("config/x.properties", "t=a\\nb\nok=a\\\\nb\n");
+    assert_eq!(snippet_reasons(&properties), multiline(&["t"]));
+}
