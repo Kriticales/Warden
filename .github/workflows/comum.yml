@@ -226,8 +226,9 @@ jobs:
           # existe, e a chave só muda com o Rust, os `Cargo.toml`, o `Cargo.lock`, o
           # `.cargo/config.toml` e as variáveis `CARGO*`, `RUST*` e do compilador C do workflow.
           # Mudou o que os comandos compilam (opções, etapas, o xtask) sem mudar nada disso? Suba o
-          # número (v2, v3...). Se foi num job só, basta trocar o `cache-key` dele.
-          prefix-key: v1-rust
+          # número (v1, v2...). Se foi num job só, basta trocar o `cache-key` dele.
+          # `v0-rust` é o padrão da ação, por extenso: os caches que a `main` já tem valem.
+          prefix-key: v0-rust
           shared-key: ${{ inputs.cache-key }}
           save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache }}
           # As ferramentas têm cache próprio, com chave pelas versões fixadas.
