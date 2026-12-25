@@ -890,3 +890,63 @@ async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
         hex_of::<Sha256>(&fs::read(&destination).unwrap())
     );
 }
+
+#[tokio::test]
+async fn ca_t19_07_pelo_link_mods_de_server_overrides_pedem_confirmacao() {
+    use warden_core::DomainError as _;
+    let Some(w) = world().await else { return };
+    // Contam os três primeiros; o desligado e o `.pw.toml` não entram no zip. No Windows, `Mods/`
+    // e `mods/` são a mesma pasta e os números não mudam: quem prova a regra das maiúsculas é o
+    // teste de unidade `regras_por_caminho`.
+    for file in [
+        "mods/Extra.jar",
+        "mods/pasta/b.jar",
+        "Mods/outro.jar",
+        "mods/desligado.jar.disabled",
+        "mods/ficha.pw.toml",
+    ] {
+        write(&w.root, &format!("server-overrides/{file}"), b"DA PASTA");
+    }
+    let cancel = CancellationToken::new();
+    let analysis = analyze_server_pack(&w.root, &ExportSource::Current, None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(analysis.link.third_party, 3);
+    // Os 4 de referência, o jar local e os 3 da pasta.
+    assert_eq!(analysis.embedded.third_party, 8);
+
+    let link =
+        Url::parse("https://raw.githubusercontent.com/dono/vale-sereno/main/pack.toml").unwrap();
+    let fake = InstallerJars {
+        bootstrap: w.temp.join("bootstrap-falso.jar"),
+        installer: w.temp.join("installer-falso.jar"),
+    };
+    fs::write(&fake.bootstrap, b"falso").unwrap();
+    fs::write(&fake.installer, b"falso").unwrap();
+    let loader = fabric_download();
+    let staging = w.temp.join("staging");
+    let destination = w.temp.join("servidor.zip");
+    let refused = options(ServerPackVariant::Link, false);
+    let request = ServerPackRequest {
+        link: Some(&link),
+        installer: Some(&fake),
+        ..embedded_request(&w, &destination, &refused, &loader, &staging, None)
+    };
+    let error = export_server_pack(&request, &NoProgress, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ExportErrorCode::ServerPackNeedsConfirmation);
+    assert_eq!(error.params()["count"], "3");
+    assert!(!destination.exists());
+
+    // Com a confirmação, passa adiante: quem recusa agora são os jars falsos do installer.
+    let confirmed = options(ServerPackVariant::Link, true);
+    let request = ServerPackRequest {
+        options: &confirmed,
+        ..request
+    };
+    let error = export_server_pack(&request, &NoProgress, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ExportErrorCode::ServerPackInvalidOutput);
+}

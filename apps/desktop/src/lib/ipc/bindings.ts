@@ -8797,8 +8797,8 @@ export type ServerPackOptions = {
 	/**  Memória do servidor em MB, gravada em `user_jvm_args.txt` (`-Xms` e `-Xmx`). */
 	memoryMb: number,
 	/**
-	 *  Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip (mods,
-	 *  na variante com mods dentro).
+	 *  Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip: os mods,
+	 *  na variante com mods dentro; os de `server-overrides/mods/`, nas duas.
 	 */
 	confirmThirdParty: boolean,
 };

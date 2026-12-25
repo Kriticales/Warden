@@ -105,9 +105,11 @@ pub(super) fn in_link_zip(path: &str) -> bool {
     path == SERVER_PROPERTIES || LINK_DIRS.iter().any(|dir| path.starts_with(dir))
 }
 
-/// Pastas cujo conteúdo local é de terceiros (pede confirmação de licença).
+/// Se o arquivo local é de terceiros (pede confirmação de licença): tudo o que está em `mods/`,
+/// em qualquer subpasta. O Windows não diferencia maiúsculas: o servidor carrega `Mods/` também.
 pub(super) fn is_third_party_local(path: &str) -> bool {
-    path.starts_with("mods/")
+    path.split_once('/')
+        .is_some_and(|(top, _)| top.eq_ignore_ascii_case("mods"))
 }
 
 /// Um mod, datapack, resource pack ou shader de referência (`.pw.toml`).
@@ -242,6 +244,9 @@ mod tests {
         assert!(in_link_zip("kubejs/startup_scripts/a.js"));
         assert!(!in_link_zip("mods/local.jar"));
         assert!(is_third_party_local("mods/local.jar"));
+        assert!(is_third_party_local("mods/sub/x.jar"));
+        assert!(is_third_party_local("Mods/local.jar"));
+        assert!(!is_third_party_local("config/mods/x.jar"));
     }
 
     #[test]

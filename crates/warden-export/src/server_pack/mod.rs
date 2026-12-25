@@ -16,8 +16,10 @@
 //! - **com mods dentro** ([`ServerPackVariant::Embedded`]): o pack é materializado só com o
 //!   lado servidor (`warden-instance`, com o cache de downloads e a conferência pelo hash do
 //!   índice); mods da CurseForge bloqueados para terceiros passam pelo download manual (T20,
-//!   [`ManualDownloads`]); o `server-overrides/` vai já aplicado; e nada de terceiros entra sem
-//!   a confirmação de licença.
+//!   [`ManualDownloads`]); o `server-overrides/` vai já aplicado.
+//!
+//! Nas duas, nada de terceiros entra no zip sem a confirmação de licença: pelo link, são os
+//! arquivos de `server-overrides/mods/`.
 
 mod content;
 mod model;
@@ -278,6 +280,12 @@ impl PackPlan {
     fn analysis(&self) -> ServerPackAnalysis {
         let client_only = self.client_only();
         let link_files = self.link_files();
+        // Pelo nome que cada arquivo tem na pasta: ela vai inteira no zip, sem trocar o do pack.
+        let link_locals = link_files
+            .keys()
+            .filter_map(|p| p.strip_prefix(OVERRIDES_DIR))
+            .filter(|p| content::is_third_party_local(p))
+            .count();
         let embedded_files = self.embedded_files();
         let overrides = self.applied_overrides();
         let server_items = self.refs.iter().filter(|r| r.on_server()).count();
@@ -315,7 +323,7 @@ impl PackPlan {
             link: ServerPackContents {
                 folders: content::folders(link_files.keys().map(String::as_str)),
                 server_items,
-                third_party: 0,
+                third_party: link_locals,
             },
             embedded: ServerPackContents {
                 folders: content::folders(
@@ -466,9 +474,13 @@ fn notices() -> String {
     )
 }
 
-/// Quantos itens de terceiros iriam dentro do zip (com mods dentro).
-fn third_party_count(plan: &PackPlan) -> usize {
-    plan.analysis().embedded.third_party
+/// Quantos itens de terceiros iriam dentro do zip da variante.
+fn third_party_count(plan: &PackPlan, variant: ServerPackVariant) -> usize {
+    let analysis = plan.analysis();
+    match variant {
+        ServerPackVariant::Link => analysis.link.third_party,
+        ServerPackVariant::Embedded => analysis.embedded.third_party,
+    }
 }
 
 /// O que [`check_request`] conferiu e a geração usa.
@@ -481,8 +493,7 @@ struct Checks<'a> {
 }
 
 /// As conferências que dependem só das escolhas e do pack, antes da cópia e dos downloads:
-/// a memória, o destino, a publicação (pelo link), o loader e a confirmação de licença (com
-/// mods dentro).
+/// a memória, o destino, a publicação (pelo link), o loader e a confirmação de licença.
 fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<Checks<'a>> {
     let options = request.options;
     if !MEMORY_RANGE.contains(&options.memory_mb) {
@@ -511,15 +522,13 @@ fn check_request<'a>(request: &ServerPackRequest<'a>) -> Result<Checks<'a>> {
         )
         .with_param("loader", plan.loader_text())
     })?;
-    if options.variant == ServerPackVariant::Embedded {
-        let count = third_party_count(&plan);
-        if count > 0 && !options.confirm_third_party {
-            return Err(Error::new(
-                ExportErrorCode::ServerPackNeedsConfirmation,
-                "há arquivos de terceiros sem confirmação de licença",
-            )
-            .with_param("count", count.to_string()));
-        }
+    let count = third_party_count(&plan, options.variant);
+    if count > 0 && !options.confirm_third_party {
+        return Err(Error::new(
+            ExportErrorCode::ServerPackNeedsConfirmation,
+            "há arquivos de terceiros sem confirmação de licença",
+        )
+        .with_param("count", count.to_string()));
     }
     Ok(Checks {
         link,
