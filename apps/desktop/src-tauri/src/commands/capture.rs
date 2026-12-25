@@ -242,7 +242,7 @@ pub(crate) async fn capture_apply(
 }
 
 /// A gravação de verdade (sem o aviso à interface).
-async fn apply_impl(
+pub(crate) async fn apply_impl(
     state: &AppState,
     cli: &warden_packwiz_cli::Packwiz,
     pack_id: PackId,
@@ -305,7 +305,7 @@ pub(crate) async fn capture_discard(
     discard_impl(&state, pack_id, session_id).await
 }
 
-async fn discard_impl(
+pub(crate) async fn discard_impl(
     state: &AppState,
     pack_id: PackId,
     session_id: String,

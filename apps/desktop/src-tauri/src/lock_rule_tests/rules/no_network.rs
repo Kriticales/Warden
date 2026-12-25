@@ -112,10 +112,38 @@ pub(super) const ROWS: &[Row] = &[
         "bisect_round_log",
         Rule::NoLock("lê os logs da rodada, nos dados do Warden"),
     ),
-    ("capture_apply", TO_CHECK),
-    ("capture_discard", TO_CHECK),
-    ("capture_get", TO_CHECK),
-    ("capture_texts", TO_CHECK),
+    (
+        "capture_apply",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::apply_capture)),
+        },
+    ),
+    (
+        "capture_discard",
+        Rule::NoNetwork {
+            reason: "só disco, na instância",
+            proof: Proof::Case(case!(no_network::discard_capture)),
+        },
+    ),
+    (
+        "capture_get",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/capture.rs, capture_get: warden_instance::capture_view lê a captura, a linha de base e os arquivos do pack",
+            ),
+        },
+    ),
+    (
+        "capture_texts",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/capture.rs, capture_texts: warden_instance::capture_texts lê a captura, a linha de base e um arquivo do pack",
+            ),
+        },
+    ),
     (
         "catalog_loader_versions",
         Rule::NoLock("consulta o catálogo; não recebe pack"),
@@ -136,32 +164,138 @@ pub(super) const ROWS: &[Row] = &[
         "cf_blocked_provide_file",
         Rule::NoLock("abre o diálogo de arquivos e copia o escolhido para o cache"),
     ),
-    ("config_bring", TO_CHECK),
-    ("config_compare", TO_CHECK),
-    ("config_copy_to_defaultconfigs", TO_CHECK),
-    ("config_form", TO_CHECK),
+    (
+        "config_bring",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_bring: PersonalConfigs::load, bring_bytes (lê os dois arquivos) e PackTransaction::commit",
+            ),
+        },
+    ),
+    (
+        "config_compare",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_compare: warden_project::config_places::compare_places lê os dois arquivos",
+            ),
+        },
+    ),
+    (
+        "config_copy_to_defaultconfigs",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::copy_to_defaultconfigs)),
+        },
+    ),
+    (
+        "config_form",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs_form.rs, config_form: a guarda cobre só jar_files, que lista os jars; os rótulos são lidos depois, sem ela",
+            ),
+        },
+    ),
     (
         "config_form_apply",
         Rule::NoLock("só transforma o texto recebido; não recebe pack"),
     ),
-    ("config_keep_personal_out", TO_CHECK),
-    ("config_mark_personal", TO_CHECK),
-    ("config_overview", TO_CHECK),
-    ("config_preserve", TO_CHECK),
-    ("config_read", TO_CHECK),
+    (
+        "config_keep_personal_out",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_keep_personal_out: PersonalConfigs::load e take_out_of_pack, que copia o arquivo e chama PackTransaction::commit",
+            ),
+        },
+    ),
+    (
+        "config_mark_personal",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_mark_personal: PersonalConfigs::mark e take_out_of_pack, que copia o arquivo e chama PackTransaction::commit",
+            ),
+        },
+    ),
+    (
+        "config_overview",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_overview: PersonalConfigs::load e warden_project::config_places::overview, que lista e compara as duas pastas",
+            ),
+        },
+    ),
+    (
+        "config_preserve",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs_form.rs, config_preserve: warden_project::preserve::preserve_of lê a config e o índice",
+            ),
+        },
+    ),
+    (
+        "config_read",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs.rs, config_read: warden_project::configs::read_file",
+            ),
+        },
+    ),
     (
         "config_restore_default",
         Rule::NoLock("só transforma o texto recebido; não recebe pack"),
     ),
-    ("config_revert", TO_CHECK),
+    (
+        "config_revert",
+        Rule::NoNetwork {
+            reason: "só disco, na instância",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_revert: revert_bytes lê os dois arquivos e atomic_write grava na instância",
+            ),
+        },
+    ),
     (
         "config_search",
         Rule::NoLock("usa o índice da busca, que lê as configs sem a trava (ADR-0078, item 6)"),
     ),
-    ("config_set_preserve", TO_CHECK),
-    ("config_tree", TO_CHECK),
-    ("config_unmark_personal", TO_CHECK),
-    ("config_write", TO_CHECK),
+    (
+        "config_set_preserve",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::set_preserve)),
+        },
+    ),
+    (
+        "config_tree",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs.rs, config_tree: warden_project::configs::list_files",
+            ),
+        },
+    ),
+    (
+        "config_unmark_personal",
+        Rule::NoNetwork {
+            reason: "só disco, nos dados do Warden",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_unmark_personal: PersonalConfigs::load e unmark",
+            ),
+        },
+    ),
+    (
+        "config_write",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::write_config)),
+        },
+    ),
     ("console_grouped", TO_CHECK),
     ("console_grouped_lines", TO_CHECK),
     (
@@ -434,7 +568,13 @@ pub(super) const ROWS: &[Row] = &[
         "project_gallery",
         Rule::NoLock("consulta a loja; do pack, só confere que a pasta existe"),
     ),
-    ("proposal:edit_config", TO_CHECK),
+    (
+        "proposal:edit_config",
+        Rule::NoNetwork {
+            reason: "lê a config com a trava e a grava como o editor de configs",
+            proof: Proof::Case(case!(no_network::edit_config_proposal)),
+        },
+    ),
     (
         "proposal:run_test",
         Rule::NoLock("só pede à interface que abra o teste"),
@@ -449,8 +589,24 @@ pub(super) const ROWS: &[Row] = &[
     ),
     ("safety_point_recover", TO_CHECK),
     ("safety_points_list", TO_CHECK),
-    ("scripts_copy_to_instance", TO_CHECK),
-    ("scripts_info", TO_CHECK),
+    (
+        "scripts_copy_to_instance",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/scripts.rs, scripts_copy_to_instance: warden_scripts::copy_to_instance copia um arquivo do pack para a instância",
+            ),
+        },
+    ),
+    (
+        "scripts_info",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/scripts.rs, scripts_info: read_env lê o pack e os jars já baixados (DownloadCache::find, que só olha o cache)",
+            ),
+        },
+    ),
     (
         "scripts_open_vscode",
         Rule::NoLock("só abre a pasta da instância no VS Code"),

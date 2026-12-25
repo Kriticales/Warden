@@ -139,7 +139,7 @@ pub(crate) async fn config_copy_to_defaultconfigs(
 }
 
 /// A gravação do `preserve`, com a operação e a trava de escrita do pack.
-async fn preserve_impl(
+pub(crate) async fn preserve_impl(
     state: &AppState,
     cli: &Packwiz,
     pack_id: PackId,
@@ -159,7 +159,7 @@ async fn preserve_impl(
 }
 
 /// A cópia para `defaultconfigs/`, com a operação e a trava de escrita do pack.
-async fn copy_impl(
+pub(crate) async fn copy_impl(
     state: &AppState,
     cli: &Packwiz,
     pack_id: PackId,
