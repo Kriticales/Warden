@@ -91,7 +91,8 @@ use crate::postcrash::{
 /// 7: a exceção de outro registro do log (a falha de internet logo abaixo do mod que falta) não
 /// entra; o começo de registro é reconhecido com o mês em qualquer idioma; frames de camadas com
 /// espaço no nome (`LAYER PLUGIN/…`, do Forge) são lidos e o Kotlin for Forge conta como loader;
-/// o frame nativo de um método compilado traz o método em todo Java (`J 4321% c2 …`).
+/// o frame nativo de um método compilado traz o método em todo Java (`J 4321% c2 …`) e a queda
+/// nativa lida do `output.log` tem o mesmo frame da lida do `hs_err`.
 pub const SIGNATURE_VERSION: u32 = 7;
 
 /// Até quantas linhas depois da evidência a exceção do achado é procurada.
@@ -100,6 +101,13 @@ const EXCEPTION_WITHIN: usize = 60;
 /// Padrões cujo problema é do ambiente (memória, versão do Java, opções da JVM): a pilha não
 /// entra na assinatura.
 const ENVIRONMENT_PATTERNS: [&str; 3] = ["memory.", "java.", "jvm."];
+
+/// Padrões de queda nativa da JVM: o frame é o `Problematic frame` do cabeçalho, que sai no
+/// `hs_err` e também na saída do processo.
+const NATIVE_PATTERNS: [&str; 2] = [
+    "native.problematic_frame",
+    "graphics.native_frame_in_driver",
+];
 
 /// Máximo de mods guardados na assinatura.
 const MAX_MODS: usize = 8;
@@ -448,7 +456,10 @@ pub fn signature(analysis: &Analysis, sources: &[LogSource]) -> CrashSignature {
         .any(|prefix| primary.pattern.starts_with(prefix));
     let (scanned_exception, place) = at
         .filter(|_| !environment)
-        .and_then(|(source, line)| stack_at(source, line, fabric, where_matters))
+        .and_then(|(source, line)| {
+            let native = NATIVE_PATTERNS.contains(&primary.pattern.as_str());
+            stack_at(source, line, native, fabric, where_matters)
+        })
         .unwrap_or_default();
     let exception = finding
         .param("cause_type")
@@ -704,16 +715,18 @@ fn mixin_subject(lines: &[CleanLine], stack: Range<usize>, exception: Option<&st
         .collect()
 }
 
-/// Exceção e frame da pilha que começa na linha `number` (ou logo depois).
+/// Exceção e frame da pilha que começa na linha `number` (ou logo depois). Numa queda nativa
+/// (`native`, ou qualquer achado do `hs_err`), o frame problemático do cabeçalho, sem exceção.
 fn stack_at(
     source: &LogSource,
     number: u32,
+    native: bool,
     fabric: bool,
     where_matters: bool,
 ) -> Option<(Option<String>, Place)> {
     let lines = source.clean_lines();
     let index = lines.iter().position(|line| line.number == number)?;
-    if source.kind() == SourceKind::JvmCrash {
+    if native || source.kind() == SourceKind::JvmCrash {
         return Some((None, Place::of(native_frame(&lines, index))));
     }
     Some(exception_and_frame(&lines, index, fabric, where_matters))
@@ -3022,6 +3035,49 @@ java.lang.ArithmeticException: / by zero
 #
 "
         )
+    }
+
+    #[test]
+    fn queda_nativa_lida_do_output_log_tem_o_frame_do_hs_err() {
+        // Sessão recalculada só pelo `output.log`, ou JVM que não conseguiu gravar o `hs_err`.
+        let output = |frame: &str| {
+            let text = format!(
+                "[12:00:00] [Render thread/INFO]: OpenAL initialized\n{}",
+                native_header(frame)
+            );
+            of(&[source("output.log", SourceKind::Output, &text)])
+        };
+        for (frame, rule, expected) in [
+            (
+                "C  [OpenAL.dll+0x1f2e3]",
+                "native.problematic_frame",
+                "C OpenAL.dll",
+            ),
+            (
+                "V  [jvm.dll+0x5a6b7c]",
+                "native.problematic_frame",
+                "V jvm.dll",
+            ),
+            (
+                "C  [ig9icd64.dll+0x8599ee]",
+                "graphics.native_frame_in_driver",
+                "C ig9icd64.dll",
+            ),
+        ] {
+            let found = output(frame);
+            assert_eq!(found.rule.as_deref(), Some(rule), "{frame}");
+            assert_eq!(found.frame.as_deref(), Some(expected), "{frame}");
+            let own = of(&[source(
+                "hs_err_pid1.log",
+                SourceKind::JvmCrash,
+                &native_header(frame),
+            )]);
+            assert_eq!(found, own, "{frame}");
+        }
+        assert_ne!(
+            output("C  [OpenAL.dll+0x1f2e3]").hash,
+            output("V  [jvm.dll+0x5a6b7c]").hash
+        );
     }
 
     #[test]
