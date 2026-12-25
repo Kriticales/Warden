@@ -29,7 +29,7 @@ import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import type { PackTarget } from '../common/text';
 import { discardFiles, useLocalApply, useLocalInspect } from './api';
 import { FileCard } from './FileCard';
-import { fileErrorReason } from './model';
+import { fileErrorReason, referencePath } from './model';
 import './local.css';
 
 export interface LocalFilesPanelProps {
@@ -43,6 +43,8 @@ export interface LocalFilesPanelProps {
   target: PackTarget;
   /** Arquivo achado pelo hash: abrir o diálogo de dependências com a versão achada. */
   onReference: (match: HashMatch) => void;
+  /** O que o diálogo já gravou com a lista aberta (chave do projeto → caminho no pack). */
+  references: ReadonlyMap<string, string>;
   onAdded: (result: AddResult) => void;
   onBack: () => void;
 }
@@ -55,6 +57,7 @@ export function LocalFilesPanel({
   linkHost = '',
   target,
   onReference,
+  references,
   onAdded,
   onBack,
 }: LocalFilesPanelProps) {
@@ -198,7 +201,7 @@ export function LocalFilesPanel({
                 linkHost={linkHost}
                 target={target}
                 adding={adding.has(result.token)}
-                addedPath={added.get(result.token) ?? null}
+                addedPath={added.get(result.token) ?? referencePath(result.report, references)}
                 errorText={errors.get(result.token) ?? null}
                 onReference={onReference}
                 onAdd={(item) => {

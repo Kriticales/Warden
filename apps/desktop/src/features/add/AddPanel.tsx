@@ -152,6 +152,8 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   const [linkPick, setLinkPick] = useState<LinkPick | null>(null);
   // Arquivos do computador (escolhidos ou arrastados), aberto no lugar dos resultados.
   const [local, setLocal] = useState<LocalFilesDropped | null>(() => takePendingDrop());
+  // O que entrou pelo diálogo com a lista de arquivos (ou o link direto) aberta: chave → caminho.
+  const [references, setReferences] = useState<ReadonlyMap<string, string>>(new Map());
   const chooseFiles = useChooseFiles(packId);
   const categories = useDiscoverCategories(kind);
   const id = useId();
@@ -218,6 +220,9 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
 
   const onAdded = (result: AddResult) => {
     countAdded(result, request?.choices);
+    setReferences(
+      (now) => new Map([...now, ...result.added.map((item) => [item.key, item.path] as const)]),
+    );
     setRequest(null);
   };
 
@@ -259,6 +264,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   // A lista de arquivos ocupa o lugar dos resultados: o detalhe aberto fecha.
   const openLocal = (files: LocalFilesDropped) => {
     setCurrent(null);
+    setReferences(new Map());
     setLocal(files);
   };
 
@@ -398,6 +404,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                 spellCheck={false}
                 onChange={(event) => {
                   setText(event.target.value);
+                  setReferences(new Map());
                 }}
               />
             </div>
@@ -455,6 +462,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
               ignored={local.ignored}
               target={target}
               onReference={onReference}
+              references={references}
               onAdded={countAdded}
               onBack={() => {
                 setLocal(null);
@@ -479,6 +487,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
               url={linkUrl}
               target={target}
               onReference={onReference}
+              references={references}
               onAdded={countAdded}
               onBack={() => {
                 setText('');

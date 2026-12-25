@@ -5,7 +5,8 @@
  * recusado sem nenhum comando (CA-T08-07), links do Modrinth e direto, e arquivos arrastados
  * para a janela (na página e na seção Mods).
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -288,6 +289,66 @@ describe('arquivo do computador', () => {
     await waitFor(() => {
       expect(backend.callsOf('add_local_discard').at(-1)?.args).toEqual({ tokens: ['T2'] });
     });
+  });
+
+  it('adicionado como referência: o cartão mostra que entrou e não oferece de novo', async () => {
+    const { url } = setup(FABRIC, {
+      add_local_choose_files: () => [
+        { token: 'T1', fileName: 'sodium.jar' },
+        { token: 'T2', fileName: 'outro.jar' },
+      ],
+      add_local_inspect: () => [
+        ...inspected('T1', report({ matches: [SODIUM_MATCH] })),
+        ...inspected('T2', report({ fileName: 'outro.jar' })),
+      ],
+      add_plan: () => makePlan({ nodes: [makeNode({ projectId: 'AANobbMI', title: 'Sodium' })] }),
+      add_apply: (): AddResult => ({
+        added: [{ key: 'modrinth:AANobbMI', title: 'Sodium', path: 'mods/sodium.pw.toml' }],
+        skipped: [],
+        removed: [],
+      }),
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(
+      within(list).getByRole('button', {
+        name: 'Adicionar como referência ao Modrinth (recomendado)',
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Adicionar 1 item' }));
+    expect(
+      await within(list).findByText('Adicionado ao pack (mods/sodium.pw.toml).'),
+    ).toBeDefined();
+    const card = cardOf(list, 'sodium.jar');
+    expect(within(card).queryByRole('button', { name: /Adicionar como/ })).toBeNull();
+    expect(within(list).getByRole('button', { name: 'Adicionar outro.jar' })).toBeDefined();
+  });
+
+  it('voltar para a janela não relê os arquivos: os que entraram já foram esquecidos', async () => {
+    let reads = 0;
+    const { url } = setup(FABRIC, {
+      add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],
+      add_local_inspect: () => {
+        reads += 1;
+        return inspected('T1', report());
+      },
+      add_local_apply: () => ADDED,
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar sodium.jar' }));
+    await within(list).findByText('Adicionado ao pack (mods/sodium.jar).');
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await Promise.resolve();
+    });
+    act(() => {
+      focusManager.setFocused(undefined);
+    });
+    expect(reads).toBe(1);
+    expect(within(list).getByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
   });
 
   it('jar Fabric num pack Forge: bloqueio com a explicação e "Adicionar mesmo assim" (CA-T08-05); axe', async () => {

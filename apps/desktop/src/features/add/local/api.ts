@@ -9,7 +9,11 @@ import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
 import { packsKeys } from '../../packs/api';
 
-/** Lê os arquivos: uma vez por conjunto de tokens, sem cache (o arquivo pode mudar no disco). */
+/**
+ * Lê os arquivos: uma vez por conjunto de tokens, sem cache (o arquivo pode mudar no disco). Sem
+ * reler ao voltar para a janela: os arquivos que já entraram foram esquecidos pelo backend, e o
+ * cartão deles viraria erro.
+ */
 export function useLocalInspect(packId: PackId, tokens: readonly string[]) {
   return useQuery({
     ...commandQuery(['localInspect', packId, ...tokens] as const, () =>
@@ -19,6 +23,8 @@ export function useLocalInspect(packId: PackId, tokens: readonly string[]) {
     staleTime: 0,
     gcTime: 0,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 
