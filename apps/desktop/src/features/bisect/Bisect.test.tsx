@@ -404,10 +404,10 @@ describe('modo da busca na tela do teste', () => {
         'O jogo está aberto com 71 mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
       ),
     ).toBeDefined();
-    // Fechar o jogo antes da resposta faz a rodada não contar.
+    // Fechar o jogo não apaga a pergunta; só o travamento marca a rodada sozinho.
     expect(
       within(panel).getByText(
-        'Responda antes de fechar o jogo: sem a resposta, a rodada não conta. Se o jogo travar, ela é marcada sozinha.',
+        'Se o jogo travar, a rodada é marcada sozinha. Se você fechou o jogo, é só responder aqui.',
       ),
     ).toBeDefined();
     const user = userEvent.setup();

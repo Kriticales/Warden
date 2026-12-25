@@ -1702,6 +1702,10 @@ impl Runner<'_> {
 
     /// Lê a saída do jogo, a do servidor local (D-13) e o relógio até o veredito, a resposta, a
     /// saída de um dos dois, a interrupção ou, sem jogo ainda, o "Done" do servidor.
+    ///
+    /// Modo assistido: com a pergunta já aberta, o jogo que só fechou ([`only_closed`]) não acaba
+    /// a rodada. A pessoa pode ter testado e fechado a janela antes de responder: a espera segue
+    /// sem o jogo e sem o relógio (ele acusaria congelamento), até a resposta ou a interrupção.
     async fn follow(
         &self,
         saved: &BisectState,
@@ -1716,6 +1720,7 @@ impl Runner<'_> {
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut answer_rx: Option<oneshot::Receiver<AssistedAnswer>> = None;
+        let mut game_closed = false;
         loop {
             tokio::select! {
                 event = next_game(game.as_deref_mut()) => match event {
@@ -1726,12 +1731,26 @@ impl Runner<'_> {
                         }
                     }
                     Some(GameEvent::Exited(done)) => {
+                        // Um sinal de falha ainda aberto no log é travamento: o veredito fecha.
+                        let keep_asking = answer_rx.is_some()
+                            && only_closed(&done)
+                            && !watched.watcher.is_settling();
                         watched.exit = Some(done);
-                        return Ended::GameExited;
+                        if !keep_asking {
+                            return Ended::GameExited;
+                        }
+                        game = None;
+                        game_closed = true;
+                        // Sem a alça do jogo morto, "Parar jogo" e fechar o app cancelam a espera.
+                        self.state
+                            .tests
+                            .attach_game(None, Some(self.handle.token().clone()));
                     }
                     None => return Ended::GameExited,
                 },
                 signal = next_server(server.as_deref_mut()) => match signal {
+                    // Sem o jogo, o que o servidor escreve não é mais da rodada.
+                    ServerSignal::Line(_) if game_closed => {}
                     ServerSignal::Line(line) => {
                         if observe(watched, &line.text, line.elapsed_ms, true) {
                             return Ended::Settled;
@@ -1742,12 +1761,13 @@ impl Runner<'_> {
                             return Ended::ServerReady;
                         }
                     }
+                    ServerSignal::Exited(exit) if game_closed && only_closed(&exit) => {}
                     ServerSignal::Exited(exit) => {
                         watched.server_exit = Some(exit);
                         return Ended::ServerExited;
                     }
                 },
-                _ = ticker.tick() => {
+                _ = ticker.tick(), if !game_closed => {
                     let now = elapsed_since(started_at);
                     if let Ok(text) = std::fs::read_to_string(&quick_play_file) {
                         watched.watcher.quick_play_file(&text, now);
@@ -1775,6 +1795,9 @@ impl Runner<'_> {
                         return Ended::Settled;
                     }
                     answer_rx = None;
+                    if game_closed {
+                        return Ended::GameExited;
+                    }
                 }
                 () = self.handle.token().cancelled() => {
                     watched.interrupted = true;
@@ -1908,6 +1931,11 @@ fn observe(watched: &mut Watched, text: &str, at_ms: u64, from_server: bool) -> 
         return true;
     }
     false
+}
+
+/// Se o processo só fechou: código 0, sem crash report e sem o Warden ter mandado parar.
+fn only_closed(exit: &warden_launcher::process::GameExit) -> bool {
+    exit.exit_code == Some(0) && !exit.stop_requested && exit.artifacts.crash_reports.is_empty()
 }
 
 /// O texto do primeiro crash report novo de um processo que saiu.

@@ -36,7 +36,8 @@ import java.util.UUID;
  *                      senão entra no mundo e fica vivo (D-12, busca do culpado). Com
  *                      `--quickPlaySingleplayer NOME`, lê saves/NOME/level.dat e escreve a
  *                      primeira linha ("semente=…", do servidor simulado); sem o arquivo, falha
- *                      como o Minecraft ao abrir um mundo que não existe e sai com 1;
+ *                      como o Minecraft ao abrir um mundo que não existe e sai com 1. No mundo,
+ *                      fecha quando o teste manda (ver EXIT_FILE);
  *   args               escreve cada argumento recebido, um por linha, entre colchetes;
  *   sair N             sai com o código N;
  *   crash              grava crash-reports/crash-teste-client.txt e sai com -1;
@@ -53,10 +54,44 @@ import java.util.UUID;
  *                      escreve o som e o atlas de blocos ("pronto"), por qual argumento entra
  *                      ("--server" ou "--quickPlayMultiplayer") e, depois de conectar,
  *                      "Connected to a modded server" (D-13, busca do culpado com o servidor
- *                      local: quem decide se entrou no mundo é o log do servidor).
+ *                      local: quem decide se entrou no mundo é o log do servidor). Conectado,
+ *                      fecha quando o teste manda (ver EXIT_FILE).
  */
 public final class WardenFakeGame {
+    /**
+     * Fechar o jogo na hora que o teste escolhe: quando este arquivo aparece na pasta do jogo
+     * (gravado inteiro, com troca de nome), o jogo sai com o código escrito nele. Uma segunda
+     * palavra diz o que ele deixa antes de sair: "crash" grava um crash report sem avisar no log;
+     * "sinal" escreve um sinal de falha sem a exceção que viria depois.
+     */
+    private static final String EXIT_FILE = "sair-agora.txt";
+
     private WardenFakeGame() {}
+
+    private static void exitIfAsked() throws Exception {
+        File file = new File(EXIT_FILE);
+        if (!file.isFile()) {
+            return;
+        }
+        BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
+        String[] order;
+        try {
+            order = reader.readLine().trim().split(" ");
+        } finally {
+            reader.close();
+        }
+        if (order.length > 1 && order[1].equals("crash")) {
+            File dir = new File("crash-reports");
+            dir.mkdirs();
+            Writer writer = new OutputStreamWriter(new FileOutputStream(new File(dir, "crash-ao-sair-client.txt")), "UTF-8");
+            writer.write("---- Minecraft Crash Report ----\nDescription: Ticking entity\n");
+            writer.close();
+        } else if (order.length > 1 && order[1].equals("sinal")) {
+            System.out.println("[Server thread/ERROR]: Couldn't place player in world");
+            System.out.flush();
+        }
+        System.exit(Integer.parseInt(order[0]));
+    }
 
     private static String pid() {
         String name = ManagementFactory.getRuntimeMXBean().getName();
@@ -119,6 +154,9 @@ public final class WardenFakeGame {
             Thread.sleep(200);
             System.out.println("jogo conectado");
             System.out.flush();
+            if (loadMs >= 0) {
+                exitIfAsked();
+            }
         }
     }
 
@@ -254,6 +292,7 @@ public final class WardenFakeGame {
                 Thread.sleep(200);
                 System.out.println("jogo vivo");
                 System.out.flush();
+                exitIfAsked();
             }
         } else if (mode.equals("args")) {
             for (int i = 1; i < args.length; i++) {

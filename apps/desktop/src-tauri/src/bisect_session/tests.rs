@@ -835,6 +835,153 @@ async fn modo_assistido_pergunta_em_cada_rodada() {
     assert!(answer(pack, AssistedAnswer::Happened).is_err());
 }
 
+/// Manda o jogo simulado da rodada fechar: o código de saída e, se houver, o que ele deixa antes
+/// (`WardenFakeGame`, `EXIT_FILE`). Gravado inteiro, com troca de nome.
+fn close_game(state: &AppState, pack: PackId, order: &str) {
+    let dir = Dirs::of(&state.paths, pack).round.game_dir;
+    let staged = dir.join("sair-agora.parte");
+    std::fs::write(&staged, order).unwrap();
+    std::fs::rename(&staged, dir.join("sair-agora.txt")).unwrap();
+}
+
+/// A busca com o servidor local (D-13) no modo assistido.
+fn start_assisted_on_server() -> RunMode {
+    RunMode::Start(BisectRequest {
+        symptom: Symptom::Assisted,
+        origin_crash: None,
+        suspects: Vec::new(),
+        server: true,
+    })
+}
+
+/// Modo assistido: quem testa, fecha o jogo (código 0) e só depois volta ao Warden ainda encontra
+/// a pergunta, e a resposta conta.
+#[tokio::test(flavor = "multi_thread")]
+async fn modo_assistido_responder_depois_de_fechar_o_jogo() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "nenhum-jar-com-este-nome");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn(&state, pack, start(Symptom::Assisted));
+    // A rodada 0 tenta reproduzir o problema três vezes.
+    for round in 1..=3 {
+        wait_until("a pergunta da rodada", || seen.asking() == round).await;
+        close_game(&state, pack, "0");
+        wait_until("o jogo fechado", || !state.tests.has_game()).await;
+        answer(pack, AssistedAnswer::NotHappened).expect("a pergunta sumiu com o jogo");
+    }
+    let view = task.await.unwrap().unwrap();
+    let verdicts: Vec<&Verdict> = view.rounds.iter().map(|round| &round.verdict).collect();
+    assert_eq!(verdicts, [&Verdict::UserNo; 3]);
+    assert_eq!(view.outcome, Some(SearchOutcome::NotReproduced));
+}
+
+/// Modo assistido com a pergunta na tela: o jogo que travou marca a rodada sem esperar a resposta
+/// (SPEC T25): código diferente de 0, crash report ou um sinal de falha ainda aberto no log.
+#[tokio::test(flavor = "multi_thread")]
+async fn modo_assistido_travar_com_a_pergunta_aberta_marca_sozinho() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "nenhum-jar-com-este-nome");
+    let pack = register(&state, &root);
+    for order in ["1", "0 crash", "0 sinal"] {
+        let (task, seen) = spawn(&state, pack, start(Symptom::Assisted));
+        wait_until("a pergunta da rodada", || seen.asking() == 1).await;
+        close_game(&state, pack, order);
+        wait_until("a rodada marcada sozinha", || seen.rounds_done() >= 1).await;
+        cancel(&state.paths, pack).await.unwrap();
+        let view = task.await.unwrap().unwrap();
+        assert_eq!(
+            view.rounds[0].verdict,
+            Verdict::FailedSame,
+            "saída: {order}"
+        );
+    }
+}
+
+/// "Fechar o Warden" com o jogo já fechado e a pergunta aberta pausa a busca, sem contar a rodada.
+#[tokio::test(flavor = "multi_thread")]
+async fn fechar_o_app_com_a_pergunta_aberta_e_o_jogo_fechado_pausa() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "nenhum-jar-com-este-nome");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn(&state, pack, start(Symptom::Assisted));
+    wait_until("a pergunta da rodada", || seen.asking() == 1).await;
+    close_game(&state, pack, "0");
+    wait_until("o jogo fechado", || !state.tests.has_game()).await;
+    assert!(
+        state.tests.stop_all(Duration::from_secs(10)).await,
+        "a busca não parou"
+    );
+    let view = task.await.unwrap().unwrap();
+    assert_eq!(view.status, BisectStatus::Paused);
+    assert!(view.rounds.is_empty(), "a rodada interrompida contou");
+    assert!(answer(pack, AssistedAnswer::Happened).is_err());
+}
+
+/// Modo assistido com o servidor local: depois de o jogo fechar, nem as linhas do servidor nem o
+/// fechamento normal dele apagam a pergunta; o servidor que cai marca a rodada.
+#[tokio::test(flavor = "multi_thread")]
+async fn modo_assistido_com_servidor_responder_depois_de_fechar_o_jogo() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "");
+    std::fs::write(root.join(".warden-fake-game"), "entrar-servidor 300").unwrap();
+    // O servidor só barra jogadores quando o teste puser o jar "intruso" na pasta dele.
+    fake_server_mode(&root, Some("culpado intruso"));
+    let pack = register(&state, &root);
+    let (task, seen) = spawn(&state, pack, start_assisted_on_server());
+
+    wait_until("a pergunta da rodada", || seen.asking() == 1).await;
+    close_game(&state, pack, "0");
+    wait_until("o jogo fechado", || !state.tests.has_game()).await;
+    let port = state.servers.current().unwrap().port.unwrap();
+    let server_mods = Dirs::of(&state.paths, pack).server.round.join("mods");
+    std::fs::create_dir_all(&server_mods).unwrap();
+    std::fs::write(server_mods.join("intruso.jar"), "").unwrap();
+    let mut late = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    late.write_all(b"Atrasado\n").unwrap();
+    let log = Dirs::of(&state.paths, pack)
+        .state_dir
+        .join(LOGS_DIR)
+        .join(get(&state.paths, pack).unwrap().unwrap().id)
+        .join("round-0/server/output.log");
+    wait_until("o sinal de falha no log do servidor", || {
+        std::fs::read_to_string(&log).is_ok_and(|text| text.contains("conflito simulado"))
+    })
+    .await;
+    state.servers.send_command(pack, "stop").await.unwrap();
+    wait_until("o servidor fechado", || {
+        warden_server::properties::port_is_free(port)
+    })
+    .await;
+    answer(pack, AssistedAnswer::NotHappened).expect("a pergunta sumiu com o servidor");
+
+    // Na rodada seguinte, o servidor cai com a pergunta aberta: a rodada é marcada sozinha.
+    wait_until("a pergunta da segunda rodada", || seen.asking() == 2).await;
+    close_game(&state, pack, "0");
+    wait_until("o jogo fechado", || !state.tests.has_game()).await;
+    state.servers.kill_all().await;
+    wait_until("a rodada marcada sozinha", || seen.rounds_done() >= 2).await;
+    cancel(&state.paths, pack).await.unwrap();
+    let view = task.await.unwrap().unwrap();
+    assert_eq!(view.rounds[0].verdict, Verdict::UserNo);
+    assert_eq!(view.rounds[1].verdict, Verdict::FailedSame);
+}
+
 /// O diálogo: quantos mods, a estimativa e se o mundo de teste já foi gerado.
 #[tokio::test(flavor = "multi_thread")]
 async fn plano_e_recusas() {

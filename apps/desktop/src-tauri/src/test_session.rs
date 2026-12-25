@@ -336,6 +336,14 @@ impl TestSessions {
         });
     }
 
+    /// Se há um processo de jogo registrado (testes da busca do culpado).
+    #[cfg(test)]
+    pub(crate) fn has_game(&self) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|active| active.game.is_some())
+    }
+
     /// Muda o teste ativo e avisa.
     fn update(&self, change: impl FnOnce(&mut Active)) {
         let notice = {
