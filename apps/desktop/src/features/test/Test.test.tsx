@@ -433,10 +433,12 @@ describe('menu ▾ e instância de teste', () => {
     expect(await screen.findByText('2 mundos de teste apagados.')).toBeDefined();
   });
 
-  it('"Recriar instância de teste…" avisa que somem o histórico e a busca do culpado pausada', async () => {
-    const { url } = editorBackend({
+  it('"Recriar instância de teste…" diz o que fica e o que some, e guarda os mundos', async () => {
+    const { url, backend, row } = editorBackend({
       handlers: {
-        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+        pack_test_settings_get: () =>
+          makeTestSettingsView({ instanceExists: true, hasWorlds: true }),
+        instance_recreate: () => null,
       },
     });
     await openPack(url);
@@ -450,8 +452,25 @@ describe('menu ▾ e instância de teste', () => {
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Recriar a instância de teste?',
     });
-    expect(dialog.textContent).toContain('o histórico de testes e travamentos');
-    expect(dialog.textContent).toContain('a busca do culpado pausada');
+    expect(dialog.textContent).toContain(
+      'O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam.',
+    );
+    expect(dialog.textContent).toContain(
+      'Somem as mudanças do teste que você não trouxe para o pack e a busca do culpado pausada',
+    );
+    const keep = await within(dialog).findByRole<HTMLInputElement>('checkbox', {
+      name: /Manter os mundos de teste/,
+    });
+    expect(keep.checked).toBe(true);
+    expect(dialog.textContent).toContain('Vale também para o mundo do teste com servidor.');
+    await user.click(within(dialog).getByRole('button', { name: 'Recriar instância' }));
+    await waitFor(() => {
+      expect(backend.callsOf('instance_recreate')).toHaveLength(1);
+    });
+    expect(backend.callsOf('instance_recreate')[0]?.args).toEqual({
+      packId: row.id,
+      keepWorlds: true,
+    });
   });
 
   it('sem instância, as ações da instância ficam indisponíveis e dizem por quê', async () => {

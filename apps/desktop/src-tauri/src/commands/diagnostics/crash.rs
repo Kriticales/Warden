@@ -188,7 +188,10 @@ pub(crate) async fn crash_of_session(
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
     let path: PathBuf = session.path().to_path_buf();
-    diagnose(
+    // Com a instância recriada (ADR-0120), sobra o `output.log` da sessão.
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+    let game_dir = if game_dir.is_dir() { game_dir } else { path.clone() };
+    diagnose_in(
         state,
         pack_id,
         &CrashRequest {
@@ -197,6 +200,7 @@ pub(crate) async fn crash_of_session(
             started_at: UNIX_EPOCH + Duration::from_millis(started_ms),
             exit_code: record.exit_code,
         },
+        &game_dir,
         None,
     )
     .await

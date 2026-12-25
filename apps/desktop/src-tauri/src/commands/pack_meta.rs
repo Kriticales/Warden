@@ -7,27 +7,33 @@
 //!   mais a situação da instância. Ficam em `packs.json` (dado deste computador, ADR-0025),
 //!   nunca no pack, e não contam como alteração não salva. Gravar é pelo `test_profiles_save`
 //!   (L-08), que usa [`write_test_settings`] para o Padrão.
-//! - `instance_recreate`: "Recriar instância de teste" (apaga a instância; os mundos de teste
-//!   ficam se o usuário pedir). O Testar (L-04) reaproveita este comando no menu ▾.
+//! - `instance_recreate`: "Recriar instância de teste" (apaga a instância, menos o histórico e a
+//!   escolha dos opcionais; os mundos de teste ficam se o usuário pedir; ADR-0120). O Testar
+//!   (L-04) reaproveita este comando no menu ▾.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, State};
-use warden_core::PackId;
+use warden_bisect::BisectState;
+use warden_core::{PackId, resolve_inside};
+use warden_instance::OPTIONAL_CHOICES_FILE;
 use warden_java::RuntimeId;
+use warden_launcher::session::list_sessions;
 use warden_project::ProjectErrorCode;
 use warden_project::meta::{MetaUpdate, PackMeta};
 
+use crate::bisect_session::LOGS_DIR as BISECT_LOGS_DIR;
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
 use crate::events::PackArea;
 use crate::settings::TestMemory;
 use crate::state::AppState;
+use crate::test_session::records;
 
 /// Campo de `PackRecord.extra` (em `packs.json`) com os ajustes do teste do pack.
 pub(crate) const TEST_SETTINGS_KEY: &str = "testSettings";
@@ -102,9 +108,10 @@ pub(crate) struct TestSettings {
 pub(crate) struct TestSettingsView {
     /// Os ajustes gravados (ou os padrões).
     pub(crate) settings: TestSettings,
-    /// Se a instância de teste já existe (é criada no primeiro teste).
+    /// Se a instância de teste já existe (é criada no primeiro teste). Só o histórico, que fica
+    /// ao recriar, não conta.
     pub(crate) instance_exists: bool,
-    /// Se a instância tem mundos de teste (`saves/` com algo dentro).
+    /// Se há mundos de teste: `saves/` com algo dentro, ou o mundo do servidor local.
     pub(crate) has_worlds: bool,
 }
 
@@ -123,8 +130,8 @@ fn test_settings_view(state: &AppState, pack_id: PackId) -> Result<TestSettingsV
     let instance = state.paths.instance_dir(pack_id);
     Ok(TestSettingsView {
         settings,
-        instance_exists: instance.is_dir(),
-        has_worlds: has_entries(&saves_dir(&instance)),
+        instance_exists: instance.join("minecraft").is_dir() || server_dir(&instance).is_dir(),
+        has_worlds: has_test_worlds(&instance),
     })
 }
 
@@ -172,9 +179,11 @@ pub(crate) fn write_test_settings(
         .map_err(domain)
 }
 
-/// "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste.
-/// Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica. Recusado com um teste, o
-/// servidor local ou a busca do culpado do pack em andamento (`app.GAME_ALREADY_RUNNING`).
+/// "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste. O
+/// histórico (testes, travamentos e buscas do culpado) e a escolha dos opcionais ficam sempre;
+/// com `keep_worlds`, ficam também os mundos de teste, do jogo e do servidor local. Recusado com
+/// um teste, o servidor local ou a busca do culpado do pack em andamento
+/// (`app.GAME_ALREADY_RUNNING`).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instance_recreate(
@@ -202,36 +211,78 @@ pub(crate) async fn recreate_impl(
         .map_err(|error| AppError::internal(format!("recriar a instância: {error}")))?
 }
 
-fn saves_dir(instance: &Path) -> std::path::PathBuf {
-    instance.join("minecraft").join("saves")
-}
-
-fn has_entries(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
-}
-
+/// Apaga da instância tudo o que não está em [`kept_paths`]. O que fica é decidido antes de
+/// apagar qualquer coisa.
 fn recreate_instance(instance: &Path, keep_worlds: bool) -> Result<(), AppError> {
-    let io_error = |error: io::Error| AppError::internal(format!("recriar a instância: {error}"));
     if !instance.is_dir() {
         return Ok(());
     }
-    if !keep_worlds {
-        return fs::remove_dir_all(instance).map_err(io_error);
+    let kept = kept_paths(instance, keep_worlds)?;
+    clear_except(instance, &kept).map_err(recreate_error)?;
+    let state_dir = instance.join("state");
+    if state_dir.join("sessions").is_dir() {
+        records::mark_recreated(&state_dir)?;
     }
+    Ok(())
+}
+
+fn recreate_error(error: impl std::fmt::Display) -> AppError {
+    AppError::internal(format!("recriar a instância: {error}"))
+}
+
+/// O que "Recriar instância de teste" guarda (ADR-0120): sempre o histórico (sessões, com os
+/// arquivos de travamento que elas citam, e buscas do culpado terminadas) e a escolha dos
+/// opcionais; com `keep_worlds`, também os mundos de teste, do jogo e do servidor.
+fn kept_paths(instance: &Path, keep_worlds: bool) -> Result<Vec<PathBuf>, AppError> {
     let game = instance.join("minecraft");
-    for entry in fs::read_dir(instance).map_err(io_error)? {
-        let path = entry.map_err(io_error)?.path();
-        if path != game {
-            remove_any(&path).map_err(io_error)?;
+    let state_dir = instance.join("state");
+    let sessions = state_dir.join("sessions");
+    let mut kept = vec![
+        state_dir.join(OPTIONAL_CHOICES_FILE),
+        state_dir.join(warden_bisect::state::RESULTS_DIR),
+    ];
+    for session in list_sessions(&sessions).map_err(|error| AppError::from_domain(&error))? {
+        let Some(record) = session.record else {
+            continue;
+        };
+        let artifacts = record.artifacts;
+        kept.extend(
+            artifacts
+                .crash_reports
+                .iter()
+                .chain(&artifacts.hs_err_files)
+                .filter_map(|path| resolve_inside(&game, &path.to_string_lossy()).ok()),
+        );
+    }
+    kept.push(sessions);
+    // A terminada é o que a tela da busca mostra, com o registro de cada rodada. A pausada ainda
+    // não é histórico, e as pastas em que ela trabalha saem agora. Um estado ilegível também sai.
+    if let Ok(Some(search)) = BisectState::load(&state_dir)
+        && search.search.outcome().is_some()
+    {
+        kept.push(BisectState::path_in(&state_dir));
+        if let Ok(logs) = resolve_inside(&state_dir.join(BISECT_LOGS_DIR), &search.id) {
+            kept.push(logs);
         }
     }
-    if game.is_dir() {
-        for entry in fs::read_dir(&game).map_err(io_error)? {
-            let path = entry.map_err(io_error)?.path();
-            if path.file_name().is_none_or(|name| name != "saves") {
-                remove_any(&path).map_err(io_error)?;
-            }
-        }
+    if keep_worlds {
+        kept.push(saves_dir(instance));
+        kept.extend(server_worlds(instance).map_err(recreate_error)?);
+    }
+    kept.retain(|path| path.exists());
+    Ok(kept)
+}
+
+/// Apaga `path`, menos o que está em `kept` e as pastas que levam até lá.
+fn clear_except(path: &Path, kept: &[PathBuf]) -> io::Result<()> {
+    if kept.iter().any(|keep| keep == path) {
+        return Ok(());
+    }
+    if !kept.iter().any(|keep| keep.starts_with(path)) {
+        return remove_any(path);
+    }
+    for entry in fs::read_dir(path)? {
+        clear_except(&entry?.path(), kept)?;
     }
     Ok(())
 }
@@ -242,6 +293,57 @@ fn remove_any(path: &Path) -> io::Result<()> {
     } else {
         fs::remove_file(path)
     }
+}
+
+fn saves_dir(instance: &Path) -> PathBuf {
+    instance.join("minecraft").join("saves")
+}
+
+fn server_dir(instance: &Path) -> PathBuf {
+    instance.join("server")
+}
+
+fn has_entries(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Se há mundos de teste, do jogo ou do servidor local.
+fn has_test_worlds(instance: &Path) -> bool {
+    has_entries(&saves_dir(instance))
+        || server_worlds(instance).is_ok_and(|worlds| !worlds.is_empty())
+}
+
+/// Os mundos na pasta do servidor local: as pastas com `level.dat`, nela ou um nível abaixo (o
+/// `level-name` aceita `mundos/um`). O nome não vem do `server.properties`: ele some ao recriar,
+/// e o pack pode ter trocado o `level-name` depois de o mundo existir.
+fn server_worlds(instance: &Path) -> io::Result<Vec<PathBuf>> {
+    let is_world = |dir: &PathBuf| dir.join("level.dat").is_file();
+    let mut worlds = Vec::new();
+    for dir in subdirs(&server_dir(instance))? {
+        if is_world(&dir) {
+            worlds.push(dir);
+        } else {
+            worlds.extend(subdirs(&dir)?.into_iter().filter(is_world));
+        }
+    }
+    Ok(worlds)
+}
+
+/// As pastas dentro de `dir` (nenhuma se ela não existe), sem seguir links.
+fn subdirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -429,28 +531,225 @@ mod tests {
         }
     }
 
+    const SESSION: &str = "state/sessions/2026-12-24_10-00-00";
+
+    fn write(root: &Path, files: &[&str]) {
+        for file in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+    }
+
+    /// Grava uma sessão que travou e deixou os dois arquivos de travamento na pasta do jogo.
+    fn write_crashed_session(instance: &Path) {
+        use warden_launcher::outcome::{CrashArtifacts, Outcome};
+        let record = warden_launcher::session::SessionRecord {
+            schema: warden_launcher::session::SESSION_SCHEMA,
+            started_at: "2026-12-24T10:00:00Z".into(),
+            ended_at: "2026-12-24T10:01:00Z".into(),
+            duration_ms: 60_000,
+            outcome: Outcome::Crashed,
+            exit_code: Some(1),
+            pack_version: None,
+            game: warden_launcher::GameSpec::new("1.20.1", warden_launcher::LoaderSpec::Vanilla)
+                .unwrap(),
+            java_major: 17,
+            artifacts: CrashArtifacts {
+                crash_reports: vec!["crash-reports/crash-1.txt".into()],
+                // Um registro adulterado não faz nada de fora da pasta do jogo ficar.
+                hs_err_files: vec!["hs_err_pid42.log".into(), "../state/manifest.json".into()],
+            },
+            extra: Map::new(),
+        };
+        let dir = instance.join(SESSION);
+        fs::create_dir_all(&dir).unwrap();
+        warden_launcher::session::SessionDir::open(dir)
+            .write_record(&record)
+            .unwrap();
+    }
+
+    fn all_files(root: &Path) -> Vec<String> {
+        fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, found);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap();
+                    found.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(root, root, &mut found);
+        found.sort();
+        found
+    }
+
+    /// Decisão do dono (25/12/2026, ADR-0120): o histórico e os opcionais ficam sempre; os
+    /// mundos, do jogo e do servidor, só quando pedido. Antes, `state/` sumia inteiro.
     #[test]
-    fn recriar_instancia_mantem_so_os_mundos_quando_pedido() {
+    fn recriar_instancia_guarda_o_historico_os_opcionais_e_os_mundos_pedidos() {
+        const HISTORY: [&str; 6] = [
+            "minecraft/crash-reports/crash-1.txt",
+            "minecraft/hs_err_pid42.log",
+            "state/bisect-results/b1.json",
+            "state/optional-choices.json",
+            "state/sessions/2026-12-24_10-00-00/output.log",
+            "state/sessions/2026-12-24_10-00-00/session.json",
+        ];
+        const WORLDS: [&str; 3] = [
+            "minecraft/saves/Mundo de teste/level.dat",
+            "server/world/level.dat",
+            "server/world/region/r.0.0.mca",
+        ];
+        for keep_worlds in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let instance = dir.path().join("instancia");
+            write_crashed_session(&instance);
+            write(&instance, &HISTORY[..5]);
+            write(&instance, &WORLDS);
+            write(
+                &instance,
+                &[
+                    "minecraft/crash-reports/de-nenhuma-sessao.txt",
+                    "minecraft/logs/latest.log",
+                    "minecraft/mods/jei.jar",
+                    "minecraft/options.txt",
+                    "server/.warden-server.json",
+                    "server/mods/jei.jar",
+                    "server/server.properties",
+                    "state/baseline/baseline.json",
+                    "state/baseline/capture.json",
+                    "state/bisect-logs/b0/round-1/output.log",
+                    "state/manifest.json",
+                    "state/personal-sync.json",
+                    "state/server/manifest.json",
+                    "bisect-base/minecraft/mods/jei.jar",
+                ],
+            );
+
+            let mut expected: Vec<&str> = HISTORY.to_vec();
+            // Quando foi recriada: o próximo teste é a primeira abertura da instância nova.
+            expected.push("state/recreated.json");
+            if keep_worlds {
+                expected.extend(WORLDS);
+            }
+            expected.sort_unstable();
+            // Recriar duas vezes seguidas dá no mesmo: o mundo do servidor é achado mesmo sem
+            // o `server.properties`.
+            for _ in 0..2 {
+                recreate_instance(&instance, keep_worlds).unwrap();
+                assert_eq!(all_files(&instance), expected, "{keep_worlds}");
+            }
+            assert_eq!(has_test_worlds(&instance), keep_worlds);
+        }
+    }
+
+    #[test]
+    fn recriar_instancia_sem_nada_a_guardar_apaga_a_pasta() {
         let dir = tempfile::tempdir().unwrap();
         let instance = dir.path().join("instancia");
-        let game = instance.join("minecraft");
-        fs::create_dir_all(game.join("saves/Mundo de teste")).unwrap();
-        fs::create_dir_all(game.join("mods")).unwrap();
-        fs::create_dir_all(instance.join("state")).unwrap();
-        fs::write(game.join("options.txt"), "x").unwrap();
-        fs::write(game.join("saves/Mundo de teste/level.dat"), "x").unwrap();
-        assert!(has_entries(&saves_dir(&instance)));
-
+        write(&instance, &["minecraft/options.txt", "state/manifest.json"]);
         recreate_instance(&instance, true).unwrap();
-        assert!(game.join("saves/Mundo de teste/level.dat").is_file());
-        assert!(!game.join("mods").exists());
-        assert!(!game.join("options.txt").exists());
-        assert!(!instance.join("state").exists());
-
-        recreate_instance(&instance, false).unwrap();
         assert!(!instance.exists());
         // Sem instância, não há o que fazer.
         recreate_instance(&instance, false).unwrap();
+    }
+
+    /// O `level-name` do servidor pode ser qualquer nome, ou uma pasta dentro de outra.
+    #[test]
+    fn mundo_do_servidor_vale_com_qualquer_nome() {
+        let dir = tempfile::tempdir().unwrap();
+        let instance = dir.path().join("instancia");
+        write(&instance, &["server/config/jei.toml"]);
+        assert!(!has_test_worlds(&instance));
+        write(
+            &instance,
+            &["server/Vale Ação/level.dat", "server/mundos/um/level.dat"],
+        );
+        assert!(has_test_worlds(&instance));
+        recreate_instance(&instance, true).unwrap();
+        assert_eq!(
+            all_files(&instance),
+            ["server/Vale Ação/level.dat", "server/mundos/um/level.dat"]
+        );
+    }
+
+    /// Só com o histórico guardado, não há instância: ela é criada no próximo teste.
+    #[test]
+    fn historico_guardado_nao_conta_como_instancia() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = register(&state, &dir.path().join("pack"));
+        let instance = state.paths.instance_dir(id);
+        write(&instance, &["state/optional-choices.json"]);
+        let view = test_settings_view(&state, id).unwrap();
+        assert!(!view.instance_exists && !view.has_worlds);
+        // "Só o servidor" cria a pasta dele, e o mundo dele conta.
+        write(&instance, &["server/world/level.dat"]);
+        let view = test_settings_view(&state, id).unwrap();
+        assert!(view.instance_exists && view.has_worlds);
+    }
+
+    /// A busca terminada é histórico e fica, com os registros das rodadas; a pausada sai.
+    #[test]
+    fn recriar_instancia_guarda_a_busca_terminada_e_apaga_a_pausada() {
+        use warden_bisect::{BisectState, Goal, ItemSpec, Search, Symptom, Target, Universe};
+        for finished in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let instance = dir.path().join("instancia");
+            let state_dir = instance.join("state");
+            let item = ItemSpec {
+                path: "mods/jei.pw.toml".into(),
+                name: "JEI".into(),
+                library: false,
+                player_tool: false,
+            };
+            let mut saved = BisectState {
+                schema: warden_bisect::state::SCHEMA,
+                id: "b1".into(),
+                symptom: Symptom::CrashOnWorld,
+                goal: Goal::World,
+                target: Target::default(),
+                origin_crash: None,
+                minecraft: "1.20.1".into(),
+                loader: None,
+                world: None,
+                search: Search::new(Universe::new(vec![item], &[], &[])),
+                rounds: Vec::new(),
+                world_ms: None,
+                control_interval_ms: None,
+                started_at_ms: 1,
+                elapsed_ms: 0,
+                paused: true,
+                finished_at_ms: None,
+            };
+            if finished {
+                saved.search.cancel();
+            }
+            saved.save(&state_dir).unwrap();
+            write(
+                &instance,
+                &[
+                    "state/bisect-logs/b1/round-0/output.log",
+                    "state/bisect-logs/antiga/round-0/output.log",
+                ],
+            );
+            recreate_instance(&instance, false).unwrap();
+            let kept = BisectState::load(&state_dir).unwrap();
+            assert_eq!(kept.is_some(), finished);
+            assert_eq!(
+                state_dir.join("bisect-logs/b1/round-0/output.log").is_file(),
+                finished
+            );
+            assert!(!state_dir.join("bisect-logs/antiga").exists());
+            assert_eq!(
+                warden_bisect::state::results(&state_dir).unwrap().len(),
+                usize::from(finished)
+            );
+        }
     }
 
     /// Os arquivos que o teste, o servidor local e a busca do culpado usam na instância.
@@ -527,7 +826,8 @@ mod tests {
 
         // Com o jogo fechado, volta a funcionar.
         recreate_impl(&state, id, false).await.unwrap();
-        assert!(!instance.exists());
+        assert!(!instance.join("minecraft").exists());
+        assert!(!instance.join("server").exists());
     }
 
     /// O jogo de outro pack não usa esta instância.
@@ -547,7 +847,8 @@ mod tests {
                 .join("minecraft/saves/Mundo de teste/level.dat")
                 .is_file()
         );
-        assert!(!instance.join("state").exists());
+        assert!(!instance.join("minecraft/mods").exists());
+        assert!(!instance.join("state/bisect.json").exists());
     }
 
     /// Um teste que começou enquanto o comando esperava a trava do pack (por exemplo, a cópia

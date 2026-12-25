@@ -290,13 +290,14 @@ export const editor = {
     },
     instancia: 'Instância de teste',
     instanciaTexto:
-      'A pasta onde o jogo roda nos testes. Recriar apaga tudo e refaz no próximo teste.',
+      'A pasta onde o jogo roda nos testes. Recriar apaga essa pasta, que é refeita no próximo teste. O histórico e os opcionais escolhidos ficam.',
     instanciaNaoExiste: 'A instância é criada no primeiro teste.',
     recriar: 'Recriar instância de teste…',
     recriarTitulo: 'Recriar a instância de teste?',
     recriarTexto:
-      'A instância deste pack é apagada e refeita no próximo teste. Com ela somem o histórico de testes e travamentos, a escolha dos mods opcionais, o mundo do teste com servidor e a busca do culpado pausada, se houver. Os arquivos do pack não mudam.',
+      'A instância deste pack é apagada e refeita no próximo teste. O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam. Somem as mudanças do teste que você não trouxe para o pack e a busca do culpado pausada, se houver. Os arquivos do pack não mudam.',
     manterMundos: 'Manter os mundos de teste',
+    manterMundosDica: 'Vale também para o mundo do teste com servidor.',
     recriarConfirmar: 'Recriar instância',
     recriando: 'Recriando…',
     recriada: 'Instância de teste apagada. Ela é refeita no próximo teste.',

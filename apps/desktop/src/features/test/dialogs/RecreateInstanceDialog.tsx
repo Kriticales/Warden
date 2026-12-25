@@ -1,6 +1,7 @@
 /**
- * "Recriar instância de teste…" do menu ▾ (SPEC T11 e T13): apaga a instância de teste; os
- * mundos ficam se o usuário pedir. Usa o comando e os textos dos Ajustes do teste (P1-08).
+ * "Recriar instância de teste…" do menu ▾ (SPEC T11 e T13): apaga a instância de teste, menos
+ * o histórico e a escolha dos opcionais; os mundos ficam se o usuário pedir. Usa o comando e os
+ * textos dos Ajustes do teste (P1-08).
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,6 +51,7 @@ export function RecreateInstanceDialog({ packId, open, onOpenChange }: InstanceD
           />
           <span className="check__text">
             <span>{t('ajustesTeste.manterMundos')}</span>
+            <span className="check__desc">{t('ajustesTeste.manterMundosDica')}</span>
           </span>
         </label>
       ) : null}

@@ -584,7 +584,7 @@ O instalador do Forge pede para não automatizar o download. O Warden automatiza
 
 ### 8.1 Pasta
 
-`instances/<pack-id>/minecraft/` é o `gameDir`. `instances/<pack-id>/state/` guarda `manifest.json`, `baseline/`, `sessions/`, `optional-choices.json`, `personal-sync.json` (o SHA-256 de cada config pessoal na última vez que ela ficou igual à cópia guardada: `{ schemaVersion, files: { caminho → sha256 } }`; sem ele, ou ilegível, a cópia guardada volta para a instância; ADR-0067) e, durante uma busca do culpado, `bisect.json`. Nada de `state/` fica dentro do `gameDir`. D4: `instances/<pack-id>/bisect/` (instância da busca do culpado, recriada a cada rodada e apagada no fim; com o servidor local, também `bisect/server/`, a partir da base `bisect-base/server/`, D-13), `instances/<pack-id>/server/` (servidor local) e `cache/tmp/player-test-<ULID>/` (instância temporária do "Testar como o jogador recebe").
+`instances/<pack-id>/minecraft/` é o `gameDir`. `instances/<pack-id>/state/` guarda `manifest.json`, `baseline/`, `sessions/`, `optional-choices.json`, `personal-sync.json` (o SHA-256 de cada config pessoal na última vez que ela ficou igual à cópia guardada: `{ schemaVersion, files: { caminho → sha256 } }`; sem ele, ou ilegível, a cópia guardada volta para a instância; ADR-0067), `recreated.json` (quando a instância foi recriada com as sessões guardadas: `{ recreatedAtMs }`; as sessões de antes não contam para a marca de primeira abertura; ADR-0120), `bisect-results/` (as buscas do culpado terminadas) e, com uma busca do culpado, `bisect.json`. Nada de `state/` fica dentro do `gameDir`. **Recriar** (`instance_recreate`; ADR-0120) apaga a instância, menos `state/sessions/` e os crash reports e `hs_err_pid` que elas citam em `minecraft/`, `state/bisect-results/`, a busca terminada (`bisect.json` e os registros dela em `bisect-logs/`) e `state/optional-choices.json`; com "Manter os mundos de teste", ficam também `minecraft/saves/` e as pastas de `server/` com `level.dat`. D4: `instances/<pack-id>/bisect/` (instância da busca do culpado, recriada a cada rodada e apagada no fim; com o servidor local, também `bisect/server/`, a partir da base `bisect-base/server/`, D-13), `instances/<pack-id>/server/` (servidor local) e `cache/tmp/player-test-<ULID>/` (instância temporária do "Testar como o jogador recebe").
 
 ### 8.2 Materialização (pack → instância; ADR-0011)
 
@@ -1015,7 +1015,7 @@ Dentro de "dados locais":
 
 ```
 instances/<pack-id>/minecraft/        gameDir da instância de teste
-instances/<pack-id>/state/            manifest.json, baseline/, sessions/, optional-choices.json, personal-sync.json
+instances/<pack-id>/state/            manifest.json, baseline/, sessions/, optional-choices.json, personal-sync.json, recreated.json
 shared/                               armazenamento do motor do launcher (bibliotecas, assets, versões, natives)
 shared/runtimes/                      Javas instalados pelo Warden
 cache/downloads/                      jars e arquivos baixados, por sha256 (+ index.sqlite de hashes)

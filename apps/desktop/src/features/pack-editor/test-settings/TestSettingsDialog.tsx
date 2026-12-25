@@ -483,9 +483,10 @@ function warningText(t: EditorT, warning: JvmArgWarning): string {
 }
 
 /**
- * "Recriar instância de teste" (apaga a instância; pergunta se mantém os mundos). Com o jogo
- * deste pack aberto (ou em preparação, ou na busca do culpado), fica bloqueado como no menu ▾:
- * este diálogo também abre durante o jogo, pelo menu e pelo aviso de memória.
+ * "Recriar instância de teste" (apaga a instância, menos o histórico e a escolha dos
+ * opcionais; pergunta se mantém os mundos). Com o jogo deste pack aberto (ou em preparação, ou na
+ * busca do culpado), fica bloqueado como no menu ▾: este diálogo também abre durante o jogo, pelo
+ * menu e pelo aviso de memória.
  */
 function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsView }) {
   const { t } = useTranslation('editor');
@@ -539,6 +540,7 @@ function InstanceSection({ packId, view }: { packId: PackId; view: TestSettingsV
               />
               <span className="check__text">
                 <span>{t('ajustesTeste.manterMundos')}</span>
+                <span className="check__desc">{t('ajustesTeste.manterMundosDica')}</span>
               </span>
             </label>
           ) : null}

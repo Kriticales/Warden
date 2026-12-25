@@ -25,7 +25,7 @@ pub(crate) mod as_player;
 mod console;
 mod fake;
 mod launch_plan;
-mod records;
+pub(crate) mod records;
 mod server_mode;
 mod system;
 
@@ -1345,7 +1345,8 @@ impl BisectGame {
 /// A pasta da sessão, criada logo antes de abrir o jogo (ou o servidor local).
 struct OpenedSession {
     sessions_dir: PathBuf,
-    /// Primeira abertura desta instância (nenhuma sessão gravada antes).
+    /// Primeira abertura desta instância (nenhuma sessão gravada desde que ela foi criada ou
+    /// recriada).
     first_launch: bool,
     session: SessionDir,
     session_id: String,
@@ -1355,7 +1356,12 @@ impl OpenedSession {
     /// Cria a sessão em `sessions_dir` (o da instância de teste do pack).
     fn create(sessions_dir: PathBuf) -> Result<Self, AppError> {
         let first_launch = list_sessions(&sessions_dir).map_or(true, |sessions| {
-            sessions.iter().all(|session| session.record.is_none())
+            let recreated_at_ms = sessions_dir.parent().map_or(0, records::recreated_at_ms);
+            sessions.iter().all(|session| {
+                session.record.as_ref().is_none_or(|record| {
+                    TestSessionSummary::from_record("", record).started_at_ms < recreated_at_ms
+                })
+            })
         });
         let session = SessionDir::create(&sessions_dir, SystemTime::now())
             .map_err(|error| AppError::from_domain(&error))?;

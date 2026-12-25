@@ -13,16 +13,49 @@
 //!   `firstLaunch` (primeira abertura desta instância).
 
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use warden_core::PackId;
+use warden_core::{PackId, atomic_write};
 use warden_launcher::outcome::Outcome;
 use warden_launcher::session::SessionRecord;
 
 use super::TestMode;
 use super::launch_plan::MemoryChoice;
 use super::system::MachineFingerprint;
+use crate::error::AppError;
+
+/// Em `state/`: quando a instância foi recriada com as sessões guardadas (ADR-0120).
+const RECREATED_FILE: &str = "recreated.json";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recreated {
+    recreated_at_ms: u64,
+}
+
+/// Anota que a instância foi recriada agora: as sessões guardadas são da instância anterior, e o
+/// próximo teste é a primeira abertura desta.
+pub(crate) fn mark_recreated(state_dir: &Path) -> Result<(), AppError> {
+    let recreated_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        });
+    let bytes = serde_json::to_vec(&Recreated { recreated_at_ms })
+        .map_err(|error| AppError::internal(format!("{RECREATED_FILE}: {error}")))?;
+    atomic_write(&state_dir.join(RECREATED_FILE), &bytes)
+        .map_err(|error| AppError::from_domain(&error))
+}
+
+/// Quando a instância foi recriada (0: nunca, ou o arquivo está ilegível).
+pub(super) fn recreated_at_ms(state_dir: &Path) -> u64 {
+    std::fs::read(state_dir.join(RECREATED_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Recreated>(&bytes).ok())
+        .map_or(0, |recreated| recreated.recreated_at_ms)
+}
 
 /// A árvore do pack testada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

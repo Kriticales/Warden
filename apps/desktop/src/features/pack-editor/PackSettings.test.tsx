@@ -320,21 +320,31 @@ describe('Ajustes do teste neste computador (T11)', () => {
     expect(button.getAttribute('aria-describedby')).toBeNull();
   });
 
-  it('"Recriar instância de teste…" avisa tudo o que some com a instância', async () => {
-    const { dialog, user } = await openTestSettings(
+  it('"Recriar instância de teste…" diz o que fica e o que some, e relê o que é do pack', async () => {
+    const { backend, dialog, user } = await openTestSettings(
       makeChoice(DECISIONS.forge1201),
       {},
       {
-        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+        pack_test_settings_get: () =>
+          makeTestSettingsView({ instanceExists: true, hasWorlds: true }),
+        instance_recreate: () => null,
       },
     );
+    expect(dialog.textContent).toContain('O histórico e os opcionais escolhidos ficam.');
     await user.click(within(dialog).getByRole('button', { name: 'Recriar instância de teste…' }));
     const confirm = await screen.findByRole('alertdialog', {
       name: 'Recriar a instância de teste?',
     });
-    expect(confirm.textContent).toContain('o histórico de testes e travamentos');
-    expect(confirm.textContent).toContain('a escolha dos mods opcionais');
-    expect(confirm.textContent).toContain('o mundo do teste com servidor');
-    expect(confirm.textContent).toContain('a busca do culpado pausada');
+    expect(confirm.textContent).toContain(
+      'O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam.',
+    );
+    expect(confirm.textContent).toContain('Vale também para o mundo do teste com servidor.');
+    // A captura do teste some com a instância: o que está na tela é relido.
+    const before = backend.callsOf('capture_get').length;
+    expect(before).toBeGreaterThan(0);
+    await user.click(within(confirm).getByRole('button', { name: 'Recriar instância' }));
+    await waitFor(() => {
+      expect(backend.callsOf('capture_get').length).toBeGreaterThan(before);
+    });
   });
 });

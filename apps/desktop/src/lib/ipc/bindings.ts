@@ -726,9 +726,11 @@ export const commands = {
 	/**  Os ajustes do teste do pack e a situação da instância. */
 	packTestSettingsGet: (packId: PackId) => typedError<TestSettingsView, AppError>(__TAURI_INVOKE("pack_test_settings_get", { packId })),
 	/**
-	 *  "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste.
-	 *  Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica. Recusado com um teste, o
-	 *  servidor local ou a busca do culpado do pack em andamento (`app.GAME_ALREADY_RUNNING`).
+	 *  "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste. O
+	 *  histórico (testes, travamentos e buscas do culpado) e a escolha dos opcionais ficam sempre;
+	 *  com `keep_worlds`, ficam também os mundos de teste, do jogo e do servidor local. Recusado com
+	 *  um teste, o servidor local ou a busca do culpado do pack em andamento
+	 *  (`app.GAME_ALREADY_RUNNING`).
 	 */
 	instanceRecreate: (packId: PackId, keepWorlds: boolean) => typedError<null, AppError>(__TAURI_INVOKE("instance_recreate", { packId, keepWorlds })),
 	/**
@@ -9558,9 +9560,12 @@ export type TestSettingsValues = {
 export type TestSettingsView = {
 	/**  Os ajustes gravados (ou os padrões). */
 	settings: TestSettings,
-	/**  Se a instância de teste já existe (é criada no primeiro teste). */
+	/**
+	 *  Se a instância de teste já existe (é criada no primeiro teste). Só o histórico, que fica
+	 *  ao recriar, não conta.
+	 */
 	instanceExists: boolean,
-	/**  Se a instância tem mundos de teste (`saves/` com algo dentro). */
+	/**  Se há mundos de teste: `saves/` com algo dentro, ou o mundo do servidor local. */
 	hasWorlds: boolean,
 };
 

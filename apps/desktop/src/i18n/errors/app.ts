@@ -27,7 +27,7 @@ export const app: ErrorPhrases<AppErrorCode> = {
   TEST_CAPTURE_PENDING:
     'Durante o último teste, configs do pack mudaram e ainda não foram revisadas. Revise o que mudou ou descarte antes de testar de novo.',
   CAPTURE_NOT_FOUND:
-    'Não há mais mudanças deste teste para revisar: outro teste começou depois dele.',
+    'Não há mais mudanças deste teste para revisar: outro teste começou depois dele ou a instância de teste foi recriada.',
   CAPTURE_RESOLVED: 'As mudanças deste teste já foram revisadas.',
   CAPTURE_STALE:
     'O arquivo {{path}} mudou depois que a lista apareceu. Nada foi gravado: confira a lista atualizada e tente de novo.',

@@ -126,9 +126,13 @@ export function useUpdateMeta(packId: PackId) {
   });
 }
 
+/**
+ * "Recriar instância de teste": as sessões ficam, mas as mudanças do teste (captura), as configs
+ * da instância e a busca pausada somem. Tudo o que é do pack é relido.
+ */
 export function useRecreateInstance(packId: PackId) {
   return useCommandMutation(
     (keepWorlds: boolean) => commands.instanceRecreate(packId, keepWorlds),
-    { invalidates: [editorKeys.testSettings(packId)] },
+    { invalidates: [queryKeys.pack(packId)] },
   );
 }

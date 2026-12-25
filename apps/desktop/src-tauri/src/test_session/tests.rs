@@ -822,6 +822,77 @@ async fn d03_erros_do_pre_teste_param_o_teste_e_testar_mesmo_assim_mostra_por_qu
     );
 }
 
+/// Recriar a instância guarda as sessões: o travamento antigo continua explicado e com o crash
+/// report, e o teste seguinte é a primeira abertura da instância nova (fora da comparação de
+/// tempos).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recriar_a_instancia_guarda_as_sessoes_e_o_proximo_teste_e_a_primeira_abertura() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, &[], "crash");
+    let pack = register(&state, &root);
+    let test = || async {
+        let summary = run_test(&state, pack, TestRequest::default(), sink().0)
+            .await
+            .unwrap();
+        let session = session_dir(&state.paths, pack, &summary.id).unwrap();
+        let first = session.read_record().unwrap().extra["firstLaunch"].clone();
+        (summary, first == true)
+    };
+    let (old, first) = test().await;
+    assert!(first);
+    assert!(!test().await.1);
+
+    crate::commands::pack_meta::recreate_impl(&state, pack, false)
+        .await
+        .unwrap();
+    assert_eq!(sessions_of(&state.paths, pack).unwrap().len(), 2);
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    assert!(game_dir.join(&old.crash_reports[0]).is_file());
+
+    assert!(test().await.1, "a instância é nova");
+    assert!(!test().await.1);
+}
+
+/// Uma sessão sem a análise gravada (de versão antiga), com a instância recriada: sobra o
+/// `output.log` da sessão, e ele basta.
+#[tokio::test]
+async fn travamento_sem_analise_e_sem_a_instancia_usa_o_log_da_sessao() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = crate::state::tests::test_state(dir.path());
+    let root = dir.path().join("pack");
+    write_pack(&root, &[], "crash");
+    let pack = register(&state, &root);
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let started = std::time::SystemTime::now();
+    let session = SessionDir::create(&dirs.state_dir.join("sessions"), started).unwrap();
+    std::fs::write(
+        session.output_log(),
+        "[12:00:01] [main/ERROR] [minecraft/Main]: java.lang.OutOfMemoryError: Java heap space\n",
+    )
+    .unwrap();
+    let exit = warden_launcher::process::GameExit {
+        outcome: Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: warden_launcher::outcome::CrashArtifacts::default(),
+    };
+    let game = GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap();
+    let record = SessionRecord::from_exit(started, &exit, &game, 17, None, &dirs.game_dir);
+    session.write_record(&record).unwrap();
+    assert!(!dirs.game_dir.exists());
+
+    let id = session.path().file_name().unwrap().to_string_lossy();
+    let diagnosis = crate::commands::diagnostics::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+    assert!(diagnosis.found_cause, "{diagnosis:?}");
+}
+
 #[test]
 fn sessao_com_nome_estranho_nao_existe() {
     let dir = tempfile::tempdir().unwrap();

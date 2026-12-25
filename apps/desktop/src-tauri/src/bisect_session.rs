@@ -103,7 +103,7 @@ const TICK: Duration = Duration::from_millis(250);
 /// Arquivo do `--quickPlayPath`, relativo ao `gameDir` da rodada.
 const QUICK_PLAY_FILE: &str = "warden-quickplay.json";
 /// Pasta dos logs das rodadas, dentro de `state/`.
-const LOGS_DIR: &str = "bisect-logs";
+pub(crate) const LOGS_DIR: &str = "bisect-logs";
 /// Só em build de debug (E2E): a estabilidade de cada rodada, em ms.
 const STABILITY_ENV: &str = "WARDEN_E2E_BISECT_STABILITY_MS";
 /// A estabilidade nos testes do app (o jogo simulado entra no mundo em menos de 1 s).
