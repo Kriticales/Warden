@@ -356,6 +356,60 @@ async fn pasta_no_lugar_do_que_saiu_do_pack_fica_e_e_esquecida() {
     assert!(!manifest.files.contains_key(SCRIPT));
 }
 
+/// instance-5: no Windows, `Foo.jar` e `foo.jar` são o mesmo arquivo. Um item que só mudou de
+/// maiúsculas no nome continua na instância, com a grafia nova, sem revisão.
+#[cfg(windows)]
+#[tokio::test]
+async fn item_que_so_muda_de_maiusculas_continua_na_instancia() {
+    let dir = temp_dir();
+    let server = MockServer::start().await;
+    let pack_with = |jar: &str, config: &str, contents: &str| {
+        TestPack::default()
+            .with_mod(TestMod::new("jei").at("mods/jei.pw.toml", jar))
+            .with_file(config, contents)
+    };
+    let before = pack_with("JEI-1.0.jar", "config/JEI.toml", "a = 1\n");
+    let after = pack_with("jei-1.0.jar", "config/jei.toml", "a = 1\n");
+    let edited = pack_with("jei-1.0.jar", "config/Jei.toml", "a = 2\n");
+    before.serve(&server).await;
+    after.serve(&server).await;
+    let pack_dir = dir.path().join("pack");
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    before.write_to(&pack_dir, &server.uri());
+    materialize_ok(&sources, &pack_dir, &instance, &options).await;
+
+    let files = || -> Vec<String> {
+        let paths = tree(&instance.game_dir).into_keys();
+        paths.filter(|path| !path.ends_with('/')).collect()
+    };
+    let recorded = || -> Vec<String> {
+        let manifest = Manifest::load(&instance.state_dir).unwrap();
+        manifest.files.into_keys().collect()
+    };
+    after.write_to(&pack_dir, &server.uri());
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert_eq!(
+        (report.unchanged, report.written, report.removed),
+        (2, 0, 0),
+        "{report:?}"
+    );
+    assert_eq!(files(), ["config/jei.toml", "mods/jei-1.0.jar"]);
+    assert_eq!(recorded(), files());
+
+    // Com outro conteúdo, a versão nova entra sem pedir revisão.
+    edited.write_to(&pack_dir, &server.uri());
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert_eq!((report.written, report.removed), (1, 0), "{report:?}");
+    assert_eq!(files(), ["config/Jei.toml", "mods/jei-1.0.jar"]);
+    assert_eq!(recorded(), files());
+    assert_eq!(
+        fs::read(instance.game_dir.join("config/Jei.toml")).unwrap(),
+        b"a = 2\n"
+    );
+}
+
 #[tokio::test]
 async fn arquivo_alterado_pausa_para_revisao_sem_mexer_em_nada() {
     let dir = temp_dir();

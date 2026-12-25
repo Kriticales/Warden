@@ -1057,7 +1057,7 @@ async fn prepare<'a>(
     let game_dir = dirs.game_dir.clone();
     let items = plan.items.clone();
     let old = manifest.clone();
-    let checked = blocking(move || check_disk(&game_dir, &items, &old)).await?;
+    let checked = blocking(move || check_disk(&game_dir, &items, &old, cfg!(windows))).await?;
     check_cancel(cancel)?;
     if options.on_modified == OnModified::Pause && !checked.modified.is_empty() {
         return Ok(Preparation::NeedsReview(checked.modified));
@@ -1068,6 +1068,7 @@ async fn prepare<'a>(
         dirs,
         items: plan.items,
         actions: checked.actions,
+        renames: checked.renames,
         removals: checked.removals,
         progress,
         cancel,
@@ -1087,18 +1088,68 @@ async fn prepare<'a>(
 struct Checked {
     /// Ação por item, na ordem de `plan.items`.
     actions: Vec<Action>,
+    /// Entradas do manifesto antigo que só mudaram de maiúsculas no nome.
+    renames: Vec<Rename>,
     /// Entradas do manifesto antigo a remover (caminho), com o arquivo ainda no disco ou não.
     removals: Vec<String>,
     /// Arquivos alterados que seriam sobrescritos ou apagados.
     modified: Vec<ModifiedFile>,
 }
 
-fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked> {
+/// Um arquivo cujo nome no pack só mudou de maiúsculas, num sistema que não as diferencia: é o
+/// mesmo arquivo no disco, e apagar o nome antigo apagaria o novo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rename {
+    from: String,
+    to: String,
+}
+
+/// As entradas do manifesto que não são mais destino exato de nenhum item, mas só diferem de um
+/// deles nas maiúsculas.
+fn find_renames(wanted: &BTreeSet<&str>, old: &Manifest) -> Vec<Rename> {
+    let by_lowercase: BTreeMap<String, &str> = wanted
+        .iter()
+        .map(|dest| (dest.to_lowercase(), *dest))
+        .collect();
+    old.files
+        .keys()
+        .filter(|from| !wanted.contains(from.as_str()))
+        .filter_map(|from| {
+            let to = by_lowercase.get(&from.to_lowercase())?;
+            Some(Rename {
+                from: from.clone(),
+                to: (*to).to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Confere o disco. `ignore_case`: o sistema trata nomes que só diferem em maiúsculas como o
+/// mesmo arquivo (o Windows).
+fn check_disk(
+    game_dir: &Path,
+    items: &[Item],
+    old: &Manifest,
+    ignore_case: bool,
+) -> Result<Checked> {
+    let wanted: BTreeSet<&str> = items.iter().map(|item| item.dest.as_str()).collect();
+    let renames = if ignore_case {
+        find_renames(&wanted, old)
+    } else {
+        Vec::new()
+    };
+    let old_names: BTreeMap<&str, &str> = renames
+        .iter()
+        .map(|rename| (rename.to.as_str(), rename.from.as_str()))
+        .collect();
     let mut actions = Vec::with_capacity(items.len());
     let mut modified = Vec::new();
     for item in items {
         let path = resolve_inside(game_dir, &item.dest)?;
-        let recorded = old.files.get(&item.dest);
+        let recorded = old
+            .files
+            .get(&item.dest)
+            .or_else(|| old.files.get(*old_names.get(item.dest.as_str())?));
         let metadata = read_metadata(&path)?;
         // Atalho: item igual no índice, arquivo igual ao registrado e, se ele vem do pack, a
         // origem também (com `preserve`, a origem não importa: o destino não é tocado).
@@ -1159,10 +1210,31 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
         }
         actions.push(Action::Write);
     }
-    let wanted: BTreeSet<&str> = items.iter().map(|item| item.dest.as_str()).collect();
+    let kept: BTreeSet<&str> = renames
+        .iter()
+        .map(|rename| rename.from.as_str())
+        .chain(wanted)
+        .collect();
+    let removals = check_removals(game_dir, old, &kept, &mut modified)?;
+    Ok(Checked {
+        actions,
+        renames,
+        removals,
+        modified,
+    })
+}
+
+/// O que saiu do pack: as entradas do manifesto fora de `kept`. As que mudaram na instância
+/// entram em `modified`.
+fn check_removals(
+    game_dir: &Path,
+    old: &Manifest,
+    kept: &BTreeSet<&str>,
+    modified: &mut Vec<ModifiedFile>,
+) -> Result<Vec<String>> {
     let mut removals = Vec::new();
     for (dest, entry) in &old.files {
-        if wanted.contains(dest.as_str()) {
+        if kept.contains(dest.as_str()) {
             continue;
         }
         removals.push(dest.clone());
@@ -1188,11 +1260,7 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
             });
         }
     }
-    Ok(Checked {
-        actions,
-        removals,
-        modified,
-    })
+    Ok(removals)
 }
 
 /// Um download pronto para começar.
@@ -1231,6 +1299,8 @@ struct Run<'a> {
     items: Vec<Item>,
     /// Ação por item, na ordem de `items`.
     actions: Vec<Action>,
+    /// O que só mudou de maiúsculas no nome.
+    renames: Vec<Rename>,
     /// O que saiu do pack.
     removals: Vec<String>,
     progress: &'a dyn ProgressSink,
@@ -1287,9 +1357,11 @@ impl Run<'_> {
         Ok(self.report)
     }
 
-    /// Restos de uma cópia interrompida por queda do app, e o que saiu do pack.
+    /// Restos de uma cópia interrompida por queda do app, o que mudou de grafia e o que saiu do
+    /// pack.
     async fn clean(&mut self) -> Result<()> {
         self.remove_temp_leftovers();
+        self.rename();
         self.remove().await
     }
 
@@ -1302,6 +1374,29 @@ impl Run<'_> {
             temp.push(TEMP_SUFFIX);
             if let Err(error) = remove_if_exists(Path::new(&temp)) {
                 tracing::warn!(%error, "não foi possível apagar um temporário da instância");
+            }
+        }
+    }
+
+    /// Passa para a grafia nova as entradas do manifesto e, no disco, os nomes. A entrada muda
+    /// de chave numa vez só: um cancelamento depois daqui não deixa o arquivo sem dono.
+    fn rename(&mut self) {
+        for Rename { from, to } in &self.renames {
+            if let Some(entry) = self.manifest.files.remove(from) {
+                self.manifest.files.entry(to.clone()).or_insert(entry);
+            }
+            let game_dir = &self.dirs.game_dir;
+            let (Ok(old), Ok(new)) = (resolve_inside(game_dir, from), resolve_inside(game_dir, to))
+            else {
+                continue;
+            };
+            match fs::rename(old, new) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                // O jogo acha o arquivo pelas duas grafias: não impede o teste.
+                Err(error) => {
+                    tracing::warn!(%error, caminho = to, "o arquivo ficou com a grafia antiga");
+                }
             }
         }
     }
@@ -1822,6 +1917,132 @@ mod tests {
         assert_eq!(InstallSide::Server.wants(&Side::Client), Some(false));
         assert_eq!(InstallSide::Server.wants(&Side::Server), Some(true));
         assert_eq!(InstallSide::Client.wants(&Side::Other("x".into())), None);
+    }
+
+    /// Um item do próprio pack, com o conteúdo dado, e a entrada que ele teria no manifesto.
+    fn pack_item(root: &Path, dest: &str, contents: &str) -> Item {
+        let file = root.join("pack").join(dest);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, contents).unwrap();
+        let hash = warden_packwiz::hash::hash_bytes(HashFormat::Sha256, contents.as_bytes());
+        Item {
+            index_path: dest.to_owned(),
+            index_hash: hash.clone(),
+            name: dest.to_owned(),
+            file_name: file_name_of(dest).to_owned(),
+            dest: dest.to_owned(),
+            preserve: false,
+            expected: Some(ExpectedHash::new(HashFormat::Sha256, &hash)),
+            source: ItemSource::Pack { file },
+        }
+    }
+
+    /// Instância com `config/JEI.toml` copiado do pack. No Linux, um link físico faz o papel do
+    /// Windows: `config/jei.toml` é o mesmo arquivo.
+    fn respelled_instance(root: &Path) -> (PathBuf, Manifest) {
+        let game_dir = root.join("minecraft");
+        fs::create_dir_all(game_dir.join("config")).unwrap();
+        let old = pack_item(root, "config/JEI.toml", "a = 1\n");
+        let cancel = CancellationToken::new();
+        let ItemSource::Pack { file } = &old.source else {
+            unreachable!()
+        };
+        let entry = install_file(&game_dir, &old, file, &cancel).unwrap();
+        #[cfg(not(windows))]
+        fs::hard_link(
+            game_dir.join("config/JEI.toml"),
+            game_dir.join("config/jei.toml"),
+        )
+        .unwrap();
+        let mut manifest = Manifest::default();
+        manifest.files.insert(old.dest, entry);
+        (game_dir, manifest)
+    }
+
+    /// instance-5: a mudança só de maiúsculas não apaga o arquivo nem pede revisão, com o mesmo
+    /// conteúdo ou com outro; o que o jogo mudou continua pedindo.
+    #[test]
+    fn mudanca_so_de_maiusculas_nao_apaga_nem_pede_revisao() {
+        let root = crate::test_support::temp_dir();
+        let (game_dir, manifest) = respelled_instance(root.path());
+        let rename = Rename {
+            from: "config/JEI.toml".to_owned(),
+            to: "config/jei.toml".to_owned(),
+        };
+        let same = pack_item(root.path(), "config/jei.toml", "a = 1\n");
+        let checked = check_disk(&game_dir, &[same], &manifest, true).unwrap();
+        assert!(matches!(checked.actions[..], [Action::Keep(_)]));
+        assert_eq!(checked.renames, std::slice::from_ref(&rename));
+        assert!(checked.removals.is_empty() && checked.modified.is_empty());
+
+        let edited = pack_item(root.path(), "config/jei.toml", "a = 2\n");
+        let items = [edited];
+        let checked = check_disk(&game_dir, &items, &manifest, true).unwrap();
+        assert!(matches!(checked.actions[..], [Action::Write]));
+        assert_eq!(checked.renames, [rename]);
+        assert!(checked.removals.is_empty() && checked.modified.is_empty());
+
+        fs::write(game_dir.join("config/jei.toml"), "a = 3 # jogo\n").unwrap();
+        let checked = check_disk(&game_dir, &items, &manifest, true).unwrap();
+        assert_eq!(checked.modified.len(), 1);
+        assert_eq!(checked.modified[0].path, "config/jei.toml");
+        assert_eq!(checked.modified[0].action, ModifiedAction::Overwrite);
+        assert!(checked.modified[0].managed);
+    }
+
+    /// Onde maiúsculas diferenciam arquivos (Linux), o nome antigo sai como qualquer outro; e um
+    /// destino que continua no pack nunca vira renomeação.
+    #[test]
+    fn nomes_diferentes_continuam_diferentes() {
+        let root = crate::test_support::temp_dir();
+        let (game_dir, manifest) = respelled_instance(root.path());
+        let new = pack_item(root.path(), "config/jei.toml", "a = 1\n");
+        let checked = check_disk(&game_dir, std::slice::from_ref(&new), &manifest, false).unwrap();
+        assert_eq!(checked.removals, ["config/JEI.toml"]);
+        assert!(checked.renames.is_empty());
+
+        let old = pack_item(root.path(), "config/JEI.toml", "a = 1\n");
+        let checked = check_disk(&game_dir, &[old, new], &manifest, true).unwrap();
+        assert!(checked.renames.is_empty() && checked.removals.is_empty());
+    }
+
+    /// Cancelar logo depois da renomeação deixa a entrada na grafia nova: o arquivo continua
+    /// sendo do Warden.
+    #[tokio::test]
+    async fn renomeacao_cancelada_nao_perde_a_entrada() {
+        let root = crate::test_support::temp_dir();
+        let (game_dir, manifest) = respelled_instance(root.path());
+        let items = vec![pack_item(root.path(), "config/jei.toml", "a = 2\n")];
+        let mut checked = check_disk(&game_dir, &items, &manifest, true).unwrap();
+        checked.removals.push("config/outro.toml".to_owned());
+        let entry = manifest.files["config/JEI.toml"].clone();
+        let dirs = InstanceDirs {
+            game_dir,
+            state_dir: root.path().join("state"),
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let mut run = Run {
+            dirs: &dirs,
+            items,
+            actions: checked.actions,
+            renames: checked.renames,
+            removals: checked.removals,
+            progress: &NoProgress,
+            cancel: &cancel,
+            manifest,
+            report: Report::default(),
+            failed: Vec::new(),
+        };
+        let result = run.clean().await;
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(run.finish(result).is_err());
+        let saved = Manifest::load(&dirs.state_dir).unwrap();
+        assert_eq!(
+            saved.files,
+            BTreeMap::from([("config/jei.toml".to_owned(), entry)])
+        );
+        assert!(dirs.game_dir.join("config/jei.toml").is_file());
     }
 
     fn key() -> FileKey {
