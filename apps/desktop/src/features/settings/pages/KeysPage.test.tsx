@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SecretsStatus } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { deferred, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { fakeAiHandlers, type FakeAiState } from '../ai/testing';
@@ -286,6 +286,42 @@ describe('Chaves e contas (ADR-0069)', () => {
         /As 2 chaves que estavam no arquivo \.env foram levadas para o cofre e conferidas/,
       ),
     ).toBeDefined();
+  });
+
+  it('sem clicar na lista, a chave aberta continua a mesma quando o teste dela dá certo', async () => {
+    setup({ secrets: { ...noSecrets(), github: true }, checks: { github: 'refused' } });
+    const user = userEvent.setup();
+    await openKeys();
+    await user.click(within(detail('GitHub')).getByRole('button', { name: 'Testar de novo' }));
+    expect(
+      await within(screen.getByTestId('chave-github')).findByText('Funcionando'),
+    ).toBeDefined();
+    expect(within(detail('GitHub')).getByText(/^Funcionando: testad[ao] /)).toBeDefined();
+  });
+
+  it('outra chave recusada no "Testar todas" não troca a tela nem apaga o que está sendo digitado', async () => {
+    const answer = deferred<null>();
+    const { backend } = setup(
+      { secrets: { ...noSecrets(), gemini: true } },
+      {},
+      {
+        secrets_test: async () => {
+          await answer.promise;
+          backend.state.checks = { gemini: 'refused' };
+          return ipcError(makeAppError({ domain: 'ai', code: 'KEY_INVALID' }));
+        },
+      },
+    );
+    const user = userEvent.setup();
+    await openKeys();
+    await user.click(screen.getByRole('button', { name: 'Testar todas' }));
+    await user.type(within(detail('CurseForge')).getByLabelText('Chave da CurseForge'), 'abc');
+    answer.resolve(null);
+    expect(await within(screen.getByTestId('chave-gemini')).findByText('Recusada')).toBeDefined();
+    expect(within(detail('CurseForge')).getByLabelText('Chave da CurseForge')).toHaveProperty(
+      'value',
+      'abc',
+    );
   });
 
   it('passa no axe (chaves em vários estados)', async () => {
