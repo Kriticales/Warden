@@ -10,14 +10,18 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { useOperations } from '../../../app/tasks/useOperations';
+import { showToast } from '../../../components/ui/toast';
+import i18n from '../../../i18n';
 import {
   commands,
   type OperationSnapshot,
   type PackId,
+  type ServerPackRun,
   type ServerPackRunRequest,
 } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import { useServerPackResults } from './store';
 
 /** Tipo da operação de `server_pack_run` (`OperationKind` no Rust). */
 export const SERVER_PACK_OPERATION = 'export.serverPack';
@@ -35,12 +39,45 @@ export function useServerPackInfo(packId: PackId) {
   });
 }
 
-/** `null` = a pessoa fechou o diálogo de destino sem escolher. */
+/**
+ * Gera o pacote e guarda o resultado no store, de onde o painel o mostra. Isso fica nas opções da
+ * mutation, e não no `mutate`: só elas são chamadas com o painel já fora da tela. `null` = a
+ * pessoa fechou o diálogo de destino sem escolher.
+ */
 export function useServerPackRun(packId: PackId) {
   return useCommandMutation(
     (request: ServerPackRunRequest) => commands.serverPackRun(packId, request),
-    { invalidates: [serverPackKeys.info(packId)] },
+    {
+      invalidates: [serverPackKeys.info(packId)],
+      onMutate: () => {
+        useServerPackResults.getState().clear(packId);
+      },
+      onSuccess: (run) => {
+        if (run) keepResult(packId, run);
+      },
+    },
   );
+}
+
+/** Com o painel fora da tela, o teste reprovado ganha um aviso: em Tarefas a geração deu certo. */
+function keepResult(packId: PackId, run: ServerPackRun): void {
+  const { keep, visible } = useServerPackResults.getState();
+  const problem =
+    run.check?.kind === 'crashed'
+      ? 'resultado.travou'
+      : run.check?.kind === 'failed'
+        ? 'resultado.naoTestou'
+        : null;
+  const toastId =
+    problem !== null && visible !== packId
+      ? showToast({
+          kind: 'warn',
+          title: i18n.t(problem, { ns: 'pacoteServidor' }),
+          text: i18n.t('aviso', { ns: 'pacoteServidor', caminho: run.result.path }),
+          persistent: true,
+        })
+      : null;
+  keep(packId, run, toastId);
 }
 
 export function useRevealServerPack() {

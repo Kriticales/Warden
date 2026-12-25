@@ -26,7 +26,8 @@
 //!
 //! Diferenças deliberadas: o Forge lança exceção em arquivo corrompido; aqui vira
 //! [`ConfigError::Parse`](crate::ConfigError::Parse) com a linha. O Forge também separa linhas
-//! por `\r` sozinho; aqui só `\n` (com ou sem `\r` antes) separa.
+//! por `\r` sozinho; aqui só `\n` (com ou sem `\r` antes) separa. E o Forge não limita as
+//! categorias aninhadas; aqui passar de [`MAX_CATEGORY_DEPTH`] também é erro de leitura.
 
 use super::{Builder, EditStyle, Parsed, Rendered, ValueEntry, invalid};
 use crate::error::Result;
@@ -36,6 +37,10 @@ use crate::text::{DocText, strip_line_comment};
 use crate::tree::{CfgType, ConfigValue, float_text};
 
 const FORMAT: ConfigFormat = ConfigFormat::LegacyCfg;
+
+/// Categorias abertas uma dentro da outra. Cada entrada guarda o caminho inteiro: sem teto, um
+/// arquivo pequeno com milhares de níveis gastaria gigabytes. Configs reais têm poucos níveis.
+const MAX_CATEGORY_DEPTH: usize = 64;
 
 /// `true` se o texto parece um `.cfg` do Forge: lê sem erro e tem pelo menos uma categoria.
 pub(crate) fn looks_like_forge(bytes: &[u8]) -> bool {
@@ -89,6 +94,9 @@ pub(crate) fn parse(doc: &DocText<'_>) -> Result<Parsed> {
         {
             LineItem::Nothing => {}
             LineItem::Open(name) => {
+                if categories.len() >= MAX_CATEGORY_DEPTH {
+                    return Err(doc.parse_error(FORMAT, line.start, "categorias aninhadas demais"));
+                }
                 categories.push(name);
                 builder.section(KeyPath::from_keys(categories.clone()), index, comment());
             }

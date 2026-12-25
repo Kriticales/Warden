@@ -420,6 +420,7 @@ mod tests {
                 finding("W_SIDE", Severity::Warning, "mods/b.pw.toml"),
                 finding("W_DOWNLOAD_BLOCKED", Severity::Warning, "mods/c.pw.toml"),
             ]),
+            None,
         );
         // Nunca testado: −15 −3 −2 −10.
         let health = refresh(&state, id).unwrap().unwrap();
@@ -481,7 +482,7 @@ mod tests {
             registered_pack(&state, &sub)
         };
         // Relatório gravado, mas nenhuma nota calculada: a lista não calcula.
-        store_report(state.paths.data_dir(), id, &report(Vec::new()));
+        store_report(state.paths.data_dir(), id, &report(Vec::new()), None);
         assert!(listed(&state).is_empty());
         state
             .packs

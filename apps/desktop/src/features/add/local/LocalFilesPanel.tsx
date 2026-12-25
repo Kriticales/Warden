@@ -5,7 +5,8 @@
  *
  * A referência (arquivo achado pelo hash) segue pelo diálogo de dependências da página; o
  * arquivo local e o link direto são gravados aqui (`add_local_apply`). Ao sair, os arquivos que
- * não entraram são esquecidos (e o download do link, apagado).
+ * não entraram são esquecidos (e o download do link, apagado); um arquivo no meio da gravação,
+ * só quando ela termina.
  */
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -24,12 +25,11 @@ import type {
   LocalFileRef,
   PackId,
 } from '../../../lib/ipc/bindings';
-import { appErrorMessage } from '../../../lib/ipc/errors';
-import type { CommandError } from '../../../lib/ipc/result';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import type { PackTarget } from '../common/text';
 import { discardFiles, useLocalApply, useLocalInspect } from './api';
 import { FileCard } from './FileCard';
-import { fileErrorReason } from './model';
+import { fileErrorReason, referencePath } from './model';
 import './local.css';
 
 export interface LocalFilesPanelProps {
@@ -43,6 +43,8 @@ export interface LocalFilesPanelProps {
   target: PackTarget;
   /** Arquivo achado pelo hash: abrir o diálogo de dependências com a versão achada. */
   onReference: (match: HashMatch) => void;
+  /** O que o diálogo já gravou com a lista aberta (chave do projeto → caminho no pack). */
+  references: ReadonlyMap<string, string>;
   onAdded: (result: AddResult) => void;
   onBack: () => void;
 }
@@ -55,6 +57,7 @@ export function LocalFilesPanel({
   linkHost = '',
   target,
   onReference,
+  references,
   onAdded,
   onBack,
 }: LocalFilesPanelProps) {
@@ -65,19 +68,23 @@ export function LocalFilesPanel({
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [added, setAdded] = useState<ReadonlyMap<string, string>>(new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
-  const [adding, setAdding] = useState<string | null>(null);
+  // Cada arquivo tem a sua gravação: várias podem estar em andamento (o backend as põe em fila).
+  const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
 
-  // Ao sair, esquece todos (os que entraram já foram esquecidos pelo backend).
-  const latest = useRef(tokens);
+  // Ao sair, esquece os que não estão sendo gravados (os que entraram já foram esquecidos pelo
+  // backend): esquecer o de um link direto apaga o download que a gravação ainda lê.
+  const idle = useRef(tokens);
+  const left = useRef(false);
   useEffect(() => {
-    latest.current = tokens;
+    idle.current = tokens.filter((token) => !adding.has(token));
   });
-  useEffect(
-    () => () => {
-      discardFiles(latest.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      discardFiles(idle.current);
+    };
+  }, []);
 
   const errorText = (error: AppError, name: string) => {
     const reason = fileErrorReason(error);
@@ -87,14 +94,16 @@ export function LocalFilesPanel({
   };
 
   const add = (file: LocalFileRef, item: LocalApplyItem) => {
-    setAdding(file.token);
+    setAdding((now) => new Set(now).add(file.token));
     setErrors((now) => {
       const next = new Map(now);
       next.delete(file.token);
       return next;
     });
-    apply.mutate([item], {
-      onSuccess: (result) => {
+    // `mutateAsync`: os retornos passados ao `mutate` só valem para a última gravação pedida.
+    void apply
+      .mutateAsync([item])
+      .then((result) => {
         const path = result.added[0]?.path ?? result.skipped[0] ?? '';
         setAdded((now) => new Map(now).set(file.token, path));
         if (result.added.length > 0) {
@@ -105,14 +114,19 @@ export function LocalFilesPanel({
           });
         }
         onAdded(result);
-      },
-      onError: (error: CommandError) => {
-        setErrors((now) => new Map(now).set(file.token, errorText(error.appError, file.fileName)));
-      },
-      onSettled: () => {
-        setAdding(null);
-      },
-    });
+      })
+      .catch((error: unknown) => {
+        const text = errorText(toAppError(error), file.fileName);
+        setErrors((now) => new Map(now).set(file.token, text));
+      })
+      .finally(() => {
+        setAdding((now) => {
+          const next = new Set(now);
+          next.delete(file.token);
+          return next;
+        });
+        if (left.current) discardFiles([file.token]);
+      });
   };
 
   const header = (
@@ -186,8 +200,8 @@ export function LocalFilesPanel({
                 link={link}
                 linkHost={linkHost}
                 target={target}
-                adding={adding === result.token}
-                addedPath={added.get(result.token) ?? null}
+                adding={adding.has(result.token)}
+                addedPath={added.get(result.token) ?? referencePath(result.report, references)}
                 errorText={errors.get(result.token) ?? null}
                 onReference={onReference}
                 onAdd={(item) => {

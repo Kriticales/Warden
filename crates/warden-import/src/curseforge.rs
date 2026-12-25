@@ -7,7 +7,8 @@
 //!   opcionais desligados viram revisão.
 //! - **Instância do app da CurseForge** (`minecraftinstance.json`): os `installedAddons` já
 //!   trazem projeto, arquivo e SHA-1, então os metafiles saem sem consultar a CurseForge; o lado
-//!   é corrigido pelo Modrinth do mesmo jeito.
+//!   é corrigido pelo Modrinth do mesmo jeito. Mod desligado (`<jar>.disabled` no disco) entra
+//!   opcional e desmarcado, para revisar.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,7 +23,7 @@ use warden_packwiz::{
 use warden_packwiz_cli::{Packwiz, RunContext};
 
 use crate::archive::{EntryKind, Source, display_name};
-use crate::build::{Draft, RawFile, RefDraft};
+use crate::build::{DISABLED_SUFFIX, Draft, RawFile, RefDraft};
 use crate::common::{manifest, redact, split_path, stem};
 use crate::error::{Error, ImportErrorCode as Code, Result};
 use crate::lookup::{Stores, modrinth_sides};
@@ -456,13 +457,13 @@ pub(crate) async fn analyze_app(
         {
             continue;
         }
-        let dir = ["mods", "resourcepacks", "shaderpacks"]
-            .into_iter()
-            .find(|dir| {
-                entries
-                    .iter()
-                    .any(|e| e.name == format!("{dir}/{}", file.file_name))
-            })
+        let dir_with = |name: &str| {
+            ["mods", "resourcepacks", "shaderpacks"]
+                .into_iter()
+                .find(|dir| entries.iter().any(|e| e.name == format!("{dir}/{name}")))
+        };
+        let dir = dir_with(&file.file_name)
+            .or_else(|| dir_with(&format!("{}{DISABLED_SUFFIX}", file.file_name)))
             .unwrap_or("mods");
         let sha1 = file
             .hashes
@@ -531,6 +532,7 @@ pub(crate) async fn analyze_app(
             review: None,
         });
     }
+    draft.mark_disabled();
     let memory = instance.allocated_memory.filter(|mb| *mb >= 512);
     let args = instance
         .java_args_override

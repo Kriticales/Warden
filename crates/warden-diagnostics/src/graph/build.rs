@@ -2,15 +2,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use warden_jarmeta::{DependencyKind, JarMetadata, Loader, VersionRange};
+use warden_jarmeta::{
+    DependencyKind, DescriptorKind, JarMetadata, Loader, ModMetadata, VersionRange,
+};
 
 use super::libraries::is_known_library;
 use super::{
-    EmbeddedNode, Graph, GraphInput, ItemNode, ModNode, Provider, RelationKind, Requirement, State,
+    EmbeddedNode, FABRIC_API, Graph, GraphInput, ItemNode, ModNode, Provider, RelationKind,
+    Requirement, State, connector_key, normalize_id,
 };
 
 /// Ids que o loader ou o jogo fornecem: nunca são itens do pack.
-fn builtin(id: &str) -> bool {
+pub(crate) fn builtin(id: &str) -> bool {
     matches!(
         id.to_ascii_lowercase().as_str(),
         "minecraft"
@@ -22,6 +25,47 @@ fn builtin(id: &str) -> bool {
             | "neoforge"
             | "fml"
     )
+}
+
+/// `true` se é um mod Fabric num pack Forge ou NeoForge: quem o carrega é o Sinytra Connector.
+pub(crate) fn runs_through_connector(loader: Loader, meta: &ModMetadata) -> bool {
+    matches!(loader, Loader::Forge | Loader::NeoForge)
+        && meta.source == DescriptorKind::FabricModJson
+}
+
+/// `true` se é a Fabric API original (a do Fabric) num pack Forge ou NeoForge. O Sinytra Connector
+/// nunca a carrega, nem embutida: quem atende os mods Fabric é a Forgified Fabric API, que também
+/// se chama `fabric_api`, mas no descritor do loader do pack. É o `DISABLED_MODS` do
+/// `ConnectorUtil` dele.
+pub(crate) fn original_fabric_api(loader: Loader, meta: &ModMetadata) -> bool {
+    runs_through_connector(loader, meta) && normalize_id(&meta.id) == FABRIC_API
+}
+
+/// Como [`JarMetadata::walk`], dizendo de cada jar se o loader chega a carregá-lo: a Fabric API
+/// original que o Connector descarta leva junto os jars embutidos nela.
+pub(crate) fn walk_kept(
+    loader: Loader,
+    jar: &JarMetadata,
+) -> impl Iterator<Item = (String, &JarMetadata, bool)> {
+    // `walk` entrega cada jar antes dos embutidos nele.
+    let mut dropped: Vec<String> = Vec::new();
+    jar.walk().into_iter().map(move |(path, meta)| {
+        let inside_dropped = dropped.iter().any(|parent| {
+            parent.is_empty()
+                || path
+                    .strip_prefix(parent.as_str())
+                    .is_some_and(|rest| rest.starts_with("!/"))
+        });
+        let kept = !inside_dropped
+            && !meta
+                .mods_for_loader(loader)
+                .iter()
+                .any(|module| original_fabric_api(loader, module));
+        if !kept && !inside_dropped {
+            dropped.push(path.clone());
+        }
+        (path, meta, kept)
+    })
 }
 
 fn relation_kind(kind: DependencyKind) -> RelationKind {
@@ -56,23 +100,35 @@ struct Declared {
     range: Option<String>,
     /// Declarada por um mod embutido (jar-in-jar), não pelo jar de cima.
     embedded: bool,
+    /// Pedida por um mod Fabric que o Sinytra Connector carrega.
+    connector: bool,
 }
 
 /// O que se tira de um jar (e dos jars dentro dele).
 #[derive(Default)]
 struct Collected {
-    /// Mods do jar de cima, com os ids que cada um `provides`.
-    mods: Vec<(String, Vec<String>)>,
-    /// Mods dos jars embutidos, com o nome declarado (quando há).
-    embedded: Vec<(String, Vec<String>, Option<String>)>,
+    /// Mods do jar de cima.
+    mods: Vec<ModNode>,
+    /// Mods dos jars embutidos.
+    embedded: Vec<EmbeddedNode>,
+    /// O que os mods que o loader carrega fornecem: primeiro os do jar de cima.
+    offers: Vec<Offer>,
     declared: Vec<Declared>,
     library: bool,
+}
+
+/// O que um mod fornece aos outros. Um mod que o loader descarta não tem oferta.
+struct Offer {
+    id: String,
+    provides: Vec<String>,
+    embedded: bool,
 }
 
 fn collect(loader: Loader, jar: &JarMetadata) -> Collected {
     let mut out = Collected::default();
     let mut seen: HashSet<String> = HashSet::new();
-    for (prefix, meta) in jar.walk() {
+    let mut offered: HashSet<String> = HashSet::new();
+    for (prefix, meta, kept) in walk_kept(loader, jar) {
         let top = prefix.is_empty();
         let mods = if top {
             meta.effective_mods_for_loader(loader)
@@ -80,24 +136,35 @@ fn collect(loader: Loader, jar: &JarMetadata) -> Collected {
             meta.mods_for_loader(loader)
         };
         for module in mods {
-            if !seen.insert(module.id.to_ascii_lowercase()) {
+            let key = module.id.to_ascii_lowercase();
+            if seen.insert(key.clone()) {
+                if top {
+                    out.mods.push(ModNode {
+                        id: module.id.clone(),
+                    });
+                } else {
+                    out.embedded.push(EmbeddedNode {
+                        id: module.id.clone(),
+                        name: module.name.clone(),
+                    });
+                }
+            }
+            // A cópia descartada aparece no item, mas não esconde outra que o loader carrega.
+            if !kept || !offered.insert(key) {
                 continue;
             }
-            if top {
-                out.mods.push((module.id.clone(), module.provides.clone()));
-            } else {
-                out.embedded.push((
-                    module.id.clone(),
-                    module.provides.clone(),
-                    module.name.clone(),
-                ));
-            }
+            out.offers.push(Offer {
+                id: module.id.clone(),
+                provides: module.provides.clone(),
+                embedded: !top,
+            });
             for dependency in &module.dependencies {
                 out.declared.push(Declared {
                     id: dependency.id.clone(),
                     kind: relation_kind(dependency.kind),
                     range: range_text(&dependency.range),
                     embedded: !top,
+                    connector: runs_through_connector(loader, module),
                 });
             }
         }
@@ -108,7 +175,7 @@ fn collect(loader: Loader, jar: &JarMetadata) -> Collected {
         .and_then(|manifest| manifest.fml_mod_type.as_deref())
         .is_some_and(|kind| matches!(kind, "LIBRARY" | "GAMELIBRARY"));
     out.library = (library_manifest && !wraps_own_mod(loader, jar))
-        || out.mods.iter().any(|(id, _)| is_known_library(id));
+        || out.mods.iter().any(|module| is_known_library(&module.id));
     out
 }
 
@@ -132,7 +199,7 @@ pub(super) fn build(input: &GraphInput) -> Graph {
     let mut items: Vec<ItemNode> = Vec::new();
     let mut by_path: HashMap<String, usize> = HashMap::new();
     let mut declared: Vec<Vec<Declared>> = Vec::new();
-    let mut aliases_of: Vec<Vec<Vec<String>>> = Vec::new();
+    let mut offers: Vec<Vec<Offer>> = Vec::new();
 
     for item in &input.items {
         if by_path.contains_key(&item.path) {
@@ -144,48 +211,26 @@ pub(super) fn build(input: &GraphInput) -> Graph {
             .map(|jar| collect(input.loader, jar))
             .unwrap_or_default();
         by_path.insert(item.path.clone(), items.len());
-        aliases_of.push(
-            collected
-                .mods
-                .iter()
-                .map(|(_, aliases)| aliases.clone())
-                .chain(
-                    collected
-                        .embedded
-                        .iter()
-                        .map(|(_, aliases, _)| aliases.clone()),
-                )
-                .collect(),
-        );
+        offers.push(collected.offers);
         items.push(ItemNode {
             path: item.path.clone(),
             name: item.name.clone(),
-            mods: collected
-                .mods
-                .iter()
-                .map(|(id, _)| ModNode { id: id.clone() })
-                .collect(),
-            embedded: collected
-                .embedded
-                .iter()
-                .map(|(id, _, name)| EmbeddedNode {
-                    id: id.clone(),
-                    name: name.clone(),
-                })
-                .collect(),
+            mods: collected.mods,
+            embedded: collected.embedded,
             library: collected.library,
             requirements: Vec::new(),
         });
         declared.push(collected.declared);
     }
 
-    let index = provider_index(&items, &aliases_of);
+    let index = provider_index(&offers);
 
     for (i, decls) in declared.into_iter().enumerate() {
         items[i].requirements = resolve_requirements(i, decls, &index);
     }
 
-    // Relações obrigatórias da API: valem para o que o jar não declarou (ou não existe).
+    // Relações obrigatórias da API: valem para o que o jar não declarou (ou não existe). Um item
+    // que o loader descarta não atende ninguém, mesmo que a loja o aponte.
     for item in &input.items {
         let Some(&i) = by_path.get(&item.path) else {
             continue;
@@ -194,6 +239,9 @@ pub(super) fn build(input: &GraphInput) -> Graph {
             let Some(&j) = by_path.get(target) else {
                 continue;
             };
+            if offers[j].is_empty() && !items[j].mods.is_empty() {
+                continue;
+            }
             add_edge(&mut items, i, j, RelationKind::Required, None);
         }
     }
@@ -222,30 +270,61 @@ pub(super) fn build(input: &GraphInput) -> Graph {
     }
 }
 
-/// Índice id (minúsculas) → quem satisfaz, com os `provides` como apelidos.
-fn provider_index(
-    items: &[ItemNode],
-    aliases_of: &[Vec<Vec<String>>],
-) -> HashMap<String, Vec<Provider>> {
-    let mut index: HashMap<String, Vec<Provider>> = HashMap::new();
-    for (i, node) in items.iter().enumerate() {
-        let own = node.mods.iter().map(|m| (&m.id, false));
-        let nested = node.embedded.iter().map(|m| (&m.id, true));
-        for (position, (id, embedded)) in own.chain(nested).enumerate() {
+/// Quem satisfaz cada id, com os `provides` como apelidos.
+#[derive(Default)]
+struct ProviderIndex {
+    /// Pelo id em minúsculas.
+    exact: HashMap<String, Vec<Provider>>,
+    /// Pelo id como o Connector compara ([`connector_key`]).
+    normalized: HashMap<String, Vec<Provider>>,
+}
+
+impl ProviderIndex {
+    /// Quem satisfaz a relação: os donos do id exato ou, para o que um mod do Connector pede, os
+    /// de todas as grafias dele (as duas podem estar no pack ao mesmo tempo).
+    fn providers(&self, decl: &Declared) -> &[Provider] {
+        let known = if decl.connector {
+            self.normalized.get(&connector_key(&decl.id))
+        } else {
+            self.exact.get(&decl.id.to_ascii_lowercase())
+        };
+        known.map_or(&[][..], Vec::as_slice)
+    }
+}
+
+fn provider_index(offers: &[Vec<Offer>]) -> ProviderIndex {
+    let mut index = ProviderIndex::default();
+    for (i, mods) in offers.iter().enumerate() {
+        for Offer {
+            id,
+            provides,
+            embedded,
+        } in mods
+        {
             let mut push = |key: &str, alias: bool| {
-                let known = index.entry(key.to_ascii_lowercase()).or_default();
                 let provider = Provider {
                     item: i,
                     mod_id: id.clone(),
-                    embedded,
+                    embedded: *embedded,
                     alias,
                 };
-                if !known.contains(&provider) {
-                    known.push(provider);
+                for known in [
+                    index.exact.entry(key.to_ascii_lowercase()).or_default(),
+                    index.normalized.entry(connector_key(key)).or_default(),
+                ] {
+                    // Um mod que também `provides` a outra grafia do próprio id é um fornecedor só.
+                    let same = |other: &Provider| {
+                        other.item == provider.item
+                            && other.mod_id == provider.mod_id
+                            && other.embedded == provider.embedded
+                    };
+                    if !known.iter().any(same) {
+                        known.push(provider.clone());
+                    }
                 }
             };
             push(id, false);
-            for alias in &aliases_of[i][position] {
+            for alias in provides {
                 push(alias, true);
             }
         }
@@ -254,24 +333,19 @@ fn provider_index(
 }
 
 /// Resolve as relações declaradas por um item contra o índice de fornecedores.
-fn resolve_requirements(
-    i: usize,
-    decls: Vec<Declared>,
-    index: &HashMap<String, Vec<Provider>>,
-) -> Vec<Requirement> {
+fn resolve_requirements(i: usize, decls: Vec<Declared>, index: &ProviderIndex) -> Vec<Requirement> {
     let mut requirements: Vec<Requirement> = Vec::new();
     for decl in decls {
         if builtin(&decl.id) {
             continue;
         }
-        let key = decl.id.to_ascii_lowercase();
         if requirements
             .iter()
-            .any(|known| known.kind == decl.kind && known.id.eq_ignore_ascii_case(&key))
+            .any(|known| known.kind == decl.kind && known.id.eq_ignore_ascii_case(&decl.id))
         {
             continue;
         }
-        let all = index.get(&key).map_or(&[][..], Vec::as_slice);
+        let all = index.providers(&decl);
         let own = all.iter().any(|provider| provider.item == i);
         let mut found: Vec<Provider> = all
             .iter()

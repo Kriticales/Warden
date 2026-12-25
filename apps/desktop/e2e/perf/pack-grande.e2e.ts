@@ -9,12 +9,14 @@
  *   (60 por segundo na máquina de referência, que a CI não tem). No Windows da CI (sem GPU) o
  *   teste confere pelo menos 30 por segundo, na mediana de 3 rolagens; no Linux (WebKitGTK no
  *   Xvfb, tudo pintado na CPU), só a rolagem e a lista. Os números vão para o log.
+ * - Grupos: com Mods recolhido, o grupo virtualizado de baixo continua com as linhas na tela.
  * - Problemas: "Verificar agora" (a passagem rápida da D-01: pack, APIs pelo cache, regras e
  *   relatório), pelo comando que o botão chama; meta < 3 s.
  * - Configs: o índice da busca em todas as configs pronto ao abrir a seção (< 2 s) e cada busca
  *   (< 200 ms, pelo mesmo comando que a tela usa).
- * - Exportar (E-01): o .zip do pack, com o `packwiz refresh` em staging; a SPEC não dá meta
- *   própria, vale a de "Atualizar índice" (< 5 s), o passo mais pesado dela.
+ * - Exportar (E-01): abrir a seção até a árvore "O que vai no pack" (só no log, sem meta) e o
+ *   .zip do pack, com o `packwiz refresh` em staging; a SPEC não dá meta própria, vale a de
+ *   "Atualizar índice" (< 5 s), o passo mais pesado dela.
  *
  * Cada medida roda várias vezes e o teste confere a mediana, com a folga do build de debug na CI
  * (`DEBUG_MARGIN`, em `comum.ts`); mediana e pior caso saem no log (`A-04 E2E | …`), contra a
@@ -65,8 +67,20 @@ function sectionLink(name: string) {
   return $('nav[aria-label="Seções do pack"]').$(`a*=${name}`);
 }
 
+/**
+ * Confere que a linha mostra o nome do item. O nome tem `overflow: hidden` (corta na largura da
+ * coluna), e o WebKitWebDriver não devolve texto assim no `getText()`, mesmo à vista na tela: lê o
+ * `textContent` e confere que o nome está visível e ocupa largura.
+ */
+async function expectRowName(row: string, name: string): Promise<void> {
+  const title = $(row).$('.modrow__title');
+  await expect(title).toHaveElementProperty('textContent', expect.stringContaining(name));
+  await expect(title).toBeDisplayed();
+  expect(await title.getSize('width')).toBeGreaterThan(0);
+}
+
 /** Quando a medida termina (avaliado no WebView, quadro a quadro). */
-type Done = 'mods' | 'exported';
+type Done = 'mods' | 'exportTree' | 'exported';
 
 /**
  * Teto de cada medida dentro do WebView, só para o teste não ficar preso: a meta é conferida
@@ -76,7 +90,7 @@ type Done = 'mods' | 'exported';
  * "Exportar `.zip` no Windows da CI"). O `script` do WebDriver (30 s por padrão) sobe junto, em
  * `before`.
  */
-const GUARD_MS: Record<Done, number> = { mods: 25_000, exported: 60_000 };
+const GUARD_MS: Record<Done, number> = { mods: 25_000, exportTree: 60_000, exported: 60_000 };
 const SCRIPT_TIMEOUT_MS = 90_000;
 
 /**
@@ -106,6 +120,9 @@ async function clickAndTime(selector: string, text: string, done: Done): Promise
                 main()?.querySelector('h1')?.textContent === 'Mods' &&
                 document.querySelector('tr.modrow') !== null
               );
+            // A árvore "O que vai no pack", com o resumo de cada pasta.
+            case 'exportTree':
+              return main()?.querySelector('.export-tree summary') != null;
             // O diálogo do resultado ou o erro.
             case 'exported':
               return (
@@ -258,7 +275,7 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     process.stdout.write(
       `A-04 E2E | importar o pack grande (git do zero) | ${String(Date.now() - started)} ms\n`,
     );
-    await expect($('main')).toHaveText(expect.stringContaining('Item de Bancada mods 000'));
+    await expectRowName('tr.modrow', 'Item de Bancada mods 000');
   });
 
   it('abrir o pack de 300 mods com o cache (mediana de 5; meta de 1 s, com a folga do debug)', async () => {
@@ -324,6 +341,29 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     // Três rolagens com o teto de 20 s cada, mais as esperas da lista. Aqui, e não com
     // `this.timeout` dentro do teste: o WebdriverIO lê o limite antes de começar o teste.
   }).timeout(120_000);
+
+  it('recolher Mods não deixa Resource packs em branco: a última linha aparece no fim do grupo', async () => {
+    const toggle = $('#grupo-mod');
+    await browser.execute(() => {
+      document.getElementById('conteudo')?.scrollTo({ top: 0 });
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const table = 'table[aria-label="Itens do pack: Resource packs"]';
+    // O título da tabela é a linha 1.
+    const last = `${table} tr[aria-rowindex="${String(BIG_PACK.resourcePacks + 1)}"]`;
+    // A lista troca de linha depois da rolagem: rola ao fim do grupo até a última estar lá.
+    await browser.waitUntil(
+      async () => {
+        await browser.execute((css: string) => {
+          document.querySelector(css)?.scrollIntoView({ block: 'end' });
+        }, table);
+        return $(last).isExisting();
+      },
+      { timeout: 10_000, timeoutMsg: 'o fim do grupo Resource packs ficou em branco' },
+    );
+    await expectRowName(last, 'Item de Bancada');
+  });
 
   it('Problemas: passagem rápida (mediana de 5; meta de 3 s, com a folga do debug)', async () => {
     await sectionLink('Problemas').click();
@@ -413,7 +453,14 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
 
   it('Exportar: o .zip do pack grande (mediana de 3; referência de 5 s, com o dobro de folga)', async () => {
     await browser.keys(['Escape']);
-    await sectionLink('Exportar').click();
+    const opened = await clickAndTime(
+      'nav[aria-label="Seções do pack"] a',
+      'Exportar',
+      'exportTree',
+    );
+    process.stdout.write(
+      `A-04 E2E | abrir Exportar no pack grande até a árvore | ${opened.toFixed(0)} ms\n`,
+    );
     await $('h1=Exportar').waitForDisplayed();
     await $('h2=3. O que vai no pack').waitForDisplayed({ timeout: 60_000 });
     await $('label*=Arquivo .zip do pack packwiz').click();

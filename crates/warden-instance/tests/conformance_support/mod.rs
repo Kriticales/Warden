@@ -31,7 +31,8 @@ use warden_core::{CancellationToken, NoProgress};
 use warden_curseforge::{CurseforgeClient, SecretString};
 use warden_http::{HttpClient, HttpConfig};
 use warden_instance::{
-    DownloadCache, InstanceDirs, MaterializeOptions, Outcome, Report, Sources, materialize,
+    CopyOutcome, DownloadCache, FetchedFiles, InstanceDirs, MaterializeOptions, MissingFiles,
+    Outcome, Report, Sources, fetch_missing, materialize, materialize_cached,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::hash_bytes;
@@ -405,6 +406,54 @@ pub async fn materialize_ok(
     {
         Ok(Outcome::Done(report)) => report,
         other => panic!("materialização não terminou: {other:?}"),
+    }
+}
+
+/// Uma passada só do cache, com o que as buscas já responderam.
+pub async fn copy_cached(
+    sources: &Sources,
+    pack: &Path,
+    dirs: &InstanceDirs,
+    options: &MaterializeOptions,
+    fetched: &FetchedFiles,
+) -> CopyOutcome {
+    materialize_cached(
+        &sources.cache,
+        pack,
+        dirs,
+        options,
+        fetched,
+        &NoProgress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
+/// Busca o que uma passada disse que falta.
+pub async fn fetch(sources: &Sources, missing: &MissingFiles, fetched: &mut FetchedFiles) {
+    fetch_missing(sources, missing, fetched, &CancellationToken::new())
+        .await
+        .unwrap();
+}
+
+/// Materializa em duas partes (cópia só do cache e busca do que falta) e exige
+/// [`CopyOutcome::Done`]. Com o pack parado, uma busca basta.
+pub async fn materialize_in_parts_ok(
+    sources: &Sources,
+    pack: &Path,
+    dirs: &InstanceDirs,
+    options: &MaterializeOptions,
+) -> Report {
+    let mut fetched = FetchedFiles::default();
+    let mut outcome = copy_cached(sources, pack, dirs, options, &fetched).await;
+    if let CopyOutcome::Missing(missing) = &outcome {
+        fetch(sources, missing, &mut fetched).await;
+        outcome = copy_cached(sources, pack, dirs, options, &fetched).await;
+    }
+    match outcome {
+        CopyOutcome::Done(report) => report,
+        other => panic!("materialização em partes não terminou: {other:?}"),
     }
 }
 

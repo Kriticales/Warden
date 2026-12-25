@@ -23,6 +23,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use warden_core::CancellationToken;
+use warden_core::lock_watch::{self, Wait};
 use warden_http::{
     DownloadRequest, HeaderMap, HeaderName, HeaderValue, HttpClient, Request, SystemTimer, Url,
 };
@@ -165,6 +166,14 @@ impl CurseforgeClient {
         self.key.as_ref().ok_or(Error::KeyMissing)
     }
 
+    /// Avisa o detector da trava do pack (ADR-0078) que `step` vai usar a rede: depois da chave,
+    /// porque sem ela não há rede, e antes do cache.
+    fn announce(&self, step: &str) -> Result<()> {
+        self.key()?;
+        lock_watch::waiting(Wait::Network, step);
+        Ok(())
+    }
+
     fn endpoint(&self, path: &str, params: &[(&str, String)]) -> Result<Url> {
         let mut url = self
             .base
@@ -230,6 +239,7 @@ impl CurseforgeClient {
     /// Confere a chave na API (`GET /games/432`): o "Testar" de Configurações → Chaves e
     /// contas (CA-T21-02). Erros: [`Error::KeyMissing`] e [`Error::KeyInvalid`].
     pub async fn check_key(&self, cancel: Option<&CancellationToken>) -> Result<()> {
+        self.announce("curseforge.check_key")?;
         let game: Envelope<Game> = self
             .get(&format!("games/{MINECRAFT_GAME_ID}"), &[], cancel)
             .await?;
@@ -250,7 +260,7 @@ impl CurseforgeClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<SearchResults> {
         query.validate()?;
-        self.key()?;
+        self.announce("curseforge.search")?;
         if let Some(results) = self.cache.search(query) {
             return Ok(results);
         }
@@ -265,7 +275,7 @@ impl CurseforgeClient {
 
     /// Projeto pelo ID (`GET /mods/{id}`), com cache em memória. Erro: [`Error::ModNotFound`].
     pub async fn project(&self, id: u64, cancel: Option<&CancellationToken>) -> Result<Mod> {
-        self.key()?;
+        self.announce("curseforge.project")?;
         if let Some(project) = self.cache.project(id) {
             return Ok(project);
         }
@@ -286,6 +296,9 @@ impl CurseforgeClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Mod>> {
         self.key()?;
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "curseforge.projects");
+        }
         let ids = unique(ids);
         let mut found: HashMap<u64, Mod> = HashMap::new();
         let mut missing = Vec::new();
@@ -315,7 +328,7 @@ impl CurseforgeClient {
 
     /// Descrição em HTML de um projeto (`GET /mods/{id}/description`), só em memória.
     pub async fn description(&self, id: u64, cancel: Option<&CancellationToken>) -> Result<String> {
-        self.key()?;
+        self.announce("curseforge.description")?;
         if let Some(text) = self.cache.description(id) {
             return Ok(text);
         }
@@ -336,6 +349,7 @@ impl CurseforgeClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<FilePage> {
         query.validate()?;
+        self.announce("curseforge.files")?;
         let page: Paged<File> = self
             .get(&format!("mods/{mod_id}/files"), &query.to_params(), cancel)
             .await
@@ -355,7 +369,7 @@ impl CurseforgeClient {
         file_id: u64,
         cancel: Option<&CancellationToken>,
     ) -> Result<File> {
-        self.key()?;
+        self.announce("curseforge.file")?;
         if let Some(file) = self
             .cache
             .file(file_id)
@@ -384,6 +398,7 @@ impl CurseforgeClient {
         file_id: u64,
         cancel: Option<&CancellationToken>,
     ) -> Result<String> {
+        self.announce("curseforge.file_changelog")?;
         let text: Envelope<String> = self
             .get(
                 &format!("mods/{mod_id}/files/{file_id}/changelog"),
@@ -408,6 +423,9 @@ impl CurseforgeClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<File>> {
         self.key()?;
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "curseforge.files_by_id");
+        }
         let ids = unique(ids);
         let mut found: HashMap<u64, File> = HashMap::new();
         let mut missing = Vec::new();
@@ -441,6 +459,7 @@ impl CurseforgeClient {
         file_id: u64,
         cancel: Option<&CancellationToken>,
     ) -> Result<Url> {
+        self.announce("curseforge.download_url")?;
         let result: Result<Envelope<Option<String>>> = self
             .get(
                 &format!("mods/{mod_id}/files/{file_id}/download-url"),
@@ -494,6 +513,9 @@ impl CurseforgeClient {
         cancel: Option<&CancellationToken>,
     ) -> Result<FingerprintMatches> {
         self.key()?;
+        if !fingerprints.is_empty() {
+            lock_watch::waiting(Wait::Network, "curseforge.fingerprints");
+        }
         let fingerprints = unique(fingerprints);
         let mut matches = HashMap::new();
         for batch in fingerprints.chunks(FINGERPRINT_BATCH) {
@@ -591,6 +613,7 @@ impl CurseforgeClient {
         class: Option<ProjectClass>,
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Category>> {
+        self.announce("curseforge.categories")?;
         let mut params = vec![("gameId", MINECRAFT_GAME_ID.to_string())];
         if let Some(class) = class {
             params.push(("classId", class.id().to_string()));
@@ -601,6 +624,7 @@ impl CurseforgeClient {
 
     /// Classes do Minecraft (`GET /categories?gameId=432&classesOnly=true`).
     pub async fn classes(&self, cancel: Option<&CancellationToken>) -> Result<Vec<Category>> {
+        self.announce("curseforge.classes")?;
         let params = [
             ("gameId", MINECRAFT_GAME_ID.to_string()),
             ("classesOnly", "true".to_owned()),

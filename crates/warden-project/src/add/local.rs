@@ -30,18 +30,19 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use warden_core::CancellationToken;
 use warden_curseforge::CurseforgeClient;
-use warden_jarmeta::{DescriptorKind, JarMetadata, Limits};
+use warden_jarmeta::{DescriptorKind, JarMetadata, Limits, LoaderTolerance};
 use warden_modrinth::{HashAlgorithm, ModrinthClient};
 use warden_packwiz::hash::{curseforge_fingerprint, hash_bytes, hash_matches};
 use warden_packwiz::{
-    HashFormat, METAFILE_SUFFIX, Metafile, MetafileSource, slugify_name, unique_metafile_stem,
+    HashFormat, METAFILE_SUFFIX, Metafile, MetafileSource, PackManifest, slugify_name,
+    unique_metafile_stem,
 };
 use warden_packwiz_cli::Packwiz;
 
 use super::url::safe_file_name;
 use super::{AddResult, AddedItem, SideNote};
 use crate::inventory::scan;
-use crate::search::{PackTarget, ProjectKind, SourceId};
+use crate::search::{PackTarget, ProjectKind, SourceId, read_manifest};
 use crate::side::SideChoice;
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -339,6 +340,31 @@ fn loader_problem(jar: &JarMetadata, target: &PackTarget) -> Option<Incompatibil
     })
 }
 
+/// O pack que recebe o arquivo: o que ele aceita e o que a versão do loader dele tolera
+/// (NeoForge 1.21.1 e os mods da 1.21).
+struct Destination {
+    target: PackTarget,
+    tolerance: LoaderTolerance,
+}
+
+impl Destination {
+    fn read(root: &Path) -> Result<Self> {
+        Self::from_manifest(&read_manifest(root)?)
+    }
+
+    fn from_manifest(manifest: &PackManifest) -> Result<Self> {
+        let target = PackTarget::from_manifest(manifest)?;
+        let tolerance = manifest
+            .loaders()
+            .into_iter()
+            .find(|(loader, _)| target.loaders.first() == Some(loader))
+            .and_then(|(loader, version)| Some((jar_loader(loader)?, version)))
+            .map(|(loader, version)| LoaderTolerance::of(loader, &target.minecraft, version))
+            .unwrap_or_default();
+        Ok(Self { target, tolerance })
+    }
+}
+
 /// O mod principal do jar para o pack: o do loader do pack ou o primeiro.
 fn main_mod<'a>(
     jar: &'a JarMetadata,
@@ -377,7 +403,8 @@ struct Content {
     side: (SideChoice, Option<SideNote>),
 }
 
-fn read_content(bytes: &[u8], file_name: &str, target: &PackTarget) -> Content {
+fn read_content(bytes: &[u8], file_name: &str, destination: &Destination) -> Content {
+    let Destination { target, tolerance } = destination;
     let limits = Limits {
         max_file_bytes: MAX_FILE_BYTES,
         ..Limits::default()
@@ -422,6 +449,10 @@ fn read_content(bytes: &[u8], file_name: &str, target: &PackTarget) -> Content {
                 .game_versions
                 .iter()
                 .any(|version| range.matches(version).unwrap_or(true))
+            && !range.tolerates(
+                tolerance.minecraft,
+                warden_jarmeta::MavenFlavor::default(),
+            )
         {
             incompatible.push(Incompatibility::Minecraft {
                 accepts: range_text(range),
@@ -453,8 +484,8 @@ fn range_text(range: &warden_jarmeta::VersionRange) -> String {
 ///
 /// Erro [`Code::InvalidPack`] se o pack não puder ser lido.
 pub fn inspect(root: &Path, bytes: &[u8], facts: &FileFacts) -> Result<FileReport> {
-    let target = PackTarget::read(root)?;
-    let content = read_content(bytes, &facts.file_name, &target);
+    let destination = Destination::read(root)?;
+    let content = read_content(bytes, &facts.file_name, &destination);
     let in_pack = find_in_pack(root, facts, content.kind)?;
     Ok(FileReport {
         file_name: facts.file_name.clone(),
@@ -767,7 +798,7 @@ pub async fn add_local_apply(
             Error::new(Code::InvalidInput, "nenhum arquivo para gravar").param("field", "items")
         );
     }
-    let target = PackTarget::read(root)?;
+    let destination = Destination::read(root)?;
     let pack = super::plan::PackState::read(root)?;
     let mut taken: Vec<String> = pack.stems.clone();
     taken.extend(super::stems_on_disk(root));
@@ -785,7 +816,7 @@ pub async fn add_local_apply(
                 format!("{name} mudou desde que foi lido"),
             ));
         }
-        let content = read_content(&bytes, &name, &target);
+        let content = read_content(&bytes, &name, &destination);
         if item.kind == ProjectKind::Mod
             && !content.incompatible.is_empty()
             && !item.accept_incompatible
@@ -882,10 +913,14 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
-    fn target(minecraft: &str, loader: Loader) -> PackTarget {
+    fn target(minecraft: &str, loader: Loader) -> Destination {
+        target_with(minecraft, loader, "1.0.0")
+    }
+
+    fn target_with(minecraft: &str, loader: Loader, version: &str) -> Destination {
         let mut manifest = PackManifest::new("Teste", minecraft);
-        manifest.set_loader_version(loader, "1.0.0");
-        PackTarget::from_manifest(&manifest).unwrap()
+        manifest.set_loader_version(loader, version);
+        Destination::from_manifest(&manifest).unwrap()
     }
 
     fn pack(root: &Path, minecraft: &str, loader: Loader) {
@@ -1017,12 +1052,14 @@ mod tests {
             "META-INF/neoforge.mods.toml",
             corpus("neoforge-1.21.1-jei/META-INF/neoforge.mods.toml").as_bytes(),
         )]);
-        // O JEI real para NeoForge "1.21.1" declara `[1.21, 1.21.1)`: o mesmo que o diagnóstico
-        // apontaria (`E_MCVERSION`). Num pack 1.21 ele serve.
-        let report = read_content(&neoforge, "jei.jar", &target("1.21", Loader::NeoForge));
-        assert_eq!(report.mod_info.as_ref().unwrap().loaders, ["neoforge"]);
-        assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
-        let report = read_content(&neoforge, "jei.jar", &target("1.21.1", Loader::NeoForge));
+        // O JEI real para NeoForge "1.21.1" declara `[1.21, 1.21.1)`: o loader da 1.21.1 aceita
+        // também os mods da 1.21.
+        for minecraft in ["1.21", "1.21.1"] {
+            let report = read_content(&neoforge, "jei.jar", &target(minecraft, Loader::NeoForge));
+            assert_eq!(report.mod_info.as_ref().unwrap().loaders, ["neoforge"]);
+            assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
+        }
+        let report = read_content(&neoforge, "jei.jar", &target("1.21.4", Loader::NeoForge));
         assert!(matches!(
             report.incompatible[..],
             [Incompatibility::Minecraft { .. }]
@@ -1051,6 +1088,13 @@ mod tests {
             report.incompatible[..],
             [Incompatibility::Minecraft { .. }]
         ));
+        // O Baubles real da 1.12.2 declara `mcversion` "1.12".
+        let baubles = zip_of(&[(
+            "mcmod.info",
+            corpus("forge-1.12.2-baubles/mcmod.info").as_bytes(),
+        )]);
+        let report = read_content(&baubles, "baubles.jar", &target("1.12.2", Loader::Forge));
+        assert!(report.incompatible.is_empty(), "{:?}", report.incompatible);
     }
 
     #[test]
@@ -1067,6 +1111,38 @@ mod tests {
         let report = read_content(&other, "algo.zip", &target("1.21.1", Loader::Fabric));
         assert_eq!(report.kind, None);
         assert!(report.archive);
+    }
+
+    /// O Forge da 1.19.2 só aceita os mods da 1.19.1 a partir da 43.0.3 (ADR-0084).
+    #[test]
+    fn tolerancia_depende_da_versao_do_loader() {
+        let toml = r#"
+modLoader = "javafml"
+loaderVersion = "[42,)"
+license = "MIT"
+[[mods]]
+modId = "antigo"
+version = "1.0"
+[[dependencies.antigo]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.19.1,1.19.2)"
+ordering = "NONE"
+side = "BOTH"
+"#;
+        let jar = zip_of(&[("META-INF/mods.toml", toml.as_bytes())]);
+        let incompatible = |version: &str| {
+            let target = target_with("1.19.2", Loader::Forge, version);
+            read_content(&jar, "antigo.jar", &target).incompatible
+        };
+        assert_eq!(incompatible("43.0.3"), []);
+        assert_eq!(
+            incompatible("43.0.2"),
+            [Incompatibility::Minecraft {
+                accepts: "[1.19.1,1.19.2)".into(),
+                pack: "1.19.2".into()
+            }]
+        );
     }
 
     #[test]

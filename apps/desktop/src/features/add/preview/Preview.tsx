@@ -8,7 +8,7 @@
  * `iframe`), a galeria, as versões com notas sob demanda, as dependências e os links (P1-16).
  */
 import { ExternalLink, Layers, Monitor, Plus, Server } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { type Ref, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -56,9 +56,11 @@ export interface PreviewProps {
   target: PackTarget;
   /** "Adicionar ao pack": o item com a fonte e a versão escolhidas. */
   onAdd: (choice: AddChoice, title: string) => void;
+  /** O título, para receber o foco quando o detalhe abre. */
+  titleRef?: Ref<HTMLHeadingElement>;
 }
 
-export function Preview({ packId, result, inPack, kind, target, onAdd }: PreviewProps) {
+export function Preview({ packId, result, inPack, kind, target, onAdd, titleRef }: PreviewProps) {
   const { t } = useTranslation('adicionar');
   const [source, setSource] = useState<SourceId>(
     () => preferredRef(result.sources)?.source ?? 'modrinth',
@@ -93,7 +95,9 @@ export function Preview({ packId, result, inPack, kind, target, onAdd }: Preview
           size="xl"
         />
         <div className="grow">
-          <h2 className="t-display-lg">{result.title}</h2>
+          <h2 className="t-display-lg" ref={titleRef} tabIndex={-1}>
+            {result.title}
+          </h2>
           <p className="t-xs t-3">
             {result.author
               ? t('previa.resumo', summaryParams)

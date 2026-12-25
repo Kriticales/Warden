@@ -96,7 +96,8 @@ pub enum ImportReviewReason {
     UnknownSide,
     /// Opcional no modpack: entra opcional e marcado.
     Optional,
-    /// Opcional desligado no zip da CurseForge.
+    /// Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+    /// entra opcional e desmarcado.
     OptionalDisabled,
     /// Veio de `client-overrides/`: entra para todos.
     ClientOverride,

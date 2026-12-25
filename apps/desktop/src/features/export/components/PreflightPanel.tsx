@@ -6,14 +6,10 @@ import { CircleCheck, CircleX, TriangleAlert, type LucideIcon } from 'lucide-rea
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { Button } from '../../../components/ui/button';
-import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialog';
 import { Icon } from '../../../components/ui/icon';
-import { showToast } from '../../../components/ui/toast';
-import type { HygieneFinding, PackId, Preflight } from '../../../lib/ipc/bindings';
-import { useHygieneFix } from '../../packs/api';
-import { HygieneTable } from '../../packs/components/HygieneTable';
+import type { PackId, Preflight } from '../../../lib/ipc/bindings';
+import { HygieneCleanupDialog } from '../../packs/components/HygieneCleanupDialog';
 
 const LINE: Record<'ok' | 'bad' | 'warn', { className: string; icon: LucideIcon }> = {
   ok: { className: 'is-ok', icon: CircleCheck },
@@ -77,73 +73,15 @@ export function PreflightPanel({
           <Line kind="ok">{t('antes.salvas')}</Line>
         )}
       </ul>
-      <Dialog open={cleaning} onOpenChange={setCleaning}>
-        {cleaning ? (
-          <HygieneCleanup
-            packId={packId}
-            items={hygiene}
-            onDone={() => {
-              setCleaning(false);
-            }}
-          />
-        ) : null}
-      </Dialog>
+      <HygieneCleanupDialog
+        packId={packId}
+        items={hygiene}
+        open={cleaning}
+        errorPosition="below"
+        onClose={() => {
+          setCleaning(false);
+        }}
+      />
     </section>
-  );
-}
-
-/** A tabela da higiene com "Limpar N arquivos" (ponto de segurança antes, no backend). */
-function HygieneCleanup({
-  packId,
-  items,
-  onDone,
-}: {
-  packId: PackId;
-  items: HygieneFinding[];
-  onDone: () => void;
-}) {
-  const { t } = useTranslation(['exportar', 'packs', 'comum']);
-  const fix = useHygieneFix();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(
-    () => new Set(items.map((item) => item.path)),
-  );
-  return (
-    <DialogContent
-      size="lg"
-      title={t('antes.limparTitulo')}
-      footer={
-        <>
-          <DialogClose asChild>
-            <Button variant="ghost">{t('acoes.cancelar', { ns: 'comum' })}</Button>
-          </DialogClose>
-          <Button
-            variant="primary"
-            loading={fix.isPending}
-            disabled={selected.size === 0}
-            onClick={() => {
-              fix.mutate(
-                { packId, paths: [...selected] },
-                {
-                  onSuccess: (deleted) => {
-                    showToast({
-                      kind: 'ok',
-                      title: t('abrir.limpos', { ns: 'packs', count: deleted.length }),
-                    });
-                    onDone();
-                  },
-                },
-              );
-            }}
-          >
-            {fix.isPending
-              ? t('pack.limpando', { ns: 'packs' })
-              : t('pack.limpar', { ns: 'packs', count: selected.size })}
-          </Button>
-        </>
-      }
-    >
-      <HygieneTable items={items} selected={selected} onSelectedChange={setSelected} />
-      {fix.isError ? <ErrorPanel compact error={fix.error} /> : null}
-    </DialogContent>
   );
 }

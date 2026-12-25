@@ -8,6 +8,9 @@
 //!   hora com os cabeçalhos de download da `warden-curseforge`, pausa antes de sobrescrever
 //!   arquivo alterado e lista de bloqueados para a T20. O teste de conformidade compara a
 //!   árvore com a do packwiz-installer real.
+//! - [`materialize_cached`] e [`fetch_missing`]: a mesma materialização em duas partes, para
+//!   quem segura a trava do pack (ADR-0078): a cópia só do cache, que diz o que falta, e o
+//!   download do que falta, sem a trava.
 //! - [`game_requirement`]: versão do Minecraft e versão **exata** do loader do `pack.toml`,
 //!   com que o motor do launcher instala o jogo (D7).
 //! - [`DownloadCache`]: `cache/downloads/` por SHA-256, com `index.sqlite` dos quatro hashes e
@@ -74,7 +77,8 @@ pub use installer_cache::{
     STAGE_INSTALLER_LABEL,
 };
 pub use manifest::{
-    EntryOrigin, MANIFEST_FILE, MANIFEST_SCHEMA, Manifest, ManifestEntry, ModrinthIds, modified_ns,
+    EntryOrigin, MANIFEST_FILE, MANIFEST_SCHEMA, Manifest, ManifestEntry, ModrinthIds, PackSource,
+    modified_ns,
 };
 pub use manual_downloads::{
     DownloadsWatch, FoundVia, MAX_WATCHED_FILE_BYTES, ManualDownloadItem, ManualDownloadStatus,
@@ -82,9 +86,10 @@ pub use manual_downloads::{
     is_candidate, provide_file,
 };
 pub use materialize::{
-    GameRequirement, InstallSide, InstanceDirs, LoaderRequirement, MaterializeOptions,
-    ModifiedAction, ModifiedFile, OnModified, OptionalSelection, Outcome, Report, STAGE,
-    STAGE_LABEL, Sources, game_requirement, materialize,
+    CopyOutcome, FetchedFiles, GameRequirement, InstallSide, InstanceDirs, LoaderRequirement,
+    MaterializeOptions, MissingFiles, ModifiedAction, ModifiedFile, OnModified, OptionalSelection,
+    Outcome, Report, STAGE, STAGE_LABEL, Sources, fetch_missing, game_requirement, materialize,
+    materialize_cached,
 };
 pub use optional_choices::{OPTIONAL_CHOICES_FILE, OptionalChoices};
 pub use personal::{DEFAULT_PERSONAL, PERSONAL_FILE, PERSONAL_FILES_DIR, PersonalConfigs};

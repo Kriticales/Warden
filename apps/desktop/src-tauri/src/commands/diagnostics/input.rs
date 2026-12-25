@@ -7,7 +7,7 @@
 //! sem aquela parte, e as regras que dependem dela simplesmente não valem para ele. Nada aqui
 //! altera o pack.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use warden_core::PackId;
@@ -15,19 +15,22 @@ use warden_diagnostics::Source;
 use warden_diagnostics::pretest::{
     ApiMetadata, ApiRelation, ApiRelationKind, Input, PackContext, PackItem, Pass, ReleaseChannel,
 };
-use warden_instance::InstanceDirs;
+use warden_instance::{InstanceDirs, OptionalChoices, PlayerToolsMode};
 use warden_jarmeta::{JarMetadata, Loader};
-use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion};
-use warden_packwiz::Side;
-use warden_project::dedup::{CrossIdentity, same_across};
+use warden_java::{JavaChoiceRequest, LoaderKind, MinecraftVersion, RuntimeId};
+use warden_packwiz::{ModOption, Side};
+use warden_project::dedup::{CrossIdentity, kind_of_path, same_across};
 use warden_project::inventory::{InventoryItem, ItemKind, ItemSource, ItemState};
-use warden_project::search::SourceId;
+use warden_project::search::{ProjectKind, SourceId};
 
+use super::report::CheckSetup;
 use crate::commands::graph::{existing, jar_locations, read_jars};
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
 use crate::operations::OperationHandle;
 use crate::state::AppState;
+use crate::test_profiles::{ProfileFields, TestProfile};
+use crate::test_session::TestMode;
 
 /// O pack lido para uma passagem.
 pub(crate) struct PackSnapshot {
@@ -43,8 +46,125 @@ pub(crate) struct PackSnapshot {
     pub(crate) loader_version: Option<String>,
     /// Itens do inventário (todos, inclusive os inválidos, para os nomes).
     pub(crate) items: Vec<InventoryItem>,
-    /// Lado e hash do arquivo de cada metafile válido.
-    metafiles: HashMap<String, (Side, Option<String>)>,
+    /// O que o diagnóstico usa de cada metafile válido, pelo caminho do item.
+    metafiles: HashMap<String, MetafileInfo>,
+}
+
+/// O que o diagnóstico usa de um metafile.
+struct MetafileInfo {
+    /// Caminho relativo ao índice: a chave das escolhas dos opcionais.
+    index_path: String,
+    /// Lado.
+    side: Side,
+    /// Hash do arquivo baixado (`<formato>:<hash>`).
+    file_hash: Option<String>,
+    /// `[option]`, se for opcional.
+    option: Option<ModOption>,
+}
+
+/// O teste que a verificação confere: a instância que vai abrir, como ela é montada e o perfil.
+pub(crate) struct CheckTarget {
+    dirs: InstanceDirs,
+    mode: TestMode,
+    profile: ProfileFields,
+}
+
+impl CheckTarget {
+    /// O teste em andamento.
+    pub(crate) fn of_test(dirs: &InstanceDirs, mode: TestMode, profile: &TestProfile) -> Self {
+        Self {
+            dirs: dirs.clone(),
+            mode,
+            profile: profile.fields.clone(),
+        }
+    }
+
+    /// O próximo teste do pack num modo, com o perfil ativo ("Verificar agora": o normal).
+    pub(crate) fn next_test(
+        state: &AppState,
+        pack_id: PackId,
+        mode: TestMode,
+    ) -> Result<Self, AppError> {
+        Ok(Self::of_test(
+            &InstanceDirs::for_pack(&state.paths, pack_id),
+            mode,
+            &crate::test_profiles::resolve(state, pack_id, None)?,
+        ))
+    }
+
+    /// A pasta do jogo que vai abrir.
+    pub(crate) fn game_dir(&self) -> &Path {
+        &self.dirs.game_dir
+    }
+
+    /// Se é a instância limpa do "Testar como o jogador recebe", montada pelo packwiz-installer.
+    fn as_player(&self) -> bool {
+        self.mode == TestMode::AsPlayer
+    }
+
+    /// As escolhas dos opcionais: as do perfil ou, sem elas, as gravadas na instância. `None`: o
+    /// packwiz-installer sem janela (`-g`) liga todos.
+    fn choices(&self) -> Result<Option<OptionalChoices>, AppError> {
+        if self.as_player() {
+            return Ok(None);
+        }
+        if let Some(choices) = &self.profile.optionals {
+            return Ok(Some(OptionalChoices {
+                choices: choices.clone(),
+            }));
+        }
+        OptionalChoices::load(&self.dirs.state_dir)
+            .map(Some)
+            .map_err(|error| AppError::from_domain(&error))
+    }
+
+    /// Os opcionais ligados neste teste.
+    fn optionals(&self, snapshot: &PackSnapshot) -> Result<OptionalChoices, AppError> {
+        Ok(self.choices()?.unwrap_or_else(|| {
+            let paths = snapshot.metafiles.values();
+            OptionalChoices::all_enabled(paths.map(|meta| meta.index_path.as_str()))
+        }))
+    }
+
+    /// O que o resultado usa deste teste e fica fora do pack, para saber se o relatório ficou
+    /// velho.
+    pub(crate) fn setup(&self) -> Result<CheckSetup, AppError> {
+        Ok(CheckSetup {
+            mode: self.mode,
+            java: self.profile.java.clone(),
+            optionals: self.choices()?.map(|optionals| optionals.choices),
+        })
+    }
+
+    /// As ferramentas do jogador que este teste deixa de fora (o Crash Assistant no teste
+    /// normal; D16).
+    fn left_out_tools(&self, root: &Path) -> BTreeSet<String> {
+        let mode = if self.as_player() {
+            PlayerToolsMode::AsPlayer
+        } else {
+            PlayerToolsMode::Normal
+        };
+        warden_instance::player_tools::excluded_paths(root, &mode)
+    }
+}
+
+impl PackSnapshot {
+    /// Se a instância do teste recebe este item: do lado do cliente, sem ser opcional desligado
+    /// nem ferramenta que o teste deixa de fora. O mesmo filtro da materialização.
+    fn goes_to_test(
+        &self,
+        item: &InventoryItem,
+        choices: &OptionalChoices,
+        left_out_tools: &BTreeSet<String>,
+    ) -> bool {
+        if left_out_tools.contains(&item.path) {
+            return false;
+        }
+        // Arquivo guardado no pack: sem lado nem `[option]`, vai sempre.
+        self.metafiles.get(&item.path).is_none_or(|meta| {
+            meta.side.on_client() && choices.is_enabled(&meta.index_path, meta.option.as_ref())
+        })
+    }
 }
 
 /// Lê o pack (com a trava de leitura, solta antes de qualquer rede).
@@ -89,7 +209,13 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
             let download = &parsed.value.download;
             let hash = (!download.hash.is_empty())
                 .then(|| format!("{}:{}", download.hash_format, download.hash.to_lowercase()));
-            Some((path, (parsed.value.side.clone(), hash)))
+            let info = MetafileInfo {
+                index_path: entry.path.clone(),
+                side: parsed.value.side.clone(),
+                file_hash: hash,
+                option: parsed.value.option.clone(),
+            };
+            Some((path, info))
         })
         .collect();
     let pack_hash = crate::test_session::pack_tree_hash(&root, &index_file)
@@ -143,20 +269,22 @@ pub(crate) struct Built {
     pub(crate) mod_paths: HashMap<String, String>,
     /// Mod id → nome declarado no jar.
     pub(crate) mod_names: HashMap<String, String>,
+    /// Os mods que a instância do teste recebe (vazio na passagem rápida).
+    pub(crate) test_mods: Vec<InventoryItem>,
 }
 
 impl Built {
-    /// A passagem que valeu (a completa vira rápida quando falta o jar de algum mod).
+    /// A passagem que valeu (a completa vira rápida quando falta o jar de algum mod do teste).
     pub(crate) fn pass(&self) -> Pass {
         self.input.pass
     }
 }
 
-/// Monta a entrada de uma passagem. `None` quando o pack não tem loader conhecido ou versão
+/// Monta a entrada de uma passagem para o teste `target`. `None` quando o pack não tem loader conhecido ou versão
 /// do Minecraft (vanilla: não há regras de mods para conferir).
 pub(crate) async fn build_input(
     state: &AppState,
-    pack_id: PackId,
+    target: &CheckTarget,
     snapshot: &PackSnapshot,
     pass: Pass,
 ) -> Result<Option<Built>, AppError> {
@@ -164,32 +292,46 @@ pub(crate) async fn build_input(
         return Ok(None);
     };
     let loader_version = snapshot.loader_version.clone().unwrap_or_default();
+    let user_java = target.profile.java.clone();
     let (java_major, minimum_java_major) =
-        java_for(state, pack_id, &minecraft, loader, &loader_version)?;
+        java_for(state, user_java, &minecraft, loader, &loader_version);
 
     let candidates: Vec<&InventoryItem> =
         snapshot.items.iter().filter(|item| checked(item)).collect();
     let api = api_metadata(state, &candidates, &snapshot.metafiles).await;
 
-    let mut jars = if pass == Pass::Complete {
-        read_pack_jars(state, pack_id, snapshot, &candidates).await?
-    } else {
-        HashMap::new()
-    };
-
-    // Sem o jar de algum mod (pack nunca testado, mod novo que ainda não foi baixado), a
-    // passagem completa daria aquele mod como ausente e acusaria dependências que estão no
-    // pack: vale a rápida, e a completa fica para a "Verificação final" do Testar.
     let mut pass = pass;
+    let mut jars = HashMap::new();
+    let mut test_mods = Vec::new();
     if pass == Pass::Complete {
-        let mods = candidates
+        // Só os mods que a instância do teste recebe: os só de servidor e, no teste normal, os
+        // opcionais desligados e o Crash Assistant nunca têm jar lá, e a cópia que sobrou de um
+        // deles não vale.
+        let choices = target.optionals(snapshot)?;
+        let left_out = target.left_out_tools(&snapshot.root);
+        let expected: Vec<&InventoryItem> = candidates
             .iter()
-            .filter(|item| item.kind == ItemKind::Mod)
-            .count();
-        if jars.len() < mods {
+            .copied()
+            .filter(|item| {
+                item.kind == ItemKind::Mod && snapshot.goes_to_test(item, &choices, &left_out)
+            })
+            .collect();
+        jars = read_pack_jars(target, snapshot, &expected).await?;
+
+        // Sem o jar de algum deles (pack nunca testado, mod novo que ainda não foi baixado), a
+        // passagem completa daria aquele mod como ausente e acusaria dependências que estão no
+        // pack: vale a rápida, e a completa fica para a "Verificação final" do Testar.
+        let missing: Vec<&str> = expected
+            .iter()
+            .map(|item| item.path.as_str())
+            .filter(|path| !jars.contains_key(*path))
+            .collect();
+        if missing.is_empty() {
+            test_mods = expected.into_iter().cloned().collect();
+        } else {
             tracing::info!(
-                mods,
-                jars = jars.len(),
+                mods = expected.len(),
+                ?missing,
                 "faltam jars de mods; verificação rápida no lugar da completa"
             );
             pass = Pass::Quick;
@@ -201,19 +343,15 @@ pub(crate) async fn build_input(
     let items = candidates
         .iter()
         .map(|item| {
-            let (side, file_hash) = snapshot
-                .metafiles
-                .get(&item.path)
-                .cloned()
-                .unwrap_or((Side::Unset, None));
+            let meta = snapshot.metafiles.get(&item.path);
             PackItem {
                 path: item.path.clone(),
                 filename: item
                     .file_name
                     .clone()
                     .unwrap_or_else(|| file_name_of(&item.path)),
-                side,
-                file_hash,
+                side: meta.map_or(Side::Unset, |meta| meta.side.clone()),
+                file_hash: meta.and_then(|meta| meta.file_hash.clone()),
                 api: api.get(&item.path).cloned(),
                 jar: jars.remove(&item.path),
                 accepted_minecraft_versions: Vec::new(),
@@ -240,26 +378,30 @@ pub(crate) async fn build_input(
         },
         mod_paths,
         mod_names,
+        test_mods,
     }))
 }
 
-/// Os jars dos mods: o arquivo guardado no pack ou, para os baixados, a cópia da instância de
-/// teste com o nome do metafile (um mod atualizado tem outro nome e fica sem jar).
+/// Os jars dos mods dados: o arquivo guardado no pack ou, para os baixados, a cópia da instância do
+/// teste com o nome do metafile (um mod atualizado tem outro nome e fica sem jar). No "como o
+/// jogador recebe", só o que chegou à instância limpa: o link pode entregar outra versão do pack.
 async fn read_pack_jars(
-    state: &AppState,
-    pack_id: PackId,
+    target: &CheckTarget,
     snapshot: &PackSnapshot,
-    candidates: &[&InventoryItem],
+    mods: &[&InventoryItem],
 ) -> Result<HashMap<String, JarMetadata>, AppError> {
-    let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
-    let paths: Vec<(usize, PathBuf)> = candidates
+    let game_dir = target.game_dir();
+    let paths: Vec<(usize, PathBuf)> = mods
         .iter()
         .enumerate()
-        .filter(|(_, item)| item.kind == ItemKind::Mod)
         .filter_map(|(index, item)| {
-            let mut places = jar_locations(item, &snapshot.root, &game_dir);
-            // O arquivo guardado no pack é a verdade; a cópia da instância pode ser velha.
-            places.reverse();
+            let mut places = jar_locations(item, &snapshot.root, game_dir);
+            if target.as_player() {
+                places.retain(|path| path.starts_with(game_dir));
+            } else {
+                // O arquivo guardado no pack é a verdade; a cópia da instância pode ser velha.
+                places.reverse();
+            }
             existing(&places).map(|(path, _, _)| (index, path.clone()))
         })
         .collect();
@@ -268,7 +410,7 @@ async fn read_pack_jars(
         .map_err(|error| AppError::internal(format!("ler os jars do pack: {error}")))?;
     Ok(read
         .into_iter()
-        .filter_map(|(index, meta)| Some((candidates.get(index)?.path.clone(), meta)))
+        .filter_map(|(index, meta)| Some((mods.get(index)?.path.clone(), meta)))
         .collect())
 }
 
@@ -302,21 +444,21 @@ fn file_name_of(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
-/// O Java do teste (a mesma escolha do Testar) e o mais antigo que a faixa do Minecraft aceita.
+/// O Java do teste (a mesma escolha do Testar, com o Java do perfil) e o mais antigo que a faixa
+/// do Minecraft aceita.
 ///
 /// Sem decisão possível (versão que a tabela não conhece e sem o JSON da versão), as regras de
 /// Java ficam de fora: `u16::MAX` não acusa nenhuma classe e não há mínimo.
 fn java_for(
     state: &AppState,
-    pack_id: PackId,
+    user_choice: Option<RuntimeId>,
     minecraft: &str,
     loader: Loader,
     loader_version: &str,
-) -> Result<(u16, Option<u16>), AppError> {
-    let settings = crate::commands::pack_meta::read_test_settings(state, pack_id)?;
+) -> (u16, Option<u16>) {
     let kind = java_loader(loader);
     let request = JavaChoiceRequest {
-        user_choice: settings.java.clone(),
+        user_choice,
         ..JavaChoiceRequest::automatic(
             minecraft,
             kind,
@@ -327,7 +469,7 @@ fn java_for(
         Ok(choice) => u16::try_from(choice.major).unwrap_or(u16::MAX),
         Err(error) => {
             tracing::info!(%error, "Java do teste indefinido; regras de Java ficam de fora");
-            return Ok((u16::MAX, None));
+            return (u16::MAX, None);
         }
     };
     let minimum = MinecraftVersion::parse(minecraft)
@@ -339,7 +481,7 @@ fn java_for(
                 .and_then(|range| range.java.first().copied())
         })
         .and_then(|major| u16::try_from(major).ok());
-    Ok((chosen, minimum))
+    (chosen, minimum)
 }
 
 /// Metadados das APIs por caminho do item, com o mesmo projeto noutra fonte. Falha de rede: o
@@ -347,7 +489,7 @@ fn java_for(
 async fn api_metadata(
     state: &AppState,
     items: &[&InventoryItem],
-    metafiles: &HashMap<String, (Side, Option<String>)>,
+    metafiles: &HashMap<String, MetafileInfo>,
 ) -> HashMap<String, ApiMetadata> {
     let mut found = HashMap::new();
     found.extend(modrinth_metadata(state, items).await);
@@ -361,7 +503,8 @@ async fn api_metadata(
 ///
 /// - pelo SHA-1 que o `.pw.toml` da CurseForge guarda, conferido no Modrinth (uma requisição);
 /// - para as dependências que nenhum item atende pela mesma fonte, pelo slug ou nome
-///   normalizado do projeto pedido (uma requisição por fonte, com o cache de cada uma).
+///   normalizado do projeto pedido, do mesmo tipo (uma requisição por fonte, com o cache de
+///   cada uma).
 ///
 /// A impressão digital da CurseForge (murmur2) pediria os bytes dos jars, que a passagem
 /// rápida não tem; o nome cobre o caminho do Modrinth para a CurseForge. Falha de rede: o
@@ -369,15 +512,15 @@ async fn api_metadata(
 async fn link_equivalents(
     state: &AppState,
     items: &[&InventoryItem],
-    metafiles: &HashMap<String, (Side, Option<String>)>,
+    metafiles: &HashMap<String, MetafileInfo>,
     found: &mut HashMap<String, ApiMetadata>,
 ) {
     let by_path: Vec<(String, String)> = items
         .iter()
         .filter(|item| item.source == ItemSource::Curseforge && found.contains_key(&item.path))
         .filter_map(|item| {
-            let (_, hash) = metafiles.get(&item.path)?;
-            let sha1 = hash.as_deref()?.strip_prefix("sha1:")?;
+            let hash = metafiles.get(&item.path)?.file_hash.as_deref();
+            let sha1 = hash?.strip_prefix("sha1:")?;
             Some((item.path.clone(), sha1.to_ascii_lowercase()))
         })
         .collect();
@@ -409,6 +552,7 @@ async fn link_equivalents(
             let identity = CrossIdentity {
                 source: Some(source_id(api.source)),
                 project_id: Some(&api.project_id),
+                kind: kind_of_path(&item.path),
                 sha1: None,
                 equivalents: &[],
                 slug: api
@@ -426,10 +570,11 @@ async fn link_equivalents(
 }
 
 /// Um projeto pedido por algum item (obrigatório ou incompatível) que nenhum item atende pela
-/// mesma fonte, com o slug e o nome que a fonte informa.
+/// mesma fonte, com o tipo, o slug e o nome que a fonte informa.
 struct Target {
     source: Source,
     id: String,
+    kind: Option<ProjectKind>,
     slug: String,
     title: String,
 }
@@ -439,6 +584,7 @@ impl Target {
         CrossIdentity {
             source: Some(source_id(self.source)),
             project_id: Some(&self.id),
+            kind: self.kind,
             sha1: None,
             equivalents: &[],
             slug: &self.slug,
@@ -479,6 +625,7 @@ async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -
         match state.modrinth.projects(&modrinth, None).await {
             Ok(projects) => targets.extend(projects.into_iter().map(|project| Target {
                 source: Source::Modrinth,
+                kind: warden_project::add::modrinth::kind_of(project.project_type),
                 id: project.id,
                 slug: project.slug,
                 title: project.title,
@@ -493,6 +640,7 @@ async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -
             Ok(projects) => targets.extend(projects.into_iter().map(|project| Target {
                 source: Source::CurseForge,
                 id: project.id.to_string(),
+                kind: warden_project::add::curseforge::kind_of(project.class_id),
                 slug: project.slug,
                 title: project.name,
             })),

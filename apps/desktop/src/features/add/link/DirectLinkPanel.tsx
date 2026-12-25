@@ -22,6 +22,8 @@ export interface DirectLinkPanelProps {
   url: string;
   target: PackTarget;
   onReference: (match: HashMatch) => void;
+  /** O que o diálogo já gravou com o link aberto (chave do projeto → caminho no pack). */
+  references: ReadonlyMap<string, string>;
   onAdded: (result: AddResult) => void;
   onBack: () => void;
 }
@@ -31,6 +33,7 @@ export function DirectLinkPanel({
   url,
   target,
   onReference,
+  references,
   onAdded,
   onBack,
 }: DirectLinkPanelProps) {
@@ -80,6 +83,7 @@ export function DirectLinkPanel({
           linkHost={host}
           target={target}
           onReference={onReference}
+          references={references}
           onAdded={onAdded}
           onBack={onBack}
         />

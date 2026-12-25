@@ -6,13 +6,19 @@
 import { Suspense, lazy, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DiffView } from '../../../components/common/DiffView';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { Button } from '../../../components/ui/button';
-import type { CaptureFileView, CaptureResolution, PackId } from '../../../lib/ipc/bindings';
+import type {
+  CaptureFileView,
+  CaptureResolution,
+  CaptureTexts,
+  PackId,
+} from '../../../lib/ipc/bindings';
 import { Choice } from '../../settings/components/fields';
 import { useCaptureTexts } from '../api';
+import { canCombine } from '../model';
+import { SideDiff } from './SideDiff';
 
 // O editor (CodeMirror) só carrega quando a pessoa escolhe "Editar e combinar".
 const MergeEditorDialog = lazy(() =>
@@ -24,17 +30,49 @@ export interface ConflictItemProps {
   sessionId: string;
   view: CaptureFileView;
   choice: CaptureResolution;
-  onChoose: (choice: CaptureResolution) => void;
+  /** A escolha que deixou de valer porque o arquivo mudou no pack depois dela. */
+  outdated: CaptureResolution | null;
+  /** `packSha256`: a versão do pack em que a escolha se baseou, se não for a da `view`. */
+  onChoose: (choice: CaptureResolution, packSha256?: string | null) => void;
 }
 
-export function ConflictItem({ packId, sessionId, view, choice, onChoose }: ConflictItemProps) {
+/** O editor aberto, preso aos textos do momento em que abriu (o pack pode mudar enquanto isso). */
+interface Editing {
+  texts: CaptureTexts;
+  /** Texto já combinado antes (`null`: começa do pack). */
+  initial: string | null;
+  /** O texto combinado antes partiu de outra versão do pack. */
+  outdated: boolean;
+}
+
+export function ConflictItem({
+  packId,
+  sessionId,
+  view,
+  choice,
+  outdated,
+  onChoose,
+}: ConflictItemProps) {
   const { t } = useTranslation('captura');
   const path = view.file.path;
   const texts = useCaptureTexts(packId, sessionId, path);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const mergeable = view.conflict?.mergeable ?? false;
   const name = `conflito-${path}`;
   const edited = choice.kind === 'edited' ? choice.text : null;
+  const outdatedText = outdated?.kind === 'edited' ? outdated.text : null;
+
+  const notText = texts.isSuccess && !canCombine(view.file, texts.data);
+  const canEdit = texts.isSuccess && !notText;
+
+  const openEditor = (initial: string | null) => {
+    if (!texts.isSuccess || notText) return;
+    setEditing({
+      texts: texts.data,
+      initial,
+      outdated: outdatedText !== null || texts.data.packSha256 !== view.packSha256,
+    });
+  };
 
   return (
     <div className="change-item change-item--conflict">
@@ -46,15 +84,19 @@ export function ConflictItem({ packId, sessionId, view, choice, onChoose }: Conf
           <ErrorPanel compact error={texts.error} />
         ) : (
           <div className="grid-2">
-            <DiffView
-              file={t('conflito.noPack')}
-              before={texts.data.base ?? ''}
-              after={texts.data.pack ?? ''}
+            <SideDiff
+              title={t('conflito.noPack')}
+              base={texts.data.base}
+              baseExisted={view.file.beforeSha256 !== null}
+              now={texts.data.pack}
+              exists={texts.data.packSha256 !== null}
             />
-            <DiffView
-              file={t('conflito.noJogo')}
-              before={texts.data.base ?? ''}
-              after={texts.data.instance ?? ''}
+            <SideDiff
+              title={t('conflito.noJogo')}
+              base={texts.data.base}
+              baseExisted={view.file.beforeSha256 !== null}
+              now={texts.data.instance}
+              exists={view.file.afterSha256 !== null}
             />
           </div>
         )}
@@ -93,22 +135,41 @@ export function ConflictItem({ packId, sessionId, view, choice, onChoose }: Conf
             <Choice
               name={name}
               title={t('conflito.editar')}
-              desc={t('conflito.editarDesc')}
+              desc={notText ? t('conflito.editarSemTexto') : t('conflito.editarDesc')}
               checked={choice.kind === 'edited'}
-              disabled={!texts.isSuccess}
+              disabled={!canEdit}
               onSelect={() => {
-                setEditing(true);
+                openEditor(null);
               }}
             />
           </div>
         </fieldset>
+        {outdatedText !== null ? (
+          <div className="t-sm row row--wrap">
+            <p className="t-warn">
+              {notText ? t('conflito.combinadoSemTexto') : t('conflito.combinadoAntigo')}
+            </p>
+            <Button
+              variant="link"
+              disabled={!canEdit}
+              onClick={() => {
+                openEditor(outdatedText);
+              }}
+            >
+              {t('conflito.reabrirAntigo')}
+            </Button>
+          </div>
+        ) : outdated ? (
+          <p className="t-sm t-warn">{t('item.mudouNoPack')}</p>
+        ) : null}
         {edited !== null ? (
           <p className="t-sm t-2 row row--wrap">
             <span>{t('conflito.combinado')}</span>
             <Button
               variant="link"
+              disabled={!canEdit}
               onClick={() => {
-                setEditing(true);
+                openEditor(edited);
               }}
             >
               {t('conflito.reabrir')}
@@ -116,18 +177,19 @@ export function ConflictItem({ packId, sessionId, view, choice, onChoose }: Conf
           </p>
         ) : null}
       </div>
-      {editing && texts.isSuccess ? (
+      {editing ? (
         <Suspense fallback={<LoadingState inline label={t('conflito.carregando')} />}>
           <MergeEditorDialog
-            path={path}
-            texts={texts.data}
-            initial={edited}
+            file={view.file}
+            texts={editing.texts}
+            initial={editing.initial}
+            outdated={editing.initial !== null && editing.outdated}
             onUse={(text) => {
-              setEditing(false);
-              onChoose({ kind: 'edited', text });
+              setEditing(null);
+              onChoose({ kind: 'edited', text }, editing.texts.packSha256);
             }}
             onCancel={() => {
-              setEditing(false);
+              setEditing(null);
             }}
           />
         </Suspense>

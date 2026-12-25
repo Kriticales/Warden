@@ -6,15 +6,21 @@
  * já no pack por outra loja; CA-T09-02, CA-T09-04), o aviso de lado uma vez e o porquê do item
  * clicado à direita.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createQueryClient } from '../../../app/App';
+import { TooltipProvider } from '../../../components/ui/tooltip';
 import type { AddPlan, AddResult } from '../../../lib/ipc/bindings';
+import { usePackChangedInvalidation } from '../../../lib/ipc/events';
+import { queryKeys } from '../../../lib/ipc/keys';
 import { axeComponent } from '../../../test/axe';
-import { ipcError, mockBackend } from '../../../test/backend';
+import { deferred, ipcError, mockBackend } from '../../../test/backend';
 import { makeAppError, nextPackId } from '../../../test/factories';
 import { renderWithProviders } from '../../../test/render';
+import { useInventory } from '../../pack-editor/api';
 import { makeNode, makePlan } from '../add.fixtures';
 import { DependenciesDialog, type DependenciesRequest } from './DependenciesDialog';
 
@@ -430,5 +436,95 @@ describe('diálogo Adicionar itens', () => {
       ),
     ).toBeDefined();
     expect(onAdded).not.toHaveBeenCalled();
+  });
+
+  it('durante a gravação o plano não é relido: título e botão não mudam por baixo', async () => {
+    const packId = nextPackId();
+    const applied = deferred<AddResult>();
+    let saving = false;
+    const backend = mockBackend({
+      // Relido com os itens já gravados, o plano diria que nada vai entrar.
+      add_plan: () => (saving ? makePlan({ nodes: [] }) : makePlan()),
+      add_apply: () => {
+        saving = true;
+        return applied.promise;
+      },
+    });
+    const queryClient = createQueryClient();
+    const onAdded = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <DependenciesDialog
+            packId={packId}
+            request={TWO}
+            target={{ minecraft: '1.21.1', loader: 'fabric' }}
+            onClose={vi.fn()}
+            onAdded={onAdded}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Adicionar 4 itens ao pack' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Adicionar 4 itens' }));
+    await waitFor(() => {
+      expect(backend.callsOf('add_apply')).toHaveLength(1);
+    });
+
+    // O `pack-changed` da gravação chega antes de o comando responder.
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.packArea(packId, 'inventory') });
+    });
+    expect(backend.callsOf('add_plan')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Adicionar 4 itens ao pack' })).toBeDefined();
+
+    applied.resolve(ADDED);
+    await waitFor(() => {
+      expect(onAdded).toHaveBeenCalledWith(ADDED);
+    });
+  });
+
+  it('depois de gravar, a lista do pack é relida uma vez só, e o diálogo fecha sem esperá-la', async () => {
+    const packId = nextPackId();
+    let saved = false;
+    const backend = mockBackend({
+      add_plan: () => makePlan(),
+      inventory_list: () => (saved ? new Promise(() => undefined) : { items: [] }),
+      // O Rust avisa a mudança antes de responder.
+      add_apply: async () => {
+        saved = true;
+        await backend.emit('pack-changed', { packId, areas: ['inventory'], external: false });
+        return ADDED;
+      },
+    });
+    const queryClient = createQueryClient();
+    const onAdded = vi.fn();
+    function Screen() {
+      usePackChangedInvalidation(queryClient);
+      useInventory(packId);
+      return (
+        <DependenciesDialog
+          packId={packId}
+          request={TWO}
+          target={{ minecraft: '1.21.1', loader: 'fabric' }}
+          onClose={vi.fn()}
+          onAdded={onAdded}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Screen />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Adicionar 4 itens ao pack' });
+    expect(backend.callsOf('inventory_list')).toHaveLength(1);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Adicionar 4 itens' }));
+    await waitFor(() => {
+      expect(onAdded).toHaveBeenCalledWith(ADDED);
+    });
+    expect(backend.callsOf('inventory_list')).toHaveLength(2);
   });
 });

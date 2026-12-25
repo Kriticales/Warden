@@ -8,14 +8,18 @@
  * o que o Sculk pode ler, tudo o que foi enviado, apagar), o pack mudado, os dados sempre atuais
  * pelos eventos e o nome da seção no menu. Os critérios estão no nome de cada teste.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AiConversationSummary, SecretsStatus } from '../../../lib/ipc/bindings';
+import type {
+  AiConversationSummary,
+  AiConversationView,
+  SecretsStatus,
+} from '../../../lib/ipc/bindings';
 import { formatBytes } from '../../../lib/format';
 import { axePage } from '../../../test/axe';
-import { ipcError, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
@@ -305,6 +309,89 @@ describe('Sensor Sculk: seção (T14)', () => {
     });
   });
 
+  it('a sessão pedida fora da lista (mais de 20 testes depois) aparece em "Começar pelo" com o nome dela, uma vez só', async () => {
+    const { backend, url } = setup();
+    renderApp(`${url}/ia?sessao=2026-08-15_09-05-00`);
+    const dialog = await screen.findByRole(
+      'dialog',
+      { name: /Começar uma conversa com o Sculk\?/ },
+      { timeout: 10_000 },
+    );
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    const select = await screen.findByLabelText<HTMLSelectElement>('Começar pelo');
+    const shown = () => select.selectedOptions[0]?.textContent;
+    expect(shown()).toBe('Teste de 15/08 às 09:05');
+    // Trocar e voltar: a sessão pedida continua na lista.
+    await user.selectOptions(select, 'pack');
+    expect(shown()).toBe('Só o pack, sem log');
+    await user.selectOptions(select, 'Teste de 15/08 às 09:05');
+    await user.click(screen.getByRole('button', { name: 'Começar conversa' }));
+    await screen.findByRole('dialog');
+    expect(backend.callsOf('ai_conversation_preview').at(-1)?.args.request).toMatchObject({
+      source: { kind: 'session', sessionId: '2026-08-15_09-05-00' },
+    });
+  });
+
+  it('a sessão pedida que está na lista, ou é o último travamento, não se repete em "Começar pelo"', async () => {
+    const { url } = setup();
+    renderApp(`${url}/ia?sessao=${SESSION_ID}`);
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 10_000 });
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    const select = await screen.findByLabelText<HTMLSelectElement>('Começar pelo');
+    const values = [...select.options].map((option) => option.value);
+    expect(values).toEqual([
+      'ultimo',
+      `sessao:${SESSION_ID}`,
+      'sessao:2026-10-02_19-40-00',
+      'arquivo',
+      'pack',
+    ]);
+    expect(select.selectedOptions[0]?.textContent).toMatch(/^Teste de .*\(travou\)$/);
+  });
+
+  it('a lista de testes que não abre mostra o erro; Tentar de novo a lê e o consentimento abre sozinho', async () => {
+    let broken = true;
+    const { url } = setup({
+      ai_sources_list: () =>
+        broken ? ipcError(makeAppError({ domain: 'core', code: 'TIMEOUT' })) : makeSources(),
+    });
+    renderApp(`${url}/ia?sessao=2026-10-02_19-40-00`);
+    expect(
+      await screen.findByText(
+        'Não foi possível ler os testes deste pack.',
+        {},
+        { timeout: 10_000 },
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    broken = false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    expect(
+      await screen.findByRole('dialog', { name: /Começar uma conversa com o Sculk\?/ }),
+    ).toBeDefined();
+    expect(screen.queryByText('Não foi possível ler os testes deste pack.')).toBeNull();
+  });
+
+  it('enquanto a conversa começa, Esc e Cancelar não fecham o consentimento; o erro aparece nele', async () => {
+    const starting = deferred<never>();
+    const { url } = setup({ ai_conversation_start: () => starting.promise });
+    await openSection(url);
+    const user = userEvent.setup();
+    const { dialog } = await beginConversation(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Enviar e começar' }));
+    const cancel = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancelar' });
+    await waitFor(() => {
+      expect(cancel.disabled).toBe(true);
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+
+    starting.fail(makeAppError({ domain: 'core', code: 'TIMEOUT' }));
+    expect(await within(dialog).findByText('A conversa não começou.')).toBeDefined();
+    expect(cancel.disabled).toBe(false);
+  });
+
   it('um log do computador: o diálogo nativo e só o nome do arquivo na tela', async () => {
     const { backend, url } = setup({
       ai_log_choose: () => ({ token: 'tok', fileName: 'crash-x.txt', bytes: 2048 }),
@@ -513,10 +600,10 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
     expect(within(aside).queryByText('Lendo')).toBeNull();
   });
 
-  it('o menu do pack chama a seção de Sensor Sculk (e não mais de Diagnóstico com IA), no menu inteiro e no recolhido da própria seção', async () => {
+  it('o menu do pack chama a seção de Sensor Sculk (e não mais de Diagnóstico com IA), fora e dentro da própria seção', async () => {
     const { url } = setup();
-    // Menu inteiro (outra seção): o nome e a descrição novos.
-    const full = renderApp(`${url}/mods`);
+    // Em outra seção: o nome e a descrição novos.
+    const other = renderApp(`${url}/mods`);
     const menu = await screen.findByRole(
       'navigation',
       { name: 'Seções do pack' },
@@ -529,17 +616,21 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
     ).toEqual(['Mods', 'Configs', 'Problemas', 'Sensor Sculk', 'Histórico', 'Exportar']);
     const item = closestOf(within(menu).getByText('Sensor Sculk'), 'a');
     expect(item.getAttribute('href')).toMatch(/\/ia$/);
-    expect(within(item).getByText('Conversar com o Sculk sobre um problema do pack')).toBeDefined();
+    expect(
+      within(menu).getByRole('link', {
+        description: 'Conversar com o Sculk sobre um problema do pack',
+      }),
+    ).toBe(item);
     expect(menu.textContent).not.toContain('Diagnóstico com IA');
-    full.unmount();
+    other.unmount();
 
-    // Menu recolhido, dentro da seção: só o ícone, com o nome para o leitor de tela.
+    // Dentro da seção: o item atual do mesmo menu.
     await openSection(url);
-    const compact = screen.getByRole('navigation', { name: 'Seções do pack' });
-    const link = within(compact).getByRole('link', { name: /Sensor Sculk/ });
+    const current = screen.getByRole('navigation', { name: 'Seções do pack' });
+    const link = within(current).getByRole('link', { name: /Sensor Sculk/ });
     expect(link.getAttribute('aria-current')).toBe('page');
-    expect(within(compact).queryByRole('link', { name: /Diagnóstico com IA/ })).toBeNull();
-    expect(compact.textContent).not.toContain('Diagnóstico com IA');
+    expect(within(current).queryByRole('link', { name: /Diagnóstico com IA/ })).toBeNull();
+    expect(current.textContent).not.toContain('Diagnóstico com IA');
   });
 });
 
@@ -673,6 +764,57 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     );
   });
 
+  /** O que o provedor recebeu de uma consulta: direto (Gemini) ou como JSON dentro de texto. */
+  const directSent = (id: string) => JSON.stringify({ response: { itens: [{ id, texto: 'x' }] } });
+  const nestedSent = (id: string) =>
+    JSON.stringify({ content: JSON.stringify({ itens: [{ id, texto: 'x' }] }) });
+  const LOG_LINE = `log:${SESSION_ID}/output.log#L1234`;
+
+  it.each([
+    ['linha do log, no Gemini', directSent, `${LOG_LINE}5`, LOG_LINE],
+    ['linha do log, na OpenAI e no Claude', nestedSent, `${LOG_LINE}5`, LOG_LINE],
+    ['mod, no Gemini', directSent, 'mod:create-addon', 'mod:create'],
+    ['mod, na OpenAI e no Claude', nestedSent, 'mod:create-addon', 'mod:create'],
+  ])(
+    'o selo não confunde a evidência com outra que começa igual (%s)',
+    async (_name, sentOf, longer, cited) => {
+      const step = (callId: string, from: number, id: string): typeof CRASH_STEP => ({
+        ...CRASH_STEP,
+        callId,
+        args: JSON.stringify({ from, session_id: SESSION_ID, to: from + 60 }),
+        sent: sentOf(id),
+      });
+      const checked = makeChecked({
+        claims: [
+          {
+            statement: 'O Create está na lista.',
+            status: 'verified',
+            mods: [],
+            unknownMods: [],
+            evidence: [{ id: cited, quote: 'x', status: 'valid', sourceText: 'x' }],
+          },
+        ],
+      });
+      const view = makeView({
+        turns: [
+          makeTurn({
+            steps: [step('call_1', 5000, longer), step('call_2', 1200, cited)],
+            answer: makeAnswer({ checked }),
+          }),
+        ],
+      });
+      const { url } = setup({ ai_conversation_get: () => view });
+      await openConversation(url);
+      const group = closestDetails(screen.getByText('O Sculk consultou 2 coisas'));
+      const [wrong, right] = [...group.querySelectorAll<HTMLDetailsElement>('details.tc')];
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /^Evidência conferida/ }));
+      expect(right?.open).toBe(true);
+      expect(wrong?.open).toBe(false);
+    },
+  );
+
   it('CA-T14-19: com o medidor baixo, a tela diz baixa mesmo se o Sculk declarou alta', async () => {
     const view = makeView({
       turns: [
@@ -685,6 +827,33 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     await openConversation(url);
     expect(screen.getByText('Confiança: baixa')).toBeDefined();
     expect(screen.queryByText('Confiança: alta')).toBeNull();
+  });
+
+  it('o aviso do limite diz qual limite a pergunta atingiu; sem o motivo gravado, vale o das consultas', async () => {
+    const view = makeView({
+      turns: [
+        makeTurn({ answer: makeAnswer({ roundLimit: true, limit: 'rounds' }) }),
+        makeTurn({
+          question: 'E o Create?',
+          answer: makeAnswer({ roundLimit: true, limit: 'tokens' }),
+        }),
+        makeTurn({ question: 'E o Rails?', answer: makeAnswer({ roundLimit: true }) }),
+        makeTurn({ question: 'E agora?', answer: makeAnswer() }),
+      ],
+    });
+    const { url } = setup({ ai_conversation_get: () => view });
+    await openConversation(url);
+    const notices = screen
+      .getAllByRole('article', { name: 'Resposta do Sculk' })
+      .map((article) => within(article).queryByText(/^O Sculk chegou ao limite/)?.textContent);
+    const rounds =
+      'O Sculk chegou ao limite de consultas desta pergunta e respondeu com o que já tinha.';
+    expect(notices).toEqual([
+      rounds,
+      'O Sculk chegou ao limite de tokens desta pergunta e respondeu com o que já tinha. Se faltou algo, faça outra pergunta: nela, ele volta a consultar.',
+      rounds,
+      undefined,
+    ]);
   });
 
   it('"Não sei" é resposta válida: sugere encontrar o mod culpado', async () => {
@@ -845,7 +1014,45 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     });
   });
 
-  it('conversa que não existe mais: diz isso, e a lista com Nova conversa continua à vista', async () => {
+  it.each([
+    ['continua digitando: o que foi escrito depois do Enter fica no campo', 'mais uma coisa'],
+    ['não digita nada: o campo esvazia', null],
+  ])('enquanto a pergunta é enviada, a pessoa %s', async (_name, later) => {
+    let hold: ReturnType<typeof deferred<AiConversationSummary[]>> | null = null;
+    const { backend, url } = setup({
+      ai_conversation_send: () => {
+        hold = deferred<AiConversationSummary[]>();
+        return null;
+      },
+      // A releitura da lista faz parte do envio: o teste a segura.
+      ai_conversations_list: () => hold?.promise ?? [makeSummary()],
+    });
+    await openConversation(url);
+    const user = userEvent.setup();
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Pergunte mais ao Sculk',
+    });
+    await user.type(field, 'E agora?{Enter}');
+    await waitFor(() => {
+      expect(backend.callsOf('ai_conversation_send')).toHaveLength(1);
+    });
+    expect(field.value).toBe('E agora?');
+    if (later) {
+      await user.clear(field);
+      await user.type(field, later);
+    }
+    const busy = () => screen.getByRole('button', { name: 'Enviar' }).getAttribute('aria-busy');
+    expect(busy()).toBe('true');
+    (hold as ReturnType<typeof deferred<AiConversationSummary[]>> | null)?.resolve([makeSummary()]);
+    await waitFor(() => {
+      expect(busy()).toBeNull();
+    });
+    await waitFor(() => {
+      expect(field.value).toBe(later ?? '');
+    });
+  });
+
+  it('conversa que não existe mais: diz isso, e a lista e Nova conversa continuam à vista', async () => {
     const { url } = setup({
       ai_conversation_get: () =>
         ipcError(makeAppError({ domain: 'ai', code: 'CONVERSATION_NOT_FOUND' })),
@@ -861,10 +1068,158 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: 'Conversa não encontrada' }),
     ).toBeDefined();
-    const aside = screen.getByRole('complementary', { name: 'Conversas' });
+    expect(screen.getByRole('complementary', { name: 'Conversas' })).toBeDefined();
     const user = userEvent.setup();
-    await user.click(within(aside).getByRole('button', { name: 'Nova conversa' }));
+    await user.click(screen.getByRole('button', { name: 'Nova conversa' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'Nova conversa' })).toBeDefined();
+  });
+});
+
+describe('Sensor Sculk: a conversa acompanha a pergunta e a resposta (T14)', () => {
+  /** Cada rolagem pedida: em que mensagem e em que ponto dela. */
+  const scrolled: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+
+  beforeEach(() => {
+    scrolled.length = 0;
+    // O jsdom não tem `scrollIntoView`.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: function (this: Element, options: ScrollIntoViewOptions) {
+        const articles = [...document.querySelectorAll('article')];
+        scrolled.push(
+          `${String(articles.indexOf(this as HTMLElement))} ${this.getAttribute('aria-label') ?? ''} ${options.block ?? ''}`,
+        );
+      },
+    });
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  const FIRST = makeTurn();
+  const ASKED = makeTurn({ question: 'E agora?', steps: [], answer: null });
+  const RUNNING = makeView({ turns: [FIRST, ASKED], live: { kind: 'thinking' } });
+  const DONE = makeView({ turns: [FIRST, { ...ASKED, answer: makeAnswer() }] });
+  const FAILED = makeView({
+    turns: [
+      FIRST,
+      {
+        ...ASKED,
+        failure: { domain: 'ai', code: 'TIMEOUT', params: {}, detail: null, retryable: true },
+      },
+    ],
+  });
+
+  /** A área que rola, com as medidas que o jsdom não calcula. */
+  function scrollArea(height: number, content: number) {
+    const area = closestOf(screen.getByTestId('conversa'), '.sculk__scroll');
+    Object.defineProperty(area, 'clientHeight', { configurable: true, value: height });
+    Object.defineProperty(area, 'scrollHeight', { configurable: true, value: content });
+    return {
+      to: (top: number) => {
+        area.scrollTop = top;
+        fireEvent.scroll(area);
+      },
+    };
+  }
+
+  /** Abre a conversa em `first`; `show` troca o que o backend devolve e avisa pelo evento. */
+  async function openWith(first: AiConversationView) {
+    let view = first;
+    const { backend, url, row } = setup({
+      ai_conversation_get: () => view,
+      ai_conversation_send: () => {
+        view = RUNNING;
+        return null;
+      },
+    });
+    await openConversation(url);
+    return {
+      show: async (next: AiConversationView) => {
+        view = next;
+        await backend.emit('ai-conversation-updated', {
+          packId: row.id,
+          conversationId: CONVERSATION_ID,
+        });
+      },
+    };
+  }
+
+  it('ao enviar, rola até a pergunta nova, mesmo com a pessoa lendo o começo; ao abrir, não rola', async () => {
+    await openWith(makeView());
+    const area = scrollArea(500, 3000);
+    area.to(0);
+    expect(scrolled).toEqual([]);
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole('textbox', { name: 'Pergunte mais ao Sculk' }),
+      'E agora?{Enter}',
+    );
+    expect(await screen.findByText('Sculk lendo…')).toBeDefined();
+    expect(scrolled).toEqual(['2 Sua mensagem start']);
+  });
+
+  it.each([
+    ['a resposta', DONE, 'O Sculk pode errar. Confira antes de mudar o pack.', 2],
+    ['o erro', FAILED, 'Nada foi alterado no pack. A conversa fica guardada.', 1],
+  ])(
+    'quando %s chega com a pessoa no fim, rola até o começo dela',
+    async (_n, end, text, count) => {
+      const chat = await openWith(RUNNING);
+      const area = scrollArea(500, 3000);
+      area.to(1000);
+      area.to(2480);
+      await chat.show(end);
+      await waitFor(() => {
+        expect(screen.getAllByText(text)).toHaveLength(count);
+      });
+      expect(scrolled).toEqual(['3 Resposta do Sculk start']);
+    },
+  );
+
+  it('quando a resposta chega com a pessoa lendo mais acima, a conversa fica onde está', async () => {
+    const chat = await openWith(RUNNING);
+    const area = scrollArea(500, 3000);
+    area.to(2500);
+    area.to(900);
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual([]);
+  });
+
+  it('quem abriu uma consulta para ler, sem rolar, não é tirado dela pela resposta', async () => {
+    const chat = await openWith(RUNNING);
+    scrollArea(500, 3000).to(2500);
+    // O conteúdo da consulta aberta empurra o fim para baixo.
+    scrollArea(500, 4000);
+    const consult = closestDetails(screen.getByText(/trecho do log do teste de 03\/10/));
+    fireEvent(consult, new Event('toggle'));
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual([]);
+  });
+
+  it('as consultas que chegam durante a leitura não rolam nem tiram a pessoa do fim', async () => {
+    const chat = await openWith(RUNNING);
+    scrollArea(500, 3000).to(2500);
+    await chat.show({ ...RUNNING, turns: [FIRST, { ...ASKED, steps: [CRASH_STEP] }] });
+    await waitFor(() => {
+      expect(screen.getAllByText(/trecho do log do teste de 03\/10/)).toHaveLength(2);
+    });
+    expect(scrolled).toEqual([]);
+    // As consultas empurraram o fim para baixo sem a pessoa rolar.
+    scrollArea(500, 3400);
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual(['3 Resposta do Sculk start']);
   });
 });
 
@@ -1000,6 +1355,22 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     });
   });
 
+  it('Tudo o que foi enviado: clicar numa pergunta seguinte leva o foco até ela na conversa', async () => {
+    const view = makeView({
+      turns: [makeTurn(), makeTurn({ question: 'E se eu voltar o Create?', steps: [] })],
+    });
+    const { url } = setup({ ai_conversation_get: () => view });
+    await openConversation(url);
+    const user = userEvent.setup();
+    await user.click(detailsButton());
+    await user.click(
+      within(drawer()).getByRole('button', { name: /^Você: E se eu voltar o Create\?/ }),
+    );
+    const question = screen.getAllByRole('article', { name: 'Sua mensagem' })[1];
+    expect(question?.textContent).toContain('E se eu voltar o Create?');
+    expect(document.activeElement).toBe(question);
+  });
+
   it('o X fecha a gaveta e o botão Detalhes a abre e fecha', async () => {
     const { url } = setup();
     await openConversation(url);
@@ -1108,6 +1479,28 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Nova conversa' })).toBeDefined();
     expect(backend.callsOf('ai_conversation_delete')).toHaveLength(1);
     expect(backend.callsOf('ai_conversation_delete')[0]?.args.conversationId).toBe(CONVERSATION_ID);
+  });
+
+  it('quando não dá para apagar, o aviso diz o que houve; a conversa continua aberta e o botão volta', async () => {
+    const { url } = setup({
+      ai_conversation_delete: () =>
+        ipcError(
+          makeAppError({ domain: 'core', code: 'IO' }, { params: { path: 'conversa.json' } }),
+        ),
+    });
+    await openConversation(url);
+    const user = userEvent.setup();
+    await user.click(detailsButton());
+    await user.click(within(drawer()).getByRole('button', { name: 'Apagar esta conversa' }));
+    await user.click(within(drawer()).getByRole('button', { name: 'Apagar conversa' }));
+    expect(
+      await screen.findByText(/Não foi possível ler ou gravar um arquivo em conversa\.json/),
+    ).toBeDefined();
+    expect(within(drawer()).getByRole('button', { name: 'Apagar conversa' })).toBeDefined();
+    expect(
+      screen.getByRole('heading', { level: 2, name: makeSummary().title ?? '' }),
+    ).toBeDefined();
+    expect(screen.queryByText('Conversa apagada.')).toBeNull();
   });
 
   it('apagar uma das conversas leva à próxima da lista e a lista é relida sem a apagada', async () => {

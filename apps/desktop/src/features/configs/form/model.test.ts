@@ -85,6 +85,19 @@ describe('modelo do formulário', () => {
     );
   });
 
+  it('editar uma lista mantém os itens vazios e os espaços dos itens que já estavam lá', () => {
+    const list = (value: string[], text: string) =>
+      valueFromText(field({ type: 'list', value }), text).value;
+    // Só o primeiro item mudou; o vazio e o recuo dos outros são do arquivo.
+    expect(list(['a', '', '  b'], 'x\n\n  b')).toEqual(['x', '', '  b']);
+    // Linha nova é aparada, e vazia só fica até a quantidade que havia.
+    expect(list(['a', '', '  b'], 'a\n\n\n  b\n  c \n')).toEqual(['a', '', '  b', 'c']);
+    expect(list(['  b'], '  b\n  b')).toEqual(['  b', 'b']);
+    // Tirar um item de propósito continua tirando; o campo todo limpo é a lista vazia.
+    expect(list(['a', '', '  b'], 'a\n  b')).toEqual(['a', '  b']);
+    expect(list(['a', ''], '')).toEqual([]);
+  });
+
   it('o nome do campo é o rótulo do mod ou a chave', () => {
     const plain = field({ type: 'bool', value: true });
     expect(fieldName(plain)).toBe('a');

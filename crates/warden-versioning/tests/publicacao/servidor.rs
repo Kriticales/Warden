@@ -23,11 +23,12 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine as _;
 use secrecy::SecretString;
 use warden_http::{HttpClient, HttpConfig};
-use warden_versioning::github::{GithubClient, GithubEndpoints, RepoRef};
+use warden_versioning::github::{GithubClient, GithubEndpoints, RepoRef, http_config};
 use wiremock::matchers::{method, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -65,6 +66,8 @@ pub struct State {
     pub deny_create: bool,
     /// Falha do próximo `git-receive-pack`.
     pub next_push: Option<PushFault>,
+    /// Demora de cada resposta do `git-receive-pack` (envio grande ou servidor processando).
+    pub push_delay: Duration,
 }
 
 pub struct FakeGithub {
@@ -254,7 +257,8 @@ impl Handler {
                 .set_body_bytes(body);
         }
         if action == "git-receive-pack" {
-            return self.receive_pack(request, &repo);
+            let delay = self.state.lock().unwrap().push_delay;
+            return self.receive_pack(request, &repo).set_delay(delay);
         }
         ResponseTemplate::new(404)
     }
@@ -451,8 +455,13 @@ impl FakeGithub {
     }
 
     pub fn client_with(&self, token: &str) -> GithubClient {
+        self.client_from(HttpConfig::default(), token)
+    }
+
+    /// Cliente montado como no app, a partir da configuração dada.
+    pub fn client_from(&self, config: HttpConfig, token: &str) -> GithubClient {
         GithubClient::new(
-            HttpClient::new(HttpConfig::default()).unwrap(),
+            HttpClient::new(http_config(config)).unwrap(),
             self.endpoints(),
             SecretString::from(token.to_owned()),
         )

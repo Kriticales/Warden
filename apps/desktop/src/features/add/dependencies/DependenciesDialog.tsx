@@ -91,14 +91,14 @@ export function DependenciesDialog({
   const { t } = useTranslation('adicionar');
   const pack = usePack(packId);
   const alvo = useTargetShort(target);
-  const plan = useAddPlan(packId, request?.choices ?? null);
+  const apply = useAddApply(packId);
+  const plan = useAddPlan(packId, request?.choices ?? null, !apply.isPending);
   // O plano com os nomes que a busca já mostrou (um item sem versão pode vir só com o ID).
   const data = useMemo(
     () =>
       plan.data && request ? withKnownTitles(plan.data, request.choices, request.titles) : null,
     [plan.data, request],
   );
-  const apply = useAddApply(packId);
   const [choices, setChoices] = useState<DependencyChoices>(NO_CHOICES);
   const [current, setCurrent] = useState<string | null>(null);
   const included = useMemo(

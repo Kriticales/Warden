@@ -36,7 +36,8 @@
   align-items: center;
   gap: var(--space-3);
   height: var(--size-topbar);
-  padding: 0 var(--space-6);
+  /* O mesmo recuo do conteúdo (`.sform`, `.spage__pad`), para o título alinhar com ele. */
+  padding: 0 var(--space-8);
   background: var(--color-surface-1);
   border-bottom: var(--border-thin) solid var(--color-border);
 }
@@ -82,7 +83,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4) var(--space-8);
   border-bottom: var(--border-thin) solid var(--color-border);
 }
 
@@ -150,7 +151,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-8);
   background: var(--color-bg);
   border-bottom: var(--border-thin) solid var(--color-border);
   font-size: var(--text-sm);
@@ -690,7 +691,7 @@
 /* Primeira execução: assistente à esquerda, "Onde ficam as coisas" à direita. */
 .welcome {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(var(--size-section-menu) + var(--space-8));
+  grid-template-columns: minmax(0, 1fr) calc(var(--space-16) * 4.5);
   gap: var(--space-8);
   align-items: start;
 }

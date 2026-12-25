@@ -20,6 +20,7 @@ import { $, $$, browser, expect } from '@wdio/globals';
 import { seriousViolationSummaries } from './axe';
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { clickStable } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 const HAS_JAVA = process.env.WARDEN_E2E_HAS_JAVA === '1';
@@ -109,14 +110,6 @@ async function waitSessions(count: number): Promise<void> {
     timeout: 90_000,
     timeoutMsg: `os testes anteriores não chegaram a ${String(count)}`,
   });
-}
-
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
 }
 
 describe('Travamentos em Problemas (D-06; CA-T14-08)', function () {

@@ -54,7 +54,7 @@ Tomadas em 01/10/2026, a partir deste documento e dos comentários na página pu
 3. **Um nível de navegação visível por vez.** Nada de abas dentro de abas. Filtros, seletores e modos de exibição usam caixas de seleção, nunca abas.
 4. **Testar fica sempre a um clique.** É o botão maior do cabeçalho do pack, presente em todas as telas do pack. Não é item de menu. Enquanto o jogo está aberto, o mesmo botão vira "● Jogo aberto: ver teste".
 5. **O raro fica escondido até ser preciso.** Ajustes do teste, pasta da instância, fixar versão, pontos de segurança e coisas assim ficam em menus "▾", "⋯" ou "Mais opções", ou no fim da página.
-6. **Nomes que dizem o que tem dentro.** Cada seção tem um nome curto e uma linha de descrição sempre visível.
+6. **Nomes que dizem o que tem dentro.** Cada seção tem um nome curto e uma descrição de uma linha, na dica do item do menu (era sempre visível até 25/12/2026; ADR-0160).
 7. **O dia a dia é o caminho mais curto:** abrir pack → adicionar mods → ajustar configs → testar → ver o que mudou → salvar versão → exportar.
 8. **Texto de ferramenta de trabalho.** Frases diretas e úteis, sem slogans, exclamações ou textos de preenchimento. Isso segue o pedido do dono de que nada tenha "cara de feito por IA" (ver §10.3).
 
@@ -127,7 +127,7 @@ As duas resolvem os 4 problemas do D1. A diferença está em **como se anda dent
 
 ### 3.1 Alternativa A: seções do pack
 
-- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas) e uma linha dizendo o que tem dentro.
+- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas); a dica diz o que tem dentro.
 - O cabeçalho fixo concentra as duas ações do pack: **▶ Testar** (a maior) e **Salvar versão · N alterações**.
 - O teste não é seção: ao clicar em Testar, a área principal vira a tela do teste. Dá para navegar pelas seções com o jogo aberto, porque o botão do cabeçalho leva de volta ao console.
 - Pack novo abre em **Mods** com o estado vazio "Nenhum mod ainda" e um botão **Adicionar mods**.
@@ -345,7 +345,7 @@ Para gerar um arquivo em vez de publicar, a seção **Exportar** continua igual.
 |---|---|
 | **1. Menu misturado:** itens do app e de um pack no mesmo menu, aparecendo até sem pack aberto ("conteúdo de qual pack?"). | Dois níveis separados. O nível do app não tem menu lateral: só Meus packs, com Criar, Abrir existente e Configurações. Itens de pack só existem depois de abrir um pack. Dentro do pack, o cabeçalho sempre diz qual é o pack e tem "← Meus packs". Configurações do app nunca aparecem dentro do pack, só por links de contexto (por exemplo, "Abrir Configurações" quando falta a chave da CurseForge). |
 | **2. Abas dentro de abas.** | Nenhuma tela tem abas. Mods, resource packs e shaders ficam numa lista agrupada (M2). Adicionar usa um campo único (M3). Configs usa um seletor de origem. Exportar e Histórico são páginas corridas. Detalhes de mod abrem em painel lateral e confirmações em diálogo: são camadas temporárias, não navegação. |
-| **3. Nomes pouco claros.** | Cada seção tem nome e descrição visível (§5). "Conteúdo" virou "Mods", com a descrição "Mods, resource packs e shaders". "Diagnóstico" virou "Problemas". "Versões" virou "Histórico". "Ajustes do pack" foi desfeito. |
+| **3. Nomes pouco claros.** | Cada seção tem nome e descrição (§5), hoje na dica do item (ADR-0160). "Conteúdo" virou "Mods", com a descrição "Mods, resource packs e shaders". "Diagnóstico" virou "Problemas". "Versões" virou "Histórico". "Ajustes do pack" foi desfeito. |
 | **4. Itens demais.** | De 9 abas no pack + 4 itens na barra lateral do app (13 destinos) para 6 seções no pack (a sexta, Diagnóstico com IA, a pedido do dono) e 2 destinos no app (A). Teste, Ajustes, Tarefas e Sobre deixaram de ser itens de menu e viraram botão, menu do Testar, indicador no rodapé e seção de Configurações. |
 
 ## 10. Crítica das alternativas e o que foi corrigido
@@ -474,7 +474,7 @@ MEUS PACKS ................................ nível do APP
 | Kits de desempenho (R5B §5.3) | Início da página de descoberta ("Kits de desempenho") e etapa **Mods iniciais** do Criar pack. | Sempre pelo diálogo de dependências, com caixas marcadas. Nada entra em silêncio. |
 | Mods padrão: spark e Crash Assistant (R5A §2) | Etapa **Mods iniciais** do Criar pack, já marcados, cada um com uma frase dizendo para que serve. | Criar pack. |
 | Importar `.mrpack`, zip da CurseForge e instância do Prism (R5B §5.1) | **Abrir ou importar…** em Meus packs → página **Importar modpack** (mesma verificação e limpeza do T04). | Meus packs. |
-| Grafo de dependências (R5A §6.1) | **Mods → Ver como: Grafo**. Grafo focado num mod (o que ele exige à esquerda, quem depende dele à direita), com a explicação em texto ao lado. Nos detalhes do item: Depende de, Usado por, Por que está no pack. | Seletor no topo de Mods; links nos detalhes. |
+| Grafo de dependências (R5A §6.1) | **Mods → Ver como: Grafo**. Grafo focado num mod (o que ele exige à esquerda, quem depende dele à direita), com a explicação em texto ao lado. Nos detalhes do item: Depende de, Usado por, Por que está no pack. | Seletor no fim da barra de Mods; links nos detalhes. |
 | Raio-x de mixins (R5A §5) | **Detalhes do item** (painel): bloco "O que este mod altera no jogo" e **Ver todas as alterações** no mesmo painel. Sobreposições de risco viram aviso em **Problemas**. | Detalhes do mod, Problemas, resultado da busca do culpado. |
 | Nota de saúde (R5A §6.2) | Topo de **Problemas** e coluna **Saúde** em Meus packs. | Sempre visível. |
 | Travamentos (R5A §7.5) | **Problemas → Travamentos**: uma linha por causa, com quantas vezes, quando e em que versões. | Problemas. |
@@ -501,7 +501,7 @@ MEUS PACKS ................................ nível do APP
 | N5 | **Criar pack** ganha a etapa **Mods iniciais** (passa de 4 para 5 etapas). | Os mods padrão (spark e Crash Assistant, D16) e o kit de desempenho precisam estar à vista e desmarcáveis. Dentro do Resumo ficariam escondidos num lugar onde ninguém espera escolher nada. |
 | N6 | **Adicionar** abre em tela cheia, e o menu lateral do pack recolhe para ícones (com nome no tooltip) enquanto ela está aberta. | A página de descoberta tem três colunas (filtros, resultados, pré-visualização) e precisa caber em 1024 px. É estado de exibição, não navegação nova: as 6 seções continuam a um clique. |
 | N7 | O menu ▾ do Testar ganha grupos (Outros testes, Perfil do teste, Instância de teste) e quatro itens novos. O item "Testar", que repetia o botão principal, sai. | Os testes avançados são raros e ficam escondidos até serem precisos (regra 5). Os grupos com título mantêm o menu legível com 11 itens. |
-| N8 | **Mods** ganha o seletor "Ver como: Lista · Grafo". | Modo de exibição dos mesmos dados (regra 3). |
+| N8 | **Mods** ganha o seletor "Ver como: Lista · Grafo", no fim da barra de busca e filtros (ADR-0200). | Modo de exibição dos mesmos dados (regra 3). |
 | N9 | A tela do teste ganha a faixa de desempenho, o seletor "Mostrar" do console, "Mostrando: Servidor · Jogo" quando há servidor, e o modo **Busca do culpado**. | Tudo isso é sobre um teste em andamento ou já feito; o lugar natural é a tela do teste. |
 | N10 | **Exportar** ganha o formato "Pacote para servidor (.zip)". | Decisão do dono (D22). |
 | N11 | **Criar pack** e **Abrir pack** deixam de ser telas próprias e abrem como **diálogo** por cima de Meus packs (rotas `/packs/novo` e `/packs/abrir` saem; o diálogo vem da busca de `/packs`: `?criar`, `?pasta=`). | Decisão do dono (D38, relato na issue #1): são passos curtos que partem da lista e voltam para ela; a lista continua à vista por trás. |

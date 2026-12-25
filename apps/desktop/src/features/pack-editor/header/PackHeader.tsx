@@ -16,14 +16,20 @@ import { loaderName } from '../../packs/lib/pack-list';
 import { PackInfoDialog } from '../info/PackInfoDialog';
 import { slotsFor } from './slots';
 
-export function PackHeader({ pack }: { pack: PackRow }) {
+export interface PackHeaderProps {
+  pack: PackRow;
+  /** Montado sem aparecer, enquanto o aviso de pack indisponível ocupa a tela (`PackLayout`). */
+  hidden?: boolean;
+}
+
+export function PackHeader({ pack, hidden = false }: PackHeaderProps) {
   const { t } = useTranslation('editor');
   const [infoOpen, setInfoOpen] = useState(false);
   const actions = slotsFor('actions');
   const alerts = slotsFor('alerts');
   const ready = pack.status === 'ready';
   return (
-    <header className="packhead" aria-label={t('cabecalho.rotulo')}>
+    <header className="packhead" aria-label={t('cabecalho.rotulo')} hidden={hidden}>
       <div className="packhead__row">
         <Link to="/packs" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
           <Icon icon={ArrowLeft} />

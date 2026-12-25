@@ -5,24 +5,36 @@
  * recusado sem nenhum comando (CA-T08-07), links do Modrinth e direto, e arquivos arrastados
  * para a janela (na página e na seção Mods).
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import type {
   AddResult,
+  AppError,
   FileReport,
   HashMatch,
+  Inventory,
   LocalFileResult,
   ModrinthLinkTarget,
 } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import { ipcError, type Handler } from '../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
-import { makeNode, makePage, makePlan, makePreview, makeVersions } from '../add.fixtures';
+import {
+  APPLESKIN,
+  CATEGORIES,
+  makeNode,
+  makePage,
+  makePlan,
+  makePreview,
+  makeVersions,
+  MODMENU,
+} from '../add.fixtures';
 
 const FABRIC = { minecraft: '1.21.1', loader: 'fabric', loaderVersion: '0.16.5' };
 const FORGE = { minecraft: '1.20.1', loader: 'forge', loaderVersion: '47.3.0' };
@@ -149,6 +161,265 @@ describe('arquivo do computador', () => {
       },
     ]);
     expect(screen.getByRole('link', { name: 'Voltar para Mods · 1 adicionado' })).toBeDefined();
+  });
+
+  it('o arquivo aparece como adicionado quando a gravação termina, sem esperar as releituras', async () => {
+    const inventory = makeInventory([SODIUM_ITEM]);
+    const slow = deferred<Inventory>();
+    let saved = false;
+    let rereads = 0;
+    const { url } = setup(FABRIC, {
+      inventory_list: () => {
+        if (!saved) return inventory;
+        rereads += 1;
+        return slow.promise;
+      },
+      add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],
+      add_local_inspect: () => inspected('T1', report({ matches: [SODIUM_MATCH] })),
+      add_local_apply: () => {
+        saved = true;
+        return ADDED;
+      },
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(
+      within(list).getByRole('button', { name: 'Adicionar como arquivo local' }),
+    );
+    await waitFor(() => {
+      expect(rereads).toBeGreaterThan(0);
+    });
+    expect(await within(list).findByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
+    slow.resolve(inventory);
+  });
+
+  /** Dois arquivos na lista, cada um com a gravação que o teste termina quando quer. */
+  async function twoFiles() {
+    const writes = {
+      T1: deferred<AddResult | AppError>(),
+      T2: deferred<AddResult | AppError>(),
+    };
+    const { url, backend } = setup(FABRIC, {
+      add_local_choose_files: () => [
+        { token: 'T1', fileName: 'um.jar' },
+        { token: 'T2', fileName: 'dois.jar' },
+      ],
+      add_local_inspect: () => [
+        ...inspected('T1', report({ fileName: 'um.jar' })),
+        ...inspected('T2', report({ fileName: 'dois.jar' })),
+      ],
+      add_local_apply: async (args) => {
+        const [item] = args.items as { token: 'T1' | 'T2' }[];
+        if (!item) throw new Error('add_local_apply sem arquivo');
+        const outcome = await writes[item.token].promise;
+        return 'code' in outcome ? ipcError(outcome) : outcome;
+      },
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar um.jar' }));
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar dois.jar' }));
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_apply')).toHaveLength(2);
+    });
+    return { writes, list, backend };
+  }
+
+  function addedFile(name: string): AddResult {
+    return {
+      added: [{ key: `local:mods/${name}`, title: name, path: `mods/${name}` }],
+      skipped: [],
+      removed: [],
+    };
+  }
+
+  const cardOf = (list: HTMLElement, name: string) => within(list).getByRole('listitem', { name });
+
+  it('dois arquivos seguidos: cada cartão mostra a própria gravação e o próprio resultado', async () => {
+    const { writes, list } = await twoFiles();
+    for (const name of ['um.jar', 'dois.jar']) {
+      const button = within(cardOf(list, name)).getByRole('button', { name: `Adicionar ${name}` });
+      expect(button.getAttribute('aria-busy')).toBe('true');
+    }
+    writes.T1.resolve(addedFile('um.jar'));
+    expect(await within(list).findByText('Adicionado ao pack (mods/um.jar).')).toBeDefined();
+    expect(
+      within(cardOf(list, 'dois.jar'))
+        .getByRole('button', { name: 'Adicionar dois.jar' })
+        .getAttribute('aria-busy'),
+    ).toBe('true');
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(await within(list).findByText('Adicionado ao pack (mods/dois.jar).')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Voltar para Mods · 2 adicionados' })).toBeDefined();
+  });
+
+  it('dois arquivos seguidos: a falha do primeiro aparece no cartão dele', async () => {
+    const { writes, list } = await twoFiles();
+    writes.T1.resolve(
+      makeAppError(
+        { domain: 'project', code: 'INVALID_INPUT' },
+        { params: { field: 'file', reason: 'changed', name: 'um.jar' } },
+      ),
+    );
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(
+      await within(cardOf(list, 'um.jar')).findByText(
+        'O arquivo um.jar mudou depois de lido. Escolha o arquivo de novo.',
+      ),
+    ).toBeDefined();
+    expect(
+      await within(cardOf(list, 'dois.jar')).findByText('Adicionado ao pack (mods/dois.jar).'),
+    ).toBeDefined();
+  });
+
+  it('sair com uma gravação em andamento: o arquivo só é esquecido quando ela termina', async () => {
+    const { writes, backend } = await twoFiles();
+    writes.T1.resolve(addedFile('um.jar'));
+    await screen.findByText('Adicionado ao pack (mods/um.jar).');
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar para a busca' }));
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_discard')).toHaveLength(1);
+    });
+    // Esquecer o T2 agora apagaria o download que a gravação de um link direto está lendo.
+    expect(backend.callsOf('add_local_discard')[0]?.args).toEqual({ tokens: ['T1'] });
+    writes.T2.resolve(addedFile('dois.jar'));
+    expect(
+      await screen.findByRole('link', { name: 'Voltar para Mods · 2 adicionados' }),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(backend.callsOf('add_local_discard').at(-1)?.args).toEqual({ tokens: ['T2'] });
+    });
+  });
+
+  it('adicionado como referência: o cartão mostra que entrou e não oferece de novo', async () => {
+    const { url } = setup(FABRIC, {
+      add_local_choose_files: () => [
+        { token: 'T1', fileName: 'sodium.jar' },
+        { token: 'T2', fileName: 'outro.jar' },
+      ],
+      add_local_inspect: () => [
+        ...inspected('T1', report({ matches: [SODIUM_MATCH] })),
+        ...inspected('T2', report({ fileName: 'outro.jar' })),
+      ],
+      add_plan: () => makePlan({ nodes: [makeNode({ projectId: 'AANobbMI', title: 'Sodium' })] }),
+      add_apply: (): AddResult => ({
+        added: [{ key: 'modrinth:AANobbMI', title: 'Sodium', path: 'mods/sodium.pw.toml' }],
+        skipped: [],
+        removed: [],
+      }),
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(
+      within(list).getByRole('button', {
+        name: 'Adicionar como referência ao Modrinth (recomendado)',
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Adicionar 1 item' }));
+    expect(
+      await within(list).findByText('Adicionado ao pack (mods/sodium.pw.toml).'),
+    ).toBeDefined();
+    const card = cardOf(list, 'sodium.jar');
+    expect(within(card).queryByRole('button', { name: /Adicionar como/ })).toBeNull();
+    expect(within(list).getByRole('button', { name: 'Adicionar outro.jar' })).toBeDefined();
+  });
+
+  it('voltar para a janela não relê os arquivos: os que entraram já foram esquecidos', async () => {
+    let reads = 0;
+    const { url } = setup(FABRIC, {
+      add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],
+      add_local_inspect: () => {
+        reads += 1;
+        return inspected('T1', report());
+      },
+      add_local_apply: () => ADDED,
+    });
+    await openAdd(url);
+    const list = await chooseFile();
+    await userEvent.click(within(list).getByRole('button', { name: 'Adicionar sodium.jar' }));
+    await within(list).findByText('Adicionado ao pack (mods/sodium.jar).');
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await Promise.resolve();
+    });
+    act(() => {
+      focusManager.setFocused(undefined);
+    });
+    expect(reads).toBe(1);
+    expect(within(list).getByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
+  });
+
+  describe('com a lista de arquivos aberta, a última ação manda', () => {
+    async function openWithFiles() {
+      const app = setup(FABRIC, {
+        discover_categories: () => CATEGORIES,
+        search_projects: () => makePage([MODMENU]),
+        add_local_inspect: () => inspected('D1', report()),
+        add_link_modrinth: (): ModrinthLinkTarget => ({
+          projectId: 'AANobbMI',
+          title: 'Sodium',
+          kind: 'mod',
+          versionId: null,
+        }),
+      });
+      await openAdd(app.url);
+      await app.backend.emit('local-files-dropped', {
+        files: [{ token: 'D1', fileName: 'sodium.jar' }],
+        ignored: 0,
+      });
+      await screen.findByRole('list', { name: 'Arquivos para adicionar' }, { timeout: 10_000 });
+      return app;
+    }
+
+    async function expectClosed(backend: { callsOf: (command: string) => { args: unknown }[] }) {
+      expect(screen.queryByRole('list', { name: 'Arquivos para adicionar' })).toBeNull();
+      await waitFor(() => {
+        expect(backend.callsOf('add_local_discard').at(-1)?.args).toEqual({ tokens: ['D1'] });
+      });
+    }
+
+    it('digitar na busca fecha a lista e mostra os resultados', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.type(
+        screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+        'mod',
+      );
+      await expectClosed(backend);
+      expect(
+        await screen.findByRole('rowgroup', { name: /^Resultados para/ }, { timeout: 5000 }),
+      ).toBeDefined();
+    });
+
+    it('colar um link fecha a lista e lê o link', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(
+        screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+      );
+      await userEvent.paste('https://modrinth.com/mod/sodium');
+      await expectClosed(backend);
+      expect(
+        await screen.findByRole('button', { name: 'Ver Sodium' }, { timeout: 10_000 }),
+      ).toBeDefined();
+    });
+
+    it('trocar o tipo fecha a lista', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(screen.getByRole('radio', { name: 'Shaders' }));
+      await expectClosed(backend);
+    });
+
+    it('mexer num filtro fecha a lista', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(await screen.findByRole('button', { name: 'Magia' }));
+      await expectClosed(backend);
+      await waitFor(() => {
+        expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+          category: 'magia',
+        });
+      });
+    });
   });
 
   it('jar Fabric num pack Forge: bloqueio com a explicação e "Adicionar mesmo assim" (CA-T08-05); axe', async () => {
@@ -357,6 +628,73 @@ describe('links colados no campo único', () => {
         .callsOf('search_projects')
         .every((call) => !JSON.stringify(call.args).includes('modrinth.com')),
     ).toBe(true);
+  });
+
+  it('link de projeto do mesmo tipo não mexe nos marcados', async () => {
+    const { url, backend } = setup(FABRIC, {
+      search_projects: () => makePage([MODMENU, APPLESKIN]),
+      add_plan: () => makePlan({ nodes: [makeNode()] }),
+      add_link_modrinth: (): ModrinthLinkTarget => ({
+        projectId: 'AANobbMI',
+        title: 'Sodium',
+        kind: 'mod',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    await paste('mod');
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: 'Marcar AppleSkin para adicionar' },
+        { timeout: 5000 },
+      ),
+    );
+    await paste('https://modrinth.com/mod/sodium');
+    await waitFor(
+      () => {
+        expect(backend.callsOf('project_details')).not.toHaveLength(0);
+      },
+      { timeout: 10_000 },
+    );
+    expect(screen.getByRole('region', { name: 'Itens marcados' }).textContent).toContain(
+      '1 marcado · AppleSkin',
+    );
+  });
+
+  it('link de outro tipo volta os filtros ao começo: a busca seguinte não leva a categoria', async () => {
+    const { url, backend } = setup(FABRIC, {
+      discover_categories: () => CATEGORIES,
+      add_link_modrinth: (): ModrinthLinkTarget => ({
+        projectId: 'R6NEzAwj',
+        title: 'Complementary',
+        kind: 'shader',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('button', { name: 'Magia' }));
+    await paste('https://modrinth.com/shader/complementary-reimagined');
+    // O projeto do link abre no detalhe (a troca de tipo não o fecha).
+    await waitFor(
+      () => {
+        expect(backend.callsOf('project_details').at(-1)?.args).toMatchObject({
+          projectId: 'R6NEzAwj',
+        });
+      },
+      { timeout: 10_000 },
+    );
+    await paste('luz');
+    await waitFor(
+      () => {
+        expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+          query: 'luz',
+          kind: 'shader',
+          category: null,
+        });
+      },
+      { timeout: 5000 },
+    );
   });
 
   it('arquivos soltos fecham a pré-visualização aberta', async () => {

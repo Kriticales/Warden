@@ -11,6 +11,9 @@
 //!   qualquer uma das duas igual basta.
 //! - Na rodada 0 ainda não há assinatura: a primeira falha no momento escolhido pelo usuário
 //!   ("trava ao abrir", "ao entrar no mundo", a linha do log) vira o alvo.
+//! - No modo assistido, o jogo que trava é [`Verdict::FailedSame`] sem perguntar; o que só fechou
+//!   ([`Failure::closed_normally`]) antes da resposta é [`Verdict::UserSkip`] (não conta), a menos
+//!   que ninguém possa tê-lo fechado ([`CleanExit::OnItsOwn`]).
 
 use std::collections::BTreeSet;
 
@@ -112,11 +115,22 @@ pub fn fits_symptom(symptom: &Symptom, failure: &Failure) -> bool {
     }
 }
 
+/// Quem pode ter fechado o processo que saiu com código 0 e sem sinal de falha
+/// ([`Failure::closed_normally`]). Só quem acompanha a rodada sabe de que lado veio a saída.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CleanExit {
+    /// Pode ter sido a pessoa: a janela do jogo, ou o servidor local já aberto.
+    MaybeUser,
+    /// O servidor local que saiu antes de abrir: ninguém o fechou, ele travou.
+    OnItsOwn,
+}
+
 /// O veredito de uma rodada que falhou. `target` vazio = rodada 0 (a falha certa vira o
 /// alvo, que é preenchido aqui).
 pub fn judge_failure(
     failure: &Failure,
     crash_hash: Option<&str>,
+    clean_exit: CleanExit,
     symptom: &Symptom,
     target: &mut Target,
     enabled: &BTreeSet<String>,
@@ -128,9 +142,14 @@ pub fn judge_failure(
     if let Some((from, to)) = inferred(failure, enabled, lookup) {
         return Verdict::Inferred { from, to };
     }
-    // Modo assistido: o jogo travou sozinho, a rodada é marcada sem perguntar.
+    // Modo assistido: o jogo travou sozinho, a rodada é marcada sem perguntar. Fechado
+    // normalmente, só a pessoa sabe se o problema aconteceu: sem a resposta, não conta.
     if *symptom == Symptom::Assisted {
-        return Verdict::FailedSame;
+        return if clean_exit == CleanExit::MaybeUser && failure.closed_normally() {
+            Verdict::UserSkip
+        } else {
+            Verdict::FailedSame
+        };
     }
     if target.signature.is_none() && target.crash_hash.is_none() {
         if !fits_symptom(symptom, failure) {
@@ -211,6 +230,7 @@ mod tests {
         let verdict = judge_failure(
             &failure,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut target,
             &enabled(&["mods/supplementaries.pw.toml"]),
@@ -227,6 +247,7 @@ mod tests {
         let verdict = judge_failure(
             &failure,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut target,
             &enabled(&["mods/supplementaries.pw.toml", "mods/moonlight.pw.toml"]),
@@ -269,6 +290,7 @@ mod tests {
             judge_failure(
                 &first,
                 Some("h1"),
+                CleanExit::MaybeUser,
                 &Symptom::CrashOnWorld,
                 &mut target,
                 &set,
@@ -285,6 +307,7 @@ mod tests {
             judge_failure(
                 &other,
                 Some("h2"),
+                CleanExit::MaybeUser,
                 &Symptom::CrashOnWorld,
                 &mut target,
                 &set,
@@ -297,6 +320,7 @@ mod tests {
             judge_failure(
                 &other,
                 Some("h1"),
+                CleanExit::MaybeUser,
                 &Symptom::CrashOnWorld,
                 &mut target,
                 &set,
@@ -309,6 +333,7 @@ mod tests {
             judge_failure(
                 &java,
                 None,
+                CleanExit::MaybeUser,
                 &Symptom::CrashOnWorld,
                 &mut target,
                 &set,
@@ -326,6 +351,7 @@ mod tests {
         let verdict = judge_failure(
             &opening,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut target,
             &enabled(&[]),
@@ -341,6 +367,7 @@ mod tests {
             judge_failure(
                 &opening,
                 None,
+                CleanExit::MaybeUser,
                 &Symptom::Assisted,
                 &mut target,
                 &enabled(&[]),
@@ -348,5 +375,26 @@ mod tests {
             ),
             Verdict::FailedSame
         );
+    }
+
+    /// Modo assistido: o processo que saiu com código 0 só deixa de contar se pode ter sido a
+    /// pessoa. O servidor local que sai antes de abrir travou.
+    #[test]
+    fn modo_assistido_servidor_que_sai_com_0_antes_de_abrir_travou() {
+        let closed = failure(Anchor::ProcessExit, "saiu | 0");
+        assert!(closed.closed_normally());
+        let judge = |clean_exit| {
+            judge_failure(
+                &closed,
+                None,
+                clean_exit,
+                &Symptom::Assisted,
+                &mut Target::default(),
+                &enabled(&[]),
+                &lookup(),
+            )
+        };
+        assert_eq!(judge(CleanExit::MaybeUser), Verdict::UserSkip);
+        assert_eq!(judge(CleanExit::OnItsOwn), Verdict::FailedSame);
     }
 }

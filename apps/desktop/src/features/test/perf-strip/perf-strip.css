@@ -6,8 +6,3 @@
 .perf--process {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-
-/* A faixa ocupa altura acima do console do jogo aberto. */
-.perf ~ .run-console {
-  height: calc(100vh - 500px);
-}

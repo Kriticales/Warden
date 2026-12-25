@@ -6,7 +6,7 @@
  * navegador do sistema, só `https:`.
  */
 import type { Element } from 'hast';
-import type { ComponentPropsWithoutRef, MouseEvent } from 'react';
+import { type ComponentPropsWithoutRef, memo, type MouseEvent } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
@@ -78,7 +78,8 @@ export interface SafeMarkdownProps {
   className?: string | undefined;
 }
 
-export function SafeMarkdown({ children, className }: SafeMarkdownProps) {
+/** Com `memo`: interpretar um texto longo é caro, e a tela em volta redesenha a cada tecla. */
+export const SafeMarkdown = memo(function SafeMarkdown({ children, className }: SafeMarkdownProps) {
   return (
     <div className={cn('prose', className)}>
       <Markdown
@@ -91,4 +92,4 @@ export function SafeMarkdown({ children, className }: SafeMarkdownProps) {
       </Markdown>
     </div>
   );
-}
+});

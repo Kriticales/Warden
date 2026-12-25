@@ -38,6 +38,6 @@ pub use policy::{
     JavaChoice, JavaChoiceReason, JavaChoiceRequest, JavaDecision, JavaRequirement,
     VersionJavaRequirement,
 };
-pub use probe::{JavaInfo, JavaProbe, ProcessProbe};
+pub use probe::{JAVA_ENV_OVERRIDES, JavaInfo, JavaProbe, ProcessProbe};
 pub use runtime::{Arch, InstalledRuntime, METADATA_FILE, Os, Platform, RuntimeId, RuntimeSource};
 pub use version::{JavaVersion, MinecraftVersion, compare_dotted, loader_version_numbers};

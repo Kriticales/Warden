@@ -154,7 +154,8 @@ pub enum CurseForgeTarget {
 /// Resultado de um `curseforge add` conferido.
 #[derive(Debug, Clone)]
 pub struct AddReport {
-    /// Metafiles criados ou alterados (caminhos relativos, com `/`), em ordem.
+    /// Metafiles criados ou alterados (caminhos relativos, com `/`), em ordem. Se o arquivo
+    /// pedido já estava no pack e nada mudou, os metafiles que o têm.
     pub metafiles: Vec<String>,
     /// A saída do packwiz.
     pub output: RunOutput,
@@ -249,6 +250,11 @@ impl Packwiz {
             return Err(Error::BinaryNotFound {
                 path: self.binary.clone(),
             });
+        }
+        if command.needs_curseforge_key() {
+            // O sidecar usa a rede em outro processo: a `warden-http` não o vê (ADR-0078).
+            let step = format!("packwiz {label}");
+            warden_core::lock_watch::waiting(warden_core::lock_watch::Wait::Network, &step);
         }
         self.prepare_dirs()?;
         let invocation = Invocation::new(
@@ -363,7 +369,8 @@ impl Packwiz {
 
     /// `packwiz curseforge add` no pack (que deve ser uma cópia de staging: o packwiz
     /// sobrescreve arquivos em silêncio, ARCHITECTURE §6.1), respondendo `n` à pergunta das
-    /// dependências. Conferido: pelo menos um metafile novo ou alterado, todos válidos.
+    /// dependências. Conferido: pelo menos um metafile novo ou alterado, todos válidos; ou, se
+    /// nada mudou, o arquivo pedido já estava no pack.
     ///
     /// Erros: os de [`Self::run_checked`] e [`Error::Postcondition`].
     pub async fn curseforge_add(
@@ -380,11 +387,10 @@ impl Packwiz {
                 file_id: *file_id,
             },
         };
-        let is_metafile = |path: &str| path.ends_with(METAFILE_SUFFIX);
-        let before = snapshot(pack_dir, is_metafile)?;
+        let before = metafile_hashes(pack_dir).await?;
         let output = self.run_checked(pack_dir, &command, key, ctx).await?;
-        let after = snapshot(pack_dir, is_metafile)?;
-        match changed_metafiles(pack_dir, &before, &after) {
+        let after = metafile_hashes(pack_dir).await?;
+        match added_metafiles(pack_dir, target, &before, &after) {
             Ok(metafiles) => Ok(AddReport { metafiles, output }),
             Err(reason) => Err(postcondition(&command, reason, &output)),
         }
@@ -755,9 +761,19 @@ pub(crate) fn verify_index(pack_dir: &Path, build: bool) -> std::result::Result<
     Ok(index)
 }
 
-/// Metafiles novos ou alterados entre dois retratos; todos precisam ser válidos.
-fn changed_metafiles(
+/// Os hashes dos metafiles do pack, lidos fora das threads do runtime.
+async fn metafile_hashes(pack_dir: &Path) -> Result<BTreeMap<String, String>> {
+    let dir = pack_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || snapshot(&dir, |path| path.ends_with(METAFILE_SUFFIX)))
+        .await
+        .map_err(|error| Error::Internal(format!("leitura dos metafiles: {error}")))?
+}
+
+/// Os metafiles que atendem ao pedido, entre dois retratos: os novos ou alterados (todos
+/// precisam ser válidos) ou, se nada mudou, os que já tinham o arquivo pedido.
+fn added_metafiles(
     pack_dir: &Path,
+    target: &CurseForgeTarget,
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
 ) -> std::result::Result<Vec<String>, String> {
@@ -767,7 +783,11 @@ fn changed_metafiles(
         .map(|(path, _)| path.clone())
         .collect();
     if changed.is_empty() {
-        return Err("nenhum metafile foi criado".to_owned());
+        let present = metafiles_of_target(pack_dir, target, after);
+        if present.is_empty() {
+            return Err("nenhum metafile foi criado".to_owned());
+        }
+        return Ok(present);
     }
     for path in &changed {
         let text = fs::read_to_string(pack_dir.join(path))
@@ -775,6 +795,48 @@ fn changed_metafiles(
         Metafile::parse(&text).map_err(|error| format!("{path} inválido: {error}"))?;
     }
     Ok(changed)
+}
+
+/// Os metafiles que já têm o arquivo pedido: o packwiz regrava o item presente com os mesmos
+/// bytes e sai com 0.
+fn metafiles_of_target(
+    pack_dir: &Path,
+    target: &CurseForgeTarget,
+    metafiles: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let (addon_id, file_id) = match target {
+        CurseForgeTarget::Ids { addon_id, file_id } => (Some(*addon_id), *file_id),
+        CurseForgeTarget::Url(url) => match file_id_of_url(url) {
+            Some(file_id) => (None, file_id),
+            None => return Vec::new(),
+        },
+    };
+    let matches_target = |path: &str| {
+        // Um metafile ilegível ou inválido de outro item não impede de achar o pedido.
+        let parsed = fs::read_to_string(pack_dir.join(path))
+            .ok()
+            .and_then(|text| Metafile::parse(&text).ok());
+        parsed
+            .and_then(|parsed| parsed.value.curseforge_ids())
+            .is_some_and(|(project, file)| {
+                file == file_id && addon_id.is_none_or(|addon_id| project == addon_id)
+            })
+    };
+    metafiles
+        .keys()
+        .filter(|path| matches_target(path))
+        .cloned()
+        .collect()
+}
+
+/// O ID do arquivo de um link (`…/files/<id>` ou `…/download/<id>`).
+fn file_id_of_url(url: &str) -> Option<u32> {
+    let path = url.split(['?', '#']).next()?;
+    let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+    let id = segments.next()?;
+    matches!(segments.next()?, "files" | "download")
+        .then(|| id.parse().ok())
+        .flatten()
 }
 
 /// O arquivo existe e é um zip com a entrada `manifest`.
@@ -802,6 +864,42 @@ mod tests {
             truncated: false,
             elapsed: Duration::ZERO,
         }
+    }
+
+    /// ADR-0078: o sidecar usa a rede em outro processo; `run` avisa o detector da trava do pack
+    /// só nos comandos que falam com a CurseForge. O executável é um arquivo qualquer: nenhum
+    /// processo chega a rodar.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn so_o_comando_com_rede_e_acusado_com_a_trava_do_pack_na_mao() {
+        use warden_core::lock_watch::{self, Access};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(PACK_FILE), "").unwrap();
+        let binary = dir.path().join("nao-executavel");
+        fs::write(&binary, "").unwrap();
+        let packwiz = Packwiz::new(
+            binary,
+            dir.path().join("cache"),
+            dir.path().join("config").join("packwiz.toml"),
+        );
+        let cancel = CancellationToken::new();
+        let pack = warden_core::PackId::new();
+        let _hold = lock_watch::hold(pack, Access::Write, std::panic::Location::caller());
+        let refresh = PackwizCommand::Refresh { build: false };
+        let add = PackwizCommand::CurseForgeAddIds {
+            addon_id: 1,
+            file_id: 2,
+        };
+        for command in [&refresh, &add] {
+            packwiz
+                .run(dir.path(), command, None, RunContext::new(&cancel))
+                .await
+                .unwrap_err();
+        }
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, format!("packwiz {}", add.label()));
     }
 
     #[test]
@@ -946,23 +1044,24 @@ mod tests {
 
     #[test]
     fn metafiles_alterados() {
+        let target = CurseForgeTarget::Url("jei".to_owned());
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir_all(temp.path().join("mods")).unwrap();
         let before = BTreeMap::from([("mods/a.pw.toml".to_owned(), "1".to_owned())]);
         let same = before.clone();
-        assert!(changed_metafiles(temp.path(), &before, &same).is_err());
+        assert!(added_metafiles(temp.path(), &target, &before, &same).is_err());
         fs::write(temp.path().join("mods/b.pw.toml"), "name = \"B\"\nfilename = \"b.jar\"\nside = \"both\"\n\n[download]\nurl = \"https://x/b.jar\"\nhash-format = \"sha1\"\nhash = \"aa\"\n").unwrap();
         let after = BTreeMap::from([
             ("mods/a.pw.toml".to_owned(), "1".to_owned()),
             ("mods/b.pw.toml".to_owned(), "2".to_owned()),
         ]);
         assert_eq!(
-            changed_metafiles(temp.path(), &before, &after).unwrap(),
+            added_metafiles(temp.path(), &target, &before, &after).unwrap(),
             ["mods/b.pw.toml"]
         );
         fs::write(temp.path().join("mods/b.pw.toml"), "= quebrado").unwrap();
         assert!(
-            changed_metafiles(temp.path(), &before, &after)
+            added_metafiles(temp.path(), &target, &before, &after)
                 .unwrap_err()
                 .contains("inválido")
         );

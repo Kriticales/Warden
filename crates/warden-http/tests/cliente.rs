@@ -6,13 +6,18 @@
 // (o `clippy.toml` só os libera dentro das funções `#[test]`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write as _;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
-use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use warden_core::{CancellationToken, CoreErrorCode, DomainCode, DomainError, NoProgress};
 use warden_http::{
-    Error, HeaderName, HostPolicy, HttpClient, HttpConfig, HttpErrorCode, ManualTimer, Url, nonzero,
+    DownloadRequest, Error, HeaderName, HostPolicy, HttpClient, HttpConfig, HttpErrorCode,
+    ManualTimer, Url, nonzero,
 };
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -586,4 +591,302 @@ async fn post_binario_manda_o_corpo_e_o_tipo_e_nao_repete() {
         .unwrap_err();
     assert!(matches!(error, Error::ServerError { .. }), "{error}");
     assert!(timer.sleeps().is_empty(), "envio não é repetido sozinho");
+}
+
+/// Servidor HTTP mínimo: a n-ésima conexão recebe a n-ésima resposta crua (a última se repete)
+/// e é fechada em seguida, mesmo com o corpo pela metade; com `hold`, fica aberta e parada.
+/// Devolve o endereço e o contador de pedidos.
+async fn scripted_server(responses: Vec<Vec<u8>>, hold: bool) -> (Url, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&requests);
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buffer[..read]);
+            }
+            let index = counter.fetch_add(1, Ordering::SeqCst);
+            let response = &responses[index.min(responses.len() - 1)];
+            socket.write_all(response).await.unwrap();
+            socket.flush().await.unwrap();
+            if hold {
+                open.push(socket);
+            }
+        }
+    });
+    let url = Url::parse(&format!("http://{address}/x")).unwrap();
+    (url, requests)
+}
+
+/// Resposta 200 que anuncia `announced` bytes e manda só os `sent` primeiros de `body`.
+fn raw_ok(body: &[u8], announced: usize, sent: usize) -> Vec<u8> {
+    let mut raw =
+        format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {announced}\r\n\r\n")
+            .into_bytes();
+    raw.extend_from_slice(&body[..sent]);
+    raw
+}
+
+/// http-catalog-1: a queda no meio do corpo é repetida como a queda na conexão.
+#[tokio::test]
+async fn conexao_que_cai_no_meio_do_corpo_e_repetida() {
+    let body = format!("[{:>998}]", 7).into_bytes();
+    let script = vec![raw_ok(&body, 1000, 300), raw_ok(&body, 1000, 1000)];
+    // Uma vaga só: se a resposta cortada a segurasse, a nova tentativa nunca sairia.
+    let config = HttpConfig::for_version("1").with_host("127.0.0.1", HostPolicy::concurrency(1));
+
+    let (link, requests) = scripted_server(script.clone(), false).await;
+    let (client, timer) = client_with(config.clone());
+    assert_eq!(client.get(link).bytes().await.unwrap(), body);
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
+
+    let (link, requests) = scripted_server(script, false).await;
+    let (client, _) = client_with(config);
+    let value: serde_json::Value = client.get(link).json().await.unwrap();
+    assert_eq!(value, json!([7]));
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+}
+
+/// O limite de 3 novas tentativas vale para a requisição toda: 5xx e corpo cortado somam.
+#[tokio::test]
+async fn corpo_cortado_e_5xx_dividem_o_mesmo_contador_de_tentativas() {
+    let cut = raw_ok(&[b'a'; 1000], 1000, 300);
+    let unavailable =
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            .to_vec();
+    for script in [
+        vec![cut.clone()],
+        vec![unavailable.clone(), cut.clone(), unavailable, cut],
+    ] {
+        let (link, requests) = scripted_server(script, false).await;
+        let (client, timer) = client();
+        let error = client.get(link).bytes().await.unwrap_err();
+        assert!(matches!(error, Error::Network { .. }), "{error}");
+        assert_eq!(requests.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            timer.sleeps(),
+            vec![
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2)
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn corpo_cortado_de_post_nao_idempotente_nao_e_repetido() {
+    let (link, requests) = scripted_server(vec![raw_ok(&[b'a'; 1000], 1000, 300)], false).await;
+    let (client, timer) = client();
+    let error = client
+        .post_json(link, &json!({}))
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Network { .. }), "{error}");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert!(timer.sleeps().is_empty());
+}
+
+/// Cada tentativa pode gastar o tempo total inteiro: numa conexão lenta demais, repetir três
+/// vezes só atrasaria o erro.
+#[tokio::test]
+async fn tempo_esgotado_no_corpo_e_repetido_uma_vez_so() {
+    let (link, requests) = scripted_server(vec![raw_ok(&[b'a'; 1000], 1000, 300)], true).await;
+    let mut config = HttpConfig::for_version("1");
+    // Vale também para a conexão e os cabeçalhos: a folga é para máquina carregada.
+    config.request_timeout = Duration::from_secs(3);
+    let (client, timer) = client_with(config);
+    let error = client.get(link).bytes().await.unwrap_err();
+    assert!(matches!(error, Error::Timeout { .. }), "{error}");
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(timer.sleeps(), vec![Duration::from_millis(500)]);
+}
+
+/// O estado de cada operação vai embutido no de quem a espera, até o comando do app; o clippy
+/// (`large_futures`) recusa os que passam de 16 KB. O que é grande fica no heap, aqui na origem.
+#[test]
+fn leitura_e_download_ocupam_pouco_no_estado_de_quem_espera() {
+    const LIMIT: usize = 1024;
+    let (client, _) = client();
+    let link = Url::parse("https://exemplo.invalid/a.jar").unwrap();
+    let download = DownloadRequest::new(link.clone(), "a.jar");
+    let sizes = [
+        ("bytes", size_of_val(&client.get(link.clone()).bytes())),
+        (
+            "json",
+            size_of_val(&client.get(link).json::<serde_json::Value>()),
+        ),
+        (
+            "download",
+            size_of_val(&client.download(&download, &NoProgress, None)),
+        ),
+    ];
+    assert!(sizes.iter().all(|(_, size)| *size <= LIMIT), "{sizes:?}");
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// Servidor que só responde a quem aceita gzip, com `body` como corpo já comprimido.
+async fn gzip_server(body: Vec<u8>) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(path("/x"))
+        .and(header("accept-encoding", "gzip"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-encoding", "gzip")
+                .set_body_bytes(body),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+/// http-catalog-2: as consultas pedem gzip e leem a resposta comprimida.
+#[tokio::test]
+async fn consultas_pedem_gzip_e_descomprimem_a_resposta() {
+    let value = json!({"versoes": vec!["1.21.1"; 5000]});
+    let plain = serde_json::to_vec(&value).unwrap();
+    let server = gzip_server(gzip(&plain)).await;
+    let (client, _) = client();
+    let read: serde_json::Value = client.get(url(&server, "/x")).json().await.unwrap();
+    assert_eq!(read, value);
+    assert_eq!(client.get(url(&server, "/x")).bytes().await.unwrap(), plain);
+}
+
+#[tokio::test]
+async fn limite_do_corpo_vale_para_os_bytes_descomprimidos() {
+    // 1 MB de zeros cabe em cerca de 1 KB comprimido.
+    let bomb = gzip(&vec![0_u8; 1_000_000]);
+    assert!(bomb.len() < 2048);
+    let server = gzip_server(bomb).await;
+    let (client, timer) = client();
+    let request = client.get(url(&server, "/x"));
+    let error = request.max_body(999_999).bytes().await.unwrap_err();
+    assert!(
+        matches!(error, Error::ResponseTooLarge { limit: 999_999, .. }),
+        "{error}"
+    );
+    assert!(timer.sleeps().is_empty());
+    let request = client.get(url(&server, "/x"));
+    let body = request.max_body(1_000_000).bytes().await.unwrap();
+    assert_eq!(body.len(), 1_000_000);
+
+    // Conteúdo pequeno cresce ao ser comprimido: o tamanho comprimido não conta.
+    let small = gzip(b"abc");
+    assert!(small.len() > 3);
+    let server = gzip_server(small).await;
+    let request = client.get(url(&server, "/x"));
+    assert_eq!(request.max_body(3).bytes().await.unwrap(), b"abc");
+}
+
+#[tokio::test]
+async fn gzip_estragado_e_resposta_invalida_e_nao_se_repete() {
+    let whole = gzip(&b"conteudo ".repeat(100));
+    let truncated = whole[..whole.len() - 4].to_vec();
+    let mut bad_crc = whole.clone();
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 0xff;
+    for body in [b"nao e gzip".to_vec(), truncated, bad_crc] {
+        let server = gzip_server(body).await;
+        let (client, timer) = client();
+        let error = client.get(url(&server, "/x")).bytes().await.unwrap_err();
+        assert!(matches!(error, Error::InvalidResponse { .. }), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        assert!(timer.sleeps().is_empty());
+    }
+    // Corpo vazio marcado como gzip (resposta sem conteúdo) é só um corpo vazio.
+    let server = gzip_server(Vec::new()).await;
+    let (client, _) = client();
+    assert!(
+        client
+            .get(url(&server, "/x"))
+            .bytes()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// O começo do corpo de erro vai para "Detalhes técnicos": comprimido, seria ilegível.
+#[tokio::test]
+async fn corpo_de_erro_comprimido_aparece_legivel() {
+    // O segundo passa do trecho lido mesmo comprimido: o gzip chega cortado.
+    let long: String = (0..20_000)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(gzip(long.as_bytes()).len() > 10_000);
+    for text in ["facets inválidos", &long] {
+        let server = MockServer::start().await;
+        Mock::given(path("/x"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .insert_header("content-encoding", "gzip")
+                    .set_body_bytes(gzip(text.as_bytes())),
+            )
+            .mount(&server)
+            .await;
+        let (client, _) = client();
+        let error = client.get(url(&server, "/x")).bytes().await.unwrap_err();
+        let Error::UnexpectedStatus {
+            body: Some(body), ..
+        } = error
+        else {
+            panic!("{error}");
+        };
+        assert!(!body.is_empty() && text.starts_with(&body), "{body}");
+    }
+}
+
+/// Quem lê a resposta crua (`send`), pede um pedaço (`Range`) ou escolhe a codificação recebe
+/// os bytes como o servidor mandou.
+#[tokio::test]
+async fn gzip_so_e_pedido_quando_o_warden_descomprime() {
+    let server = MockServer::start().await;
+    Mock::given(path("/x"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let (client, _) = client();
+    client.get(url(&server, "/x")).send().await.unwrap();
+    client
+        .get(url(&server, "/x"))
+        .header(
+            HeaderName::from_static("range"),
+            "bytes=0-1".parse().unwrap(),
+        )
+        .bytes()
+        .await
+        .unwrap();
+    for request in server.received_requests().await.unwrap() {
+        assert!(!request.headers.contains_key("accept-encoding"));
+    }
+
+    let compressed = gzip(b"cru");
+    let server = gzip_server(compressed.clone()).await;
+    let body = client
+        .get(url(&server, "/x"))
+        .header(
+            HeaderName::from_static("accept-encoding"),
+            "gzip".parse().unwrap(),
+        )
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(body, compressed);
 }

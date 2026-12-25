@@ -11,17 +11,22 @@ use std::iter::FusedIterator;
 use std::fmt::Write;
 use std::{env, fs};
 use std::fs::File;
+use std::time::Duration;
 
 use crate::moj::{self, FetchExclude, HandlerInto as _};
 use crate::download::{self, Batch, EntryErrorKind};
 use crate::base::{self, Game, LIBRARIES_URL};
 use crate::maven::{Gav, MetadataParser};
 use crate::path::{PathBufExt, PathExt};
+use crate::process::output_with_limit;
 
 use zip::ZipArchive;
 
 use elsa::sync::FrozenMap;
 
+
+/// Warden: how long each installer processor can run, not the whole installation.
+const PROCESSOR_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// An installer that supports Forge and NeoForge mod loaders.
 #[derive(Debug, Clone)]
@@ -419,6 +424,13 @@ pub enum Error {
     InstallerProcessorFailed {
         name: Gav,
         output: Box<Output>,
+    },
+    /// Warden: a processor was still running after the limit and has been killed. The message
+    /// must not look like a network error, there is no typed error for these.
+    #[error("installer processor {name} did not finish within {} min and was stopped", limit.as_secs() / 60)]
+    InstallerProcessorStuck {
+        name: Gav,
+        limit: Duration,
     },
     #[error("installer processor output corrupted")]
     InstallerProcessorCorrupted {
@@ -1158,8 +1170,16 @@ fn try_install(
                     command.creation_flags(0x0800_0000);
                 }
 
-                let output = command.output()
+                // Warden: a stuck processor must not block the installation forever.
+                let output = output_with_limit(&mut command, PROCESSOR_LIMIT)
                     .map_err(|e| base::Error::new_io(e, format!("spawn: {}", jvm_file.display())))?;
+
+                let Some(output) = output else {
+                    return Err(Error::InstallerProcessorStuck {
+                        name: processor.jar.clone(),
+                        limit: PROCESSOR_LIMIT,
+                    });
+                };
 
                 if !output.status.success() {
                     return Err(Error::InstallerProcessorFailed {

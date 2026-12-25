@@ -96,7 +96,8 @@ tempfile.workspace = true
 warden-core = { workspace = true, features = ["fault-injection"] }
 warden-secrets = { workspace = true, features = ["fault-injection"] }
 # Servidor HTTP mínimo dos testes do Testar (sem internet de verdade: a porta fecha).
-tokio = { workspace = true, features = ["io-util", "net"] }
+# O `test-util` dá o relógio pausado: um limite de tempo vence sem esperar de verdade.
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 wiremock.workspace = true
 sha1.workspace = true
 zip.workspace = true

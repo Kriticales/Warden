@@ -81,6 +81,8 @@ export const editor = {
     incluir: 'Incluir no pack',
     incluindo: 'Incluindo…',
     filtros: {
+      rotulo: 'Busca e filtros',
+      grupo: 'Filtros e exibição',
       verComo: 'Ver como',
       lista: 'Lista',
       grafo: 'Grafo',
@@ -167,8 +169,22 @@ export const editor = {
       dependentesVarios_one: 'Este mod depende dos itens removidos: {{nomes}}.',
       dependentesVarios_other: 'Estes mods dependem dos itens removidos: {{nomes}}.',
       semDependentes: 'Nenhum outro item do pack depende disso.',
-      arquivos: 'Arquivos apagados',
+      naoConferido: 'Não foi possível conferir se outros itens do pack dependem disso.',
+      arquivos: 'Arquivos que saem do pack',
+      vaiParaLixeira: 'vai para a Lixeira',
       volta: 'O item sai do pack. Dá para voltar atrás pelo Histórico.',
+      voltaLixeira:
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+      voltaAdicionar:
+        'O item sai do pack. Nenhuma versão salva guarda este item como está agora. Para voltar atrás, adicione o item de novo.',
+      voltaVarios:
+        'Os itens saem do pack. Antes, o Warden cria um ponto de segurança: dá para voltar atrás pelo Histórico.',
+      voltaVariosLixeira_one:
+        '{{count}} arquivo que nenhuma versão salva guarda como está agora vai para a Lixeira do sistema.',
+      voltaVariosLixeira_other:
+        '{{count}} arquivos que nenhuma versão salva guarda como estão agora vão para a Lixeira do sistema.',
+      voltaSemConferir:
+        'O que você mesmo colocou no pack e nenhuma versão salva guarda vai para a Lixeira do sistema.',
       manter: 'Manter no pack',
       confirmarUm: 'Remover {{name}}',
       confirmarVarios_one: 'Remover {{count}} item',
@@ -279,7 +295,7 @@ export const editor = {
     recriar: 'Recriar instância de teste…',
     recriarTitulo: 'Recriar a instância de teste?',
     recriarTexto:
-      'A instância deste pack é apagada e refeita no próximo teste. Os arquivos do pack não mudam.',
+      'A instância deste pack é apagada e refeita no próximo teste. Com ela somem o histórico de testes e travamentos, a escolha dos mods opcionais, o mundo do teste com servidor e a busca do culpado pausada, se houver. Os arquivos do pack não mudam.',
     manterMundos: 'Manter os mundos de teste',
     recriarConfirmar: 'Recriar instância',
     recriando: 'Recriando…',

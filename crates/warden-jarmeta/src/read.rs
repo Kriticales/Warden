@@ -111,6 +111,12 @@ struct Budget {
     nested_bytes_left: u64,
 }
 
+impl Budget {
+    fn spend(&mut self, bytes: u64) {
+        self.nested_bytes_left = self.nested_bytes_left.saturating_sub(bytes);
+    }
+}
+
 fn read_jar<R: Read + Seek>(reader: R, limits: &Limits) -> Result<JarMetadata, OpenError> {
     let mut budget = Budget {
         nested_bytes_left: limits.max_total_nested_bytes,
@@ -123,7 +129,11 @@ enum Entry {
     Missing,
     Bytes(Vec<u8>),
     TooLarge,
-    Unreadable(String),
+    Unreadable {
+        error: String,
+        /// Bytes descompactados antes do erro.
+        read: u64,
+    },
 }
 
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Entry {
@@ -132,13 +142,23 @@ fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> 
     };
     let file = match zip.by_index(index) {
         Ok(f) => f,
-        Err(e) => return Entry::Unreadable(e.to_string()),
+        Err(e) => {
+            return Entry::Unreadable {
+                error: e.to_string(),
+                read: 0,
+            };
+        }
     };
     let mut buf = Vec::new();
-    match file.take(max.saturating_add(1)).read_to_end(&mut buf) {
-        Ok(_) if u64::try_from(buf.len()).unwrap_or(u64::MAX) > max => Entry::TooLarge,
+    let result = file.take(max.saturating_add(1)).read_to_end(&mut buf);
+    let read = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+    match result {
+        Ok(_) if read > max => Entry::TooLarge,
         Ok(_) => Entry::Bytes(buf),
-        Err(e) => Entry::Unreadable(e.to_string()),
+        Err(e) => Entry::Unreadable {
+            error: e.to_string(),
+            read,
+        },
     }
 }
 
@@ -169,8 +189,8 @@ fn read_text<R: Read + Seek>(
             );
             None
         }
-        Entry::Unreadable(e) => {
-            warn(WarningCode::UnreadableEntry, e);
+        Entry::Unreadable { error, .. } => {
+            warn(WarningCode::UnreadableEntry, error);
             None
         }
         Entry::Bytes(bytes) => {
@@ -332,19 +352,21 @@ fn read_nested<R: Read + Seek>(
             None
         }
         Entry::TooLarge => {
+            // Foi descompactado até o limite antes de ser recusado.
+            budget.spend(max);
             warn(
                 WarningCode::UnreadableNestedJar,
                 format!("passa do limite de {max} bytes para jars embutidos"),
             );
             None
         }
-        Entry::Unreadable(e) => {
-            warn(WarningCode::UnreadableNestedJar, e);
+        Entry::Unreadable { error, read } => {
+            budget.spend(read);
+            warn(WarningCode::UnreadableNestedJar, error);
             None
         }
         Entry::Bytes(bytes) => {
-            let used = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            budget.nested_bytes_left = budget.nested_bytes_left.saturating_sub(used);
+            budget.spend(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
             match read_archive(Cursor::new(bytes), limits, depth + 1, budget) {
                 Ok(m) => Some(m),
                 Err(e) => {
@@ -386,7 +408,8 @@ fn loader_services<R: Read + Seek>(zip: &ZipArchive<R>) -> Vec<String> {
 }
 
 /// Versões de classe entre as primeiras `max` classes fora de `META-INF/versions/`: a
-/// predominante (mais frequente; no empate, a maior) e a maior.
+/// predominante (mais frequente; no empate, a maior) e a maior. O `module-info.class` da raiz não
+/// conta: não é código do mod, e o Java 8 nem o lê.
 fn class_versions<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     max: usize,
@@ -400,6 +423,7 @@ fn class_versions<R: Read + Seek>(
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("class"))
                         && !name.starts_with("META-INF/versions/")
+                        && name.as_ref() != "module-info.class"
                 })
         })
         .take(max)

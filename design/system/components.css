@@ -161,14 +161,30 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
 .stack-6 > * + * { margin-top: var(--space-6); }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 
-/* Cabeçalho de página: título curto em pixel + uma linha que diz o que há ali + ações à direita */
-.pagehead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
+/* Cabeçalho de página: uma faixa só, com título curto em pixel, o resumo ao lado e as ações à
+   direita. O `border-image` leva a linha de baixo aos dois lados da área principal (que corta a
+   sobra) sem tirar o título da coluna de conteúdo. Falta de espaço: o resumo encolhe primeiro
+   (largura 0 que cresce); se título e ações ainda não couberem, as ações descem de linha, e com um
+   título que ocupa a linha toda o resumo também.
+   Aqui e no nome das seções do menu o corte é `overflow: clip`, não `hidden`: na tela é igual, mas o
+   WebDriver do WebKitGTK (E2E) devolve vazio o texto de um elemento com `hidden`. */
+.pagehead {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
+  min-height: var(--size-page-head); padding-block: var(--space-2); margin-bottom: var(--space-5);
+  border-image: linear-gradient(var(--color-border), var(--color-border)) 0 0 1 / 0 0 var(--border-thin) / 0 100vw;
+}
+/* Encosta no topo da área principal, menos quando algo vem antes (a faixa da migração, um aviso). */
+.pagehead:first-child { margin-top: calc(-1 * var(--space-6)); }
+.pack-migrate + .content .pagehead:first-child { margin-top: 0; }
+.pagehead__line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); flex: 1 1 auto; min-width: 0; }
 .pagehead__title { font-family: var(--font-display); font-weight: var(--font-weight-semibold); font-size: var(--text-xl); line-height: var(--text-xl--line-height); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); }
 .pagehead__title--sans { font-family: var(--font-ui); font-weight: var(--font-weight-extrabold); letter-spacing: 0; text-shadow: none; }
+.pagehead__line .pagehead__title { min-width: 0; overflow-wrap: anywhere; }
 .pagehead__sub { margin-top: var(--space-1); color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--text-sm--line-height); max-width: 80ch; }
-.pagehead__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; }
-.pagehead > div:first-child { flex: 1 1 280px; min-width: 0; }
+.pagehead__line .pagehead__sub { flex: 1 1 0; width: 0; min-width: var(--space-16); max-width: none; margin-top: 0; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }
+.pagehead__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; margin-left: auto; }
 .back-link { margin-bottom: var(--space-2); }
+.pagehead > .back-link { flex: 1 0 100%; margin-bottom: 0; }
 
 /* Painel: agrupa um bloco de conteúdo numa página. Sem sombra flutuante. */
 .panel { background: var(--color-surface-1); border: var(--border-thin) solid var(--color-border); padding: var(--space-4) var(--space-5); }
@@ -547,25 +563,24 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 .headalert:hover { filter: brightness(1.2); }
 .headalert:focus-visible { clip-path: none; }
 
-/* Menu de seções do pack: 6 itens fixos, nome em pixel + contador + uma linha de descrição.
+/* Menu de seções do pack: 6 itens fixos, numa linha só (ícone, nome em pixel e contador). A
+   descrição fica na dica e na descrição acessível.
    O item ativo fica "afundado" como um slot, com a barra ciana do sensor. */
 .secmenu { flex: none; width: var(--size-section-menu); padding: var(--space-3) var(--space-2) var(--space-4); border-right: var(--border-thin) solid var(--color-border); background: var(--color-bg); overflow-y: auto; }
 .secmenu ul { display: grid; gap: 2px; }
 .secmenu__item {
-  position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: 2px; align-items: center;
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3); color: var(--color-text-2); text-decoration: none;
+  position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: center;
+  height: 44px; padding: 0 var(--space-3); color: var(--color-text-2); text-decoration: none;
 }
 .secmenu__item .icon { grid-row: 1; color: var(--color-text-3); }
-.secmenu__name { grid-column: 2; font-family: var(--font-display); font-weight: var(--font-weight-medium); font-size: var(--text-md); line-height: var(--text-md--line-height); letter-spacing: var(--tracking-display); color: var(--color-text); text-shadow: var(--shadow-pixel-text); }
-.secmenu__desc { grid-column: 2 / 4; font-size: var(--text-xs); line-height: var(--text-xs--line-height); color: var(--color-text-3); }
+.secmenu__name { grid-column: 2; font-family: var(--font-display); font-weight: var(--font-weight-medium); font-size: var(--text-md); line-height: var(--text-md--line-height); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); white-space: nowrap; overflow: clip; text-overflow: ellipsis; }
 .secmenu__item .count { grid-column: 3; grid-row: 1; }
-.secmenu__item:hover, .secmenu__item.is-hover { background: var(--color-surface-2); }
+.secmenu__item:hover, .secmenu__item.is-hover { background: var(--color-surface-2); color: var(--color-text); }
 .secmenu__item:hover .icon { color: var(--color-text-2); }
 .secmenu__item:focus-visible, .secmenu__item.is-focus { outline-offset: -2px; }
-.secmenu__item[aria-current="page"] { background: var(--color-bg-sunken); box-shadow: var(--inset-shadow-slot), inset 0 0 0 1px var(--color-border); }
+.secmenu__item[aria-current="page"] { background: var(--color-bg-sunken); color: var(--color-text); box-shadow: var(--inset-shadow-slot), inset 0 0 0 1px var(--color-border); }
 .secmenu__item[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: var(--border-bar); background: var(--color-primary); box-shadow: 0 0 10px var(--color-primary-glow); }
 .secmenu__item[aria-current="page"] .icon { color: var(--color-primary-text); }
-.secmenu__item[aria-current="page"] .secmenu__desc { color: var(--color-text-2); }
 .secmenu__item--ai .icon, .secmenu__item--ai[aria-current="page"] .icon { color: var(--color-ai); }
 .secmenu__divider { height: 4px; margin: var(--space-2) var(--space-3); background: repeating-linear-gradient(90deg, var(--color-border) 0 4px, transparent 4px 8px); }
 
@@ -573,7 +588,7 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 
 /* Menu lateral de páginas (Configurações; esboço bug-01): nome em Manrope, um dado curto à
    direita (contador ou texto) e um rodapé fixo. O item atual fica afundado, com a barra ciana. */
-.sidenav { flex: none; display: flex; flex-direction: column; width: var(--size-section-menu); min-height: 0; background: var(--color-surface-1); border-right: var(--border-thin) solid var(--color-border); }
+.sidenav { flex: none; display: flex; flex-direction: column; width: var(--size-settings-menu); min-height: 0; background: var(--color-surface-1); border-right: var(--border-thin) solid var(--color-border); }
 .sidenav__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-3) 0; }
 .sidenav__item {
   position: relative; display: grid; grid-template-columns: var(--size-icon-md) minmax(0, 1fr) auto; align-items: center; gap: var(--space-3);
@@ -650,10 +665,17 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 
 /* Linha de pack (Meus packs). A lista é em linhas: nada de grade de cartões iguais. */
 .packrow__name { display: flex; align-items: center; gap: var(--space-3); }
-.packrow__title { padding: 0; border: 0; background: none; color: var(--color-text); font-family: var(--font-display); font-size: var(--text-md); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); text-align: left; }
-.packrow__title:hover { text-decoration: underline; text-underline-offset: 4px; }
-.packrow td { height: 60px; }
-.packrow--missing td { color: var(--color-text-3); }
+.packrow__id { flex: 1 1 auto; min-width: 0; }
+.packrow__title { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--color-text); font-family: var(--font-ui); font-weight: var(--font-weight-bold); font-size: var(--text-md); line-height: var(--text-md--line-height); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.packrow__title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.packrow__sub { display: flex; align-items: center; gap: var(--space-2); }
+.packrow__detail { display: block; min-width: 0; font-size: var(--text-xs); line-height: var(--text-xs--line-height); color: var(--color-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.packrow td { height: 56px; }
+/* Pack que não abre: selo, motivo e ações na mesma linha; sem espaço, só o motivo quebra. */
+.packrow__state { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.packrow__why { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.packrow__reason { flex: 1 1 180px; color: var(--color-text-2); }
+.packrow--missing .packrow__title { color: var(--color-text-2); }
 .packrow--missing .tile { opacity: 0.45; }
 .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .status .icon { width: 14px; height: 14px; }
@@ -1012,7 +1034,7 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 .health__blocks i { width: 14px; height: 10px; background: var(--color-surface-3); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
 .health__blocks i.on { background: var(--h); box-shadow: none; }
 .health__note { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-3); }
-.health--sm { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--h-text); font-size: var(--text-sm); font-weight: var(--font-weight-semibold); }
+.health--sm { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-sm); }
 .health--sm .health__num { min-width: 26px; font-family: var(--font-mono); font-weight: var(--font-weight-semibold); }
 /* O que tirou pontos */
 .losses { display: grid; gap: 0; font-size: var(--text-sm); }
@@ -1448,7 +1470,6 @@ button.evid:focus-visible { clip-path: none; }
 /* ---------- 14. Janelas estreitas (1024 a 1180 px) ----------
    Fica no fim do arquivo de propósito, para vencer as regras base. */
 @media (max-width: 1180px) {
-  .secmenu { width: 236px; }
   .modrow__desc { max-width: 210px; }
   .toolbar .inputwrap { width: 220px; }
   .perf { grid-template-columns: minmax(200px, 1.3fr) repeat(3, minmax(0, 1fr)); }

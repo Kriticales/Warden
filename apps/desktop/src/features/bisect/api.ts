@@ -37,9 +37,9 @@ export const bisectKeys = {
   current: (packId: PackId) => [...queryKeys.pack(packId), 'bisect', 'current'] as const,
   /** O plano do diálogo. */
   plan: (packId: PackId) => [...queryKeys.pack(packId), 'bisect', 'plan'] as const,
-  /** O log de uma rodada. */
-  log: (packId: PackId, round: number) =>
-    [...queryKeys.pack(packId), 'bisect', 'log', round] as const,
+  /** O log de uma rodada. Cada busca numera as rodadas desde a 0: a chave leva a busca. */
+  log: (packId: PackId, searchId: string, round: number) =>
+    [...queryKeys.pack(packId), 'bisect', 'log', searchId, round] as const,
 };
 
 /** O grafo do pack (a busca guarda as dependências inferidas nele). */
@@ -62,13 +62,13 @@ export function useBisectPlan(packId: PackId, enabled: boolean) {
   });
 }
 
-export function useRoundLog(packId: PackId, round: number | null) {
+export function useRoundLog(packId: PackId, searchId: string, round: number | null) {
   return useQuery({
-    ...commandQuery(bisectKeys.log(packId, round ?? -1), () =>
+    ...commandQuery(bisectKeys.log(packId, searchId, round ?? -1), () =>
       commands.bisectRoundLog(packId, round ?? 0),
     ),
     enabled: round !== null,
-    // O log de uma rodada terminada não muda.
+    // O log de uma rodada terminada não muda (na mesma busca).
     staleTime: Infinity,
   });
 }

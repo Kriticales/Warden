@@ -116,12 +116,18 @@ pub async fn item_details(
     curseforge: Option<&CurseforgeClient>,
     cancel: Option<&CancellationToken>,
 ) -> Result<ItemDetails> {
+    let mut details = read_details(root, path)?;
+    fetch_details(&mut details, modrinth, curseforge, cancel).await;
+    Ok(details)
+}
+
+/// A parte dos detalhes que está no disco, com [`DetailsSource::None`]: falta consultar a fonte
+/// com [`fetch_details`]. Falha como [`item_details`].
+pub fn read_details(root: &Path, path: &str) -> Result<ItemDetails> {
     let scan = scan(root)?;
     let mut item = scan.require(path)?.clone();
-    if item.version.is_none() {
-        item.version = item.file_name.as_deref().map(readable_file_version);
-    }
-    let mut details = ItemDetails {
+    item.version = item.file_name.as_deref().map(readable_file_version);
+    Ok(ItemDetails {
         title: item.name.clone(),
         file: file_info(&scan, &item),
         item,
@@ -134,16 +140,25 @@ pub async fn item_details(
         description_format: DescriptionFormat::Markdown,
         version: None,
         changelog: None,
-    };
+    })
+}
+
+/// Completa os detalhes na fonte do item. Usa a rede e não lê o pack: quem segura a trava dele a
+/// solta antes (ADR-0078). Nunca falha: o que houve fica em [`ItemDetails::source`].
+pub async fn fetch_details(
+    details: &mut ItemDetails,
+    modrinth: Option<&ModrinthClient>,
+    curseforge: Option<&CurseforgeClient>,
+    cancel: Option<&CancellationToken>,
+) {
     if details.item.state != ItemState::Ok {
-        return Ok(details);
+        return;
     }
     match details.item.source {
-        ItemSource::Modrinth => modrinth_details(&mut details, modrinth, cancel).await,
-        ItemSource::Curseforge => curseforge_details(&mut details, curseforge, cancel).await,
+        ItemSource::Modrinth => modrinth_details(details, modrinth, cancel).await,
+        ItemSource::Curseforge => curseforge_details(details, curseforge, cancel).await,
         ItemSource::Url | ItemSource::Local => {}
     }
-    Ok(details)
 }
 
 fn file_info(scan: &Scan, item: &InventoryItem) -> Option<FileInfo> {

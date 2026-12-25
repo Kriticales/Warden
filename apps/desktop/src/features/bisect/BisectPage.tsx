@@ -142,6 +142,9 @@ function InProgress({ packId, view }: { packId: PackId; view: BisectView }) {
   const start = useStartBisect(packId);
   const [pauseAsked, setPauseAsked] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  // Pausou: o pedido foi cumprido. A busca pode continuar sem sair da tela (também pelo menu ▾
+  // do Testar), e o botão de pausar tem de voltar livre.
+  if (paused && pauseAsked) setPauseAsked(false);
 
   const onPause = () => {
     pause.mutate(undefined, {
@@ -160,7 +163,6 @@ function InProgress({ packId, view }: { packId: PackId; view: BisectView }) {
         variant="primary"
         icon={Play}
         onClick={() => {
-          setPauseAsked(false);
           start({ kind: 'resume' });
         }}
       >

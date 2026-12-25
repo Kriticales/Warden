@@ -30,6 +30,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use warden_configs::{ConfigFormat, SemanticChange, compare};
 use warden_core::{atomic_write, resolve_inside};
+use warden_packwiz::clean_path;
 
 use crate::baseline::{
     BASELINE_DIR, Baseline, BlobStore, CaptureIgnore, FileState, MAX_TEXT_BYTES, PackLayout,
@@ -433,9 +434,16 @@ impl Collector<'_> {
         } else if from_pack && change != CaptureChange::Added {
             file.group = CaptureGroup::PackConfig;
             file.selected = change == CaptureChange::Modified;
-            if let Some(start) = self.baseline.pack.get(path) {
-                file.pack_path = Some(start.pack_path.clone());
-            }
+            // O índice pode dar outro nome ao arquivo na instância (`alias`). A linha de base só
+            // tem os arquivos cujo conteúdo é guardado; os outros saem do manifesto.
+            file.pack_path = match (self.baseline.pack.get(path), managed) {
+                (Some(start), _) => Some(start.pack_path.clone()),
+                (None, Some(entry)) => Some(clean_path(&format!(
+                    "{}{}",
+                    self.layout.index_dir, entry.index_path
+                ))),
+                (None, None) => file.pack_path,
+            };
         } else if change == CaptureChange::Removed {
             // Arquivo que não veio do pack e sumiu: nada a trazer.
             return Ok(());

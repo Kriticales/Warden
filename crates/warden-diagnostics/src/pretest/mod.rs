@@ -158,6 +158,10 @@ pub fn analyze(input: &Input) -> crate::Result<Vec<Finding>> {
 
 #[cfg(test)]
 mod tests {
+    mod alarmes_falsos;
+    mod connector;
+    mod fornecedores;
+
     use std::time::Instant;
 
     use proptest::prelude::*;

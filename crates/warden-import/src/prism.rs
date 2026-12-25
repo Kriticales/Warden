@@ -4,6 +4,8 @@
 //! - `<pasta>/.index/*.pw.toml` (o formato packwiz que o Prism grava) viram metafiles quase
 //!   direto: sem os campos `x-prismlauncher-*` (o leitor de metafile só guarda o que o packwiz
 //!   conhece) e com o nome de arquivo mantido; o jar correspondente não é copiado.
+//! - Mod desligado (o Prism troca o nome do jar para `<jar>.disabled` e mantém o nome normal nos
+//!   metadados) entra opcional e desmarcado, para revisar.
 //! - Jars sem metadados são identificados pelo hash (parte comum, `build`).
 //! - `instance.cfg` (`MaxMemAlloc`, `JvmArgs`) vira um perfil do teste (L-08, §7.8).
 //! - `options.txt` e `servers.dat` são perguntados; mundos, logs e caches ficam de fora pela
@@ -217,6 +219,7 @@ pub(crate) fn analyze(source: &mut Source, origin: &Path, root: &str) -> Result<
             review: None,
         });
     }
+    draft.mark_disabled();
     draft.excluded.extend(
         outside
             .into_iter()

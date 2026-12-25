@@ -14,6 +14,7 @@ import { axePage } from '../../../test/axe';
 import { type Handler, ipcError } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
+import type { SearchRequest } from '../../../lib/ipc/bindings';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
 import { FABRIC_KIT } from '../../packs/create/initial-mods/initial-mods.fixtures';
@@ -228,6 +229,95 @@ describe('início da descoberta', () => {
     expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
   });
 
+  it('pelo teclado: abrir o detalhe leva o foco ao título, e fechar devolve ao nome do mod', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    const name = within(await group('Populares')).getByRole('button', { name: 'Mod Menu' });
+    for (const close of ['Filtros', 'Fechar os detalhes']) {
+      name.focus();
+      await userEvent.keyboard('{Enter}');
+      const detail = await screen.findByRole('complementary', {
+        name: 'Pré-visualização: Mod Menu',
+      });
+      expect(document.activeElement).toBe(
+        within(detail).getByRole('heading', { level: 2, name: 'Mod Menu' }),
+      );
+      screen.getByRole('button', { name: close }).focus();
+      await userEvent.keyboard('{Enter}');
+      expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
+      expect(document.activeElement).toBe(name);
+    }
+  });
+
+  it('trocar de mod com o detalhe aberto: o foco volta ao último nome aberto', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    await userEvent.click(
+      within(await group('Populares')).getByRole('button', { name: 'Mod Menu' }),
+    );
+    const last = within(await group('Atualizados recentemente')).getByRole('button', {
+      name: 'AppleSkin',
+    });
+    await userEvent.click(last);
+    const detail = await screen.findByRole('complementary', {
+      name: 'Pré-visualização: AppleSkin',
+    });
+    expect(document.activeElement).toBe(
+      within(detail).getByRole('heading', { level: 2, name: 'AppleSkin' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar os detalhes' }));
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('o detalhe aberto por um link colado não tira o foco do campo; fechar devolve a ele', async () => {
+    const { url } = setup({
+      add_link_modrinth: () => ({
+        projectId: 'mOgUt4GM',
+        title: 'Mod Menu',
+        kind: 'mod',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    const field = screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' });
+    await userEvent.click(field);
+    await userEvent.paste('https://modrinth.com/mod/modmenu');
+    await screen.findByRole('complementary', { name: 'Pré-visualização: Mod Menu' });
+    expect(document.activeElement).toBe(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar os detalhes' }));
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('releitura do início com erro: as listas ficam, com o erro junto', async () => {
+    let offline = false;
+    const { url, backend } = setup({
+      discover_home: () =>
+        offline
+          ? ipcError(
+              makeAppError(
+                { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+                { params: { source: 'Modrinth' }, retryable: true },
+              ),
+            )
+          : makeHome(),
+    });
+    await openAdd(url);
+    await group('Populares');
+    offline = true;
+    await backend.emit('pack-changed', {
+      packId: url.split('/').at(-1),
+      areas: ['inventory'],
+      external: true,
+    });
+    expect(await screen.findByText('Não foi possível montar o início agora.')).toBeDefined();
+    expect(namesIn(await group('Populares'))).toEqual(['Sodium', 'Mod Menu']);
+    offline = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Não foi possível montar o início agora.')).toBeNull();
+    });
+  });
+
   it('"Kits de desempenho" (P1-18) no início de mods: "Adicionar kit" abre o diálogo de dependências', async () => {
     const { url, backend } = setup({
       kits_list: () => [FABRIC_KIT],
@@ -299,6 +389,57 @@ describe('início da descoberta', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
     expect(namesIn(await group('Resultados'))).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+  });
+
+  it('a ordem por nome sai quando você pede outra ordem, mesmo com a busca já guardada', async () => {
+    const { url, backend } = setup({
+      search_projects: (args) =>
+        makePage(
+          (args.request as SearchRequest).sort === 'downloads'
+            ? [SODIUM, MODMENU, APPLESKIN]
+            : [MODMENU, APPLESKIN, SODIUM],
+        ),
+    });
+    const header = (name: string) => screen.getByRole('columnheader', { name });
+    const results = async () => namesIn(await group('Resultados para “map”'));
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    // Clicar de novo volta à relevância: as duas ordens já estão guardadas.
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    const searches = backend.callsOf('search_projects').length;
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    expect(await results()).toEqual(['AppleSkin', 'Mod Menu', 'Sodium']);
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    expect(header('Downloads').getAttribute('aria-sort')).toBe('descending');
+    expect(header('Nome').getAttribute('aria-sort')).toBeNull();
+
+    // Com o nome por cima dos downloads, só a coluna Nome leva a seta; clicar em Downloads
+    // volta aos downloads (e não à relevância).
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    expect(header('Nome').getAttribute('aria-sort')).toBe('ascending');
+    expect(header('Downloads').getAttribute('aria-sort')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    expect(header('Downloads').getAttribute('aria-sort')).toBe('descending');
+
+    // A ordem escolhida nos Cartões também vale na volta à Lista.
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Cartões' }));
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Ordenar' }),
+      'Mais relevantes',
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    expect(header('Nome').getAttribute('aria-sort')).toBeNull();
+    // Tudo isso sem pedir nada de novo às fontes.
+    expect(backend.callsOf('search_projects')).toHaveLength(searches);
   });
 
   it('escolher a categoria Tecnologia filtra a busca; "Todas" volta ao início', async () => {
@@ -398,6 +539,67 @@ describe('início da descoberta', () => {
     expect(
       within(filters).getByRole('radio', { name: 'Qualquer' }).getAttribute('aria-checked'),
     ).toBe('true');
+  });
+
+  it('Limpar também desfaz a ordem: depois de "Ver todos", o início volta', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('button', { name: 'Ver todos os populares' }));
+    await group('Resultados');
+    const filters = screen.getByRole('complementary', { name: 'Filtros' });
+    const clear = within(filters).getByRole<HTMLButtonElement>('button', { name: 'Limpar' });
+    expect(clear.disabled).toBe(false);
+    await userEvent.click(clear);
+    expect(await group('Populares')).toBeDefined();
+    expect(clear.disabled).toBe(true);
+  });
+
+  it('o filtro Fonte continua à vista depois de escolher uma loja só, e volta às duas', async () => {
+    const { url, backend } = setup({
+      search_projects: (args) => {
+        const { source = 'all' } = args.request as SearchRequest;
+        // Como no backend: a página só cita as fontes que o filtro deixou consultar.
+        return makePage([MODMENU, APPLESKIN], {
+          sources: source === 'all' ? ['modrinth', 'curseforge'] : [source],
+        });
+      },
+    });
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    await group('Resultados para “map”');
+    const source = () => screen.getByRole('radiogroup', { name: 'Fonte' });
+    await userEvent.click(within(source()).getByRole('radio', { name: 'Modrinth' }));
+    await waitFor(() => {
+      expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+        source: 'modrinth',
+      });
+    });
+    await group('Resultados para “map”');
+    const modrinth = within(source()).getByRole('radio', { name: 'Modrinth' });
+    expect(modrinth.getAttribute('aria-checked')).toBe('true');
+    // Trocar direto de uma loja para a outra, sem passar pelo Limpar.
+    await userEvent.click(within(source()).getByRole('radio', { name: 'CurseForge' }));
+    await waitFor(() => {
+      expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+        source: 'curseforge',
+      });
+    });
+    await userEvent.click(within(source()).getByRole('radio', { name: 'As duas' }));
+    expect(
+      within(source()).getByRole('radio', { name: 'As duas' }).getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it('sem a CurseForge ligada, o filtro Fonte não aparece', async () => {
+    const { url } = setup({
+      discover_categories: () =>
+        CATEGORIES.map((category) => ({ ...category, sources: ['modrinth' as const] })),
+    });
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    await group('Resultados para “map”');
+    await screen.findByRole('button', { name: 'Tecnologia' });
+    expect(screen.queryByRole('radiogroup', { name: 'Fonte' })).toBeNull();
   });
 
   it('fonte fora do ar no início: aviso com "Tentar de novo" que refaz o início', async () => {

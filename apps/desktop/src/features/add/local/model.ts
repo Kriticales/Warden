@@ -4,6 +4,7 @@
  */
 import type { AppError, FileReport, HashMatch, ProjectKind } from '../../../lib/ipc/bindings';
 import { loaderName } from '../../packs/lib/pack-list';
+import { refKey } from '../common/model';
 
 /** "Fabric", "Fabric e Quilt", "Forge, NeoForge e Fabric". */
 export function loaderList(keys: readonly string[]): string {
@@ -18,6 +19,18 @@ export function loaderList(keys: readonly string[]): string {
  */
 export function referenceMatch(report: FileReport): HashMatch | null {
   return report.matches.find((found) => found.kind !== null) ?? null;
+}
+
+/**
+ * O caminho no pack do projeto achado, se ele entrou como referência enquanto a lista está aberta
+ * (`references`: chave do projeto → caminho).
+ */
+export function referencePath(
+  report: FileReport,
+  references: ReadonlyMap<string, string>,
+): string | null {
+  const match = referenceMatch(report);
+  return match === null ? null : (references.get(refKey(match)) ?? null);
 }
 
 /** O tipo inicial do seletor: o do conteúdo, o do achado ou mod. */

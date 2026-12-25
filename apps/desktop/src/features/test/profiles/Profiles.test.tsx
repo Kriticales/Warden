@@ -11,8 +11,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { OptionalChoice, PackRow, TestProfilesView } from '../../../lib/ipc/bindings';
 import { axeComponent, axePage } from '../../../test/axe';
-import type { Handler } from '../../../test/backend';
+import { ipcError, type Handler } from '../../../test/backend';
+import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
+import { makeTestSettingsView } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
 import { useTestStore } from '../store';
 import { makeGame } from '../test.fixtures';
@@ -63,6 +65,8 @@ async function openSettings(user: ReturnType<typeof userEvent.setup>) {
 function hiddenHeader() {
   return screen.getByRole('banner', { name: 'Pack aberto', hidden: true });
 }
+
+const MISSING = 'Este pack ainda não tem instância de teste. Clique em Testar para criá-la.';
 
 const WEAK = makeProfile('perfil-1', 'PC fraco (4 GB)', { memory: { mode: 'fixed', mb: 4096 } });
 
@@ -145,6 +149,44 @@ describe('perfis no menu ▾ e no botão Testar (CA-T11-04)', () => {
       });
     });
     expect(await within(header()).findByRole('button', { name: 'Testar' })).toBeDefined();
+  });
+
+  it('a troca de perfil falha: o aviso aparece, mesmo com o menu já fechado', async () => {
+    const { user } = await openPack({
+      profiles: makeProfilesView({ profiles: [makeProfile('default', ''), WEAK] }),
+      handlers: {
+        test_profile_select: () =>
+          ipcError(makeAppError({ domain: 'app', code: 'TEST_INSTANCE_MISSING' })),
+      },
+    });
+    const menu = await openMenu(user);
+    await user.click(await within(menu).findByRole('menuitemradio', { name: /PC fraco/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+    expect(await screen.findAllByText(MISSING)).toHaveLength(1);
+  });
+
+  it('abrir a pasta da instância falha: o aviso aparece, mesmo com o menu já fechado', async () => {
+    const { user } = await openPack({
+      handlers: {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+        instance_reveal_folder: () =>
+          ipcError(makeAppError({ domain: 'app', code: 'TEST_INSTANCE_MISSING' })),
+      },
+    });
+    const menu = await openMenu(user);
+    const item = await within(menu).findByRole('menuitem', {
+      name: /Abrir pasta da instância de teste/,
+    });
+    await waitFor(() => {
+      expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    });
+    await user.click(item);
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+    expect(await screen.findAllByText(MISSING)).toHaveLength(1);
   });
 });
 

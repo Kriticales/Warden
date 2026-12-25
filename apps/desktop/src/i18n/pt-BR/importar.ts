@@ -95,7 +95,7 @@ export const importar = {
   motivoRevisar: {
     unknownSide: 'lado desconhecido no modpack: entra como Cliente e servidor',
     optional: 'opcional no modpack: entra opcional e marcado',
-    optionalDisabled: 'opcional desligado no modpack: entra opcional e desmarcado',
+    optionalDisabled: 'desligado na origem: entra opcional e desmarcado',
     clientOverride: 'veio de client-overrides/: entra para todos, porque o packwiz não separa',
   },
   lixo: {
@@ -147,7 +147,7 @@ export const importar = {
     motivo: {
       unknownSide: 'lado desconhecido no modpack: entrou como Cliente e servidor',
       optional: 'opcional no modpack: entrou opcional e marcado',
-      optionalDisabled: 'opcional desligado no modpack: entrou opcional e desmarcado',
+      optionalDisabled: 'desligado na origem: entrou opcional e desmarcado',
       clientOverride: 'veio de client-overrides/: entrou para todos, porque o packwiz não separa',
       localFile: 'ficou como arquivo local: confira se a licença permite levá-lo no pack',
     },

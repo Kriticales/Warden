@@ -4,6 +4,7 @@
  *
  * - CA-T12-06 (componente): a busca espera a última tecla, mostra "N resultados em M arquivos"
  *   agrupados por arquivo com os trechos destacados, e clicar abre o arquivo na linha da chave;
+ * - no modo Formulário, clicar num resultado leva ao campo da chave (ui-configs-9);
  * - leitura em andamento, sem resultado, instância que não existe, erro, filtro "Só deste mod",
  *   resultados cortados, Esc e Limpar busca;
  * - dados sempre atuais: o `config-index-changed` e o `pack-changed` de uma edição por fora
@@ -13,9 +14,10 @@
 import { EditorView } from '@codemirror/view';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
+  ConfigForm,
   ConfigSearchGroup,
   ConfigSearchHit,
   ConfigSearchResponse,
@@ -28,6 +30,7 @@ import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
+import { setEditorMode } from '../form/model';
 
 const CREATE = 'config/create-common.toml';
 const CREATE_TEXT = '# Create\n[worldgen]\n\t#Desliga perto do spawn\n\tdisableWorldGen = false\n';
@@ -82,6 +85,32 @@ const GROUPS: ConfigSearchGroup[] = [
     total: 1,
   },
 ];
+
+/** O formulário de um texto `chave = valor`, um campo por linha. */
+function formOf(text: string): ConfigForm {
+  return {
+    availability: { kind: 'ready' },
+    items: text.split('\n').flatMap((line, index) => {
+      const [, key, value] = /^\s*(\w+) = (.*)$/.exec(line) ?? [];
+      if (key === undefined || value === undefined) return [];
+      return {
+        kind: 'field' as const,
+        path: [key],
+        key,
+        line: index + 1,
+        value: { type: 'string' as const, value },
+        control: { type: 'text' as const },
+        confidence: 'high' as const,
+        description: null,
+        range: null,
+        default: null,
+        defaultState: 'unknown' as const,
+        outOfRange: false,
+        label: null,
+      };
+    }),
+  };
+}
 
 interface Options {
   /** Resposta de `config_search` para cada busca (a vazia só prepara). */
@@ -145,6 +174,7 @@ function openConfigs(path = '', options: Options = {}) {
           modifiedAtMs: 1,
         };
       },
+      config_form: (args) => formOf(args.text as string),
       config_search: (args) => (options.answer ?? defaultAnswer)(args),
     },
   });
@@ -211,6 +241,98 @@ describe('Buscar em todas as configs (C-05)', () => {
     const again = await screen.findByRole('region', { name: SUPP });
     await user.click(within(again).getByRole('button', { name: /jar_spawn_rate/ }));
     await screen.findByText(/linha 3, coluna 1/);
+  });
+
+  it('dois resultados seguidos do mesmo arquivo: cada clique leva à linha dele', async () => {
+    const user = userEvent.setup();
+    openConfigs();
+    await user.type(await searchBox(), 'spawn');
+    await user.click(await screen.findByRole('button', { name: /bird_spawn/ }));
+    await screen.findByText(/linha 1, coluna 1/);
+    await user.click(await searchBox());
+    await user.click(await screen.findByRole('button', { name: /jar_spawn_rate/ }));
+    await screen.findByText(/linha 3, coluna 1/);
+    // O mesmo resultado outra vez, com o cursor em outro lugar.
+    const view = await editorView();
+    act(() => {
+      view.dispatch({ selection: { anchor: 0 } });
+    });
+    await screen.findByText(/linha 1, coluna 1/);
+    await user.click(await searchBox());
+    await user.click(await screen.findByRole('button', { name: /jar_spawn_rate/ }));
+    await screen.findByText(/linha 3, coluna 1/);
+  });
+
+  describe('no modo Formulário', () => {
+    const scrolled: Element[] = [];
+    beforeEach(() => {
+      scrolled.length = 0;
+      setEditorMode('form');
+      // O jsdom não tem `scrollIntoView`.
+      Object.assign(Element.prototype, {
+        scrollIntoView(this: Element) {
+          scrolled.push(this);
+        },
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      setEditorMode('text');
+    });
+
+    async function openResult(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+      await user.click(await searchBox());
+      await user.click(await screen.findByRole('button', { name }));
+    }
+    async function focusOn(name: string) {
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute('aria-label')).toBe(name);
+      });
+      expect(scrolled.at(-1)?.contains(document.activeElement)).toBe(true);
+    }
+
+    it('clicar num resultado leva ao campo da chave, uma vez por clique', async () => {
+      const user = userEvent.setup();
+      const { backend, url, disk } = openConfigs();
+      await user.type(await searchBox(), 'spawn');
+      await openResult(user, /disableWorldGen/);
+      await focusOn('disableWorldGen');
+      expect(screen.getByRole('radio', { name: 'Formulário' }).getAttribute('aria-checked')).toBe(
+        'true',
+      );
+
+      // Outro arquivo, e outro resultado do mesmo arquivo.
+      await openResult(user, /bird_spawn/);
+      await focusOn('bird_spawn');
+      await openResult(user, /jar_spawn_rate/);
+      await focusOn('jar_spawn_rate');
+      expect(scrolled).toHaveLength(3);
+
+      // O arquivo relido depois de uma edição por fora não puxa o foco de volta.
+      const box = await searchBox();
+      await user.click(box);
+      disk[SUPP] = `${SUPP_TEXT}novo = 1\n`;
+      await act(async () => {
+        await backend.emit('pack-changed', { packId: url.split('/').at(-1) ?? '', areas: [] });
+      });
+      await screen.findByRole('textbox', { name: 'novo', hidden: true });
+      expect(document.activeElement).toBe(box);
+      expect(scrolled).toHaveLength(3);
+    });
+
+    it('um filtro do formulário que esconde a chave é limpo', async () => {
+      const user = userEvent.setup();
+      openConfigs(`?arquivo=${SUPP}`);
+      const filter = await screen.findByRole('searchbox', { name: 'Buscar neste arquivo' });
+      await user.type(filter, 'other');
+      await waitFor(() => {
+        expect(screen.queryByRole('textbox', { name: 'jar_spawn_rate' })).toBeNull();
+      });
+      await user.type(await searchBox(), 'spawn');
+      await openResult(user, /jar_spawn_rate/);
+      await focusOn('jar_spawn_rate');
+      expect(filter).toHaveProperty('value', '');
+    });
   });
 
   it('mostra a leitura em andamento e busca de novo até o índice ficar pronto', async () => {

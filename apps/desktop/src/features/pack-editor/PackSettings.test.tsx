@@ -1,17 +1,23 @@
 /**
  * Informações do pack e Ajustes do teste neste computador (T11), abertos pelo cabeçalho.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { JavaChoice } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { deferred } from '../../test/backend';
+import { deferred, type Handler } from '../../test/backend';
 import { renderApp } from '../../test/render';
-import { DECISIONS, makeChoice, makeMeta } from './editor.fixtures';
+import { DECISIONS, makeChoice, makeMeta, makeTestSettingsView } from './editor.fixtures';
 import { makeProfilesView } from '../test/profiles/profiles.fixtures';
+import { useTestStore } from '../test/store';
+import { makeGame } from '../test/test.fixtures';
 import { editorBackend } from './testing';
+
+afterEach(() => {
+  useTestStore.setState({ game: null, runs: {}, packChanged: {} });
+});
 
 async function openPack(url: string) {
   renderApp(url);
@@ -142,12 +148,17 @@ describe('Informações do pack (T11)', () => {
 });
 
 /** Abre Ajustes do teste pelo menu ▾ do Testar. */
-async function openTestSettings(choice: JavaChoice, pack: Record<string, unknown> = {}) {
+async function openTestSettings(
+  choice: JavaChoice,
+  pack: Record<string, unknown> = {},
+  handlers: Record<string, Handler> = {},
+) {
   const setup = editorBackend({
     pack,
     handlers: {
       java_choice: () => choice,
       test_profiles_save: () => makeProfilesView(),
+      ...handlers,
     },
   });
   await openPack(setup.url);
@@ -234,5 +245,96 @@ describe('Ajustes do teste neste computador (T11)', () => {
       ],
     });
     expect(await screen.findByText('Ajustes do teste salvos.')).toBeDefined();
+  });
+
+  it.each([
+    ['o teste em preparação', 'preparing'],
+    ['o jogo aberto', 'running'],
+    ['a busca do culpado', 'bisecting'],
+  ] as const)(
+    '"Recriar instância de teste…" fica bloqueado com %s e volta quando o jogo fecha',
+    async (_when, state) => {
+      const { backend, row, dialog } = await openTestSettings(
+        makeChoice(DECISIONS.forge1201),
+        {},
+        {
+          pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+        },
+      );
+      const button = () =>
+        within(dialog).getByRole<HTMLButtonElement>('button', {
+          name: 'Recriar instância de teste…',
+        });
+      expect(button().disabled).toBe(false);
+      expect(within(dialog).queryByText('Feche o jogo antes')).toBeNull();
+
+      await act(async () => {
+        await backend.emit('game-state', makeGame(row.id, state));
+      });
+      await waitFor(() => {
+        expect(button().disabled).toBe(true);
+      });
+      expect(within(dialog).getByText('Feche o jogo antes')).toBeDefined();
+      expect(await axePage(document.body)).toHaveNoViolations();
+
+      await act(async () => {
+        await backend.emit('game-state', makeGame(row.id, 'exited'));
+      });
+      await waitFor(() => {
+        expect(button().disabled).toBe(false);
+      });
+    },
+  );
+
+  it('o jogo de outro pack não bloqueia "Recriar instância de teste…"', async () => {
+    const { backend, dialog } = await openTestSettings(
+      makeChoice(DECISIONS.forge1201),
+      {},
+      {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+      },
+    );
+    await act(async () => {
+      await backend.emit('game-state', makeGame('outro-pack', 'running'));
+    });
+    expect(useTestStore.getState().game?.packId).toBe('outro-pack');
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>('button', {
+        name: 'Recriar instância de teste…',
+      }).disabled,
+    ).toBe(false);
+  });
+
+  it('sem instância, "Feche o jogo antes" não aparece: não há o que recriar', async () => {
+    const { backend, row, dialog } = await openTestSettings(makeChoice(DECISIONS.forge1201));
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'preparing'));
+    });
+    expect(useTestStore.getState().game?.packId).toBe(row.id);
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', {
+      name: 'Recriar instância de teste…',
+    });
+    expect(within(dialog).getByText('A instância é criada no primeiro teste.')).toBeDefined();
+    expect(button.disabled).toBe(true);
+    expect(within(dialog).queryByText('Feche o jogo antes')).toBeNull();
+    expect(button.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('"Recriar instância de teste…" avisa tudo o que some com a instância', async () => {
+    const { dialog, user } = await openTestSettings(
+      makeChoice(DECISIONS.forge1201),
+      {},
+      {
+        pack_test_settings_get: () => makeTestSettingsView({ instanceExists: true }),
+      },
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Recriar instância de teste…' }));
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Recriar a instância de teste?',
+    });
+    expect(confirm.textContent).toContain('o histórico de testes e travamentos');
+    expect(confirm.textContent).toContain('a escolha dos mods opcionais');
+    expect(confirm.textContent).toContain('o mundo do teste com servidor');
+    expect(confirm.textContent).toContain('a busca do culpado pausada');
   });
 });

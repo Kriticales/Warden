@@ -19,16 +19,19 @@ mod servidor;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use common::{TestPack, at, identity};
 use servidor::{FakeGithub, LOGIN, PushFault, TOKEN};
 use sha2::{Digest as _, Sha256};
 use warden_core::{CancellationToken, DomainError as _};
+use warden_http::HttpConfig;
 use warden_packwiz::{PackIndex, PackManifest, Side};
-use warden_versioning::github::{GithubPermission, RepoRef};
+use warden_versioning::github::{GithubPermission, RepoRef, http_config};
 use warden_versioning::publish::{
-    GITATTRIBUTES, PublishRequest, PublishTree, ReplaceRemote, publish, remote_status,
-    retry_release,
+    GITATTRIBUTES, PublishRequest, PublishTree, ReadyPublication, ReplaceRemote, create_release,
+    prepare, publish, read_remote, record_publication, record_release, remote_status,
+    retry_release, send,
 };
 use warden_versioning::{Error, FileNames, PackRepo, SaveVersion, Snapshot, changelog};
 
@@ -116,6 +119,49 @@ impl Ctx {
 
     fn repo(&self) -> PackRepo {
         PackRepo::open(&self.pack.root).unwrap()
+    }
+
+    /// As duas primeiras etapas da publicação: lê o GitHub e monta commit e tag.
+    async fn prepared(&self, version: &str, notes: &str) -> Result<ReadyPublication, Error> {
+        let remote = read_remote(
+            &self.github.client(),
+            &self.repo_ref,
+            &CancellationToken::new(),
+        )
+        .await?;
+        let tree = tree_of(&self.repo(), version);
+        let id = identity();
+        let request = PublishRequest {
+            version,
+            tree: &tree,
+            notes,
+            pack_name: "Vale Sereno",
+            identity: &id,
+            when: at(500),
+        };
+        prepare(&self.pack.root, &remote, &request, None)
+    }
+
+    /// Todas as referências do histórico local (inclusive as do Warden): nome → id.
+    fn local_refs(&self) -> BTreeMap<String, String> {
+        let repo = git2::Repository::open(&self.pack.root).unwrap();
+        let references = repo.references().unwrap();
+        references
+            .map(|reference| {
+                let reference = reference.unwrap();
+                let id = reference.resolve().unwrap().target().unwrap();
+                (reference.name().unwrap().to_owned(), id.to_string())
+            })
+            .collect()
+    }
+
+    /// Pedidos que o servidor recebeu até agora, como "MÉTODO caminho".
+    async fn requests(&self) -> Vec<String> {
+        let received = self.github.server.received_requests().await.unwrap();
+        received
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
     }
 
     async fn publish(
@@ -800,4 +846,216 @@ async fn arquivo_da_ultima_publicacao_lido_da_linha_local() {
     );
     assert_eq!(ctx.repo().published_file("nada.toml").unwrap(), None);
     assert_eq!(ctx.repo().published_file("config").unwrap(), None);
+}
+
+/// O relógio do `read_timeout` corre durante todo o envio e o processamento no servidor: ele
+/// não pode cortar a publicação antes do tempo total do envio (versioning-1, t-rede-1).
+#[tokio::test]
+async fn envio_demorado_nao_e_cortado_pelo_tempo_sem_receber_dados() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    ctx.github.state.lock().unwrap().push_delay = Duration::from_millis(1500);
+    let config = HttpConfig {
+        read_timeout: Duration::from_millis(200),
+        ..HttpConfig::default()
+    };
+    // As chamadas curtas da API continuam limitadas pelo tempo total delas.
+    assert_eq!(
+        http_config(config.clone()).request_timeout,
+        config.request_timeout
+    );
+
+    let tree = tree_of(&ctx.repo(), "1.0.0");
+    let published = publish(
+        &ctx.github.client_from(config, TOKEN),
+        &ctx.pack.root,
+        &ctx.repo_ref,
+        &PublishRequest {
+            version: "1.0.0",
+            tree: &tree,
+            notes: "Primeira versão.",
+            pack_name: "Vale Sereno",
+            identity: &identity(),
+            when: at(500),
+        },
+        None,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(published.is_ok(), "{published:?}");
+    assert!(
+        ctx.github
+            .refs(&ctx.repo_ref)
+            .contains_key("refs/tags/v1.0.0")
+    );
+}
+
+/// As etapas locais não usam a rede e as de rede não mudam o histórico: é o que deixa o app
+/// soltar a trava do pack durante a rede (f-versoes-exportar-2).
+#[tokio::test]
+async fn cada_etapa_usa_so_a_rede_ou_so_o_historico() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    let client = ctx.github.client();
+    let root = &ctx.pack.root;
+    let before = ctx.local_refs();
+
+    let ready = ctx.prepared("1.0.0", "Notas.").await.unwrap();
+    assert_eq!(ctx.local_refs(), before, "preparar só grava objetos");
+    assert_eq!(
+        ctx.requests().await,
+        ["GET /git/dono-teste/vale-sereno.git/info/refs"],
+        "só a leitura das referências foi à rede"
+    );
+    let publication = ready.publication();
+    let git = git2::Repository::open(root).unwrap();
+    assert!(git.find_commit(publication.commit).is_ok());
+    assert!(git.find_tag(publication.tag).is_ok());
+
+    send(&client, &ready, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(ctx.local_refs(), before, "enviar não muda o histórico");
+    let remote = ctx.github.refs(&ctx.repo_ref);
+    assert_eq!(
+        remote["refs/heads/main"],
+        ready.publication().commit.to_string()
+    );
+    assert_eq!(
+        remote["refs/tags/v1.0.0"],
+        ready.publication().tag.to_string()
+    );
+
+    let requests = ctx.requests().await;
+    record_publication(root, &ready).unwrap();
+    assert_eq!(ctx.requests().await, requests, "registrar não usa a rede");
+    let recorded = ctx.local_refs();
+    assert!(ctx.repo().published_versions().unwrap()[0].release_pending);
+
+    let release = create_release(&client, &ready).await.unwrap();
+    assert_eq!(
+        ctx.local_refs(),
+        recorded,
+        "criar a Release não muda o histórico"
+    );
+
+    let requests = ctx.requests().await;
+    record_release(root, &ready.publication().version).unwrap();
+    assert_eq!(ctx.requests().await, requests, "registrar não usa a rede");
+    assert!(!ctx.repo().published_versions().unwrap()[0].release_pending);
+    let published = ready.into_published(&client, release);
+    assert_eq!(published.version, "1.0.0");
+    assert_eq!(published.notes, "Notas.");
+    assert_eq!(published.release.id, 1000);
+    assert_eq!(
+        published.pack_link,
+        client.endpoints().pack_link(&ctx.repo_ref)
+    );
+}
+
+/// O app fechou depois do envio e antes do registro: a tentativa seguinte reconhece a
+/// publicação que já está no GitHub e só a registra.
+#[tokio::test]
+async fn queda_entre_o_envio_e_o_registro_e_recuperada_sem_enviar_de_novo() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    let ready = ctx.prepared("1.0.0", "Notas.").await.unwrap();
+    send(&ctx.github.client(), &ready, &CancellationToken::new())
+        .await
+        .unwrap();
+    drop(ready);
+    assert!(!ctx.repo().versions().unwrap()[0].is_published);
+    let refs = ctx.github.refs(&ctx.repo_ref);
+
+    let published = ctx.publish("1.0.0", "Outras notas.").await.unwrap();
+    assert_eq!(published.notes, "Notas.", "as notas que já foram enviadas");
+    assert_eq!(ctx.github.refs(&ctx.repo_ref), refs);
+    let sent = ctx
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.ends_with("/git-receive-pack"))
+        .count();
+    assert_eq!(sent, 1, "nada enviado de novo");
+    let versions = ctx.repo().published_versions().unwrap();
+    assert_eq!(versions.len(), 1);
+    assert!(!versions[0].release_pending);
+    assert_eq!(
+        ctx.repo().publish_line_tip().unwrap().unwrap().to_string(),
+        refs["refs/heads/main"]
+    );
+}
+
+/// O GitHub mudou entre a leitura das referências e o envio, com as etapas separadas: a troca
+/// protegida recusa, e as referências lidas antes continuam comparáveis com qualquer ponta.
+#[tokio::test]
+async fn etapas_separadas_mantem_a_troca_protegida_e_a_comparacao() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    ctx.publish("1.0.0", "").await.unwrap();
+    ctx.pack.write("config/a.toml", b"a = 2\n");
+    save(&ctx.repo(), &ctx.pack, "1.1.0", 20, true);
+
+    let client = ctx.github.client();
+    let cancel = CancellationToken::new();
+    let remote = read_remote(&client, &ctx.repo_ref, &cancel).await.unwrap();
+    let tip = ctx.repo().publish_line_tip().unwrap();
+    assert!(remote.status(tip).in_sync);
+    let other = remote.status(None);
+    assert!(!other.in_sync);
+    assert_eq!(other.remote_main, tip.map(|oid| oid.to_string()));
+
+    let ready = ctx.prepared("1.1.0", "").await.unwrap();
+    let before = ctx.local_refs();
+    // Cancelar depois de preparar: nada vai ao GitHub.
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let error = send(&client, &ready, &cancelled).await.unwrap_err();
+    assert!(
+        matches!(error, Error::Core(warden_core::CoreError::Cancelled)),
+        "{error:?}"
+    );
+    assert!(
+        !ctx.github
+            .refs(&ctx.repo_ref)
+            .contains_key("refs/tags/v1.1.0")
+    );
+
+    ctx.github.state.lock().unwrap().next_push = Some(PushFault::RaceMain);
+    let error = send(&client, &ready, &cancel).await.unwrap_err();
+    assert!(matches!(error, Error::RemoteDiverged { .. }), "{error:?}");
+    assert_eq!(ctx.local_refs(), before);
+    let error = ctx.prepared("1.1.0", "").await.unwrap_err();
+    assert!(matches!(error, Error::RemoteDiverged { .. }), "{error:?}");
+}
+
+/// A Release que falha ao publicar vira "Release pendente"; em "Tentar de novo", o erro do
+/// GitHub sai como veio.
+#[tokio::test]
+async fn erro_da_release_ao_publicar_e_ao_tentar_de_novo() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    let client = ctx.github.client();
+    let ready = ctx.prepared("1.0.0", "").await.unwrap();
+    send(&client, &ready, &CancellationToken::new())
+        .await
+        .unwrap();
+    record_publication(&ctx.pack.root, &ready).unwrap();
+
+    ctx.github.state.lock().unwrap().fail_releases = 1;
+    let error = create_release(&client, &ready).await.unwrap_err();
+    assert!(matches!(error, Error::ReleasePending { .. }), "{error:?}");
+    assert_eq!(error.params()["version"], "1.0.0");
+    ctx.github.state.lock().unwrap().fail_releases = 1;
+    let error = retry_release(&client, &ctx.pack.root, &ctx.repo_ref, "1.0.0")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::GithubFailed { .. }), "{error:?}");
+    assert!(ctx.repo().published_versions().unwrap()[0].release_pending);
 }

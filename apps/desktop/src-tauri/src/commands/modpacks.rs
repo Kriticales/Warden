@@ -124,7 +124,7 @@ async fn read_contents(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -183,7 +183,7 @@ mod tests {
     }
 
     /// Um pack 1.20.1 vazio registrado no estado.
-    fn register_pack(state: &AppState, dir: &std::path::Path) -> PackId {
+    pub(crate) fn register_pack(state: &AppState, dir: &std::path::Path) -> PackId {
         let root = dir.join("pack");
         std::fs::create_dir_all(&root).unwrap();
         let manifest = warden_packwiz::PackManifest::new("Vale", "1.20.1");

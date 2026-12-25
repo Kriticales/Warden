@@ -212,7 +212,11 @@ function TestMenu({ packId, pack, openTest, openDialog }: TestMenuProps) {
   const game = useGame();
   const sessions = useTestSessions(packId);
   const settings = useTestSettings(packId);
-  const reveal = useRevealInstance(packId);
+  const reveal = useRevealInstance(packId, {
+    onError: (error) => {
+      showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
+    },
+  });
   const context: TestMenuContext = {
     packId,
     pack,
@@ -222,11 +226,7 @@ function TestMenu({ packId, pack, openTest, openDialog }: TestMenuProps) {
     openTest,
     openDialog,
     revealInstance: () => {
-      reveal.mutate(undefined, {
-        onError: (error) => {
-          showToast({ kind: 'danger', title: appErrorMessage(toAppError(error)) });
-        },
-      });
+      reveal.mutate();
     },
   };
   const groups = TEST_MENU_GROUPS.map((group) => ({

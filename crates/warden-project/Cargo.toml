@@ -29,6 +29,7 @@ toml.workspace = true
 toml_edit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 async-trait.workspace = true
+futures-util.workspace = true
 unicode-normalization.workspace = true
 tracing.workspace = true
 url.workspace = true
@@ -40,6 +41,7 @@ criterion.workspace = true
 wiremock.workspace = true
 warden-core = { workspace = true, features = ["fault-injection"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
 git2.workspace = true
 warden-diagnostics.workspace = true
 

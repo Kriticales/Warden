@@ -78,7 +78,8 @@ export function ConsentDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        // A conversa já está sendo enviada: o erro, se houver, aparece aqui.
+        if (!open && !starting) onClose();
       }}
     >
       <DialogContent
@@ -93,7 +94,9 @@ export function ConsentDialog({
         footer={
           <>
             <DialogClose asChild>
-              <Button variant="ghost">{t('consentimento.cancelar')}</Button>
+              <Button variant="ghost" disabled={starting}>
+                {t('consentimento.cancelar')}
+              </Button>
             </DialogClose>
             <Button
               variant="primary"

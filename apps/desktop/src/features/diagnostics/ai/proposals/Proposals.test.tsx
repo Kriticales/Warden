@@ -11,12 +11,20 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { Proposal, ProposalReview, ToolStep } from '../../../../lib/ipc/bindings';
+import type {
+  AiConversationView,
+  Inventory,
+  Proposal,
+  ProposalApplied,
+  ProposalReview,
+  ToolStep,
+} from '../../../../lib/ipc/bindings';
 import { axePage } from '../../../../test/axe';
-import { ipcError, type Handler } from '../../../../test/backend';
+import { deferred, ipcError, type Handler } from '../../../../test/backend';
 import { makeAppError } from '../../../../test/factories';
 import { renderApp } from '../../../../test/render';
 import { makePlan } from '../../../bisect/bisect.fixtures';
+import { makeInventory } from '../../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../../pack-editor/testing';
 import { fakeAiHandlers } from '../../../settings/ai/testing';
 import { CONVERSATION_ID, makeSummary, makeTurn, makeView } from '../ai.fixtures';
@@ -125,6 +133,38 @@ function setup(proposals: Proposal[], handlers: Record<string, Handler> = {}) {
   });
 }
 
+const APPLIED: Proposal = makeProposal({
+  state: { state: 'applied', atMs: Date.UTC(2026, 9, 3, 21, 20), safetyPoint: 'ponto' },
+});
+const DISCARDED: Proposal = makeProposal({
+  state: { state: 'discarded', atMs: Date.UTC(2026, 9, 3, 21, 20) },
+});
+
+/** O backend de verdade: a conversa relida depois da decisão traz a proposta já decidida. */
+function decidable(handlers: Record<string, Handler> = {}) {
+  let proposal = makeProposal();
+  return setup([proposal], {
+    ai_conversation_get: () => makeView({ proposals: [proposal] }),
+    ai_proposal_apply: () => {
+      proposal = APPLIED;
+      return { proposal, safetyPoint: 'ponto' };
+    },
+    ai_proposal_discard: () => {
+      proposal = DISCARDED;
+      return proposal;
+    },
+    ...handlers,
+  });
+}
+
+/** Abre o diálogo de Aplicar da proposta, com a diferença já na tela. */
+async function openApply(user: ReturnType<typeof userEvent.setup>, card: HTMLElement) {
+  await user.click(within(card).getByRole('button', { name: /^Aplicar a proposta/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Aplicar a proposta?' });
+  await within(dialog).findByText('config/create-common.toml');
+  return dialog;
+}
+
 async function openConversation(url: string) {
   renderApp(`${url}/ia/${CONVERSATION_ID}`);
   await screen.findByRole(
@@ -139,7 +179,7 @@ async function openConversation(url: string) {
 
 describe('Propostas do Sculk (D-14)', () => {
   it('CA-T14-12: nada muda até Aplicar; Aplicar mostra a diferença e grava o que foi mostrado; o pack é relido; axe', async () => {
-    const { backend, url } = setup([makeProposal()]);
+    const { backend, url } = decidable();
     const card = await openConversation(url);
     expect(
       within(card).getByText('Trens longos passam do limite e travam o servidor.'),
@@ -181,8 +221,127 @@ describe('Propostas do Sculk (D-14)', () => {
         expect(count).toBeGreaterThan(before[index] ?? 0);
       });
     });
-    expect(document.activeElement).toBe(apply);
+    // O botão que abriu sumiu com a decisão: o foco vai para o título do cartão.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
     expect(backend.callsOf('ai_proposal_discard')).toHaveLength(0);
+  });
+
+  it('enquanto aplica, Esc, X e Cancelar não fecham o diálogo; se a gravação falha, o erro aparece nele', async () => {
+    const applying = deferred<never>();
+    const { url } = decidable({ ai_proposal_apply: () => applying.promise });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    const dialog = await openApply(user, card);
+    await user.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    await within(dialog).findByRole('button', { name: 'Aplicando…' });
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Aplicar a proposta?' })).toBe(dialog);
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog', { name: 'Aplicar a proposta?' })).toBe(dialog);
+    const cancel = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancelar' });
+    expect(cancel.disabled).toBe(true);
+
+    applying.fail(makeAppError({ domain: 'ai', code: 'PROPOSAL_STALE' }));
+    expect(
+      await within(dialog).findByText(/O pack mudou desde que a diferença foi mostrada/),
+    ).toBeDefined();
+    // Terminou: dá para sair de novo.
+    await waitFor(() => {
+      expect(cancel.disabled).toBe(false);
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  it('depois de aplicar, a diferença da proposta já aplicada não é pedida de novo', async () => {
+    const applying = deferred<ProposalApplied>();
+    const reread = deferred<AiConversationView>();
+    let applied = false;
+    const { backend, url } = decidable({
+      ai_conversation_get: () =>
+        applied ? reread.promise : makeView({ proposals: [makeProposal()] }),
+      ai_proposal_review: () =>
+        applied ? ipcError(makeAppError({ domain: 'ai', code: 'PROPOSAL_STALE' })) : makeReview(),
+      ai_proposal_apply: () => applying.promise,
+    });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    const dialog = await openApply(user, card);
+    const reads = backend.callsOf('ai_conversation_get').length;
+    await user.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    await within(dialog).findByRole('button', { name: 'Aplicando…' });
+    applied = true;
+    applying.resolve({ proposal: APPLIED, safetyPoint: 'ponto' });
+    // O pack está sendo relido e o diálogo continua aberto, com a diferença que foi aplicada.
+    await waitFor(() => {
+      expect(backend.callsOf('ai_conversation_get').length).toBeGreaterThan(reads);
+    });
+    expect(within(dialog).getByText(/maxAssemblyLength = 256/)).toBeDefined();
+    expect(backend.callsOf('ai_proposal_review')).toHaveLength(1);
+    reread.resolve(makeView({ proposals: [APPLIED] }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(backend.callsOf('ai_proposal_review')).toHaveLength(1);
+  });
+
+  it('com a lista de Mods demorando, o aviso de aplicada aparece e o foco fica no título do cartão', async () => {
+    const inventory = deferred<Inventory>();
+    let slow = false;
+    const { url } = decidable({
+      inventory_list: () => (slow ? inventory.promise : makeInventory()),
+    });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    const dialog = await openApply(user, card);
+    slow = true;
+    await user.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    await within(card).findByText(/^Aplicada/);
+    expect(await screen.findAllByText('Proposta aplicada.')).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
+    inventory.resolve(makeInventory());
+  });
+
+  it('com a lista de conversas demorando, o aviso de descartada aparece e o foco fica no título do cartão', async () => {
+    const list = deferred<never[]>();
+    let slow = false;
+    const { url } = decidable({
+      ai_conversations_list: () => (slow ? list.promise : [makeSummary({ pendingProposals: 1 })]),
+    });
+    const card = await openConversation(url);
+    const user = userEvent.setup();
+    slow = true;
+    await user.click(within(card).getByRole('button', { name: /^Descartar a proposta/ }));
+    await within(card).findByText('Descartada');
+    expect(await screen.findAllByText('Proposta descartada.')).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(card).getByRole('heading', { level: 3 }));
+    });
+    list.resolve([]);
+  });
+
+  it('a proposta decidida por um evento, sem ação aqui, não puxa o foco', async () => {
+    let proposal = makeProposal();
+    const { backend, row, url } = setup([proposal], {
+      ai_conversation_get: () => makeView({ proposals: [proposal] }),
+    });
+    const card = await openConversation(url);
+    const focused = document.activeElement;
+    proposal = APPLIED;
+    await backend.emit('ai-conversation-updated', {
+      packId: row.id,
+      conversationId: CONVERSATION_ID,
+    });
+    await within(card).findByText(/^Aplicada/);
+    expect(document.activeElement).toBe(focused);
+    expect(screen.queryByText('Proposta aplicada.')).toBeNull();
   });
 
   it('Descartar não abre a diferença nem aplica', async () => {

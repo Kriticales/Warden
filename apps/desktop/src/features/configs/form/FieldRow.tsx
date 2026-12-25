@@ -3,15 +3,17 @@
  * à esquerda o rótulo do mod (quando o jar tem), a chave real, a descrição, a faixa e o padrão
  * (com "deduzido" quando veio de uma frase do comentário); à direita o controle do tipo.
  *
- * Texto e números são aplicados ao sair do campo ou com Enter; liga/desliga, opções e cor, na
- * hora. Número que não serve ou fora da faixa que o arquivo declara fica com o erro no próprio
- * campo e não é aplicado.
+ * Texto e números são aplicados ao sair do campo ou com Enter; liga/desliga e opções, na hora; cor,
+ * quando o seletor fecha (durante o arraste ela é só o rascunho). Número que não serve ou fora da
+ * faixa que o arquivo declara fica com o erro no próprio campo e não é aplicado. Enquanto o que está
+ * no campo não chegou ao texto do editor, a linha registra um rascunho ([`FieldDraft`]): é por ele
+ * que Ctrl+S, sair do arquivo e trocar de modo levam junto o valor que ainda está sendo digitado.
  *
  * Padrões (C-06, `./defaults/`): "padrão: X" com a origem (ou "padrão desconhecido"), a marca
  * "alterado", o erro do valor do arquivo fora da faixa e **Restaurar padrão**.
  */
 import { CircleAlert } from 'lucide-react';
-import { useId, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
@@ -29,9 +31,22 @@ import {
   type NumberProblem,
 } from './model';
 
+/** O que foi digitado num campo e ainda não está no texto do editor. */
+export interface FieldDraft {
+  /** Aplica o rascunho. `false` se o valor não serve (o erro aparece no campo). */
+  submit: () => boolean;
+  /** O nome do campo na tela. */
+  name: string;
+  /** Onde se digita. */
+  input: () => HTMLElement | null;
+}
+
 export interface FieldRowProps {
   field: ConfigField;
-  onEdit: (field: ConfigField, value: FormValue) => void;
+  /** Põe o valor na fila das edições; termina quando ela foi aplicada ao texto. */
+  onEdit: (field: ConfigField, value: FormValue) => Promise<void>;
+  /** Registra o rascunho do campo; devolve a função que tira o registro. */
+  onDraft: (draft: FieldDraft) => () => void;
   /** "Restaurar padrão" desta chave (C-06). */
   onRestore: (field: ConfigField) => void;
   /** A chave está diferente entre o teste local e o pack (SPEC T12; ADR-0067). */
@@ -120,38 +135,78 @@ function Meta({ field, id }: { field: ConfigField; id: string }) {
   );
 }
 
-export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProps) {
+/** Memorizada: num arquivo grande, só a linha que mudou é refeita. */
+export const FieldRow = memo(function FieldRow({
+  field,
+  onEdit,
+  onDraft,
+  onRestore,
+  pack = null,
+}: FieldRowProps) {
   const { t } = useTranslation('configsFormulario');
   const id = useId();
   const name = fieldName(field);
   const current = valueText(field.value);
   const [draft, setDraft] = useState(current);
   const [problem, setProblem] = useState<NumberProblem | null>(null);
-  // O valor do arquivo mudou (aplicado, desfeito ou relido): o rascunho acompanha.
+  // O último texto enviado daqui, e se ele já está no texto do editor.
+  const [sent, setSent] = useState<{ text: string; applied: boolean } | null>(null);
+  // O valor do arquivo mudou (aplicado, desfeito ou relido): o rascunho acompanha, a não ser que
+  // a pessoa tenha continuado a digitar enquanto a edição daqui era aplicada.
   const [seen, setSeen] = useState(current);
   if (seen !== current) {
     setSeen(current);
-    setDraft(current);
+    if (sent === null || sent.text === draft) setDraft(current);
+    setSent(null);
     setProblem(null);
   }
 
-  const submit = (text: string) => {
+  const submit = (text: string): boolean => {
     // Sair do campo sem mudar nada não regrava (uma lista com `""` viraria lista vazia).
     if (text === current) {
       setProblem(null);
-      return;
+      return true;
     }
+    if (text === sent?.text) return true;
     const control = field.control;
     if (control.type === 'number') {
       const found = checkNumber(text, control.integer, field.range);
       setProblem(found);
-      if (found) return;
+      if (found) return false;
     }
     const value = valueFromText(field, text);
     if (!sameValue(value, field.value)) {
-      onEdit(field, value);
+      setSent({ text, applied: false });
+      void onEdit(field, value).then(() => {
+        setSent((last) => (last?.text === text ? { text, applied: true } : last));
+      });
     }
+    return true;
   };
+
+  /** Liga/desliga, opções e a cor escolhida: o valor já vale, e o rascunho é ele, não o anterior. */
+  const choose = (text: string) => {
+    setDraft(text);
+    submit(text);
+  };
+
+  const waiting =
+    draft !== current &&
+    !(sent?.applied && sent.text === draft) &&
+    !sameValue(valueFromText(field, draft), field.value);
+  const row = useRef<HTMLDivElement>(null);
+  const latest = useRef(() => submit(draft));
+  useEffect(() => {
+    latest.current = () => submit(draft);
+  });
+  useEffect(() => {
+    if (!waiting) return undefined;
+    return onDraft({
+      submit: () => latest.current(),
+      name,
+      input: () => row.current?.querySelector<HTMLElement>('input[type="text"], textarea') ?? null,
+    });
+  }, [waiting, onDraft, name]);
 
   const errorId = `${id}-err`;
   const rangeId = `${id}-range`;
@@ -172,7 +227,7 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
           onText={t('campo.ligado')}
           offText={t('campo.desligado')}
           onChange={(next) => {
-            submit(String(next));
+            choose(String(next));
           }}
         />
       );
@@ -186,7 +241,7 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
           aria-describedby={described}
           value={current}
           onChange={(event) => {
-            submit(event.target.value);
+            choose(event.target.value);
           }}
         >
           {control.values.includes(current) ? null : <option value={current}>{current}</option>}
@@ -215,17 +270,24 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
         />
       );
       break;
-    case 'color':
+    case 'color': {
+      // Mantém maiúsculas ou minúsculas como o arquivo escreve.
+      const upper = current !== current.toLowerCase();
+      const asWritten = (color: string) => (upper ? color.toUpperCase() : color);
       input = (
         <span className="row cfgform__color">
-          <input
-            type="color"
-            aria-label={t('campo.cor', { campo: name })}
-            value={current.toLowerCase()}
-            onChange={(event) => {
-              // Mantém maiúsculas ou minúsculas como o arquivo escreve.
-              const upper = current !== current.toLowerCase();
-              submit(upper ? event.target.value.toUpperCase() : event.target.value);
+          <ColorInput
+            label={t('campo.cor', { campo: name })}
+            // Uma cor pela metade no texto ao lado não serve para o seletor.
+            value={HEX_COLOR.test(draft) ? draft : current}
+            onDraft={(color) => {
+              setDraft(asWritten(color));
+            }}
+            onChoose={(color) => {
+              choose(asWritten(color));
+            }}
+            onLeave={() => {
+              submit(draft);
             }}
           />
           <TextInput
@@ -239,6 +301,7 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
         </span>
       );
       break;
+    }
     case 'number':
     case 'text':
       input = (
@@ -257,7 +320,9 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
 
   return (
     <div
+      ref={row}
       data-key={field.key}
+      data-line={field.line}
       className={[
         'cfgform__row',
         field.defaultState === 'changed' ? 'cfgform__row--changed' : '',
@@ -293,6 +358,55 @@ export function FieldRow({ field, onEdit, onRestore, pack = null }: FieldRowProp
         <RestoreButton field={field} onRestore={onRestore} />
       </div>
     </div>
+  );
+});
+
+/** O que o `<input type="color">` aceita. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+interface ColorInputProps {
+  label: string;
+  value: string;
+  /** Cada cor por que o arraste passa. */
+  onDraft: (color: string) => void;
+  /** A cor com que o seletor fechou. */
+  onChoose: (color: string) => void;
+  /** O foco saiu: garante a cor se o seletor fechou sem avisar. */
+  onLeave: () => void;
+}
+
+/**
+ * O seletor de cor. O `onChange` do React é o evento `input`, que vem a cada movimento do arraste;
+ * o fim da escolha é o `change` nativo, ouvido aqui.
+ */
+function ColorInput({ label, value, onDraft, onChoose, onLeave }: ColorInputProps) {
+  const picker = useRef<HTMLInputElement>(null);
+  const latest = useRef(onChoose);
+  useEffect(() => {
+    latest.current = onChoose;
+  });
+  useEffect(() => {
+    const input = picker.current;
+    if (!input) return undefined;
+    const choose = () => {
+      latest.current(input.value);
+    };
+    input.addEventListener('change', choose);
+    return () => {
+      input.removeEventListener('change', choose);
+    };
+  }, []);
+  return (
+    <input
+      ref={picker}
+      type="color"
+      aria-label={label}
+      value={value.toLowerCase()}
+      onChange={(event) => {
+        onDraft(event.target.value);
+      }}
+      onBlur={onLeave}
+    />
   );
 }
 

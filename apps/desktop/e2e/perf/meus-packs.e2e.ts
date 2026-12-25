@@ -107,7 +107,11 @@ describe('Desempenho: Meus packs com 50 packs versionados (A-04; CA-T02-01)', ()
 
     // As linhas trazem o que vem do git: o pack grande salvo tem 2 alterações por salvar.
     const row = $('tr.packrow*=Pack 00');
-    await expect(row).toHaveText(expect.stringContaining('Minecraft 1.20.1 · Fabric 0.16.5'));
+    // `innerText`: o `getText` do driver do WebKitGTK omite o texto cortado com reticências.
+    await expect(row).toHaveElementProperty(
+      'innerText',
+      expect.stringContaining('Minecraft 1.20.1 · Fabric 0.16.5'),
+    );
     await expect(row.$('[aria-label="2 alterações não salvas"]')).toExist();
   });
 });

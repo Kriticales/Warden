@@ -96,7 +96,7 @@ pub(crate) async fn graph_focus(
     focus_impl(&state, pack_id, path.as_deref(), depth).await
 }
 
-async fn focus_impl(
+pub(crate) async fn focus_impl(
     state: &AppState,
     pack_id: PackId,
     path: Option<&str>,
@@ -130,7 +130,7 @@ pub(crate) async fn why_impl(
     graph.why_in_pack(path).map_err(unknown)
 }
 
-async fn orphans_impl(state: &AppState, pack_id: PackId) -> Result<Vec<Orphan>, AppError> {
+pub(crate) async fn orphans_impl(state: &AppState, pack_id: PackId) -> Result<Vec<Orphan>, AppError> {
     Ok(pack_graph(state, pack_id).await?.orphans())
 }
 
@@ -385,7 +385,9 @@ async fn pack_graph_parts(
     let (root, inventory, loader) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
-        let inventory = warden_project::inventory::inventory(&root, Some(&state.modrinth))
+        // Sem o Modrinth: o grafo não usa resumo, ícone nem versão legível, e com a trava na
+        // mão não há rede (ADR-0078). As dependências da API vêm depois, em `load_items`.
+        let inventory = warden_project::inventory::inventory(&root, None)
             .await
             .map_err(domain)?;
         let loader = warden_project::meta::read_meta(&root)

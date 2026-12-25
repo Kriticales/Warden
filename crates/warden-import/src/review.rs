@@ -23,7 +23,8 @@ pub enum ImportPendingReason {
     UnknownSide,
     /// Opcional no modpack: entrou opcional e marcado.
     Optional,
-    /// Opcional desligado no modpack: entrou opcional e desmarcado.
+    /// Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+    /// entrou opcional e desmarcado.
     OptionalDisabled,
     /// Veio de `client-overrides/`: entrou para todos.
     ClientOverride,

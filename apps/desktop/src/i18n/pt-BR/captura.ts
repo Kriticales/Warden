@@ -37,7 +37,8 @@ export const captura = {
       'A mudança automática do jogo (versão, janela, último servidor) fica escondida.',
     escondidas_other:
       'As {{count}} mudanças automáticas do jogo (versão, janela, último servidor) ficam escondidas.',
-    noPack: 'No pack mudou para {{valor}} durante o teste.',
+    noPack: 'No pack, o valor desta opção é {{valor}}.',
+    apagadaNoPack: 'No pack, esta opção foi apagada durante o teste.',
   },
   valor: {
     naoExistia: 'não existia',
@@ -51,6 +52,7 @@ export const captura = {
     apagado: 'O arquivo foi apagado durante o teste. Se trouxer, ele sai do pack.',
     criado: 'Arquivo novo.',
     semValores: 'O conteúdo mudou.',
+    mudouNoPack: 'O arquivo mudou no pack depois da sua escolha. Confira e escolha de novo.',
     destinoMundo: 'Se trouxer, vai para {{destino}} e vale para todo mundo novo dos jogadores.',
   },
   mod: {
@@ -69,33 +71,51 @@ export const captura = {
     curseforge: 'CurseForge',
   },
   conflito: {
-    noPack: 'No pack (você editou depois que o teste começou)',
+    noPack: 'No pack (diferente do início do teste)',
     noJogo: 'No jogo (mudou durante o teste)',
     legenda: 'O que fazer com {{path}}',
     carregando: 'Lendo as versões do arquivo…',
     manter: 'Manter a do pack',
     manterDesc: 'Descarta a mudança do jogo.',
     usar: 'Usar a do jogo',
-    usarDesc: 'Descarta a sua edição no pack.',
+    usarDesc: 'Descarta o que está diferente no pack.',
     juntar: 'Juntar as duas',
     juntarDesc: 'As chaves mudadas são diferentes: dá para ficar com as duas.',
     editar: 'Editar e combinar',
     editarDesc: 'Abre o editor com as três versões.',
+    editarSemTexto: 'Este arquivo não é texto: não dá para combinar no editor.',
     combinado: 'Combinado à mão: o texto do editor vai para o pack.',
     reabrir: 'Abrir o editor de novo',
+    combinadoAntigo:
+      'O arquivo mudou no pack depois que você combinou o texto, e essa combinação não vale mais. Abra o texto de antes para conferir com o pack de agora, ou escolha outra opção.',
+    combinadoSemTexto:
+      'O arquivo mudou no pack depois que você combinou o texto, e essa combinação não vale mais. O arquivo não é texto agora: escolha outra opção.',
+    reabrirAntigo: 'Abrir o texto combinado antes',
   },
   editor: {
     titulo: 'Editar e combinar: {{path}}',
     descricao:
       'O texto começa igual ao do pack. Traga do jogo o que quiser; nada vai para o pack até você clicar em Trazer.',
+    descricaoAntigo:
+      'Este é o texto que você combinou antes, e o arquivo mudou no pack depois disso. Confira abaixo o que este texto muda no pack de agora antes de usar.',
+    mudaNoPack: 'O que este texto muda no pack de agora',
     rotulo: 'Texto combinado de {{path}}',
     usar: 'Usar este texto',
     cancelar: 'Cancelar',
+    descartar: {
+      titulo: 'Descartar o que você mudou no texto?',
+      texto:
+        'O que você escreveu no editor desta vez se perde. Os arquivos do pack e do jogo não mudam.',
+      confirmar: 'Descartar o texto',
+      continuar: 'Continuar editando',
+    },
   },
   diferenca: {
     titulo: 'Diferença de texto: {{path}}',
     descricao: 'Antes: no início do teste. Depois: quando o jogo fechou.',
     semTexto: 'Este arquivo não é texto: a diferença não pode ser mostrada.',
+    semInicio:
+      'O Warden não guardou o texto deste arquivo no início do teste: a diferença não pode ser mostrada.',
     fechar: 'Fechar',
   },
   acoes: {

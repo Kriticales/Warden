@@ -25,13 +25,16 @@ use sha2::Sha256;
 use warden_core::{CancellationToken, NoProgress};
 use warden_curseforge::CurseforgeClient;
 use warden_export::{
-    ExportErrorCode, ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackOptions,
-    ServerPackRequest, ServerPackVariant, WaitFuture, analyze_server_pack, export_server_pack,
+    ExportErrorCode, ExportSource, JavaRange, LoaderDownload, ManualDownloads, ServerPackDownloads,
+    ServerPackOptions, ServerPackRequest, ServerPackStageRequest, ServerPackVariant, WaitFuture,
+    analyze_server_pack, export_server_pack, finish_server_pack, preview, stage_server_pack,
 };
 use warden_http::{ExpectedHash, HttpClient, HttpConfig, Url};
 use warden_instance::{BlockedFile, DownloadCache, FileOrigin, InstallerJars, Sources};
+use warden_packwiz::hygiene::{gitignore_template, packwizignore_template};
 use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, PackManifest, Side};
 use warden_packwiz_cli::{Packwiz, RunContext};
+use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -109,6 +112,12 @@ pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) {
     let target = root.join(relative);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
     fs::write(target, bytes).unwrap();
+}
+
+/// O `.packwizignore` e o `.gitignore` que o Warden grava em todo pack.
+pub(crate) fn write_controls(root: &Path) {
+    write(root, ".packwizignore", packwizignore_template().as_bytes());
+    write(root, ".gitignore", gitignore_template().as_bytes());
 }
 
 /// Um pack Fabric 1.20.1 com mods dos dois lados, só de servidor, só de cliente, opcional, um
@@ -229,6 +238,9 @@ async fn world() -> Option<World> {
     write(&root, "options.txt", b"fov:90");
     write(&root, "server-overrides/config/a.txt", b"do servidor");
     write(&root, "server-overrides/eula.txt", b"eula=true\n");
+    // Como em todo pack criado, aberto ou importado pelo Warden: o `server-overrides/` fica
+    // fora do índice.
+    write_controls(&root);
 
     let cli = Packwiz::new(binary, temp.join("cache"), temp.join("config.toml"));
     cli.refresh(&root, false, RunContext::new(&CancellationToken::new()))
@@ -376,6 +388,35 @@ pub(crate) fn read_zip(path: &Path) -> BTreeMap<String, Vec<u8>> {
             (file.name().unwrap().into_owned(), bytes)
         })
         .collect()
+}
+
+/// Gera o pacote com mods dentro, com a licença confirmada, e devolve o zip lido.
+async fn embedded_zip(w: &World, source: &ExportSource) -> BTreeMap<String, Vec<u8>> {
+    let manual = Manual {
+        cache: Arc::clone(&w.sources.cache),
+        folder: w.temp.join("Downloads"),
+        calls: AtomicUsize::new(0),
+        names: std::sync::Mutex::new(Vec::new()),
+    };
+    let destination = w.temp.join("servidor.zip");
+    let options = options(ServerPackVariant::Embedded, true);
+    let loader = fabric_download();
+    let staging = w.temp.join("staging");
+    let request = ServerPackRequest {
+        source,
+        ..embedded_request(w, &destination, &options, &loader, &staging, Some(&manual))
+    };
+    export_server_pack(&request, &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    read_zip(&destination)
+}
+
+async fn server_overrides(w: &World, source: &ExportSource) -> usize {
+    analyze_server_pack(&w.root, source, None, &CancellationToken::new())
+        .await
+        .unwrap()
+        .server_overrides
 }
 
 fn names(files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<&str> {
@@ -572,6 +613,249 @@ async fn ca_t19_07_com_mods_dentro_jars_conferidos_download_manual_e_licenca() {
 }
 
 #[tokio::test]
+async fn server_overrides_fica_fora_da_exportacao_nativa() {
+    let Some(w) = world().await else { return };
+    let preview = preview(&w.root, &ExportSource::Current).unwrap();
+    assert!(
+        preview
+            .files
+            .iter()
+            .all(|file| !file.path.starts_with("server-overrides"))
+    );
+}
+
+#[tokio::test]
+async fn server_overrides_de_uma_versao_salva_vem_da_versao() {
+    let Some(w) = world().await else { return };
+    let identity = Identity::for_pack("Ana", None);
+    let when = Moment::new(1_700_000_000, 0);
+    let repo = PackRepo::init(&w.root, InitialPoint::Created, &identity, when).unwrap();
+    write(&w.root, "server-overrides/config/a.txt", b"da versao salva");
+    repo.save_version(&SaveVersion {
+        version: "1.4.2",
+        tag_message: "Primeira",
+        identity: &identity,
+        when,
+        mark_final: false,
+    })
+    .unwrap();
+    // O que muda depois na pasta não entra no pacote da versão.
+    fs::remove_dir_all(w.root.join("server-overrides")).unwrap();
+
+    let saved = ExportSource::Saved {
+        version: "1.4.2".to_owned(),
+    };
+    assert_eq!(server_overrides(&w, &saved).await, 1);
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 0);
+    let files = embedded_zip(&w, &saved).await;
+    assert_eq!(files["config/a.txt"], b"da versao salva");
+}
+
+#[tokio::test]
+async fn server_overrides_vence_o_mod_do_pack_e_nao_leva_lixo_nem_troca_os_scripts() {
+    let Some(w) = world().await else { return };
+    for path in [
+        "config/Thumbs.db",
+        "config/desktop.ini",
+        "config/.DS_Store",
+        "config/antigo.bak",
+        "start.sh",
+        "Start.bat",
+        "user_jvm_args.txt",
+    ] {
+        write(&w.root, &format!("server-overrides/{path}"), b"da pasta");
+    }
+    // O mesmo caminho de um mod do pack e de um mod "Só cliente".
+    write(&w.root, "server-overrides/mods/servidor.jar", b"OUTRO JAR");
+    write(&w.root, "server-overrides/mods/cliente.jar", b"JAR EXTRA");
+    write(&w.root, "server-overrides/server.properties", b"motd=Vale");
+
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 4);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    assert_eq!(
+        names(&files),
+        BTreeSet::from([
+            "config/a.txt",
+            "kubejs/server_scripts/s.js",
+            "mods/bloqueado.jar",
+            "mods/cliente.jar",
+            "mods/local.jar",
+            "mods/opcional.jar",
+            "mods/servidor.jar",
+            "mods/so-servidor.jar",
+            "server.properties",
+            "start.bat",
+            "start.sh",
+            "user_jvm_args.txt",
+        ])
+    );
+    assert_eq!(files["mods/servidor.jar"], b"OUTRO JAR");
+    assert_eq!(files["mods/cliente.jar"], b"JAR EXTRA");
+    assert_eq!(files["server.properties"], b"motd=Vale");
+    for script in ["start.bat", "start.sh", "user_jvm_args.txt"] {
+        assert_ne!(files[script], b"da pasta", "{script}");
+    }
+}
+
+#[tokio::test]
+async fn server_overrides_troca_o_arquivo_do_pack_sem_diferenciar_maiusculas() {
+    let Some(w) = world().await else { return };
+    fs::remove_dir_all(w.root.join("server-overrides")).unwrap();
+    write(&w.root, "server-overrides/Config/A.txt", b"do servidor");
+    // Um mod de referência, um jar local e um mod "Só cliente" do pack.
+    write(&w.root, "server-overrides/mods/Servidor.jar", b"OUTRO JAR");
+    write(&w.root, "server-overrides/mods/LOCAL.jar", b"OUTRO LOCAL");
+    write(&w.root, "server-overrides/mods/Cliente.jar", b"JAR EXTRA");
+
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 4);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    // Uma cópia só de cada, com o nome que o arquivo tem no pack.
+    assert_eq!(
+        names(&files),
+        BTreeSet::from([
+            "config/a.txt",
+            "kubejs/server_scripts/s.js",
+            "mods/bloqueado.jar",
+            "mods/cliente.jar",
+            "mods/local.jar",
+            "mods/opcional.jar",
+            "mods/servidor.jar",
+            "mods/so-servidor.jar",
+            "start.bat",
+            "start.sh",
+            "user_jvm_args.txt",
+        ])
+    );
+    assert_eq!(files["config/a.txt"], b"do servidor");
+    assert_eq!(files["mods/servidor.jar"], b"OUTRO JAR");
+    assert_eq!(files["mods/local.jar"], b"OUTRO LOCAL");
+    assert_eq!(files["mods/cliente.jar"], b"JAR EXTRA");
+}
+
+#[tokio::test]
+async fn analise_conta_uma_vez_o_mod_trocado_por_server_overrides() {
+    let Some(w) = world().await else { return };
+    write(&w.root, "server-overrides/mods/Servidor.jar", b"OUTRO JAR");
+    let analysis = analyze_server_pack(
+        &w.root,
+        &ExportSource::Current,
+        None,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    // Só servidor, opcional e o bloqueado; mais o jar local e o da pasta.
+    assert_eq!(analysis.embedded.server_items, 3);
+    assert_eq!(analysis.embedded.third_party, 5);
+    // Pelo link, o installer ainda baixa os quatro.
+    assert_eq!(analysis.link.server_items, 4);
+    // O mesmo número de mods que o zip leva.
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    let jars = files.keys().filter(|path| path.starts_with("mods/"));
+    assert_eq!(jars.count(), analysis.embedded.third_party);
+}
+
+#[tokio::test]
+async fn pack_antigo_com_a_pasta_no_indice_nao_repete_arquivos() {
+    let Some(w) = world().await else { return };
+    // Feito fora do Warden: sem a regra, o `refresh` põe a pasta no índice.
+    fs::remove_file(w.root.join(".packwizignore")).unwrap();
+    w.cli
+        .refresh(&w.root, false, RunContext::new(&CancellationToken::new()))
+        .await
+        .unwrap();
+    let index = fs::read_to_string(w.root.join("index.toml")).unwrap();
+    assert!(index.contains("server-overrides/config/a.txt"), "{index}");
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 1);
+    let files = embedded_zip(&w, &ExportSource::Current).await;
+    assert_eq!(files["config/a.txt"], b"do servidor");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn link_simbolico_em_server_overrides_e_recusado() {
+    use warden_core::DomainError as _;
+    let Some(w) = world().await else { return };
+    let outside = w.temp.join("segredo.txt");
+    fs::write(&outside, b"fora do pack").unwrap();
+    std::os::unix::fs::symlink(&outside, w.root.join("server-overrides/config/b.txt")).unwrap();
+    let error = analyze_server_pack(
+        &w.root,
+        &ExportSource::Current,
+        None,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&error), ExportErrorCode::LinkInPack);
+    assert_eq!(error.params()["path"], "server-overrides/config/b.txt");
+}
+
+/// Abrir a tela só precisa da lista: o conteúdo da pasta, que pode ser grande, fica para a geração.
+#[cfg(unix)]
+#[tokio::test]
+async fn analise_so_lista_o_server_overrides_e_nao_le_o_conteudo() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(w) = world().await else { return };
+    let closed = w.root.join("server-overrides/config/a.txt");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 1);
+}
+
+/// app-configs-versoes-1: depois da cópia o pack fica livre. Mudar a versão, um mod, uma config
+/// ou o `server-overrides/` nesse meio-tempo não muda o pacote.
+#[tokio::test]
+async fn editar_o_pack_depois_da_copia_nao_muda_o_pacote() {
+    let Some(w) = world().await else { return };
+    let before = embedded_zip(&w, &ExportSource::Current).await;
+
+    let destination = w.temp.join("depois.zip");
+    let options = options(ServerPackVariant::Embedded, true);
+    let cancel = CancellationToken::new();
+    let staged = stage_server_pack(
+        &ServerPackStageRequest {
+            root: &w.root,
+            source: &ExportSource::Current,
+            destination: &destination,
+            staging_parent: &w.temp.join("staging"),
+            packwiz: &w.cli,
+            options: &options,
+            link: None,
+        },
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let edited = fs::read_to_string(w.root.join("pack.toml"))
+        .unwrap()
+        .replace("1.20.1", "1.21.1");
+    write(&w.root, "pack.toml", edited.as_bytes());
+    write(&w.root, "config/a.txt", b"editado");
+    write(&w.root, "server-overrides/config/a.txt", b"editado");
+    write(&w.root, "server-overrides/mods/novo.jar", b"NOVO");
+    fs::remove_file(w.root.join("mods/servidor.pw.toml")).unwrap();
+    w.cli
+        .refresh(&w.root, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+    assert_eq!(
+        staged.manifest().versions.as_ref().unwrap()["minecraft"],
+        "1.20.1"
+    );
+    let downloads = ServerPackDownloads {
+        loader: &fabric_download(),
+        java: JavaRange { min: 17, max: None },
+        installer: None,
+        sources: Some(&w.sources),
+        manual: None,
+    };
+    finish_server_pack(staged, &downloads, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    assert!(read_zip(&destination) == before, "o pacote mudou");
+}
+
+#[tokio::test]
 async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
     let Some(w) = world().await else { return };
     let link =
@@ -648,6 +932,7 @@ async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
         hex_of::<Sha256>(&files["packwiz-installer.jar"]),
         warden_instance::INSTALLER.sha256
     );
+    assert_eq!(files["server-overrides/config/a.txt"], b"do servidor");
     let sh = String::from_utf8(files["start.sh"].clone()).unwrap();
     assert!(sh.contains(link.as_str()));
     assert!(!sh.contains('\r'));
@@ -668,4 +953,64 @@ async fn ca_t19_06_pelo_link_leva_scripts_jars_fixados_e_configs_sem_cliente() {
         result.sha256,
         hex_of::<Sha256>(&fs::read(&destination).unwrap())
     );
+}
+
+#[tokio::test]
+async fn ca_t19_07_pelo_link_mods_de_server_overrides_pedem_confirmacao() {
+    use warden_core::DomainError as _;
+    let Some(w) = world().await else { return };
+    // Contam os três primeiros; o desligado e o `.pw.toml` não entram no zip. No Windows, `Mods/`
+    // e `mods/` são a mesma pasta e os números não mudam: quem prova a regra das maiúsculas é o
+    // teste de unidade `regras_por_caminho`.
+    for file in [
+        "mods/Extra.jar",
+        "mods/pasta/b.jar",
+        "Mods/outro.jar",
+        "mods/desligado.jar.disabled",
+        "mods/ficha.pw.toml",
+    ] {
+        write(&w.root, &format!("server-overrides/{file}"), b"DA PASTA");
+    }
+    let cancel = CancellationToken::new();
+    let analysis = analyze_server_pack(&w.root, &ExportSource::Current, None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(analysis.link.third_party, 3);
+    // Os 4 de referência, o jar local e os 3 da pasta.
+    assert_eq!(analysis.embedded.third_party, 8);
+
+    let link =
+        Url::parse("https://raw.githubusercontent.com/dono/vale-sereno/main/pack.toml").unwrap();
+    let fake = InstallerJars {
+        bootstrap: w.temp.join("bootstrap-falso.jar"),
+        installer: w.temp.join("installer-falso.jar"),
+    };
+    fs::write(&fake.bootstrap, b"falso").unwrap();
+    fs::write(&fake.installer, b"falso").unwrap();
+    let loader = fabric_download();
+    let staging = w.temp.join("staging");
+    let destination = w.temp.join("servidor.zip");
+    let refused = options(ServerPackVariant::Link, false);
+    let request = ServerPackRequest {
+        link: Some(&link),
+        installer: Some(&fake),
+        ..embedded_request(&w, &destination, &refused, &loader, &staging, None)
+    };
+    let error = export_server_pack(&request, &NoProgress, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ExportErrorCode::ServerPackNeedsConfirmation);
+    assert_eq!(error.params()["count"], "3");
+    assert!(!destination.exists());
+
+    // Com a confirmação, passa adiante: quem recusa agora são os jars falsos do installer.
+    let confirmed = options(ServerPackVariant::Link, true);
+    let request = ServerPackRequest {
+        options: &confirmed,
+        ..request
+    };
+    let error = export_server_pack(&request, &NoProgress, &cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ExportErrorCode::ServerPackInvalidOutput);
 }

@@ -3,6 +3,7 @@
  * "Já no pack", rótulo da fonte, avisos das fontes e formatos curtos ("48 mi", "há 3 dias").
  */
 import type {
+  DiscoverCategory,
   SearchPage,
   SearchResult,
   SourceId,
@@ -48,13 +49,26 @@ export function sourceLabel(sources: readonly Pick<SourceRef, 'source'>[]): Sour
   return ids.has('curseforge') ? 'curseforge' : 'modrinth';
 }
 
-/** As fontes consultadas ou avisadas em alguma página (o filtro Fonte só aparece com duas). */
+/** As fontes consultadas ou avisadas em alguma página. */
 export function knownSources(pages: readonly SearchPage[]): SourceId[] {
   const ids = new Set<SourceId>();
   for (const page of pages) {
     for (const source of page.sources) ids.add(source);
     for (const warning of page.warnings) ids.add(warning.source);
   }
+  return (['modrinth', 'curseforge'] as const).filter((id) => ids.has(id));
+}
+
+/**
+ * As fontes que o filtro Fonte oferece: as ligadas, pelas categorias (a CurseForge só aparece
+ * nelas com a chave pronta), mais as da busca ou do início. Só as da busca não servem: uma busca
+ * filtrada por uma loja cita só essa loja, e o filtro sumiria ao ser usado.
+ */
+export function filterSources(
+  categories: readonly DiscoverCategory[],
+  searched: readonly SourceId[],
+): SourceId[] {
+  const ids = new Set([...categories.flatMap((category) => category.sources), ...searched]);
   return (['modrinth', 'curseforge'] as const).filter((id) => ids.has(id));
 }
 

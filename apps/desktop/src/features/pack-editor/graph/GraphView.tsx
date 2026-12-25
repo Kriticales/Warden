@@ -52,8 +52,7 @@ export function GraphView({ packId, items, center, onCenter, onView, onOpenItem 
   const ids = { center: useId(), search: useId() };
 
   const toolbar = (
-    <div className="toolbar grafo-toolbar">
-      <ViewAs view="grafo" onChange={onView} />
+    <div className="toolbar modbar grafo-toolbar">
       {mods.length > 0 ? (
         <>
           <div className="inputwrap">
@@ -70,44 +69,53 @@ export function GraphView({ packId, items, center, onCenter, onView, onOpenItem 
               }}
             />
           </div>
-          <label className="t-xs t-3" htmlFor={ids.center}>
-            {t('ferramentas.centro')}
-          </label>
-          <select
-            id={ids.center}
-            className="select"
-            value={options.some((item) => item.path === chosen) ? (chosen ?? '') : ''}
-            onChange={(event) => {
-              if (event.target.value !== '') onCenter(event.target.value);
-            }}
-          >
-            {options.some((item) => item.path === chosen) ? null : (
-              <option value="" disabled>
-                {options.length === 0 ? t('ferramentas.semResultado') : t('ferramentas.centro')}
-              </option>
-            )}
-            {options.map((item) => (
-              <option key={item.path} value={item.path}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="select"
-            aria-label={t('ferramentas.profundidade')}
-            value={depth}
-            onChange={(event) => {
-              setDepth(event.target.value === '2' ? 2 : 1);
-            }}
-          >
-            {([1, 2] as const).map((level) => (
-              <option key={level} value={level}>
-                {t('ferramentas.nivel', { count: level })}
-              </option>
-            ))}
-          </select>
         </>
       ) : null}
+      <div className="modbar__group">
+        {mods.length > 0 ? (
+          <>
+            <label className="modbar__label t-xs t-3" htmlFor={ids.center}>
+              {t('ferramentas.centro')}
+            </label>
+            <select
+              id={ids.center}
+              className="select"
+              title={mods.find((item) => item.path === chosen)?.name}
+              value={options.some((item) => item.path === chosen) ? (chosen ?? '') : ''}
+              onChange={(event) => {
+                if (event.target.value !== '') onCenter(event.target.value);
+              }}
+            >
+              {options.some((item) => item.path === chosen) ? null : (
+                <option value="" disabled>
+                  {options.length === 0 ? t('ferramentas.semResultado') : t('ferramentas.centro')}
+                </option>
+              )}
+              {options.map((item) => (
+                <option key={item.path} value={item.path}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="select"
+              aria-label={t('ferramentas.profundidade')}
+              value={depth}
+              onChange={(event) => {
+                setDepth(event.target.value === '2' ? 2 : 1);
+              }}
+            >
+              {([1, 2] as const).map((level) => (
+                <option key={level} value={level}>
+                  {t('ferramentas.nivel', { count: level })}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+        {/* No fim da barra, no mesmo lugar em que fica na Lista (ADR-0200). */}
+        <ViewAs view="grafo" onChange={onView} />
+      </div>
     </div>
   );
 
