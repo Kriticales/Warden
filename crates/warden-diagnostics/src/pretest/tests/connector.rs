@@ -162,6 +162,22 @@ fn id_parecido_so_vale_para_pedido_de_mod_fabric() {
     assert_eq!(missing.len(), 1, "{missing:?}");
 }
 
+/// `fabric` é o nome antigo da Fabric API (`provides` do jar original).
+#[test]
+fn fabric_api_pedida_pelo_nome_antigo() {
+    for (pack, connector, fabric_api) in packs() {
+        let old = relating("antigo", "fabric", "required", "*");
+        let missing = found(
+            pack.clone(),
+            vec![old.clone(), connector.clone(), fabric_api],
+            "E_MISSING_DEP",
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        let missing = found(pack, vec![old, connector], "E_MISSING_DEP");
+        assert_eq!(missing.len(), 1, "{missing:?}");
+    }
+}
+
 /// Um mod Fabric com uma relação com outro mod.
 fn relating(id: &str, target: &str, kind: &str, range: &str) -> PackItem {
     let mut user = item(id, Loader::Fabric);

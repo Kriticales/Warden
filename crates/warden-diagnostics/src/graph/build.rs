@@ -9,7 +9,7 @@ use warden_jarmeta::{
 use super::libraries::is_known_library;
 use super::{
     EmbeddedNode, Graph, GraphInput, ItemNode, ModNode, Provider, RelationKind, Requirement, State,
-    normalize_id,
+    connector_key,
 };
 
 /// Ids que o loader ou o jogo fornecem: nunca são itens do pack.
@@ -239,7 +239,7 @@ pub(super) fn build(input: &GraphInput) -> Graph {
 struct ProviderIndex {
     /// Pelo id em minúsculas.
     exact: HashMap<String, Vec<Provider>>,
-    /// Pelo id como o Connector compara ([`normalize_id`]).
+    /// Pelo id como o Connector compara ([`connector_key`]).
     normalized: HashMap<String, Vec<Provider>>,
 }
 
@@ -248,7 +248,7 @@ impl ProviderIndex {
     /// de todas as grafias dele (as duas podem estar no pack ao mesmo tempo).
     fn providers(&self, decl: &Declared) -> &[Provider] {
         let known = if decl.connector {
-            self.normalized.get(&normalize_id(&decl.id))
+            self.normalized.get(&connector_key(&decl.id))
         } else {
             self.exact.get(&decl.id.to_ascii_lowercase())
         };
@@ -271,7 +271,7 @@ fn provider_index(items: &[ItemNode], aliases_of: &[Vec<Vec<String>>]) -> Provid
                 };
                 for known in [
                     index.exact.entry(key.to_ascii_lowercase()).or_default(),
-                    index.normalized.entry(normalize_id(key)).or_default(),
+                    index.normalized.entry(connector_key(key)).or_default(),
                 ] {
                     // Um mod que também `provides` a outra grafia do próprio id é um fornecedor só.
                     let same = |other: &Provider| {

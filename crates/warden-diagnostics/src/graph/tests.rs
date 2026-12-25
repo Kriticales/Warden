@@ -279,6 +279,18 @@ fn fornecedor_com_as_duas_grafias_aparece_uma_vez() {
     assert_eq!(user.depends_on[0].providers.len(), 1);
 }
 
+/// `fabric` é o nome antigo da Fabric API, que a Forgified também atende.
+#[test]
+fn mod_fabric_no_neoforge_que_pede_a_fabric_api_pelo_nome_antigo() {
+    let graph = Graph::build(&input(vec![
+        item("fabric_api", &[]),
+        fabric_item("antigo", &["fabric"]),
+    ]));
+    let old = graph.dependents(&[path("antigo")]).unwrap();
+    assert_eq!(old.depends_on[0].state, DependsOnState::InPack);
+    assert_eq!(old.depends_on[0].providers[0].mod_id, "fabric_api");
+}
+
 /// Fora do Connector, `-` e `_` fazem ids diferentes: num pack Fabric e entre mods nativos.
 #[test]
 fn id_parecido_so_vale_para_pedido_de_mod_fabric_no_forge_ou_neoforge() {

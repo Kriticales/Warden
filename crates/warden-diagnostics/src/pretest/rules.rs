@@ -9,7 +9,7 @@ use warden_jarmeta::{
 use warden_packwiz::Side;
 
 use crate::Result;
-use crate::graph::{builtin, normalize_id, runs_through_connector};
+use crate::graph::{builtin, connector_key, runs_through_connector};
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
@@ -37,7 +37,7 @@ struct Owner<'a> {
 struct Owners<'a> {
     /// Pelo id em minúsculas.
     exact: HashMap<String, Vec<Owner<'a>>>,
-    /// Pelo id como o Connector compara ([`normalize_id`]).
+    /// Pelo id como o Connector compara ([`connector_key`]).
     normalized: HashMap<String, Vec<Owner<'a>>>,
 }
 
@@ -45,7 +45,7 @@ impl<'a> Owners<'a> {
     fn add(&mut self, id: &str, owner: Owner<'a>) {
         self.exact.entry(id.to_lowercase()).or_default().push(owner);
         self.normalized
-            .entry(normalize_id(id))
+            .entry(connector_key(id))
             .or_default()
             .push(owner);
     }
@@ -61,7 +61,7 @@ impl<'a> Owners<'a> {
     /// mesmo tempo: a cópia embutida num mod Fabric e a biblioteca nativa.
     fn serving(&self, dep: &Dependency, connector: bool) -> Vec<Owner<'a>> {
         let owners = if connector {
-            self.normalized.get(&normalize_id(&dep.id))
+            self.normalized.get(&connector_key(&dep.id))
         } else {
             self.exact.get(&dep.id.to_lowercase())
         };

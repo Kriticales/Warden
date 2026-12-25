@@ -13,7 +13,7 @@
 //!   dependências desse id; um mod embutido satisfaz as dependências de quem o traz e, se
 //!   outro item precisa daquele id, a ligação vai para o item que o embute. Num pack Forge ou
 //!   NeoForge, o que um mod Fabric pede (Sinytra Connector) é procurado pelo id normalizado
-//!   ([`normalize_id`]): as duas grafias são o mesmo mod.
+//!   ([`normalize_id`]): as duas grafias são o mesmo mod, e `fabric` é a Fabric API.
 //! - **Ciclos** de dependência formam um só nó ([`Graph::cycles`]); as consultas tratam os
 //!   membros de um ciclo como um grupo.
 //!
@@ -62,6 +62,17 @@ use crate::pretest::PackItem;
 #[must_use]
 pub fn normalize_id(id: &str) -> String {
     id.trim().to_ascii_lowercase().replace('-', "_")
+}
+
+/// A chave de um id para o que um mod Fabric pede com o Sinytra Connector: o [`normalize_id`],
+/// com `fabric` (o nome antigo da Fabric API, que a original e a Forgified também declaram em
+/// `provides`) como `fabric_api`.
+pub(crate) fn connector_key(id: &str) -> String {
+    let id = normalize_id(id);
+    if id == "fabric" {
+        return "fabric_api".to_owned();
+    }
+    id
 }
 
 /// Tipo de uma ligação entre itens.
