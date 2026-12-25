@@ -673,8 +673,8 @@ Regras (códigos estáveis):
 | `E_MCVERSION` | Versão do Minecraft fora do que o mod declara (`depends.minecraft`, `versionRange`, `acceptedMinecraftVersions`, `mcversion`, `game_versions`). Se a versão estiver em `acceptable-game-versions`, vira aviso. O `mcversion` é texto livre que o Forge antigo não confere: "1.12" vale para a linha 1.12 inteira, um intervalo ("1.8-1.12.2", "[1.8,1.13)") vale também para as versões do meio, outra correção da mesma linha (1.12.1 na 1.12.2) é aviso e outra linha é erro. | erro/aviso | jar + API |
 | `E_LOADERVERSION` | Versão do loader do pack fora da faixa exigida (`fabricloader`, `loaderVersion`, dependência `forge`/`neoforge`). | erro | jar |
 | `E_MISSING_DEP` | Dependência obrigatória ausente, considerando `provides` e jars aninhados, e o lado da dependência. | erro | jar + API |
-| `E_DEP_VERSION` | Dependência presente fora da faixa (inclui opcional presente fora da faixa no Forge/NeoForge). | erro | jar |
-| `E_BREAKS` | `breaks` (Fabric), `incompatible` (NeoForge) com o outro mod presente e na faixa. | erro | jar |
+| `E_DEP_VERSION` | Dependência presente fora da faixa (inclui opcional presente fora da faixa no Forge/NeoForge). Com a biblioteca em vários itens (própria ou embutida), só é erro se nenhuma cópia serve, e a correção aponta a que é item próprio. | erro | jar |
+| `E_BREAKS` | `breaks` (Fabric), `incompatible` (NeoForge) com o outro mod presente e na faixa. Vale o item próprio; só com cópias embutidas, é erro se todas estão na faixa. O que o próprio mod traz não conta contra ele (também em `W_CONFLICTS`). | erro | jar |
 | `W_CONFLICTS` | `conflicts` (Fabric), `discouraged` (NeoForge), `recommends` não satisfeito. | aviso | jar |
 | `W_INCOMPATIBLE_API` | Modrinth `incompatible` ou CurseForge relação 5 com projeto presente. | aviso | API |
 | `E_DUPLICATE_ID` | Mesmo mod id em dois itens do pack. A mesma biblioteca embutida (jar-in-jar) em vários mods não conta: o loader escolhe uma cópia. | erro | jar |

@@ -28,6 +28,8 @@ struct SeenMod<'a> {
 struct Owner<'a> {
     item: &'a PackItem,
     version: Option<&'a str>,
+    /// O mod do próprio jar, e não uma biblioteca embutida (jar-in-jar).
+    top: bool,
 }
 
 /// Quem fornece cada id (o próprio, os `provides` e os das bibliotecas embutidas).
@@ -371,6 +373,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     Owner {
                         item,
                         version: None,
+                        top: true,
                     },
                 );
             }
@@ -524,6 +527,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             let owner = Owner {
                 item: m.item,
                 version: m.meta.version.as_deref(),
+                top: m.top,
             };
             for id in std::iter::once(&m.meta.id).chain(&m.meta.provides) {
                 ids.add(id, owner);
@@ -826,10 +830,7 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
         if builtin(&dep.id) || !side_applies(dep.side, &m.item.side) {
             continue;
         }
-        let present = ids
-            .serving(dep, runs_through_connector(input.pack.loader, meta))
-            .first()
-            .map(|owner| (owner.item, owner.version));
+        let owners = ids.serving(dep, runs_through_connector(input.pack.loader, meta));
         let evidence = jar_ev(
             m.item,
             meta.source.path(),
@@ -838,8 +839,8 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
                 meta.id, dep.id, dep.kind, dep.range
             ),
         );
-        match (dep.kind, present) {
-            (DependencyKind::Required, None) => out.push(
+        match dep.kind {
+            DependencyKind::Required if owners.is_empty() => out.push(
                 single("E_MISSING_DEP", Severity::Error, m.item, evidence).with_fix(
                     SuggestedFix::AddDependency {
                         mod_id: dep.id.clone(),
@@ -847,74 +848,122 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
                     },
                 ),
             ),
-            (DependencyKind::Required | DependencyKind::Optional, Some((other, Some(version))))
-                if matches_range(&dep.range, version, flavor) == Some(false) =>
-            {
-                out.push(
-                    pair_finding(
-                        "E_DEP_VERSION",
-                        Severity::Error,
-                        m.item,
-                        other,
-                        evidence,
-                        jar_ev(other, "version", version),
-                    )
-                    .with_fix(SuggestedFix::UpdateItem {
-                        item: item_ref(other),
-                    }),
-                );
+            DependencyKind::Required | DependencyKind::Optional => {
+                if let Some((other, version)) = outside_range(&owners, &dep.range, flavor) {
+                    out.push(
+                        pair_finding(
+                            "E_DEP_VERSION",
+                            Severity::Error,
+                            m.item,
+                            other,
+                            evidence,
+                            jar_ev(other, "version", version),
+                        )
+                        .with_fix(SuggestedFix::UpdateItem {
+                            item: item_ref(other),
+                        }),
+                    );
+                }
             }
-            (DependencyKind::Breaks | DependencyKind::Incompatible, Some((other, version)))
-                if matches!(dep.range, VersionRange::Any)
-                    || version
-                        .is_some_and(|v| matches_range(&dep.range, v, flavor) == Some(true)) =>
-            {
-                out.push(
-                    pair_finding(
-                        "E_BREAKS",
-                        Severity::Error,
+            DependencyKind::Breaks | DependencyKind::Incompatible => {
+                if let Some(other) = refused(&owners, m.item, &dep.range, flavor) {
+                    out.push(
+                        pair_finding(
+                            "E_BREAKS",
+                            Severity::Error,
+                            m.item,
+                            other,
+                            evidence,
+                            jar_ev(other, "mod id", &dep.id),
+                        )
+                        .with_fix(SuggestedFix::RemoveItem {
+                            item: item_ref(other),
+                        }),
+                    );
+                }
+            }
+            DependencyKind::Conflicts | DependencyKind::Discouraged => {
+                if let Some(other) = refused(&owners, m.item, &dep.range, flavor) {
+                    out.push(pair_finding(
+                        "W_CONFLICTS",
+                        Severity::Warning,
                         m.item,
                         other,
                         evidence,
                         jar_ev(other, "mod id", &dep.id),
-                    )
-                    .with_fix(SuggestedFix::RemoveItem {
-                        item: item_ref(other),
-                    }),
-                );
+                    ));
+                }
             }
-            (DependencyKind::Conflicts | DependencyKind::Discouraged, Some((other, version)))
-                if matches!(dep.range, VersionRange::Any)
-                    || version
-                        .is_some_and(|v| matches_range(&dep.range, v, flavor) == Some(true)) =>
-            {
-                out.push(pair_finding(
-                    "W_CONFLICTS",
-                    Severity::Warning,
-                    m.item,
-                    other,
-                    evidence,
-                    jar_ev(other, "mod id", &dep.id),
-                ));
-            }
-            (DependencyKind::Recommends, None) => {
+            DependencyKind::Recommends if owners.is_empty() => {
                 out.push(single("W_CONFLICTS", Severity::Warning, m.item, evidence));
             }
-            (DependencyKind::Recommends, Some((other, Some(version))))
-                if matches_range(&dep.range, version, flavor) == Some(false) =>
-            {
-                out.push(pair_finding(
-                    "W_CONFLICTS",
-                    Severity::Warning,
-                    m.item,
-                    other,
-                    evidence,
-                    jar_ev(other, "version", version),
-                ));
+            DependencyKind::Recommends => {
+                if let Some((other, version)) = outside_range(&owners, &dep.range, flavor) {
+                    out.push(pair_finding(
+                        "W_CONFLICTS",
+                        Severity::Warning,
+                        m.item,
+                        other,
+                        evidence,
+                        jar_ev(other, "version", version),
+                    ));
+                }
             }
-            _ => {}
+            DependencyKind::Suggests => {}
         }
     }
+}
+
+/// O item a atualizar quando nenhum dono da dependência serve, com a versão dele: de preferência
+/// o que é a própria biblioteca, e não um mod que a embute. `None` se algum dono está na faixa ou
+/// não tem versão que se possa comparar.
+fn outside_range<'a>(
+    owners: &[Owner<'a>],
+    range: &VersionRange,
+    flavor: MavenFlavor,
+) -> Option<(&'a PackItem, &'a str)> {
+    let wrong: Option<Vec<_>> = owners
+        .iter()
+        .map(|owner| {
+            let version = owner.version?;
+            (matches_range(range, version, flavor) == Some(false)).then_some((owner, version))
+        })
+        .collect();
+    let wrong = wrong?;
+    wrong
+        .iter()
+        .find(|(owner, _)| owner.top)
+        .or_else(|| wrong.first())
+        .map(|(owner, version)| (owner.item, *version))
+}
+
+/// O item que `item` recusa (`breaks`, `conflicts`), nunca ele mesmo. Se a biblioteca está no pack
+/// como item próprio, vale a versão dela; só com cópias embutidas, o loader escolhe uma que sirva,
+/// e o problema é todas estarem na faixa recusada.
+fn refused<'a>(
+    owners: &[Owner<'a>],
+    item: &PackItem,
+    range: &VersionRange,
+    flavor: MavenFlavor,
+) -> Option<&'a PackItem> {
+    let hit = |owner: &Owner<'a>| {
+        matches!(range, VersionRange::Any)
+            || owner
+                .version
+                .is_some_and(|version| matches_range(range, version, flavor) == Some(true))
+    };
+    let other = |owner: &&Owner<'a>| owner.item.path != item.path;
+    let found = if owners.iter().any(|owner| owner.top) {
+        owners
+            .iter()
+            .filter(other)
+            .find(|owner| owner.top && hit(owner))
+    } else if owners.iter().all(hit) {
+        owners.iter().find(other)
+    } else {
+        None
+    };
+    found.map(|owner| owner.item)
 }
 
 fn matches_range(range: &VersionRange, version: &str, flavor: MavenFlavor) -> Option<bool> {

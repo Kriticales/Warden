@@ -160,6 +160,7 @@ pub fn analyze(input: &Input) -> crate::Result<Vec<Finding>> {
 mod tests {
     mod alarmes_falsos;
     mod connector;
+    mod fornecedores;
 
     use std::time::Instant;
 
