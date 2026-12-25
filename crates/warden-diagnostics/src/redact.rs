@@ -823,6 +823,21 @@ fn neighbors(text: &str, start: usize, end: usize) -> (Option<char>, Option<char
     (before, rest.next(), rest.next())
 }
 
+/// IPv6 com os oito grupos escritos, sem `::`.
+fn is_full_ipv6(address: &str) -> bool {
+    address.split(':').count() == 8 && address.split(':').all(|group| !group.is_empty())
+}
+
+/// `:51234` logo depois do endereço, como o Java antigo escreve a porta do IPv6 (sem colchetes).
+fn starts_with_port(rest: &str) -> bool {
+    let Some(rest) = rest.strip_prefix(':') else {
+        return false;
+    };
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    (1..=5).contains(&(rest.len() - after.len()))
+        && !after.starts_with(|c: char| is_word_char(c) || c == ':')
+}
+
 fn ip_spans(text: &str, out: &mut Vec<Span>) {
     for found in IPV4.find_iter(text) {
         let (before, after, after2) = neighbors(text, found.start(), found.end());
@@ -849,13 +864,14 @@ fn ip_spans(text: &str, out: &mut Vec<Span>) {
             continue;
         }
         let (before, after, _) = neighbors(text, found.start(), found.end());
+        let address = candidate.split('%').next().unwrap_or(candidate);
+        let with_port = is_full_ipv6(address) && starts_with_port(&text[found.end()..]);
         // `Classe::método`, `JavaThread::run()`: letras coladas não são endereço.
         if before.is_some_and(|c| c.is_alphanumeric() || c == ':' || c == '_' || c == '.')
-            || after.is_some_and(|c| c.is_alphanumeric() || c == ':' || c == '_')
+            || (after.is_some_and(|c| c.is_alphanumeric() || c == ':' || c == '_') && !with_port)
         {
             continue;
         }
-        let address = candidate.split('%').next().unwrap_or(candidate);
         if let Ok(parsed) = address.parse::<Ipv6Addr>()
             && !parsed.is_loopback()
             && !parsed.is_unspecified()
@@ -1377,6 +1393,20 @@ mod tests {
             output,
             "a <ip> b 127.0.0.1 c 0.0.0.0 d [<ip>]:25565 e ::1 f <ip> g 1.20.1.2.3 h v1.2.3.4 i 300.1.1.1"
         );
+        // O Java 8 escreve o IPv6 sem colchetes e sem abreviar (diag-saude-console-redacao-3).
+        for (text, expected) in [
+            (
+                "Steve[/2804:14c:65a1:4f2b:9c3e:aaaa:bbbb:1a2b:51234] saiu",
+                "Steve[/<ip>:51234] saiu",
+            ),
+            ("/fe80:0:0:0:1:2:3:4%eth0:5000", "/<ip>:5000"),
+            ("/0:0:0:0:0:0:0:1:5000", "/0:0:0:0:0:0:0:1:5000"),
+            // Dez grupos, ou porta com letra, não são endereço.
+            ("1:2:3:4:5:6:7:8:9:10", "1:2:3:4:5:6:7:8:9:10"),
+            ("1:2:3:4:5:6:7:8:9z", "1:2:3:4:5:6:7:8:9z"),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+        }
         // Não confunde com código.
         for code in [
             "JavaThread::run()",
