@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use warden_bisect::graph::{from_graph, mod_ids, normalize_id};
-use warden_bisect::judge::{PackLookup, judge_failure};
+use warden_bisect::judge::{CleanExit, PackLookup, judge_failure};
 use warden_bisect::{
     Anchor, BisectError, BisectState, Decision, Estimate, Goal, Role, RoundInfo, RoundKind,
     RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict, WatchConfig,
@@ -916,6 +916,8 @@ struct Watched {
     exit: Option<warden_launcher::process::GameExit>,
     /// O servidor local saiu sozinho durante a rodada (D-13).
     server_exit: Option<warden_launcher::process::GameExit>,
+    /// O servidor local chegou ao "Done" (D-13).
+    server_ready: bool,
     /// O sinal de falha que o [`RoundWatcher`] está fechando veio do log do servidor (D-13).
     anchor_on_server: bool,
     interrupted: bool,
@@ -934,6 +936,7 @@ impl Watched {
             user_verdict: None,
             exit: None,
             server_exit: None,
+            server_ready: false,
             anchor_on_server: false,
             interrupted: false,
             started_at: SystemTime::now(),
@@ -1694,6 +1697,7 @@ impl Runner<'_> {
             .await
             == Ended::ServerReady
         {
+            watched.server_ready = true;
             return Ok(Some(open));
         }
         open.close(watched.interrupted).await;
@@ -1842,6 +1846,13 @@ impl Runner<'_> {
                     .saturating_add(watched.game_offset_ms),
             )
         };
+        // Antes do "Done" ninguém fecha o servidor: com qualquer código, ele travou (a mesma
+        // regra do "Testar como servidor").
+        let clean_exit = if watched.server_exit.is_some() && !watched.server_ready {
+            CleanExit::OnItsOwn
+        } else {
+            CleanExit::MaybeUser
+        };
         let failure = match decision {
             Decision::Passed { .. } => return Ok(Verdict::Passed),
             Decision::Timeout => return Ok(Verdict::Timeout),
@@ -1883,6 +1894,7 @@ impl Runner<'_> {
         Ok(judge_failure(
             &failure,
             crash_hash.as_deref(),
+            clean_exit,
             &saved.symptom,
             &mut saved.target,
             enabled,

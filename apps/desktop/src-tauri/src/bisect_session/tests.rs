@@ -982,6 +982,45 @@ async fn modo_assistido_com_servidor_responder_depois_de_fechar_o_jogo() {
     assert_eq!(view.rounds[1].verdict, Verdict::FailedSame);
 }
 
+/// Modo assistido com o servidor local: o servidor que sai sozinho antes do "Done", mesmo com
+/// código 0 (como o do Fabric quando um mod falha), travou: marca a rodada, sem pergunta.
+#[tokio::test(flavor = "multi_thread")]
+async fn modo_assistido_servidor_que_sai_com_0_antes_de_abrir_travou() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "");
+    let pack = register(&state, &root);
+    // O mundo de teste sai antes, com o servidor funcionando.
+    let java = java().unwrap();
+    let runtime = warden_launcher::JavaRuntime {
+        java: java.clone(),
+        launcher: java,
+        major: 17,
+    };
+    let handle = state.operations.start(BISECT_RUN, Some(pack), true);
+    world::ensure(&state, pack, &root, "1.20.1", &runtime, &handle)
+        .await
+        .unwrap();
+    fake_server_mode(&root, Some("sair 0"));
+    let (task, seen) = spawn(&state, pack, start_assisted_on_server());
+    let view = task.await.unwrap().unwrap();
+    assert!(!view.rounds.is_empty());
+    for round in &view.rounds {
+        assert_eq!(
+            round.verdict,
+            Verdict::FailedSame,
+            "rodada {}",
+            round.number
+        );
+        assert!(round.server_failed);
+        assert!(!round.has_log, "o jogo abriu sem servidor");
+    }
+    assert_eq!(seen.asking(), 0);
+}
+
 /// O diálogo: quantos mods, a estimativa e se o mundo de teste já foi gerado.
 #[tokio::test(flavor = "multi_thread")]
 async fn plano_e_recusas() {

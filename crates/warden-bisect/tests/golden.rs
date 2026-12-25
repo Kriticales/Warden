@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use warden_bisect::estimate::STABILITY_MS;
-use warden_bisect::judge::{PackLookup, Symptom, Target, judge_failure};
+use warden_bisect::judge::{CleanExit, PackLookup, Symptom, Target, judge_failure};
 use warden_bisect::watch::{FREEZE_FLOOR_MS, quick_play_entered};
 use warden_bisect::{Anchor, Decision, Failure, Goal, RoundWatcher, Stage, Verdict, WatchConfig};
 use warden_launcher::log::{LogParser, LogSource};
@@ -241,6 +241,7 @@ fn ca_t25_07_java_errado_e_ambiente() {
         let verdict = judge_failure(
             &failure,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut Target::default(),
             &BTreeSet::new(),
@@ -335,6 +336,7 @@ fn rodadas_da_busca_real() {
         judge_failure(
             &r0,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut target,
             &none,
@@ -346,6 +348,7 @@ fn rodadas_da_busca_real() {
         judge_failure(
             &other,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnWorld,
             &mut target,
             &none,
@@ -474,6 +477,7 @@ fn assisted_exit(entered: bool, exit_code: Option<i32>, crash_report: Option<&st
     judge_failure(
         &failure,
         None,
+        CleanExit::MaybeUser,
         &Symptom::Assisted,
         &mut Target::default(),
         &BTreeSet::new(),
@@ -519,6 +523,7 @@ fn trava_ao_abrir_com_codigo_0_continua_sendo_o_problema() {
         judge_failure(
             &failure,
             None,
+            CleanExit::MaybeUser,
             &Symptom::CrashOnOpen,
             &mut Target::default(),
             &BTreeSet::new(),
