@@ -20,7 +20,9 @@
 //! carregamento também cria atlas e liga o som. Um sinal de falha antes de "carregou" impede o
 //! marco; um sinal de **falha de carregamento** (dependência faltando, Mixin, mod duplicado…)
 //! depois de "carregou" e antes de entrar no mundo apaga o marco (era a tela de erro). Um
-//! travamento depois de carregar não apaga o tempo: o jogo carregou.
+//! travamento depois de carregar não apaga o tempo: o jogo carregou. O mixin **opcional** que
+//! falha escreve a mesma frase do obrigatório, mas como aviso (`WARN`), e o jogo segue: não é
+//! sinal de falha ([`LineSeverity`]).
 //!
 //! Os tempos são do relógio do Warden (desde a abertura do processo), nunca do log: com o
 //! Java 8u51 da Mojang o horário do log vem deslocado.
@@ -40,6 +42,15 @@ pub enum Loader {
     Forge,
     /// NeoForge.
     NeoForge,
+}
+
+/// A gravidade de uma linha do log, só no que muda a leitura dos sinais de falha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineSeverity {
+    /// Aviso (`WARN`): um mixin que falha assim é opcional, e o jogo segue sem ele.
+    Warning,
+    /// Qualquer outro nível, ou linha sem nível.
+    Other,
 }
 
 /// Os tempos de um teste, em milissegundos desde a abertura do processo.
@@ -87,8 +98,6 @@ const LOAD_FAILURES: &[&str] = &[
     "Error during pre-loading phase",
     "Missing or unsupported mandatory dependencies",
     "Cowardly refusing to send event",
-    "Mixin apply failed",
-    "Mixin apply for mod",
     "Incompatible mods found!",
     "MissingModsException",
     "DuplicateModsFoundException",
@@ -97,6 +106,10 @@ const LOAD_FAILURES: &[&str] = &[
     "Could not find or load main class",
     "Error: Could not create the Java Virtual Machine",
 ];
+
+/// A falha de um mixin. A frase é a mesma quando a config é opcional, mas aí a linha sai como
+/// aviso e o jogo segue: só conta com outra gravidade ([`LineSeverity`]).
+const MIXIN_FAILURES: &[&str] = &["Mixin apply failed", "Mixin apply for mod"];
 
 /// Sinais de travamento (em qualquer momento).
 const CRASHES: &[&str] = &[
@@ -114,7 +127,7 @@ enum Failure {
     Crash,
 }
 
-fn failure(text: &str) -> Option<Failure> {
+fn failure(text: &str, severity: LineSeverity) -> Option<Failure> {
     // O FML 1.7.10 escreve o cabeçalho de crash report ao fechar a barra de progresso, sem
     // travar (S-R5-3 §3.2).
     if text.contains("SplashProgress") && text.contains("Minecraft Crash Report") {
@@ -124,7 +137,9 @@ fn failure(text: &str) -> Option<Failure> {
         // Java novo demais para o Forge antigo.
         return Some(Failure::Load);
     }
-    if LOAD_FAILURES.iter().any(|signal| text.contains(signal)) {
+    let mixin_failed = severity != LineSeverity::Warning
+        && MIXIN_FAILURES.iter().any(|signal| text.contains(signal));
+    if mixin_failed || LOAD_FAILURES.iter().any(|signal| text.contains(signal)) {
         return Some(Failure::Load);
     }
     if CRASHES.iter().any(|signal| text.contains(signal))
@@ -180,14 +195,14 @@ impl LoadTracker {
         self.failed
     }
 
-    /// Uma linha do jogo (`text` é a mensagem; `elapsed_ms`, o tempo desde a abertura do
-    /// processo). Devolve se algum tempo mudou.
-    pub fn observe(&mut self, text: &str, elapsed_ms: u64) -> bool {
+    /// Uma linha do jogo (`text` é a mensagem; `severity`, a gravidade dela; `elapsed_ms`, o
+    /// tempo desde a abertura do processo). Devolve se algum tempo mudou.
+    pub fn observe(&mut self, text: &str, severity: LineSeverity, elapsed_ms: u64) -> bool {
         if self.times.world_ms.is_some() || self.failed {
             return false;
         }
         let before = self.times;
-        if let Some(kind) = failure(text) {
+        if let Some(kind) = failure(text, severity) {
             self.failed = true;
             if kind == Failure::Load {
                 self.times.loaded_ms = None;
@@ -267,7 +282,7 @@ mod tests {
 
     fn feed(tracker: &mut LoadTracker, lines: &[(&str, u64)]) {
         for (text, at) in lines {
-            tracker.observe(text, *at);
+            tracker.observe(text, LineSeverity::Other, *at);
         }
     }
 
@@ -287,21 +302,24 @@ mod tests {
     #[test]
     fn moderno_precisa_do_atlas_e_do_som() {
         let mut tracker = LoadTracker::new("1.20.1", Loader::Fabric);
-        assert!(!tracker.observe("Sound engine started", 9_000));
+        assert!(!tracker.observe("Sound engine started", LineSeverity::Other, 9_000));
         assert_eq!(tracker.times().loaded_ms, None);
         assert!(tracker.observe(
             "Created: 1024x1024x4 minecraft:textures/atlas/blocks.png-atlas",
+            LineSeverity::Other,
             12_345
         ));
         assert_eq!(tracker.times().loaded_ms, Some(12_345));
         // O primeiro instante vale.
         tracker.observe(
             "Created: 512x512x4 minecraft:textures/atlas/blocks.png-atlas",
+            LineSeverity::Other,
             20_000,
         );
         assert_eq!(tracker.times().loaded_ms, Some(12_345));
         assert!(tracker.observe(
             "Jogador[local:E:1] logged in with entity id 42 at (0, 64, 0)",
+            LineSeverity::Other,
             30_000
         ));
         assert_eq!(
@@ -324,7 +342,11 @@ mod tests {
             ],
         );
         assert_eq!(tracker.times().loaded_ms, None);
-        tracker.observe("Forge Mod Loader has successfully loaded 12 mods", 3);
+        tracker.observe(
+            "Forge Mod Loader has successfully loaded 12 mods",
+            LineSeverity::Other,
+            3,
+        );
         assert_eq!(tracker.times().loaded_ms, Some(3));
         // No Fabric da mesma faixa (se houvesse), o FML não conta.
         let mut vanilla = LoadTracker::new("1.12.2", Loader::Vanilla);
@@ -350,7 +372,11 @@ mod tests {
             ],
         );
         assert_eq!(tracker.times().loaded_ms, None);
-        tracker.observe("Created: 1024x512 textures/blocks-atlas", 4);
+        tracker.observe(
+            "Created: 1024x512 textures/blocks-atlas",
+            LineSeverity::Other,
+            4,
+        );
         assert_eq!(tracker.times().loaded_ms, Some(4));
     }
 
@@ -368,11 +394,15 @@ mod tests {
             ],
         );
         assert_eq!(tracker.times().loaded_ms, Some(6));
-        assert!(tracker.observe("Missing or unsupported mandatory dependencies:", 7));
+        assert!(tracker.observe(
+            "Missing or unsupported mandatory dependencies:",
+            LineSeverity::Other,
+            7
+        ));
         assert_eq!(tracker.times(), LoadTimes::default());
         assert!(tracker.failed());
         // Depois da falha nada mais conta.
-        assert!(!tracker.observe("logged in with entity id 1", 8));
+        assert!(!tracker.observe("logged in with entity id 1", LineSeverity::Other, 8));
     }
 
     #[test]
@@ -390,6 +420,58 @@ mod tests {
             ],
         );
         assert_eq!(tracker.times().loaded_ms, None);
+    }
+
+    /// perf-3: o Mixin escreve a mesma frase quando a config é opcional, mas em `WARN`, e o jogo
+    /// segue sem o ajuste.
+    #[test]
+    fn mixin_opcional_que_falha_com_aviso_nao_e_falha() {
+        for signal in [
+            "Mixin apply for mod x failed x.mixins.json:M from mod x -> net.minecraft.class_310",
+            "Mixin apply failed x.mixins.json:M -> net.minecraft.client.Minecraft",
+        ] {
+            let opened = |severity| {
+                let mut tracker = LoadTracker::new("1.20.1", Loader::Fabric);
+                tracker.observe(signal, severity, 1);
+                feed(
+                    &mut tracker,
+                    &[
+                        ("Sound engine started", 2),
+                        (
+                            "Created: 1024x1024x4 minecraft:textures/atlas/blocks.png-atlas",
+                            3,
+                        ),
+                        ("Jogador logged in with entity id 1", 4),
+                    ],
+                );
+                (tracker.failed(), tracker.times())
+            };
+            let times = LoadTimes {
+                loaded_ms: Some(3),
+                world_ms: Some(4),
+            };
+            assert_eq!(opened(LineSeverity::Warning), (false, times), "{signal}");
+            // Obrigatório (`ERROR`, `FATAL`) ou sem nível: continua sendo falha.
+            assert_eq!(
+                opened(LineSeverity::Other),
+                (true, LoadTimes::default()),
+                "{signal}"
+            );
+        }
+    }
+
+    /// O aviso só tira o peso da frase do Mixin: outro sinal no mesmo texto (a pilha vem junto no
+    /// evento XML) continua valendo.
+    #[test]
+    fn aviso_com_outro_sinal_continua_sendo_falha() {
+        for text in [
+            "Missing or unsupported mandatory dependencies:",
+            "Mixin apply for mod x failed x.mixins.json:M\njava.lang.OutOfMemoryError: Java heap space",
+        ] {
+            let mut tracker = LoadTracker::new("1.20.1", Loader::Forge);
+            tracker.observe(text, LineSeverity::Warning, 1);
+            assert!(tracker.failed(), "{text}");
+        }
     }
 
     #[test]
@@ -437,6 +519,7 @@ mod tests {
         let mut tracker = LoadTracker::new("1.7.10", Loader::Forge);
         tracker.observe(
             "[SplashProgress] ---- Minecraft Crash Report ---- (barra de progresso)",
+            LineSeverity::Other,
             1,
         );
         assert!(!tracker.failed());

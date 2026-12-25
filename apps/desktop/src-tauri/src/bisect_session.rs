@@ -66,6 +66,7 @@ use warden_instance::{
 };
 use warden_jarmeta::Limits;
 use warden_jarmeta::index::{JarIndexCache, PackIndex, PackJar, build_pack_index};
+use warden_launcher::log::LogLine;
 use warden_launcher::process::{GameEvent, GameProcess, SpawnOptions};
 use warden_project::inventory::Inventory;
 
@@ -76,6 +77,7 @@ use crate::operations::{OperationHandle, OperationKind};
 use crate::pack_sync::{CopyTarget, PackSync, Reading, SyncRules, Synced};
 use crate::server_session::now_ms;
 use crate::state::AppState;
+use crate::test_hooks::line_severity;
 use crate::test_session::{
     BisectGame, LaunchExtra, Notify, PackInfo, read_output_log, read_pack_info,
 };
@@ -1761,7 +1763,7 @@ impl Runner<'_> {
                 event = next_game(game.as_deref_mut()) => match event {
                     Some(GameEvent::Line(line)) => {
                         let at = line.elapsed_ms.saturating_add(watched.game_offset_ms);
-                        if observe(watched, &line.text, at, false) {
+                        if observe(watched, &line, at, false) {
                             return Ended::Settled;
                         }
                     }
@@ -1787,7 +1789,7 @@ impl Runner<'_> {
                     // Sem o jogo, o que o servidor escreve não é mais da rodada.
                     ServerSignal::Line(_) if game_closed => {}
                     ServerSignal::Line(line) => {
-                        if observe(watched, &line.text, line.elapsed_ms, true) {
+                        if observe(watched, &line, line.elapsed_ms, true) {
                             return Ended::Settled;
                         }
                     }
@@ -1963,9 +1965,11 @@ impl Runner<'_> {
 
 /// Uma linha do jogo ou do servidor local no acompanhamento. Devolve se a rodada se decidiu
 /// (falha). Guarda de que lado veio o sinal de falha que o acompanhamento está fechando (D-13).
-fn observe(watched: &mut Watched, text: &str, at_ms: u64, from_server: bool) -> bool {
+fn observe(watched: &mut Watched, line: &LogLine, at_ms: u64, from_server: bool) -> bool {
     let settling = watched.watcher.is_settling();
-    let found = watched.watcher.observe(text, at_ms);
+    let found = watched
+        .watcher
+        .observe(&line.text, line_severity(line), at_ms);
     if !settling && (watched.watcher.is_settling() || found.is_some()) {
         watched.anchor_on_server = from_server;
     }

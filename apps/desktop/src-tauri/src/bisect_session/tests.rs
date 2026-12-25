@@ -1218,3 +1218,33 @@ async fn continuar_a_busca_espera_a_instancia_ser_recriada() {
     let error = task.await.unwrap().unwrap_err();
     assert_eq!(error.code.to_string(), "bisect.NOT_FOUND");
 }
+
+/// mixin-bisect-5: o nível da linha chega ao acompanhamento, do jogo e do servidor local. O mixin
+/// opcional que falha com aviso não decide a rodada; o obrigatório decide.
+#[test]
+fn aviso_de_mixin_opcional_nao_decide_a_rodada() {
+    use warden_launcher::log::{LogParser, LogSource};
+
+    for from_server in [false, true] {
+        let decided = |level: &str| {
+            let mut watched = Watched::new(WatchConfig {
+                minecraft: "1.21.1".into(),
+                loader: warden_perf::Loader::NeoForge,
+                goal: warden_bisect::Goal::World,
+                log_line: None,
+                assisted: false,
+                freeze_ms: 60_000,
+                max_ms: 600_000,
+                stability_ms: 20_000,
+            });
+            let raw = format!(
+                "[19:53:26] [main/{level}] [mixin/]: Mixin apply for mod x failed x.mixins.json:M"
+            );
+            let lines = LogParser::new(LogSource::Stdout).push(&raw, 1);
+            assert_eq!(lines.len(), 1);
+            observe(&mut watched, &lines[0], 1, from_server)
+        };
+        assert!(!decided("WARN"), "servidor: {from_server}");
+        assert!(decided("FATAL"), "servidor: {from_server}");
+    }
+}

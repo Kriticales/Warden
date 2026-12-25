@@ -10,8 +10,8 @@ use std::path::Path;
 use warden_bisect::estimate::STABILITY_MS;
 use warden_bisect::watch::FREEZE_FLOOR_MS;
 use warden_bisect::{Anchor, Decision, Goal, RoundWatcher, Stage, WatchConfig};
-use warden_launcher::log::{LogParser, LogSource};
-use warden_perf::Loader;
+use warden_launcher::log::{LogLevel, LogLine, LogParser, LogSource};
+use warden_perf::{LineSeverity, Loader};
 
 /// Intervalo entre linhas (os golden logs não têm o tempo do supervisor).
 const STEP_MS: u64 = 100;
@@ -34,6 +34,14 @@ fn watcher(minecraft: &str, loader: Loader) -> RoundWatcher {
         max_ms: 3_600_000,
         stability_ms: STABILITY_MS,
     })
+}
+
+/// A gravidade da linha, como o app a passa.
+fn severity(line: &LogLine) -> LineSeverity {
+    match line.level {
+        Some(LogLevel::Warn) => LineSeverity::Warning,
+        _ => LineSeverity::Other,
+    }
 }
 
 /// Uma linha de um dos lados, com o lado.
@@ -59,7 +67,7 @@ fn feed(watcher: &mut RoundWatcher, lines: &[(&str, bool)]) -> Fed {
         let parser = if *on_server { &mut server } else { &mut game };
         for line in parser.push(raw, fed.at) {
             let settling = watcher.is_settling();
-            let found = watcher.observe(&line.text, fed.at);
+            let found = watcher.observe(&line.text, severity(&line), fed.at);
             if !settling && (watcher.is_settling() || found.is_some()) {
                 fed.anchor_on_server.get_or_insert(*on_server);
             }

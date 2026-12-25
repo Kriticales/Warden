@@ -6,8 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use warden_launcher::log::{LogLine, LogParser, LogSource};
-use warden_perf::{LoadTimes, LoadTracker, Loader};
+use warden_launcher::log::{LogLevel, LogLine, LogParser, LogSource};
+use warden_perf::{LineSeverity, LoadTimes, LoadTracker, Loader};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../warden-launcher/tests/matrix")
@@ -33,13 +33,20 @@ fn loader(name: &str) -> Loader {
     }
 }
 
+fn severity(line: &LogLine) -> LineSeverity {
+    match line.level {
+        Some(LogLevel::Warn) => LineSeverity::Warning,
+        _ => LineSeverity::Other,
+    }
+}
+
 fn track(path: &Path, minecraft: &str, loader_name: &str) -> (LoadTracker, Vec<LogLine>) {
     let raw =
         std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let lines = parse(&raw);
     let mut tracker = LoadTracker::new(minecraft, loader(loader_name));
     for line in &lines {
-        tracker.observe(&line.text, line.elapsed_ms);
+        tracker.observe(&line.text, severity(line), line.elapsed_ms);
     }
     (tracker, lines)
 }

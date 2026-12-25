@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use tokio::task::JoinHandle;
 use warden_launcher::LoaderSpec;
-use warden_launcher::log::LogLine;
+use warden_launcher::log::{LogLevel, LogLine};
 use warden_launcher::outcome::Outcome;
 use warden_launcher::process::GameHandle;
 use warden_launcher::session::{SessionRecord, list_sessions};
@@ -42,14 +42,22 @@ use warden_perf::hsperf::{HeapReading, JvmInfo};
 use warden_perf::load_time::{PastSession, previous_of_other_version};
 use warden_perf::process::{MemorySample, to_mb};
 use warden_perf::{
-    HeapTracker, HeapUnavailable, JvmHeap, LoadTracker, Loader, MemoryStats, PreviousLoad,
-    ProcessTree, SAMPLE_INTERVAL, SessionPerf, TrackerConfig,
+    HeapTracker, HeapUnavailable, JvmHeap, LineSeverity, LoadTracker, Loader, MemoryStats,
+    PreviousLoad, ProcessTree, SAMPLE_INTERVAL, SessionPerf, TrackerConfig,
 };
 
 use super::{ExitContext, GameContext, HookContext, TestHooks};
 use crate::error::AppError;
 use crate::events::OperationEvent;
 use crate::test_session::TestMode;
+
+/// A gravidade da linha, para os sinais de falha: o mixin opcional que falha sai como aviso.
+pub(crate) fn line_severity(line: &LogLine) -> LineSeverity {
+    match line.level {
+        Some(LogLevel::Warn) => LineSeverity::Warning,
+        _ => LineSeverity::Other,
+    }
+}
 
 /// Campo do `session.json` com o desempenho.
 pub(crate) const PERF_FIELD: &str = "perf";
@@ -204,7 +212,7 @@ impl TestHooks for PerfHook {
             let mut measured = lock(&running.live);
             measured
                 .tracker
-                .observe(&line.text, line.elapsed_ms)
+                .observe(&line.text, line_severity(line), line.elapsed_ms)
                 .then(|| (measured.event(), Arc::clone(&running.events)))
         };
         // Um tempo mudou: a faixa mostra na hora, sem esperar a próxima amostra.

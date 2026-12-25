@@ -10,8 +10,8 @@ use warden_bisect::estimate::STABILITY_MS;
 use warden_bisect::judge::{CleanExit, PackLookup, Symptom, Target, judge_failure};
 use warden_bisect::watch::{FREEZE_FLOOR_MS, quick_play_entered};
 use warden_bisect::{Anchor, Decision, Failure, Goal, RoundWatcher, Stage, Verdict, WatchConfig};
-use warden_launcher::log::{LogParser, LogSource};
-use warden_perf::Loader;
+use warden_launcher::log::{LogLevel, LogLine, LogParser, LogSource};
+use warden_perf::{LineSeverity, Loader};
 
 /// Intervalo entre linhas nos testes (os golden logs não têm o tempo do supervisor).
 const STEP_MS: u64 = 100;
@@ -36,6 +36,14 @@ fn config(minecraft: &str, loader: Loader, goal: Goal) -> WatchConfig {
     }
 }
 
+/// A gravidade da linha, como o app a passa.
+fn severity(line: &LogLine) -> LineSeverity {
+    match line.level {
+        Some(LogLevel::Warn) => LineSeverity::Warning,
+        _ => LineSeverity::Other,
+    }
+}
+
 /// Passa o log pelo leitor e pelo watcher; devolve a primeira decisão e o tempo da última
 /// linha.
 fn feed(watcher: &mut RoundWatcher, text: &str) -> (Option<Decision>, u64) {
@@ -45,7 +53,7 @@ fn feed(watcher: &mut RoundWatcher, text: &str) -> (Option<Decision>, u64) {
     for (index, raw) in text.lines().enumerate() {
         at = index as u64 * STEP_MS;
         for line in parser.push(raw, at) {
-            if let Some(decision) = watcher.observe(&line.text, line.elapsed_ms) {
+            if let Some(decision) = watcher.observe(&line.text, severity(&line), line.elapsed_ms) {
                 first.get_or_insert(decision);
             }
         }
@@ -54,7 +62,7 @@ fn feed(watcher: &mut RoundWatcher, text: &str) -> (Option<Decision>, u64) {
         }
     }
     for line in parser.finish(at) {
-        if let Some(decision) = watcher.observe(&line.text, line.elapsed_ms) {
+        if let Some(decision) = watcher.observe(&line.text, severity(&line), line.elapsed_ms) {
             first.get_or_insert(decision);
         }
     }
@@ -134,8 +142,12 @@ fn ca_t25_05_marcadores_de_cada_faixa() {
 fn forge_1_7_10_atlas_definitivo_e_falso_crash_report() {
     let mut watcher = RoundWatcher::new(config("1.7.10", Loader::Forge, Goal::Menu));
     let early = "Created: 16x16 textures/blocks-atlas";
-    assert!(watcher.observe("Sound engine started", 1).is_none());
-    assert!(watcher.observe(early, 2).is_none());
+    assert!(
+        watcher
+            .observe("Sound engine started", LineSeverity::Other, 1)
+            .is_none()
+    );
+    assert!(watcher.observe(early, LineSeverity::Other, 2).is_none());
     assert!(watcher.loaded_ms().is_none());
     let (decision, _) = feed(
         &mut watcher,
@@ -306,6 +318,95 @@ fn sinais_de_falha_da_tabela_do_spike() {
     assert_eq!(missing.needed_by.as_deref(), Some("supplementaries"));
 }
 
+/// O primeiro evento do Mixin de um golden log de falha, com o nível trocado.
+fn mixin_event(file: &str, level: &str) -> String {
+    let text = fixture(file);
+    let at = text.find("Mixin apply").unwrap();
+    let start = text[..at].rfind("<log4j:Event ").unwrap();
+    let close = "</log4j:Event>";
+    let event = match text[start..].find(close) {
+        Some(end) => text[start..start + end + close.len()].to_owned(),
+        // Os do Forge e do NeoForge foram cortados no meio da pilha.
+        None => format!("{}]]></log4j:Throwable>\n{close}", &text[start..]),
+    };
+    let from = ["ERROR", "FATAL"]
+        .map(|level| format!("level=\"{level}\""))
+        .into_iter()
+        .find(|from| event.contains(from.as_str()))
+        .unwrap();
+    event.replacen(&from, &format!("level=\"{level}\""), 1)
+}
+
+/// mixin-bisect-5: o ajuste opcional que falha sai em `WARN` com a mesma frase do obrigatório, e o
+/// jogo segue. O repositório não tem um log real desse caso: aqui é o evento real do mixin
+/// obrigatório com o nível trocado, antes do log real de um jogo que abriu e entrou no mundo.
+#[test]
+fn mixin_opcional_com_aviso_nao_encerra_a_rodada() {
+    for (file, minecraft, loader, opened) in [
+        (
+            "falhas/fab-mixin.log",
+            "1.20.1",
+            Loader::Fabric,
+            "matriz/fabric-1.20.1-cliente.log",
+        ),
+        (
+            "falhas/forge-mixin.log",
+            "1.20.1",
+            Loader::Forge,
+            "matriz/forge-1.20.1-cliente.log",
+        ),
+        (
+            "falhas/neo-mixin.log",
+            "1.21.1",
+            Loader::NeoForge,
+            "matriz/neoforge-1.21.1-cliente.log",
+        ),
+    ] {
+        let run = |level: &str| {
+            let text = format!("{}\n{}", mixin_event(file, level), fixture(opened));
+            let mut watcher = RoundWatcher::new(config(minecraft, loader, Goal::World));
+            let (decision, at) = feed(&mut watcher, &text);
+            let decision = decision.or_else(|| watcher.tick(at + STABILITY_MS));
+            (decision, watcher.loaded_ms())
+        };
+        let (decision, loaded) = run("WARN");
+        assert!(
+            matches!(decision, Some(Decision::Passed { .. })),
+            "{file}: {decision:?}"
+        );
+        assert!(loaded.is_some(), "{file}: sem o tempo de carregamento");
+        for level in ["ERROR", "FATAL"] {
+            let (decision, _) = run(level);
+            let Some(Decision::Failed(failure)) = decision else {
+                panic!("{file} {level}: {decision:?}");
+            };
+            assert_eq!(failure.anchor, Anchor::Mixin, "{file} {level}");
+        }
+    }
+}
+
+/// O aviso só tira o peso da frase do Mixin: outro sinal na pilha do mesmo evento decide, e a
+/// linha sem nível continua sendo falha.
+#[test]
+fn aviso_de_mixin_com_outro_sinal_continua_sendo_falha() {
+    let line = "Mixin apply for mod x failed x.mixins.json:M";
+    for (text, severity, anchor) in [
+        (
+            format!("{line}\njava.lang.OutOfMemoryError: Java heap space"),
+            LineSeverity::Warning,
+            Anchor::OutOfMemory,
+        ),
+        (line.to_owned(), LineSeverity::Other, Anchor::Mixin),
+    ] {
+        let mut watcher = RoundWatcher::new(config("1.20.1", Loader::Fabric, Goal::World));
+        let decision = watcher.observe(&text, severity, 1);
+        let Some(Decision::Failed(failure)) = decision else {
+            panic!("{text}: {decision:?}");
+        };
+        assert_eq!(failure.anchor, anchor, "{text}");
+    }
+}
+
 /// As rodadas da busca real do spike (§7): a rodada 0 com o par plantado, o "falhou
 /// diferente" da dependência sem `type` e a confirmação que passou.
 #[test]
@@ -401,9 +502,10 @@ fn linha_do_log_e_modo_assistido() {
     let mut line = config("1.20.1", Loader::Fabric, Goal::World);
     line.log_line = Some("Falhou ao carregar a textura 42".into());
     let mut watcher = RoundWatcher::new(line);
-    assert!(watcher.observe("nada", 1).is_none());
+    assert!(watcher.observe("nada", LineSeverity::Other, 1).is_none());
     let Some(Decision::Failed(failure)) = watcher.observe(
         "[Render thread/WARN]: Falhou ao carregar a textura 42 de x",
+        LineSeverity::Other,
         2,
     ) else {
         panic!("a linha não foi vista");
@@ -417,6 +519,7 @@ fn linha_do_log_e_modo_assistido() {
     assert!(!watcher.take_question());
     watcher.observe(
         "Jogador[local:E:1] logged in with entity id 1 at (0.5, 64.0, 0.5)",
+        LineSeverity::Other,
         10,
     );
     assert!(watcher.take_question());
@@ -424,9 +527,11 @@ fn linha_do_log_e_modo_assistido() {
     // Sem resposta, o tempo não decide nada no modo assistido.
     assert!(watcher.tick(10 + STABILITY_MS * 10).is_none());
     // Travou sozinho: decidido sem perguntar.
-    let Some(Decision::Failed(failure)) =
-        watcher.observe("java.lang.OutOfMemoryError: Java heap space", 20)
-    else {
+    let Some(Decision::Failed(failure)) = watcher.observe(
+        "java.lang.OutOfMemoryError: Java heap space",
+        LineSeverity::Other,
+        20,
+    ) else {
         panic!("a falta de memória não foi vista");
     };
     assert_eq!(failure.anchor, Anchor::OutOfMemory);

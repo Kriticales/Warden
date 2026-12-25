@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use error::PerfErrorCode;
 pub use findings::{HeapDetails, HeapLive, HeapSummary, HeapTracker, TrackerConfig};
 pub use hsperf::JvmHeap;
-pub use load_time::{LoadTimes, LoadTracker, Loader, PreviousLoad};
+pub use load_time::{LineSeverity, LoadTimes, LoadTracker, Loader, PreviousLoad};
 pub use process::{MemorySample, MemoryStats, ProcessTree};
 
 /// Intervalo entre duas amostras de desempenho (ARCHITECTURE §7.7).

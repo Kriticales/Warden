@@ -29,7 +29,7 @@ mod perf;
 mod perf_profile;
 mod personal;
 
-pub(crate) use perf::session_perf;
+pub(crate) use perf::{line_severity, session_perf};
 pub(crate) use perf_profile::jvm_args as perf_profile_jvm_args;
 
 use std::path::Path;

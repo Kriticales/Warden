@@ -31,7 +31,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use warden_perf::{LoadTracker, Loader};
+use warden_perf::{LineSeverity, LoadTracker, Loader};
 
 pub use crate::estimate::STABILITY_MS;
 
@@ -340,8 +340,14 @@ impl RoundWatcher {
         }
     }
 
-    /// Uma linha do jogo (`text` pode ter várias linhas: mensagem e pilha de um evento XML).
-    pub fn observe(&mut self, text: &str, elapsed_ms: u64) -> Option<Decision> {
+    /// Uma linha do jogo (`text` pode ter várias linhas: mensagem e pilha de um evento XML) e a
+    /// gravidade dela.
+    pub fn observe(
+        &mut self,
+        text: &str,
+        severity: LineSeverity,
+        elapsed_ms: u64,
+    ) -> Option<Decision> {
         self.last_line_ms = elapsed_ms;
         if self.decided.is_some() {
             return None;
@@ -372,7 +378,7 @@ impl RoundWatcher {
             return self.try_settle(elapsed_ms, true);
         }
         for (index, line) in clean.lines().enumerate() {
-            let Some(anchor) = anchor_of(line) else {
+            let Some(anchor) = anchor_of(line, severity) else {
                 continue;
             };
             let fixed = (anchor == Anchor::Mixin)
@@ -392,7 +398,7 @@ impl RoundWatcher {
             self.pending = Some(pending);
             return self.try_settle(elapsed_ms, false);
         }
-        self.tracker.observe(&clean, elapsed_ms);
+        self.tracker.observe(&clean, severity, elapsed_ms);
         None
     }
 
@@ -666,7 +672,7 @@ fn strip_color_codes(text: &str) -> String {
 
 /// A âncora de uma linha, em ordem de prioridade (ambiente primeiro).
 #[must_use]
-pub fn anchor_of(line: &str) -> Option<Anchor> {
+pub fn anchor_of(line: &str, severity: LineSeverity) -> Option<Anchor> {
     // O FML 1.7.10 escreve um crash report de mentira ao fechar a barra de progresso.
     if line.contains("SplashProgress") || line.contains("THIS IS NOT A ERROR") {
         return None;
@@ -677,8 +683,10 @@ pub fn anchor_of(line: &str) -> Option<Anchor> {
     {
         return Some(Anchor::JavaVersion);
     }
-    if line.contains("Mixin apply failed")
-        || (line.contains("Mixin apply for mod") && line.contains("failed"))
+    // O mixin opcional que falha escreve a mesma frase como aviso, e o jogo segue sem ele.
+    if severity != LineSeverity::Warning
+        && (line.contains("Mixin apply failed")
+            || (line.contains("Mixin apply for mod") && line.contains("failed")))
     {
         return Some(Anchor::Mixin);
     }
