@@ -427,6 +427,34 @@ fn profundidade_e_orcamento_de_embutidos() {
     assert!(tight.walk().len() < 7, "o orçamento total corta a descida");
 }
 
+/// Faixa absurda num `mods.toml` vira um aviso curto; o resto do jar continua sendo lido.
+#[test]
+fn faixa_maven_absurda_vira_aviso_curto() {
+    for range in [
+        format!("[{}1,)", "1-".repeat(1_000_000)),
+        "[1],".repeat(20_000),
+    ] {
+        let jar = JarBuilder::new()
+            .file(
+                "META-INF/mods.toml",
+                format!(
+                    "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"x\"\n\
+                     [[mods]]\nmodId=\"hostil\"\nversion=\"1.0\"\n\
+                     [[dependencies.hostil]]\nmodId=\"minecraft\"\nmandatory=true\n\
+                     versionRange=\"{range}\"\n"
+                ),
+            )
+            .build();
+        let meta = read(&jar);
+        assert_eq!(meta.mods[0].id, "hostil");
+        let [warning] = meta.warnings.as_slice() else {
+            panic!("um aviso só, e não {}", meta.warnings.len());
+        };
+        assert_eq!(warning.code, WarningCode::InvalidVersionRange);
+        assert!(warning.detail.len() < 1000, "{}", warning.detail.len());
+    }
+}
+
 #[test]
 fn jar_embutido_corrompido_vira_aviso() {
     let jar = JarBuilder::new()

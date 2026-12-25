@@ -17,11 +17,21 @@
 //! `[1.0,)`. A faixa vazia não aceita nenhuma versão.
 //!
 //! Diferenças conhecidas: só dígitos ASCII contam como dígitos (o Java usa `Character.isDigit`,
-//! que aceita outros dígitos Unicode).
+//! que aceita outros dígitos Unicode). Os jars são entrada externa, então há dois tetos que o
+//! Maven não tem, muito acima do que versões reais usam: o de sublistas de uma versão e o de
+//! tamanho de uma faixa (`MAX_LEVELS` e `MAX_RANGE_BYTES`).
 
 use std::cmp::Ordering;
 
 use crate::version::flexver;
+
+/// Teto de listas aninhadas de uma versão, contando a de fora; o que vier depois fica na última.
+/// Copiar, comparar e liberar a árvore é recursivo, e estourar a pilha encerra o processo. Um hash
+/// de commit alterna letra e número e chega a dezenas de níveis; a ordem de versões reais não muda.
+const MAX_LEVELS: usize = 256;
+
+/// Tamanho máximo do texto de uma faixa, em bytes. Faixas reais não passam de 100.
+const MAX_RANGE_BYTES: usize = 1024;
 
 /// Variante das regras de versão e faixa, conforme a versão do `maven-artifact` do loader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -289,8 +299,11 @@ impl Levels {
         }
     }
 
+    /// Abre uma sublista na corrente, até [`MAX_LEVELS`].
     fn open(&mut self) {
-        self.levels.push(Vec::new());
+        if self.levels.len() < MAX_LEVELS {
+            self.levels.push(Vec::new());
+        }
     }
 
     fn current_is_empty(&self) -> bool {
@@ -521,10 +534,20 @@ impl MavenRange {
         Self::parse_with(spec, MavenFlavor::default())
     }
 
-    /// Interpreta a faixa com as regras de uma variante.
+    /// Interpreta a faixa com as regras de uma variante. Um texto acima de `MAX_RANGE_BYTES` é
+    /// recusado sem ser interpretado.
     pub fn parse_with(spec: &str, flavor: MavenFlavor) -> Result<Self, MavenRangeError> {
+        if spec.len() > MAX_RANGE_BYTES {
+            // Sem o texto: a mensagem vai para os avisos do jar.
+            return Err(MavenRangeError {
+                message: format!(
+                    "faixa longa demais ({} bytes; o Warden lê até {MAX_RANGE_BYTES})",
+                    spec.len()
+                ),
+            });
+        }
         let mut restrictions: Vec<Restriction> = Vec::new();
-        let mut process = spec.to_owned();
+        let mut process = spec;
         let mut upper_bound: Option<MavenVersion> = None;
         let mut recommended = None;
         while process.starts_with('[') || process.starts_with('(') {
@@ -548,9 +571,9 @@ impl MavenRange {
             }
             upper_bound.clone_from(&restriction.upper);
             restrictions.push(restriction);
-            process = process[index + 1..].trim().to_owned();
+            process = process[index + 1..].trim();
             if let Some(rest) = process.strip_prefix(',') {
-                process = rest.trim().to_owned();
+                process = rest.trim();
             }
         }
         if !process.is_empty() {
@@ -560,7 +583,7 @@ impl MavenRange {
                     spec,
                 ));
             }
-            recommended = Some(MavenVersion::parse_with(&process, flavor));
+            recommended = Some(MavenVersion::parse_with(process, flavor));
             restrictions.push(Restriction::EVERYTHING);
         }
         Ok(Self {
@@ -999,16 +1022,82 @@ mod tests {
         assert!(range.contains_text("1.5"));
     }
 
+    const ALL_FLAVORS: [MavenFlavor; 5] = [
+        MavenFlavor::LegacyFml,
+        MavenFlavor::V3_6_0,
+        MavenFlavor::V3_6_3,
+        MavenFlavor::V3_8_5,
+        MavenFlavor::V3_8_8,
+    ];
+
+    /// Uma versão com cem mil sublistas não pode estourar a pilha de uma thread
+    /// comum (2 MiB): o estouro encerra o processo inteiro.
+    #[test]
+    fn versao_com_sublistas_demais_nao_estoura_a_pilha() {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                for text in [
+                    format!("{}1", "1-".repeat(100_000)),
+                    "1a".repeat(100_000),
+                    "1.a".repeat(100_000),
+                ] {
+                    for flavor in ALL_FLAVORS {
+                        let version = MavenVersion::parse_with(&text, flavor);
+                        let copy = version.clone();
+                        assert!(version == copy, "{flavor:?}");
+                        assert_eq!(version.compare(&copy), Ordering::Equal, "{flavor:?}");
+                        let range = MavenRange::parse_with("[0.1,)", flavor).expect("faixa");
+                        assert!(range.contains_text(&text), "{flavor:?}");
+                    }
+                }
+            })
+            .expect("thread")
+            .join()
+            .expect("sem estouro");
+    }
+
+    /// Quantos níveis a versão abre, contando a lista de fora.
+    fn depth(items: &[Item]) -> usize {
+        let deepest = items.iter().map(|item| match item {
+            Item::List(inner) => depth(inner),
+            Item::Number(..) | Item::Text(_) => 0,
+        });
+        1 + deepest.max().unwrap_or(0)
+    }
+
+    /// O pior hash de commit (letra e número alternados em 40 caracteres) fica longe do teto.
+    #[test]
+    fn teto_de_sublistas_nao_alcanca_versoes_reais() {
+        for flavor in ALL_FLAVORS {
+            let hash = format!("1.0-{}", "a1".repeat(20));
+            let real = depth(&MavenVersion::parse_with(&hash, flavor).items);
+            assert!(real < MAX_LEVELS / 4, "{flavor:?}: {real}");
+            let hostile = depth(&MavenVersion::parse_with(&"1-1".repeat(1_000), flavor).items);
+            assert_eq!(hostile, MAX_LEVELS, "{flavor:?}");
+        }
+    }
+
+    #[test]
+    fn faixa_longa_demais_e_recusada_sem_repetir_o_texto() {
+        for flavor in ALL_FLAVORS {
+            for spec in ["[1],".repeat(20_000), "1.".repeat(20_000)] {
+                let error = MavenRange::parse_with(&spec, flavor)
+                    .map(|_| ())
+                    .expect_err("longa demais");
+                assert!(error.to_string().len() < 200, "{flavor:?}");
+            }
+            // Bem mais do que uma faixa real usa, e ainda dentro do limite.
+            let sets: Vec<String> = (1..=100).map(|n| format!("[{n}]")).collect();
+            let range = MavenRange::parse_with(&sets.join(","), flavor).expect("cabe");
+            assert!(range.contains_text("100") && !range.contains_text("101"));
+        }
+    }
+
     proptest! {
         #[test]
         fn variantes_nunca_entram_em_panico(text in ".{0,40}", version in ".{0,20}") {
-            for flavor in [
-                MavenFlavor::LegacyFml,
-                MavenFlavor::V3_6_0,
-                MavenFlavor::V3_6_3,
-                MavenFlavor::V3_8_5,
-                MavenFlavor::V3_8_8,
-            ] {
+            for flavor in ALL_FLAVORS {
                 let v = MavenVersion::parse_with(&version, flavor);
                 prop_assert_eq!(v.compare(&v), Ordering::Equal);
                 if let Ok(r) = MavenRange::parse_with(&text, flavor) {

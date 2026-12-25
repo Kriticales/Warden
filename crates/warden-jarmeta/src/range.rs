@@ -55,10 +55,31 @@ pub enum RangeDialect {
 pub struct RangeError {
     /// Dialeto da faixa.
     pub dialect: RangeDialect,
-    /// Texto da faixa.
+    /// Texto da faixa, cortado com `…` se for longo demais.
     pub spec: String,
-    /// Motivo.
+    /// Motivo, cortado do mesmo jeito.
     pub message: String,
+}
+
+impl RangeError {
+    /// Quantos caracteres da faixa e do motivo o erro guarda: ele vai para avisos e telas, e o
+    /// texto da faixa vem de um jar qualquer.
+    const MAX_CHARS: usize = 200;
+
+    fn new(dialect: RangeDialect, spec: &str, message: &str) -> Self {
+        Self {
+            dialect,
+            spec: Self::clip(spec),
+            message: Self::clip(message),
+        }
+    }
+
+    fn clip(text: &str) -> String {
+        match text.char_indices().nth(Self::MAX_CHARS) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text.to_owned(),
+        }
+    }
 }
 
 impl VersionRange {
@@ -88,21 +109,14 @@ impl VersionRange {
             Self::Any | Self::Exact { .. } => Ok(()),
             Self::Fabric { predicates } => {
                 for p in predicates {
-                    VersionPredicate::parse(p).map_err(|e| RangeError {
-                        dialect: RangeDialect::Fabric,
-                        spec: p.clone(),
-                        message: e.to_string(),
-                    })?;
+                    VersionPredicate::parse(p)
+                        .map_err(|e| RangeError::new(RangeDialect::Fabric, p, &e.to_string()))?;
                 }
                 Ok(())
             }
             Self::Maven { spec } => MavenRange::parse_with(spec, flavor)
                 .map(|_| ())
-                .map_err(|e| RangeError {
-                    dialect: RangeDialect::Maven,
-                    spec: spec.clone(),
-                    message: e.to_string(),
-                }),
+                .map_err(|e| RangeError::new(RangeDialect::Maven, spec, &e.to_string())),
         }
     }
 
@@ -122,10 +136,8 @@ impl VersionRange {
             Self::Any => Ok(true),
             Self::Exact { version: declared } => Ok(declared_matches(declared, version, flavor)),
             Self::Fabric { predicates } => {
-                let fabric_error = |spec: &str, message: String| RangeError {
-                    dialect: RangeDialect::Fabric,
-                    spec: spec.to_owned(),
-                    message,
+                let fabric_error = |spec: &str, message: String| {
+                    RangeError::new(RangeDialect::Fabric, spec, &message)
                 };
                 let candidate = FabricVersion::parse(version, false)
                     .map_err(|e| fabric_error(version, e.to_string()))?;
@@ -138,11 +150,8 @@ impl VersionRange {
                 Ok(any)
             }
             Self::Maven { spec } => {
-                let range = MavenRange::parse_with(spec, flavor).map_err(|e| RangeError {
-                    dialect: RangeDialect::Maven,
-                    spec: spec.clone(),
-                    message: e.to_string(),
-                })?;
+                let range = MavenRange::parse_with(spec, flavor)
+                    .map_err(|e| RangeError::new(RangeDialect::Maven, spec, &e.to_string()))?;
                 Ok(range.contains_text(version))
             }
         }
@@ -464,6 +473,21 @@ mod tests {
         assert!(open.validate_with(MavenFlavor::V3_8_8).is_ok());
         assert_eq!(open.matches_with("1.0", MavenFlavor::V3_8_8), Ok(true));
         assert!(open.matches("1.0").is_err());
+    }
+
+    /// O erro vai para avisos e telas: não leva junto um texto gigante vindo do jar.
+    #[test]
+    fn erro_de_faixa_corta_o_texto_longo() {
+        let long = "ã".repeat(5_000);
+        for bad in [
+            VersionRange::maven(format!("[{long}")),
+            VersionRange::fabric(format!(">{long}")),
+        ] {
+            let err = bad.validate().expect_err("inválida");
+            assert!(err.spec.ends_with("ã…"), "{}", err.spec);
+            assert_eq!(err.spec.chars().count(), RangeError::MAX_CHARS + 1);
+            assert!(err.message.chars().count() <= RangeError::MAX_CHARS + 1);
+        }
     }
 
     #[test]
