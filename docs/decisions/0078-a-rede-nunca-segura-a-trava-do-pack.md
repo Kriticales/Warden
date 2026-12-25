@@ -117,6 +117,8 @@ pub fn write(&self, pack: PackId) -> impl Future<Output = PackWriteGuard>;
 pub fn read_for(&self, pack: PackId, operation: &OperationHandle) -> impl Future<Output = PackReadGuard>;
 #[track_caller]
 pub fn write_for(&self, pack: PackId, operation: &OperationHandle) -> impl Future<Output = PackWriteGuard>;
+#[track_caller]
+pub fn read_cancellable(&self, pack: PackId, operation: &OperationHandle) -> impl Future<Output = Result<PackReadGuard, AppError>>;
 ```
 
 Não são `async fn` porque o `#[track_caller]`, que dá ao detector a linha do comando, não funciona nelas. O futuro empresta `&self` e `&OperationHandle` até o `.await` terminar; a guarda não empresta nada e pode ser guardada numa struct ou movida. Para quem chama, nada muda:
@@ -129,7 +131,7 @@ let _lock = state.locks.write_for(pack_id, &operation).await; // e então write_
 
 Todo `?` fica dentro do bloco `async` que termina em `operation.finish`.
 
-**Espera cancelável:** esperar a trava poderá ser cancelado por uma função **nova** de leitura, `read_cancellable`, que recebe o mesmo que `read_for` e devolve `Result<PackReadGuard, AppError>`, com `CANCELLED` se a operação for cancelada na espera. `read_for` e `write_for` **não** viram `Result`: toda operação que grava é criada sem cancelamento.
+**Espera cancelável:** numa operação que pode ser cancelada, a etapa de leitura usa `read_cancellable` no lugar de `read_for`: `let _lock = state.locks.read_cancellable(pack_id, &operation).await?;`. Se a operação for cancelada na espera, o pedido sai da fila na hora e a função devolve `CANCELLED`. Com a trava livre ela é entregue sem olhar o cancelamento; conferi-lo entre as etapas continua com o comando. Os comandos trocam `read_for` por ela um assunto por vez. `read_for` e `write_for` **não** viram `Result`: toda operação que grava é criada sem cancelamento.
 
 ### 10. Dependência e estado global
 

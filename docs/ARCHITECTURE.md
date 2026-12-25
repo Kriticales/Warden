@@ -1051,7 +1051,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **A regra:** com a trava na mão, de leitura ou de escrita, nada de rede nem de espera por uma pessoa.
   - **Três etapas:** ler o disco e o git com a trava; soltar e consultar a rede; pegar a escrita, reler o pack, conferir e gravar, por uma função sem cliente de rede. A pasta do pack é pedida de novo em cada trava.
   - **Conferência na gravação:** a releitura compara só o que a operação usou; se mudou, nada é gravado e a operação não se refaz sozinha (ADR-0078, item 2).
-  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack". A espera não pode ser cancelada.
+  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack", e a espera delas não pode ser cancelada. `read_cancellable`, para a leitura de operações canceláveis, também mostra a espera, mas o cancelamento a encerra na hora, com `CANCELLED`. Os comandos canceláveis ainda usam `read_for`.
   - **Reentrada:** a trava não é reentrante. Um comando nunca a pede duas vezes: uma escrita na fila entre as duas travaria os dois para sempre.
   - **Detector:** `warden_core::lock_watch`, só com `debug_assertions`, registra `LOCK_HELD_WHILE_WAITING` no log quando quem está com a trava avisa que vai esperar a rede ou pede a mesma trava. Quem cria tarefas que usam a rede avisa antes do `spawn`.
   - **Histórico, Salvar versão e prévia de publicar:** cumprem a regra. O Salvar versão consulta o Modrinth antes de pedir a escrita e com ela só mexe em disco e git.

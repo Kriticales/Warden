@@ -14,6 +14,7 @@ use warden_core::PackId;
 use warden_core::lock_watch::{self, Access, Hold};
 use warden_project::watch::{WriteLedger, WriteScope};
 
+use crate::error::AppError;
 use crate::operations::OperationHandle;
 
 /// Trava de leitura de um pack (solta ao sair de escopo).
@@ -37,7 +38,7 @@ pub struct PackWriteGuard {
 
 /// As travas de todos os packs.
 ///
-/// Com uma guarda na mão, nada de rede nem de espera por uma pessoa (ADR-0078). As quatro formas
+/// Com uma guarda na mão, nada de rede nem de espera por uma pessoa (ADR-0078). As cinco formas
 /// de pegar a trava não são `async fn` porque o `#[track_caller]` não funciona nelas: assim o
 /// detector ([`lock_watch`]) sabe em que linha do comando a trava foi pega. Para quem chama não
 /// muda nada: `state.locks.read(pack_id).await`.
@@ -136,6 +137,35 @@ impl PackLocks {
         }
     }
 
+    /// Trava de leitura para uma operação que pode ser cancelada: como [`Self::read_for`], mas
+    /// cancelar a operação encerra a espera na hora, com `CANCELLED`, e tira o pedido da fila.
+    ///
+    /// O erro precisa chegar a [`OperationHandle::finish`]: use `?` só dentro do bloco cujo
+    /// resultado vai para ele. Fora dali, a operação aparece em Tarefas como falha interna em
+    /// vez de cancelada.
+    #[track_caller]
+    pub fn read_cancellable(
+        &self,
+        pack: PackId,
+        operation: &OperationHandle,
+    ) -> impl Future<Output = Result<PackReadGuard, AppError>> {
+        let at = Location::caller();
+        async move {
+            lock_watch::about_to_lock(pack, at);
+            let lock = self.lock_for(pack);
+            if let Ok(guard) = Arc::clone(&lock).try_read_owned() {
+                return Ok(Self::read_guard(pack, guard, at));
+            }
+            operation.set_waiting_for_lock(true);
+            let guard = operation
+                .run_cancellable(async { Ok(lock.read_owned().await) })
+                .await;
+            operation.set_waiting_for_lock(false);
+            // O `?` só depois de desfazer a marca de espera, que vale também para o cancelamento.
+            Ok(Self::read_guard(pack, guard?, at))
+        }
+    }
+
     /// Trava de escrita para uma operação: se precisar esperar, a operação aparece como
     /// aguardando.
     #[track_caller]
@@ -172,10 +202,11 @@ impl PackLocks {
 mod tests {
     use super::*;
     use crate::operations::tests::channel_registry;
-    use crate::operations::{OperationKind, OperationState};
+    use crate::operations::{OperationKind, OperationSnapshot, OperationState};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-    use tokio::sync::{Barrier, oneshot};
+    use tokio::sync::{Barrier, mpsc, oneshot};
+    use warden_core::OperationId;
     #[cfg(debug_assertions)]
     use warden_core::lock_watch::Wait;
 
@@ -328,6 +359,108 @@ mod tests {
         reader.finish(Ok(())).unwrap();
     }
 
+    /// Espera a operação aparecer como aguardando a trava.
+    async fn until_waiting(
+        notices: &mut mpsc::UnboundedReceiver<OperationSnapshot>,
+        id: OperationId,
+    ) {
+        tokio::time::timeout(LIMIT, async {
+            while let Some(snapshot) = notices.recv().await {
+                if snapshot.id == id && snapshot.state == OperationState::WaitingForLock {
+                    return;
+                }
+            }
+            panic!("os avisos acabaram antes da espera");
+        })
+        .await
+        .expect("a operação não ficou aguardando a trava");
+    }
+
+    /// app-nucleo-4: cancelar uma leitura que espera a trava a encerra na hora, com a outra
+    /// operação ainda dentro do pack, e ela termina como cancelada em Tarefas.
+    #[tokio::test]
+    async fn cancelar_encerra_a_espera_pela_trava() {
+        let locks = PackLocks::new();
+        let (registry, mut notices) = channel_registry();
+        let pack = PackId::new();
+        let held = locks.write(pack).await;
+        let operation = registry.start(KIND, Some(pack), true);
+        let id = operation.id();
+
+        let read = async {
+            let result = locks.read_cancellable(pack, &operation).await.map(drop);
+            operation.finish(result)
+        };
+        let cancel = async {
+            until_waiting(&mut notices, id).await;
+            registry.cancel(id).unwrap();
+        };
+        let (result, ()) = tokio::time::timeout(LIMIT, async { tokio::join!(read, cancel) })
+            .await
+            .expect("a leitura cancelada continuou esperando a trava");
+
+        let error = result.unwrap_err();
+        assert!(error.is_cancelled(), "{error:?}");
+        assert_eq!(registry.get(id).unwrap().state, OperationState::Cancelled);
+        drop(held);
+    }
+
+    /// app-nucleo-4: a espera cancelada sai da fila; a escrita que vinha atrás dela entra assim
+    /// que a trava é solta.
+    #[tokio::test]
+    async fn espera_cancelada_sai_da_fila_da_trava() {
+        let locks = PackLocks::new();
+        let (registry, mut notices) = channel_registry();
+        let pack = PackId::new();
+        let held = locks.write(pack).await;
+        let operation = registry.start(KIND, Some(pack), true);
+
+        // O futuro da espera continua vivo até o fim do teste: quem tira o pedido da fila é o
+        // cancelamento, não o descarte dele.
+        let mut read = Box::pin(locks.read_cancellable(pack, &operation));
+        assert!(futures_poll_once(&mut read).await.is_none());
+        until_waiting(&mut notices, operation.id()).await;
+        let mut write = Box::pin(locks.write(pack));
+        assert!(futures_poll_once(&mut write).await.is_none());
+
+        registry.cancel(operation.id()).unwrap();
+        let cancelled = futures_poll_once(&mut read)
+            .await
+            .expect("a leitura cancelada continuou esperando a trava");
+        assert!(cancelled.unwrap_err().is_cancelled());
+
+        drop(held);
+        let _write = futures_poll_once(&mut write)
+            .await
+            .expect("a leitura cancelada continuou na frente da escrita");
+        drop(read);
+        operation.finish(Ok(())).unwrap();
+    }
+
+    /// Sem cancelamento, a leitura cancelável espera a vez, como a comum, e entra.
+    #[tokio::test]
+    async fn leitura_cancelavel_entra_quando_a_escrita_sai() {
+        let locks = PackLocks::new();
+        let (registry, _notices) = channel_registry();
+        let pack = PackId::new();
+        let held = locks.write(pack).await;
+        let operation = registry.start(KIND, Some(pack), true);
+        let state = || registry.get(operation.id()).unwrap().state;
+
+        let mut read = Box::pin(locks.read_cancellable(pack, &operation));
+        assert!(futures_poll_once(&mut read).await.is_none());
+        assert_eq!(state(), OperationState::WaitingForLock);
+        drop(held);
+        let guard = futures_poll_once(&mut read)
+            .await
+            .expect("a leitura não entrou depois da escrita")
+            .unwrap();
+        assert_eq!(state(), OperationState::Running);
+        drop(guard);
+        drop(read);
+        operation.finish(Ok(())).unwrap();
+    }
+
     /// Faz um único `poll` do futuro.
     async fn futures_poll_once<F: std::future::Future + Unpin>(
         future: &mut F,
@@ -383,7 +516,7 @@ mod tests {
     }
 
     /// t-concorrencia-1 (ADR-0078): quem usa a rede com a trava na mão é acusado, com o lugar do
-    /// comando que a pegou, nas quatro formas de pegá-la; depois de soltar, não.
+    /// comando que a pegou, nas cinco formas de pegá-la; depois de soltar, não.
     #[cfg(debug_assertions)]
     #[tokio::test]
     async fn rede_com_a_trava_na_mao_e_acusada() {
@@ -399,6 +532,10 @@ mod tests {
         network();
         drop(guard);
         let guard = locks.read_for(pack, &operation).await;
+        expected.push((Access::Read, line!() - 1, Wait::Network));
+        network();
+        drop(guard);
+        let guard = locks.read_cancellable(pack, &operation).await.unwrap();
         expected.push((Access::Read, line!() - 1, Wait::Network));
         network();
         drop(guard);
