@@ -200,6 +200,34 @@ fn ca_t16_05_versao_final_marca_desmarca_sem_tocar_nos_arquivos() {
 }
 
 #[test]
+fn falha_ao_marcar_como_final_nao_desfaz_a_versao_salva() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("config/a.toml", b"a = 1\n");
+    // Um arquivo no lugar da pasta impede a gravação da marca.
+    let blocker = pack.path(&format!(".git/{}", FINAL_REF_PREFIX.trim_end_matches('/')));
+    std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+    std::fs::write(&blocker, b"").unwrap();
+
+    let saved = repo
+        .save_version(&SaveVersion {
+            version: "1.0.0",
+            tag_message: "final",
+            identity: &identity(),
+            when: at(1),
+            mark_final: true,
+        })
+        .unwrap();
+    assert!(!saved.is_final, "o resultado diz que a marca não foi feita");
+    assert!(raw(&pack).find_reference("refs/tags/v1.0.0").is_ok());
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+
+    std::fs::remove_file(&blocker).unwrap();
+    assert_eq!(repo.versions().unwrap(), vec![saved]);
+    repo.set_final("1.0.0", true).unwrap();
+    assert!(repo.versions().unwrap()[0].is_final);
+}
+
+#[test]
 fn versao_publicada_nao_pode_ser_desmarcada() {
     let (pack, repo) = TestPack::versioned();
     pack.write("config/a.toml", b"a = 1\n");

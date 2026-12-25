@@ -293,6 +293,8 @@ impl PackRepo {
     ///
     /// Quem chama já gravou a versão no `pack.toml` e a entrada do `CHANGELOG.md` (V-02, pela
     /// `PackTransaction`). Se a tag falhar depois do commit, a branch volta para onde estava.
+    /// Se só a marca de versão final falhar, a versão já está salva: devolve `is_final: false`,
+    /// com aviso no log, e a pessoa pode marcá-la depois ([`PackRepo::set_final`]).
     ///
     /// Erros: os de [`PackRepo::check_writable`] e [`PackRepo::validate_new_version`];
     /// [`Error::NothingChanged`] se a árvore for igual à do último commit.
@@ -334,15 +336,20 @@ impl PackRepo {
             self.undo_commit(parent.as_ref().map(git2::Commit::id));
             return Err(error);
         }
-        if request.mark_final {
-            self.set_final(&version.to_string(), true)?;
-        }
+        let is_final = request.mark_final
+            && match self.set_final(&version.to_string(), true) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(%version, erro = %error, "versão salva, mas não marcada como final");
+                    false
+                }
+            };
         Ok(SavedVersion {
             version: version.to_string(),
             commit: commit_id.to_string(),
             date: request.when.rfc3339(),
             message: request.tag_message.to_owned(),
-            is_final: request.mark_final,
+            is_final,
             is_published: false,
             reachable: true,
         })

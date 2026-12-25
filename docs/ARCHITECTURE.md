@@ -924,7 +924,7 @@ Notas livres do usuário.
 ```
 
 - **Identidade dos commits:** nome do autor do pack; e-mail `<login>@users.noreply.github.com` se o GitHub estiver configurado, senão `warden@localhost`.
-- **Versão final:** marcar uma versão salva como final cria `refs/warden/final/vX.Y.Z` apontando para o commit da versão (não muda a árvore nem conta como alteração); desmarcar apaga a referência, só enquanto a versão não foi publicada.
+- **Versão final:** marcar uma versão salva como final cria `refs/warden/final/vX.Y.Z` apontando para o commit da versão (não muda a árvore nem conta como alteração); desmarcar apaga a referência, só enquanto a versão não foi publicada. Se só essa marca falhar em "Salvar versão", a versão continua salva e volta com `isFinal: false`; a pessoa a marca depois, no Histórico.
 
 ### 11.1 Publicação no GitHub (ADR-0028)
 
