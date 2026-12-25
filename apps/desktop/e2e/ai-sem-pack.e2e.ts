@@ -329,7 +329,7 @@ describe('Analisar um log sem pack (D-19)', function () {
       await waitHeading('Meus packs');
       await clickStable($('main').$('a*=Analisar um log'));
       await $('[data-testid="analisar-log"]').waitForDisplayed({ timeout: 60_000 });
-      await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+      await clickStable($('.sculk').$('button*=Nova conversa'));
       await $('section.sculk__chat').$('h2=Nova análise').waitForDisplayed({ timeout: 30_000 });
       await chooseSymptom();
       // "Procurar rápido": o modelo mais econômico da regra (o que o simulado espera).

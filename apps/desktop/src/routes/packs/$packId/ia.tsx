@@ -37,11 +37,11 @@ function validateSearch(search: Record<string, unknown>): AiSearch {
  * Seção Sensor Sculk do pack (SPEC T14; ESTRUTURA §13: "Conversar com o Sculk sobre um problema
  * do pack"; protótipo `design/bug-01/sensor-sculk.html`). A conversa aberta é a rota filha
  * (`ia.$conversaId.tsx`), mas a página é uma só: a coluna de conversas fica no lugar ao trocar
- * de conversa. A seção usa a área inteira e o menu do pack fica só com os ícones.
+ * de conversa. A seção ocupa a área toda ao lado do menu do pack, que fica inteiro (ADR-0180).
  */
 export const Route = createFileRoute('/packs/$packId/ia')({
   validateSearch,
-  staticData: { packMenu: 'compact' },
+  staticData: { contentWidth: 'full' },
   component: AiRoute,
 });
 

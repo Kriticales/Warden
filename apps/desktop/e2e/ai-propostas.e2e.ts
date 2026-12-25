@@ -286,7 +286,7 @@ describe('Propostas do Sculk (D-14)', function () {
   });
 
   it('CA-T14-13: com a caixa do GitHub desmarcada, nada vai ao GitHub', async () => {
-    await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+    await clickStable($('.sculk').$('button*=Nova conversa'));
     await fetch(`${MOCK_URL}/__reset`);
     await startConversation(false);
     await expect(await openConsult('não permitido nesta conversa')).toBeDisplayed();

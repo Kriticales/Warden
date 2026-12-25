@@ -305,12 +305,11 @@ export function NewConversation({
     <form
       className="newconv"
       noValidate
-      aria-labelledby={`${ids}-titulo`}
+      aria-label={t('nova.titulo')}
       onSubmit={(event) => {
         event.preventDefault();
       }}
     >
-      <h3 id={`${ids}-titulo`}>{t('nova.titulo')}</h3>
       <p className="newconv__sub">{t('nova.sub')}</p>
       <div className="fgroup">
         <span className="flabel" id={`${ids}-sintoma`}>

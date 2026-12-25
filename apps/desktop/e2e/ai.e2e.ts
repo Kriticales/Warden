@@ -309,7 +309,7 @@ describe('Sensor Sculk (D-04)', function () {
       ].join('\n'),
     );
     writeFileSync(PICK_FILES, LOG_FILE);
-    await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+    await clickStable($('.sculk').$('button*=Nova conversa'));
     await waitTitle('Nova conversa');
     await chooseSymptom('Trava ao entrar no mundo');
     await chooseSource('arquivo');

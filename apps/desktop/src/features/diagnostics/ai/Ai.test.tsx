@@ -600,10 +600,10 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
     expect(within(aside).queryByText('Lendo')).toBeNull();
   });
 
-  it('o menu do pack chama a seção de Sensor Sculk (e não mais de Diagnóstico com IA), no menu inteiro e no recolhido da própria seção', async () => {
+  it('o menu do pack chama a seção de Sensor Sculk (e não mais de Diagnóstico com IA), fora e dentro da própria seção', async () => {
     const { url } = setup();
-    // Menu inteiro (outra seção): o nome e a descrição novos.
-    const full = renderApp(`${url}/mods`);
+    // Em outra seção: o nome e a descrição novos.
+    const other = renderApp(`${url}/mods`);
     const menu = await screen.findByRole(
       'navigation',
       { name: 'Seções do pack' },
@@ -618,15 +618,15 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
     expect(item.getAttribute('href')).toMatch(/\/ia$/);
     expect(within(item).getByText('Conversar com o Sculk sobre um problema do pack')).toBeDefined();
     expect(menu.textContent).not.toContain('Diagnóstico com IA');
-    full.unmount();
+    other.unmount();
 
-    // Menu recolhido, dentro da seção: só o ícone, com o nome para o leitor de tela.
+    // Dentro da seção: o item atual do mesmo menu.
     await openSection(url);
-    const compact = screen.getByRole('navigation', { name: 'Seções do pack' });
-    const link = within(compact).getByRole('link', { name: /Sensor Sculk/ });
+    const current = screen.getByRole('navigation', { name: 'Seções do pack' });
+    const link = within(current).getByRole('link', { name: /Sensor Sculk/ });
     expect(link.getAttribute('aria-current')).toBe('page');
-    expect(within(compact).queryByRole('link', { name: /Diagnóstico com IA/ })).toBeNull();
-    expect(compact.textContent).not.toContain('Diagnóstico com IA');
+    expect(within(current).queryByRole('link', { name: /Diagnóstico com IA/ })).toBeNull();
+    expect(current.textContent).not.toContain('Diagnóstico com IA');
   });
 });
 
@@ -1021,7 +1021,7 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     });
   });
 
-  it('conversa que não existe mais: diz isso, e a lista com Nova conversa continua à vista', async () => {
+  it('conversa que não existe mais: diz isso, e a lista e Nova conversa continuam à vista', async () => {
     const { url } = setup({
       ai_conversation_get: () =>
         ipcError(makeAppError({ domain: 'ai', code: 'CONVERSATION_NOT_FOUND' })),
@@ -1037,9 +1037,9 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: 'Conversa não encontrada' }),
     ).toBeDefined();
-    const aside = screen.getByRole('complementary', { name: 'Conversas' });
+    expect(screen.getByRole('complementary', { name: 'Conversas' })).toBeDefined();
     const user = userEvent.setup();
-    await user.click(within(aside).getByRole('button', { name: 'Nova conversa' }));
+    await user.click(screen.getByRole('button', { name: 'Nova conversa' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'Nova conversa' })).toBeDefined();
   });
 });

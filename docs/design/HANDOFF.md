@@ -180,13 +180,15 @@ Coluna “Classes” = classes de `components.css` que o componente aplica. Colu
 | Faixa | O que muda |
 |---|---|
 | ≥ 1181 px | Padrão: menu de seções 252 px; conteúdo até 1180 px; padding 32 px |
-| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna. As telas em colunas (Configs, Adicionar) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
+| Telas largas (D38) | A coluna de conteúdo fica **centralizada** na área principal, com a largura do que mostra: `--size-content-read` (880 px) para leitura e formulários (Configurações), `--size-content-max` (1180 px) no padrão e `--size-content-wide` (1600 px) para listas e grades (Meus packs, Mods). O cabeçalho de página e as ações dele ficam na mesma coluna. As telas em colunas (Configs, Adicionar, Sensor Sculk) ocupam a janela toda, sem a margem da área principal. No app: `AppPage width="read"/"wide"` e, dentro do pack, `staticData: { contentWidth: 'wide' }` (ou `'full'`, para as telas em colunas) na rota da seção |
 | 1024 a 1180 px | Menu de seções 236 px; descrição do mod até 210 px; “Salvar versão · 5” (sem a palavra “alterações”, que continua no `aria-label`); padding 20 px; busca da lista 220 px |
 | < 1024 px | Não suportado: a janela tem mínimo de 1024 × 640 (configurar no `tauri.conf.json`) |
 
 Estrutura de altura: barra do app 56 px ou cabeçalho do pack 76 px (+ ~36 px da faixa de avisos) / conteúdo com rolagem própria / rodapé 30 px. O menu de seções rola sozinho se a janela for baixa.
 
 Tabelas sempre dentro de `.tablewrap` (rola dentro, nunca a página).
+
+**Sensor Sculk (ADR-0180):** as colunas seguem a largura da tela do Sculk (`@container sculk`), não a da janela, porque o menu do pack fica aberto ao lado. Conversas 320 px (300 px até 1180, 260 px até 1100) · conversa · Detalhes 360 px (320 px até 1100). Abaixo de 1020 px, a gaveta Detalhes toma o lugar da lista enquanto está aberta. Com a conversa em até 640 px, o provedor e a data descem para baixo do título. Ao trocar de conversa, o foco vai para o título da conversa (`data-page-title="interno"`), não para o da tela.
 
 **Página de descoberta (D4):** em tela cheia, com o menu de seções recolhido para 56 px. Colunas: filtros 210 px (180 px abaixo de 1181) · resultados · pré-visualização 320–400 px (300–340 px). Com um modpack aberto, a coluna de filtros sai e o painel do modpack ocupa ~60%. A pré-visualização rola sozinha; o índice “Descrição · Galeria · Versões · Dependências · Links” rola até o título (não é aba). A barra de seleção fica fixa no fim da coluna de resultados (ou do painel do modpack).
 

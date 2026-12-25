@@ -431,7 +431,7 @@ describe('IA com vários provedores (D-18)', function () {
       .waitForDisplayed({ timeout: 30_000 });
 
     await openAiSection();
-    await clickStable($('aside.sculk__convs').$('button*=Nova conversa'));
+    await clickStable($('.sculk').$('button*=Nova conversa'));
     const form = $('form.newconv');
     await form.waitForDisplayed({ timeout: 30_000 });
     await clickStable(form.$(`button[role="radio"]=${options.mode}`));
