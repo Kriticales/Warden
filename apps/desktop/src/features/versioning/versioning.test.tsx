@@ -110,6 +110,24 @@ describe('Histórico (T17)', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('uma versão em que só ajustes de mods mudaram diz quantos, e não "Sem mudanças registradas"', async () => {
+    await openHistory(
+      makeHistory({
+        lastVersion: '1.1.0',
+        versions: [
+          makeSavedVersion('1.1.0', {
+            message: '### Mods ajustados\n- JEI (ajustes do item)\n- Create (ajustes do item)\n',
+          }),
+          makeSavedVersion('1.0.0', {
+            message: '### Mods ajustados\n- JEI (ajustes do item)\n',
+          }),
+        ],
+      }),
+    );
+    expect(within(item('1.1.0')).getByText('2 ajustados')).toBeDefined();
+    expect(within(item('1.0.0')).getByText('1 ajustado')).toBeDefined();
+  });
+
   it('o espaço da publicação explica como os jogadores recebem, sem publicar nada', async () => {
     await openHistory(threeVersions());
     const panel = screen.getByRole('region', { name: 'Publicação para os jogadores' });
