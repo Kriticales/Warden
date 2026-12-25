@@ -1065,7 +1065,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **Lista de mods, detalhes e plano de remover:** ainda consultam o Modrinth ou a CurseForge com a leitura na mão.
   - **Grafo, raio-x, busca do culpado e a proposta de mudar o lado:** cumprem a regra. Leem o pack só do disco; o grafo consulta o Modrinth depois de soltar a trava, pelas dependências dos mods sem jar na instância.
   - **Teste da regra:** `lock_rule_tests`, na `warden-app`, prende a rede de um comando num servidor local e exige que o pack continue livre.
-  - **Atualizações:** verificar e revisar ainda usam a rede com a leitura na mão; aplicar, com a escrita.
+  - **Atualizações:** cumprem a regra. A verificação relê o pack antes de guardar o relatório: item removido sai, item em outra versão aproveita o relatório guardado ou volta a "Não verificado", e, se o Minecraft ou o loader mudou, consulta de novo uma vez. Aplicar grava e marca os itens como em dia com a escrita na mão, então uma verificação que termina depois não desfaz o que foi aplicado.
   - **Adicionar:** o plano ainda usa a rede com a leitura na mão; gravar, com a escrita.
   - **Mods iniciais e link da CurseForge:** ainda usam a rede com a trava na mão.
   - **Trocar versão e ferramentas da IA:** as opções, o plano, a gravação, as propostas e o changelog ainda usam a rede com a trava na mão; a lista de mods da IA lê o pack sem a trava.

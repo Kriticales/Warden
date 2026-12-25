@@ -1,44 +1,27 @@
 //! Verificar, revisar e aplicar atualizações.
 
-use crate::lock_rule_tests::{Phase, Row, Rule};
+use crate::lock_rule_tests::{Phase, Row, Rule, case};
 
 pub(super) const ROWS: &[Row] = &[
     (
         "updates_apply",
-        Rule::Phases(&[Phase::Pending {
-            phase: "buscar as versões novas",
-            package: "atualizacoes",
-            failing: None,
-        }]),
+        Rule::Phases(&[
+            Phase::Proven(case!(updates::apply_versions)),
+            Phase::Proven(case!(updates::apply_to_the_end)),
+        ]),
     ),
     (
         "updates_check",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "consultar o Modrinth",
-                package: "atualizacoes",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "consultar a CurseForge",
-                package: "atualizacoes",
-                failing: None,
-            },
+            Phase::Proven(case!(updates::check_modrinth)),
+            Phase::Proven(case!(updates::check_curseforge)),
         ]),
     ),
     (
         "updates_plan",
         Rule::Phases(&[
-            Phase::Pending {
-                phase: "buscar as versões novas",
-                package: "atualizacoes",
-                failing: None,
-            },
-            Phase::Pending {
-                phase: "buscar os nomes e as notas",
-                package: "atualizacoes",
-                failing: None,
-            },
+            Phase::Proven(case!(updates::plan_versions)),
+            Phase::Proven(case!(updates::plan_names)),
         ]),
     ),
 ];
