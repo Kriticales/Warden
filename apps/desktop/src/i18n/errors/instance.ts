@@ -26,4 +26,6 @@ export const instance: Record<InstanceErrorCode, string> = {
     'O Warden não conseguiu baixar o instalador do jogador ({{file}}). Confira a internet e tente de novo.',
   PLAYER_INSTALL_FAILED:
     'O instalador do jogador não conseguiu instalar o pack pelo link: {{reason}}. Quem jogar o pack teria o mesmo problema; confira o pack publicado e tente de novo.',
+  FILES_NOT_REMOVED:
+    'O Warden não conseguiu apagar da instância de teste arquivos que saíram do pack: {{names}}. Feche o jogo e outros programas que possam estar usando esses arquivos e tente de novo; a lista completa está nos detalhes técnicos.',
 };

@@ -20,6 +20,8 @@
 //!    cabeçalhos do download são os da `warden-curseforge` (P1-04): `x-api-key` também na CDN.
 //! 6. A cópia para a instância é atômica (`.warden-tmp` + renomeação) e confere o hash de novo.
 //! 7. Some da instância o que estava no manifesto e saiu do pack (só o que o Warden instalou).
+//!    O que não pôde ser apagado (um jar em uso) é uma falha ([`FailureReason::NotRemoved`]): a
+//!    instância não é a do pack.
 //! 8. Antes de sobrescrever ou apagar um arquivo gerenciado que mudou na instância (ou um
 //!    arquivo desconhecido no lugar de um item do pack), com [`OnModified::Pause`] nada é
 //!    feito e o resultado é [`Outcome::NeedsReview`] (T15).
@@ -66,7 +68,7 @@ use warden_packwiz::{
 };
 
 use crate::blocked::BlockedFile;
-use warden_core::rename_with_retry;
+use warden_core::{remove_file_with_retry, rename_with_retry};
 
 use crate::downloads::{
     DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_hashing, hash_file, remove_if_exists,
@@ -245,21 +247,23 @@ pub struct Report {
     pub blocked: Vec<BlockedFile>,
     /// Arquivos do pack cujo hash no índice não confere com o arquivo (índice desatualizado).
     pub stale_index: Vec<String>,
-    /// Itens que não chegaram à instância (rede, CurseForge sem chave, metafile inválido…).
-    /// O resto foi instalado e o manifesto, gravado.
+    /// Itens que não chegaram à instância (rede, CurseForge sem chave, metafile inválido…) e
+    /// arquivos que saíram do pack e não puderam ser apagados dela. O resto foi feito e o
+    /// manifesto, gravado.
     pub failed: Vec<FailedItem>,
     /// Se o manifesto foi regravado.
     pub manifest_written: bool,
 }
 
 impl Report {
-    /// Se tudo chegou à instância (nenhuma falha e nenhum item bloqueado esperando a T20).
+    /// Se a instância ficou igual ao pack (nenhuma falha e nenhum item bloqueado esperando a
+    /// T20).
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.failed.is_empty() && self.blocked.is_empty()
     }
 
-    /// O erro que lista os itens que faltaram ([`Error::Incomplete`]), se algum falhou. Os
+    /// O erro que lista o que falhou ([`Error::Incomplete`]), se algo falhou. Os
     /// bloqueados não entram: eles vão para a T20.
     #[must_use]
     pub fn incomplete_error(&self) -> Option<Error> {
@@ -1254,7 +1258,7 @@ impl Run<'_> {
         max_parallel_downloads: usize,
     ) -> Result<()> {
         // Como o packwiz-installer, remove antes dos downloads.
-        self.clean()?;
+        self.clean().await?;
         let to_write = self.sort();
         let mut fetched = FetchedFiles::default();
         let Located { mut ready, missing } = self.locate(&to_write, &sources.cache, &fetched)?;
@@ -1270,7 +1274,7 @@ impl Run<'_> {
 
     /// O caminho de [`materialize_cached`], quando nada falta: limpa e copia.
     async fn clean_and_copy(&mut self, to_write: &[usize], ready: &Ready) -> Result<()> {
-        self.clean()?;
+        self.clean().await?;
         self.copy(to_write, ready).await
     }
 
@@ -1284,9 +1288,9 @@ impl Run<'_> {
     }
 
     /// Restos de uma cópia interrompida por queda do app, e o que saiu do pack.
-    fn clean(&mut self) -> Result<()> {
+    async fn clean(&mut self) -> Result<()> {
         self.remove_temp_leftovers();
-        self.remove()
+        self.remove().await
     }
 
     fn remove_temp_leftovers(&self) {
@@ -1302,22 +1306,30 @@ impl Run<'_> {
         }
     }
 
-    fn remove(&mut self) -> Result<()> {
+    /// Apaga o que saiu do pack. O que não pôde ser apagado entra nas falhas e continua no
+    /// manifesto, para a próxima cópia tentar de novo.
+    async fn remove(&mut self) -> Result<()> {
         for dest in &self.removals {
             check_cancel(self.cancel)?;
-            match resolve_inside(&self.dirs.game_dir, dest) {
-                Ok(path) => match remove_if_exists(&path) {
-                    Ok(()) => {
-                        if self.manifest.files.remove(dest).is_some() {
-                            self.report.removed += 1;
-                        }
+            let Ok(path) = resolve_inside(&self.dirs.game_dir, dest) else {
+                self.manifest.files.remove(dest);
+                continue;
+            };
+            match blocking(move || remove_file(&path)).await {
+                Ok(removed) => {
+                    if self.manifest.files.remove(dest).is_some() && removed {
+                        self.report.removed += 1;
                     }
-                    Err(error) => {
-                        tracing::warn!(%error, caminho = dest, "não foi possível apagar da instância");
-                    }
-                },
-                Err(_) => {
-                    self.manifest.files.remove(dest);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, caminho = dest, "não foi possível apagar da instância");
+                    self.failed.push(FailedItem {
+                        path: dest.clone(),
+                        name: file_name_of(dest).to_owned(),
+                        reason: FailureReason::NotRemoved {
+                            message: warden_core::error_chain(&error),
+                        },
+                    });
                 }
             }
         }
@@ -1458,6 +1470,17 @@ impl Run<'_> {
             self.progress.progress(Progress::items(done, Some(total)));
         }
         Ok(())
+    }
+}
+
+/// Apaga um arquivo que saiu do pack, com novas tentativas se outro programa o segura. Ausente
+/// conta como apagado. `false`: há uma pasta no lugar; ela não é do Warden e fica.
+fn remove_file(path: &Path) -> Result<bool> {
+    match remove_file_with_retry(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(_) if path.is_dir() => Ok(false),
+        Err(error) => Err(Error::io("apagar", path, error)),
     }
 }
 

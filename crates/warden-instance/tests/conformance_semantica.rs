@@ -241,6 +241,121 @@ async fn atualizacao_troca_o_arquivo_e_apaga_o_antigo() {
     assert!(instance.game_dir.join("mods/lithium-2.0.jar").exists());
 }
 
+/// Impede que um arquivo seja apagado, como um programa que o mantém aberto (no Linux, a
+/// pasta sem escrita dá o mesmo efeito). Vale até ser descartado.
+struct InUse {
+    #[cfg(windows)]
+    _open: fs::File,
+    #[cfg(unix)]
+    folder: std::path::PathBuf,
+}
+
+impl InUse {
+    /// `None`: este usuário (root) apaga mesmo sem permissão.
+    #[cfg_attr(windows, allow(clippy::unnecessary_wraps))] // no Linux, pode ser `None`
+    fn hold(file: &Path) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // FILE_SHARE_READ, sem FILE_SHARE_DELETE.
+            let open = fs::OpenOptions::new().read(true).share_mode(1).open(file);
+            Some(Self {
+                _open: open.unwrap(),
+            })
+        }
+        #[cfg(unix)]
+        {
+            let folder = file.parent().unwrap().to_path_buf();
+            let held = Self { folder };
+            held.set_mode(0o555);
+            let probe = held.folder.join("sonda");
+            if fs::write(&probe, b"").is_ok() {
+                fs::remove_file(probe).unwrap();
+                return None;
+            }
+            Some(held)
+        }
+    }
+
+    #[cfg(unix)]
+    fn set_mode(&self, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&self.folder, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.set_mode(0o755);
+    }
+}
+
+/// instance-6: o jar de um mod que saiu do pack está em uso. A cópia não sai como completa (o
+/// jogo abriria com ele), o erro diz qual arquivo é, e a próxima cópia o apaga.
+#[tokio::test]
+#[allow(clippy::print_stderr)] // diz por que foi pulado
+async fn mod_removido_do_pack_que_esta_em_uso_impede_o_teste() {
+    let dir = temp_dir();
+    let server = MockServer::start().await;
+    let pack = sample_pack();
+    pack.serve(&server).await;
+    let pack_dir = dir.path().join("pack");
+    pack.write_to(&pack_dir, &server.uri());
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    pack.without_mod("mods/lithium.pw.toml")
+        .write_to(&pack_dir, &server.uri());
+
+    let jar = instance.game_dir.join("mods/lithium-1.0.jar");
+    let Some(in_use) = InUse::hold(&jar) else {
+        eprintln!("pulado: este usuário (root) apaga o arquivo mesmo sem permissão");
+        return;
+    };
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    drop(in_use);
+    assert!(jar.exists());
+    assert_eq!(report.removed, 0, "{report:?}");
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(report.failed[0].path, "mods/lithium-1.0.jar");
+    assert_eq!(report.failed[0].name, "lithium-1.0.jar");
+    assert!(
+        matches!(report.failed[0].reason, FailureReason::NotRemoved { .. }),
+        "{report:?}"
+    );
+    assert!(!report.is_complete() && report.incomplete_error().is_some());
+
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert_eq!((report.removed, report.failed.len()), (1, 0), "{report:?}");
+    assert!(!jar.exists());
+}
+
+/// O jogo pôs uma pasta no lugar de um arquivo que saiu do pack: ela não é do Warden, fica
+/// onde está e não impede os testes seguintes.
+#[tokio::test]
+async fn pasta_no_lugar_do_que_saiu_do_pack_fica_e_e_esquecida() {
+    let local = LocalPack::copied().await;
+    TestPack::default()
+        .with_file("options.txt", "renderDistance:8\n")
+        .with_preserved("config/jogador.toml", "volume = 1\n")
+        .write_to(&local.dir.path().join("pack"), "http://sem-rede.invalid");
+    let place = local.instance.game_dir.join(SCRIPT);
+    fs::remove_file(&place).unwrap();
+    write(&place, "novo.js", b"// do jogo\n");
+    let options = MaterializeOptions {
+        on_modified: OnModified::Overwrite,
+        ..MaterializeOptions::default()
+    };
+    let pack = local.dir.path().join("pack");
+    let report = materialize_ok(&local.sources, &pack, &local.instance, &options).await;
+    assert_eq!((report.removed, report.failed.len()), (0, 0), "{report:?}");
+    assert!(place.join("novo.js").is_file());
+    let manifest = Manifest::load(&local.instance.state_dir).unwrap();
+    assert!(!manifest.files.contains_key(SCRIPT));
+}
+
 #[tokio::test]
 async fn arquivo_alterado_pausa_para_revisao_sem_mexer_em_nada() {
     let dir = temp_dir();

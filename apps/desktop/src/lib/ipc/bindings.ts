@@ -5170,7 +5170,9 @@ export type InstanceErrorCode =
  */
 "INSTALLER_UNAVAILABLE" | 
 /**  O instalador do jogador falhou ao instalar o pack pelo link (L-07). */
-"PLAYER_INSTALL_FAILED";
+"PLAYER_INSTALL_FAILED" | 
+/**  Arquivos que saíram do pack não puderam ser apagados da instância (em uso). */
+"FILES_NOT_REMOVED";
 
 /**  O inventário do pack. */
 export type Inventory = {

@@ -5,7 +5,8 @@
 //!
 //! Um item do pack que não pôde ser copiado não interrompe os outros: a materialização termina
 //! o que dá, grava o manifesto e devolve [`Error::Incomplete`] com a lista do que faltou
-//! ([`FailedItem`]), para a interface dizer exatamente o que falta (SPEC T13, "sem internet").
+//! ([`FailedItem`]), para a interface dizer exatamente o que falta (SPEC T13, "sem internet"). O
+//! mesmo vale para o que saiu do pack e não pôde ser apagado da instância.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -46,9 +47,11 @@ pub enum InstanceErrorCode {
     InstallerUnavailable,
     /// O instalador do jogador falhou ao instalar o pack pelo link (L-07).
     PlayerInstallFailed,
+    /// Arquivos que saíram do pack não puderam ser apagados da instância (em uso).
+    FilesNotRemoved,
 }
 
-/// Por que um item do pack não foi copiado.
+/// Por que um item do pack não foi copiado, ou por que o que saiu do pack não foi apagado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum FailureReason {
@@ -92,6 +95,12 @@ pub enum FailureReason {
         /// Mensagem técnica.
         message: String,
     },
+    /// O arquivo saiu do pack e não pôde ser apagado da instância; quase sempre, outro programa
+    /// o mantém aberto.
+    NotRemoved {
+        /// Mensagem técnica.
+        message: String,
+    },
 }
 
 impl FailureReason {
@@ -101,16 +110,18 @@ impl FailureReason {
         match self {
             Self::DownloadFailed { retryable, .. }
             | Self::CurseforgeUnavailable { retryable, .. } => *retryable,
+            Self::NotRemoved { .. } => true,
             _ => false,
         }
     }
 }
 
-/// Um item do pack que não chegou à instância.
+/// Um item do pack que não chegou à instância, ou um arquivo que não pôde sair dela.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FailedItem {
-    /// Caminho do item no índice do pack (`mods/sodium.pw.toml`, `config/x.toml`).
+    /// Caminho do item no índice do pack (`mods/sodium.pw.toml`, `config/x.toml`); em
+    /// [`FailureReason::NotRemoved`], o do arquivo na instância (`mods/sodium.jar`).
     pub path: String,
     /// Nome para mostrar (o `name` do metafile ou o nome do arquivo).
     pub name: String,
@@ -159,10 +170,11 @@ pub enum Error {
         /// Os loaders encontrados.
         loaders: Vec<String>,
     },
-    /// Alguns itens não foram copiados (o resto foi, e o manifesto foi gravado).
-    #[error("{} itens do pack não foram copiados para a instância", .items.len())]
+    /// Alguns itens não foram copiados, ou o que saiu do pack não foi apagado (o resto foi
+    /// feito, e o manifesto foi gravado).
+    #[error("{} itens da instância não ficaram iguais aos do pack", .items.len())]
     Incomplete {
-        /// Os itens que faltaram.
+        /// Os itens que falharam.
         items: Vec<FailedItem>,
     },
     /// O arquivo escolhido para o download manual tem outro hash.
@@ -224,6 +236,14 @@ impl Error {
 /// Até quantos nomes entram no parâmetro `names` de [`Error::Incomplete`].
 const NAMES_IN_MESSAGE: usize = 5;
 
+/// Se tudo o que falhou foi apagar o que saiu do pack: aí a internet não tem culpa.
+fn only_removals(items: &[FailedItem]) -> bool {
+    !items.is_empty()
+        && items
+            .iter()
+            .all(|item| matches!(item.reason, FailureReason::NotRemoved { .. }))
+}
+
 impl DomainError for Error {
     type Code = InstanceErrorCode;
 
@@ -243,6 +263,9 @@ impl DomainError for Error {
             Self::MinecraftVersionMissing => InstanceErrorCode::MinecraftVersionMissing,
             Self::LoaderVersionNotExact { .. } => InstanceErrorCode::LoaderVersionNotExact,
             Self::LoaderAmbiguous { .. } => InstanceErrorCode::LoaderAmbiguous,
+            Self::Incomplete { items } if only_removals(items) => {
+                InstanceErrorCode::FilesNotRemoved
+            }
             Self::Incomplete { .. } => InstanceErrorCode::SyncIncomplete,
             Self::ManualFileMismatch { .. } => InstanceErrorCode::ManualFileMismatch,
             Self::Cache { .. } => InstanceErrorCode::CacheUnavailable,
@@ -253,7 +276,7 @@ impl DomainError for Error {
     }
 
     /// Parâmetros: `path` (falha de disco), `loader` e `version`, `loaders`, `count` e `names`
-    /// (itens que faltaram, até cinco nomes, mais `more` com o resto), `file` (download manual
+    /// (itens que falharam, até cinco nomes, mais `more` com o resto), `file` (download manual
     /// e jar do instalador do jogador), `reason` (falha do instalador do jogador).
     fn params(&self) -> BTreeMap<String, String> {
         let mut params = BTreeMap::new();
@@ -362,6 +385,31 @@ mod tests {
         };
         assert!(!error.retryable());
         assert!(!Error::Incomplete { items: vec![] }.retryable());
+    }
+
+    /// instance-6: quando só faltou apagar arquivos em uso, a frase não fala da internet.
+    #[test]
+    fn arquivos_que_nao_sairam_tem_codigo_proprio() {
+        let in_use = || FailureReason::NotRemoved {
+            message: "acesso negado".to_owned(),
+        };
+        let error = Error::Incomplete {
+            items: vec![item("a-1.0.jar", in_use()), item("b-1.0.jar", in_use())],
+        };
+        assert_eq!(
+            error.code(),
+            DomainCode::Domain(InstanceErrorCode::FilesNotRemoved)
+        );
+        assert_eq!(error.params()["names"], "a-1.0.jar, b-1.0.jar");
+        assert!(error.retryable());
+        // Com um download que falhou junto, vale a frase geral.
+        let mixed = Error::Incomplete {
+            items: vec![item("a-1.0.jar", in_use()), item("c", network())],
+        };
+        assert_eq!(
+            mixed.code(),
+            DomainCode::Domain(InstanceErrorCode::SyncIncomplete)
+        );
     }
 
     #[test]
