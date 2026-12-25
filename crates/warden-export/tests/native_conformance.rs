@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use warden_core::CancellationToken;
-use warden_export::{ExportAlert, ExportFormat, ExportSource, export, preview};
+use warden_export::{ExportAlert, ExportFormat, ExportSource, exclude_from_pack, export, preview};
 use warden_packwiz::{PackManifest, read_pack};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::hygiene;
@@ -318,4 +318,47 @@ async fn pasta_exportada_e_instalada_sem_lixo() {
     assert!(report.is_conforming(), "{:?}", report.differences);
     check_zip(&pack, temp.path(), &cli, &cancel).await;
     check_installer(temp.path(), &out);
+}
+
+#[tokio::test]
+async fn excluir_do_pack_so_acrescenta_a_regra_ao_packwizignore_fora_de_utf8() {
+    let Some(binary) = sidecar() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("pack");
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::write(root.join("config/a.txt"), b"a").unwrap();
+    fs::write(root.join("config/b.txt"), b"b").unwrap();
+    fs::write(
+        root.join("pack.toml"),
+        PackManifest::new("Externo", "1.20.1").to_toml_string(),
+    )
+    .unwrap();
+    fs::write(root.join("index.toml"), "hash-format = \"sha256\"\n").unwrap();
+    // Windows-1252, sem fim de linha no fim.
+    let original = b"# configura\xe7\xf5es\r\n/notas/";
+    fs::write(root.join(".packwizignore"), original).unwrap();
+    let cli = Packwiz::new(
+        binary,
+        temp.path().join("cache"),
+        temp.path().join("packwiz.toml"),
+    );
+    let cancel = CancellationToken::new();
+    cli.refresh(&root, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+    exclude_from_pack(&root, "config/a.txt", &cli, &cancel)
+        .await
+        .unwrap();
+    let ignore = fs::read(root.join(".packwizignore")).unwrap();
+    let added = ignore.strip_prefix(&original[..]).unwrap();
+    assert!(added.starts_with(b"\r\n/config/a.txt\r\n"), "{added:?}");
+    let index = read_pack(&root).unwrap().index.unwrap().value;
+    let files: Vec<String> = index
+        .normalized_entries()
+        .into_iter()
+        .map(|entry| entry.file)
+        .collect();
+    assert_eq!(files, ["config/b.txt"]);
 }

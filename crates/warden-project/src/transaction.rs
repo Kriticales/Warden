@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use warden_core::{CancellationToken, atomic_write, remove_file_with_retry, resolve_inside};
 use warden_packwiz::hygiene::ensure_required_block;
+use warden_packwiz::{PACKWIZIGNORE_FILE, ignore_text};
 use warden_packwiz_cli::{Packwiz, RunContext};
 
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -71,19 +72,22 @@ impl PackTransaction {
     }
 
     fn required_block(&mut self) -> Result<()> {
-        let path = self.root.join(".packwizignore");
+        let path = self.root.join(PACKWIZIGNORE_FILE);
         let original = match self.changes.get(&path) {
             Some(Change::Write(bytes)) => Some(bytes.clone()),
             _ => read_optional(&path)?,
         };
         let text = original
             .as_deref()
-            .map(std::str::from_utf8)
+            .map(|bytes| ignore_text(PACKWIZIGNORE_FILE, bytes))
             .transpose()
             .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        let fixed = ensure_required_block(text);
+        let fixed = ensure_required_block(text.as_deref());
         if !fixed.added.is_empty() {
-            self.write(".packwizignore", fixed.text.into_bytes())?;
+            // Só o bloco é novo: os bytes de quem escreveu o arquivo não mudam.
+            let mut bytes = original.unwrap_or_default();
+            bytes.extend_from_slice(fixed.appended.as_bytes());
+            self.write(PACKWIZIGNORE_FILE, bytes)?;
         }
         Ok(())
     }
@@ -295,5 +299,37 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("index.toml")).unwrap(), index);
         assert!(!root.join("config").exists());
         assert!(!root.join(".packwizignore").exists());
+    }
+
+    #[tokio::test]
+    async fn packwizignore_fora_de_utf8_so_ganha_o_bloco_no_fim() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let original = b"# configura\xe7\xf5es\r\n/logs/";
+        fs::write(root.join(".packwizignore"), original).unwrap();
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.write("a.txt", b"novo".to_vec()).unwrap();
+        tx.commit_without_refresh().await.unwrap();
+        let mut expected = original.to_vec();
+        expected.extend_from_slice(
+            "\r\n# Bloco obrigatório do Warden:\r\n/.warden/\r\n/CHANGELOG.md\r\n/README.md\r\n*.warden-tmp\r\n"
+                .as_bytes(),
+        );
+        assert_eq!(fs::read(root.join(".packwizignore")).unwrap(), expected);
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"novo");
+    }
+
+    #[tokio::test]
+    async fn packwizignore_em_utf16_recusa_a_gravacao_dizendo_o_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(".packwizignore"), b"\xff\xfe/\0a\0").unwrap();
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.write("a.txt", b"novo".to_vec()).unwrap();
+        let error = tx.commit_without_refresh().await.unwrap_err();
+        assert_eq!(error.code, Code::InvalidPack);
+        assert!(error.detail.contains(".packwizignore"), "{}", error.detail);
+        assert!(error.detail.contains("UTF-16"), "{}", error.detail);
+        assert!(!root.join("a.txt").exists());
     }
 }

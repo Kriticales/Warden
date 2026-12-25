@@ -629,3 +629,75 @@ fn cinquenta_packs_listam_rapido_e_relocate_preserva_registro() {
     registry.forget(id).unwrap();
     assert_eq!(fs::read(new.join("pack.toml")).unwrap(), before);
 }
+
+/// Um pack de fora, ainda sem `.warden/`, com estes arquivos de ignorar.
+fn external_pack(root: &Path, packwizignore: &[u8], gitignore: &[u8]) -> (Registry, PathBuf) {
+    let path = root.join("externo");
+    fs::create_dir_all(&path).unwrap();
+    fs::write(
+        path.join("pack.toml"),
+        warden_packwiz::PackManifest::new("Externo", "1.20.1").to_toml_string(),
+    )
+    .unwrap();
+    fs::write(
+        path.join("index.toml"),
+        warden_packwiz::PackIndex::default().to_toml_string(),
+    )
+    .unwrap();
+    fs::write(path.join(".packwizignore"), packwizignore).unwrap();
+    fs::write(path.join(".gitignore"), gitignore).unwrap();
+    (Registry::open(root.join("packs.json")).unwrap(), path)
+}
+
+#[tokio::test]
+async fn importar_com_arquivos_de_ignorar_fora_de_utf8_mantem_os_bytes_deles() {
+    const PACKWIZIGNORE: &[u8] = b"# configura\xe7\xf5es\r\n/.warden/\r\n/notas/";
+    const GITIGNORE: &[u8] = b"# c\xf3pias\n/copias/\n";
+    for add_controls in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (registry, path) = external_pack(temp.path(), PACKWIZIGNORE, GITIGNORE);
+        let imported = import(&path, add_controls, &registry).await.unwrap();
+        assert_eq!(
+            imported.required_ignore_added,
+            ["/CHANGELOG.md", "/README.md", "*.warden-tmp"]
+        );
+        let ignore = fs::read(path.join(".packwizignore")).unwrap();
+        let added = ignore.strip_prefix(PACKWIZIGNORE).unwrap();
+        let added = std::str::from_utf8(added).unwrap();
+        assert!(added.starts_with("\r\n"), "{added:?}");
+        assert!(added.contains("\r\n/README.md\r\n"), "{added:?}");
+        assert_eq!(added.contains("\r\n/saves/\r\n"), add_controls);
+        assert!(!added.contains("/.warden/"), "{added:?}");
+        let git = fs::read(path.join(".gitignore")).unwrap();
+        let added = git.strip_prefix(GITIGNORE).unwrap();
+        let added = std::str::from_utf8(added).unwrap();
+        assert_eq!(added.contains("/saves/\n"), add_controls, "{added:?}");
+        assert_eq!(added.is_empty(), !add_controls);
+    }
+}
+
+#[tokio::test]
+async fn gitignore_em_utf16_nao_impede_importar_e_fica_como_esta() {
+    const GITIGNORE: &[u8] = b"\xff\xfe/\0a\0";
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, path) = external_pack(temp.path(), b"/notas/\n", GITIGNORE);
+    let inspection = preview(&path).unwrap();
+    let proposed: Vec<&str> = inspection
+        .control_diffs
+        .iter()
+        .map(|diff| diff.path.as_str())
+        .collect();
+    assert_eq!(proposed, [".gitattributes", ".packwizignore"]);
+    import(&path, true, &registry).await.unwrap();
+    assert_eq!(fs::read(path.join(".gitignore")).unwrap(), GITIGNORE);
+}
+
+#[test]
+fn packwizignore_em_utf16_diz_o_arquivo_e_a_codificacao() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_registry, path) = external_pack(temp.path(), b"\xff\xfe/\0a\0", b"");
+    let error = preview(&path).unwrap_err();
+    assert_eq!(error.code, Code::InvalidPack);
+    assert!(error.detail.contains(".packwizignore"), "{}", error.detail);
+    assert!(error.detail.contains("UTF-16"), "{}", error.detail);
+}

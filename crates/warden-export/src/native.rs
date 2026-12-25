@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warden_core::{CancellationToken, resolve_inside};
-use warden_packwiz::{PACK_FILE, PackIndex, PackManifest, check_relative_path};
+use warden_packwiz::{
+    PACK_FILE, PACKWIZIGNORE_FILE, PackIndex, PackManifest, appended_lines, check_relative_path,
+    ignore_text, line_ending, read_ignore_file,
+};
 use warden_packwiz_cli::{Packwiz, RunContext, snapshot};
 use warden_project::hygiene::{self, HygieneCause, HygieneFinding};
 use warden_project::transaction::PackTransaction;
@@ -379,24 +382,22 @@ pub async fn exclude_from_pack(
             "caminho fora do índice: {relative}"
         )));
     }
-    let path = root.join(".packwizignore");
-    let mut ignore = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(err(error)),
+    // A regra vai no fim dos bytes originais: o arquivo pode não estar em UTF-8.
+    let mut ignore = read_ignore_file(&root.join(PACKWIZIGNORE_FILE))
+        .map_err(err)?
+        .unwrap_or_default();
+    let rule = if is_folder {
+        format!("/{relative}/")
+    } else {
+        format!("/{relative}")
     };
-    if !ignore.is_empty() && !ignore.ends_with('\n') {
-        ignore.push('\n');
-    }
-    ignore.push('/');
-    ignore.push_str(relative);
-    if is_folder {
-        ignore.push('/');
-    }
-    ignore.push('\n');
+    let added = {
+        let text = ignore_text(PACKWIZIGNORE_FILE, &ignore).map_err(err)?;
+        appended_lines(&text, &[&rule], line_ending(&text))
+    };
+    ignore.extend_from_slice(added.as_bytes());
     let mut tx = PackTransaction::new(root.to_path_buf());
-    tx.write(".packwizignore", ignore.into_bytes())
-        .map_err(err)?;
+    tx.write(PACKWIZIGNORE_FILE, ignore).map_err(err)?;
     tx.commit(packwiz, cancel).await.map_err(err)?;
     Ok(())
 }

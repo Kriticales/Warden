@@ -434,6 +434,8 @@ O token do servidor web do KubeJS 7 (`kubejs/config/web_server.json`) é aleató
 
 **Bloco obrigatório:** antes de qualquer `packwiz refresh`, a `PackTransaction` confere que o `.packwizignore` contém as quatro linhas do bloco obrigatório e, se faltar alguma, acrescenta (avisando na interface). Isso vale também para packs importados cujo usuário recusou os arquivos de controle padrão: o resto do `.packwizignore` dele é respeitado, mas `.warden/` e `CHANGELOG.md` nunca entram no índice.
 
+**Codificação dos arquivos de ignorar:** o Warden lê o `.packwizignore` e o `.gitignore` como o packwiz e o git, sem exigir UTF-8 (um editor antigo do Windows grava em Windows-1252). O texto convertido serve só para avaliar as regras: quem completa o arquivo acrescenta linhas aos **bytes originais** e nunca regrava o texto convertido (`warden_packwiz::ignore_text` e `appended_lines`). Em UTF-16 nenhuma regra valeria: o `.packwizignore` é recusado com um erro que diz o arquivo e a codificação, e o `.gitignore` e o `.gitattributes` ficam como estão, sem impedir abrir o pack.
+
 Verificação de higiene (`pack_hygiene_scan`): procura entradas do índice e arquivos na pasta que casam com os padrões acima ou com as regras extras abaixo, e devolve itens com motivo:
 - itens na raiz que não sejam `pack.toml`, `index.toml`, `options.txt`, `optionsof.txt`, `optionsshaders.txt`, `servers.dat`, arquivos de controle ou pastas de conteúdo conhecidas (`mods/`, `resourcepacks/`, `shaderpacks/`, `config/`, `defaultconfigs/`, `kubejs/`, `scripts/`, `datapacks/`, `openloader/`, `global_packs/`, `paxi/`, `server-overrides/`) — inclusive `local/`;
 - arquivos de ferramentas e segredos listados no bloco "Segredos e arquivos de ferramentas" acima, mesmo que estejam fora do índice;

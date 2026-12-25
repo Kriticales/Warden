@@ -33,7 +33,10 @@ mod value;
 
 pub use error::{Error, PackwizErrorCode, Result, UNKNOWN_FILE};
 pub use hash::HashFormat;
-pub use ignore::{PACKWIZ_DEFAULT_PATTERNS, PackwizIgnore};
+pub use ignore::{
+    PACKWIZ_DEFAULT_PATTERNS, PackwizIgnore, appended_lines, ignore_text, line_ending,
+    read_ignore_file,
+};
 pub use index::{IndexEntry, METAFILE_SUFFIX, PackIndex, check_relative_path, clean_path};
 pub use metafile::{
     CurseForgeFile, Download, MODE_CURSEFORGE, Metafile, ModOption, ModrinthFile, Side, SideNote,

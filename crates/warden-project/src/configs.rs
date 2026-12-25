@@ -30,7 +30,10 @@ use sha2::{Digest as _, Sha256};
 use warden_core::{
     CancellationToken, TEMP_SUFFIX, atomic_write, remove_temp_files, resolve_inside,
 };
-use warden_packwiz::{METAFILE_SUFFIX, PACK_FILE, PACKWIZIGNORE_FILE, PackManifest, PackwizIgnore};
+use warden_packwiz::{
+    METAFILE_SUFFIX, PACK_FILE, PACKWIZIGNORE_FILE, PackManifest, PackwizIgnore, ignore_text,
+    read_ignore_file,
+};
 use warden_packwiz_cli::Packwiz;
 
 use crate::transaction::PackTransaction;
@@ -255,7 +258,12 @@ impl Scope {
     /// deles falta ou não se lê, valem os padrões do packwiz e o `index.toml`.
     pub(crate) fn new(root: &Path, origin: ConfigOrigin) -> Self {
         let pack = (origin == ConfigOrigin::Pack).then(|| {
-            let packwizignore = fs::read_to_string(root.join(PACKWIZIGNORE_FILE)).ok();
+            let packwizignore = read_ignore_file(&root.join(PACKWIZIGNORE_FILE))
+                .ok()
+                .flatten();
+            let packwizignore = packwizignore
+                .as_deref()
+                .and_then(|bytes| ignore_text(PACKWIZIGNORE_FILE, bytes).ok());
             let index = fs::read_to_string(root.join(PACK_FILE))
                 .ok()
                 .and_then(|text| PackManifest::parse(&text).ok())
@@ -1155,5 +1163,16 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(left, ["a.toml"]);
+    }
+
+    #[test]
+    fn packwizignore_fora_de_utf8_continua_valendo_na_lista() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".packwizignore", b"# anota\xe7\xf5es\n/notas.txt\n");
+        write(root, "notas.txt", b"x");
+        write(root, "config/a.toml", b"x");
+        let list = list_files(root, ConfigOrigin::Pack).unwrap();
+        assert_eq!(names(&list), ["config/a.toml"]);
     }
 }

@@ -9,7 +9,7 @@ use warden_core::{CancellationToken, resolve_inside, retry_on_sharing_error};
 use warden_packwiz::hygiene::{
     HygieneReason, PatternCategory, TEMPLATE_SECTIONS, missing_patterns, scan_dir,
 };
-use warden_packwiz::{PackIndex, read_pack};
+use warden_packwiz::{PackIndex, appended_lines, ignore_text, read_ignore_file, read_pack};
 use warden_packwiz_cli::Packwiz;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason, Snapshot};
 
@@ -517,7 +517,9 @@ fn trash_error(refused: &[TrashRefusal]) -> Option<Error> {
 fn complete_ignore_files(root: &Path, tx: &mut PackTransaction) -> Result<bool> {
     let mut changed = false;
     for name in [".packwizignore", ".gitignore"] {
-        let original = read_ignore_file(&root.join(name))?;
+        let original = read_ignore_file(&root.join(name))
+            .map_err(|e| Error::new(Code::Internal, e.to_string()))?
+            .unwrap_or_default();
         let patterns: Vec<&str> = TEMPLATE_SECTIONS
             .iter()
             .flat_map(|section| section.patterns.iter().copied())
@@ -534,43 +536,25 @@ fn complete_ignore_files(root: &Path, tx: &mut PackTransaction) -> Result<bool> 
     Ok(changed)
 }
 
-/// Bytes de um arquivo de ignorar; vazio se ele não existe.
-fn read_ignore_file(path: &Path) -> Result<Vec<u8>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(Error::new(
-            Code::Internal,
-            format!("{}: {e}", path.display()),
-        )),
-    }
-}
-
 /// Acrescenta no fim os padrões que faltam, sem mexer nos bytes que já estavam lá: o arquivo
 /// pode ter vindo de um editor que não grava em UTF-8. `None` quando não há o que gravar.
 ///
 /// Em UTF-16 fica como está: o git já não lia as regras dele, e linhas em ASCII no fim só
 /// estragariam o texto.
 fn complete_ignore_file(name: &str, original: &[u8], patterns: &[&str]) -> Option<Vec<u8>> {
-    if original.starts_with(&[0xFF, 0xFE]) || original.starts_with(&[0xFE, 0xFF]) {
+    let Ok(text) = ignore_text(name, original) else {
         tracing::warn!(
             arquivo = name,
             "arquivo de ignorar em UTF-16 não foi completado"
         );
         return None;
-    }
-    let missing = missing_patterns(&String::from_utf8_lossy(original), patterns);
+    };
+    let missing = missing_patterns(&text, patterns);
     if missing.is_empty() {
         return None;
     }
     let mut bytes = original.to_vec();
-    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-        bytes.push(b'\n');
-    }
-    for line in missing {
-        bytes.extend_from_slice(line.as_bytes());
-        bytes.push(b'\n');
-    }
+    bytes.extend_from_slice(appended_lines(&text, &missing, "\n").as_bytes());
     Some(bytes)
 }
 

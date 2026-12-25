@@ -7,8 +7,14 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use toml_edit::{DocumentMut, value};
 use warden_core::{PackId, remove_temp_files};
-use warden_packwiz::hygiene::{GITATTRIBUTES_TEMPLATE, gitignore_template, packwizignore_template};
-use warden_packwiz::{Loader, read_pack};
+use warden_packwiz::hygiene::{
+    GITATTRIBUTES_TEMPLATE, ensure_required_block, gitignore_template, missing_patterns,
+    packwizignore_template,
+};
+use warden_packwiz::{
+    Loader, PACKWIZIGNORE_FILE, appended_lines, ignore_text, line_ending, read_ignore_file,
+    read_pack,
+};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
 
 use crate::create::project_toml;
@@ -124,7 +130,10 @@ pub fn preview(path: &Path) -> Result<ImportPreview> {
         .filter(|name| !path.join(name).exists())
         .map(str::to_owned)
         .collect();
-    let control_diffs = control_diffs(path)?;
+    let control_diffs = control_changes(path)?
+        .into_iter()
+        .map(|change| change.diff)
+        .collect();
     let read_only_reason = PackRepo::open(path)
         .ok()
         .and_then(|repo| repo.check_writable().err().map(|e| e.to_string()));
@@ -140,48 +149,78 @@ pub fn preview(path: &Path) -> Result<ImportPreview> {
     })
 }
 
-fn control_diffs(path: &Path) -> Result<Vec<ControlDiff>> {
+/// Mudança em um arquivo de controle: o que a pessoa vê e o que se grava.
+struct ControlChange {
+    diff: ControlDiff,
+    /// Conteúdo a gravar. Não é o texto de `diff.suggested`: num arquivo fora de UTF-8 aquele
+    /// texto já perdeu os caracteres acentuados.
+    bytes: Vec<u8>,
+}
+
+fn control_changes(path: &Path) -> Result<Vec<ControlChange>> {
     let mut result = Vec::new();
     for (name, template) in [
         (".gitattributes", GITATTRIBUTES_TEMPLATE.to_owned()),
-        (".packwizignore", packwizignore_template()),
+        (PACKWIZIGNORE_FILE, packwizignore_template()),
         (".gitignore", gitignore_template()),
     ] {
-        let current = match fs::read_to_string(path.join(name)) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(Error::new(Code::InvalidPack, format!("{name}: {e}"))),
+        let original = read_ignore_file(&path.join(name)).map_err(|e| invalid_pack(&e))?;
+        let Some(original) = original else {
+            result.push(ControlChange {
+                diff: ControlDiff {
+                    path: name.to_owned(),
+                    current: None,
+                    suggested: template.clone(),
+                },
+                bytes: template.into_bytes(),
+            });
+            continue;
         };
-        let suggested = if name == ".gitattributes" || current.is_none() {
-            template
+        let Ok(current) = ignore_text(name, &original) else {
+            // Linhas em UTF-8 no fim de um arquivo em UTF-16 só estragariam o texto.
+            tracing::warn!(
+                arquivo = name,
+                "arquivo de controle em UTF-16 fica como está"
+            );
+            continue;
+        };
+        let (suggested, bytes) = if name == ".gitattributes" {
+            (template.clone(), template.into_bytes())
         } else {
-            append_missing_lines(current.as_deref().unwrap_or_default(), &template)
+            let added = appended_lines(
+                &current,
+                &missing_lines(&current, &template),
+                line_ending(&current),
+            );
+            let mut bytes = original.clone();
+            bytes.extend_from_slice(added.as_bytes());
+            (format!("{current}{added}"), bytes)
         };
-        if current.as_deref() != Some(suggested.as_str()) {
-            result.push(ControlDiff {
-                path: name.to_owned(),
-                current,
-                suggested,
+        if bytes != original {
+            result.push(ControlChange {
+                diff: ControlDiff {
+                    path: name.to_owned(),
+                    current: Some(current.into_owned()),
+                    suggested,
+                },
+                bytes,
             });
         }
     }
     Ok(result)
 }
 
-fn append_missing_lines(current: &str, template: &str) -> String {
-    let present: std::collections::BTreeSet<_> = current.lines().map(str::trim).collect();
-    let mut text = current.to_owned();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    for line in template.lines() {
-        if line.starts_with('#') || line.is_empty() || present.contains(line) {
-            continue;
-        }
-        text.push_str(line);
-        text.push('\n');
-    }
-    text
+fn invalid_pack(error: &warden_packwiz::Error) -> Error {
+    Error::new(Code::InvalidPack, error.to_string())
+}
+
+/// Os padrões do modelo que o arquivo ainda não tem.
+fn missing_lines<'a>(current: &str, template: &'a str) -> Vec<&'a str> {
+    let patterns: Vec<&str> = template
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    missing_patterns(current, &patterns)
 }
 
 /// Relação da pasta aberta com os packs da lista, pelo identificador do `project.toml`.
@@ -291,17 +330,22 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
         tx.write(".warden/project.toml", doc.to_string().into_bytes())?;
     }
     if add_controls {
-        for diff in &inspection.control_diffs {
-            tx.write(&diff.path, diff.suggested.as_bytes().to_vec())?;
+        for change in control_changes(path)? {
+            tx.write(&change.diff.path, change.bytes)?;
         }
     }
-    let before_ignore = fs::read_to_string(path.join(".packwizignore")).ok();
-    let required_ignore_added =
-        warden_packwiz::hygiene::ensure_required_block(before_ignore.as_deref())
-            .added
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+    let before_ignore =
+        read_ignore_file(&path.join(PACKWIZIGNORE_FILE)).map_err(|e| invalid_pack(&e))?;
+    let before_ignore = before_ignore
+        .as_deref()
+        .map(|bytes| ignore_text(PACKWIZIGNORE_FILE, bytes))
+        .transpose()
+        .map_err(|e| invalid_pack(&e))?;
+    let required_ignore_added = ensure_required_block(before_ignore.as_deref())
+        .added
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     tx.commit_without_refresh().await?;
     if !path.join(".git").exists() {
         PackRepo::init(

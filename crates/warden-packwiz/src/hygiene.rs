@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::ignore::PackwizIgnore;
+use crate::ignore::{PackwizIgnore, appended_lines, line_ending};
 use crate::index::PackIndex;
 
 /// Grupo de um padrão do modelo.
@@ -191,6 +191,9 @@ pub fn gitignore_template() -> String {
 pub struct RequiredBlockFix {
     /// Texto final do `.packwizignore`.
     pub text: String,
+    /// O trecho do fim de `text` que não estava no arquivo (vazio se nada mudou). É o que se
+    /// acrescenta aos bytes originais, que podem não estar em UTF-8.
+    pub appended: String,
     /// Linhas acrescentadas (vazio se nada mudou).
     pub added: Vec<&'static str>,
 }
@@ -220,25 +223,18 @@ pub fn ensure_required_block(packwizignore: Option<&str>) -> RequiredBlockFix {
     if added.is_empty() {
         return RequiredBlockFix {
             text: current.to_owned(),
+            appended: String::new(),
             added,
         };
     }
-    let newline = if current.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut text = current.to_owned();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push_str(newline);
+    let mut lines = vec!["# Bloco obrigatório do Warden:"];
+    lines.extend_from_slice(&added);
+    let appended = appended_lines(current, &lines, line_ending(current));
+    RequiredBlockFix {
+        text: format!("{current}{appended}"),
+        appended,
+        added,
     }
-    text.push_str("# Bloco obrigatório do Warden:");
-    text.push_str(newline);
-    for line in &added {
-        text.push_str(line);
-        text.push_str(newline);
-    }
-    RequiredBlockFix { text, added }
 }
 
 /// Padrões do modelo que faltam num arquivo de ignorar (comparando linha a linha, sem

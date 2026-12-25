@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::ignore::{ignore_text, read_ignore_file};
 use crate::index::{PackIndex, check_relative_path};
 use crate::metafile::Metafile;
 use crate::pack::{PackManifest, Parsed};
@@ -39,7 +40,8 @@ pub struct PackRead {
     pub index: Result<Parsed<PackIndex>>,
     /// Os metafiles listados no índice, na ordem do índice.
     pub metafiles: Vec<MetafileRead>,
-    /// O texto do `.packwizignore`, se existir.
+    /// O texto do `.packwizignore`, se existir, só para avaliar as regras: fora de UTF-8 ele não
+    /// tem os bytes do arquivo ([`ignore_text`]).
     pub packwizignore: Option<String>,
 }
 
@@ -71,7 +73,8 @@ pub fn read_manifest(root: &Path) -> Result<Parsed<PackManifest>> {
     PackManifest::parse(&pack_text).map_err(|error| error.in_file(PACK_FILE))
 }
 
-/// Lê a pasta de um pack. Falha só se o `pack.toml` não puder ser lido.
+/// Lê a pasta de um pack. Falha só se o `pack.toml` ou o `.packwizignore` não puder ser lido:
+/// sem as regras dele, o Warden erraria o que vai para quem joga.
 pub fn read_pack(root: &Path) -> Result<PackRead> {
     let pack = read_manifest(root)?;
 
@@ -89,16 +92,9 @@ pub fn read_pack(root: &Path) -> Result<PackRead> {
         Err(_) => Vec::new(),
     };
 
-    let packwizignore = match fs::read_to_string(root.join(PACKWIZIGNORE_FILE)) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => {
-            return Err(Error::Io {
-                action: "ler",
-                path: root.join(PACKWIZIGNORE_FILE),
-                source,
-            });
-        }
+    let packwizignore = match read_ignore_file(&root.join(PACKWIZIGNORE_FILE))? {
+        Some(bytes) => Some(ignore_text(PACKWIZIGNORE_FILE, &bytes)?.into_owned()),
+        None => None,
     };
 
     Ok(PackRead {
@@ -192,6 +188,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+    use crate::ignore::PackwizIgnore;
 
     fn write(root: &Path, path: &str, text: &str) {
         let full = root.join(path);
@@ -369,5 +366,38 @@ mod tests {
             &read.metafiles[0].result,
             Err(Error::InvalidToml { .. })
         ));
+    }
+
+    #[test]
+    fn packwizignore_na_codificacao_antiga_do_windows_nao_impede_ler_o_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "pack.toml", PACK);
+        write(root, "index.toml", "hash-format = \"sha256\"\n");
+        fs::write(
+            root.join(PACKWIZIGNORE_FILE),
+            b"# configura\xe7\xf5es\n/logs/\n",
+        )
+        .unwrap();
+        let read = read_pack(root).unwrap();
+        let ignore = PackwizIgnore::for_pack(read.packwizignore.as_deref());
+        assert!(ignore.is_excluded("logs/x"));
+        assert!(!ignore.is_excluded("config/x"));
+    }
+
+    #[test]
+    fn packwizignore_em_utf16_diz_o_arquivo_e_a_codificacao() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "pack.toml", PACK);
+        write(root, "index.toml", "hash-format = \"sha256\"\n");
+        for bytes in [&b"\xff\xfe/\0a\0"[..], &b"\xfe\xff\0/\0a"[..]] {
+            fs::write(root.join(PACKWIZIGNORE_FILE), bytes).unwrap();
+            let error = read_pack(root).unwrap_err();
+            assert_eq!(error.file(), Some(PACKWIZIGNORE_FILE));
+            let message = error.to_string();
+            assert!(message.contains(PACKWIZIGNORE_FILE), "{message}");
+            assert!(message.contains("UTF-16"), "{message}");
+        }
     }
 }

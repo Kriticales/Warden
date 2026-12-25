@@ -17,9 +17,15 @@
 //! reproduz o caso correto: caminhos relativos à pasta do pack, chamada com
 //! `--pack-file pack.toml` a partir da pasta do pack.
 
+use std::borrow::Cow;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use regex::{NoExpand, Regex};
+
+use crate::error::{Error, Result};
 
 /// Padrões embutidos do packwiz (`ignoreDefaults`), na ordem do código.
 pub const PACKWIZ_DEFAULT_PATTERNS: [&str; 8] = [
@@ -133,6 +139,62 @@ impl PackwizIgnore {
     pub fn is_empty(&self) -> bool {
         self.patterns.is_empty()
     }
+}
+
+/// Bytes de um arquivo de ignorar (`.packwizignore`, `.gitignore`); `None` se ele não existe.
+/// Qualquer outra falha de leitura é erro.
+pub fn read_ignore_file(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::Io {
+            action: "ler",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// O texto de um arquivo de ignorar, **só para avaliar** as regras dele. Nunca grave este
+/// texto: para completar o arquivo, acrescente [`appended_lines`] aos bytes originais.
+///
+/// Como o packwiz, não exige UTF-8. Num arquivo salvo na codificação antiga do Windows, os
+/// caracteres acentuados viram U+FFFD: a linha com eles não casa com nada (o packwiz também a
+/// descarta) e as outras valem. Em UTF-16 nenhuma linha vale nem para o packwiz nem para o
+/// git, e isso é erro.
+pub fn ignore_text<'a>(name: &str, bytes: &'a [u8]) -> Result<Cow<'a, str>> {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return Err(Error::UnsupportedEncoding {
+            file: name.to_owned(),
+            encoding: "UTF-16",
+        });
+    }
+    Ok(String::from_utf8_lossy(bytes))
+}
+
+/// O que acrescentar ao fim de um arquivo de ignorar para ele ganhar as linhas dadas; vazio
+/// sem linhas. `current` é o texto do arquivo ([`ignore_text`]): se a última linha dele não
+/// tem fim de linha, o trecho começa com um.
+#[must_use]
+pub fn appended_lines(current: &str, lines: &[&str], newline: &str) -> String {
+    let mut text = String::new();
+    if lines.is_empty() {
+        return text;
+    }
+    if !current.is_empty() && !current.ends_with('\n') {
+        text.push_str(newline);
+    }
+    for line in lines {
+        text.push_str(line);
+        text.push_str(newline);
+    }
+    text
+}
+
+/// O fim de linha que o arquivo usa: `\r\n` se houver algum, senão `\n`.
+#[must_use]
+pub fn line_ending(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
 /// Tradução de `getPatternFromLine`: devolve a expressão e se a linha nega (`!`), ou `None`

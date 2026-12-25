@@ -70,6 +70,14 @@ pub enum Error {
         /// Por que o valor foi recusado.
         reason: String,
     },
+    /// Arquivo de texto numa codificação que o packwiz não lê.
+    #[error("{file}: o arquivo está em {encoding}, que o packwiz não lê; salve-o de novo em UTF-8")]
+    UnsupportedEncoding {
+        /// Arquivo (relativo à pasta do pack).
+        file: String,
+        /// A codificação encontrada ("UTF-16").
+        encoding: &'static str,
+    },
     /// Caminho que sai da pasta do pack (`..`, absoluto, letra de unidade).
     #[error("caminho inseguro {path:?}: {reason}")]
     UnsafePath {
@@ -116,7 +124,10 @@ impl DomainError for Error {
     /// (ARCHITECTURE §5); os demais são do domínio `packwiz`.
     fn code(&self) -> DomainCode<PackwizErrorCode> {
         DomainCode::Domain(match self {
-            Self::InvalidToml { .. } => PackwizErrorCode::InvalidToml,
+            // Para quem usa o app é o mesmo caso: o texto do arquivo não pôde ser lido.
+            Self::InvalidToml { .. } | Self::UnsupportedEncoding { .. } => {
+                PackwizErrorCode::InvalidToml
+            }
             Self::InvalidFieldType { .. } => PackwizErrorCode::InvalidFieldType,
             Self::InvalidFieldValue { .. } => PackwizErrorCode::InvalidFieldValue,
             Self::UnsafePath { .. } => PackwizErrorCode::UnsafePath,
@@ -143,6 +154,7 @@ impl DomainError for Error {
                 put("file", &file_name(file));
                 put("key", key);
             }
+            Self::UnsupportedEncoding { file, .. } => put("file", file),
             Self::UnsafePath { path, .. } => put("path", path),
             Self::InvalidUrl { url, .. } => put("url", url),
             Self::UnknownHashFormat(format) => put("format", format),
@@ -170,6 +182,7 @@ impl Error {
             Self::InvalidToml { file, .. }
             | Self::InvalidFieldType { file, .. }
             | Self::InvalidFieldValue { file, .. } => *file = Some(name.to_owned()),
+            Self::UnsupportedEncoding { file, .. } => name.clone_into(file),
             Self::UnsafePath { .. }
             | Self::InvalidUrl { .. }
             | Self::UnknownHashFormat(_)
@@ -185,6 +198,7 @@ impl Error {
             Self::InvalidToml { file, .. }
             | Self::InvalidFieldType { file, .. }
             | Self::InvalidFieldValue { file, .. } => file.as_deref(),
+            Self::UnsupportedEncoding { file, .. } => Some(file),
             Self::UnsafePath { .. }
             | Self::InvalidUrl { .. }
             | Self::UnknownHashFormat(_)
@@ -259,6 +273,15 @@ mod tests {
                 },
                 PackwizErrorCode::InvalidFieldValue,
                 Some(("key", "pack-format")),
+            ),
+            (
+                Error::UnsupportedEncoding {
+                    file: "x".to_owned(),
+                    encoding: "UTF-16",
+                }
+                .in_file(".packwizignore"),
+                PackwizErrorCode::InvalidToml,
+                Some(("file", ".packwizignore")),
             ),
             (
                 Error::UnsafePath {
