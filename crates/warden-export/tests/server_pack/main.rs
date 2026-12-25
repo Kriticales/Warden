@@ -791,6 +791,17 @@ async fn link_simbolico_em_server_overrides_e_recusado() {
     assert_eq!(error.params()["path"], "server-overrides/config/b.txt");
 }
 
+/// Abrir a tela só precisa da lista: o conteúdo da pasta, que pode ser grande, fica para a geração.
+#[cfg(unix)]
+#[tokio::test]
+async fn analise_so_lista_o_server_overrides_e_nao_le_o_conteudo() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(w) = world().await else { return };
+    let closed = w.root.join("server-overrides/config/a.txt");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(server_overrides(&w, &ExportSource::Current).await, 1);
+}
+
 /// app-configs-versoes-1: depois da cópia o pack fica livre. Mudar a versão, um mod, uma config
 /// ou o `server-overrides/` nesse meio-tempo não muda o pacote.
 #[tokio::test]

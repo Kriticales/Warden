@@ -184,8 +184,8 @@ impl PackPlan {
     /// `files` são os arquivos do índice; `overrides`, os de `server-overrides/`, lidos à parte
     /// ([`overrides::read`]). Um pack feito fora do Warden pode ter a pasta também no índice.
     fn read(
-        files: &BTreeMap<String, Vec<u8>>,
-        overrides: &BTreeMap<String, Vec<u8>>,
+        mut files: BTreeMap<String, Vec<u8>>,
+        overrides: BTreeMap<String, Vec<u8>>,
     ) -> Result<Self> {
         let text = std::str::from_utf8(
             files
@@ -206,21 +206,28 @@ impl PackPlan {
         }
         let game = game_requirement(&manifest)
             .map_err(|e| Error::new(ExportErrorCode::ServerPackUnsupportedPack, e.to_string()))?;
+        let refs = content::refs(&files)?;
+        files.extend(overrides);
+        files.retain(|path, _| {
+            !path.ends_with(".pw.toml") && !matches!(path.as_str(), PACK_FILE | "index.toml")
+        });
         Ok(Self {
-            minecraft: game.minecraft.clone(),
+            minecraft: game.minecraft,
             loader: game.loader.map(|l| (l.loader, l.version)),
             manifest,
-            refs: content::refs(files)?,
-            files: files
-                .iter()
-                .chain(overrides)
-                .filter(|(path, _)| {
-                    !path.ends_with(".pw.toml")
-                        && !matches!(path.as_str(), PACK_FILE | "index.toml")
-                })
-                .map(|(path, bytes)| (path.clone(), bytes.clone()))
-                .collect(),
+            refs,
+            files,
         })
+    }
+
+    /// Só para contar o que vai em cada variante: o conteúdo de `overrides` fica vazio, porque
+    /// [`PackPlan::analysis`] olha apenas os caminhos dessa pasta.
+    fn read_for_analysis(
+        files: BTreeMap<String, Vec<u8>>,
+        overrides: impl IntoIterator<Item = String>,
+    ) -> Result<Self> {
+        let overrides = overrides.into_iter().map(|path| (path, Vec::new()));
+        Self::read(files, overrides.collect())
     }
 
     fn loader_kind(&self) -> Option<LoaderKind> {
@@ -452,7 +459,7 @@ pub struct ServerPackFiles(PackPlan);
 /// Lê o pack para a análise. Só disco: é a etapa que precisa da trava do pack.
 pub fn read_server_pack(root: &Path, source: &ExportSource) -> Result<ServerPackFiles> {
     let reader = SourceReader::open(root, source)?;
-    let plan = PackPlan::read(&indexed_files(&reader)?, &overrides::read(&reader)?)?;
+    let plan = PackPlan::read_for_analysis(indexed_files(&reader)?, overrides::list(&reader)?)?;
     Ok(ServerPackFiles(plan))
 }
 
@@ -573,7 +580,7 @@ fn check_request<'a>(request: &ServerPackStageRequest<'a>) -> Result<Checks<'a>>
     };
     let reader = SourceReader::open(request.root, request.source)?;
     let overrides = overrides::read(&reader)?;
-    let plan = PackPlan::read(&indexed_files(&reader)?, &overrides)?;
+    let plan = PackPlan::read_for_analysis(indexed_files(&reader)?, overrides.keys().cloned())?;
     let loader = plan.loader_kind().ok_or_else(|| {
         Error::new(
             ExportErrorCode::ServerPackUnsupportedLoader,
@@ -676,7 +683,7 @@ pub async fn stage_server_pack(
     .await?;
     Ok(StagedServerPack {
         dir,
-        plan: PackPlan::read(&files, &overrides)?,
+        plan: PackPlan::read(files, overrides)?,
         loader,
         link: link.cloned(),
         options: request.options.clone(),
@@ -1209,7 +1216,7 @@ mod tests {
             // Um item de cliente do pack não empresta o nome.
             ("server-overrides/ResourcePacks/T.zip", "solto"),
         ]);
-        let plan = PackPlan::read(&files, &overrides).unwrap();
+        let plan = PackPlan::read(files, overrides).unwrap();
         let embedded = plan.embedded_files();
         let embedded: Vec<(&str, &str)> = embedded
             .iter()

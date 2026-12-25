@@ -16,12 +16,23 @@ use crate::{Error, Result};
 /// Arquivos do sistema e temporários do Warden, além dos do modelo.
 const EXTRA_JUNK: [&str; 2] = [".DS_Store", "*.warden-tmp"];
 
-/// Os arquivos de `server-overrides/` da origem, por caminho no pack, sem o lixo que o modelo
-/// do Warden tira em qualquer pasta (`Thumbs.db`, `*.bak`...). Sem a pasta, vem vazio; link
-/// simbólico é recusado, como no resto do pack.
+/// Os arquivos de `server-overrides/` da origem ([`list`]), com o conteúdo.
 pub(super) fn read(reader: &SourceReader) -> Result<BTreeMap<String, Vec<u8>>> {
+    list(reader)?
+        .into_iter()
+        .map(|path| {
+            let bytes = reader.read(&path)?;
+            Ok((path, bytes))
+        })
+        .collect()
+}
+
+/// Os caminhos de `server-overrides/` da origem, relativos ao pack, sem o lixo que o modelo do
+/// Warden tira em qualquer pasta (`Thumbs.db`, `*.bak`...) e sem abrir nenhum arquivo. Sem a
+/// pasta, vem vazio; link simbólico é recusado, como no resto do pack.
+pub(super) fn list(reader: &SourceReader) -> Result<Vec<String>> {
     let junk = junk();
-    let paths = match reader {
+    Ok(match reader {
         SourceReader::Current(root) => {
             let mut paths = Vec::new();
             let dir = OVERRIDES_DIR.trim_end_matches('/');
@@ -41,14 +52,7 @@ pub(super) fn read(reader: &SourceReader) -> Result<BTreeMap<String, Vec<u8>>> {
             .into_iter()
             .filter(|path| path.starts_with(OVERRIDES_DIR) && !junk.is_excluded(path))
             .collect(),
-    };
-    paths
-        .into_iter()
-        .map(|path| {
-            let bytes = reader.read(&path)?;
-            Ok((path, bytes))
-        })
-        .collect()
+    })
 }
 
 fn junk() -> PackwizIgnore {
