@@ -417,7 +417,17 @@ impl Engine<'_> {
 
             if let Some(respond) = calls.iter().find(|call| call.name == RESPOND) {
                 let answer = respond.args.clone();
-                if schema::degenerate_given(&answer, proposals::made_in_last_turn(conversation)) {
+                // As propostas do mesmo lote valem, mas só com uma resposta que será aceita:
+                // a repetida não deixa cartão nem passo. A que ficar vazia mesmo com elas (resumo
+                // de reticências) nem as confere.
+                let closing = if schema::degenerate_given(&answer, true) {
+                    None
+                } else {
+                    let closing = self.close(conversation, &calls).await;
+                    let proposed = proposals::made_in_last_turn(conversation);
+                    (!schema::degenerate_given(&answer, proposed)).then_some(closing)
+                };
+                let Some((responses, steps)) = closing else {
                     model_retries += 1;
                     if model_retries > self.limits.model_retries {
                         return Err(Error::BadResponse {
@@ -425,20 +435,12 @@ impl Engine<'_> {
                         });
                     }
                     continue;
+                };
+                if let Some(turn) = conversation.turns.last_mut() {
+                    turn.steps.extend(steps);
                 }
                 // A chamada e uma resposta curta entram no histórico, para a conversa poder
                 // continuar com outra pergunta.
-                let responses: Vec<ToolResult> = calls
-                    .iter()
-                    .map(|call| {
-                        let response = if call.name == RESPOND {
-                            json!({ "ok": true })
-                        } else {
-                            error_response("não executada: a resposta final já foi dada")
-                        };
-                        tool_result(call, response)
-                    })
-                    .collect();
                 conversation.messages.push(content);
                 conversation.messages.push(Message::tool_results(responses));
                 self.finish(conversation, &answer, AnswerVia::Respond, round_limit)
@@ -480,6 +482,31 @@ impl Engine<'_> {
             rounds += 1;
             model_retries = 0;
         }
+    }
+
+    /// As respostas às chamadas da rodada que trouxe a `responder`: as propostas são conferidas e
+    /// viram cartão, com o passo de cada uma; as consultas não são feitas, porque a resposta já
+    /// não as usaria.
+    async fn close(
+        &self,
+        conversation: &mut Conversation,
+        calls: &[ToolCall],
+    ) -> (Vec<ToolResult>, Vec<ToolStep>) {
+        let mut responses = Vec::with_capacity(calls.len());
+        let mut steps = Vec::new();
+        for call in calls {
+            if proposals::is_proposal(&call.name) {
+                let (response, step) = self.execute(conversation, call).await;
+                responses.push(response);
+                steps.push(step);
+            } else if call.name == RESPOND {
+                responses.push(tool_result(call, json!({ "ok": true })));
+            } else {
+                let unused = error_response("não executada: a resposta final já foi dada");
+                responses.push(tool_result(call, unused));
+            }
+        }
+        (responses, steps)
     }
 
     /// Passa a pergunta para o modelo mais leve e guarda a troca e o motivo, para a tela avisar.
