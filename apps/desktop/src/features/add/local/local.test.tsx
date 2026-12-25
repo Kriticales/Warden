@@ -351,6 +351,77 @@ describe('arquivo do computador', () => {
     expect(within(list).getByText('Adicionado ao pack (mods/sodium.jar).')).toBeDefined();
   });
 
+  describe('com a lista de arquivos aberta, a última ação manda', () => {
+    async function openWithFiles() {
+      const app = setup(FABRIC, {
+        discover_categories: () => CATEGORIES,
+        search_projects: () => makePage([MODMENU]),
+        add_local_inspect: () => inspected('D1', report()),
+        add_link_modrinth: (): ModrinthLinkTarget => ({
+          projectId: 'AANobbMI',
+          title: 'Sodium',
+          kind: 'mod',
+          versionId: null,
+        }),
+      });
+      await openAdd(app.url);
+      await app.backend.emit('local-files-dropped', {
+        files: [{ token: 'D1', fileName: 'sodium.jar' }],
+        ignored: 0,
+      });
+      await screen.findByRole('list', { name: 'Arquivos para adicionar' }, { timeout: 10_000 });
+      return app;
+    }
+
+    async function expectClosed(backend: { callsOf: (command: string) => { args: unknown }[] }) {
+      expect(screen.queryByRole('list', { name: 'Arquivos para adicionar' })).toBeNull();
+      await waitFor(() => {
+        expect(backend.callsOf('add_local_discard').at(-1)?.args).toEqual({ tokens: ['D1'] });
+      });
+    }
+
+    it('digitar na busca fecha a lista e mostra os resultados', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.type(
+        screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+        'mod',
+      );
+      await expectClosed(backend);
+      expect(
+        await screen.findByRole('rowgroup', { name: /^Resultados para/ }, { timeout: 5000 }),
+      ).toBeDefined();
+    });
+
+    it('colar um link fecha a lista e lê o link', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(
+        screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+      );
+      await userEvent.paste('https://modrinth.com/mod/sodium');
+      await expectClosed(backend);
+      expect(
+        await screen.findByRole('button', { name: 'Ver Sodium' }, { timeout: 10_000 }),
+      ).toBeDefined();
+    });
+
+    it('trocar o tipo fecha a lista', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(screen.getByRole('radio', { name: 'Shaders' }));
+      await expectClosed(backend);
+    });
+
+    it('mexer num filtro fecha a lista', async () => {
+      const { backend } = await openWithFiles();
+      await userEvent.click(await screen.findByRole('button', { name: 'Magia' }));
+      await expectClosed(backend);
+      await waitFor(() => {
+        expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+          category: 'magia',
+        });
+      });
+    });
+  });
+
   it('jar Fabric num pack Forge: bloqueio com a explicação e "Adicionar mesmo assim" (CA-T08-05); axe', async () => {
     const { url, backend } = setup(FORGE, {
       add_local_choose_files: () => [{ token: 'T1', fileName: 'sodium.jar' }],

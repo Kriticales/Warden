@@ -16,7 +16,8 @@
  * numa cópia do pack (ARCHITECTURE §6.1); do Modrinth, pela API; direto `https://`, baixado uma
  * vez; `http://`, recusado sem baixar nada (P1-11). Arquivos escolhidos no computador ou
  * arrastados para a janela abrem a lista de arquivos (`local/`), com a identificação pelo hash e
- * o bloqueio de loader ou versão.
+ * o bloqueio de loader ou versão. A última ação manda: digitar, colar um link, trocar o tipo ou
+ * mexer num filtro fecha essa lista e mostra a busca.
  *
  * Com Tipo = Modpacks (P1-17), os resultados são modpacks sem caixa de seleção (um modpack nunca
  * entra no pack) e abrir um deles mostra, no lugar dos filtros, a lista de mods dele
@@ -203,7 +204,13 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     setCurrent(null);
     // As categorias são de cada tipo: trocar o tipo volta os filtros ao começo.
     setFilters(NO_FILTERS);
+    setLocal(null);
     onKindChange(next);
+  };
+
+  const changeFilters = (next: UserFilters) => {
+    setFilters(next);
+    setLocal(null);
   };
 
   // O que entrou (ou já estava) sai dos marcados, com o que foi escolhido e deixado de fora no
@@ -404,6 +411,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                 spellCheck={false}
                 onChange={(event) => {
                   setText(event.target.value);
+                  setLocal(null);
                   setReferences(new Map());
                 }}
               />
@@ -640,7 +648,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
             />
           </div>
         ) : (
-          <FiltersColumn kind={kind} filters={filters} onChange={setFilters} sources={sources} />
+          <FiltersColumn kind={kind} filters={filters} onChange={changeFilters} sources={sources} />
         )}
       </div>
 

@@ -458,6 +458,7 @@ Duas colunas: à esquerda os **resultados** (com rolagem própria) e a barra dos
 
 **Arquivo:**
 - Escolher um ou vários arquivos (ou arrastar para a lista).
+- A lista de arquivos ocupa o lugar dos resultados. Digitar na busca, colar um link, trocar o tipo ou mexer num filtro fecha a lista e mostra a busca; os arquivos ainda não adicionados precisam ser escolhidos ou arrastados de novo (decisão do dono, 25/12/2026).
 - Para cada arquivo: o Warden lê os metadados (loader, versão do Minecraft) e procura o mesmo arquivo pelo hash no Modrinth e na CurseForge.
   - Encontrado: "Este arquivo é o Sodium 0.6.0 do Modrinth." com **Adicionar como referência ao Modrinth (recomendado)** ou **Adicionar como arquivo local**.
   - Não encontrado: entra como arquivo local (copiado para a pasta do pack).
