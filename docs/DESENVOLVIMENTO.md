@@ -20,13 +20,15 @@ Java não é pré-requisito: o launcher baixa o Java do Minecraft.
 Toda a automação passa pelo `xtask`, escrito em Rust: os mesmos comandos funcionam no PowerShell do Windows e no Linux da CI.
 
 ```powershell
-cargo xtask setup        # ferramentas do cargo (versões fixadas), dependências do pnpm e o sidecar do packwiz; só no espaço do usuário
+cargo xtask setup        # ferramentas do cargo (prontas, com versão e SHA-256 fixados), dependências do pnpm e o sidecar do packwiz; só no espaço do usuário
 cargo xtask dev          # abre o app no Windows (tauri dev), com pastas e cofre de teste próprios
 cargo xtask check        # portão de qualidade completo (QUALITY §12)
 cargo xtask check --fast # versão rápida, para cada commit
 ```
 
 O `check` precisa do sidecar do packwiz compilado: num worktree novo, rode `cargo xtask setup` (ou só `cargo xtask build-packwiz`, que compila o packwiz do commit fixado com os patches de [`third_party/packwiz/`](../third_party/packwiz/README.md) e pula quando nada mudou). A primeira compilação precisa de internet.
+
+Se o `setup` disser que não conseguiu trocar uma ferramenta, ela está em uso: feche o `cargo xtask dev` (ou o outro programa) e rode de novo. Se disser que o SHA-256 não confere, não insista: o arquivo publicado mudou ou o download veio estragado; veja a [ADR-0191](decisions/0191-ferramentas-do-cargo-prontas.md).
 
 Outros: `cargo xtask build-packwiz` (o sidecar, com `--force` para recompilar), `cargo xtask check-deps` (nenhuma crate de domínio depende do Tauri), `cargo xtask check-docs` (links internos dos documentos), `cargo xtask bindings` e `cargo xtask bindings --check` (o `bindings.ts` gerado do Rust), `cargo xtask coverage` (cobertura mínima da [QUALITY §4.2](QUALITY.md#42-cobertura-mínima-linhas)) e `cargo xtask test-network` (testes contra as APIs reais, com o `.env`).
 

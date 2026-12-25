@@ -331,7 +331,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 | Comando | O que faz |
 |---|---|
-| `cargo xtask setup` | Instala dependências locais do projeto (pnpm install, compila o sidecar do packwiz, baixa o bootstrap do packwiz-installer para o cache). |
+| `cargo xtask setup` | Instala as ferramentas do cargo (executáveis prontos, com versão e SHA-256 fixados; ADR-0191) e as dependências locais do projeto (pnpm install, compila o sidecar do packwiz, baixa o bootstrap do packwiz-installer para o cache). |
 | `cargo xtask build-packwiz` | Compila o sidecar do packwiz (pula se nada mudou). Desde a F0-03, **todo worktree novo e a CI rodam `setup` ou `build-packwiz` antes do `check`**: sem o sidecar, os testes que usam o packwiz real falham. O primeiro build precisa de rede (packwiz e módulos Go). |
 | `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |
@@ -352,7 +352,7 @@ O Warden é desenvolvido direto no Windows nativo; o Linux só roda na CI (ADR-0
 ### 13.1 Pré-requisitos
 
 - Já instalados nesta máquina (conferidos em 03/10/2026 e, o Go e o `gh`, na D6): Visual Studio Build Tools 2022 com o componente C++ (MSVC 14.44), WebView2 (154), Rust stable `x86_64-pc-windows-msvc` pelo `rustup` (o `rust-toolchain.toml` fixa a versão), `cargo-tauri`, Node 24, pnpm 12, Go, git com `core.autocrlf=false` e GitHub CLI (`gh`). Java não é pré-requisito: o motor do launcher baixa o Java do Minecraft.
-- **Instalar programa no Windows só com autorização do dono.** O que fica no espaço do usuário e é refeito por comando não conta como instalação: `cargo install` feito pelo `cargo xtask setup`, pacotes do pnpm, ferramentas baixadas pelo `xtask` para o cache (como o `msedgedriver`) e as que o próprio `tauri build` baixa para `%LOCALAPPDATA%\tauri\` (NSIS).
+- **Instalar programa no Windows só com autorização do dono.** O que fica no espaço do usuário e é refeito por comando não conta como instalação: as ferramentas do cargo que o `cargo xtask setup` baixa ou compila (ADR-0191), pacotes do pnpm, ferramentas baixadas pelo `xtask` para o cache (como o `msedgedriver`) e as que o próprio `tauri build` baixa para `%LOCALAPPDATA%\tauri\` (NSIS).
 - Instalar o próprio Warden para teste é a F0-04; só o dono ou o orquestrador fazem isso.
 
 ### 13.2 Fim de linha

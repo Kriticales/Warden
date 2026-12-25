@@ -81,7 +81,9 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `prost` | 0.14.4 | Apache-2.0 | `warden-perf` | Leitura dos perfis do spark (`.sparkprofile`, `.sparkheap`; protobuf) no "Testar com perfil de desempenho" (L-12; ARCHITECTURE §7.7). O código das mensagens é gerado uma vez pelo `prost-build` a partir dos `.proto` do spark e fica no repositório (`crates/warden-perf/src/spark/generated.rs`), sem `protoc` no build. Traz o `prost-derive` (Apache-2.0) com `itertools` e `either` (MIT OR Apache-2.0). |
 | `webview2-com` | 0.39.1 | MIT | `warden-app` (Windows) | O app se comporta como app, não como página (B1-C, ADR-0063): desliga os atalhos de navegador e o preenchimento automático do WebView2 e filtra o menu de contexto do Edge. A mesma versão que o `wry` do Tauri já usa. |
 
-## Ferramentas instaladas por `cargo xtask setup` (crates.io, `cargo install --locked`)
+## Ferramentas instaladas por `cargo xtask setup`
+
+Executáveis publicados por cada projeto no GitHub, com o endereço e o SHA-256 de cada arquivo fixados em `xtask/src/setup.rs` (ADR-0191). O `tauri-driver`, que não tem executável publicado, e qualquer ferramenta numa máquina sem pacote pronto são compilados do crates.io (`cargo install --locked`).
 
 | Ferramenta | Versão | Licença | Para quê |
 |---|---|---|---|
@@ -90,7 +92,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `cargo-llvm-cov` | 0.9.1 | Apache-2.0 OR MIT | Cobertura (QUALITY §4.2). |
 | `tauri-cli` | 2.12.1 | Apache-2.0 OR MIT | `cargo tauri dev` e `cargo tauri build`. |
 | `tauri-driver` | 2.1.0 | Apache-2.0 OR MIT | E2E com WebdriverIO (F0-06). |
-| `cargo-about` | 0.9.2 | MIT OR Apache-2.0 | Avisos de terceiros das crates Rust em "Sobre o Warden" (A-02). Instalado pelo próprio `cargo xtask notices`, com `--features cli`. |
+| `cargo-about` | 0.9.2 | MIT OR Apache-2.0 | Avisos de terceiros das crates Rust em "Sobre o Warden" (A-02). O `cargo xtask notices` também o instala, se faltar. |
 
 ## Pacotes npm (`apps/desktop`)
 
