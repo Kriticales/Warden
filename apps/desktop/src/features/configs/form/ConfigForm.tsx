@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -267,6 +268,23 @@ export function visibleItems(
   return out;
 }
 
+/**
+ * A `key` do React de cada item: tipo, chave e a ocorrência dela no arquivo (chaves podem se
+ * repetir). Sem o número da linha, que muda quando uma lista acima ganha ou perde um item: o campo
+ * seria recriado, perdendo o foco e o que se digitava nele. Calculada antes dos filtros.
+ */
+export function itemKeys(items: readonly FormItem[]): Map<FormItem, string> {
+  const seen = new Map<string, number>();
+  return new Map(
+    items.map((item) => {
+      const name = `${item.kind}:${item.key}`;
+      const occurrence = seen.get(name) ?? 0;
+      seen.set(name, occurrence + 1);
+      return [item, `${name}:${String(occurrence)}`];
+    }),
+  );
+}
+
 /** Os campos do arquivo, na ordem dele. */
 export function ConfigFormView({
   form,
@@ -289,6 +307,7 @@ export function ConfigFormView({
   const [query, setQuery] = useState('');
   const changed = changedCount(form.items);
   const diffCount = pack ? pack.keys.size : 0;
+  const keys = useMemo(() => itemKeys(form.items), [form.items]);
   const items = visibleItems(form.items, {
     query,
     changedOnly,
@@ -400,7 +419,7 @@ export function ConfigFormView({
         switch (item.kind) {
           case 'section':
             return (
-              <div key={`s:${item.key}:${String(item.line)}`} className="cfgform__group">
+              <div key={keys.get(item)} className="cfgform__group">
                 [{item.key}]
                 {item.description ? (
                   <span className="cfgform__desc"> {item.description}</span>
@@ -409,7 +428,7 @@ export function ConfigFormView({
             );
           case 'snippet':
             return (
-              <div key={`t:${item.key}:${String(item.line)}`} className="cfgform__row">
+              <div key={keys.get(item)} className="cfgform__row">
                 <div className="cfgform__info">
                   <div className="cfgform__key">{item.key}</div>
                   <div className="cfgform__desc">
@@ -434,7 +453,7 @@ export function ConfigFormView({
           case 'field':
             return (
               <FieldRow
-                key={`f:${item.key}:${String(item.line)}:${String(resetKey)}`}
+                key={`${keys.get(item) ?? item.key}:${String(resetKey)}`}
                 field={item}
                 onEdit={edit}
                 onDraft={registerDraft}

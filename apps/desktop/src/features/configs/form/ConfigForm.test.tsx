@@ -143,6 +143,39 @@ const SNIPPETS_FORM: ConfigForm = {
   ],
 };
 
+const LISTS = 'config/listas.cfg';
+const LISTS_TEXT = 'nomes = a,b\ndepois = x\n';
+
+/** Uma lista com um item por linha, como no `.cfg` do Forge: cada item desloca o que vem depois. */
+function listsFormOf(text: string): ConfigForm {
+  const names = (/^nomes = (.*)$/m.exec(text)?.[1] ?? '').split(',');
+  return {
+    availability: { kind: 'ready' },
+    items: [
+      { kind: 'section', path: ['geral'], key: 'geral', line: 1, description: null },
+      field({
+        key: 'nomes',
+        line: 2,
+        value: { type: 'list', value: names },
+        control: { type: 'list', item: 'text' },
+      }),
+      field({
+        key: 'depois',
+        line: 4 + names.length,
+        value: { type: 'string', value: /^depois = (.*)$/m.exec(text)?.[1] ?? '' },
+        control: { type: 'text' },
+      }),
+      {
+        kind: 'snippet',
+        path: ['fim'],
+        key: 'fim',
+        line: 5 + names.length,
+        reason: 'listOfObjects',
+      },
+    ],
+  };
+}
+
 /** Troca o valor da linha `chave = …`, como o Rust (só o valor muda). */
 function applyEdits(text: string, edits: FormEdit[]): string {
   let out = text;
@@ -227,6 +260,7 @@ function open(path: string, options: Options) {
       config_form: (args) => {
         const file = String(args.path);
         if (file.endsWith('.properties')) return SNIPPETS_FORM;
+        if (file === LISTS) return listsFormOf(args.text as string);
         if (file.endsWith('.yml')) {
           return {
             availability: { kind: 'textOnly', reason: { code: 'unsupportedFormat' } },
@@ -590,6 +624,22 @@ describe('Formulário de configs (T12, C-04)', () => {
       const textbox = await screen.findByRole('textbox', { name: `Conteúdo de ${CREATE}` });
       expect(textbox.textContent).toContain('enabled = false');
     });
+  });
+
+  it('acrescentar um item à lista não tira o foco nem o que se digita no campo seguinte', async () => {
+    const user = userEvent.setup();
+    open(LISTS, { pack: { [LISTS]: entry(LISTS_TEXT) } });
+    const form = await toForm(user);
+    expect(within(form).getByText(/\(linha 7\)/)).toBeDefined();
+    await user.type(within(form).getByRole('textbox', { name: 'nomes' }), '{Enter}c');
+    const next = within(form).getByRole('textbox', { name: 'depois' });
+    await user.tab();
+    await user.keyboard('y');
+    // O formulário do texto novo chegou, com as linhas de baixo deslocadas.
+    await within(form).findByText(/\(linha 8\)/);
+    expect(next.isConnected).toBe(true);
+    expect(document.activeElement).toBe(next);
+    expect(next).toHaveProperty('value', 'y');
   });
 
   it('edição não confirmada cai para o texto com o motivo, sem mudar nada', async () => {
