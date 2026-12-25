@@ -647,4 +647,21 @@ mod tests {
         assert_eq!(changed_lines("a\nb", "a\nb\nc\nd"), 2);
         assert_eq!(changed_lines("a\r\nb", "a\nb\n"), 1);
     }
+
+    /// configs-4 (CA-T12-11): a lista do pack mantém as linhas e os comentários.
+    #[test]
+    fn trazer_uma_lista_muda_so_as_linhas_dos_itens() {
+        let pack = "l = [\n  \"a\", # do a\n  \"b\"\n]\nx = 1\n";
+        let test = "l = [\"a\", \"b\", \"c\"]\nx = 2\n";
+        let keys = ["l".to_owned()];
+        let path = "config/a.toml";
+        let brought = copy_keys(path, test.as_bytes(), pack.as_bytes(), &keys).unwrap();
+        assert_eq!(
+            String::from_utf8(brought.clone()).unwrap(),
+            "l = [\n  \"a\", # do a\n  \"b\",\n  \"c\"\n]\nx = 1\n"
+        );
+        // Voltar a chave devolve os mesmos bytes.
+        let back = copy_keys(path, pack.as_bytes(), &brought, &keys).unwrap();
+        assert_eq!(String::from_utf8(back).unwrap(), pack);
+    }
 }

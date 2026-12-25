@@ -28,7 +28,7 @@
 //! Valor escrito em várias linhas e lista que a leitura item por item não entende também viram
 //! "trecho em texto".
 
-mod edit;
+pub(crate) mod edit;
 pub(crate) mod explicit;
 mod inferred;
 mod labels;

@@ -9,6 +9,7 @@ use crate::compare::{SemanticChange, diff_trees};
 use crate::error::{ConfigError, Result};
 use crate::format::ConfigFormat;
 use crate::formats::{self, EditStyle};
+use crate::meta;
 use crate::path::KeyPath;
 use crate::text::DocText;
 use crate::tree::{ConfigEntry, ConfigTree, ConfigValue, EntryKind, TextSpan};
@@ -50,6 +51,7 @@ pub struct ConfigDocument {
     styles: Vec<EditStyle>,
 }
 
+#[derive(Clone)]
 struct Replacement {
     span: TextSpan,
     text: String,
@@ -126,8 +128,10 @@ impl ConfigDocument {
     /// Aplica as edições e devolve o documento novo.
     ///
     /// Só os bytes do valor de cada chave mudam; uma edição que repete o valor atual não muda
-    /// nada. O resultado é relido e comparado com o original: se algo além das chaves pedidas
-    /// mudou, ou se uma chave não ficou com o valor pedido, nada é devolvido
+    /// nada. Numa lista, só os itens que mudaram são trocados: as linhas e os comentários dos
+    /// outros ficam; a lista é recriada inteira só quando não dá para editá-la item por item.
+    /// O resultado é relido e comparado com o original: se algo além das chaves pedidas mudou,
+    /// ou se uma chave não ficou com o valor pedido, nada é devolvido
     /// ([`ConfigError::EditNotConfirmed`]).
     ///
     /// Outros erros: [`ConfigError::PathNotFound`], [`ConfigError::NotEditable`] (seções),
@@ -158,7 +162,10 @@ impl ConfigDocument {
 
     fn apply_inner(&self, edits: &[ConfigEdit], force: bool) -> Result<Self> {
         let mut seen = HashSet::new();
+        // Os valores inteiros e a versão que troca só os itens das listas que permitem isso.
         let mut replacements = Vec::new();
+        let mut by_item = Vec::new();
+        let mut has_items = false;
         let mut expected = Vec::new();
         for edit in edits {
             if !seen.insert(&edit.path) {
@@ -186,10 +193,27 @@ impl ConfigDocument {
                 path: edit.path.clone(),
                 reason: "sem posição de valor no arquivo".into(),
             })?;
-            replacements.push(Replacement {
+            let items = match &rendered.expected {
+                ConfigValue::List(wanted) if !force => {
+                    meta::edit::list_replacements(self, entry, wanted)
+                }
+                _ => None,
+            };
+            let whole = Replacement {
                 span,
                 text: rendered.text,
-            });
+            };
+            if let Some(items) = items {
+                has_items = true;
+                by_item.extend(
+                    items
+                        .into_iter()
+                        .map(|(span, text)| Replacement { span, text }),
+                );
+            } else {
+                by_item.push(whole.clone());
+            }
+            replacements.push(whole);
             if !unchanged {
                 expected.push((edit.path.clone(), rendered.expected));
             }
@@ -197,12 +221,25 @@ impl ConfigDocument {
         if replacements.is_empty() {
             return Ok(self.clone());
         }
+        // Se a releitura não confirmar a mudança item por item, vale a lista recriada.
+        if has_items && let Ok(edited) = self.replaced(by_item, &expected) {
+            return Ok(edited);
+        }
+        self.replaced(replacements, &expected)
+    }
+
+    /// Troca os trechos, relê e confere que só as chaves de `expected` mudaram.
+    fn replaced(
+        &self,
+        replacements: Vec<Replacement>,
+        expected: &[(KeyPath, ConfigValue)],
+    ) -> Result<Self> {
         let bytes = splice(&self.bytes, replacements)?;
         let edited =
             Self::parse(self.format(), &bytes).map_err(|error| ConfigError::EditNotConfirmed {
                 detail: format!("o resultado não pôde ser relido: {error}"),
             })?;
-        confirm(&self.tree, &edited.tree, &expected)?;
+        confirm(&self.tree, &edited.tree, expected)?;
         Ok(edited)
     }
 
@@ -254,7 +291,7 @@ fn dedup_last(edits: Vec<ConfigEdit>) -> Vec<ConfigEdit> {
 }
 
 fn splice(original: &[u8], mut replacements: Vec<Replacement>) -> Result<Vec<u8>> {
-    replacements.sort_by_key(|replacement| replacement.span.start);
+    replacements.sort_by_key(|replacement| (replacement.span.start, replacement.span.end));
     let mut out = Vec::with_capacity(original.len() + 64);
     let mut cursor = 0;
     for replacement in replacements {
@@ -430,5 +467,79 @@ mod tests {
         let problems = broken.rewrite_problems();
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].path, key(&["b"]));
+    }
+
+    fn strings(items: &[&str]) -> ConfigValue {
+        ConfigValue::List(
+            items
+                .iter()
+                .map(|item| ConfigValue::String((*item).to_owned()))
+                .collect(),
+        )
+    }
+
+    /// configs-4: trazer uma lista muda só os itens que mudaram, em vez de recriar a lista
+    /// numa linha.
+    #[test]
+    fn lista_em_varias_linhas_mantem_linhas_e_comentarios() {
+        let toml = "l = [\r\n  \"a\", # do a\r\n  # solto\r\n  \"b\" # do b\r\n]\r\nn = 1\r\n";
+        let document = doc(ConfigFormat::Toml, toml);
+        let apply =
+            |items: &[&str]| edited(&document, &[ConfigEdit::new(key(&["l"]), strings(items))]);
+        assert_eq!(
+            apply(&["a", "b", "c"]),
+            toml.replace("\"b\" # do b\r\n", "\"b\", # do b\r\n  \"c\"\r\n")
+        );
+        assert_eq!(apply(&["a", "x"]), toml.replace("\"b\"", "\"x\""));
+        assert_eq!(apply(&["b"]), toml.replace("  \"a\", # do a\r\n", ""));
+
+        // Itens tirados e trocados em pontos separados, com aspas simples e BOM.
+        let json5 = "\u{feff}{\n  l: [\n    'a', // do a\n    'b', // do b\n    'c', // do c\n    'd' // do d\n  ]\n}\n";
+        let document = doc(ConfigFormat::Json5, json5);
+        let apply =
+            |items: &[&str]| edited(&document, &[ConfigEdit::new(key(&["l"]), strings(items))]);
+        assert_eq!(
+            apply(&["b", "x", "d", "e"]),
+            "\u{feff}{\n  l: [\n    'b', // do b\n    'x', // do c\n    'd', // do d\n    'e'\n  ]\n}\n"
+        );
+    }
+
+    /// configs-4: o JSON lê `1` como inteiro e `1.5` como decimal, então uma lista de números
+    /// pode misturar os dois; ela também é editada item por item.
+    #[test]
+    fn varias_listas_e_valores_no_mesmo_lote() {
+        let text = "{\n  \"n\": [\n    1,\n    2.50\n  ],\n  \"x\": 1,\n  \"s\": [\n    \"a\",\n    \"b\"\n  ]\n}\n";
+        let document = doc(ConfigFormat::Json, text);
+        let numbers = ConfigValue::List(vec![ConfigValue::Float(1.5), ConfigValue::Float(2.5)]);
+        let out = edited(
+            &document,
+            &[
+                ConfigEdit::new(key(&["s"]), strings(&["b"])),
+                ConfigEdit::new(key(&["x"]), ConfigValue::Integer(2)),
+                ConfigEdit::new(key(&["n"]), numbers),
+            ],
+        );
+        assert_eq!(
+            out,
+            "{\n  \"n\": [\n    1.5,\n    2.50\n  ],\n  \"x\": 2,\n  \"s\": [\n    \"b\"\n  ]\n}\n"
+        );
+    }
+
+    /// Listas que não dá para ler item por item continuam recriadas inteiras.
+    #[test]
+    fn lista_vazia_ou_com_listas_dentro_e_recriada() {
+        let document = doc(
+            ConfigFormat::Toml,
+            "v = [\n]\nf = [\n  [1], # um\n  [2],\n]\n",
+        );
+        let nested = ConfigValue::List(vec![ConfigValue::List(vec![ConfigValue::Integer(3)])]);
+        let out = edited(
+            &document,
+            &[
+                ConfigEdit::new(key(&["v"]), strings(&["a"])),
+                ConfigEdit::new(key(&["f"]), nested),
+            ],
+        );
+        assert_eq!(out, "v = [\"a\"]\nf = [[3]]\n");
     }
 }

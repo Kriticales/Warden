@@ -843,7 +843,7 @@ Usados pelo console agrupado (§9.8), pelo padrão de falha de Mixin (§9.3), pe
 | `options.txt` | parser próprio por linha | Preserva ordem e linhas desconhecidas. |
 | YAML | só editor de texto na v1 | Formulário é P2 (`yaml-edit` a avaliar). |
 
-- Invariantes testados para cada formato com um corpus de arquivos reais (`crates/warden-configs/tests/corpus/`): ler e gravar sem edição = bytes idênticos; uma edição = diff de uma linha (ou do trecho do valor); comparação semântica ignora formatação.
+- Invariantes testados para cada formato com um corpus de arquivos reais (`crates/warden-configs/tests/corpus/`): ler e gravar sem edição = bytes idênticos; uma edição = diff de uma linha (ou do trecho do valor; numa lista, só das linhas dos itens que mudaram, também ao trazer uma chave do teste e ao juntar as mudanças do jogo); comparação semântica ignora formatação.
 - Arquivos acima de 2 MB ou fora de UTF-8 não passam pelos parsers: vão só para o editor de texto, com o motivo (C-01; SPEC T12).
 - Concorrência otimista: `config_read` devolve `{ conteúdo, hash }`; `config_write` exige o `hash` esperado e falha com `FILE_CHANGED_ON_DISK` se o arquivo mudou.
 - Escrita no pack pela `PackTransaction` (§6.5); escrita na instância com gravação atômica (sem `refresh`).
