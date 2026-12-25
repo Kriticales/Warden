@@ -5,12 +5,36 @@
 
 use toml_edit::{Array, ArrayOfTables, InlineTable, Item, Table, Value};
 
-use super::{Builder, EditStyle, Parsed, Rendered, ValueEntry, invalid};
+use super::{Builder, EditStyle, Parsed, Rendered, ValueEntry, invalid, json};
 use crate::error::Result;
 use crate::format::ConfigFormat;
 use crate::path::KeyPath;
 use crate::text::{DocText, strip_line_comment};
 use crate::tree::ConfigValue;
+
+/// Aspas de um texto TOML no arquivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quotes {
+    /// `"texto"`, e também qualquer valor que não é texto.
+    Basic,
+    /// `'texto'`.
+    Literal,
+    /// Texto de várias linhas, com três aspas duplas ou simples.
+    Multiline,
+}
+
+impl Quotes {
+    /// As aspas de um valor pelo texto dele no arquivo.
+    pub(crate) fn of(raw: &str) -> Self {
+        if raw.starts_with("\"\"\"") || raw.starts_with("'''") {
+            Self::Multiline
+        } else if raw.starts_with('\'') {
+            Self::Literal
+        } else {
+            Self::Basic
+        }
+    }
+}
 
 pub(crate) fn parse(doc: &DocText<'_>) -> Result<Parsed> {
     let parsed = toml_edit::Document::parse(doc.body).map_err(|error| {
@@ -141,19 +165,15 @@ impl Walker<'_, '_> {
                     return;
                 };
                 let line_index = self.line_of(key_start.or(value_start)).unwrap_or(0);
-                let literal = self
-                    .builder
-                    .doc
-                    .body
-                    .get(span.clone())
-                    .is_some_and(|raw| raw.starts_with('\'') && !raw.starts_with("'''"));
+                let raw = self.builder.doc.body.get(span.clone());
+                let quotes = raw.map_or(Quotes::Basic, Quotes::of);
                 let comment = key_start.and_then(|_| self.comment(line_index));
                 self.builder.value(ValueEntry {
                     path: path.clone(),
                     value: converted,
                     line_index,
                     span,
-                    style: EditStyle::Toml { literal },
+                    style: EditStyle::Toml(quotes),
                     comment,
                     cfg_type: None,
                 });
@@ -192,45 +212,43 @@ fn convert(value: &Value) -> Option<ConfigValue> {
     })
 }
 
-fn to_toml(path: &KeyPath, value: &ConfigValue) -> Result<Value> {
+/// Texto de um valor. Uma quebra de linha num texto que estava numa linha só sai escapada
+/// (`\n`): o `toml_edit` abriria um bloco de três aspas.
+fn text_of(path: &KeyPath, value: &ConfigValue, quotes: Quotes) -> Result<String> {
     Ok(match value {
-        ConfigValue::Bool(flag) => Value::from(*flag),
-        ConfigValue::Integer(number) => Value::from(*number),
-        ConfigValue::Float(number) => Value::from(*number),
-        ConfigValue::String(text) => Value::from(text.as_str()),
+        ConfigValue::Bool(flag) => Value::from(*flag).to_string(),
+        ConfigValue::Integer(number) => Value::from(*number).to_string(),
+        ConfigValue::Float(number) => Value::from(*number).to_string(),
+        ConfigValue::String(text)
+            if quotes == Quotes::Literal && !text.chars().any(|c| c == '\'' || c.is_control()) =>
+        {
+            format!("'{text}'")
+        }
+        // Os escapes do JSON valem todos num texto básico do TOML.
+        ConfigValue::String(text) if quotes != Quotes::Multiline && text.contains('\n') => {
+            json::quote(text, '"')
+        }
+        ConfigValue::String(text) => Value::from(text.as_str()).to_string(),
         ConfigValue::Datetime(text) => {
             let moment: toml_edit::Datetime = text
                 .parse()
                 .map_err(|_| invalid(path, format!("{text:?} não é uma data TOML")))?;
-            Value::from(moment)
+            Value::from(moment).to_string()
         }
         ConfigValue::Null => return Err(invalid(path, "TOML não tem valor nulo")),
         ConfigValue::List(items) => {
-            let mut array = Array::new();
-            for item in items {
-                array.push_formatted(to_toml(path, item)?);
-            }
-            array.fmt();
-            Value::Array(array)
+            let texts = items
+                .iter()
+                .map(|item| text_of(path, item, Quotes::Basic))
+                .collect::<Result<Vec<_>>>()?;
+            format!("[{}]", texts.join(", "))
         }
     })
 }
 
-pub(crate) fn render(path: &KeyPath, value: &ConfigValue, literal: bool) -> Result<Rendered> {
-    let text = match value {
-        ConfigValue::String(text)
-            if literal && !text.chars().any(|c| c == '\'' || c.is_control()) =>
-        {
-            format!("'{text}'")
-        }
-        other => {
-            let mut converted = to_toml(path, other)?;
-            converted.decor_mut().clear();
-            converted.to_string()
-        }
-    };
+pub(crate) fn render(path: &KeyPath, value: &ConfigValue, quotes: Quotes) -> Result<Rendered> {
     Ok(Rendered {
-        text,
+        text: text_of(path, value, quotes)?,
         expected: value.clone(),
     })
 }

@@ -27,7 +27,7 @@ use crate::compare::{SemanticChange, diff_trees};
 use crate::document::{ConfigDocument, ConfigEdit};
 use crate::error::{ConfigError, Result};
 use crate::format::ConfigFormat;
-use crate::formats;
+use crate::formats::{self, toml::Quotes};
 use crate::path::KeyPath;
 use crate::tree::{CfgType, ConfigEntry, ConfigValue, TextSpan};
 
@@ -220,14 +220,14 @@ pub(crate) fn list_replacements(
 
 /// Um trecho da lista que muda, entre itens que ficam: posições na lista antiga e na nova.
 #[derive(Debug, PartialEq, Eq)]
-struct Gap {
-    old: Range<usize>,
-    new: Range<usize>,
+pub(super) struct Gap {
+    pub old: Range<usize>,
+    pub new: Range<usize>,
 }
 
 /// Os trechos que mudam entre duas listas com `old` e `new` itens, de modo que fique o maior
 /// número de itens no lugar; `same(i, j)` diz se o item antigo `i` é igual ao novo `j`.
-fn gaps(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) -> Vec<Gap> {
+pub(super) fn gaps(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) -> Vec<Gap> {
     // `common[i][j]`: a maior sequência comum entre os itens antigos de `i` em diante e os
     // novos de `j` em diante.
     let mut common = vec![vec![0_usize; new + 1]; old + 1];
@@ -437,8 +437,8 @@ impl Edit<'_> {
         let key = self.key;
         let text = match self.format() {
             ConfigFormat::Toml => {
-                let literal = quoted_with('\'') && !model.is_some_and(|raw| raw.starts_with("'''"));
-                formats::toml::render(key, value, literal)?.text
+                let quotes = model.map_or(Quotes::Basic, Quotes::of);
+                formats::toml::render(key, value, quotes)?.text
             }
             format @ (ConfigFormat::Json | ConfigFormat::Json5) => {
                 formats::json::render(format, key, value, quoted_with('\''))?.text
