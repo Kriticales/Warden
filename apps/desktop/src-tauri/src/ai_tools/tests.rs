@@ -1026,6 +1026,40 @@ async fn ferramentas_sobre_o_pack_de_verdade() {
     assert!(known.get("turbofix").is_none());
 }
 
+/// diag-saude-console-redacao-2: a versão do JEI e a do NeoForge chegavam à IA como `<ip>`.
+#[tokio::test]
+async fn versoes_de_quatro_numeros_chegam_inteiras_a_ia() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_pack(&setup.root, ["15.20.0.106", "1.6.4", "1.0.2"]);
+    let mut manifest = warden_packwiz::PackManifest::new("Vale de 10.0.0.5:25565", "26.2");
+    manifest
+        .versions
+        .get_or_insert_with(BTreeMap::new)
+        .insert("neoforge".into(), "26.2.0.88".into());
+    fs::write(setup.root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let mods = tools.call("list_mods", &json!({})).await.unwrap();
+    assert!(
+        mods.items[0].text.contains("15.20.0.106,"),
+        "{}",
+        mods.items[0].text
+    );
+    let details = tools
+        .call("get_mod_details", &json!({ "mod_id": "create" }))
+        .await
+        .unwrap();
+    assert!(
+        details.items[0].text.contains("15.20.0.106,"),
+        "{}",
+        details.items[0].text
+    );
+    let overview = tools.call("get_pack_overview", &json!({})).await.unwrap();
+    let text = &overview.items[0].text;
+    assert!(text.contains("neoforge 26.2.0.88"), "{text}");
+    assert!(text.contains("Pack: Vale de <ip>:25565"), "{text}");
+}
+
 /// Mais que qualquer espera destes testes. Com o relógio pausado ele vence na hora, mas nunca
 /// durante uma leitura de disco (`tokio::task::spawn_blocking`): quem não espera a trava termina
 /// antes dele.

@@ -10,7 +10,7 @@
 //! | Nome do jogador (do perfil e do próprio log: `Setting user:`, `--username`, `logged in with entity id`…) | `<jogador>` |
 //! | UUID do jogador (informado, `--uuid`, `UUID of player`, e o UUID offline calculado do nome) | `<uuid>` |
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
-//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`) | `<ip>` |
+//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `[15.20.0.106,)`) | `<ip>` |
 //! | E-mails | `<email>` |
 //! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha) e os valores reais das chaves do cofre | `<segredo>` |
 //!
@@ -838,7 +838,93 @@ fn starts_with_port(rest: &str) -> bool {
         && !after.starts_with(|c: char| is_word_char(c) || c == ':')
 }
 
-fn ip_spans(text: &str, out: &mut Vec<Span>) {
+/// Quanto a regra de IPv4 confia que quatro números são uma versão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FourNumbers {
+    /// Texto livre: são um endereço, a não ser que o vizinho mostre versão.
+    Address,
+    /// Texto que traz versões: são uma versão, a não ser que o vizinho mostre endereço.
+    Version,
+}
+
+/// Palavras que vêm antes do hífen de uma versão (`neoforge-26.2.0.88`) ou depois dela
+/// (`26.2.0.88-beta`).
+const LOADER_WORDS: [&str; 4] = ["forge", "neoforge", "fabric", "quilt"];
+const RELEASE_WORDS: [&str; 6] = ["alpha", "beta", "rc", "snapshot", "installer", "universal"];
+
+/// `1.20.1`, `mc1.21` ou `26.2`: versão do Minecraft (um endereço tem quatro partes).
+fn is_minecraft_version(word: &str) -> bool {
+    let parts: Vec<&str> = word.strip_prefix("mc").unwrap_or(word).split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Limite de uma faixa do Maven (`[1.2.3.4,)`, `(,1.2.3.4]`, `[1.2.3.4,2)`). Com os dois lados
+/// escritos e colchetes iguais (`[10.0.0.5,10.0.0.6]`) pode ser uma lista de endereços: não conta.
+fn is_range_bound(text: &str, start: usize, end: usize) -> bool {
+    let inside = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_' | ',');
+    let left = text[..start].trim_end_matches(inside);
+    let right = text[end..].trim_start_matches(inside);
+    let Some((low, high)) = text[left.len()..text.len() - right.len()].split_once(',') else {
+        return false;
+    };
+    if high.contains(',') {
+        return false;
+    }
+    match (left.chars().next_back(), right.chars().next()) {
+        (Some('['), Some(')')) | (Some('('), Some(']')) => true,
+        (Some('('), Some(')')) => low.is_empty() || high.is_empty(),
+        _ => false,
+    }
+}
+
+/// Quatro números que os vizinhos mostram ser uma versão. As exceções são estreitas de
+/// propósito: na dúvida (`host-10.0.0.5`), é um endereço.
+fn is_version_by_context(text: &str, start: usize, end: usize) -> bool {
+    let (before, after) = (&text[..start], &text[end..]);
+    if before.ends_with(">=") || before.ends_with("<=") || is_range_bound(text, start, end) {
+        return true;
+    }
+    if [".jar", ".zip"].iter().any(|extension| {
+        after
+            .strip_prefix(extension)
+            .is_some_and(|rest| !rest.starts_with(is_word_char))
+    }) {
+        return true;
+    }
+    if let Some(rest) = after.strip_prefix('+')
+        && rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+    {
+        return true;
+    }
+    if let Some(rest) = after.strip_prefix('-') {
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let word = rest[..end].to_ascii_lowercase();
+        if LOADER_WORDS.contains(&word.as_str()) || RELEASE_WORDS.contains(&word.as_str()) {
+            return true;
+        }
+    }
+    let Some(before) = before.strip_suffix(['-', '_', '+']) else {
+        return false;
+    };
+    let start = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '.');
+    let word = before[start.len()..].to_ascii_lowercase();
+    LOADER_WORDS.contains(&word.as_str()) || is_minecraft_version(&word)
+}
+
+/// `/10.0.0.5`, `ana@10.0.0.5` e `10.0.0.5:25565` são endereços até onde se esperam versões.
+fn is_address_by_context(text: &str, start: usize, end: usize) -> bool {
+    text[..start].ends_with(['/', '@'])
+        || text[end..]
+            .strip_prefix(':')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn ip_spans(text: &str, four_numbers: FourNumbers, out: &mut Vec<Span>) {
     for found in IPV4.find_iter(text) {
         let (before, after, after2) = neighbors(text, found.start(), found.end());
         // "1.2.3.4.5" e "v1.2.3.4" são versões, não endereços.
@@ -850,6 +936,10 @@ fn ip_spans(text: &str, out: &mut Vec<Span>) {
         if let Ok(address) = found.as_str().parse::<Ipv4Addr>()
             && !address.is_loopback()
             && !address.is_unspecified()
+            && match four_numbers {
+                FourNumbers::Address => !is_version_by_context(text, found.start(), found.end()),
+                FourNumbers::Version => is_address_by_context(text, found.start(), found.end()),
+            }
         {
             out.push(Span {
                 start: found.start(),
@@ -991,6 +1081,18 @@ impl Redactor {
     /// Redige o texto. Nunca falha: entrada qualquer, saída sem os dados da tabela.
     #[must_use]
     pub fn redact(&self, text: &str) -> Redacted {
+        self.redact_as(text, FourNumbers::Address)
+    }
+
+    /// [`Redactor::redact`] para textos que trazem versões (a versão do loader, a lista de mods):
+    /// `15.20.0.106` fica, e só some o que tem forma de endereço (`/10.0.0.5`, `10.0.0.5:25565`).
+    /// As outras regras não mudam. Nunca use em texto livre, como um log.
+    #[must_use]
+    pub fn redact_keeping_versions(&self, text: &str) -> Redacted {
+        self.redact_as(text, FourNumbers::Version)
+    }
+
+    fn redact_as(&self, text: &str, four_numbers: FourNumbers) -> Redacted {
         let profile = self.discover(text);
         let mut spans = Vec::new();
 
@@ -1015,7 +1117,7 @@ impl Redactor {
 
         // E-mails e endereços.
         match_spans(&EMAIL, text, &Placeholder::Email, &mut spans);
-        ip_spans(text, &mut spans);
+        ip_spans(text, four_numbers, &mut spans);
 
         // Usuário do sistema.
         user_path_spans(text, &mut spans);
@@ -1415,6 +1517,40 @@ mod tests {
             "00:1A:2B:3C:4D:5E",
         ] {
             assert_eq!(clean(code, &profile()), code);
+        }
+    }
+
+    /// diag-saude-console-redacao-2: JEI e NeoForge usam versões de quatro números.
+    #[test]
+    fn versao_de_quatro_numeros_com_contexto_de_versao_fica() {
+        for same in [
+            "jei-1.20.1-forge-15.20.0.106.jar",
+            "jei_15.20.0.106.jar.disabled",
+            "neoforge-26.2.0.88",
+            "mc1.21.1-19.21.0.247",
+            "26.2.0.88-beta",
+            "15.20.0.106+build.3",
+            "[19.21.0.247,)",
+            "(,19.21.0.247]",
+            "[15.20.0.106,16)",
+            ">=15.20.0.106",
+        ] {
+            assert_eq!(clean(same, &profile()), same);
+        }
+        // Na dúvida, é endereço.
+        for (text, expected) in [
+            ("/192.168.0.15:51234", "/<ip>:51234"),
+            ("conectar 192.168.0.10", "conectar <ip>"),
+            ("[/10.0.0.5:1234]", "[/<ip>:1234]"),
+            ("host-10.0.0.5", "host-<ip>"),
+            ("10.0.0.5-ana", "<ip>-ana"),
+            ("10.0.0.1-10.0.0.9", "<ip>-<ip>"),
+            ("[10.0.0.5]", "[<ip>]"),
+            ("[10.0.0.5,10.0.0.6]", "[<ip>,<ip>]"),
+            ("(10.0.0.5,10.0.0.6)", "(<ip>,<ip>)"),
+            ("<host>10.0.0.5</host>", "<host><ip></host>"),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
         }
     }
 

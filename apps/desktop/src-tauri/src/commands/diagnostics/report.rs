@@ -224,6 +224,10 @@ pub(crate) fn finding_id(finding: &Finding, items: &[ReportItem]) -> String {
     id
 }
 
+/// Parâmetros que trazem uma versão ou uma faixa de versões (do padrão do log). Neles, os quatro
+/// números de `15.20.0.106` não são um endereço.
+const VERSION_PARAMS: [&str; 5] = ["range", "actual", "needed", "found", "mod_version"];
+
 /// O achado com trechos e parâmetros redigidos.
 pub(crate) fn redact_finding(finding: &Finding, redactor: &Redactor) -> Finding {
     let text = |value: &str| redactor.redact(value).text;
@@ -267,7 +271,12 @@ pub(crate) fn redact_finding(finding: &Finding, redactor: &Redactor) -> Finding 
         first,
     );
     for (name, value) in finding.params() {
-        redacted = redacted.with_param(name.clone(), text(value));
+        let value = if VERSION_PARAMS.contains(&name.as_str()) {
+            redactor.redact_keeping_versions(value).text
+        } else {
+            text(value)
+        };
+        redacted = redacted.with_param(name.clone(), value);
     }
     for item in finding.items() {
         redacted = redacted.with_item(item.clone());

@@ -1260,6 +1260,36 @@ fn trechos_e_parametros_vao_redigidos_para_a_tela() {
     assert_eq!(redacted.rule(), original.rule());
 }
 
+/// diag-saude-console-redacao-2: a versão de quatro números do JEI virava `<ip>` na explicação do
+/// travamento. Só os parâmetros de versão ficam de fora da regra de IPv4.
+#[test]
+fn versoes_de_quatro_numeros_ficam_nos_parametros_de_versao() {
+    let redactor = Redactor::new(RedactionProfile::from_env_vars(|_| None));
+    let mut original = Finding::new(
+        RuleCode::parse("E_CRASH_REPORT").unwrap(),
+        Severity::Error,
+        "diagnostico.achados.crashReport",
+        Evidence::log("logs/latest.log", 12, "x"),
+    )
+    .with_param("range", "[15.20.0.110,)")
+    .with_param("description", "conectar 15.20.0.106");
+    for name in ["actual", "needed", "found", "mod_version"] {
+        original = original.with_param(name, "15.20.0.106");
+    }
+    let redacted = redact_finding(&original, &redactor);
+    assert_eq!(redacted.param("range"), Some("[15.20.0.110,)"));
+    for name in ["actual", "needed", "found", "mod_version"] {
+        assert_eq!(redacted.param(name), Some("15.20.0.106"), "{name}");
+    }
+    assert_eq!(redacted.param("description"), Some("conectar <ip>"));
+    // O resto da redação continua valendo nas chaves de versão, e um endereço com porta também.
+    let odd = original.with_param("actual", "C:\\Users\\Maria\\x em /10.0.0.5:25565");
+    assert_eq!(
+        redact_finding(&odd, &redactor).param("actual"),
+        Some("C:\\Users\\<usuário>\\x em /<ip>:25565")
+    );
+}
+
 /// "Verificar agora" (e a verificação automática da seção Problemas) aparece nas Tarefas como
 /// "Verificar o pack" (`diagnostics.check`), do pack, até terminar, mesmo quando falha.
 #[tokio::test]

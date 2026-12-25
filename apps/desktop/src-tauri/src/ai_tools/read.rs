@@ -188,6 +188,16 @@ fn mod_line(entry: &ModEntry) -> String {
     line
 }
 
+/// Os itens com dados do pack, onde `15.20.0.106` é uma versão e não um endereço. Os achados que
+/// acompanham os detalhes de um mod podem ter trechos de log: ficam com a redação completa.
+fn brings_versions(tool: &str, item_id: &str) -> bool {
+    match tool {
+        "get_pack_overview" | "list_mods" => true,
+        "get_mod_details" => item_id.starts_with("jar:"),
+        _ => false,
+    }
+}
+
 /// Executa uma ferramenta.
 pub(super) async fn call(
     tools: &PackTools<'_>,
@@ -229,7 +239,12 @@ pub(super) async fn call(
     match output {
         Ok(mut output) => {
             for item in &mut output.items {
-                item.text = tools.redactor.redact(&item.text).text;
+                let redacted = if brings_versions(name, &item.id) {
+                    tools.redactor.redact_keeping_versions(&item.text)
+                } else {
+                    tools.redactor.redact(&item.text)
+                };
+                item.text = redacted.text;
             }
             Ok(output)
         }
