@@ -25,7 +25,7 @@
  * ser relidos (uma faixa avisa) ou que o arquivo passe a existir em outro lugar.
  */
 import { useBlocker } from '@tanstack/react-router';
-import { PanelRight, RotateCcw } from 'lucide-react';
+import { Monitor, PanelRight, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -55,6 +55,7 @@ import type { LineRequest } from './components/CodeEditor';
 import { ConfigEditor, type EditorGuard, type EditorPackDiff } from './components/ConfigEditor';
 import type { RefusedField } from './form/ConfigForm';
 import { ChangedFilter } from './form/defaults/ChangedFilter';
+import { baseName } from './model';
 import { usePlaceActions, type PlaceActions } from './places/actions';
 import { useConfigCompare, useConfigOverview } from './places/api';
 import { CompareView } from './places/CompareView';
@@ -185,7 +186,17 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const comparison = useConfigCompare(packId, path, compareWanted);
   // Desligada, a consulta ainda guarda as diferenças da última vez, que podem já não existir.
   const differences = compareWanted ? comparison.data : undefined;
-  const actions = usePlaceActions(packId);
+  const go = (next: View, nextPath: string | null = path, line?: number) => {
+    onNavigate({
+      origem: paramOf(next),
+      ...(nextPath === null ? {} : { arquivo: nextPath }),
+      ...(line === undefined ? {} : { linha: line }),
+    });
+  };
+  const actions = usePlaceActions(packId, (file) => {
+    // O editor que lia do pack ficou sem arquivo; o que lê do teste continua como está.
+    if (origin === 'pack') go(file.inTest ? 'test' : view, file.inTest ? path : null);
+  });
   const [searchText, setSearchText] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
   const [onlyChanged, setOnlyChanged] = useState(false);
@@ -335,13 +346,6 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       : null;
   const filtering = onlyChanged || (onlyDiffers && view !== 'pack');
 
-  const go = (next: View, nextPath: string | null = path, line?: number) => {
-    onNavigate({
-      origem: paramOf(next),
-      ...(nextPath === null ? {} : { arquivo: nextPath }),
-      ...(line === undefined ? {} : { linha: line }),
-    });
-  };
   const select = (nextPath: string, line?: number) => {
     go(view, nextPath, line);
   };
@@ -531,6 +535,26 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
           )}
         </div>
       );
+  } else if (view === 'pack' && placed?.place === 'personal' && !placed.inPack) {
+    main = (
+      <EmptyState
+        compact
+        glyph="box"
+        title={t('vazio.pessoalTitulo', { arquivo: baseName(placed.path) })}
+        text={t('vazio.pessoalTexto')}
+        actions={
+          <Button
+            size="sm"
+            icon={Monitor}
+            onClick={() => {
+              go('test');
+            }}
+          >
+            {t('grupos.verNoTeste')}
+          </Button>
+        }
+      />
+    );
   } else if (file.isPending) {
     main = <LoadingState label={t('editor.carregandoArquivo')} />;
   } else if (file.isError) {
@@ -714,6 +738,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
             view={view}
             comparison={differences}
             testAvailable={testAvailable}
+            dirty={dirty}
             actions={actions}
           />
         </div>

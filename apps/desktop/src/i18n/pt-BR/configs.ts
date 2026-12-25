@@ -64,6 +64,7 @@ export const configs = {
     marcarTextoPack:
       'Ele sai do pack: os jogadores deixam de receber este arquivo na próxima versão. A sua cópia fica guardada neste computador.',
     marcarConfirmar: 'Marcar como pessoal',
+    salveAntes: 'Salve as alterações antes de marcar como pessoal.',
     marcadoToast: '{{arquivo}} agora fica só neste computador.',
     desmarcar: 'Deixar de ser pessoal…',
     desmarcarTitulo: '{{arquivo}} deixa de ser pessoal?',
@@ -184,6 +185,9 @@ export const configs = {
       'A instância é criada no primeiro teste do pack. Depois dele, as configs do teste aparecem aqui.',
     semArquivoTitulo: 'Escolha um arquivo',
     semArquivoTexto: 'Selecione um arquivo na lista para ver e editar o conteúdo.',
+    pessoalTitulo: '{{arquivo}} não está no pack',
+    pessoalTexto:
+      'É uma preferência pessoal: fica só neste computador, e os jogadores não recebem. Para ver ou editar a sua, abra no teste local.',
   },
   instancia: {
     etiqueta: 'Instância de teste',

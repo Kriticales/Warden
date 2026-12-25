@@ -9,6 +9,7 @@ import { Lock, Monitor, Package, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/button';
+import { Tooltip } from '../../../components/ui/tooltip';
 import { formatBytes } from '../../../lib/format';
 import type { ConfigComparison, PlacedConfig } from '../../../lib/ipc/bindings';
 import { cn } from '../../../lib/cn';
@@ -22,6 +23,8 @@ export interface DetailsPanelProps {
   comparison: ConfigComparison | undefined;
   /** A instância de teste existe. */
   testAvailable: boolean;
+  /** O editor tem alterações não salvas. */
+  dirty: boolean;
   actions: PlaceActions;
 }
 
@@ -32,6 +35,7 @@ export function DetailsPanel({
   view,
   comparison,
   testAvailable,
+  dirty,
   actions,
 }: DetailsPanelProps) {
   const { t } = useTranslation('configs');
@@ -40,6 +44,22 @@ export function DetailsPanel({
   const perKeys = (comparison?.keys ?? []).filter((key) => key.perKey).map((key) => key.key);
   const allPerKey = comparison?.byKey === true && perKeys.length === comparison.keys.length;
   const busy = actions.busy === file.path;
+  // O arquivo sai do pack: o que ainda não foi salvo ficaria sem lugar, e a cópia guardada iria
+  // sem ele.
+  const saveFirst = dirty && file.inPack;
+  const markButton = (
+    <Button
+      size="sm"
+      variant="ghost"
+      icon={Lock}
+      aria-disabled={saveFirst ? true : undefined}
+      onClick={() => {
+        if (!saveFirst) actions.markPersonal(file);
+      }}
+    >
+      {t('pessoal.marcar')}
+    </Button>
+  );
 
   return (
     <aside className="cfgx__det" aria-labelledby="cfgx-det-title">
@@ -173,17 +193,10 @@ export function DetailsPanel({
               >
                 {t('pessoal.desmarcar')}
               </Button>
+            ) : saveFirst ? (
+              <Tooltip content={t('pessoal.salveAntes')}>{markButton}</Tooltip>
             ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={Lock}
-                onClick={() => {
-                  actions.markPersonal(file);
-                }}
-              >
-                {t('pessoal.marcar')}
-              </Button>
+              markButton
             )}
           </div>
         </section>

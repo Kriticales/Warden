@@ -30,7 +30,11 @@ function busyKey(path: string, keys?: string[]): string {
   return keys?.length === 1 ? `${path}|${keys[0] ?? ''}` : path;
 }
 
-export function usePlaceActions(packId: PackId): PlaceActions {
+export function usePlaceActions(
+  packId: PackId,
+  /** Depois de marcar como pessoal: o arquivo já não está no pack. */
+  onMarked: (file: PlacedConfig) => void,
+): PlaceActions {
   const { t } = useTranslation('configs');
   const bringMutation = useBring(packId);
   const revertMutation = useRevert(packId);
@@ -98,6 +102,7 @@ export function usePlaceActions(packId: PackId): PlaceActions {
             kind: 'ok',
             title: t('pessoal.marcadoToast', { arquivo: baseName(file.path) }),
           });
+          onMarked(file);
         }}
       />
       <ConfirmDialog

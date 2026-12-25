@@ -1069,6 +1069,26 @@ function tested(path = '', options: Options = {}) {
 
 const PLACES_ERROR = appErrorMessage(makeAppError({ domain: 'project', code: 'CONFIG_NOT_FOUND' }));
 
+type User = ReturnType<typeof userEvent.setup>;
+
+/** O painel Detalhes, aberto pelo botão se estiver recolhido (a escolha vale para a seção toda). */
+async function openDetails(user: User) {
+  const toggle = await screen.findByRole('button', { name: 'Detalhes' }, { timeout: 10_000 });
+  if (toggle.getAttribute('aria-expanded') !== 'true') await user.click(toggle);
+  return screen.findByRole('complementary', { name: 'Detalhes' });
+}
+
+/** Confirma "Marcar como pessoal" pelo painel Detalhes. */
+async function markFromDetails(user: User) {
+  const details = await openDetails(user);
+  await user.click(within(details).getByRole('button', { name: 'Marcar como pessoal' }));
+  const ask = await screen.findByRole('alertdialog');
+  await user.click(within(ask).getByRole('button', { name: 'Marcar como pessoal' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+}
+
 describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
   it('o teste local junta o pack, o que o jogo criou e as preferências pessoais; axe', async () => {
     tested();
@@ -1393,6 +1413,67 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       await user.click(within(again).getByRole('button', { name: 'Descartar alterações' }));
       await screen.findByRole('region', { name: 'Comparar o teste local com o pack' });
       expect(screen.queryByRole('textbox', { name: /^Conteúdo de / })).toBeNull();
+    });
+  });
+
+  describe('o arquivo aberto em Do pack vira pessoal', () => {
+    it('marcado pelos Detalhes, com cópia no teste: abre no teste local', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested(`?origem=pack&arquivo=${DH}`);
+      await markFromDetails(user);
+      await screen.findByText('Preferência pessoal.');
+      expect(
+        screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+      ).toBe('true');
+      expect((await editorText()).textContent).toContain('lodDistance = 128');
+      expect(backend.callsOf('config_read').at(-1)?.args.origin).toBe('instance');
+      expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
+    });
+
+    it('marcado pelos Detalhes, só no pack: volta para a lista, sem arquivo aberto', async () => {
+      const user = userEvent.setup();
+      openConfigs(`?origem=pack&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+      });
+      await editorText();
+      await markFromDetails(user);
+      await screen.findByText('Escolha um arquivo');
+      expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
+      expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+    });
+
+    it('com alterações não salvas, Marcar como pessoal espera salvar', async () => {
+      const user = userEvent.setup();
+      tested(`?origem=pack&arquivo=${DH}`);
+      await type('\nmeu = 1');
+      const details = await openDetails(user);
+      const mark = within(details).getByRole('button', { name: 'Marcar como pessoal' });
+      await waitFor(() => {
+        expect(mark.getAttribute('aria-disabled')).toBe('true');
+      });
+      await user.hover(mark);
+      expect(
+        (await screen.findAllByText('Salve as alterações antes de marcar como pessoal.')).length,
+      ).toBeGreaterThan(0);
+      await user.click(mark);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('tirado do pack pela faixa: explica e leva ao teste local; axe', async () => {
+      const user = userEvent.setup();
+      openConfigs('?origem=pack&arquivo=options.txt', {
+        pack: { 'options.txt': entry('fov:70\n') },
+        instance: { 'options.txt': entry('fov:90\n') },
+      });
+      await editorText();
+      await user.click(screen.getByRole('button', { name: 'Tirar do pack e guardar aqui' }));
+      await screen.findByText('options.txt não está no pack');
+      expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
+      expect(await axePage(document.body)).toHaveNoViolations();
+      const main = document.querySelector<HTMLElement>('.cfgx__main');
+      if (!main) throw new Error('sem a coluna do meio');
+      await user.click(within(main).getByRole('button', { name: 'Ver no teste local' }));
+      expect((await editorText()).textContent).toContain('fov:90');
     });
   });
 
