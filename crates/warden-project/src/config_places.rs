@@ -214,6 +214,23 @@ fn differences(path: &str, pack: &[u8], test: &[u8]) -> (u32, bool) {
     }
 }
 
+/// Lê os dois lados de uma config da lista e conta as [`differences`]. Um lado que sumiu depois
+/// da listagem conta como igual (não há o que comparar). Um lado que não se lê (preso por outro
+/// programa, sem permissão) não derruba a lista: conta como diferente, sem contar, e abrir a
+/// comparação ([`compare_places`]) mostra o erro.
+fn place_differences(pack_root: &Path, game_dir: &Path, path: &str) -> (u32, bool) {
+    let sides = read_optional(&pack_root.join(path))
+        .and_then(|pack| Ok((pack, read_optional(&game_dir.join(path))?)));
+    match sides {
+        Ok((Some(pack), Some(test))) => differences(path, &pack, &test),
+        Ok(_) => (0, true),
+        Err(error) => {
+            tracing::debug!(%error, path, "config que não se lê: fica como diferente na lista");
+            (1, false)
+        }
+    }
+}
+
 /// Se o arquivo pode estar no pack (pasta que o pack leva, fora do que o packwiz gerencia).
 /// Configs de mundo (`saves/<mundo>/serverconfig/`) não: vão para `defaultconfigs/` pelo "O que
 /// mudou durante o teste".
@@ -229,7 +246,8 @@ fn fits_pack(scope: &Scope, path: &str) -> bool {
 /// A lista juntada: o pack (`pack_root`), a instância (`game_dir`, a pasta do jogo) e as
 /// configs pessoais (`personal`).
 ///
-/// Erros: só os de disco da leitura dos arquivos que existem nos dois lados.
+/// Erros: só os da listagem das duas pastas. Um arquivo que não se lê não derruba a lista:
+/// aparece como diferente, sem contar.
 pub fn overview(
     pack_root: &Path,
     game_dir: &Path,
@@ -274,12 +292,7 @@ pub fn overview(
             (Some(pack_file), Some(test_file))
                 if !is_personal && (!pack_file.binary || !test_file.binary) =>
             {
-                let pack_bytes = read_optional(&pack_root.join(path))?;
-                let test_bytes = read_optional(&game_dir.join(path))?;
-                match (pack_bytes, test_bytes) {
-                    (Some(a), Some(b)) => differences(path, &a, &b),
-                    _ => (0, true),
-                }
+                place_differences(pack_root, game_dir, path)
             }
             _ => (0, true),
         };
@@ -551,6 +564,59 @@ mod tests {
         let jei = by_path["config/jei/jei-client.ini"];
         assert!(jei.differs && !jei.by_key);
         assert_eq!(jei.differences, 1);
+    }
+
+    /// Impede a leitura de um arquivo, como um programa que o abre em modo exclusivo. Vale
+    /// enquanto o arquivo devolvido estiver aberto.
+    fn block_reading(path: &Path) -> fs::File {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            options.share_mode(0);
+        }
+        let file = options.open(path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        file
+    }
+
+    /// proj-busca-registro-5: um arquivo preso por outro programa não derruba a lista.
+    #[test]
+    #[allow(clippy::print_stderr)] // diz por que foi pulado
+    fn config_presa_por_outro_programa_nao_derruba_a_lista() {
+        let path = "config/crash_assistant/config.toml";
+        for in_pack in [false, true] {
+            let p = places();
+            let expected = overview(&p.pack, &p.game, &personal()).unwrap();
+            let blocked = if in_pack { &p.pack } else { &p.game }.join(path);
+            let held = block_reading(&blocked);
+            if fs::read(&blocked).is_ok() {
+                eprintln!("pulado: este usuário lê qualquer arquivo (root)");
+                return;
+            }
+            let view = overview(&p.pack, &p.game, &personal()).unwrap();
+            // O preso aparece como diferente, sem contar; o resto da lista não muda.
+            for (file, before) in view.files.iter().zip(&expected.files) {
+                if file.path == path {
+                    assert!(file.in_pack && file.in_test && file.differs && !file.by_key);
+                    assert_eq!(file.differences, 1);
+                } else {
+                    assert_eq!(file, before);
+                }
+            }
+            assert_eq!(view.files.len(), expected.files.len());
+            // Abrir a comparação dele mostra o erro de verdade.
+            assert_eq!(
+                compare_places(&p.pack, &p.game, path).unwrap_err().code,
+                Code::Internal
+            );
+            drop(held);
+        }
     }
 
     #[test]
