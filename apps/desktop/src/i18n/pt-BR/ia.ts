@@ -298,6 +298,8 @@ export const ia = {
   },
   resposta: {
     limite: 'O Sculk chegou ao limite de consultas desta pergunta e respondeu com o que já tinha.',
+    limiteTokens:
+      'O Sculk chegou ao limite de tokens desta pergunta e respondeu com o que já tinha. Se faltou algo, faça outra pergunta: nela, ele volta a consultar.',
     semConclusao: 'O Sculk não encontrou a causa com o que consultou.',
     semConclusaoTexto:
       'Isso é uma resposta válida. A busca do culpado testa o pack por partes até achar o mod que causa o problema.',

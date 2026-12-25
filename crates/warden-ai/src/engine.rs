@@ -9,7 +9,7 @@
 //!   ([`ToolRegistry::allowed`], [`ToolChoice::Required`]).
 //! - Todos os resultados de uma rodada numa só mensagem, cada um com o `id` da chamada.
 //! - Resposta final pela ferramenta `responder`. Reserva: quando o modelo responde em texto, ou
-//!   ao passar de 8 rodadas ou do teto de tokens da conversa, uma requisição sem ferramentas
+//!   ao passar de 8 rodadas ou do teto de tokens da pergunta, uma requisição sem ferramentas
 //!   ([`ToolChoice::None`]) com a resposta em JSON pelo esquema (CA-T14-18).
 //! - Novas tentativas (S-R5-4 §13), pela classificação comum ([`Failure`]): temporário
 //!   (sobrecarga, falta de conexão, tempo esgotado sem modelo mais leve) até 4 vezes com espera
@@ -40,7 +40,8 @@ use warden_core::{CancellationToken, DomainCode, DomainError};
 use warden_http::Timer;
 
 use crate::conversation::{
-    AnswerVia, Conversation, ConversationTurn, FallbackReason, FinalAnswer, ToolStep, TurnFailure,
+    AnswerLimit, AnswerVia, Conversation, ConversationTurn, FallbackReason, FinalAnswer, ToolStep,
+    TurnFailure,
 };
 use crate::error::{Error, Result};
 use crate::evidence::check_answer;
@@ -65,8 +66,9 @@ pub struct Limits {
     pub model_retries: u32,
     /// Esperas do limite por minuto por requisição.
     pub rate_waits: u32,
-    /// Teto de tokens processados por conversa (ARCHITECTURE §9.5 "Laço"): passando dele, a
-    /// pergunta vai direto para a reserva, sem mais consultas, como no estouro das rodadas.
+    /// Teto de tokens processados por pergunta (ARCHITECTURE §9.5 "Laço"; ADR-0100): passando
+    /// dele, a pergunta vai para a reserva, sem mais consultas, como no estouro das rodadas. A
+    /// pergunta seguinte conta de novo.
     pub max_tokens: u64,
     /// Quanto uma pergunta espera o modelo da conversa, somando as rodadas, antes de seguir no
     /// mais leve (ADR-0074). O tempo-limite de cada requisição não cobre a lentidão espalhada:
@@ -93,8 +95,8 @@ impl Default for Limits {
             transient_retries: 4,
             model_retries: 2,
             rate_waits: 4,
-            // Uma conversa típica processa de 10 a 100 mil (S-R5-4 §14); o teto só pega a que
-            // fugiu do normal (cerca de US$ 0,15 no Flash-Lite).
+            // Uma conversa típica processa de 10 a 100 mil (S-R5-4 §14); o teto só pega a pergunta
+            // que fugiu do normal (cerca de US$ 0,15 no Flash-Lite).
             max_tokens: 400_000,
             // As 22 conversas do Noturno que passaram entre 20/10 e 21/12/2026 levaram de 32 a
             // 144 s: 3 min não corta nenhuma delas.
@@ -175,6 +177,7 @@ pub fn now_ms() -> u64 {
 
 /// Acrescenta uma pergunta (novo turno) sem mandar nada: [`Engine::run`] manda depois.
 pub fn push_question(conversation: &mut Conversation, question: String) {
+    let tokens_before = conversation.usage.total();
     conversation.messages.push(Message::user(question.clone()));
     conversation.turns.push(ConversationTurn {
         question,
@@ -186,6 +189,7 @@ pub fn push_question(conversation: &mut Conversation, question: String) {
         fallback_reason: None,
         mode: None,
         model: None,
+        tokens_before,
     });
     conversation.updated_at_ms = now_ms();
 }
@@ -304,6 +308,23 @@ impl Engine<'_> {
         (u32::try_from(rounds).unwrap_or(u32::MAX), limit_sent)
     }
 
+    /// O limite que a última pergunta já atingiu, com `rounds` rodadas feitas. O teto de tokens
+    /// conta só o que ela processou, somando as retomadas depois de um erro (ADR-0100).
+    fn limit_reached(&self, conversation: &Conversation, rounds: u32) -> Option<AnswerLimit> {
+        let before = conversation
+            .turns
+            .last()
+            .map_or(0, |turn| turn.tokens_before);
+        let used = conversation.usage.total().saturating_sub(before);
+        if rounds >= self.limits.max_rounds {
+            Some(AnswerLimit::Rounds)
+        } else if used >= self.limits.max_tokens {
+            Some(AnswerLimit::Tokens)
+        } else {
+            None
+        }
+    }
+
     fn opened(&self, conversation: &Conversation) -> bool {
         conversation
             .turns
@@ -316,7 +337,12 @@ impl Engine<'_> {
     async fn run_turn(&self, conversation: &mut Conversation) -> Result<()> {
         let (mut rounds, mut fallback) = Self::progress(conversation);
         let mut model_retries = 0;
-        let mut round_limit = fallback;
+        // Retomada depois do aviso do limite: o motivo sai da mesma conta de antes.
+        let mut limit = if fallback {
+            self.limit_reached(conversation, rounds)
+        } else {
+            None
+        };
         // A pergunta que já trocou para o modelo mais leve (retomada depois de um erro) continua
         // nele;
         // e a do modo escolhido (ADR-0064), no modelo do modo.
@@ -337,16 +363,14 @@ impl Engine<'_> {
                 self.switch_model(conversation, &mut model, lighter, FallbackReason::Timeout)
                     .await;
             }
-            let over = rounds >= self.limits.max_rounds
-                || conversation.usage.total() >= self.limits.max_tokens;
-            if over && !fallback {
+            if !fallback && let Some(reached) = self.limit_reached(conversation, rounds) {
                 // Estourou as rodadas ou o teto de tokens: o Warden avisa e pede a resposta sem
                 // ferramentas.
                 conversation
                     .messages
                     .push(Message::user(ROUND_LIMIT_MESSAGE));
                 fallback = true;
-                round_limit = true;
+                limit = Some(reached);
             }
             let mode = if fallback {
                 Mode::Final
@@ -401,21 +425,21 @@ impl Engine<'_> {
                         if calls.is_empty() && !schema::degenerate_given(&answer, proposed) =>
                     {
                         conversation.messages.push(content);
-                        self.finish(conversation, &answer, AnswerVia::Fallback, round_limit)
+                        self.finish(conversation, &answer, AnswerVia::Fallback, limit)
                             .await;
                         return Ok(());
                     }
                     _ => {
                         model_retries += 1;
                         if model_retries > self.limits.model_retries {
-                            return Err(if round_limit {
-                                Error::ToolLimit {
+                            return Err(match limit {
+                                Some(limit) => Error::ToolLimit {
+                                    limit,
                                     rounds: self.limits.max_rounds,
-                                }
-                            } else {
-                                Error::BadResponse {
+                                },
+                                None => Error::BadResponse {
                                     reason: "a resposta final não veio em JSON válido".into(),
-                                }
+                                },
                             });
                         }
                         continue;
@@ -451,7 +475,7 @@ impl Engine<'_> {
                 // continuar com outra pergunta.
                 conversation.messages.push(content);
                 conversation.messages.push(Message::tool_results(responses));
-                self.finish(conversation, &answer, AnswerVia::Respond, round_limit)
+                self.finish(conversation, &answer, AnswerVia::Respond, limit)
                     .await;
                 return Ok(());
             }
@@ -590,14 +614,15 @@ impl Engine<'_> {
         conversation: &mut Conversation,
         answer: &Value,
         via: AnswerVia,
-        round_limit: bool,
+        limit: Option<AnswerLimit>,
     ) {
         let mods = self.source.known_mods().await;
         let checked = check_answer(answer, &conversation.sent, &mods);
         if let Some(turn) = conversation.turns.last_mut() {
             turn.answer = Some(FinalAnswer {
                 via,
-                round_limit,
+                round_limit: limit.is_some(),
+                limit,
                 checked,
                 raw: answer.to_string(),
                 at_ms: now_ms(),

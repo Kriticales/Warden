@@ -19,7 +19,7 @@ use support::{
     Gemini, ValeSombrio, calls, conversation, external_tools, fixture, real_error, real_problem,
     respond, simple_answer, text,
 };
-use warden_ai::conversation::{AnswerVia, Conversation, FallbackReason};
+use warden_ai::conversation::{AnswerLimit, AnswerVia, Conversation, FallbackReason};
 use warden_ai::engine::{Engine, Limits, LiveStatus, Observer};
 use warden_ai::evidence::{ClaimStatus, EvidenceStatus};
 use warden_ai::providers::gemini::{GeminiClient, translate};
@@ -267,11 +267,12 @@ async fn ca_t14_14_para_em_8_rodadas_e_pede_a_final_sem_ferramentas() {
     let answer = conv.turns[0].answer.as_ref().unwrap();
     assert_eq!(answer.via, AnswerVia::Fallback);
     assert!(answer.round_limit);
+    assert_eq!(answer.limit, Some(AnswerLimit::Rounds));
 }
 
 #[tokio::test]
-async fn teto_de_tokens_da_conversa_leva_a_reserva() {
-    // ARCHITECTURE §9.5: passando do teto de tokens da conversa, nada de novas consultas; vale a
+async fn teto_de_tokens_da_pergunta_leva_a_reserva() {
+    // ARCHITECTURE §9.5: passando do teto de tokens da pergunta, nada de novas consultas; vale a
     // reserva sem ferramentas, como no estouro das rodadas. Cada rodada simulada processa 3.040.
     let setup = Setup::new(Box::new(|_, request| {
         if mode(request) == "NONE" {
@@ -292,7 +293,58 @@ async fn teto_de_tokens_da_conversa_leva_a_reserva() {
     let answer = conv.turns[0].answer.as_ref().unwrap();
     assert_eq!(answer.via, AnswerVia::Fallback);
     assert!(answer.round_limit);
+    assert_eq!(answer.limit, Some(AnswerLimit::Tokens));
     assert_eq!(Limits::default().max_tokens, 400_000);
+}
+
+#[tokio::test]
+async fn pergunta_seguinte_volta_a_consultar_depois_do_teto_de_tokens() {
+    // ADR-0100: o teto conta de novo a cada pergunta.
+    let setup = Setup::new(Box::new(|n, request| match n {
+        3 => respond(&simple_answer()),
+        _ if mode(request) == "NONE" => text(&simple_answer().to_string()),
+        _ => calls(&[("list_mods", json!({}))]),
+    }))
+    .await;
+    let mut conv = conversation(AiPermissions::default());
+    let mut engine = setup.engine();
+    engine.limits.max_tokens = 6_000;
+    engine.ask(&mut conv, "Está lento".into()).await.unwrap();
+    assert!(conv.usage.total() > engine.limits.max_tokens);
+    engine.ask(&mut conv, "E o Create?".into()).await.unwrap();
+    let requests = setup.gemini.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(mode(&requests[3]), "ANY", "a pergunta nova pode consultar");
+    let answer = conv.turns[1].answer.as_ref().unwrap();
+    assert_eq!(answer.via, AnswerVia::Respond);
+    assert!(!answer.round_limit);
+    assert_eq!(answer.limit, None);
+}
+
+#[tokio::test]
+async fn retomar_a_pergunta_continua_a_conta_e_o_motivo_do_teto_de_tokens() {
+    // A 1.ª pergunta gasta 3.040. A 2.ª faz uma rodada, para num erro e é retomada: mais uma
+    // rodada passa dos 6.000 dela. A reserva também para num erro, e o motivo não se perde.
+    let setup = Setup::new(Box::new(|n, request| match n {
+        0 => respond(&simple_answer()),
+        2 | 4 => real_error("http_429_cota_diaria_plano_gratuito"),
+        _ if mode(request) == "NONE" => text(&simple_answer().to_string()),
+        _ => calls(&[("list_mods", json!({}))]),
+    }))
+    .await;
+    let mut conv = conversation(AiPermissions::default());
+    let mut engine = setup.engine();
+    engine.limits.max_tokens = 6_000;
+    engine.ask(&mut conv, "Está lento".into()).await.unwrap();
+    assert!(engine.ask(&mut conv, "E agora?".into()).await.is_err());
+    assert!(engine.run(&mut conv).await.is_err());
+    engine.run(&mut conv).await.unwrap();
+    let requests = setup.gemini.requests();
+    let modes: Vec<&str> = requests.iter().map(mode).collect();
+    assert_eq!(modes, ["ANY", "ANY", "ANY", "ANY", "NONE", "NONE"]);
+    let answer = conv.turns[1].answer.as_ref().unwrap();
+    assert!(answer.round_limit);
+    assert_eq!(answer.limit, Some(AnswerLimit::Tokens));
 }
 
 #[tokio::test]

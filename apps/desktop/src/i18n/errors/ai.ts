@@ -25,7 +25,7 @@ export const ai: Record<AiErrorCode, string> = {
   BAD_RESPONSE:
     'A resposta do Sculk veio num formato que o Warden não consegue usar, mesmo depois de pedir de novo. Tente de novo.',
   TOOL_LIMIT:
-    'O Sculk passou do limite de consultas sem dar a resposta final. Tente de novo ou faça uma pergunta mais específica.',
+    'O Sculk chegou ao limite desta pergunta sem dar a resposta final. Tente de novo; se continuar, comece uma conversa nova com uma pergunta mais específica.',
   BILLING:
     'O provedor do Sculk pediu pagamento para esta chave (sem crédito ou sem forma de pagamento). Confira o plano da sua chave.',
   PERMISSION_DENIED: 'Essa consulta não foi permitida nesta conversa.',

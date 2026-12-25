@@ -364,7 +364,11 @@ function AiMessage({
             {answer.checked.summary ? (
               <p className="ai__summary">{answer.checked.summary}</p>
             ) : null}
-            {answer.roundLimit ? <p className="t-sm t-3">{t('resposta.limite')}</p> : null}
+            {answer.roundLimit ? (
+              <p className="t-sm t-3">
+                {t(answer.limit === 'tokens' ? 'resposta.limiteTokens' : 'resposta.limite')}
+              </p>
+            ) : null}
             {answer.checked.claims.length > 0 ? (
               <ul className="claims">
                 {answer.checked.claims.map((claim, position) => (

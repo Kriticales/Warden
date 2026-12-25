@@ -1338,7 +1338,7 @@ export type AiErrorCode =
 "TIMEOUT" | 
 /**  A resposta da IA veio num formato que não dá para usar, mesmo depois das novas tentativas. */
 "BAD_RESPONSE" | 
-/**  A IA passou do limite de consultas e não deu a resposta final. */
+/**  A pergunta chegou ao limite (de rodadas ou de tokens) e a IA não deu a resposta final. */
 "TOOL_LIMIT" | 
 /**  O Google pediu cobrança ou pagamento (faturamento desligado, crédito, cartão). */
 "BILLING" | 
@@ -1584,6 +1584,16 @@ export type Anchor =
 "processExit" | 
 /**  A linha escolhida no modo "aparece uma mensagem no log". */
 "logLine";
+
+/**
+ *  O limite que uma pergunta atingiu antes de a IA dar a resposta final: dali em diante não há
+ *  mais consultas, só a requisição de reserva.
+ */
+export type AnswerLimit = 
+/**  As rodadas de consulta da pergunta ([`crate::engine::Limits::max_rounds`]). */
+"rounds" | 
+/**  Os tokens processados na pergunta ([`crate::engine::Limits::max_tokens`]). */
+"tokens";
 
 /**  Como a resposta final chegou. */
 export type AnswerVia = 
@@ -2890,6 +2900,11 @@ export type ConversationTurn = {
 	 *  escolha por pergunta). A troca para o mais leve fica em `fallback_model`.
 	 */
 	model?: string | null,
+	/**
+	 *  Os tokens que a conversa já tinha processado quando a pergunta entrou: o teto conta só o
+	 *  que passou daqui (ADR-0100). Zero nas conversas gravadas antes deste campo.
+	 */
+	tokensBefore?: number,
 };
 
 /**  Resultado de "Copiar para defaultconfigs/". */
@@ -3923,8 +3938,13 @@ export type FileReport = {
 export type FinalAnswer = {
 	/**  Como chegou. */
 	via: AnswerVia,
-	/**  A IA estourou o limite de rodadas antes de responder. */
+	/**  A pergunta atingiu um limite antes de a IA responder ([`Self::limit`] diz qual). */
 	roundLimit: boolean,
+	/**
+	 *  O limite atingido (`None` com `round_limit`: conversa gravada antes deste campo, em que o
+	 *  motivo não ficou guardado).
+	 */
+	limit?: AnswerLimit | null,
 	/**  A resposta conferida. */
 	checked: CheckedAnswer,
 	/**  O JSON como a IA mandou. */

@@ -829,6 +829,33 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     expect(screen.queryByText('Confiança: alta')).toBeNull();
   });
 
+  it('o aviso do limite diz qual limite a pergunta atingiu; sem o motivo gravado, vale o das consultas', async () => {
+    const view = makeView({
+      turns: [
+        makeTurn({ answer: makeAnswer({ roundLimit: true, limit: 'rounds' }) }),
+        makeTurn({
+          question: 'E o Create?',
+          answer: makeAnswer({ roundLimit: true, limit: 'tokens' }),
+        }),
+        makeTurn({ question: 'E o Rails?', answer: makeAnswer({ roundLimit: true }) }),
+        makeTurn({ question: 'E agora?', answer: makeAnswer() }),
+      ],
+    });
+    const { url } = setup({ ai_conversation_get: () => view });
+    await openConversation(url);
+    const notices = screen
+      .getAllByRole('article', { name: 'Resposta do Sculk' })
+      .map((article) => within(article).queryByText(/^O Sculk chegou ao limite/)?.textContent);
+    const rounds =
+      'O Sculk chegou ao limite de consultas desta pergunta e respondeu com o que já tinha.';
+    expect(notices).toEqual([
+      rounds,
+      'O Sculk chegou ao limite de tokens desta pergunta e respondeu com o que já tinha. Se faltou algo, faça outra pergunta: nela, ele volta a consultar.',
+      rounds,
+      undefined,
+    ]);
+  });
+
   it('"Não sei" é resposta válida: sugere encontrar o mod culpado', async () => {
     const view = makeView({
       turns: [
