@@ -177,8 +177,8 @@ pub async fn fix(
     fix_with(root, chosen, author, packwiz, cancel, system_trash).await
 }
 
-/// A Lixeira do sistema, no formato de [`fix_with`].
-pub(crate) fn system_trash(path: &Path) -> std::result::Result<(), String> {
+/// A Lixeira do sistema, no formato de [`fix_with`] e de [`crate::remove::remove_with`].
+pub fn system_trash(path: &Path) -> std::result::Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
 }
 

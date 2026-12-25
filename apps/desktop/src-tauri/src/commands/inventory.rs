@@ -13,7 +13,8 @@
 //! a interface com `pack-changed`.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use secrecy::SecretString;
 use tauri::{AppHandle, State};
@@ -26,6 +27,7 @@ use warden_modrinth::{MetadataCache, ModrinthClient};
 use warden_packwiz_cli::Packwiz;
 use warden_project::ProjectErrorCode;
 use warden_project::details::{ItemDetails, fetch_details, read_details};
+use warden_project::hygiene::system_trash;
 use warden_project::inventory::{Inventory, enrich_inventory, read_inventory};
 use warden_project::remove::RemovalPlan;
 use warden_project::side::SideChoice;
@@ -266,14 +268,30 @@ pub(crate) async fn items_remove(
     paths: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
     let cli = packwiz(&state)?;
-    let removed = remove_impl(&state, &cli, pack_id, &paths).await?;
+    remove_and_notify(&state, &cli, pack_id, &paths, system_trash, |areas| {
+        notify_changed(&app, pack_id, areas);
+    })
+    .await
+}
+
+/// Remove e passa a `notify` as partes do pack que mudaram. Avisa também no erro: quando a
+/// Lixeira recusa um arquivo, os outros já saíram e o ponto de segurança já existe.
+async fn remove_and_notify(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: &[String],
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
+    notify: impl FnOnce(Vec<PackArea>),
+) -> Result<Vec<String>, AppError> {
+    let result = remove_impl_with(state, cli, pack_id, paths, send_to_trash).await;
     let mut areas = vec![PackArea::Inventory];
-    if removed.len() > 1 {
+    if paths.iter().collect::<BTreeSet<_>>().len() > 1 {
         // Remover vários cria um ponto de segurança, que o Histórico lista.
         areas.push(PackArea::History);
     }
-    notify_changed(&app, pack_id, areas);
-    Ok(removed)
+    notify(areas);
+    result
 }
 
 pub(crate) async fn remove_impl(
@@ -282,12 +300,23 @@ pub(crate) async fn remove_impl(
     pack_id: PackId,
     paths: &[String],
 ) -> Result<Vec<String>, AppError> {
+    remove_impl_with(state, cli, pack_id, paths, system_trash).await
+}
+
+/// [`remove_impl`] com a Lixeira de quem chama (nenhum teste usa a do sistema).
+async fn remove_impl_with(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: &[String],
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<Vec<String>, AppError> {
     ensure_paths(paths)?;
     let handle = state.operations.start(REMOVE, Some(pack_id), false);
     let result = async {
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let root = pack_root(state, pack_id)?;
-        warden_project::remove::remove(&root, paths, cli, handle.token())
+        warden_project::remove::remove_with(&root, paths, cli, handle.token(), send_to_trash)
             .await
             .map_err(domain)
     }
@@ -350,7 +379,6 @@ fn file_inside(state: &AppState, pack_id: PackId, path: &str) -> Result<PathBuf,
 pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    use std::path::Path;
     use std::sync::Arc;
 
     use warden_project::registry::PackRecord;
@@ -537,6 +565,60 @@ pub(crate) mod tests {
             let error = file_inside(&state, id, bad).unwrap_err();
             assert_eq!(error.params["field"], "path", "{bad}");
         }
+    }
+
+    /// Pack com dois mods de loja e `mods/caseiro.jar`, versionado e sem versão salva.
+    async fn pack_with_own_jar(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 2).await;
+        fs::write(root.join("mods/caseiro.jar"), "feito em casa").unwrap();
+        PackTransaction::new(root.clone())
+            .commit(cli, &warden_core::CancellationToken::new())
+            .await
+            .unwrap();
+        warden_versioning::PackRepo::init(
+            &root,
+            warden_versioning::InitialPoint::Created,
+            &warden_versioning::Identity::for_pack("Autor", None),
+            warden_versioning::Moment::new(1_790_787_600, -180),
+        )
+        .unwrap();
+        (id, root)
+    }
+
+    /// Com a Lixeira recusando um arquivo, o resto já saiu e o ponto de segurança já existe: a
+    /// lista e o Histórico precisam saber.
+    #[tokio::test]
+    async fn remocao_que_termina_com_erro_da_lixeira_avisa_inventario_e_historico() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+        let paths = [
+            "mods/caseiro.jar".to_owned(),
+            "mods/mod-0.pw.toml".to_owned(),
+        ];
+        let mut areas = Vec::new();
+
+        let result = remove_and_notify(
+            &state,
+            &cli,
+            id,
+            &paths,
+            |_| Err("arquivo em uso".to_owned()),
+            |changed| areas = changed,
+        )
+        .await;
+
+        assert_eq!(
+            result.unwrap_err().code,
+            ErrorCode::Project(ProjectErrorCode::TrashFailed)
+        );
+        assert!(root.join("mods/caseiro.jar").is_file());
+        assert!(!root.join("mods/mod-0.pw.toml").exists());
+        assert_eq!(areas, [PackArea::Inventory, PackArea::History]);
     }
 
     /// CA-T05-02: duas escritas disparadas em sequência rápida no mesmo pack rodam uma depois
