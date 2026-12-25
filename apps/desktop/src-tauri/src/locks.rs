@@ -1,4 +1,4 @@
-//! Travas por pack (ARCHITECTURE §15; ADR-0019).
+//! Travas por pack (ARCHITECTURE §15; ADR-0019 e ADR-0078).
 //!
 //! Um `RwLock` por [`PackId`]: leituras (inventário, detalhes, diagnóstico rápido) rodam em
 //! paralelo; mutações são exclusivas e entram em fila, na ordem de chegada (o `RwLock` do Tokio
@@ -6,26 +6,41 @@
 //! em Tarefas como "Aguardando outra operação neste pack".
 
 use std::collections::HashMap;
+use std::panic::Location;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use warden_core::PackId;
+use warden_core::lock_watch::{self, Access, Hold};
 use warden_project::watch::{WriteLedger, WriteScope};
 
 use crate::operations::OperationHandle;
 
 /// Trava de leitura de um pack (solta ao sair de escopo).
-pub type PackReadGuard = OwnedRwLockReadGuard<()>;
+#[derive(Debug)]
+pub struct PackReadGuard {
+    // O Rust larga os campos na ordem em que são declarados: o registro no detector sai antes da
+    // trava, para nunca acusar quem já a soltou.
+    _hold: Hold,
+    _lock: OwnedRwLockReadGuard<()>,
+}
 
 /// Trava de escrita de um pack (solta ao sair de escopo). Enquanto existe, o vigia de mudanças
 /// externas (A-05) trata os eventos do pack como escritas do próprio Warden.
 #[derive(Debug)]
 pub struct PackWriteGuard {
+    // Primeiro campo pelo mesmo motivo de [`PackReadGuard`].
+    _hold: Hold,
     _lock: OwnedRwLockWriteGuard<()>,
     _scope: WriteScope,
 }
 
 /// As travas de todos os packs.
+///
+/// Com uma guarda na mão, nada de rede nem de espera por uma pessoa (ADR-0078). As quatro formas
+/// de pegar a trava não são `async fn` porque o `#[track_caller]` não funciona nelas: assim o
+/// detector ([`lock_watch`]) sabe em que linha do comando a trava foi pega. Para quem chama não
+/// muda nada: `state.locks.read(pack_id).await`.
 #[derive(Debug, Default)]
 pub struct PackLocks {
     locks: Mutex<HashMap<PackId, Arc<RwLock<()>>>>,
@@ -45,8 +60,25 @@ impl PackLocks {
         &self.ledger
     }
 
-    fn write_guard(&self, pack: PackId, lock: OwnedRwLockWriteGuard<()>) -> PackWriteGuard {
+    fn read_guard(
+        pack: PackId,
+        lock: OwnedRwLockReadGuard<()>,
+        at: &'static Location<'static>,
+    ) -> PackReadGuard {
+        PackReadGuard {
+            _hold: lock_watch::hold(pack, Access::Read, at),
+            _lock: lock,
+        }
+    }
+
+    fn write_guard(
+        &self,
+        pack: PackId,
+        lock: OwnedRwLockWriteGuard<()>,
+        at: &'static Location<'static>,
+    ) -> PackWriteGuard {
         PackWriteGuard {
+            _hold: lock_watch::hold(pack, Access::Write, at),
             _lock: lock,
             _scope: self.ledger.begin(pack),
         }
@@ -61,40 +93,69 @@ impl PackLocks {
     }
 
     /// Trava de leitura.
-    pub async fn read(&self, pack: PackId) -> PackReadGuard {
-        self.lock_for(pack).read_owned().await
+    #[track_caller]
+    pub fn read(&self, pack: PackId) -> impl Future<Output = PackReadGuard> {
+        let at = Location::caller();
+        async move {
+            lock_watch::about_to_lock(pack, at);
+            let lock = self.lock_for(pack).read_owned().await;
+            Self::read_guard(pack, lock, at)
+        }
     }
 
     /// Trava de escrita.
-    pub async fn write(&self, pack: PackId) -> PackWriteGuard {
-        let lock = self.lock_for(pack).write_owned().await;
-        self.write_guard(pack, lock)
+    #[track_caller]
+    pub fn write(&self, pack: PackId) -> impl Future<Output = PackWriteGuard> {
+        let at = Location::caller();
+        async move {
+            lock_watch::about_to_lock(pack, at);
+            let lock = self.lock_for(pack).write_owned().await;
+            self.write_guard(pack, lock, at)
+        }
     }
 
     /// Trava de leitura para uma operação: se precisar esperar, a operação aparece como
     /// aguardando.
-    pub async fn read_for(&self, pack: PackId, operation: &OperationHandle) -> PackReadGuard {
-        let lock = self.lock_for(pack);
-        if let Ok(guard) = Arc::clone(&lock).try_read_owned() {
-            return guard;
+    #[track_caller]
+    pub fn read_for(
+        &self,
+        pack: PackId,
+        operation: &OperationHandle,
+    ) -> impl Future<Output = PackReadGuard> {
+        let at = Location::caller();
+        async move {
+            lock_watch::about_to_lock(pack, at);
+            let lock = self.lock_for(pack);
+            if let Ok(guard) = Arc::clone(&lock).try_read_owned() {
+                return Self::read_guard(pack, guard, at);
+            }
+            operation.set_waiting_for_lock(true);
+            let guard = lock.read_owned().await;
+            operation.set_waiting_for_lock(false);
+            Self::read_guard(pack, guard, at)
         }
-        operation.set_waiting_for_lock(true);
-        let guard = lock.read_owned().await;
-        operation.set_waiting_for_lock(false);
-        guard
     }
 
     /// Trava de escrita para uma operação: se precisar esperar, a operação aparece como
     /// aguardando.
-    pub async fn write_for(&self, pack: PackId, operation: &OperationHandle) -> PackWriteGuard {
-        let lock = self.lock_for(pack);
-        if let Ok(guard) = Arc::clone(&lock).try_write_owned() {
-            return self.write_guard(pack, guard);
+    #[track_caller]
+    pub fn write_for(
+        &self,
+        pack: PackId,
+        operation: &OperationHandle,
+    ) -> impl Future<Output = PackWriteGuard> {
+        let at = Location::caller();
+        async move {
+            lock_watch::about_to_lock(pack, at);
+            let lock = self.lock_for(pack);
+            if let Ok(guard) = Arc::clone(&lock).try_write_owned() {
+                return self.write_guard(pack, guard, at);
+            }
+            operation.set_waiting_for_lock(true);
+            let guard = lock.write_owned().await;
+            operation.set_waiting_for_lock(false);
+            self.write_guard(pack, guard, at)
         }
-        operation.set_waiting_for_lock(true);
-        let guard = lock.write_owned().await;
-        operation.set_waiting_for_lock(false);
-        self.write_guard(pack, guard)
     }
 
     /// Quantos packs têm trava em uso (testes).
@@ -115,6 +176,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::sync::{Barrier, oneshot};
+    #[cfg(debug_assertions)]
+    use warden_core::lock_watch::Wait;
 
     const KIND: OperationKind = OperationKind::new("teste.escrita");
     const LIMIT: Duration = Duration::from_secs(10);
@@ -305,5 +368,64 @@ mod tests {
         drop(guard);
         // Logo depois ainda vale (folga para os eventos atrasados do sistema).
         assert!(locks.ledger().covers(pack, now()));
+    }
+
+    /// As violações do pack: a trava, onde foi pega (só a linha) e o que se esperava.
+    #[cfg(debug_assertions)]
+    fn accused(pack: PackId) -> Vec<(Access, u32, Wait)> {
+        lock_watch::violations_of(pack)
+            .into_iter()
+            .map(|violation| {
+                assert!(violation.taken_at.file().ends_with("locks.rs"));
+                (violation.access, violation.taken_at.line(), violation.wait)
+            })
+            .collect()
+    }
+
+    /// t-concorrencia-1 (ADR-0078): quem usa a rede com a trava na mão é acusado, com o lugar do
+    /// comando que a pegou, nas quatro formas de pegá-la; depois de soltar, não.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn rede_com_a_trava_na_mao_e_acusada() {
+        let locks = PackLocks::new();
+        let (registry, _notices) = channel_registry();
+        let pack = PackId::new();
+        let operation = registry.start(KIND, Some(pack), true);
+        let network = || lock_watch::waiting(Wait::Network, "api.exemplo.test");
+        let mut expected = Vec::new();
+
+        let guard = locks.read(pack).await;
+        expected.push((Access::Read, line!() - 1, Wait::Network));
+        network();
+        drop(guard);
+        let guard = locks.read_for(pack, &operation).await;
+        expected.push((Access::Read, line!() - 1, Wait::Network));
+        network();
+        drop(guard);
+        let guard = locks.write(pack).await;
+        expected.push((Access::Write, line!() - 1, Wait::Network));
+        network();
+        drop(guard);
+        let guard = locks.write_for(pack, &operation).await;
+        expected.push((Access::Write, line!() - 1, Wait::Network));
+        network();
+        drop(guard);
+        lock_watch::waiting(Wait::Network, "depois-de-soltar.test");
+
+        assert_eq!(accused(pack), expected);
+        operation.finish(Ok(())).unwrap();
+    }
+
+    /// ADR-0078: pedir a trava com ela na mão prende para sempre; o aviso sai antes da espera.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn pedir_a_trava_com_ela_na_mao_e_acusado_antes_de_esperar() {
+        let locks = PackLocks::new();
+        let pack = PackId::new();
+        let _guard = locks.read(pack).await;
+        let line = line!() - 1;
+        let mut again = Box::pin(locks.write(pack));
+        assert!(futures_poll_once(&mut again).await.is_none());
+        assert_eq!(accused(pack), [(Access::Read, line, Wait::Reentry)]);
     }
 }

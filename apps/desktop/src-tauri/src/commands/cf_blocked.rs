@@ -27,6 +27,7 @@ use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 use tauri_specta::Event;
 use tokio::sync::watch;
+use warden_core::lock_watch::{self, Wait};
 use warden_core::{PackId, Progress, ProgressSink as _};
 use warden_instance::{
     BlockedFile, DownloadCache, DownloadsWatch, FoundVia, ManualDownloadItem, ManualDownloads,
@@ -200,6 +201,8 @@ impl ManualDownloadsHub {
         cache: Arc<DownloadCache>,
         handle: &OperationHandle,
     ) -> Result<(), AppError> {
+        // Espera por uma pessoa: com a trava do pack na mão, o detector acusa (ADR-0078).
+        lock_watch::waiting(Wait::Network, "curseforge.manual_downloads");
         let (changed, mut receiver) = watch::channel(0_u64);
         let list = ManualDownloads::new(blocked);
         tracing::info!(count = list.items().len(), "esperando downloads manuais da CurseForge");
@@ -549,6 +552,30 @@ mod tests {
             error.code,
             crate::ErrorCode::App(AppErrorCode::ManualDownloadNotWaiting)
         );
+    }
+
+    /// ADR-0078: esperar a pessoa com a trava do pack na mão prende o pack pelo tempo que ela
+    /// quiser; o detector acusa.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn espera_com_a_trava_do_pack_na_mao_e_acusada() {
+        let dir = temp_dir();
+        let cache = Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
+        let (hub, _) = hub(None);
+        let pack = PackId::new();
+        let registry = OperationRegistry::new(Arc::new(|_| {}));
+        let handle = registry.start(OperationKind::new("test.start"), Some(pack), true);
+        handle.token().cancel();
+        let locks = crate::locks::PackLocks::new();
+        let _guard = locks.read(pack).await;
+        let items = vec![blocked("mods/a.pw.toml", "a.jar", b"jar a")];
+        let result = hub.wait(pack, items, cache, &handle).await;
+        handle.finish(result).unwrap_err();
+        let whats: Vec<String> = warden_core::lock_watch::violations_of(pack)
+            .into_iter()
+            .map(|violation| violation.what)
+            .collect();
+        assert_eq!(whats, ["curseforge.manual_downloads"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
