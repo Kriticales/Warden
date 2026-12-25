@@ -141,10 +141,17 @@ jobs:
             echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$java")")")" >> "$GITHUB_ENV"
           fi
 
+      # O espelho da nuvem (Azure, às vezes AWS) às vezes entrega a 50 kB/s e o passo levava até
+      # 28 min. Por isso o download tem prazo (segundos): se estourar, a segunda tentativa usa só os
+      # servidores do Ubuntu e aproveita o que já chegou. A última volta à lista original e não tem
+      # prazo: rede lenta demora, mas não reprova o job. A instalação nunca tem prazo, para não
+      # interromper o dpkg.
       - name: Dependências do sistema (Linux)
         if: runner.os == 'Linux'
         env:
           E2E: ${{ inputs.e2e }}
+          PRAZO_LISTAS: "120"
+          PRAZO_PACOTES: "150"
         run: |
           pacotes=(build-essential file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev)
           if [ "$E2E" = "true" ]; then
@@ -154,8 +161,33 @@ jobs:
             echo "Todos os pacotes já estão instalados."
             exit 0
           fi
+          instalar=(apt-get install -q -y --no-install-recommends)
+          # O `timeout` vai dentro do `sudo`: de fora, ele não pode encerrar um processo do root.
+          baixar_com_prazo() {
+            sudo timeout --kill-after=10 "$PRAZO_LISTAS" apt-get update -q &&
+              sudo timeout --kill-after=10 "$PRAZO_PACOTES" "${instalar[@]}" --download-only "${pacotes[@]}"
+          }
+          # Só a imagem do GitHub tem esta lista; a máquina própria segue sem trocar de espelho.
+          espelhos=/etc/apt/apt-mirrors.txt
+          for tentativa in 1 2; do
+            if baixar_com_prazo; then
+              # Já está tudo baixado: aqui só instala.
+              sudo "${instalar[@]}" "${pacotes[@]}"
+              exit 0
+            fi
+            # O apt interrompido para no meio da linha, e o aviso só vale no começo de uma.
+            echo
+            echo "::warning::O download dos pacotes falhou ou passou do prazo (tentativa $tentativa de 3)."
+            if [ "$tentativa" = 1 ] && [ -f "$espelhos" ]; then
+              sudo sed -i.original -E '\#^https?://[^/]+\.archive\.ubuntu\.com/#d' "$espelhos"
+              cat "$espelhos"
+            fi
+          done
+          if [ -f "$espelhos.original" ]; then
+            sudo mv "$espelhos.original" "$espelhos"
+          fi
           sudo apt-get update -q
-          sudo apt-get install -q -y --no-install-recommends "${pacotes[@]}"
+          sudo "${instalar[@]}" "${pacotes[@]}"
 
       - name: Rust (versão do rust-toolchain.toml)
         run: |
