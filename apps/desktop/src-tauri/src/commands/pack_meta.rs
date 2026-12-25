@@ -65,7 +65,7 @@ pub(crate) async fn pack_update_meta(
     Ok(meta)
 }
 
-async fn update_meta_impl(
+pub(crate) async fn update_meta_impl(
     state: &AppState,
     pack_id: PackId,
     update: &MetaUpdate,
@@ -185,7 +185,7 @@ pub(crate) async fn instance_recreate(
     recreate_impl(&state, pack_id, keep_worlds).await
 }
 
-async fn recreate_impl(
+pub(crate) async fn recreate_impl(
     state: &AppState,
     pack_id: PackId,
     keep_worlds: bool,

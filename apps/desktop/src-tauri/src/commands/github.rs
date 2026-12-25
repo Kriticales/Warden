@@ -172,7 +172,10 @@ pub(crate) async fn github_status(
     status_impl(&state, pack_id).await
 }
 
-async fn status_impl(state: &AppState, pack_id: PackId) -> Result<GithubStatus, AppError> {
+pub(crate) async fn status_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<GithubStatus, AppError> {
     let _lock = state.locks.read(pack_id).await;
     let root = pack_root(state, pack_id)?;
     let link = stored_link(state, pack_id)?;

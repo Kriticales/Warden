@@ -1,14 +1,6 @@
 //! Os comandos sem rede ou sem trava, e as propostas que não usam rede.
-//! Os que ainda não foram conferidos um a um estão com [`TO_CHECK`].
 
-use crate::lock_rule_tests::{Phase, Proof, Row, Rule, case};
-
-/// Ainda não conferido.
-const TO_CHECK: Rule = Rule::Phases(&[Phase::Pending {
-    phase: "conferir se pede a trava e se usa a rede",
-    package: "conferir-comandos-sem-rede",
-    failing: None,
-}]);
+use crate::lock_rule_tests::{Proof, Row, Rule, case};
 
 pub(super) const ROWS: &[Row] = &[
     (
@@ -296,8 +288,24 @@ pub(super) const ROWS: &[Row] = &[
             proof: Proof::Case(case!(no_network::write_config)),
         },
     ),
-    ("console_grouped", TO_CHECK),
-    ("console_grouped_lines", TO_CHECK),
+    (
+        "console_grouped",
+        Rule::NoNetwork {
+            reason: "lê o pack com a trava e a solta antes de ler o log",
+            proof: Proof::Reading(
+                "commands/console.rs, grouped, e commands/diagnostics/input.rs, read_snapshot: a guarda acaba nela, e warden_project::inventory::inventory recebe None no lugar do cliente do Modrinth",
+            ),
+        },
+    ),
+    (
+        "console_grouped_lines",
+        Rule::NoNetwork {
+            reason: "lê o pack com a trava e a solta antes de ler o log",
+            proof: Proof::Reading(
+                "commands/console.rs, grouped, e commands/diagnostics/input.rs, read_snapshot: a guarda acaba nela, e warden_project::inventory::inventory recebe None no lugar do cliente do Modrinth",
+            ),
+        },
+    ),
     (
         "crash_get",
         Rule::NoLock("lê só as sessões de teste, nos dados do Warden"),
@@ -310,12 +318,26 @@ pub(super) const ROWS: &[Row] = &[
         "crashes_prune",
         Rule::NoLock("apaga só sessões de teste, nos dados do Warden"),
     ),
-    ("diagnostics_crash_get", TO_CHECK),
+    (
+        "diagnostics_crash_get",
+        Rule::NoNetwork {
+            reason: "lê o pack com a trava e a solta antes da análise, que é só disco",
+            proof: Proof::Case(case!(no_network::diagnose_crash)),
+        },
+    ),
     (
         "diagnostics_dependency_find",
         Rule::NoLock("consulta a loja; do pack, só confere que a pasta existe"),
     ),
-    ("diagnostics_ignore", TO_CHECK),
+    (
+        "diagnostics_ignore",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/diagnostics/mod.rs, diagnostics_ignore: a guarda cobre só write_ignored (report.rs), que grava .warden/project.toml",
+            ),
+        },
+    ),
     (
         "diagnostics_redact",
         Rule::NoLock("só redige o texto recebido; do pack, só confere que a pasta existe"),
@@ -328,13 +350,35 @@ pub(super) const ROWS: &[Row] = &[
         "discover_categories",
         Rule::NoLock("lista fixa de categorias; não recebe pack"),
     ),
-    ("export_exclude", TO_CHECK),
-    ("export_preview", TO_CHECK),
+    (
+        "export_exclude",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Reading(
+                "commands/export.rs, export_exclude: warden_export::exclude_from_pack lê o índice e grava o .packwizignore com PackTransaction::commit",
+            ),
+        },
+    ),
+    (
+        "export_preview",
+        Rule::NoNetwork {
+            reason: "disco e git local",
+            proof: Proof::Reading(
+                "commands/export.rs, export_preview: warden_export::preview lê os arquivos do índice, a higiene e as mudanças desde a última versão",
+            ),
+        },
+    ),
     (
         "export_reveal",
         Rule::NoLock("só mostra o arquivo na pasta; não recebe pack"),
     ),
-    ("github_status", TO_CHECK),
+    (
+        "github_status",
+        Rule::NoNetwork {
+            reason: "git local, packs.json e o cofre do sistema; não consulta o GitHub",
+            proof: Proof::Case(case!(no_network::github_status)),
+        },
+    ),
     (
         "health_get",
         Rule::NoLock("lê o pack sem a trava (ADR-0078, item 6) e grava a nota em packs.json"),
@@ -360,8 +404,24 @@ pub(super) const ROWS: &[Row] = &[
         "import_discard",
         Rule::NoLock("esquece a importação, guardada na memória"),
     ),
-    ("import_review", TO_CHECK),
-    ("import_review_done", TO_CHECK),
+    (
+        "import_review",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/import.rs, review_impl: warden_import::pending_review lê .warden/project.toml",
+            ),
+        },
+    ),
+    (
+        "import_review_done",
+        Rule::NoNetwork {
+            reason: "só packs.json",
+            proof: Proof::Reading(
+                "commands/import.rs, import_review_done: sob a escrita, só Registry::set_extra",
+            ),
+        },
+    ),
     (
         "initial_mods_offer",
         Rule::NoLock("consulta as lojas antes de criar o pack"),
@@ -375,7 +435,13 @@ pub(super) const ROWS: &[Row] = &[
             ),
         },
     ),
-    ("instance_recreate", TO_CHECK),
+    (
+        "instance_recreate",
+        Rule::NoNetwork {
+            reason: "só disco: apaga arquivos da instância",
+            proof: Proof::Case(case!(no_network::recreate_instance)),
+        },
+    ),
     (
         "instance_reveal_folder",
         Rule::NoLock("só abre a pasta da instância"),
@@ -499,7 +565,15 @@ pub(super) const ROWS: &[Row] = &[
         "pack_get",
         Rule::NoLock("lê a linha do pack sem a trava (ADR-0078, item 6)"),
     ),
-    ("pack_hygiene_fix", TO_CHECK),
+    (
+        "pack_hygiene_fix",
+        Rule::NoNetwork {
+            reason: "git, packwiz refresh (sem rede) e a Lixeira do sistema",
+            proof: Proof::Reading(
+                "commands/packs.rs, pack_hygiene_fix: read_pack e warden_project::hygiene::fix, que cria o ponto de segurança, chama PackTransaction::commit e manda para a Lixeira",
+            ),
+        },
+    ),
     (
         "pack_hygiene_scan",
         Rule::NoLock("lê o pack sem a trava (ADR-0078, item 6); a limpeza confere de novo com ela"),
@@ -512,7 +586,15 @@ pub(super) const ROWS: &[Row] = &[
         "pack_import_preview",
         Rule::NoLock("lê uma pasta ainda não registrada (ADR-0078, item 6)"),
     ),
-    ("pack_meta_get", TO_CHECK),
+    (
+        "pack_meta_get",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/pack_meta.rs, pack_meta_get: warden_project::meta::read_meta",
+            ),
+        },
+    ),
     (
         "pack_relocate",
         Rule::NoLock(
@@ -527,7 +609,13 @@ pub(super) const ROWS: &[Row] = &[
         "pack_test_settings_get",
         Rule::NoLock("lê packs.json e se a instância existe"),
     ),
-    ("pack_update_meta", TO_CHECK),
+    (
+        "pack_update_meta",
+        Rule::NoNetwork {
+            reason: "só disco: pack.toml e packs.json",
+            proof: Proof::Case(case!(no_network::update_meta)),
+        },
+    ),
     (
         "pack_watch_start",
         Rule::NoLock("liga o vigia, que só recebe os avisos de mudança do sistema"),
@@ -587,8 +675,22 @@ pub(super) const ROWS: &[Row] = &[
         "proposal:test_settings",
         Rule::NoLock("lê e grava só o perfil do teste, nos dados do Warden"),
     ),
-    ("safety_point_recover", TO_CHECK),
-    ("safety_points_list", TO_CHECK),
+    (
+        "safety_point_recover",
+        Rule::NoNetwork {
+            reason: "git local e packs.json",
+            proof: Proof::Case(case!(no_network::recover_safety_point)),
+        },
+    ),
+    (
+        "safety_points_list",
+        Rule::NoNetwork {
+            reason: "git local",
+            proof: Proof::Reading(
+                "commands/versioning.rs, safety_points_list: PackRepo::safety_points lê as referências do repositório do pack",
+            ),
+        },
+    ),
     (
         "scripts_copy_to_instance",
         Rule::NoNetwork {
@@ -731,8 +833,24 @@ pub(super) const ROWS: &[Row] = &[
         "test_profile_select",
         Rule::NoLock("grava só os perfis do teste, em packs.json"),
     ),
-    ("test_profiles_get", TO_CHECK),
-    ("test_profiles_save", TO_CHECK),
+    (
+        "test_profiles_get",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/profiles.rs, view: a guarda cobre só warden_project::meta::read_meta",
+            ),
+        },
+    ),
+    (
+        "test_profiles_save",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/profiles.rs, view: a guarda cobre só warden_project::meta::read_meta; os perfis são gravados antes, sem ela",
+            ),
+        },
+    ),
     (
         "test_quit_app",
         Rule::NoLock("encerra o jogo e o servidor abertos e espera o teste terminar"),
@@ -753,7 +871,13 @@ pub(super) const ROWS: &[Row] = &[
         "test_stop",
         Rule::NoLock("encerra o jogo aberto ou cancela a preparação dele"),
     ),
-    ("unsaved_discard", TO_CHECK),
+    (
+        "unsaved_discard",
+        Rule::NoNetwork {
+            reason: "git local e o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::discard_unsaved)),
+        },
+    ),
     (
         "updates_report",
         Rule::NoLock("lê o último relatório, na memória"),
@@ -762,8 +886,22 @@ pub(super) const ROWS: &[Row] = &[
         "version_notes",
         Rule::NoLock("consulta a loja; do pack, só confere que a pasta existe"),
     ),
-    ("version_restore", TO_CHECK),
-    ("version_validate", TO_CHECK),
+    (
+        "version_restore",
+        Rule::NoNetwork {
+            reason: "git local e packs.json",
+            proof: Proof::Case(case!(no_network::restore_version)),
+        },
+    ),
+    (
+        "version_validate",
+        Rule::NoNetwork {
+            reason: "git local",
+            proof: Proof::Reading(
+                "commands/versioning.rs, version_validate: PackRepo::validate_new_version compara com as versões salvas",
+            ),
+        },
+    ),
     (
         "window_set_maximize_area",
         Rule::NoLock("muda só a janela; não recebe pack"),

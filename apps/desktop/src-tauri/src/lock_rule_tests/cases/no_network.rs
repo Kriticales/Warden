@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use secrecy::SecretString;
 use tempfile::TempDir;
 use warden_ai::proposals::ProposalKind;
 use warden_core::{CancellationToken, PackId};
@@ -16,17 +18,28 @@ use warden_instance::{
     CaptureApplyRequest, CaptureDecision, CaptureResolution, CaptureStatus, InstanceDirs,
     capture_after_exit_with, load_capture, take_baseline,
 };
+use warden_launcher::outcome::{CrashArtifacts, Outcome};
+use warden_launcher::process::GameExit;
+use warden_launcher::session::{SessionDir, SessionRecord};
+use warden_launcher::{GameSpec, LoaderSpec};
 use warden_project::configs::ConfigOrigin;
+use warden_project::meta::MetaUpdate;
 use warden_project::optional::OptionSettings;
 use warden_project::side::SideChoice;
 use warden_project::transaction::PackTransaction;
-use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
+use warden_secrets::SecretKind;
+use warden_versioning::{
+    Identity, InitialPoint, Moment, PackRepo, RestoreTarget, SafetyReason, SaveVersion,
+};
 
 use super::{CONVERSATION, PROPOSAL, save_proposal, setup};
 use crate::ai_tools::proposals::{apply, review};
-use crate::bisect_session::tests::sha256;
+use crate::bisect_session::tests::{fabric_jar, sha256};
+use crate::commands::diagnostics::crash::crash_of_session;
 use crate::commands::inventory::pack_root;
-use crate::commands::{capture, configs, configs_form, inventory, item_options};
+use crate::commands::{
+    capture, configs, configs_form, github, inventory, item_options, pack_meta, versioning,
+};
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::NetGate;
 use crate::lock_rule_tests::support::{packwiz, save_curseforge_key};
@@ -264,6 +277,127 @@ pub(crate) async fn discard_capture() -> Result<(), Failure> {
     Ok(())
 }
 
+// Histórico, pack, instância e diagnóstico.
+
+/// Volta o pack a `target` depois de mudar [`CONFIG`].
+async fn restore(setup: Setup, target: RestoreTarget) -> Result<(), Failure> {
+    std::fs::write(root(&setup.2, setup.3).join(CONFIG), CHANGED).unwrap();
+    let report = without_network(&setup, |state, pack| async move {
+        versioning::restore_core(&state, pack, target, Moment::now_utc()).await
+    })
+    .await?;
+    assert_eq!(report.written, [CONFIG]);
+    assert_eq!(read(&setup.2, setup.3, CONFIG), SAVED);
+    Ok(())
+}
+
+pub(crate) async fn restore_version() -> Result<(), Failure> {
+    let target = RestoreTarget::Version("1.0.0".into());
+    restore(pack_with_history(1).await, target).await
+}
+
+pub(crate) async fn recover_safety_point() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let point = PackRepo::open(&root(&setup.2, setup.3))
+        .unwrap()
+        .create_safety_point(
+            &SafetyReason::HygieneCleanup,
+            &Identity::for_pack("Autor", None),
+            Moment::now_utc(),
+        )
+        .unwrap();
+    restore(setup, RestoreTarget::SafetyPoint(point.name)).await
+}
+
+pub(crate) async fn discard_unsaved() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    std::fs::write(root(&setup.2, setup.3).join(CONFIG), CHANGED).unwrap();
+    without_network(&setup, |state, pack| async move {
+        versioning::discard_core(&state, &packwiz(&state), pack, CONFIG).await
+    })
+    .await?;
+    assert_eq!(read(&setup.2, setup.3, CONFIG), SAVED);
+    Ok(())
+}
+
+pub(crate) async fn update_meta() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    without_network(&setup, |state, pack| async move {
+        let update = MetaUpdate {
+            name: "Vale Novo".into(),
+            author: "Autor".into(),
+            description: String::new(),
+        };
+        pack_meta::update_meta_impl(&state, pack, &update).await
+    })
+    .await?;
+    assert!(read(&setup.2, setup.3, "pack.toml").contains("name = \"Vale Novo\""));
+    assert_eq!(setup.2.packs.get(setup.3).unwrap().name, "Vale Novo");
+    Ok(())
+}
+
+pub(crate) async fn recreate_instance() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let game = InstanceDirs::for_pack(&setup.2.paths, setup.3).game_dir;
+    std::fs::create_dir_all(game.join("saves/Mundo")).unwrap();
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    without_network(&setup, |state, pack| async move {
+        pack_meta::recreate_impl(&state, pack, true).await
+    })
+    .await?;
+    assert!(game.join("saves/Mundo").is_dir());
+    assert!(!game.join("config").exists());
+    Ok(())
+}
+
+/// Com o token guardado: a situação mostrada não vem do GitHub.
+pub(crate) async fn github_status() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let token = SecretString::from("token-de-teste".to_owned());
+    setup.2.secrets.set(SecretKind::Github, &token).unwrap();
+    let status = without_network(&setup, |state, pack| async move {
+        github::status_impl(&state, pack).await
+    })
+    .await?;
+    assert!(status.token_configured);
+    assert_eq!(status.minecraft.as_deref(), Some("1.20.1"));
+    Ok(())
+}
+
+/// Uma sessão gravada sem a análise: ela é feita agora, com o pack e os jars da instância.
+pub(crate) async fn diagnose_crash() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let dirs = InstanceDirs::for_pack(&setup.2.paths, setup.3);
+    std::fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let jar = dirs.game_dir.join("mods/mod-0-1.0.0.jar");
+    std::fs::write(jar, fabric_jar("alfa", &[])).unwrap();
+    let started = SystemTime::now();
+    let session = SessionDir::create(&dirs.state_dir.join("sessions"), started).unwrap();
+    std::fs::write(
+        session.output_log(),
+        "[12:00:01] [main/ERROR] [minecraft/Main]: java.lang.OutOfMemoryError: Java heap space\n",
+    )
+    .unwrap();
+    let exit = GameExit {
+        outcome: Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: CrashArtifacts::default(),
+    };
+    let game = GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap();
+    let record = SessionRecord::from_exit(started, &exit, &game, 17, None, &dirs.game_dir);
+    session.write_record(&record).unwrap();
+    let id = session.path().file_name().unwrap().to_string_lossy();
+    let id = id.into_owned();
+    let diagnosis = without_network(&setup, |state, pack| async move {
+        crash_of_session(&state, pack, &id).await
+    })
+    .await?;
+    assert!(diagnosis.found_cause, "{diagnosis:?}");
+    Ok(())
+}
+
 mod tests {
     #[tokio::test]
     async fn mudar_o_lado_nao_usa_a_rede() {
@@ -313,5 +447,40 @@ mod tests {
     #[tokio::test]
     async fn descartar_mudancas_do_teste_nao_usa_a_rede() {
         super::discard_capture().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn voltar_para_uma_versao_nao_usa_a_rede() {
+        super::restore_version().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recuperar_um_ponto_de_seguranca_nao_usa_a_rede() {
+        super::recover_safety_point().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn descartar_a_alteracao_de_uma_config_nao_usa_a_rede() {
+        super::discard_unsaved().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mudar_as_informacoes_do_pack_nao_usa_a_rede() {
+        super::update_meta().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recriar_a_instancia_nao_usa_a_rede() {
+        super::recreate_instance().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn situacao_da_publicacao_nao_usa_a_rede() {
+        super::github_status().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn analisar_um_travamento_nao_usa_a_rede() {
+        super::diagnose_crash().await.unwrap();
     }
 }

@@ -640,7 +640,7 @@ pub(crate) async fn version_set_final(
 // ---------------------------------------------------------------------------------------
 
 /// Volta o pack ao destino, como operação em Tarefas, com a trava de escrita.
-async fn restore_core(
+pub(crate) async fn restore_core(
     state: &AppState,
     pack_id: PackId,
     target: RestoreTarget,
@@ -770,7 +770,7 @@ pub(crate) async fn unsaved_discard(
     result
 }
 
-async fn discard_core(
+pub(crate) async fn discard_core(
     state: &AppState,
     cli: &warden_packwiz_cli::Packwiz,
     pack_id: PackId,
