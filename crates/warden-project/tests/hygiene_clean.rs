@@ -162,6 +162,26 @@ impl Bench {
         outside
     }
 
+    /// Índice escrito à mão, com um só arquivo.
+    fn index_only(&self, file: &str) {
+        let index =
+            format!("hash-format = \"sha256\"\n\n[[files]]\nfile = \"{file}\"\nhash = \"00\"\n");
+        fs::write(self.root.join("index.toml"), index).unwrap();
+        assert_eq!(self.index_files(), [file]);
+    }
+
+    /// Limpa o atalho `extras` e o `extras/x.bak` que o índice ainda lista por baixo dele.
+    async fn clean_link_and_indexed_child(&self) {
+        self.index_only("extras/x.bak");
+
+        let deleted = self.clean(&["extras", "extras/x.bak"], None).await.unwrap();
+
+        assert_eq!(deleted, ["extras", "extras/x.bak"]);
+        assert!(!self.is_on_disk("extras"));
+        assert!(!self.index_files().contains(&"extras/x.bak".to_owned()));
+        assert_eq!(fs::read_dir(&self.trash).unwrap().count(), 0);
+    }
+
     fn is_on_disk(&self, path: &str) -> bool {
         fs::symlink_metadata(self.root.join(path)).is_ok()
     }
@@ -543,6 +563,35 @@ async fn atalho_dentro_de_pasta_marcada_sai_se_tambem_foi_marcado() {
     assert_eq!(fs::read(outside.join("level.dat")).unwrap(), b"mundo");
 }
 
+// A pasta foi movida e um atalho ficou no lugar: o índice ainda lista o que havia nela, e o
+// atalho e o arquivo do índice são achados separados.
+#[tokio::test]
+async fn atalho_para_fora_sai_com_o_que_o_indice_lista_dentro_dele() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let outside = bench.outside();
+    fs::write(outside.join("x.bak"), b"copia").unwrap();
+    link_folder(&outside, &bench.root.join("extras"));
+
+    bench.clean_link_and_indexed_child().await;
+
+    assert_eq!(fs::read(outside.join("x.bak")).unwrap(), b"copia");
+}
+
+#[tokio::test]
+async fn atalho_para_dentro_sai_com_o_que_o_indice_lista_dentro_dele() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    bench.write("config/x.bak", b"copia");
+    link_folder(&bench.root.join("config"), &bench.root.join("extras"));
+
+    bench.clean_link_and_indexed_child().await;
+
+    assert_eq!(fs::read(bench.root.join("config/x.bak")).unwrap(), b"copia");
+}
+
 #[tokio::test]
 async fn atalho_nao_marcado_dentro_da_pasta_recusa_dizendo_qual_e() {
     let Some(bench) = Bench::new().await else {
@@ -591,14 +640,14 @@ async fn item_so_no_indice_conta_como_limpo() {
         return;
     };
     // O que sobra quando se apaga à mão um arquivo que o índice ainda lista.
-    let index =
-        "hash-format = \"sha256\"\n\n[[files]]\nfile = \"mods/x.jar.disabled\"\nhash = \"00\"\n";
-    fs::write(bench.root.join("index.toml"), index).unwrap();
-    let listed = "mods/x.jar.disabled".to_owned();
-    assert!(bench.index_files().contains(&listed));
+    bench.index_only("mods/x.jar.disabled");
 
     let deleted = bench.clean(&["mods/x.jar.disabled"], None).await.unwrap();
 
     assert_eq!(deleted, ["mods/x.jar.disabled"]);
-    assert!(!bench.index_files().contains(&listed));
+    assert!(
+        !bench
+            .index_files()
+            .contains(&"mods/x.jar.disabled".to_owned())
+    );
 }

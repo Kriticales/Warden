@@ -204,9 +204,17 @@ pub async fn fix_with(
         if links.contains_key(relative) {
             continue;
         }
+        let finding = findings.iter().find(|item| &item.path == relative);
+        // Só o índice lista o item: não se olha o disco, onde um atalho no caminho levaria ao
+        // arquivo de outro lugar.
+        if finding.is_some_and(|finding| !finding.on_disk) {
+            in_index = true;
+            only_in_index.insert(relative.clone());
+            continue;
+        }
         let path = resolve_inside(root, relative)
             .map_err(|e| Error::new(Code::InvalidInput, e.to_string()))?;
-        let Some(finding) = findings.iter().find(|item| &item.path == relative) else {
+        let Some(finding) = finding else {
             // Já saiu numa tentativa anterior que parou no meio: só falta o índice, se a
             // atualização dele foi o que falhou.
             if is_gone(&path) {
@@ -219,9 +227,6 @@ pub async fn fix_with(
             ));
         };
         in_index |= finding.in_index;
-        if !finding.on_disk {
-            only_in_index.insert(relative.clone());
-        }
         if finding.is_dir {
             let mut inside = Vec::new();
             collect_files(root, &path, &links, &mut inside)?;

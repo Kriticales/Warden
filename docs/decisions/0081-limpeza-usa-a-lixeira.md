@@ -45,5 +45,6 @@ Achado acab-13 da mesma revisão. A verificação aponta links simbólicos e jun
 
 - **Sai só o atalho.** O destino nunca é seguido, apagado nem mandado para a Lixeira.
 - **O atalho não volta** pelo Histórico nem pela Lixeira. Ele não tem conteúdo próprio; o caminho e o destino ficam no registro do app, para quem quiser refazê-lo.
+- **O que o índice ainda lista por baixo do atalho** (a pasta foi movida e o atalho ficou no lugar) sai só do índice. O Warden não procura o arquivo no disco, porque o caminho levaria ao destino.
 - **Os atalhos saem antes do ponto de segurança e da transação**, sem reversão se um dos dois falhar: tanto o ponto quanto o `packwiz refresh` falham enquanto existe um atalho de pasta que nenhum arquivo de ignorar exclui. A lista inteira é conferida antes, então uma escolha recusada não muda nada.
 - **Continuam recusados**, com o caminho no detalhe do erro: o atalho que não foi marcado dentro de uma pasta marcada, e o que está no lugar de `pack.toml`, `index.toml`, `.packwizignore` ou `.gitignore`.
