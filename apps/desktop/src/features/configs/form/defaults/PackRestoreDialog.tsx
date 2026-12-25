@@ -44,6 +44,12 @@ export function PackRestoreDialog({ packId, target, onClose, onRestored }: PackR
   const write = usePackRestoreWrite(packId);
   const data = preview.data;
 
+  // O diálogo fica montado entre um uso e outro: o erro desta gravação não passa para a próxima.
+  const close = () => {
+    write.reset();
+    onClose();
+  };
+
   const confirm = async () => {
     if (!target || !data) return;
     try {
@@ -52,7 +58,7 @@ export function PackRestoreDialog({ packId, target, onClose, onRestored }: PackR
         kind: 'ok',
         title: t('problema.feito', { chave: target.key, arquivo: target.path }),
       });
-      onClose();
+      close();
       onRestored?.();
     } catch {
       // O erro fica no diálogo (`write.error`).
@@ -63,7 +69,7 @@ export function PackRestoreDialog({ packId, target, onClose, onRestored }: PackR
     <Dialog
       open={target !== null}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <DialogContent
@@ -78,7 +84,7 @@ export function PackRestoreDialog({ packId, target, onClose, onRestored }: PackR
               icon={FileText}
               onClick={() => {
                 if (!target) return;
-                onClose();
+                close();
                 void navigate({
                   to: '/packs/$packId/configs',
                   params: { packId },

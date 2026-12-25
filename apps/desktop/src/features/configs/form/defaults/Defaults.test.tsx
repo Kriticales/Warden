@@ -493,6 +493,44 @@ describe('Restaurar padrão em Problemas (T14, CA-T14-10)', () => {
     expect(await within(dialog).findByText('Não foi possível restaurar o padrão.')).toBeDefined();
     expect(backend.callsOf('config_write')).toHaveLength(1);
   });
+
+  it('o erro de uma chave não aparece no Restaurar padrão de outra', async () => {
+    const user = userEvent.setup();
+    const RATE = {
+      ...RANGE,
+      id: 'rate',
+      finding: {
+        ...RANGE.finding,
+        params: { ...RANGE.finding.params, config_key: 'general.rate', config_value: '3' },
+        fixes: [{ kind: 'restoreDefault' as const, path: FILE, key: 'general.rate' }],
+      },
+    };
+    const { url } = setup({
+      diagnostics_report_get: () => makeReport({ findings: [RANGE, RATE] }),
+      config_write: () =>
+        ipcError(makeAppError({ domain: 'project', code: 'FILE_CHANGED_ON_DISK' })),
+    });
+    renderApp(`${url}/problemas`);
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Restaurar padrão de general.maxChunks' },
+        { timeout: 10_000 },
+      ),
+    );
+    const first = await screen.findByRole('dialog');
+    await within(first).findByText('maxChunks = 64');
+    await user.click(within(first).getByRole('button', { name: 'Restaurar e salvar' }));
+    await within(first).findByText('Não foi possível restaurar o padrão.');
+    await user.click(within(first).getByRole('button', { name: 'Cancelar' }));
+
+    await user.click(screen.getByRole('button', { name: 'Restaurar padrão de general.rate' }));
+    const second = await screen.findByRole('dialog', {
+      name: 'Restaurar o padrão de general.rate?',
+    });
+    await within(second).findByText('rate = 1');
+    expect(within(second).queryByText('Não foi possível restaurar o padrão.')).toBeNull();
+  });
 });
 
 describe('Config resetada pelo jogo (T14, CA-T14-10)', () => {
