@@ -338,7 +338,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | `cargo xtask coverage` | Cobertura com os mínimos do §4.2. `--only rust` ou `--only frontend` faz só uma parte (é como a CI do Linux roda, ADR-0076). |
 | `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). Compila sem as chaves e só depois roda os testes com elas, sem compilar. |
 | `cargo xtask testes-longos` | Decisões do workflow "Testes longos": `codigo-novo` (o commit já foi testado?), `conferir-completo` (a Release pode sair?) e `sequencia-gemini`. |
-| `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real. |
+| `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real: prepara o driver, compila o app em debug e roda os testes. `e2e:run` só roda os testes, sobre o app já compilado (é o que a CI do Linux usa, depois de compilar). |
 | `cargo xtask bindings` | Regenera `apps/desktop/src/lib/ipc/bindings.ts`. |
 
 Os comandos são os mesmos no PowerShell do Windows (onde os agentes trabalham) e no Linux da CI (§13.7).

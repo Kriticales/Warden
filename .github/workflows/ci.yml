@@ -100,15 +100,15 @@ jobs:
         with:
           persist-credentials: false
       # O E2E liga sozinho quando o harness da F0-06 chegar: `apps/desktop/wdio.conf.ts` e o
-      # script `e2e` no `apps/desktop/package.json`.
+      # script `e2e:run` (o que o job roda) no `apps/desktop/package.json`.
       - name: Detectar o harness de E2E
         id: detectar
         run: |
-          if [ -f apps/desktop/wdio.conf.ts ] && jq -e '.scripts.e2e' apps/desktop/package.json > /dev/null; then
+          if [ -f apps/desktop/wdio.conf.ts ] && jq -e '.scripts["e2e:run"]' apps/desktop/package.json > /dev/null; then
             echo "e2e=true" >> "$GITHUB_OUTPUT"
           else
             echo "e2e=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::E2E Linux pulado: ainda não há apps/desktop/wdio.conf.ts com o script e2e (F0-06)."
+            echo "::notice::E2E Linux pulado: ainda não há apps/desktop/wdio.conf.ts com o script e2e:run (F0-06)."
           fi
 
   e2e-linux:
@@ -124,11 +124,12 @@ jobs:
       # "Testar como o jogador recebe" (L-07) roda o packwiz-installer real dos jars fixados.
       installer: true
       # Build de debug do app (QUALITY §4.1 e §13.5), driver conferido pelo xtask e o
-      # WebKitGTK numa tela virtual (Xvfb).
+      # WebKitGTK numa tela virtual (Xvfb). `e2e:run` só roda os testes: o script `e2e` prepararia
+      # o driver e compilaria o app outra vez.
       run: |
         cargo xtask e2e-driver
         (cd apps/desktop && cargo tauri build --ci --debug --no-bundle)
-        xvfb-run --auto-servernum pnpm -C apps/desktop e2e
+        xvfb-run --auto-servernum pnpm -C apps/desktop e2e:run
 
   gitleaks:
     name: gitleaks
