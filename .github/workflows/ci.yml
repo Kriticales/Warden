@@ -3,8 +3,8 @@
 # Em todo push de qualquer branch, no Linux:
 #   - check: `cargo xtask check --skip-tests` (formatação, clippy, deny, docs, bindings, lint e
 #     typecheck), sem rodar testes;
-#   - testes do Rust e testes da interface, já com a cobertura (mínimos da QUALITY §4.2) e com o
-#     packwiz real obrigatório;
+#   - testes do Rust, com o packwiz real obrigatório, e testes da interface, os dois já com a
+#     cobertura (mínimos da QUALITY §4.2);
 #   - e2e-linux: testes ponta a ponta com o app real, assim que o harness da F0-06 existir;
 #   - gitleaks (histórico inteiro, com `.gitleaks.toml`) e actionlint.
 #
@@ -80,12 +80,29 @@ jobs:
   testes-interface:
     name: Linux · testes da interface
     if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/comum.yml
-    with:
-      runner: ubuntu-24.04
-      cache-key: linux-interface
-      timeout-minutes: 45
-      run: cargo xtask coverage --only frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Fora do `comum.yml` de propósito: os testes do Vitest só leem arquivos do repositório, e
+    # preparar WebKitGTK, Rust, Go e packwiz custava mais de 1 min (sem cache, mais de 12).
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: pnpm (versão do packageManager)
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - name: Node (versão do .nvmrc) e cache do pnpm
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Dependências da interface
+        run: pnpm install --frozen-lockfile
+      # O mesmo script do `cargo xtask coverage --only frontend` (`xtask/src/coverage.rs`): mudou
+      # um, mude o outro. Os mínimos de cobertura estão no `vitest.config.ts`.
+      - name: Testes e cobertura da interface
+        run: pnpm -C apps/desktop run test:coverage
 
   detectar-e2e:
     name: Linux · E2E existe?
