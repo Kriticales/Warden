@@ -6,7 +6,10 @@
 //! um índice deixado diferente por fora não muda o resultado. Arquivos excluídos pelo
 //! `.gitignore` não contam, a menos que já estejam no histórico.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use git2::{
     Delta, DiffOptions, FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult,
@@ -147,12 +150,16 @@ impl PackRepo {
     /// Fica de fora o que o `.gitignore` do destino exclui e não está nem no HEAD nem no
     /// destino: um mundo que só a versão atual do `.gitignore` deixa à mostra não é do pack. A
     /// restauração só apaga e troca o que está nesta árvore, então ele também não sai da pasta.
+    ///
+    /// Entra o arquivo que o `.gitignore` atual exclui mas que ocupa um caminho do destino: a
+    /// restauração vai trocá-lo.
     pub(crate) fn snapshot_tree_for_restore(
         &self,
         wanted: &BTreeMap<String, TreeFile>,
     ) -> Result<Oid> {
         let mut changes = self.unsaved_changes()?;
         self.drop_ignored_by_target(&mut changes, wanted)?;
+        self.add_in_the_way(&mut changes, wanted)?;
         self.write_snapshot(&changes)
     }
 
@@ -199,6 +206,60 @@ impl PackRepo {
         }
         *changes = kept;
         Ok(())
+    }
+
+    /// Põe em `changes` os arquivos da pasta que ocupam um caminho do destino e ainda não estão no
+    /// retrato. Pastas e links simbólicos ficam de fora.
+    fn add_in_the_way(
+        &self,
+        changes: &mut Vec<FileChange>,
+        wanted: &BTreeMap<String, TreeFile>,
+    ) -> Result<()> {
+        let mut snapshot: BTreeSet<String> = match self.head_tree_id()? {
+            Some(tree) => self.tree_files(tree)?.into_keys().collect(),
+            None => BTreeSet::new(),
+        };
+        for change in changes.iter() {
+            match change.kind {
+                FileChangeKind::Deleted => {
+                    snapshot.remove(&change.path);
+                }
+                FileChangeKind::Added | FileChangeKind::Modified => {
+                    snapshot.insert(change.path.clone());
+                }
+            }
+        }
+        for path in wanted.keys().filter(|path| !snapshot.contains(*path)) {
+            let absolute = warden_core::resolve_inside(&self.root, path)?;
+            if is_regular_file(&absolute)? && !self.has_other_case(&snapshot, path, &absolute)? {
+                changes.push(FileChange {
+                    path: path.clone(),
+                    kind: FileChangeKind::Added,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// O retrato já tem este arquivo com outra caixa no nome? No Windows, `a.toml` e `A.toml`
+    /// são o mesmo arquivo; no Linux, dois.
+    fn has_other_case(
+        &self,
+        snapshot: &BTreeSet<String>,
+        path: &str,
+        absolute: &Path,
+    ) -> Result<bool> {
+        let lower = path.to_lowercase();
+        for other in snapshot
+            .iter()
+            .filter(|other| other.to_lowercase() == lower)
+        {
+            let other = warden_core::resolve_inside(&self.root, other)?;
+            if is_regular_file(&other)? && canonical(&other)? == canonical(absolute)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Grava a árvore do HEAD com as mudanças de `changes` (a pasta do pack em relação ao HEAD),
@@ -336,6 +397,23 @@ impl PackRepo {
             None => Ok(files),
         }
     }
+}
+
+/// Existe e é um arquivo comum (não uma pasta nem um link simbólico).
+fn is_regular_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        // `NotADirectory`: uma pasta do caminho é um arquivo.
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
+        Err(error) => Err(Error::io("ler", path, error)),
+    }
+}
+
+/// O caminho real, com a caixa que está no disco.
+fn canonical(path: &Path) -> Result<PathBuf> {
+    fs::canonicalize(path).map_err(|e| Error::io("ler", path, e))
 }
 
 /// Caminho do git (bytes UTF-8) como texto. Caminhos que não são UTF-8 não aparecem em packs

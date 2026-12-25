@@ -621,3 +621,101 @@ fn arquivo_do_destino_coberto_pelas_regras_dele_e_guardado_e_trocado() {
         Some(b"editado\n".as_slice())
     );
 }
+
+/// A 1.0.0 tem `config/a.bak`; na 1.1.0 ele saiu do histórico e `*.bak` passou a ser ignorado.
+/// Depois nasce outro `config/a.bak`, que só existe na pasta.
+fn pack_with_ignored_in_the_way() -> (TestPack, PackRepo) {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", &gitignore_without(&["*.bak"]));
+    pack.write("config/a.bak", b"da 1.0.0\n");
+    pack.write("config/z.toml", b"z = 1\n");
+    save(&repo, "1.0.0", 1);
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.remove("config/a.bak");
+    pack.write("config/z.toml", b"z = 2\n");
+    save(&repo, "1.1.0", 2);
+    pack.write("config/a.bak", b"so existe na pasta\n");
+    (pack, repo)
+}
+
+/// versioning-3: o arquivo ignorado que ocupa um caminho do destino é guardado antes de ser
+/// trocado, e recuperar o ponto de segurança o devolve.
+#[test]
+fn ignorado_no_caminho_do_destino_e_guardado_antes_de_ser_trocado() {
+    let (pack, repo) = pack_with_ignored_in_the_way();
+    let before = pack.hashes();
+
+    let report = restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.read("config/a.bak"), b"da 1.0.0\n");
+    assert_eq!(
+        kept(&repo, &report.safety_point.name, "config/a.bak").as_deref(),
+        Some(b"so existe na pasta\n".as_slice())
+    );
+    recover(&repo, &report.safety_point.name, 4);
+    assert_eq!(pack.hashes(), before);
+}
+
+/// versioning-3: se a volta falha e a reserva do arquivo ignorado não pode ser renomeada, ele é
+/// regravado a partir do ponto de segurança.
+#[test]
+fn ignorado_no_caminho_do_destino_volta_quando_a_reserva_falha() {
+    let (pack, repo) = pack_with_ignored_in_the_way();
+    let before = full_state(&pack, &repo);
+    // Gravações em ordem: `.gitignore`, `config/a.bak`, `config/z.toml` (a que falha). O
+    // desfazer tira o `config/a.bak` novo e falha ao renomear a reserva dele.
+    let _apply = fault::arm_after("versioning.restore.apply", 2);
+    let _rollback = fault::arm_after("versioning.restore.rollback", 1);
+
+    let error = restore(&repo, "1.0.0", 3).unwrap_err();
+
+    assert!(matches!(error, Error::Core(_)), "{error}");
+    assert_eq!(full_state(&pack, &repo), before);
+}
+
+/// Um caminho que só muda a caixa é o mesmo arquivo no Windows: não entra em dobro no ponto de
+/// segurança.
+#[test]
+fn caminho_que_so_muda_a_caixa_nao_entra_em_dobro() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let version_1 = pack.hashes();
+    pack.remove("config/a.toml");
+    save(&repo, "1.1.0", 2);
+    pack.write("config/A.toml", b"a = 2\n");
+    save(&repo, "1.2.0", 3);
+
+    let report = restore(&repo, "1.0.0", 4).unwrap();
+
+    let point = &report.safety_point.name;
+    assert_eq!(kept(&repo, point, "config/a.toml"), None);
+    assert_eq!(
+        kept(&repo, point, "config/A.toml").as_deref(),
+        Some(b"a = 2\n".as_slice())
+    );
+    assert_eq!(pack.hashes(), version_1);
+}
+
+/// No Linux, dois nomes que só mudam a caixa são arquivos diferentes: o ignorado é guardado.
+#[cfg(target_os = "linux")]
+#[test]
+fn ignorado_com_vizinho_de_outra_caixa_tambem_e_guardado() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let mut rules = gitignore_template().into_bytes();
+    rules.extend_from_slice(b"/config/a.toml\n");
+    pack.write(".gitignore", &rules);
+    pack.remove("config/a.toml");
+    pack.write("config/A.toml", b"a = 2\n");
+    save(&repo, "1.1.0", 2);
+    pack.write("config/a.toml", b"so existe na pasta\n");
+
+    let report = restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(
+        kept(&repo, &report.safety_point.name, "config/a.toml").as_deref(),
+        Some(b"so existe na pasta\n".as_slice())
+    );
+}

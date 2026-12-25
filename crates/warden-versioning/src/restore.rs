@@ -6,7 +6,8 @@
 //!    ser recuperado depois).
 //! 3. Calcula as operações: apagar o que não existe no destino e gravar o que falta ou
 //!    difere. Arquivos excluídos pelo `.gitignore` da pasta ou pelo da raiz do destino (e fora
-//!    do histórico e do destino) não são guardados nem tocados.
+//!    do histórico e do destino) não são guardados nem tocados. Um arquivo ignorado que ocupa
+//!    um caminho do destino vai antes para o ponto de segurança.
 //! 4. **Preparação:** grava o conteúdo novo de cada arquivo numa pasta de preparação na raiz
 //!    do pack (`.warden-restore-<pid>-<n>.warden-tmp`, no mesmo disco), com `fsync`. Uma falha
 //!    aqui não mudou nada no pack.
