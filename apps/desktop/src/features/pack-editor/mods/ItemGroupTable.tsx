@@ -15,8 +15,11 @@ import { Icon } from '../../../components/ui/icon';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
 
-/** A partir de quantas linhas o grupo é virtualizado. */
-export const VIRTUALIZE_FROM = 80;
+/**
+ * A partir de quantas linhas o grupo é virtualizado: cerca de duas telas. Um grupo de 50 shaders
+ * inteiro no DOM pesava em cada quadro da rolagem, mesmo fora da tela (`docs/DESEMPENHO.md`).
+ */
+export const VIRTUALIZE_FROM = 40;
 /**
  * Altura de uma linha comum, medida no app (`docs/DESEMPENHO.md`, CA-T06-05): o conteúdo passa dos
  * 52 px de `.modrow td`, que valem como mínimo.

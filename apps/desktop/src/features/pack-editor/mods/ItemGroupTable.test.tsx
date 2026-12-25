@@ -125,6 +125,14 @@ describe('ItemGroupTable virtualizado', () => {
     expect(rows()).toBeLessThan(SCREEN_ROWS);
   });
 
+  it('f-abrir-pack-mods-7: 50 itens abaixo da tela também não entram inteiros no DOM', () => {
+    measure(20_000);
+    renderGroup(ITEMS.slice(0, 50));
+    const rows = document.querySelectorAll('tbody tr.modrow').length;
+    expect(rows).toBeGreaterThan(0);
+    expect(rows).toBeLessThan(SCREEN_ROWS);
+  });
+
   it('acab-30: grupo montado com a moldura do pack escondida mede de novo quando ela aparece', () => {
     // Escondido, nada tem medida; à vista, a área rola 900 px e o grupo começa em 20.000 px.
     const visible = (node: HTMLElement) => node.closest('[hidden]') === null;
