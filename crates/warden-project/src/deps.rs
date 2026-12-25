@@ -15,8 +15,8 @@
 //! - **incompatibilidades** declaradas nos dois sentidos: as que os itens novos declaram (com o
 //!   pack e entre si) e as que os itens do pack declaram contra os novos.
 //!
-//! Limites: [`MAX_DEPTH`] níveis e [`MAX_NODES`] itens (uma cadeia maior que isso é defeito
-//! nos dados da fonte; o que passar fica registrado no log).
+//! Limites: [`MAX_DEPTH`] níveis e [`MAX_NODES`] itens além dos escolhidos (uma cadeia maior que
+//! isso é defeito nos dados da fonte; o que passar fica registrado no log).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,7 +40,8 @@ use crate::{Error, ProjectErrorCode as Code};
 /// Níveis de dependência seguidos.
 pub const MAX_DEPTH: usize = 12;
 
-/// Itens no plano, no máximo.
+/// Dependências no plano, no máximo: atingido o limite, os níveis seguintes ficam de fora. Os
+/// itens escolhidos não contam (o usuário pode marcar quantos quiser).
 pub const MAX_NODES: usize = 200;
 
 /// Acha, pelo SHA-1 dos arquivos, o projeto equivalente noutra fonte de cada item do pack (o
@@ -178,9 +179,11 @@ pub(crate) async fn resolve(
     };
     let chosen = resolver.chosen(choices).await?;
     let mut queue = resolver.settle_all(chosen).await?;
+    let chosen_count = resolver.nodes.len();
     let mut depth = 0;
     while !queue.is_empty() {
-        if depth >= MAX_DEPTH || resolver.nodes.len() >= MAX_NODES {
+        let dependencies = resolver.nodes.len().saturating_sub(chosen_count);
+        if depth >= MAX_DEPTH || dependencies >= MAX_NODES {
             tracing::warn!(
                 restantes = queue.len(),
                 "cadeia de dependências longa demais; o resto fica de fora"

@@ -1405,3 +1405,38 @@ async fn dependencias_consultam_as_versoes_ao_mesmo_tempo_uma_vez_cada() {
     );
     assert_eq!(seen.peak, AT_ONCE);
 }
+
+/// f-adicionar-6: o limite de itens do plano protege de cadeias defeituosas da fonte; os
+/// escolhidos não contam. Com 200 marcados, a biblioteca que um deles exige ainda entra.
+#[tokio::test]
+async fn duzentos_escolhidos_ainda_trazem_as_bibliotecas() {
+    let source = Arc::new(FakeSource::default().needs("m199", &["biblioteca"]));
+    let items = (0..200)
+        .map(|i| AddChoice {
+            version_id: Some(format!("v-m{i}")),
+            ..choice(&format!("m{i}"))
+        })
+        .collect();
+    let plan = fake_plan(&source, items).await;
+
+    assert_eq!(plan.nodes.len(), 201);
+    let library = node(&plan, "biblioteca");
+    assert_eq!(library.role, NodeRole::Required);
+    assert_eq!(library.required_by, ["modrinth:m199"]);
+}
+
+/// A proteção continua: passadas 200 dependências, os níveis seguintes ficam de fora.
+#[tokio::test]
+async fn dependencias_demais_param_no_limite() {
+    let libraries: Vec<String> = (0..200).map(|i| format!("l{i}")).collect();
+    let needed: Vec<&str> = libraries.iter().map(String::as_str).collect();
+    let source = Arc::new(
+        FakeSource::default()
+            .needs("a", &needed)
+            .needs("l0", &["funda"]),
+    );
+    let plan = fake_plan(&source, vec![choice("a")]).await;
+
+    assert_eq!(plan.nodes.len(), 201);
+    assert!(!planned(&plan).contains(&"funda"));
+}
