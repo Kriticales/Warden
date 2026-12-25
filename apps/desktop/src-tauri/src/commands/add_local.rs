@@ -257,6 +257,14 @@ pub(crate) async fn add_local_inspect(
     pack_id: PackId,
     tokens: Vec<String>,
 ) -> Result<Vec<LocalFileResult>, AppError> {
+    inspect_impl(&state, pack_id, &tokens).await
+}
+
+pub(crate) async fn inspect_impl(
+    state: &AppState,
+    pack_id: PackId,
+    tokens: &[String],
+) -> Result<Vec<LocalFileResult>, AppError> {
     let operation = state.operations.start(INSPECT, Some(pack_id), true);
     let result = async {
         let entries: Vec<_> = tokens
@@ -264,8 +272,8 @@ pub(crate) async fn add_local_inspect(
             .map(|token| (token.clone(), lookup(token).map(|entry| entry.path)))
             .collect();
         let (target, read) = {
-            let _lock = state.locks.read_for(pack_id, &operation).await;
-            let root = pack_root(&state, pack_id)?;
+            let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
+            let root = pack_root(state, pack_id)?;
             let target = PackTarget::read(&root).map_err(|e| AppError::from_domain(&e))?;
             let read = tauri::async_runtime::spawn_blocking(move || read_all(&root, entries))
                 .await
@@ -278,7 +286,7 @@ pub(crate) async fn add_local_inspect(
             .filter_map(|(_, result)| result.as_ref().ok())
             .map(|(_, facts)| facts.clone())
             .collect();
-        let curseforge = curseforge_lookup(&state);
+        let curseforge = curseforge_lookup(state);
         let identified = identify(
             HashLookup {
                 modrinth: Some(&state.modrinth),

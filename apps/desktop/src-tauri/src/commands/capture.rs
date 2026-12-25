@@ -140,11 +140,18 @@ pub(crate) async fn capture_identify(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<CaptureIdentified, AppError> {
+    identify_impl(&state, pack_id).await
+}
+
+pub(crate) async fn identify_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<CaptureIdentified, AppError> {
     let operation = state.operations.start(IDENTIFY, Some(pack_id), true);
     let result = async {
         let (target, read) = {
-            let _lock = state.locks.read_for(pack_id, &operation).await;
-            let (root, dirs) = places(&state, pack_id)?;
+            let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
+            let (root, dirs) = places(state, pack_id)?;
             let target = PackTarget::read(&root).map_err(|e| AppError::from_domain(&e))?;
             let read = blocking(move || {
                 let Some(view) =
@@ -164,7 +171,7 @@ pub(crate) async fn capture_identify(
             });
         }
         let facts: Vec<FileFacts> = read.iter().map(|(_, facts)| facts.clone()).collect();
-        let curseforge = add_curseforge::lookup_client(&state);
+        let curseforge = add_curseforge::lookup_client(state);
         let identified = identify(
             HashLookup {
                 modrinth: Some(&state.modrinth),

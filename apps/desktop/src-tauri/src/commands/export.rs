@@ -10,8 +10,8 @@ use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 use warden_core::{CancellationToken, PackId};
 use warden_export::{ExportFormat, ExportPreview, ExportResult, ExportSource};
-use warden_packwiz_cli::Packwiz;
 
+pub(crate) use crate::commands::inventory::packwiz;
 use crate::error::AppError;
 use crate::operations::OperationKind;
 use crate::state::AppState;
@@ -42,15 +42,6 @@ pub(super) fn pack_path(state: &AppState, id: PackId) -> Result<PathBuf, AppErro
         .get(id)
         .map(|record| record.path)
         .map_err(|error| AppError::from_domain(&error))
-}
-
-pub(crate) fn packwiz(state: &AppState) -> Result<Packwiz, AppError> {
-    let binary = Packwiz::locate_binary().map_err(|error| AppError::from_domain(&error))?;
-    Ok(Packwiz::new(
-        binary,
-        state.paths.packwiz_cache_dir(),
-        state.paths.packwiz_config_file(),
-    ))
 }
 
 /// Lista exata da saída e avisos antes de exportar.
@@ -106,30 +97,43 @@ pub(crate) async fn export_run(
     if !destination.is_absolute() {
         return Err(AppError::internal("o diálogo devolveu um caminho relativo"));
     }
+    run_impl(&state, pack_id, &source, format, &destination)
+        .await
+        .map(Some)
+}
+
+/// Gera a saída em `destination`: lê o pack com a trava e não usa a rede.
+pub(crate) async fn run_impl(
+    state: &AppState,
+    pack_id: PackId,
+    source: &ExportSource,
+    format: ExportFormat,
+    destination: &Path,
+) -> Result<ExportResult, AppError> {
     let operation = state.operations.start(EXPORT_RUN, Some(pack_id), true);
-    let token = operation.token().clone();
-    let _lock = state.locks.read_for(pack_id, &operation).await;
-    let result = warden_export::export(
-        &pack_path(&state, pack_id)?,
-        &source,
-        format,
-        &destination,
-        &state.paths.cache_dir().join("staging"),
-        &packwiz(&state)?,
-        &token,
-    )
-    .await
-    .map(|result| {
-        remember_export(&result.path);
-        Some(result)
-    })
-    .map_err(|error| {
-        if token.is_cancelled() {
-            AppError::cancelled()
-        } else {
-            AppError::from_domain(&error)
-        }
-    });
+    let result = async {
+        let _lock = state.locks.read_cancellable(pack_id, &operation).await?;
+        let exported = warden_export::export(
+            &pack_path(state, pack_id)?,
+            source,
+            format,
+            destination,
+            &state.paths.cache_dir().join("staging"),
+            &packwiz(state)?,
+            operation.token(),
+        )
+        .await
+        .map_err(|error| {
+            if operation.is_cancelled() {
+                AppError::cancelled()
+            } else {
+                AppError::from_domain(&error)
+            }
+        })?;
+        remember_export(&exported.path);
+        Ok(exported)
+    }
+    .await;
     operation.finish(result)
 }
 
@@ -183,4 +187,25 @@ async fn pick_destination(
     receiver
         .await
         .map_err(|error| AppError::internal(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::test_state;
+
+    /// Tarefas mostra por que a exportação falhou, e não que a operação sumiu.
+    #[tokio::test]
+    async fn falha_antes_de_exportar_chega_a_tarefas() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (source, format) = (ExportSource::Current, ExportFormat::Folder);
+        let destination = dir.path().join("saida");
+        let unknown = PackId::new();
+        let error = run_impl(&state, unknown, &source, format, &destination)
+            .await
+            .unwrap_err();
+        let shown = state.operations.list().remove(0).error.unwrap();
+        assert_eq!(shown.code, error.code);
+    }
 }
