@@ -48,3 +48,11 @@ Achado acab-13 da mesma revisão. A verificação aponta links simbólicos e jun
 - **O que o índice ainda lista por baixo do atalho** (a pasta foi movida e o atalho ficou no lugar) sai só do índice. O Warden não procura o arquivo no disco, porque o caminho levaria ao destino.
 - **Os atalhos saem antes do ponto de segurança e da transação**, sem reversão se um dos dois falhar: tanto o ponto quanto o `packwiz refresh` falham enquanto existe um atalho de pasta que nenhum arquivo de ignorar exclui. A lista inteira é conferida antes, então uma escolha recusada não muda nada.
 - **Continuam recusados**, com o caminho no detalhe do erro: o atalho que não foi marcado dentro de uma pasta marcada, e o que está no lugar de `pack.toml`, `index.toml`, `.packwizignore` ou `.gitignore`.
+
+## Nota (25/12/2026): mundos e capturas de tela vêm desmarcados
+
+Achados acab-74 e acab-75 da mesma revisão. O dono decidiu (decisão 13 da revisão, resposta A) que as pastas `saves/` e `screenshots/` vêm desmarcadas no Limpar, e quem quiser limpar marca. Isso muda o padrão que esta ADR tinha deixado como estava; o resto dela continua valendo, também para as duas pastas quando a pessoa as marca.
+
+- **Vale nos três diálogos com caixas** (Abrir pack, aviso do cabeçalho e Exportar). Os outros itens continuam marcados, e também o arquivo dessas pastas que só o índice lista: não há nada no disco a perder.
+- **Em Publicar não há caixas:** o Limpar deixa as duas pastas no computador e as tira só do que vai para os jogadores, completando o `.packwizignore` e atualizando o índice.
+- **A escolha é da interface.** O comando `pack_hygiene_fix` continua recebendo a lista de caminhos.

@@ -242,6 +242,8 @@ export const packs = {
       motivo: 'Motivo',
       pasta: 'pasta',
       noIndice: 'vai para os jogadores',
+      pessoais:
+        'Mundos (saves) e capturas de tela (screenshots) vêm desmarcados, porque são arquivos seus. Marque se quiser limpar também.',
       seguranca:
         'Antes de limpar, o Warden guarda um ponto de segurança. O que o histórico do pack não guarda, como mundos e capturas de tela, vai para a Lixeira do sistema.',
       agoraNao: 'Agora não',

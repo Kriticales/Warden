@@ -1,6 +1,7 @@
 /**
  * Diálogo "Limpar N arquivos" da higiene de um pack aberto, o mesmo no aviso do cabeçalho e em
- * Exportar: a tabela com tudo marcado e a limpeza, com ponto de segurança antes (ADR-0081).
+ * Exportar: a tabela, com tudo marcado menos os mundos e as capturas de tela, e a limpeza, com
+ * ponto de segurança antes (ADR-0081).
  * Abrir pack não usa este: lá o Limpar vem depois de registrar o pack, no mesmo diálogo.
  */
 import { useEffect, useState } from 'react';
@@ -12,6 +13,7 @@ import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialo
 import { showToast } from '../../../components/ui/toast';
 import type { HygieneFinding, PackId } from '../../../lib/ipc/bindings';
 import { useHygieneFix } from '../api';
+import { startsUnchecked } from '../lib/hygiene';
 import { HygieneTable } from './HygieneTable';
 
 export interface HygieneCleanupDialogProps {
@@ -83,18 +85,22 @@ function CleanupContent({
   onDone: () => void;
 }) {
   const { t } = useTranslation(['packs', 'exportar', 'comum']);
-  // O que a pessoa desmarcou, e não o que está marcado: a lista é relida com o diálogo aberto,
-  // e o que ela quis manter não pode voltar marcado. Um item novo entra marcado (SPEC T04).
-  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
-  const selected = new Set(items.map((item) => item.path).filter((path) => !kept.has(path)));
+  // Só o que a pessoa marcou ou desmarcou, e não o que está marcado: a lista é relida com o
+  // diálogo aberto, e a escolha dela não pode se perder. O resto, também um item novo, segue o
+  // padrão (SPEC T04).
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const selected = new Set(
+    items
+      .filter((item) => choices.get(item.path) ?? !startsUnchecked(item))
+      .map((item) => item.path),
+  );
 
   const select = (next: ReadonlySet<string>) => {
-    const unchecked = new Set(kept);
+    const changed = new Map(choices);
     for (const { path } of items) {
-      if (next.has(path)) unchecked.delete(path);
-      else unchecked.add(path);
+      if (next.has(path) !== selected.has(path)) changed.set(path, next.has(path));
     }
-    setKept(unchecked);
+    setChoices(changed);
   };
 
   const clean = (paths: string[]) => {
@@ -116,7 +122,9 @@ function CleanupContent({
 
   // A tentativa que falhou, com o que já saiu da pasta (o backend ainda acerta o índice; ADR-0081)
   // e sem o que foi desmarcado depois.
-  const retry = fix.isError ? fix.variables.paths.filter((path) => !kept.has(path)) : [];
+  const retry = fix.isError
+    ? fix.variables.paths.filter((path) => choices.get(path) !== false)
+    : [];
   const failure = fix.isError ? (
     <ErrorPanel
       compact
@@ -154,7 +162,11 @@ function CleanupContent({
               clean([...selected]);
             }}
           >
-            {fix.isPending ? t('pack.limpando') : t('pack.limpar', { count: selected.size })}
+            {fix.isPending
+              ? t('pack.limpando')
+              : selected.size === 0
+                ? t('abrir.higiene.limpar')
+                : t('pack.limpar', { count: selected.size })}
           </Button>
         </>
       }

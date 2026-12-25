@@ -129,6 +129,53 @@ describe('Abrir pack (T04), em diálogo sobre Meus packs', () => {
     });
   });
 
+  it('CA-T04-07: mundos e capturas de tela vêm desmarcados, com a explicação', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(
+      makeImportPreview({
+        hygiene: [
+          makeHygieneFinding({ path: 'config/x.toml.bak' }),
+          makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false }),
+          makeHygieneFinding({ path: 'screenshots', isDir: true }),
+        ],
+      }),
+    );
+    renderOpen();
+    const clean = await screen.findByRole('button', { name: 'Limpar 1 arquivo e abrir' });
+    for (const path of ['saves', 'screenshots']) {
+      const box = screen.getByRole<HTMLInputElement>('checkbox', { name: `Limpar ${path}` });
+      expect(box.checked).toBe(false);
+    }
+    expect(
+      screen.getByText(
+        'Mundos (saves) e capturas de tela (screenshots) vêm desmarcados, porque são arquivos seus. Marque se quiser limpar também.',
+      ),
+    ).toBeDefined();
+    await user.click(clean);
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/x.toml.bak'],
+      ]);
+    });
+  });
+
+  it('CA-T04-07: só com mundos na lista, Limpar fica desligado e “Agora não” abre o pack', async () => {
+    const user = userEvent.setup();
+    const backend = openBackend(
+      makeImportPreview({ hygiene: [makeHygieneFinding({ path: 'saves', isDir: true })] }),
+    );
+    renderOpen();
+    const later = await screen.findByRole('button', { name: 'Agora não' });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: /^Limpar/ });
+    expect(button.textContent).toBe('Limpar');
+    expect(button.disabled).toBe(true);
+    await user.click(later);
+    await waitFor(() => {
+      expect(backend.callsOf('pack_import')).toHaveLength(1);
+    });
+    expect(backend.callsOf('pack_hygiene_fix')).toEqual([]);
+  });
+
   it('CA-T04-04 (interface): "Agora não" só registra o pack, sem limpar', async () => {
     const user = userEvent.setup();
     const backend = openBackend(makeImportPreview({ hygiene: DIRTY }), {

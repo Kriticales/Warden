@@ -226,17 +226,20 @@ describe('Exportar (T19)', () => {
   it('falha parcial do Limpar: conta e envia só o que ainda falta; Tentar de novo repete a lista', async () => {
     const user = userEvent.setup();
     const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
-    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
-    let left = [backup, saves];
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
+    let left = [backup, crashes];
     const { backend } = await openExport({
       export_preview: () =>
         makePreview({
           preflight: { hygiene: left, unsavedChanges: false, diagnosticErrors: null },
         }),
       pack_hygiene_fix: () => {
-        left = [saves];
+        left = [crashes];
         return ipcError(
-          makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+          makeAppError(
+            { domain: 'project', code: 'TRASH_FAILED' },
+            { params: { path: 'crash-reports' } },
+          ),
         );
       },
     });
@@ -245,7 +248,7 @@ describe('Exportar (T19)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
 
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      'Não foi possível mandar saves para a Lixeira.',
+      'Não foi possível mandar crash-reports para a Lixeira.',
     );
     // Só o que ainda está na pasta.
     const paths = () => backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths);
@@ -254,21 +257,21 @@ describe('Exportar (T19)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Tentar de novo' }));
     await within(dialog).findByRole('button', { name: 'Tentar de novo' });
     expect(paths()).toEqual([
-      [backup.path, 'saves'],
-      [backup.path, 'saves'],
+      [backup.path, 'crash-reports'],
+      [backup.path, 'crash-reports'],
     ]);
     await user.click(button);
     await waitFor(() => {
       expect(paths()).toHaveLength(3);
     });
-    expect(paths()[2]).toEqual(['saves']);
+    expect(paths()[2]).toEqual(['crash-reports']);
   });
 
   it('nova tentativa sem nada a limpar fecha o diálogo sem aviso de "0 arquivo"', async () => {
     const user = userEvent.setup();
     const backup = makeHygieneFinding({ path: 'config/create.toml.bak' });
-    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
-    let left = [backup, saves];
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
+    let left = [backup, crashes];
     const { backend } = await openExport({
       export_preview: () =>
         makePreview({
@@ -277,9 +280,12 @@ describe('Exportar (T19)', () => {
       pack_hygiene_fix: () => {
         // O que sobrou para repetir já saiu na primeira: o Rust só confere o índice.
         if (left.length === 1) return [];
-        left = [saves];
+        left = [crashes];
         return ipcError(
-          makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+          makeAppError(
+            { domain: 'project', code: 'TRASH_FAILED' },
+            { params: { path: 'crash-reports' } },
+          ),
         );
       },
     });
@@ -287,14 +293,14 @@ describe('Exportar (T19)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
     await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
     const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' });
-    await user.click(within(dialog).getByRole('checkbox', { name: 'Limpar saves' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Limpar crash-reports' }));
     await user.click(retry);
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
     expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
-      [backup.path, 'saves'],
+      [backup.path, 'crash-reports'],
       [backup.path],
     ]);
     expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
@@ -302,12 +308,12 @@ describe('Exportar (T19)', () => {
 
   it('não fecha a limpeza no meio, para a falha da Lixeira aparecer, e reabre sem o erro antigo', async () => {
     const user = userEvent.setup();
-    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    const crashes = makeHygieneFinding({ path: 'crash-reports', isDir: true, inIndex: false });
     const fix = deferred<string[]>();
     await openExport({
       export_preview: () =>
         makePreview({
-          preflight: { hygiene: [saves], unsavedChanges: false, diagnosticErrors: null },
+          preflight: { hygiene: [crashes], unsavedChanges: false, diagnosticErrors: null },
         }),
       pack_hygiene_fix: () => fix.promise,
     });
@@ -324,11 +330,14 @@ describe('Exportar (T19)', () => {
 
     act(() => {
       fix.fail(
-        makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+        makeAppError(
+          { domain: 'project', code: 'TRASH_FAILED' },
+          { params: { path: 'crash-reports' } },
+        ),
       );
     });
     const alert = await within(dialog).findByRole('alert');
-    expect(alert.textContent).toContain('Não foi possível mandar saves para a Lixeira.');
+    expect(alert.textContent).toContain('Não foi possível mandar crash-reports para a Lixeira.');
     // Nesta seção o erro fica abaixo da tabela.
     const table = within(dialog).getByRole('table');
     expect(table.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -341,6 +350,51 @@ describe('Exportar (T19)', () => {
     await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
     const reopened = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
     expect(within(reopened).queryByRole('alert')).toBeNull();
+  });
+
+  it('CA-T04-07: mundos e capturas de tela vêm desmarcados e só saem se a pessoa marcar', async () => {
+    const user = userEvent.setup();
+    const hygiene = [
+      makeHygieneFinding({ path: 'config/create.toml.bak' }),
+      makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false }),
+      makeHygieneFinding({ path: 'screenshots', isDir: true, inIndex: false }),
+    ];
+    const { backend } = await openExport({
+      export_preview: () =>
+        makePreview({ preflight: { hygiene, unsavedChanges: false, diagnosticErrors: null } }),
+      pack_hygiene_fix: ({ paths }) => paths,
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    const checkbox = (path: string) =>
+      within(dialog).getByRole<HTMLInputElement>('checkbox', { name: `Limpar ${path}` });
+    expect(checkbox('saves').checked).toBe(false);
+    expect(checkbox('screenshots').checked).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' })).toBeDefined();
+
+    await user.click(checkbox('saves'));
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 2 arquivos' }));
+    await waitFor(() => {
+      expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+        ['config/create.toml.bak', 'saves'],
+      ]);
+    });
+  });
+
+  it('CA-T04-07: só com mundos na lista, o botão Limpar fica desligado e sem contagem', async () => {
+    const user = userEvent.setup();
+    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: [saves], unsavedChanges: false, diagnosticErrors: null },
+        }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: /^Limpar/ });
+    expect(button.textContent).toBe('Limpar');
+    expect(button.disabled).toBe(true);
   });
 
   it('Exportar em .zip: chama export_run com o formato e mostra o resultado com Mostrar o arquivo', async () => {

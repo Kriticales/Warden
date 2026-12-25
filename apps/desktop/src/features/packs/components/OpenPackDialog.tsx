@@ -25,6 +25,7 @@ import type { ImportPreview, PackId } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { useHygieneFix, useImportPack, useImportPreview } from '../api';
 import { useOpenOrImport } from '../hooks/useOpenOrImport';
+import { startsUnchecked } from '../lib/hygiene';
 import { loaderName } from '../lib/pack-list';
 import { HygieneTable } from './HygieneTable';
 import '../packs.css';
@@ -45,7 +46,7 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
   const openOrImport = useOpenOrImport();
   const importPack = useImportPack();
   const fix = useHygieneFix();
-  // `null`: todos os arquivos da verificação marcados (o padrão).
+  // `null`: o padrão, com tudo marcado menos os mundos e as capturas de tela.
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
   const [addControls, setAddControls] = useState(true);
   const [imported, setImported] = useState<PackId | null>(null);
@@ -79,7 +80,9 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
     body = <PreviewError error={preview.error} action={chooseOther} />;
   } else {
     const data = preview.data;
-    const selected = chosen ?? new Set(data.hygiene.map((item) => item.path));
+    const selected =
+      chosen ??
+      new Set(data.hygiene.filter((item) => !startsUnchecked(item)).map((item) => item.path));
     const readOnly = data.readOnlyReason !== null;
     const canClean = !readOnly && data.hygiene.length > 0;
 
@@ -186,7 +189,9 @@ export function OpenPackDialog({ path, onClose, returnFocusTo }: OpenPackDialogP
         >
           {busy
             ? t('abrir.higiene.limpando')
-            : t('abrir.higiene.limparEAbrir', { count: selected.size })}
+            : selected.size === 0
+              ? t('abrir.higiene.limpar')
+              : t('abrir.higiene.limparEAbrir', { count: selected.size })}
         </Button>
       </>
     ) : (
