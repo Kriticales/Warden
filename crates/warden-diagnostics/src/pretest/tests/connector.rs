@@ -256,3 +256,167 @@ fn incompatibilidade_de_mod_fabric_confere_a_nativa() {
         );
     }
 }
+
+/// A Fabric API original, do Fabric, que o Connector descarta: os jars reais das duas versões.
+fn packs_with_original() -> [(PackContext, PackItem, PackItem, PackItem); 2] {
+    let [neoforge, forge] = packs();
+    [
+        (
+            neoforge.0,
+            neoforge.1,
+            neoforge.2,
+            corpus("fabric-1.21.1-fabric-api"),
+        ),
+        (
+            forge.0,
+            forge.1,
+            forge.2,
+            corpus("fabric-1.20.1-fabric-api"),
+        ),
+    ]
+}
+
+fn paths(findings: &[Finding]) -> Vec<crate::ItemRef> {
+    findings
+        .iter()
+        .flat_map(|finding| finding.items().to_vec())
+        .collect()
+}
+
+fn reference(item: &PackItem) -> crate::ItemRef {
+    crate::ItemRef::Metafile {
+        path: item.path.clone(),
+    }
+}
+
+fn adds_forgified() -> impl Fn(&crate::SuggestedFix) -> bool {
+    |fix| {
+        matches!(fix, crate::SuggestedFix::AddDependency { mod_id, .. }
+            if mod_id == "forgified-fabric-api")
+    }
+}
+
+/// A original não atende os mods Fabric: ela é acusada, a falta continua, e as duas correções
+/// levam à Forgified.
+#[test]
+fn fabric_api_original_sem_a_forgified_e_acusada_e_nao_atende() {
+    for (pack, connector, _, original) in packs_with_original() {
+        let user = fabric_mod(&pack);
+        let items = vec![user.clone(), connector, original.clone()];
+        let loader = found(pack.clone(), items.clone(), "E_LOADER");
+        assert_eq!(paths(&loader), [reference(&original)], "{loader:?}");
+        assert_eq!(
+            loader[0].title_key(),
+            "diagnostico.achados.fabricApiOriginal"
+        );
+        assert!(loader[0].fixes().iter().any(adds_forgified()));
+        assert!(
+            loader[0]
+                .fixes()
+                .contains(&crate::SuggestedFix::RemoveItem {
+                    item: reference(&original)
+                })
+        );
+        let missing = found(pack, items, "E_MISSING_DEP");
+        assert_eq!(paths(&missing), [reference(&user)], "{missing:?}");
+        assert!(missing[0].fixes().iter().any(adds_forgified()));
+    }
+}
+
+/// Com a Forgified no pack, basta remover a original.
+#[test]
+fn fabric_api_original_com_a_forgified_so_pede_para_remover() {
+    for (pack, connector, forgified, original) in packs_with_original() {
+        let items = vec![fabric_mod(&pack), connector, original.clone(), forgified];
+        let loader = found(pack.clone(), items.clone(), "E_LOADER");
+        assert_eq!(paths(&loader), [reference(&original)], "{loader:?}");
+        assert_eq!(
+            loader[0].fixes(),
+            [crate::SuggestedFix::RemoveItem {
+                item: reference(&original)
+            }]
+        );
+        let missing = found(pack, items, "E_MISSING_DEP");
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}
+
+/// Um mod Fabric que embute a original não é de outro loader, e a cópia não atende ninguém (nem o
+/// que vem dentro dela). Um módulo que ele embute direto o Connector carrega.
+#[test]
+fn fabric_api_original_embutida_nao_e_acusada_nem_atende() {
+    for (pack, connector, _, original) in packs_with_original() {
+        let nested = |path: &str, item: PackItem| warden_jarmeta::NestedJar {
+            path: path.into(),
+            declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+            jarjar: None,
+            metadata: item.jar.map(Box::new),
+        };
+        let mut host = item("anfitriao", Loader::Fabric);
+        let jars = &mut host.jar.as_mut().unwrap().nested;
+        jars.push(nested("META-INF/jars/fabric-api.jar", original));
+        jars.push(nested(
+            "META-INF/jars/modulo.jar",
+            item("fabric-modulo-v1", Loader::Fabric),
+        ));
+        let items = vec![
+            host,
+            connector,
+            relating("completo", "fabric-api", "required", "*"),
+            relating("base", "fabric-api-base", "required", "*"),
+            relating("modular", "fabric-modulo-v1", "required", "*"),
+        ];
+        let loader = found(pack.clone(), items.clone(), "E_LOADER");
+        assert!(loader.is_empty(), "{loader:?}");
+        let missing = found(pack, items.clone(), "E_MISSING_DEP");
+        assert_eq!(
+            paths(&missing),
+            [reference(&items[2]), reference(&items[3])],
+            "{missing:?}"
+        );
+    }
+}
+
+/// Antes de baixar os jars, a original é reconhecida pelo projeto na loja; e, com o jar, as duas
+/// provas ficam num achado só.
+#[test]
+fn fabric_api_original_pela_loja() {
+    for (source, project) in [
+        (Source::Modrinth, "P7dR8mSH"),
+        (Source::CurseForge, "306612"),
+    ] {
+        let mut original = corpus("fabric-1.21.1-fabric-api");
+        let mut api = api_item("fabric-api", vec![Loader::Fabric], "1.21.1").api;
+        if let Some(api) = &mut api {
+            api.source = source;
+            api.project_id = project.into();
+        }
+        original.api = api;
+        let connector = connector_from_store(Source::Modrinth, "u58R1TMW", Loader::NeoForge);
+        let items = vec![original.clone(), connector];
+        for (pass, evidence) in [(Pass::Quick, 1), (Pass::Complete, 2)] {
+            let input = Input {
+                pack: neoforge_1211(),
+                items: items.clone(),
+                pass,
+            };
+            let mut loader = analyze(&input).unwrap();
+            loader.retain(|finding| finding.rule().as_str() == "E_LOADER");
+            assert_eq!(paths(&loader), [reference(&original)], "{loader:?}");
+            assert_eq!(loader[0].evidence().len(), evidence, "{loader:?}");
+        }
+    }
+}
+
+/// Num pack Fabric, a original é a certa.
+#[test]
+fn fabric_api_original_num_pack_fabric_atende() {
+    let mut pack = neoforge_1211();
+    pack.loader = Loader::Fabric;
+    pack.loader_version = "0.16.14".into();
+    let items = vec![fabric_mod(&pack), corpus("fabric-1.21.1-fabric-api")];
+    for rule in ["E_LOADER", "E_MISSING_DEP"] {
+        let findings = found(pack.clone(), items.clone(), rule);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+}

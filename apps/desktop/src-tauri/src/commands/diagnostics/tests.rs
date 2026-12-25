@@ -1069,6 +1069,11 @@ async fn adicionar_dependencia_acha_o_projeto_pelo_id_do_mod() {
             name: "Sodium".into(),
         }
     );
+    // Os projetos da CurseForge são números: um id de mod num achado dela é procurado no Modrinth.
+    assert_eq!(
+        find_dependency(&state, "sodium", Some(SourceId::Curseforge)).await,
+        Some(found)
+    );
     assert!(find_dependency(&state, "nao_existe", None).await.is_none());
     assert!(find_dependency(&state, "  ", None).await.is_none());
 }

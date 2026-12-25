@@ -9,7 +9,10 @@ use warden_jarmeta::{
 use warden_packwiz::Side;
 
 use crate::Result;
-use crate::graph::{builtin, connector_key, runs_through_connector};
+use crate::graph::{
+    FABRIC_API, builtin, connector_key, normalize_id, original_fabric_api, runs_through_connector,
+    walk_kept,
+};
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
@@ -91,6 +94,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
         &input.pack.loader_version,
     );
     let connector = has_connector(input);
+    let forgified = has_forgified(input);
 
     for item in &input.items {
         if let Some(hash) = item.file_hash.as_deref().filter(|s| !s.is_empty())
@@ -104,6 +108,9 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                 installed_ev(other, format!("hash dos bytes: {hash}")),
                 installed_ev(item, format!("hash dos bytes: {hash}")),
             ));
+        }
+        if connector {
+            findings.extend(original_fabric_api_finding(input, item, forgified));
         }
         if let Some(api) = &item.api {
             let source = source_key(api.source);
@@ -422,12 +429,20 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     item,
                 ));
             }
-            if !fabric_only || connector {
+            // O que não carrega não fornece nada nem tem o que conferir: o mod Fabric sem o
+            // Connector e, com ele, a Fabric API original.
+            let discarded = mods
+                .iter()
+                .any(|m| original_fabric_api(input.pack.loader, m));
+            if !(fabric_only && !connector || discarded) {
                 findings.extend(environment_finding(item, &mods));
                 let mut local_ids = HashSet::new();
                 // O primeiro de `walk` é o próprio jar; um invólucro (Connector, Kotlin for Forge)
                 // já devolve ali os mods do embutido.
-                for (index, (_, nested)) in jar.walk().into_iter().enumerate() {
+                for (index, (_, nested, kept)) in walk_kept(input.pack.loader, jar).enumerate() {
+                    if !kept {
+                        continue;
+                    }
                     for meta in nested.effective_mods_for_loader(input.pack.loader) {
                         if runs_through_connector(input.pack.loader, meta) && !connector {
                             continue;
@@ -842,7 +857,13 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
             DependencyKind::Required if owners.is_empty() => out.push(
                 single("E_MISSING_DEP", Severity::Error, m.item, evidence).with_fix(
                     SuggestedFix::AddDependency {
-                        mod_id: dep.id.clone(),
+                        mod_id: if runs_through_connector(input.pack.loader, meta)
+                            && connector_key(&dep.id) == FABRIC_API
+                        {
+                            FORGIFIED_SLUG.to_owned()
+                        } else {
+                            dep.id.clone()
+                        },
                         version_range: Some(format!("{:?}", dep.range)),
                     },
                 ),
@@ -997,11 +1018,6 @@ fn has_connector(input: &Input) -> bool {
         return false;
     }
     input.items.iter().any(|item| {
-        let by_project = item.api.as_ref().is_some_and(|api| {
-            CONNECTOR_PROJECTS
-                .iter()
-                .any(|(source, id)| *source == api.source && *id == api.project_id)
-        });
         let by_jar = || {
             input.pass == Pass::Complete
                 && item.jar.as_ref().is_some_and(|jar| {
@@ -1010,8 +1026,91 @@ fn has_connector(input: &Input) -> bool {
                         .any(|meta| CONNECTOR_IDS.contains(&meta.id.as_str()))
                 })
         };
-        by_project || by_jar()
+        is_project(item, CONNECTOR_PROJECTS) || by_jar()
     })
+}
+
+/// O projeto da Fabric API original em cada loja.
+const FABRIC_API_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "P7dR8mSH"),
+    (crate::Source::CurseForge, "306612"),
+];
+
+/// O projeto da Forgified Fabric API em cada loja.
+const FORGIFIED_PROJECTS: &[(crate::Source, &str)] = &[
+    (crate::Source::Modrinth, "Aqlf1Shp"),
+    (crate::Source::CurseForge, "889079"),
+];
+
+/// O endereço da Forgified no Modrinth, por onde "Adicionar dependência" a encontra. O id do mod
+/// (`fabric_api`) levaria à original.
+const FORGIFIED_SLUG: &str = "forgified-fabric-api";
+
+/// Título do `E_LOADER` da Fabric API original num pack com o Sinytra Connector.
+const ORIGINAL_FABRIC_API_TITLE: &str = "diagnostico.achados.fabricApiOriginal";
+
+/// O item é um destes projetos na loja de onde veio.
+fn is_project(item: &PackItem, projects: &[(crate::Source, &str)]) -> bool {
+    item.api.as_ref().is_some_and(|api| {
+        projects
+            .iter()
+            .any(|(source, id)| *source == api.source && *id == api.project_id)
+    })
+}
+
+/// O pack já tem a Forgified Fabric API, pelo projeto da loja ou por um jar.
+fn has_forgified(input: &Input) -> bool {
+    let loader = input.pack.loader;
+    input.items.iter().any(|item| {
+        is_project(item, FORGIFIED_PROJECTS)
+            || input.pass == Pass::Complete
+                && item.jar.as_ref().is_some_and(|jar| {
+                    jar.walk().iter().any(|(_, nested)| {
+                        nested.mods_for_loader(loader).iter().any(|meta| {
+                            normalize_id(&meta.id) == FABRIC_API
+                                && !original_fabric_api(loader, meta)
+                        })
+                    })
+                })
+    })
+}
+
+/// A Fabric API original num pack com o Sinytra Connector, que nunca a carrega: reconhecida pelo
+/// projeto da loja e, depois de baixar os jars, pelo mod do próprio jar. O mod Fabric que a traz
+/// embutida carrega normalmente.
+fn original_fabric_api_finding(input: &Input, item: &PackItem, forgified: bool) -> Option<Finding> {
+    let loader = input.pack.loader;
+    let by_store = is_project(item, FABRIC_API_PROJECTS).then(|| api_ev(item, "project_id"));
+    let by_jar = item
+        .jar
+        .as_ref()
+        .filter(|_| input.pass == Pass::Complete)
+        .and_then(|jar| {
+            jar.mods_for_loader(loader)
+                .into_iter()
+                .find(|meta| original_fabric_api(loader, meta))
+        })
+        .map(|meta| jar_ev(item, meta.source.path(), format!("id = {}", meta.id)));
+    let mut evidence = by_store.into_iter().chain(by_jar);
+    let mut finding = Finding::new(
+        code("E_LOADER"),
+        Severity::Error,
+        ORIGINAL_FABRIC_API_TITLE,
+        evidence.next()?,
+    )
+    .with_item(item_ref(item));
+    for more in evidence {
+        finding = finding.with_evidence(more);
+    }
+    if !forgified {
+        finding = finding.with_fix(SuggestedFix::AddDependency {
+            mod_id: FORGIFIED_SLUG.to_owned(),
+            version_range: None,
+        });
+    }
+    Some(finding.with_fix(SuggestedFix::RemoveItem {
+        item: item_ref(item),
+    }))
 }
 
 /// `connector`: o pack traz o Sinytra Connector, que carrega os mods Fabric ([`has_connector`]).

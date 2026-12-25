@@ -291,6 +291,104 @@ fn mod_fabric_no_neoforge_que_pede_a_fabric_api_pelo_nome_antigo() {
     assert_eq!(old.depends_on[0].providers[0].mod_id, "fabric_api");
 }
 
+/// O Connector descarta a Fabric API original: ela não atende ninguém, nem pelos módulos dela, nem
+/// pela relação da loja. Quem atende é a Forgified.
+#[test]
+fn fabric_api_original_no_neoforge_nao_atende_ninguem() {
+    let module = fabric_item("fabric-api-base", &["fabric-outro-modulo"]);
+    let mut original = fabric_item("fabric-api", &[]);
+    original
+        .jar
+        .as_mut()
+        .unwrap()
+        .nested
+        .push(warden_jarmeta::NestedJar {
+            path: "META-INF/jars/fabric-api-base.jar".into(),
+            declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+            jarjar: None,
+            metadata: module.jar.map(Box::new),
+        });
+    let mut host = fabric_item("host", &[]);
+    host.jar
+        .as_mut()
+        .unwrap()
+        .nested
+        .push(warden_jarmeta::NestedJar {
+            path: "META-INF/jars/fabric-api.jar".into(),
+            declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+            jarjar: None,
+            metadata: original.jar.clone().map(Box::new),
+        });
+    let mut user = fabric_item("continuity", &["fabric-api", "fabric-api-base"]);
+    user.api_required.push(path("fabric-api"));
+
+    let items = vec![original, host, user];
+    let alone = Graph::build(&input(items.clone()));
+    let continuity = alone.dependents(&[path("continuity")]).unwrap();
+    let states: Vec<_> = continuity.depends_on.iter().map(|d| d.state).collect();
+    assert_eq!(states, [DependsOnState::Missing; 2], "{continuity:?}");
+    for unused in ["fabric-api", "host"] {
+        let report = alone.dependents(&[path(unused)]).unwrap();
+        assert!(affected_names(&report).is_empty(), "{unused}: {report:?}");
+        // O que um módulo descartado pede não falta a ninguém.
+        assert!(report.depends_on.is_empty(), "{unused}: {report:?}");
+    }
+
+    let mut with_forgified = items.clone();
+    with_forgified.push(item("fabric_api", &[]));
+    let graph = Graph::build(&input(with_forgified));
+    let continuity = graph.dependents(&[path("continuity")]).unwrap();
+    let providers: Vec<_> = continuity.depends_on[0]
+        .providers
+        .iter()
+        .map(|provider| provider.mod_id.as_str())
+        .collect();
+    assert_eq!(providers, ["fabric_api"]);
+
+    // Num pack Fabric, a original atende.
+    let mut fabric = input(items);
+    fabric.loader = Loader::Fabric;
+    let graph = Graph::build(&fabric);
+    let continuity = graph.dependents(&[path("continuity")]).unwrap();
+    assert!(
+        continuity
+            .depends_on
+            .iter()
+            .all(|d| d.state == DependsOnState::InPack)
+    );
+}
+
+/// O módulo que vem dentro da original descartada não esconde a cópia que o mesmo mod traz por
+/// outro caminho, que o Connector carrega.
+#[test]
+fn modulo_da_fabric_api_por_fora_da_original_atende() {
+    let nest = |parent: &mut GraphItem, child: GraphItem| {
+        parent
+            .jar
+            .as_mut()
+            .unwrap()
+            .nested
+            .push(warden_jarmeta::NestedJar {
+                path: format!("META-INF/jars/{}.jar", child.name),
+                declared_by: warden_jarmeta::DescriptorKind::FabricModJson,
+                jarjar: None,
+                metadata: child.jar.map(Box::new),
+            });
+    };
+    let mut host = fabric_item("host", &[]);
+    for carrier in ["fabric-api", "lib"] {
+        let mut carrier = fabric_item(carrier, &[]);
+        nest(&mut carrier, fabric_item("fabric-api-base", &[]));
+        nest(&mut host, carrier);
+    }
+    let graph = Graph::build(&input(vec![
+        host,
+        fabric_item("user", &["fabric-api-base"]),
+    ]));
+    let user = graph.dependents(&[path("user")]).unwrap();
+    assert_eq!(user.depends_on[0].state, DependsOnState::InPack);
+}
+
 /// Fora do Connector, `-` e `_` fazem ids diferentes: num pack Fabric e entre mods nativos.
 #[test]
 fn id_parecido_so_vale_para_pedido_de_mod_fabric_no_forge_ou_neoforge() {

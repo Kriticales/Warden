@@ -375,6 +375,11 @@ export const diagnostico = {
       titulo: 'O nome do arquivo {{file}} não é aceito pelo Forge',
       texto: 'Renomeie o arquivo (sem espaços nem caracteres especiais) ou baixe-o de novo.',
     },
+    fabricApiOriginal: {
+      titulo: '{{nome}} não funciona com o Sinytra Connector',
+      texto:
+        'O Connector ignora a Fabric API original, e os mods Fabric que precisam dela ficam sem ela. Remova-a e use a Forgified Fabric API no lugar.',
+    },
     jarDeOutroLoader: {
       titulo: '{{file}} é para outro loader',
       texto:

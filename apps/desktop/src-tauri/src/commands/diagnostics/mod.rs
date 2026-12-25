@@ -351,8 +351,10 @@ async fn find_dependency(
     if mod_id.is_empty() {
         return None;
     }
-    if source == Some(SourceId::Curseforge) {
-        let id: u64 = mod_id.parse().ok()?;
+    // Os projetos da CurseForge são números; um id de mod num achado dela é procurado no Modrinth.
+    if source == Some(SourceId::Curseforge)
+        && let Ok(id) = mod_id.parse::<u64>()
+    {
         let client = crate::commands::inventory::curseforge(state).ok()?;
         return match client.project(id, None).await {
             Ok(project) => Some(DependencyCandidate {

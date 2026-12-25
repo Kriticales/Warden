@@ -55,6 +55,15 @@ describe('frases dos achados', () => {
     expect(findingTitle(partial)).toBe('O jogo travou: ?');
   });
 
+  it('a Fabric API original com o Connector tem frase própria, que aponta a Forgified', () => {
+    const original = makeEntry(
+      { rule: 'E_LOADER', titleKey: 'diagnostico.achados.fabricApiOriginal' },
+      [{ path: 'mods/fabric-api.pw.toml', name: 'Fabric API' }],
+    );
+    expect(findingTitle(original)).toBe('Fabric API não funciona com o Sinytra Connector');
+    expect(findingText(original)).toContain('use a Forgified Fabric API no lugar');
+  });
+
   it('textos das correções e quando valem', () => {
     expect(fixLabel(MISSING_DEP, firstFix(MISSING_DEP))).toBe('Adicionar Sodium');
     expect(fixLabel(WRONG_SIDE, firstFix(WRONG_SIDE))).toBe('Mudar lado para Só cliente');
