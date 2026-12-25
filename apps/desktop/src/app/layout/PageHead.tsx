@@ -1,7 +1,8 @@
 /**
  * Cabeçalho de página (DESIGN-SYSTEM §5; ADR-0160), numa faixa só: título curto em pixel, o
  * resumo do que há ali na mesma linha e as ações à direita. Sem espaço, o resumo é cortado com
- * reticências e as ações descem de linha; nenhuma ação some. O título recebe o foco quando a tela muda (`data-page-title`).
+ * reticências e as ações descem de linha; nenhuma ação some. O título recebe o foco quando a tela
+ * muda (`data-page-title`).
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 

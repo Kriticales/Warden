@@ -129,7 +129,7 @@ Escala (desktop denso, base 14 px):
 | Token | Tamanho / altura | Uso |
 |---|---|---|
 | `2xs` | 11/14 | Selos em caixa alta (`ERRO`, `AVISO`) e rótulos de seção do bloco da IA |
-| `xs` | 12/16 | Metadados, legendas, descrição do menu |
+| `xs` | 12/16 | Metadados, legendas |
 | `sm` | 13/18 | Tabelas, descrições, texto de ajuda |
 | `base` | 14/20 | Corpo do app |
 | `md` | 16/22 | Itens do menu de seções e grupos (pixel) |
@@ -408,7 +408,7 @@ Feita com a skill `design:design-critique` sobre capturas reais das telas, com q
 
 ### 8.2 O que ficou de propósito
 
-- **Originalidade.** Nenhum hero, nenhum botão Jogar gigante embaixo, nenhuma arte de mundo atrás do conteúdo, nenhum trilho só de ícones: a organização é de ferramenta (cabeçalho fixo + menu com descrições + tabelas). O que é “de Minecraft” está nos detalhes feitos sob medida: fonte pixel com sombra dura, degrau de pixel, chanfro de bloco, slot afundado no item ativo, camada de sculk na borda do cabeçalho, antenas no Testar, progresso em blocos, radio e visto em pixel. O Testar grande no canto superior direito lembra um botão Jogar de launcher, mas é exigência da estrutura e tem forma própria (antenas, pulso de sensor, estados de teste).
+- **Originalidade.** Nenhum hero, nenhum botão Jogar gigante embaixo, nenhuma arte de mundo atrás do conteúdo, nenhum trilho só de ícones: a organização é de ferramenta (cabeçalho fixo + menu com nomes e contadores + tabelas). O que é “de Minecraft” está nos detalhes feitos sob medida: fonte pixel com sombra dura, degrau de pixel, chanfro de bloco, slot afundado no item ativo, camada de sculk na borda do cabeçalho, antenas no Testar, progresso em blocos, radio e visto em pixel. O Testar grande no canto superior direito lembra um botão Jogar de launcher, mas é exigência da estrutura e tem forma própria (antenas, pulso de sensor, estados de teste).
 - **“Cara de IA”.** Sem gradientes, sem vidro fosco, sem cartões iguais em grade, sem emojis, sem cantos arredondados, sem textos de marketing. O brilho existe em quatro lugares, todos com significado: Testar pronto, seção atual, item selecionado e progresso.
 - **“Editar informações” como ícone de lápis** ao lado do nome do pack, com tooltip: em 1024 px não cabe o texto sem empurrar o Testar. Ver §10.
 
