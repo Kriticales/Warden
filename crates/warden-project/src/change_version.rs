@@ -14,12 +14,17 @@
 //! Funciona com o Modrinth e a CurseForge pelas mesmas fontes do "Adicionar"
 //! ([`crate::add::AddSource`]): as versões compatíveis, as versões pelos IDs e o metafile que o
 //! packwiz escreveria. Arquivo local e link direto não têm versões para escolher.
+//!
+//! Quem segura a trava do pack não a leva para a rede (ADR-0078): cada passo é a soma de uma etapa
+//! só de disco ([`read_item`], [`read_change`]), uma só de rede ([`options_of`], [`plan_of`],
+//! [`fetch_change`]) e, na gravação, outra só de disco ([`write_change`]).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use serde::Serialize;
 use warden_core::CancellationToken;
+use warden_packwiz::Metafile;
 use warden_packwiz_cli::Packwiz;
 
 use crate::add::{
@@ -114,12 +119,23 @@ pub struct VersionChanged {
     pub downgrade: bool,
 }
 
+/// O que a troca usa do pack, lido antes das consultas.
+#[derive(Debug, Clone)]
+pub struct ItemBase {
+    item: InventoryItem,
+    source: SourceId,
+    project_id: String,
+    target: PackTarget,
+    /// Os itens da mesma fonte: projeto → nome.
+    in_pack: HashMap<String, String>,
+}
+
 /// O item, a fonte dele e o projeto na fonte.
 struct Subject<'a> {
-    item: InventoryItem,
+    item: &'a InventoryItem,
+    target: &'a PackTarget,
     source: &'a dyn AddSource,
     project: SourceProject,
-    target: PackTarget,
 }
 
 fn not_changeable(path: &str) -> Error {
@@ -138,42 +154,92 @@ fn source_of(item: &InventoryItem) -> Option<SourceId> {
     }
 }
 
-async fn subject<'a>(
-    root: &Path,
-    scan: &Scan,
-    sources: &'a AddSources,
-    path: &str,
-    cancel: &CancellationToken,
-) -> Result<Subject<'a>> {
+/// Lê do pack o que [`options_of`] e [`plan_of`] usam: só disco.
+///
+/// Erros: [`Code::ItemNotFound`] (caminho fora do inventário) e [`Code::InvalidInput`] (arquivo
+/// local, link direto ou item inválido).
+pub fn read_item(root: &Path, path: &str) -> Result<ItemBase> {
+    item_base(root, &scan(root)?, path)
+}
+
+/// Lê do pack o que [`fetch_change`] usa: só disco. Os erros são os de [`read_item`],
+/// [`Code::InvalidPack`] (índice ilegível) e [`Code::PackChangedExternally`]: o item já não está em
+/// `expected_current_id`, a versão que o diálogo mostrou.
+pub fn read_change(root: &Path, path: &str, expected_current_id: Option<&str>) -> Result<ItemBase> {
+    let base = item_base(root, &readable_scan(root)?, path)?;
+    if base.item.source_version_id.as_deref() != expected_current_id {
+        return Err(Error::new(
+            Code::PackChangedExternally,
+            format!(
+                "{} mudou depois de abrir \"Trocar de versão\"",
+                base.item.path
+            ),
+        )
+        .param("path", &base.item.path));
+    }
+    Ok(base)
+}
+
+/// O pack com o índice legível, que a gravação exige.
+fn readable_scan(root: &Path) -> Result<Scan> {
+    let scan = scan(root)?;
+    match &scan.inventory.index_error {
+        Some(error) => Err(Error::new(Code::InvalidPack, error.clone())),
+        None => Ok(scan),
+    }
+}
+
+fn item_base(root: &Path, scan: &Scan, path: &str) -> Result<ItemBase> {
     let item = scan.require(path)?.clone();
-    let source_id = source_of(&item)
+    let source = source_of(&item)
         .filter(|_| item.state == ItemState::Ok)
         .ok_or_else(|| not_changeable(path))?;
     let project_id = item
         .project_id
         .clone()
         .ok_or_else(|| not_changeable(path))?;
+    let in_pack = scan
+        .inventory
+        .items
+        .iter()
+        .filter(|other| other.source == item.source && other.state == ItemState::Ok)
+        .filter_map(|other| Some((other.project_id.clone()?, other.name.clone())))
+        .collect();
+    Ok(ItemBase {
+        target: PackTarget::read(root)?,
+        item,
+        source,
+        project_id,
+        in_pack,
+    })
+}
+
+async fn subject<'a>(
+    base: &'a ItemBase,
+    sources: &'a AddSources,
+    cancel: &CancellationToken,
+) -> Result<Subject<'a>> {
     let source = sources
-        .get(source_id)
-        .ok_or_else(|| crate::add::source_off(source_id))?;
+        .get(base.source)
+        .ok_or_else(|| crate::add::source_off(base.source))?;
     let project = source
-        .projects(std::slice::from_ref(&project_id), cancel)
+        .projects(std::slice::from_ref(&base.project_id), cancel)
         .await?
         .into_iter()
         .next()
         .ok_or_else(|| {
+            let path = &base.item.path;
             Error::new(
                 Code::ItemNotFound,
-                format!("{path}: o projeto não está mais na {}", source_id.label()),
+                format!("{path}: o projeto não está mais na {}", base.source.label()),
             )
             .param("path", path)
         })?;
-    let target = PackTarget::read(root)?;
     Ok(Subject {
-        item,
+        item: &base.item,
+        target: &base.target,
         source,
         project,
-        target,
     })
 }
 
@@ -238,12 +304,20 @@ pub async fn options(
     path: &str,
     cancel: &CancellationToken,
 ) -> Result<ChangeVersionOptions> {
-    let scan = scan(root)?;
-    let subject = subject(root, &scan, sources, path, cancel).await?;
+    options_of(&read_item(root, path)?, sources, cancel).await
+}
+
+/// As consultas de [`options`]: só rede.
+pub async fn options_of(
+    base: &ItemBase,
+    sources: &AddSources,
+    cancel: &CancellationToken,
+) -> Result<ChangeVersionOptions> {
+    let subject = subject(base, sources, cancel).await?;
     let kind = subject.project.kind;
     let versions = subject
         .source
-        .compatible_versions(&subject.project, &subject.target, cancel)
+        .compatible_versions(&subject.project, subject.target, cancel)
         .await?;
     let installed = installed(&subject, cancel).await;
     let installed_ref = installed.as_ref().or_else(|| {
@@ -251,13 +325,13 @@ pub async fn options(
         versions.iter().find(|version| version.id == id)
     });
     let current_incompatible =
-        installed_ref.is_some_and(|version| !version.compatible(kind, &subject.target));
+        installed_ref.is_some_and(|version| !version.compatible(kind, subject.target));
     Ok(ChangeVersionOptions {
         path: subject.item.path.clone(),
         name: subject.item.name.clone(),
         source: subject.project.source,
         current_id: subject.item.source_version_id.clone(),
-        current: readable_current(&subject.item, installed_ref),
+        current: readable_current(subject.item, installed_ref),
         current_incompatible,
         pinned: subject.item.pinned,
         versions: versions
@@ -294,7 +368,7 @@ async fn wanted(
         .ok_or_else(invalid)?;
     if version.project_id != subject.project.id
         || version.file.is_none()
-        || !version.compatible(subject.project.kind, &subject.target)
+        || !version.compatible(subject.project.kind, subject.target)
     {
         return Err(invalid());
     }
@@ -312,21 +386,22 @@ pub async fn plan(
     version_id: &str,
     cancel: &CancellationToken,
 ) -> Result<ChangeVersionPlan> {
-    let scan = scan(root)?;
-    let subject = subject(root, &scan, sources, path, cancel).await?;
+    plan_of(&read_item(root, path)?, sources, version_id, cancel).await
+}
+
+/// As consultas de [`plan`]: só rede.
+pub async fn plan_of(
+    base: &ItemBase,
+    sources: &AddSources,
+    version_id: &str,
+    cancel: &CancellationToken,
+) -> Result<ChangeVersionPlan> {
+    let subject = subject(base, sources, cancel).await?;
     let version = wanted(&subject, version_id, cancel).await?;
     let installed = installed(&subject, cancel).await;
     let to = choice(&version, installed.as_ref());
     let same = subject.item.source_version_id.as_deref() == Some(version.id.as_str());
 
-    // Itens do pack da mesma fonte, pelo projeto.
-    let in_pack: HashMap<&str, &InventoryItem> = scan
-        .inventory
-        .items
-        .iter()
-        .filter(|item| item.source == subject.item.source && item.state == ItemState::Ok)
-        .filter_map(|item| Some((item.project_id.as_deref()?, item)))
-        .collect();
     let mut missing: BTreeSet<String> = BTreeSet::new();
     let mut conflicts: Vec<NewConflict> = Vec::new();
     for dependency in &version.dependencies {
@@ -337,14 +412,14 @@ pub async fn plan(
             continue;
         }
         match dependency.kind {
-            DependencyKind::Required if !in_pack.contains_key(project) => {
+            DependencyKind::Required if !base.in_pack.contains_key(project) => {
                 missing.insert(project.to_owned());
             }
             DependencyKind::Incompatible => {
-                if let Some(other) = in_pack.get(project) {
+                if let Some(other) = base.in_pack.get(project) {
                     let conflict = NewConflict {
                         item: subject.item.name.clone(),
-                        with: other.name.clone(),
+                        with: other.clone(),
                     };
                     if !conflicts.contains(&conflict) {
                         conflicts.push(conflict);
@@ -382,7 +457,7 @@ pub async fn plan(
     Ok(ChangeVersionPlan {
         path: subject.item.path.clone(),
         name: subject.item.name.clone(),
-        current: readable_current(&subject.item, installed.as_ref()),
+        current: readable_current(subject.item, installed.as_ref()),
         downgrade: to.older,
         to,
         same,
@@ -395,7 +470,12 @@ pub async fn plan(
 /// opcional, fixar e nome ficam como estavam) e o índice é atualizado numa transação.
 ///
 /// `expected_current_id` é a versão instalada que o diálogo mostrou: se o item mudou depois,
-/// nada é gravado ([`Code::PackChangedExternally`]). Escolher a versão instalada não grava nada.
+/// nada é consultado nem gravado ([`Code::PackChangedExternally`]). Se o que a troca usou mudou
+/// durante as consultas, nada é gravado ([`Code::PackChangedMeanwhile`]). Escolher a versão
+/// instalada não grava nada.
+///
+/// São as três etapas em sequência ([`read_change`], [`fetch_change`] e [`write_change`]); quem
+/// segura a trava do pack chama uma por uma e a solta durante a rede (ADR-0078).
 pub async fn apply(
     root: &Path,
     sources: &AddSources,
@@ -405,54 +485,153 @@ pub async fn apply(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<VersionChanged> {
-    let scan = scan(root)?;
-    if let Some(error) = &scan.inventory.index_error {
-        return Err(Error::new(Code::InvalidPack, error.clone()));
-    }
-    let subject = subject(root, &scan, sources, path, cancel).await?;
-    if subject.item.source_version_id.as_deref() != expected_current_id {
-        return Err(Error::new(
-            Code::PackChangedExternally,
-            format!(
-                "{} mudou depois de abrir \"Trocar de versão\"",
-                subject.item.path
-            ),
-        )
-        .param("path", &subject.item.path));
-    }
+    let base = read_change(root, path, expected_current_id)?;
+    let ready = fetch_change(base, sources, version_id, cancel).await?;
+    write_change(root, &ready, packwiz, cancel).await
+}
+
+/// A versão escolhida, com o item como estava antes das consultas.
+#[derive(Debug)]
+pub struct ReadyChange {
+    base: ItemBase,
+    /// Versão de antes, legível.
+    from: Option<String>,
+    /// Versão escolhida, legível.
+    to: String,
+    to_id: String,
+    downgrade: bool,
+    /// O que a fonte informa da versão (arquivo e referência). Nome, lado, fixado e opcional daqui
+    /// não valem: na gravação vêm do arquivo relido. `None`: é a versão instalada.
+    from_source: Option<Metafile>,
+}
+
+/// As consultas de [`apply`]: só rede. `base` é o item lido antes, por [`read_change`].
+pub async fn fetch_change(
+    base: ItemBase,
+    sources: &AddSources,
+    version_id: &str,
+    cancel: &CancellationToken,
+) -> Result<ReadyChange> {
+    let subject = subject(&base, sources, cancel).await?;
     let version = wanted(&subject, version_id, cancel).await?;
     let installed = installed(&subject, cancel).await;
-    let from = readable_current(&subject.item, installed.as_ref());
-    let downgrade = installed
-        .as_ref()
-        .is_some_and(|installed| installed.id != version.id && is_older(&version, installed));
-    let changed = VersionChanged {
-        path: subject.item.path.clone(),
-        name: subject.item.name.clone(),
-        from,
-        to: version.number.clone(),
-        to_id: version.id.clone(),
-        downgrade,
+    let same = subject.item.source_version_id.as_deref() == Some(version.id.as_str());
+    let from_source = if same {
+        None
+    } else {
+        Some(
+            subject
+                .source
+                .metafile(&subject.project, &version, SideChoice::Both)?,
+        )
     };
-    if subject.item.source_version_id.as_deref() == Some(version.id.as_str()) {
-        return Ok(changed);
-    }
-    let old = scan
-        .metafiles
-        .get(&subject.item.path)
-        .ok_or_else(|| not_changeable(path))?;
-    let mut metafile = subject
-        .source
-        .metafile(&subject.project, &version, SideChoice::Both)?;
-    metafile.name.clone_from(&old.name);
-    metafile.side = old.side.clone();
-    metafile.pin = old.pin;
-    metafile.option.clone_from(&old.option);
-    let mut tx = PackTransaction::new(root.to_path_buf());
-    tx.write(&subject.item.path, metafile.to_toml_string().into_bytes())?;
-    tx.commit(packwiz, cancel).await?;
-    Ok(changed)
+    Ok(ReadyChange {
+        from: readable_current(subject.item, installed.as_ref()),
+        downgrade: installed
+            .as_ref()
+            .is_some_and(|installed| installed.id != version.id && is_older(&version, installed)),
+        to: version.number,
+        to_id: version.id,
+        from_source,
+        base,
+    })
 }
+
+/// A gravação de [`apply`]: só disco ([`check_change`] e [`CheckedChange::commit`]).
+pub async fn write_change(
+    root: &Path,
+    ready: &ReadyChange,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<VersionChanged> {
+    check_change(root, ready)?.commit(packwiz, cancel).await
+}
+
+/// A troca conferida contra o pack de agora. Nada foi gravado ainda: quem precisa de um ponto de
+/// segurança o cria aqui, antes de [`CheckedChange::commit`] e com a mesma trava de escrita.
+pub struct CheckedChange {
+    /// `None`: a versão escolhida é a instalada.
+    tx: Option<PackTransaction>,
+    changed: VersionChanged,
+}
+
+impl CheckedChange {
+    /// Se não há o que gravar (a versão escolhida é a instalada).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tx.is_none()
+    }
+
+    /// Grava numa transação.
+    pub async fn commit(
+        self,
+        packwiz: &Packwiz,
+        cancel: &CancellationToken,
+    ) -> Result<VersionChanged> {
+        if let Some(tx) = self.tx {
+            tx.commit(packwiz, cancel).await?;
+        }
+        Ok(self.changed)
+    }
+}
+
+/// Relê o pack e confere o que a troca usou: se o item ainda é o mesmo, na mesma versão, e se o
+/// Minecraft e o loader não mudaram durante as consultas. Senão, [`Code::PackChangedMeanwhile`].
+pub fn check_change(root: &Path, ready: &ReadyChange) -> Result<CheckedChange> {
+    let ReadyChange { base, .. } = ready;
+    let scan = readable_scan(root)?;
+    if PackTarget::read(root)? != base.target {
+        return Err(Error::new(
+            Code::PackChangedMeanwhile,
+            "o Minecraft ou o loader do pack mudou durante a consulta",
+        ));
+    }
+    let path = &base.item.path;
+    let (item, old) = scan
+        .item(path)
+        .filter(|now| {
+            now.source == base.item.source
+                && now.project_id == base.item.project_id
+                && now.source_version_id == base.item.source_version_id
+        })
+        .and_then(|now| Some((now, scan.metafiles.get(&now.path)?)))
+        .ok_or_else(|| {
+            Error::new(
+                Code::PackChangedMeanwhile,
+                format!("{path} mudou durante a consulta"),
+            )
+            .param("path", path)
+        })?;
+    let tx = match &ready.from_source {
+        None => None,
+        Some(from_source) => {
+            let metafile = Metafile {
+                name: old.name.clone(),
+                side: old.side.clone(),
+                pin: old.pin,
+                option: old.option.clone(),
+                ..from_source.clone()
+            };
+            let mut tx = PackTransaction::new(root.to_path_buf());
+            tx.write(path, metafile.to_toml_string().into_bytes())?;
+            Some(tx)
+        }
+    };
+    Ok(CheckedChange {
+        tx,
+        changed: VersionChanged {
+            path: path.clone(),
+            name: item.name.clone(),
+            from: ready.from.clone(),
+            to: ready.to.clone(),
+            to_id: ready.to_id.clone(),
+            downgrade: ready.downgrade,
+        },
+    })
+}
+
+#[cfg(test)]
+mod race_tests;
 
 #[cfg(test)]
 mod tests {
