@@ -1130,3 +1130,183 @@ async fn configs_pessoais_nunca_viram_candidatas_ao_pack() {
     let manifest = warden_instance::Manifest::load(&lab.instance.state_dir).unwrap();
     assert!(!manifest.files.contains_key("options.txt"));
 }
+
+/// Um arquivo da instância que outro programa segura (antivírus, editor): não dá para apagá-lo ou,
+/// com [`Stuck::unreadable`], nem para lê-lo. Solto no `drop`.
+struct Stuck {
+    #[cfg(windows)]
+    _handle: fs::File,
+    #[cfg(unix)]
+    blocked: std::path::PathBuf,
+}
+
+#[cfg(windows)]
+impl Stuck {
+    /// Sem `FILE_SHARE_DELETE`; os outros ainda podem ler (`FILE_SHARE_READ`).
+    fn undeletable(path: &Path) -> Option<Self> {
+        Some(Self::open(path, 0x1))
+    }
+
+    fn unreadable(path: &Path) -> Option<Self> {
+        Some(Self::open(path, 0))
+    }
+
+    fn open(path: &Path, share: u32) -> Self {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let handle = fs::File::options()
+            .read(true)
+            .share_mode(share)
+            .open(path)
+            .unwrap();
+        Self { _handle: handle }
+    }
+}
+
+/// No Linux, o mesmo efeito vem das permissões: sem escrita na pasta, ou sem leitura no arquivo.
+/// `None` como root, que passa por cima delas.
+#[cfg(unix)]
+impl Stuck {
+    fn undeletable(path: &Path) -> Option<Self> {
+        let folder = path.parent().unwrap();
+        let stuck = Self::block(folder, 0o555);
+        let probe = folder.join("prova");
+        if fs::write(&probe, b"").is_ok() {
+            fs::remove_file(&probe).unwrap();
+            return None;
+        }
+        Some(stuck)
+    }
+
+    fn unreadable(path: &Path) -> Option<Self> {
+        let stuck = Self::block(path, 0o000);
+        fs::read(path).is_err().then_some(stuck)
+    }
+
+    fn block(path: &Path, mode: u32) -> Self {
+        Self::set_mode(path, mode);
+        Self {
+            blocked: path.to_owned(),
+        }
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Stuck {
+    fn drop(&mut self) {
+        Self::set_mode(&self.blocked, 0o755);
+    }
+}
+
+const STUCK: &str = "config/Pasta com espaço/ação-client.toml";
+
+/// instance-3: a config só reformatada que não pôde ser apagada não impede gravar a captura nem
+/// devolver as outras.
+#[tokio::test]
+async fn config_presa_nao_faz_a_captura_se_perder() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(STUCK, FORGE.replace('\n', "\r\n").as_bytes());
+    lab.play_write(
+        "config/sodium-options.json",
+        SODIUM.replace('\n', "").as_bytes(),
+    );
+    lab.play_write("kubejs/server_scripts/receitas.js", b"// mudou\n");
+    let Some(stuck) = Stuck::undeletable(&lab.game(STUCK)) else {
+        return;
+    };
+    let outcome = capture_after_exit(&lab.instance, &lab.pack, "sessao-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.restored, ["config/sodium-options.json"]);
+    assert_eq!(outcome.capture.reformatted, 2);
+    let saved = load_capture(&lab.instance.state_dir).unwrap();
+    assert_eq!(saved.as_ref(), Some(&outcome.capture));
+    assert_eq!(
+        paths(&outcome.capture),
+        [(
+            "kubejs/server_scripts/receitas.js",
+            CaptureGroup::PackConfig
+        )]
+    );
+    drop(stuck);
+    assert!(lab.game(STUCK).is_file());
+}
+
+/// instance-3: "Descartar" com um arquivo preso devolve os outros e marca a captura.
+#[tokio::test]
+async fn descartar_com_config_presa_devolve_as_outras() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(STUCK, FORGE.replace("64", "128").as_bytes());
+    lab.play_write(
+        "config/sodium-options.json",
+        SODIUM.replace("DEFAULT", "FANCY").as_bytes(),
+    );
+    lab.capture();
+    let Some(stuck) = Stuck::undeletable(&lab.game(STUCK)) else {
+        return;
+    };
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert_eq!(restored, ["config/sodium-options.json"]);
+    let saved = load_capture(&lab.instance.state_dir).unwrap().unwrap();
+    assert_eq!(saved.status, CaptureStatus::Discarded);
+    drop(stuck);
+    // A que ficou é protegida: a próxima cópia do pack pergunta antes de substituí-la.
+    assert!(lab.materialize_needs_review().await);
+}
+
+/// instance-3: o pack já foi gravado; um arquivo preso na instância não faz "Trazer" falhar nem
+/// deixa a captura pendente.
+#[tokio::test]
+async fn trazer_com_config_presa_marca_a_captura_como_resolvida() {
+    for hold in [Stuck::undeletable, Stuck::unreadable] {
+        let pack = base_pack();
+        let lab = Lab::new(&pack).await;
+        lab.baseline();
+        lab.play_write(STUCK, FORGE.replace("64", "128").as_bytes());
+        lab.play_write(
+            "config/sodium-options.json",
+            SODIUM.replace("DEFAULT", "FANCY").as_bytes(),
+        );
+        lab.play_write("kubejs/server_scripts/receitas.js", b"// mudou\n");
+        lab.capture();
+        let request = take_all(&lab, &["kubejs/server_scripts/receitas.js"]);
+        let plan = plan_apply(&lab.instance, &lab.pack, &request).unwrap();
+        lab.write_plan(&pack, &plan);
+        let Some(stuck) = hold(&lab.game(STUCK)) else {
+            return;
+        };
+        let restored = finish_apply(&lab.instance, &lab.pack, "sessao-1", &plan).unwrap();
+        drop(stuck);
+        assert_eq!(restored, ["config/sodium-options.json"]);
+        let saved = load_capture(&lab.instance.state_dir).unwrap().unwrap();
+        assert_eq!(saved.status, CaptureStatus::Applied { count: 1 });
+    }
+}
+
+/// O pedido de trazer a versão do jogo dos arquivos dados.
+fn take_all(lab: &Lab, files: &[&str]) -> CaptureApplyRequest {
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    let files = files
+        .iter()
+        .map(|path| {
+            let shown = view.files.iter().find(|file| file.file.path == *path);
+            CaptureDecision {
+                path: (*path).to_owned(),
+                resolution: CaptureResolution::Take,
+                expected_pack_sha256: shown.expect("na captura").pack_sha256.clone(),
+            }
+        })
+        .collect();
+    CaptureApplyRequest {
+        session_id: "sessao-1".into(),
+        files,
+        option_keys: Vec::new(),
+        expected_options_sha256: None,
+    }
+}

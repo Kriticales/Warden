@@ -29,7 +29,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use warden_configs::{ConfigFormat, SemanticChange, compare};
-use warden_core::{atomic_write, resolve_inside};
+use warden_core::{atomic_write, remove_file_with_retry, resolve_inside};
 use warden_packwiz::clean_path;
 
 use crate::baseline::{
@@ -576,7 +576,6 @@ pub fn capture_after_exit_with(
             .cmp(&group_rank(b.group))
             .then_with(|| a.path.cmp(&b.path))
     });
-    restore_instance(dirs, &restored)?;
     let capture = Capture {
         schema_version: CAPTURE_SCHEMA,
         session_id: session_id.to_owned(),
@@ -585,7 +584,9 @@ pub fn capture_after_exit_with(
         reformatted,
         status: CaptureStatus::Pending,
     };
+    // A lista do que mudou vem antes: devolver as reformatadas é só uma limpeza.
     save_capture(&dirs.state_dir, &capture)?;
+    let restored = restore_instance(dirs, &restored)?;
     Ok(Some(CaptureOutcome { capture, restored }))
 }
 
@@ -809,17 +810,29 @@ pub fn set_option_lines(pack: Option<&[u8]>, values: &[(String, String)], ending
 }
 
 /// Devolve à versão do pack os arquivos da instância: apaga a cópia, e a próxima cópia do
-/// pack os grava de novo.
-pub(crate) fn restore_instance(dirs: &InstanceDirs, paths: &[String]) -> Result<(), Error> {
+/// pack os grava de novo. Devolve os que foram apagados: um arquivo preso por outro programa
+/// (antivírus, editor) fica como está, com aviso no log, e a próxima cópia do pack pergunta antes
+/// de substituí-lo.
+///
+/// Erros: caminho fora da pasta do jogo.
+pub(crate) fn restore_instance(
+    dirs: &InstanceDirs,
+    paths: &[String],
+) -> Result<Vec<String>, Error> {
+    let mut restored = Vec::with_capacity(paths.len());
     for path in paths {
         let full = resolve_inside(&dirs.game_dir, path)?;
-        match fs::remove_file(&full) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::io("apagar", instance_path(path), error)),
+        match remove_file_with_retry(&full) {
+            Ok(()) => restored.push(path.clone()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => restored.push(path.clone()),
+            Err(error) => tracing::warn!(
+                %error,
+                arquivo = %instance_path(path),
+                "arquivo da instância não pôde voltar à versão do pack"
+            ),
         }
     }
-    Ok(())
+    Ok(restored)
 }
 
 /// A captura pendente desse teste, ou o erro certo.
@@ -848,7 +861,7 @@ fn managed_changes(capture: &Capture, layout: &PackLayout) -> Vec<String> {
 
 /// "Descartar": as configs do pack que mudaram na instância voltam à versão do pack no próximo
 /// teste; o resto (arquivos criados pelos mods, mundos) fica como está. Devolve os arquivos
-/// devolvidos ao pack.
+/// devolvidos ao pack; um arquivo preso por outro programa fica de fora, sem erro.
 ///
 /// Erros: [`CaptureError::NotFound`], [`CaptureError::AlreadyResolved`], disco.
 pub fn discard(
@@ -857,8 +870,8 @@ pub fn discard(
     session_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let mut capture = pending_capture(dirs, session_id)?;
-    let restored = managed_changes(&capture, &pack_layout(pack_root));
-    restore_instance(dirs, &restored)?;
+    let changed = managed_changes(&capture, &pack_layout(pack_root));
+    let restored = restore_instance(dirs, &changed)?;
     capture.status = CaptureStatus::Discarded;
     save_capture(&dirs.state_dir, &capture)?;
     Ok(restored)
@@ -1059,7 +1072,7 @@ fn instance_bytes(
 /// Depois de gravar no pack: marca a captura como resolvida e devolve à versão do pack o que
 /// ficou diferente dele na instância (configs do pack não trazidas e arquivos que passaram a
 /// ser do pack com outro conteúdo), para a próxima cópia não parar pedindo revisão. Devolve os
-/// arquivos devolvidos.
+/// arquivos devolvidos; um arquivo preso por outro programa fica de fora, sem erro.
 ///
 /// Erros: [`CaptureError::NotFound`], [`CaptureError::AlreadyResolved`], disco.
 pub fn finish_apply(
@@ -1077,7 +1090,9 @@ pub fn finish_apply(
             .filter(|path| !layout.preserved.contains(*path))
             .cloned(),
     );
-    let mut restored = Vec::new();
+    // O pack já foi gravado: daqui em diante, um arquivo que não dá para ler ou apagar fica como
+    // está, e a captura é marcada como resolvida do mesmo jeito.
+    let mut different = Vec::new();
     for path in candidates {
         let Ok(full) = resolve_inside(&dirs.game_dir, &path) else {
             continue;
@@ -1085,14 +1100,25 @@ pub fn finish_apply(
         let instance = match fs::read(&full) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(Error::io("ler", instance_path(&path), error).into()),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    arquivo = %instance_path(&path),
+                    "arquivo da instância não pôde ser comparado com o pack"
+                );
+                continue;
+            }
         };
-        let pack = read_pack_file(pack_root, &path)?;
-        if pack.as_deref() != Some(instance.as_slice()) {
-            restored.push(path);
+        match read_pack_file(pack_root, &path) {
+            Ok(pack) if pack.as_deref() == Some(instance.as_slice()) => {}
+            Ok(_) => different.push(path),
+            Err(error) => tracing::warn!(
+                %error,
+                "arquivo do pack não pôde ser comparado com a instância"
+            ),
         }
     }
-    restore_instance(dirs, &restored)?;
+    let restored = restore_instance(dirs, &different)?;
     capture.status = CaptureStatus::Applied { count: plan.count };
     save_capture(&dirs.state_dir, &capture)?;
     Ok(restored)
