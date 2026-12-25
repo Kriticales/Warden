@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { commands, events, type PackId } from '../../lib/ipc/bindings';
 import { useTauriEvent } from '../../lib/ipc/events';
 import { queryKeys } from '../../lib/ipc/keys';
-import { commandQuery, useCommandMutation } from '../../lib/ipc/query';
+import { commandQuery, useCommandMutation, type CommandMutationOptions } from '../../lib/ipc/query';
 import { unwrap } from '../../lib/ipc/result';
 import { log } from '../../lib/log';
 import { diagnosticsKeys } from '../diagnostics/api';
@@ -60,8 +60,15 @@ export function useDeleteWorlds(packId: PackId) {
   });
 }
 
-export function useRevealInstance(packId: PackId) {
-  return useCommandMutation(() => commands.instanceRevealFolder(packId));
+/**
+ * "Abrir pasta da instância de teste". O `onError` daqui é da mutation e vale mesmo que quem a
+ * chamou já tenha saído da tela (o menu ▾ fecha no clique); o de `mutate` não.
+ */
+export function useRevealInstance(
+  packId: PackId,
+  options: Pick<CommandMutationOptions<null, void>, 'onError'> = {},
+) {
+  return useCommandMutation(() => commands.instanceRevealFolder(packId), options);
 }
 
 export function useSaveSessionLog(packId: PackId) {
