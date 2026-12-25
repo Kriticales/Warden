@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use warden_core::CancellationToken;
-use warden_export::{ExportAlert, ExportErrorCode, ExportFormat, ExportSource, export, preview};
+use warden_export::{ExportAlert, ExportFormat, ExportSource, export, preview};
 use warden_packwiz::{PackManifest, read_pack};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::hygiene;
@@ -153,6 +153,7 @@ fn previa_entrega_alertas_tipados_para_a_interface() {
 fn link_simbolico_no_indice_diz_qual_e_o_atalho() {
     use std::os::unix::fs::symlink;
     use warden_core::DomainError as _;
+    use warden_export::ExportErrorCode;
 
     let temp = tempfile::tempdir().unwrap();
     let pack = temp.path().join("pack");
