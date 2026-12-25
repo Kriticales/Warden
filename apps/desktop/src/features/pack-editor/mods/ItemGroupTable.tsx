@@ -17,8 +17,11 @@ import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
 
 /** A partir de quantas linhas o grupo é virtualizado. */
 export const VIRTUALIZE_FROM = 80;
-/** Altura de uma linha (`.modrow td { height: 52px }` mais a borda). */
-export const ROW_HEIGHT = 53;
+/**
+ * Altura de uma linha comum, medida no app (`docs/DESEMPENHO.md`, CA-T06-05): o conteúdo passa dos
+ * 52 px de `.modrow td`, que valem como mínimo.
+ */
+export const ROW_HEIGHT = 57;
 /** Linhas a mais renderizadas acima e abaixo da área visível. */
 const OVERSCAN = 12;
 
