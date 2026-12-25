@@ -320,3 +320,62 @@ fn arvore_de_uma_versao_salva_para_a_exportacao() {
         Error::VersionNotFound { .. }
     ));
 }
+
+/// O que o Histórico devolve pelas versões salvas, comparado com o disco de agora.
+#[test]
+fn caminhos_guardados_em_alguma_versao() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("mods/igual.jar", b"igual");
+    pack.write("mods/mudado.jar", b"antes");
+    pack.write("mods/antigo.jar", b"primeira");
+    pack.write("mods/apagado.jar", b"apagado");
+    pack.write("config/linhas.txt", b"a\r\nb\r\n");
+    save(&repo, "1.0.0", 1).unwrap();
+    pack.write("mods/antigo.jar", b"segunda");
+    save(&repo, "1.1.0", 2).unwrap();
+    // Depois da última versão.
+    pack.write("mods/mudado.jar", b"depois");
+    pack.write("mods/antigo.jar", b"primeira");
+    pack.remove("mods/apagado.jar");
+    pack.write("mods/novo.jar", b"novo");
+    // Num commit feito por fora, sem versão: o Histórico não o mostra.
+    pack.write("mods/so-no-head.jar", b"head");
+    commit_without_version(&pack, "mods/so-no-head.jar");
+
+    let paths: Vec<String> = [
+        "mods/igual.jar",
+        "mods/mudado.jar",
+        "mods/antigo.jar",
+        "mods/apagado.jar",
+        "config/linhas.txt",
+        "mods/novo.jar",
+        "mods/so-no-head.jar",
+        "mods/nunca-existiu.jar",
+        // Uma pasta não é um arquivo guardado.
+        "mods",
+    ]
+    .map(ToOwned::to_owned)
+    .to_vec();
+    let kept: Vec<String> = repo.kept_in_versions(&paths).unwrap().into_iter().collect();
+    assert_eq!(
+        kept,
+        [
+            "config/linhas.txt",
+            "mods/antigo.jar",
+            "mods/apagado.jar",
+            "mods/igual.jar",
+        ]
+    );
+    assert!(repo.kept_in_versions(&[]).unwrap().is_empty());
+}
+
+fn commit_without_version(pack: &TestPack, path: &str) {
+    let git = raw(pack);
+    let mut index = git.index().unwrap();
+    index.add_path(std::path::Path::new(path)).unwrap();
+    let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+    let head = git.head().unwrap().peel_to_commit().unwrap();
+    let who = git2::Signature::now("Outro", "outro@example.com").unwrap();
+    git.commit(Some("HEAD"), &who, &who, "por fora", &tree, &[&head])
+        .unwrap();
+}
