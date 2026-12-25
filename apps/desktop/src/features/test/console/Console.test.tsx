@@ -67,6 +67,10 @@ function renderConsole(props: Partial<ConsoleProps> = {}) {
 
 const theLog = () => screen.getByRole('log', { name: 'Console do jogo' });
 
+/** O `seq` das linhas que estão no DOM, na ordem. */
+const shownSeqs = () =>
+  [...theLog().querySelectorAll<HTMLElement>('[data-seq]')].map((node) => Number(node.dataset.seq));
+
 /**
  * O jsdom não mede elementos (`offsetHeight` é 0). A lista virtualizada precisa da altura do
  * log (600 px nos testes) e da de cada linha medida (20 px).
@@ -237,6 +241,39 @@ describe('Console', () => {
     expect(screen.queryByText(/desde que você pausou/)).toBeNull();
     expect(screen.getByText('Ao vivo')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Pausar rolagem' })).toBeDefined();
+  });
+
+  it('no teto de 50.000 linhas, a pausa segura o texto que está na tela', () => {
+    const first = manyLines(50_000);
+    const { rerenderWith } = renderConsole({ lines: first });
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar rolagem' }));
+    const before = shownSeqs();
+    expect(before.length).toBeGreaterThan(0);
+
+    // No teto, cada lote tira do começo o mesmo tanto que entra no fim.
+    const next = [...first.slice(500), ...manyLines(500, 50_001)];
+    rerenderWith({ lines: next });
+    expect(shownSeqs()).toEqual(before);
+    expect(screen.getByText('500 linhas novas desde que você pausou.')).toBeDefined();
+
+    // Retomar volta às linhas de agora.
+    fireEvent.click(screen.getByRole('button', { name: 'Retomar rolagem' }));
+    expect(shownSeqs()[0]).toBe(501);
+  });
+
+  it('com a rolagem pausada, o filtro e a contagem valem para o trecho parado; "Copiar tudo" leva as linhas de agora', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText } });
+    const first = manyLines(3);
+    const { rerenderWith } = renderConsole({ lines: first });
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar rolagem' }));
+    rerenderWith({ lines: [...first, gameLine(4, { level: 'error' })] });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Nível das linhas' }), {
+      target: { value: 'error' },
+    });
+    expect(screen.getByText('0 de 3 linhas')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar tudo' }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Linha 4 do jogo'));
   });
 
   it('rolar para cima com a roda pausa; "Retomar rolagem" também retoma', () => {

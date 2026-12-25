@@ -4,9 +4,10 @@
  * até 50.000 linhas numa lista virtualizada; o log completo fica gravado na sessão.
  *
  * Rolagem: com o jogo aberto, acompanha o fim a cada lote até o usuário pausar (botão, rolar
- * para cima com a roda, as setas, Page Up ou Home, ou arrastar a barra). Pausado, mostra
- * quantas linhas chegaram e "Ir para o fim", que retoma. Com o jogo fechado, abre no fim e
- * não se mexe mais sozinho.
+ * para cima com a roda, as setas, Page Up ou Home, ou arrastar a barra). Pausado, a lista fica
+ * com as linhas daquele momento (no teto, cada lote descarta as mais antigas e o texto fugiria
+ * da tela), mostra quantas linhas chegaram e "Ir para o fim", que retoma. Com o jogo fechado,
+ * abre no fim e não se mexe mais sozinho.
  *
  * Com `grouped` (a sessão do teste), o seletor "Mostrar" troca a lista por "Agrupado por mod"
  * ou "Só problemas" (D-09, `console-grouped/`); o modo linha a linha continua igual.
@@ -74,6 +75,13 @@ const SHOW_OPTIONS = [
   ['grouped', 'modo.agrupado'],
   ['problems', 'modo.problemas'],
 ] as const satisfies readonly (readonly [ShowMode, string])[];
+
+/** A pausa da rolagem: a lista mostra as linhas daquele momento até retomar. */
+interface PausedLog {
+  /** `seq` da última linha quando pausou (`-1` sem linhas), para contar as que chegaram. */
+  seq: number;
+  lines: readonly ConsoleLine[];
+}
 
 /** Altura estimada de uma linha sem quebra (12 px × 1,65). */
 const ROW_ESTIMATE = 20;
@@ -174,8 +182,8 @@ export function Console({
   const [query, setQuery] = useState('');
   // A busca em 50.000 linhas não segura a digitação.
   const deferredQuery = useDeferredValue(query);
-  /** `seq` da última linha quando pausou (`-1` sem linhas); `null` acompanhando. */
-  const [pausedAt, setPausedAt] = useState<number | null>(null);
+  /** `null` acompanhando. */
+  const [pausedAt, setPausedAt] = useState<PausedLog | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
 
   // Fora do jogo aberto não há pausa: ao fechar (ou abrir de novo), a pausa some.
@@ -189,15 +197,16 @@ export function Console({
   const paused = byLine && live && pausedAt !== null;
   const following = state !== 'ended' && !paused;
 
+  const shownLines = paused ? pausedAt.lines : lines;
   const rows = useMemo(
-    () => filterLines(lines, { level, query: deferredQuery }, searchable),
-    [lines, level, deferredQuery],
+    () => filterLines(shownLines, { level, query: deferredQuery }, searchable),
+    [shownLines, level, deferredQuery],
   );
   const filtered = byLine && (level !== 'all' || deferredQuery.trim() !== '');
-  const newLines = paused ? countAfter(lines, pausedAt) : 0;
+  const newLines = paused ? countAfter(lines, pausedAt.seq) : 0;
 
   const pause = () => {
-    if (live && pausedAt === null) setPausedAt(lines.at(-1)?.seq ?? -1);
+    if (live && pausedAt === null) setPausedAt({ seq: lines.at(-1)?.seq ?? -1, lines });
   };
   const resume = () => {
     setPausedAt(null);
@@ -332,7 +341,7 @@ export function Console({
           <span className="console__count">
             {t('console.contagem', {
               mostradas: formatInteger(rows.length),
-              total: formatInteger(lines.length),
+              total: formatInteger(shownLines.length),
             })}
           </span>
         ) : null}
@@ -386,7 +395,7 @@ export function Console({
           logRef={logRef}
           name={name}
           rows={rows}
-          empty={lines.length === 0 ? t('console.vazio') : t('console.semResultado')}
+          empty={shownLines.length === 0 ? t('console.vazio') : t('console.semResultado')}
           query={deferredQuery}
           following={following}
           canPause={live && !paused}
