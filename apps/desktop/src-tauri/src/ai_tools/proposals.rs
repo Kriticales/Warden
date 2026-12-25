@@ -16,7 +16,8 @@
 //! A prévia tem um `token` (SHA-256 da prévia e do que será gravado). **Aplicar** prepara de
 //! novo e só grava se o token for o mesmo que o usuário viu (senão, `PROPOSAL_STALE` e nada
 //! muda); quando a proposta muda o pack, cria antes um ponto de segurança e grava pelos mesmos
-//! `*_impl` dos comandos normais (transação, `packwiz refresh`, trava do pack). Descartar só
+//! `*_impl` dos comandos normais (transação, `packwiz refresh`, trava do pack). Em adicionar, que
+//! consulta a internet, o ponto nasce dentro da gravação, depois de conferir o pack. Descartar só
 //! grava a decisão na conversa. A conversa fica marcada como ocupada enquanto isso (nenhuma
 //! pergunta nova nem resposta da IA grava por cima da decisão).
 
@@ -42,7 +43,7 @@ use warden_project::side::SideChoice;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use super::PackTools;
-use crate::commands::add::{add_sources, channel_policy};
+use crate::commands::add::add_sources;
 use crate::commands::inventory::{pack_root, packwiz};
 use crate::error::AppError;
 use crate::events::PackArea;
@@ -226,11 +227,12 @@ async fn prepare(
     state: &AppState,
     pack_id: PackId,
     change: &ProposalKind,
+    cancel: &CancellationToken,
 ) -> Result<Prepared, AppError> {
     let root = pack_root(state, pack_id)?;
     match change {
         ProposalKind::AddMod { source, project_id } => {
-            add_mod(state, pack_id, &root, *source, project_id).await
+            add_mod(state, pack_id, *source, project_id, cancel).await
         }
         ProposalKind::RemoveMod { path } => {
             let plan = crate::commands::inventory::remove_plan_impl(
@@ -295,28 +297,18 @@ async fn prepare(
 async fn add_mod(
     state: &AppState,
     pack_id: PackId,
-    root: &std::path::Path,
     source: ProposalSource,
     project_id: &str,
+    cancel: &CancellationToken,
 ) -> Result<Prepared, AppError> {
-    let plan = {
-        let _lock = state.locks.read(pack_id).await;
-        warden_project::add::plan::add_plan(
-            root,
-            &add_sources(state),
-            channel_policy(state),
-            &AddPlanRequest {
-                items: vec![AddChoice {
-                    source: source_id(source),
-                    project_id: project_id.to_owned(),
-                    version_id: None,
-                }],
-            },
-            &CancellationToken::new(),
-        )
-        .await
-        .map_err(domain)?
+    let request = AddPlanRequest {
+        items: vec![AddChoice {
+            source: source_id(source),
+            project_id: project_id.to_owned(),
+            version_id: None,
+        }],
     };
+    let plan = crate::commands::add::plan_impl(state, pack_id, &request, cancel).await?;
     let chosen = plan
         .nodes
         .iter()
@@ -625,7 +617,7 @@ pub(super) async fn check(
     tools: &PackTools<'_>,
     change: &ProposalKind,
 ) -> Result<ProposalSummary, String> {
-    prepare(tools.state, tools.pack_id, change)
+    prepare(tools.state, tools.pack_id, change, &tools.cancel)
         .await
         .map(|prepared| prepared.summary)
         .map_err(|error| {
@@ -656,7 +648,7 @@ pub(crate) async fn review(
         .load(conversation_id)
         .map_err(|e| ai(&e))?;
     let proposal = proposals::pending(&conversation, proposal_id).map_err(|e| ai(&e))?;
-    let prepared = prepare(state, pack_id, &proposal.change).await?;
+    let prepared = prepare(state, pack_id, &proposal.change, &CancellationToken::new()).await?;
     Ok(ProposalReview {
         proposal_id: proposal_id.to_owned(),
         token: prepared.token(),
@@ -678,7 +670,14 @@ pub(crate) fn areas_of(change: &ProposalKind) -> Vec<PackArea> {
 /// que aparece na gaveta é a do fluxo normal que grava em seguida.
 async fn safety_point(state: &AppState, pack_id: PackId, what: String) -> Result<String, AppError> {
     let _lock = state.locks.write(pack_id).await;
-    let root = pack_root(state, pack_id)?;
+    create_point(pack_root(state, pack_id)?, what).await
+}
+
+/// Cria o ponto de segurança de uma proposta. Quem chama segura a escrita do pack.
+pub(crate) async fn create_point(
+    root: std::path::PathBuf,
+    what: String,
+) -> Result<String, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let author = warden_packwiz::read_pack(&root)
             .map(|pack| pack.pack.value.author)
@@ -717,22 +716,32 @@ fn cli_or(state: &AppState, cli: Option<&Packwiz>) -> Result<Packwiz, AppError> 
     cli.map_or_else(|| packwiz(state), |cli| Ok(cli.clone()))
 }
 
-/// Grava o que foi preparado, pelos mesmos `*_impl` dos comandos normais.
+/// Se a gravação da proposta consulta a internet antes: o ponto de segurança dela nasce lá dentro,
+/// depois de conferir que o pack não mudou, e uma recusa não o deixa no Histórico.
+fn creates_own_point(action: &Action) -> bool {
+    matches!(action, Action::Add(_))
+}
+
+/// Grava o que foi preparado, pelos mesmos `*_impl` dos comandos normais. `what` descreve a
+/// mudança; devolve o ponto de segurança, se a gravação criou o seu ([`creates_own_point`]).
 async fn execute(
     state: &AppState,
     pack_id: PackId,
     action: Action,
+    what: String,
     cli: Option<&Packwiz>,
-) -> Result<(), AppError> {
+) -> Result<Option<String>, AppError> {
     match action {
-        Action::Add(request) => crate::commands::add::apply_impl(state, pack_id, &request)
-            .await
-            .map(|_| ()),
+        Action::Add(request) => {
+            crate::commands::add::apply_with_point(state, pack_id, &request, Some(what))
+                .await
+                .map(|(_, point)| point)
+        }
         Action::Remove(paths) => {
             let cli = cli_or(state, cli)?;
             crate::commands::inventory::remove_impl(state, &cli, pack_id, &paths)
                 .await
-                .map(|_| ())
+                .map(|_| None)
         }
         Action::ChangeVersion {
             path,
@@ -746,12 +755,12 @@ async fn execute(
             &version_id,
         )
         .await
-        .map(|_| ()),
+        .map(|_| None),
         Action::SetSide { path, side } => {
             let cli = cli_or(state, cli)?;
             crate::commands::inventory::set_side_impl(state, &cli, pack_id, &[path], side)
                 .await
-                .map(|_| ())
+                .map(|_| None)
         }
         Action::EditConfig { path, text, hash } => {
             let cli = cli_or(state, cli)?;
@@ -765,12 +774,12 @@ async fn execute(
                 &hash,
             )
             .await
-            .map(|_| ())
+            .map(|_| None)
         }
         Action::TestSettings(profile) => {
-            test_profiles::save_profiles(state, pack_id, vec![profile])
+            test_profiles::save_profiles(state, pack_id, vec![profile]).map(|()| None)
         }
-        Action::Ui => Ok(()),
+        Action::Ui => Ok(None),
     }
 }
 
@@ -802,18 +811,20 @@ async fn apply_using(
     let proposal = proposals::pending(&conversation, proposal_id)
         .map_err(|e| ai(&e))?
         .clone();
-    let prepared = prepare(state, pack_id, &proposal.change).await?;
+    let prepared = prepare(state, pack_id, &proposal.change, &CancellationToken::new()).await?;
     if prepared.token() != token {
         return Err(ai(&warden_ai::Error::ProposalStale {
             id: proposal_id.to_owned(),
         }));
     }
-    let safety = if proposal.change.changes_pack() {
-        Some(safety_point(state, pack_id, describe(&proposal)).await?)
+    let what = describe(&proposal);
+    let before = if proposal.change.changes_pack() && !creates_own_point(&prepared.action) {
+        Some(safety_point(state, pack_id, what.clone()).await?)
     } else {
         None
     };
-    execute(state, pack_id, prepared.action, cli).await?;
+    let created = execute(state, pack_id, prepared.action, what, cli).await?;
+    let safety = before.or(created);
     proposals::decide(
         &mut conversation,
         proposal_id,
