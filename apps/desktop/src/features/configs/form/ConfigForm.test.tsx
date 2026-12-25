@@ -13,6 +13,7 @@
  * - "Não substituir se o jogador já tiver" e "Copiar para defaultconfigs/", que atualizam
  *   todas as telas que mostram o pack.
  */
+import { mockWindows } from '@tauri-apps/api/mocks';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -460,6 +461,42 @@ describe('Formulário de configs (T12, C-04)', () => {
       expect(backend.callsOf('config_write').map((call) => call.args.text)).toEqual([
         CREATE_TEXT.replace('= 256', '= 512'),
       ]);
+    });
+
+    it.each([
+      { saida: 'abrir outro arquivo', salvar: 'Salvar e continuar' },
+      { saida: 'fechar a janela', salvar: 'Salvar e fechar' },
+    ])('$saida com valor recusado: diz o que corrigir e leva ao campo', async (exit) => {
+      mockWindows('main');
+      const { user, backend, form, speed } = await typing('9000');
+      // O foco sai do campo antes do pedido de sair: não é devolver a quem abriu a pergunta.
+      if (exit.salvar === 'Salvar e fechar') {
+        await user.click(screen.getByRole('searchbox', { name: 'Buscar neste arquivo' }));
+        await act(() => backend.emit('tauri://close-requested', null));
+      } else {
+        await user.click(screen.getByRole('treeitem', { name: /a\.yml/ }));
+      }
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: exit.salvar }));
+
+      await screen.findByText('Corrija o valor de “Velocidade máxima de rotação” antes de salvar.');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(speed);
+      });
+      expect(ask.isConnected).toBe(false);
+      expect(within(form).getByText(/9000 está fora da faixa/)).toBeDefined();
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+
+      // Só vale para essa tentativa: desistir da próxima devolve o foco a quem abriu a pergunta.
+      await user.clear(speed);
+      await user.type(speed, '512');
+      const other = screen.getByRole('treeitem', { name: /a\.yml/ });
+      await user.click(other);
+      const again = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(again).getByRole('button', { name: 'Continuar editando' }));
+      await waitFor(() => {
+        expect(document.activeElement).toBe(other);
+      });
     });
 
     it('passar para o Texto leva o valor do campo; valor com erro segura no formulário', async () => {

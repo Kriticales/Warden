@@ -38,6 +38,7 @@ import {
   AlertDialogContent,
 } from '../../components/ui/alert-dialog';
 import { Button } from '../../components/ui/button';
+import { showToast } from '../../components/ui/toast';
 import type { ConfigContent, ConfigOrigin, PackId } from '../../lib/ipc/bindings';
 import { cn } from '../../lib/cn';
 import { usePack } from '../packs/api';
@@ -46,6 +47,7 @@ import { useConfigFile } from './api';
 import { useCloseGuard } from './closing';
 import type { LineRequest } from './components/CodeEditor';
 import { ConfigEditor, type EditorGuard } from './components/ConfigEditor';
+import type { RefusedField } from './form/ConfigForm';
 import { ChangedFilter } from './form/defaults/ChangedFilter';
 import { usePlaceActions } from './places/actions';
 import { useConfigCompare, useConfigOverview } from './places/api';
@@ -216,11 +218,19 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     stay();
     void closeWindow();
   };
+  // O campo recusado por "Salvar e continuar" ou "Salvar e fechar": o foco vai para ele quando a
+  // pergunta fecha (antes disso, ela prende o foco).
+  const refusedField = useRef<RefusedField | null>(null);
   const saveAndLeave = async () => {
+    refusedField.current = null;
     setSavingToLeave(true);
     let saved: boolean;
     try {
-      saved = (await guard.current?.save()) ?? true;
+      saved =
+        (await guard.current?.save((field) => {
+          refusedField.current = field;
+          showToast({ kind: 'warn', title: t('sair.valorRecusado', { campo: field.name }) });
+        })) ?? true;
     } finally {
       setSavingToLeave(false);
     }
@@ -649,6 +659,11 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
         <AlertDialogContent
           title={t('sair.titulo')}
           description={t('sair.texto', { arquivo: path ?? '' })}
+          focusOnClose={() => {
+            const field = refusedField.current;
+            refusedField.current = null;
+            return field?.input() ?? null;
+          }}
           footer={
             <>
               <AlertDialogCancel asChild>

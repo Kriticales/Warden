@@ -35,7 +35,10 @@ import {
 export interface FieldDraft {
   /** Aplica o rascunho. `false` se o valor não serve (o erro aparece no campo). */
   submit: () => boolean;
-  focus: () => void;
+  /** O nome do campo na tela. */
+  name: string;
+  /** Onde se digita. */
+  input: () => HTMLElement | null;
 }
 
 export interface FieldRowProps {
@@ -193,11 +196,10 @@ export function FieldRow({ field, onEdit, onDraft, onRestore, pack = null }: Fie
     if (!waiting) return undefined;
     return onDraft({
       submit: () => latest.current(),
-      focus: () => {
-        row.current?.querySelector<HTMLElement>('input[type="text"], textarea')?.focus();
-      },
+      name,
+      input: () => row.current?.querySelector<HTMLElement>('input[type="text"], textarea') ?? null,
     });
-  }, [waiting, onDraft]);
+  }, [waiting, onDraft, name]);
 
   const errorId = `${id}-err`;
   const rangeId = `${id}-range`;

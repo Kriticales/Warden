@@ -285,6 +285,7 @@ export const configs = {
     salvarFechar: 'Salvar e fechar',
     descartar: 'Descartar alterações',
     ficar: 'Continuar editando',
+    valorRecusado: 'Corrija o valor de “{{campo}}” antes de salvar.',
   },
 } as const;
 

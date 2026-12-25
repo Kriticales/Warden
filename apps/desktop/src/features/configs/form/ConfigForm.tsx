@@ -175,13 +175,18 @@ export function FallbackNotice({ error }: { error: unknown }) {
   return <ErrorPanel compact title={t('queda.titulo')} error={error} />;
 }
 
+/** O campo com um valor que não serve. */
+export type RefusedField = Pick<FieldDraft, 'name' | 'input'>;
+
 /** O que o editor pede ao formulário. */
 export interface ConfigFormHandle {
   /**
    * Aplica o que ainda está nos campos e devolve o texto do editor já com tudo. `null` se algum
    * valor não serve (o foco vai para o campo com o erro) ou se a edição não foi confirmada.
+   *
+   * Com `onRefused`, quem chama recebe o campo com o erro e cuida do foco.
    */
-  flush: () => Promise<string | null>;
+  flush: (onRefused?: (field: RefusedField) => void) => Promise<string | null>;
 }
 
 export interface ConfigFormViewProps {
@@ -331,11 +336,12 @@ export function ConfigFormView({
     [onDrafting],
   );
   useImperativeHandle(ref, () => ({
-    flush: async () => {
+    flush: async (onRefused) => {
       const refused = [...drafts.current].filter((draft) => !draft.submit());
       await queue.current;
       if (refused[0]) {
-        refused[0].focus();
+        if (onRefused) onRefused(refused[0]);
+        else refused[0].input()?.focus();
         return null;
       }
       return unconfirmed.current ? null : latest.current;

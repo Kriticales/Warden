@@ -49,6 +49,7 @@ import {
   ConfigFormView,
   type ConfigFormHandle,
   type FormPackDiff,
+  type RefusedField,
   FallbackNotice,
   FormPending,
   ModeSwitch,
@@ -121,8 +122,11 @@ function AddonSlot({
 /** O que a página usa para não perder alterações ao trocar de arquivo ou de seção. */
 export interface EditorGuard {
   dirty: boolean;
-  /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
-  save: () => Promise<boolean>;
+  /**
+   * Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). Se um valor do
+   * formulário não serve, `onRefused` recebe o campo (as outras falhas o editor mostra).
+   */
+  save: (onRefused: (field: RefusedField) => void) => Promise<boolean>;
   /** Volta ao texto salvo, sem perguntar nada. */
   discard: () => void;
 }
@@ -322,16 +326,20 @@ export function ConfigEditor({
 
   /** O texto com tudo o que foi digitado, inclusive nos campos; `null` se algum valor não serve. */
   const flush = useCallback(
-    async () => (form.current ? form.current.flush() : latest.current.text),
+    async (onRefused?: (field: RefusedField) => void) =>
+      form.current ? form.current.flush(onRefused) : latest.current.text,
     [],
   );
   /** Grava sem perguntar nada. `true` se gravou (ou nada havia a gravar). */
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    const body = await flush();
-    if (body === null) return false;
-    const current = latest.current;
-    return body === current.base.text ? true : current.doWrite(current.base.hash, body);
-  }, [flush]);
+  const saveNow = useCallback(
+    async (onRefused?: (field: RefusedField) => void): Promise<boolean> => {
+      const body = await flush(onRefused);
+      if (body === null) return false;
+      const current = latest.current;
+      return body === current.base.text ? true : current.doWrite(current.base.hash, body);
+    },
+    [flush],
+  );
 
   // Um pedido por vez: outro Ctrl+S enquanto os campos são aplicados ou o arquivo é gravado não
   // grava de novo.
