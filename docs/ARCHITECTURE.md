@@ -747,7 +747,7 @@ Dados curados em `crates/warden-diagnostics/data/` (`exclusive-categories.toml`,
 | Nome do computador (`COMPUTERNAME`/hostname) | `<computador>` |
 | IPv4/IPv6 (exceto `127.0.0.1`/`::1`) | `<ip>` |
 | E-mails | `<email>` |
-| Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…` (OpenAI e Anthropic, ADR-0060), `x-api-key`, `token=`; na varredura da publicação, §11.1, também o link de webhook do Discord com o token) e os valores reais das chaves do cofre | `<segredo>` |
+| Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…` (OpenAI e Anthropic, ADR-0060), link de webhook do Discord com o token, que a varredura da publicação, §11.1, também procura), o valor inteiro de chaves como `x-api-key`, `token=`, `password=` e `Authorization` (entre aspas, até a aspa que fecha na mesma linha) e os valores reais das chaves do cofre | `<segredo>` |
 
 A redação é testada com casos positivos e negativos; o diálogo de consentimento mostra o texto **depois** da redação, e esse é exatamente o texto enviado.
 

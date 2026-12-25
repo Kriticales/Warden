@@ -12,7 +12,7 @@
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
 //! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`) | `<ip>` |
 //! | E-mails | `<email>` |
-//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, `x-api-key`, `token=`, `--accessToken`…) e os valores reais das chaves do cofre | `<segredo>` |
+//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha) e os valores reais das chaves do cofre | `<segredo>` |
 //!
 //! Como funciona: todas as regras procuram no texto **original** e marcam trechos; trechos que
 //! se sobrepõem viram um só (com a substituição mais forte), e o texto de saída é montado uma
@@ -397,16 +397,54 @@ static SECRET_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bAIza[0-9A-Za-z_\-]{20,}",
         r"|\bsk-[A-Za-z0-9_\-]{20,}",
         r"|\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+        // Webhook do Discord: quem tem o link publica no canal.
+        r"|(?i:(?:https?:)?(?:\\?/){0,2}(?:(?:canary|ptb)\.)?discord(?:app)?\.com\\?/api",
+        r"(?:\\?/v\d+)?\\?/webhooks\\?/\d+\\?/[a-z0-9_\-]+)",
         r")",
     ))
 });
 
-/// Valores depois de nomes de chave (`token=…`, `"accessToken": "…"`, `x-api-key: …`).
+/// O que separa o nome de uma chave do valor, na mesma linha (`=`, `": "`, `\":\"`).
+const KEY_SEPARATOR: &str = r#"(?:\\?["'])?[^\S\r\n]*[:=][^\S\r\n]*"#;
+
+/// Valor entre aspas, até a aspa que fecha na mesma linha: com aspas escapadas (JSON dentro de
+/// texto), duplas e simples.
+const QUOTED_VALUE: &str = concat!(
+    r#"\\"(?P<escaped>(?:[^"\\\r\n]|\\\\(?:\\[^\r\n]|[^"\\\r\n]))+)\\""#,
+    r#"|"(?P<double>(?:[^"\\\r\n]|\\[^\r\n])+)""#,
+    r#"|'(?P<single>(?:[^'\\\r\n]|\\[^\r\n])+)'"#,
+);
+
+/// Os grupos com o valor em [`SECRET_VALUES`] e [`AUTHORIZATION`] (a crate `regex` não aceita
+/// dois grupos com o mesmo nome).
+const VALUE_GROUPS: [&str; 4] = ["escaped", "double", "single", "value"];
+
+/// Valores depois de nomes de chave (`token=…`, `"accessToken": "…"`, `x-api-key: …`). Sem
+/// aspas, ou sem a aspa que fecha, o valor vai até o primeiro separador.
 static SECRET_VALUES: LazyLock<Regex> = LazyLock::new(|| {
-    fixed_regex(concat!(
-        r#"(?i)(?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token"#,
-        r#"|client[_-]?secret|secret|password|passwd|senha|token|authorization|session[_-]?id)"#,
-        r#"["']?\s*[:=]\s*["']?(?:bearer\s+|token:)?(?P<value>[^\s"',;&\]\[{}<>]+)"#,
+    fixed_regex(&format!(
+        concat!(
+            r#"(?i)(?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token"#,
+            r#"|refresh[_-]?token|client[_-]?secret|secret|password|passwd|senha|token"#,
+            r#"|session[_-]?id){separator}(?:{quoted}"#,
+            r#"|(?:\\?["'])?(?:bearer\s+|token:)?(?P<value>[^\s"',;&\]\[{{}}<>]+))"#,
+        ),
+        separator = KEY_SEPARATOR,
+        quoted = QUOTED_VALUE,
+    ))
+});
+
+/// Cabeçalho `Authorization`: o esquema (`Basic`, `Bearer`, `token`…) some junto com a
+/// credencial. A do `Digest` é uma lista de campos e vai até o fim da linha.
+static AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(&format!(
+        concat!(
+            r#"(?i)authorization{separator}\[?(?:{quoted}"#,
+            r#"|(?:\\?["'])?(?P<value>digest[^\S\r\n][^\r\n]+"#,
+            r#"|(?:[a-z][a-z0-9_-]*[^\S\r\n]+)?[^\s"',;&\]\[{{}}<>]+))"#,
+        ),
+        separator = KEY_SEPARATOR,
+        quoted = QUOTED_VALUE,
     ))
 });
 
@@ -641,15 +679,16 @@ fn literal_spans(text: &str, literals: &[String], placeholder: &Placeholder, out
     }
 }
 
+/// Marca, em cada trecho casado, o primeiro dos `groups` que participou.
 fn group_spans(
     regex: &Regex,
-    group: &str,
+    groups: &[&str],
     text: &str,
     placeholder: &Placeholder,
     out: &mut Vec<Span>,
 ) {
     for captures in regex.captures_iter(text) {
-        if let Some(found) = captures.name(group) {
+        if let Some(found) = groups.iter().find_map(|group| captures.name(group)) {
             let value = found.as_str();
             let trimmed = value.trim_end();
             if trimmed.is_empty() {
@@ -843,16 +882,12 @@ impl Redactor {
             .collect();
         exact_spans(text, &secrets, &mut spans);
         match_spans(&SECRET_SHAPES, text, &Placeholder::Secret, &mut spans);
-        group_spans(
-            &SECRET_VALUES,
-            "value",
-            text,
-            &Placeholder::Secret,
-            &mut spans,
-        );
+        for regex in [&SECRET_VALUES, &AUTHORIZATION] {
+            group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
+        }
         group_spans(
             &LAUNCH_SECRETS,
-            "value",
+            &["value"],
             text,
             &Placeholder::Secret,
             &mut spans,
@@ -916,7 +951,7 @@ impl Redactor {
         match_spans(&DEFAULT_COMPUTER, text, &Placeholder::Computer, &mut spans);
         group_spans(
             &UNC_SERVER,
-            "name",
+            &["name"],
             text,
             &Placeholder::Computer,
             &mut spans,
@@ -997,14 +1032,20 @@ mod tests {
     /// Segredos inventados, lidos de `tests/fixtures/redacao/segredos.toml` em tempo de
     /// execução: embutidos no executável de testes, disparavam a heurística do antivírus.
     fn fixture(name: &str) -> String {
+        fixtures()[name]
+            .as_str()
+            .expect("texto na fixture")
+            .to_owned()
+    }
+
+    fn fixtures() -> toml::Table {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("fixtures")
             .join("redacao")
             .join("segredos.toml");
         let text = std::fs::read_to_string(&path).expect("fixture de redação");
-        let table: toml::Table = toml::from_str(&text).expect("fixture de redação válida");
-        table[name].as_str().expect("texto na fixture").to_owned()
+        toml::from_str(&text).expect("fixture de redação válida")
     }
 
     fn clean(text: &str, profile: &RedactionProfile) -> String {
@@ -1238,6 +1279,52 @@ mod tests {
         }
         assert!(output.contains("<email>"));
         assert!(output.contains("token=<segredo>&x=1"));
+    }
+
+    /// t-seguranca-2 e diag-saude-console-redacao-4: sobrava o que vinha depois do primeiro
+    /// espaço, vírgula, `;`, `&` ou colchete, e a credencial inteira depois de `Basic`.
+    #[test]
+    fn valor_secreto_some_inteiro() {
+        let table = fixtures();
+        let cases = table["valores_inteiros"].as_array().unwrap();
+        let mut wrong = Vec::new();
+        for case in cases {
+            let field = |name: &str| case[name].as_str().unwrap();
+            let output = clean(
+                &field("texto").replace("{valor}", field("valor")),
+                &profile(),
+            );
+            if output != field("limpo") {
+                wrong.push(output);
+            }
+        }
+        assert!(cases.len() >= 12);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn valor_secreto_nao_leva_o_vizinho() {
+        for (text, expected) in [
+            // Sem aspas, o valor termina no separador.
+            ("token=abc&x=1", "token=<segredo>&x=1"),
+            // Sem a aspa que fecha na mesma linha, vale a regra do valor sem aspas.
+            (
+                "password = \"abc def\nx = \"y\"",
+                "password = \"<segredo> def\nx = \"y\"",
+            ),
+            // Chave vazia não alcança a linha de baixo.
+            (
+                "rcon.password=\nrcon.port=25575",
+                "rcon.password=\nrcon.port=25575",
+            ),
+            ("password = \"\"\nx = 1", "password = \"\"\nx = 1"),
+            (
+                "Authorization:\r\nAccept: */*",
+                "Authorization:\r\nAccept: */*",
+            ),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+        }
     }
 
     #[test]

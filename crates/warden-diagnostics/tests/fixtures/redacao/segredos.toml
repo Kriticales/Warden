@@ -53,3 +53,65 @@ log_jogador = '''
 UUID of player Kiko123 is 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
 kiko123 joined the game
 '''
+
+# Valores que a redação tem de esconder inteiros (t-seguranca-2 e diag-saude-console-redacao-4).
+# Em `texto`, {valor} é trocado por `valor`; `limpo` é a saída exata.
+[[valores_inteiros]]
+texto = 'password = "{valor}"'
+valor = 'minha senha, secreta & 123'
+limpo = 'password = "<segredo>"'
+
+[[valores_inteiros]]
+texto = "password = '{valor}' # do banco"
+valor = 'p@ss;[w]{o}rd <1>'
+limpo = "password = '<segredo>' # do banco"
+
+[[valores_inteiros]]
+texto = 'password="{valor}", user="x"'
+valor = '{x}abc'
+limpo = 'password="<segredo>", user="x"'
+
+[[valores_inteiros]]
+texto = 'senha: "{valor}" fim'
+valor = 'com \" aspa \\'
+limpo = 'senha: "<segredo>" fim'
+
+[[valores_inteiros]]
+texto = 'corpo "{\"accessToken\":\"{valor}\",\"x\":\"y\"}"'
+valor = 'opaco 123, \\\"fim\\\" \\\\'
+limpo = 'corpo "{\"accessToken\":\"<segredo>\",\"x\":\"y\"}"'
+
+[[valores_inteiros]]
+texto = 'Authorization: Basic {valor}'
+valor = 'dXNlcjpwYXNz=='
+limpo = 'Authorization: <segredo>'
+
+[[valores_inteiros]]
+texto = 'curl -H "Authorization: token {valor}" https://exemplo.com'
+valor = 'opaco0123456789'
+limpo = 'curl -H "Authorization: <segredo>" https://exemplo.com'
+
+[[valores_inteiros]]
+texto = 'Authorization: {valor}'
+valor = 'Digest username="ana", realm="casa", response="0123abcd"'
+limpo = 'Authorization: <segredo>'
+
+[[valores_inteiros]]
+texto = '{"Authorization": "{valor}"}'
+valor = 'Bearer opaco 0123'
+limpo = '{"Authorization": "<segredo>"}'
+
+[[valores_inteiros]]
+texto = 'headers={Authorization=[{valor}], Accept=[*/*]}'
+valor = 'Bot opaco0123456789'
+limpo = 'headers={Authorization=[<segredo>], Accept=[*/*]}'
+
+[[valores_inteiros]]
+texto = 'webhookUrl = "{valor}"'
+valor = 'https://discord.com/api/webhooks/123456789012345678/AbCdEf_0123456789-AbCdEf0123456789'
+limpo = 'webhookUrl = "<segredo>"'
+
+[[valores_inteiros]]
+texto = 'POST {valor}?wait=true'
+valor = 'https://canary.discordapp.com/api/v10/webhooks/123456789012345678/AbCdEf_0123456789-AbCdEf0123456789'
+limpo = 'POST <segredo>?wait=true'
