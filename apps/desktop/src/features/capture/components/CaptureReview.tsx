@@ -34,6 +34,7 @@ import { useCaptureApply, useCaptureDiscard } from '../api';
 import {
   NO_CHOICES,
   buildRequest,
+  chooseFile,
   groupsOf,
   packChangedKeys,
   requestCount,
@@ -105,18 +106,12 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
   const changedInPack = packChangedKeys(groups.options);
   const titleId = `capture-${view.sessionId}`;
 
-  const chooseFile = (
+  const choose = (
     file: CaptureFileView,
     resolution: CaptureResolution,
     packSha256 = file.packSha256,
   ) => {
-    setChoices((current) => ({
-      ...current,
-      files: {
-        ...current.files,
-        [file.file.path]: { resolution, packSha256 },
-      },
-    }));
+    setChoices((current) => chooseFile(view, current, file, resolution, packSha256));
   };
   const diffOf = (file: CaptureFileView) =>
     file.file.text
@@ -132,7 +127,7 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
       label={file.file.path}
       checked={selection.files[file.file.path]?.resolution.kind === 'take'}
       onCheck={(checked) => {
-        chooseFile(file, { kind: checked ? 'take' : 'keepPack' });
+        choose(file, { kind: checked ? 'take' : 'keepPack' });
       }}
       onDiff={diffOf(file)}
     >
@@ -183,7 +178,7 @@ export function CaptureReview({ packId, view, onApplied }: CaptureReviewProps) {
                 choice={selection.files[file.file.path]?.resolution ?? { kind: 'keepPack' }}
                 outdated={selection.files[file.file.path]?.outdated ?? null}
                 onChoose={(resolution, packSha256) => {
-                  chooseFile(file, resolution, packSha256);
+                  choose(file, resolution, packSha256);
                 }}
               />
             ))}

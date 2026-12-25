@@ -217,6 +217,31 @@ describe('O que mudou durante o teste no resultado (T15)', () => {
     ).toBeNull();
   });
 
+  it('marcar a mesma config em outro mundo desmarca a primeira: as duas têm um destino só', async () => {
+    const world = (name: string) =>
+      fileView({
+        path: `saves/${name}/serverconfig/x.toml`,
+        group: 'worldConfig',
+        selected: false,
+        packPath: 'defaultconfigs/x.toml',
+        managed: false,
+      });
+    const { url } = setup(() => makeCapture({ files: [world('A'), world('B')] }));
+    const user = userEvent.setup();
+    const block = await openResult(url);
+    const box = (name: string) =>
+      within(block).getByRole('checkbox', {
+        name: `Trazer saves/${name}/serverconfig/x.toml para o pack`,
+      });
+    await user.click(box('A'));
+    await user.click(box('B'));
+    expect(box('A')).toHaveProperty('checked', false);
+    expect(box('B')).toHaveProperty('checked', true);
+    expect(
+      within(block).getByRole('button', { name: 'Trazer 1 selecionado para o pack' }),
+    ).toBeDefined();
+  });
+
   it('"Salvar versão" depois de trazer abre o diálogo Salvar versão', async () => {
     let capture: CaptureView | null = makeCapture({ files: [fileView()] });
     const { url } = setup(() => capture, {

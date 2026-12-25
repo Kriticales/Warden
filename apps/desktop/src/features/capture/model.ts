@@ -156,6 +156,29 @@ export function resolveSelection(view: CaptureView, choices: Choices): Selection
   return { files, options };
 }
 
+/**
+ * As escolhas depois de a pessoa decidir um arquivo. Um arquivo do pack só recebe uma versão:
+ * trazer este desmarca os outros com o mesmo destino (a mesma config em outro mundo).
+ */
+export function chooseFile(
+  view: CaptureView,
+  choices: Choices,
+  file: CaptureFileView,
+  resolution: CaptureResolution,
+  packSha256 = file.packSha256,
+): Choices {
+  const files: Record<string, FileChoice> = { ...choices.files };
+  if (resolution.kind !== 'keepPack' && file.file.packPath !== null) {
+    for (const other of view.files) {
+      if (other.file.packPath === file.file.packPath) {
+        files[other.file.path] = { resolution: { kind: 'keepPack' }, packSha256: other.packSha256 };
+      }
+    }
+  }
+  files[file.file.path] = { resolution, packSha256 };
+  return { ...choices, files };
+}
+
 /** Quantas mudanças o pedido leva para o pack (cada arquivo e cada chave contam uma). */
 export function requestCount(request: CaptureApplyRequest): number {
   return request.files.length + request.optionKeys.length;

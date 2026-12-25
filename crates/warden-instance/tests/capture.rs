@@ -1400,3 +1400,51 @@ async fn ajustes_de_shader_mudados_dos_dois_lados_podem_ser_juntados() {
         edited.replace("SHADOW=1", "SHADOW=3")
     );
 }
+
+/// instance-11: dois itens com o mesmo destino no pack e conteúdos diferentes não podem ir juntos:
+/// um apagaria o outro sem ninguém saber.
+#[tokio::test]
+async fn mesmo_destino_com_conteudos_diferentes_e_recusado() {
+    const A: &str = "saves/A/serverconfig/x.toml";
+    const B: &str = "saves/B/serverconfig/x.toml";
+    const TARGET: &str = "defaultconfigs/x.toml";
+    let lab = Lab::new(&base_pack().with_file(TARGET, "a = 0\n")).await;
+    lab.baseline();
+    lab.play_write(A, b"a = 1\n");
+    lab.play_write(B, b"a = 2\n");
+    // O jogo também apagou a config do pack: apagar e gravar o mesmo arquivo não combinam.
+    fs::remove_file(lab.game(TARGET)).unwrap();
+    lab.capture();
+    for (first, second) in [(A, B), (TARGET, A), (A, TARGET)] {
+        let request = take_all(&lab, &[first, second]);
+        let error = plan_apply(&lab.instance, &lab.pack, &request).unwrap_err();
+        assert!(
+            matches!(&error, CaptureError::InvalidItem { path } if path == second),
+            "{first} e {second}: {error:?}"
+        );
+    }
+    // "Manter a do pack" não ocupa o destino.
+    let mut request = take_all(&lab, &[A, B]);
+    request.files[0].resolution = CaptureResolution::KeepPack;
+    let plan = plan_apply(&lab.instance, &lab.pack, &request).unwrap();
+    assert_eq!(plan.count, 1);
+    assert_eq!(plan.writes[TARGET], b"a = 2\n");
+}
+
+/// instance-11: com o mesmo conteúdo nos dois mundos não há o que perder; conta uma mudança só.
+#[tokio::test]
+async fn mesmo_destino_com_o_mesmo_conteudo_conta_uma_vez() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    let worlds = ["saves/A/serverconfig/x.toml", "saves/B/serverconfig/x.toml"];
+    for path in worlds {
+        lab.play_write(path, b"a = 1\n");
+    }
+    lab.capture();
+    let plan = plan_apply(&lab.instance, &lab.pack, &take_all(&lab, &worlds)).unwrap();
+    assert_eq!(plan.count, 1);
+    assert_eq!(
+        plan.writes,
+        BTreeMap::from([("defaultconfigs/x.toml".to_owned(), b"a = 1\n".to_vec())])
+    );
+}

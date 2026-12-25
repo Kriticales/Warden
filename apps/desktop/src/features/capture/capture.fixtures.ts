@@ -4,12 +4,13 @@ import type { CaptureFileView, CaptureView, CapturedFile, HashMatch } from '../.
 export const SESSION = '2026-10-07_14-20-00';
 
 export function makeFile(overrides: Partial<CapturedFile> = {}): CapturedFile {
+  const path = overrides.path ?? 'config/sodium-options.json';
   return {
-    path: 'config/sodium-options.json',
+    path,
     group: 'packConfig',
     change: 'modified',
     selected: true,
-    packPath: 'config/sodium-options.json',
+    packPath: path,
     values: [{ key: 'quality.weather_quality', before: '"DEFAULT"', after: '"FANCY"' }],
     options: [],
     hiddenVolatile: 0,

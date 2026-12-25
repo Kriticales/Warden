@@ -937,7 +937,20 @@ pub struct ApplyPlan {
     pub count: u32,
 }
 
-/// Monta o que gravar no pack para o pedido. Nada é gravado aqui.
+impl ApplyPlan {
+    /// Se outro item já decidiu esse caminho do pack, diz se foi com o mesmo conteúdo (`content`
+    /// vazio: apagar o arquivo). `None` se o caminho ainda está livre.
+    fn same_as_planned(&self, target: &str, content: Option<&[u8]>) -> Option<bool> {
+        if self.deletes.iter().any(|path| path == target) {
+            return Some(content.is_none());
+        }
+        let planned = self.writes.get(target)?;
+        Some(content == Some(planned.as_slice()))
+    }
+}
+
+/// Monta o que gravar no pack para o pedido. Nada é gravado aqui. Dois itens com o mesmo destino
+/// (a mesma config em dois mundos) só passam com o mesmo conteúdo, e aí contam uma vez.
 ///
 /// Erros: [`CaptureError::NotFound`], [`CaptureError::AlreadyResolved`],
 /// [`CaptureError::Stale`] (o pack ou a instância mudaram depois que a lista foi mostrada),
@@ -969,27 +982,18 @@ pub fn plan_apply(
         if pack_sha != decision.expected_pack_sha256 {
             return Err(CaptureError::Stale { path: pack_target });
         }
-        match &decision.resolution {
+        // `None`: o arquivo sai do pack.
+        let content = match &decision.resolution {
             CaptureResolution::KeepPack => continue,
-            CaptureResolution::Take => {
-                if file.change == CaptureChange::Removed {
-                    if pack_now.is_some() {
-                        plan.deletes.push(pack_target);
+            CaptureResolution::Take if file.change == CaptureChange::Removed => None,
+            CaptureResolution::Take => Some(instance_bytes(dirs, &blobs, file)?),
+            CaptureResolution::Merge => Some(
+                three_way::merge_file(&blobs, file, pack_now.as_deref())?.ok_or_else(|| {
+                    CaptureError::NotMergeable {
+                        path: decision.path.clone(),
                     }
-                } else {
-                    let bytes = instance_bytes(dirs, &blobs, file)?;
-                    plan.writes.insert(pack_target, bytes);
-                }
-            }
-            CaptureResolution::Merge => {
-                let merged =
-                    three_way::merge_file(&blobs, file, pack_now.as_deref())?.ok_or_else(|| {
-                        CaptureError::NotMergeable {
-                            path: decision.path.clone(),
-                        }
-                    })?;
-                plan.writes.insert(pack_target, merged);
-            }
+                })?,
+            ),
             CaptureResolution::Edited { text } => {
                 let mut bytes = Vec::new();
                 if pack_now
@@ -1000,8 +1004,24 @@ pub fn plan_apply(
                     bytes.extend_from_slice(b"\xEF\xBB\xBF");
                 }
                 bytes.extend_from_slice(text.as_bytes());
+                Some(bytes)
+            }
+        };
+        match plan.same_as_planned(&pack_target, content.as_deref()) {
+            Some(true) => continue,
+            Some(false) => {
+                return Err(CaptureError::InvalidItem {
+                    path: decision.path.clone(),
+                });
+            }
+            None => {}
+        }
+        match content {
+            Some(bytes) => {
                 plan.writes.insert(pack_target, bytes);
             }
+            None if pack_now.is_some() => plan.deletes.push(pack_target),
+            None => {}
         }
         plan.count += 1;
     }

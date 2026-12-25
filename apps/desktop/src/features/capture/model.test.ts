@@ -5,6 +5,7 @@ import { OPTIONS, SESSION, fileView, makeCapture } from './capture.fixtures';
 import {
   NO_CHOICES,
   buildRequest,
+  chooseFile,
   groupsOf,
   requestCount,
   resolveSelection,
@@ -164,5 +165,45 @@ describe('escolhas depois que o pack mudou', () => {
     expect(keys(null, marked(undefined))).toEqual([]);
     expect(keys(null, marked(''))).toEqual([]);
     expect(keys(null, marked(null))).toEqual(['renderDistance']);
+  });
+});
+
+describe('dois arquivos com o mesmo destino no pack', () => {
+  const PACK_PATH = 'defaultconfigs/x.toml';
+  const world = (name: string) =>
+    fileView({
+      path: `saves/${name}/serverconfig/x.toml`,
+      group: 'worldConfig',
+      selected: false,
+      packPath: PACK_PATH,
+      managed: false,
+    });
+  const [a, b] = [world('A'), world('B')];
+  const sent = (view: ReturnType<typeof makeCapture>, choices: Choices) =>
+    buildRequest(view, resolveSelection(view, choices)).files.map((file) => file.path);
+
+  it('marcar a config de um mundo desmarca a do outro, e desmarcar não mexe na outra', () => {
+    const other = fileView({ path: 'config/outra.toml' });
+    const view = makeCapture({ files: [a, b, other] });
+    let choices = chooseFile(view, NO_CHOICES, a, { kind: 'take' });
+    expect(sent(view, choices)).toEqual([a.file.path, other.file.path]);
+    choices = chooseFile(view, choices, b, { kind: 'take' });
+    expect(sent(view, choices)).toEqual([b.file.path, other.file.path]);
+    choices = chooseFile(view, choices, a, { kind: 'keepPack' });
+    expect(sent(view, choices)).toEqual([b.file.path, other.file.path]);
+  });
+
+  it('vale também para a config do pack em conflito que tem o mesmo destino', () => {
+    const conflict = fileView(
+      { path: PACK_PATH },
+      { conflict: { packValues: [], mergeable: true } },
+    );
+    const view = makeCapture({ files: [conflict, a] });
+    // Pré-seleção: "Juntar as duas".
+    expect(sent(view, NO_CHOICES)).toEqual([PACK_PATH]);
+    const taken = chooseFile(view, NO_CHOICES, a, { kind: 'take' });
+    expect(sent(view, taken)).toEqual([a.file.path]);
+    const merged = chooseFile(view, taken, conflict, { kind: 'merge' });
+    expect(sent(view, merged)).toEqual([PACK_PATH]);
   });
 });
