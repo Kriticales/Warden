@@ -182,6 +182,32 @@ function resultRow(name: string) {
   );
 }
 
+/**
+ * O que tem o texto cortado na página Adicionar: os nomes de mod dados e as opções dos filtros da
+ * coluna da direita (tolera 1 px de arredondamento). O que não estiver na tela também entra na
+ * lista, para a medição nunca passar sem ter medido.
+ */
+async function clippedInAddPage(names: string[], options: string[]): Promise<string[]> {
+  return browser.execute(
+    async (wantedNames, wantedOptions) => {
+      await document.fonts.ready;
+      const problems = (selector: string, wanted: string[]) => {
+        const elements = Array.from(document.querySelectorAll(selector));
+        return wanted.filter((text) => {
+          const element = elements.find((candidate) => candidate.textContent === text);
+          return !element || element.scrollWidth > element.clientWidth + 1;
+        });
+      };
+      return [
+        ...problems('button.tname__n', wantedNames),
+        ...problems('.side [role="radio"]', wantedOptions),
+      ];
+    },
+    names,
+    options,
+  );
+}
+
 describe('Fluxo completo: criar, adicionar, configurar, testar, salvar, publicar, instalar e exportar (A-03)', function () {
   before(async function () {
     if (!READY) {
@@ -307,6 +333,13 @@ describe('Fluxo completo: criar, adicionar, configurar, testar, salvar, publicar
     expect(await rowText('Mod Só da CurseForge')).not.toContain('Modrinth');
     expect(await $('body').getText()).not.toContain('Mostrando só o Modrinth.');
     expect(await seriousViolationSummaries()).toEqual([]);
+    await $('button.tname__n=Biblioteca da CurseForge').waitForDisplayed({ timeout: 30_000 });
+    expect(
+      await clippedInAddPage(
+        ['Mod Só da CurseForge', 'Biblioteca da CurseForge'],
+        ['Qualquer', 'Cliente', 'Servidor', 'As duas', 'Modrinth', 'CurseForge'],
+      ),
+    ).toEqual([]);
     await screenshot('a03-03-busca-combinada');
 
     await $('button.tname__n=Sodium').click();
