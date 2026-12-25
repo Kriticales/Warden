@@ -16,7 +16,7 @@ use warden_ai::proposals::Proposal;
 use warden_core::PackId;
 
 use crate::ai_tools::proposals::{self, ProposalApplied, ProposalReview, areas_of};
-use crate::commands::ai::app_notify;
+use crate::commands::ai::{app_notify, off_window_thread};
 use crate::commands::inventory::notify_changed;
 use crate::error::AppError;
 use crate::state::AppState;
@@ -58,14 +58,17 @@ pub(crate) async fn ai_proposal_apply(
 /// Descarta a proposta (nada muda no pack).
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_proposal_discard(
+pub(crate) async fn ai_proposal_discard(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: PackId,
     conversation_id: String,
     proposal_id: String,
 ) -> Result<Proposal, AppError> {
-    let result = proposals::discard(&state, pack_id, &conversation_id, &proposal_id);
+    let id = conversation_id.clone();
+    let result = off_window_thread(&app, move |state| {
+        proposals::discard(state, pack_id, &id, &proposal_id)
+    })
+    .await;
     app_notify(app)(pack_id, &conversation_id);
     result
 }

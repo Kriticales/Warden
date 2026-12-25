@@ -23,13 +23,13 @@ use super::{
 use crate::ai_tools::tests::{
     MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE,
     PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, last_user_text, no_conclusion,
-    set_player, set_player_name, setup,
+    set_player, set_player_name, setup, two_sends_at_once,
 };
 use crate::commands::ai::{
-    AiPreviewRequest, AiSource, AiStandalonePreviewRequest, AiStandaloneSource, preview_impl,
-    provider_set_impl, remember_pick, standalone_delete_impl, standalone_get_impl,
-    standalone_list_impl, standalone_preview_impl, standalone_run_impl, standalone_send_impl,
-    standalone_start_impl,
+    AiConversationState, AiPreviewRequest, AiSource, AiStandalonePreviewRequest,
+    AiStandaloneSource, preview_impl, provider_set_impl, remember_pick, standalone_delete_impl,
+    standalone_get_impl, standalone_list_impl, standalone_preview_impl, standalone_run_impl,
+    standalone_send_impl, standalone_start_impl,
 };
 use crate::error::{AppError, AppErrorCode, ErrorCode};
 use crate::state::tests::test_state;
@@ -643,6 +643,30 @@ async fn consentimento_conta_as_ferramentas_da_propria_conversa() {
         counted[1],
         ["search_log", "read_log", "search_mod_issues", "responder"]
     );
+}
+
+#[tokio::test]
+async fn dois_envios_ao_mesmo_tempo_sem_pack_um_entra_e_o_outro_e_recusado() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let preview = standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+        .await
+        .unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}))
+        .await
+        .unwrap();
+    two_sends_at_once(
+        &setup.state,
+        || standalone_list_impl(&setup.state).unwrap()[0].state == AiConversationState::Running,
+        |text| standalone_send_impl(&setup.state, &id, text, None),
+        || {},
+    );
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].question, "E a primeira?");
 }
 
 /// O consentimento e a nota guardada de uma conversa sobre um link com `log`.

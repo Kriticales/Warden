@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager as _, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_specta::Event;
 use warden_ai::conversation::{
@@ -76,6 +76,18 @@ fn domain(error: &warden_ai::Error) -> AppError {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Roda o trabalho de disco de um comando fora da thread da janela, onde o Tauri executa os
+/// comandos síncronos (gravar uma conversa espera o disco confirmar).
+pub(super) async fn off_window_thread<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>()))
+        .await
+        .map_err(|error| AppError::internal(format!("gravar a conversa: {error}")))?
 }
 
 /// `ai-conversation-updated`: uma conversa mudou (pergunta, consulta, resposta, erro, espera).
@@ -154,6 +166,12 @@ pub(crate) struct AiHub {
 }
 
 impl AiHub {
+    /// Segura as gravações das conversas nos testes: quem vai gravar fica esperando.
+    #[cfg(test)]
+    pub(crate) fn hold_files(&self) -> MutexGuard<'_, ()> {
+        lock(&self.files)
+    }
+
     fn http(&self) -> Result<HttpClient, AppError> {
         let mut http = lock(&self.http);
         if let Some(client) = http.as_ref() {
@@ -230,7 +248,8 @@ impl Drop for RunGuard<'_> {
     }
 }
 
-/// Uma conversa marcada como ocupada fora do laço (Aplicar e Descartar uma proposta, D-14):
+/// Uma conversa marcada como ocupada fora do laço (uma pergunta nova sendo gravada; Aplicar e
+/// Descartar uma proposta, D-14):
 /// nenhuma pergunta nova nem resposta da IA grava por cima enquanto isso, e apagar a conversa
 /// no meio não a faz voltar.
 pub(crate) struct Busy<'a> {
@@ -964,13 +983,16 @@ pub(crate) fn start_impl(
 /// Não manda nada; a interface chama `ai_conversation_run` em seguida.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_conversation_start(
-    state: State<'_, AppState>,
+pub(crate) async fn ai_conversation_start(
+    app: AppHandle,
     pack_id: PackId,
     preview_id: String,
     permissions: AiPermissions,
 ) -> Result<String, AppError> {
-    start_impl(&state, pack_id, &preview_id, permissions)
+    off_window_thread(&app, move |state| {
+        start_impl(state, pack_id, &preview_id, permissions)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1205,8 +1227,10 @@ pub(crate) fn send_impl(
             .with_param("field", "text"));
     }
     let store = store(state, pack_id);
+    // Ocupada da leitura à gravação: outro envio ou uma decisão de proposta não se cruza com este.
+    let busy = Busy::begin(state, id)?;
     let mut conversation = store.load(id).map_err(|error| domain(&error))?;
-    if state.ai.live(id).is_some() || pending(&conversation) {
+    if pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
     push_question(&mut conversation, redactor(state).redact(text).text);
@@ -1214,22 +1238,22 @@ pub(crate) fn send_impl(
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
     }
-    store.save(&conversation).map_err(|error| domain(&error))
+    busy.save(&store, &conversation)
 }
 
 /// Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama
 /// `ai_conversation_run` em seguida.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_conversation_send(
+pub(crate) async fn ai_conversation_send(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: PackId,
     conversation_id: String,
     text: String,
     mode: Option<SearchMode>,
 ) -> Result<(), AppError> {
-    send_impl(&state, pack_id, &conversation_id, &text, mode)?;
+    let id = conversation_id.clone();
+    off_window_thread(&app, move |state| send_impl(state, pack_id, &id, &text, mode)).await?;
     app_notify(app)(pack_id, &conversation_id);
     Ok(())
 }
@@ -1452,13 +1476,13 @@ pub(crate) fn delete_impl(state: &AppState, pack_id: PackId, id: &str) -> Result
 /// Apaga a conversa (o arquivo dela nos dados do Warden). Se a IA estava respondendo, para.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_conversation_delete(
+pub(crate) async fn ai_conversation_delete(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: PackId,
     conversation_id: String,
 ) -> Result<(), AppError> {
-    delete_impl(&state, pack_id, &conversation_id)?;
+    let id = conversation_id.clone();
+    off_window_thread(&app, move |state| delete_impl(state, pack_id, &id)).await?;
     app_notify(app)(pack_id, &conversation_id);
     Ok(())
 }
@@ -1709,12 +1733,15 @@ pub(crate) fn standalone_start_impl(
 /// manda nada; a interface chama `ai_standalone_run` em seguida.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_standalone_start(
-    state: State<'_, AppState>,
+pub(crate) async fn ai_standalone_start(
+    app: AppHandle,
     preview_id: String,
     permissions: AiPermissions,
 ) -> Result<String, AppError> {
-    standalone_start_impl(&state, &preview_id, permissions)
+    off_window_thread(&app, move |state| {
+        standalone_start_impl(state, &preview_id, permissions)
+    })
+    .await
 }
 
 /// Grava a conversa sem pack a cada mudança e avisa a interface.
@@ -1838,8 +1865,10 @@ pub(crate) fn standalone_send_impl(
             .with_param("field", "text"));
     }
     let store = crate::ai_tools::standalone::store(state);
+    // Ocupada da leitura à gravação: outro envio ou uma decisão de proposta não se cruza com este.
+    let busy = Busy::begin(state, id)?;
     let mut conversation = store.load(id).map_err(|error| domain(&error))?;
-    if state.ai.live(id).is_some() || pending(&conversation) {
+    if pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
     push_question(&mut conversation, redactor(state).redact(text).text);
@@ -1847,21 +1876,21 @@ pub(crate) fn standalone_send_impl(
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
     }
-    store.save(&conversation).map_err(|error| domain(&error))
+    busy.save(&store, &conversation)
 }
 
 /// Acrescenta uma pergunta à conversa sem pack, já redigida (sem rede); a interface chama
 /// `ai_standalone_run` em seguida.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_standalone_send(
+pub(crate) async fn ai_standalone_send(
     app: AppHandle,
-    state: State<'_, AppState>,
     conversation_id: String,
     text: String,
     mode: Option<SearchMode>,
 ) -> Result<(), AppError> {
-    standalone_send_impl(&state, &conversation_id, &text, mode)?;
+    let id = conversation_id.clone();
+    off_window_thread(&app, move |state| standalone_send_impl(state, &id, &text, mode)).await?;
     standalone_notify(app)(&conversation_id);
     Ok(())
 }
@@ -1926,12 +1955,12 @@ pub(crate) fn standalone_delete_impl(state: &AppState, id: &str) -> Result<(), A
 /// respondendo, para.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn ai_standalone_delete(
+pub(crate) async fn ai_standalone_delete(
     app: AppHandle,
-    state: State<'_, AppState>,
     conversation_id: String,
 ) -> Result<(), AppError> {
-    standalone_delete_impl(&state, &conversation_id)?;
+    let id = conversation_id.clone();
+    off_window_thread(&app, move |state| standalone_delete_impl(state, &id)).await?;
     standalone_notify(app)(&conversation_id);
     Ok(())
 }

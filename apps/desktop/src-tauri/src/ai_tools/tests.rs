@@ -605,6 +605,89 @@ async fn pergunta_nova_so_depois_da_resposta() {
     assert_eq!(generated(&setup.seen).len(), 2);
 }
 
+/// Dois envios ao mesmo tempo na mesma conversa: o primeiro está gravando (preso em
+/// `hold_files`) quando o segundo chega. `running` diz se a conversa está marcada como ocupada;
+/// `meanwhile` roda com o primeiro ainda preso.
+pub(in crate::ai_tools) fn two_sends_at_once(
+    state: &AppState,
+    running: impl Fn() -> bool,
+    send: impl Fn(&str) -> Result<(), crate::error::AppError> + Sync,
+    meanwhile: impl FnOnce(),
+) {
+    let files = state.ai.hold_files();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| send("E a primeira?"));
+        while !running() {
+            assert!(
+                !first.is_finished(),
+                "a pergunta foi gravada sem marcar a conversa como ocupada"
+            );
+            std::thread::yield_now();
+        }
+        let refused = send("E a segunda?").unwrap_err();
+        assert_eq!(
+            code_of(&refused),
+            json!({ "domain": "ai", "code": "CONVERSATION_BUSY" })
+        );
+        meanwhile();
+        drop(files);
+        first.join().unwrap().unwrap();
+    });
+    assert!(!running(), "a conversa ficou marcada como ocupada");
+}
+
+/// Os comandos rodam em paralelo: de dois envios, um entra e o outro é recusado, e uma decisão
+/// de proposta não grava por cima da pergunta.
+#[tokio::test]
+async fn dois_envios_ao_mesmo_tempo_um_entra_e_o_outro_e_recusado() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let id = answered(&setup, None).await;
+    two_sends_at_once(
+        &setup.state,
+        || list_impl(&setup.state, setup.pack).unwrap()[0].state == AiConversationState::Running,
+        |text| send_impl(&setup.state, setup.pack, &id, text, None),
+        || {
+            let refused =
+                super::proposals::discard(&setup.state, setup.pack, &id, "qualquer").unwrap_err();
+            assert_eq!(
+                code_of(&refused),
+                json!({ "domain": "ai", "code": "CONVERSATION_BUSY" })
+            );
+        },
+    );
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].question, "E a primeira?");
+}
+
+/// O Tauri roda comando síncrono na thread da janela: quem grava conversa vai para
+/// `spawn_blocking`, por `off_window_thread`.
+#[test]
+fn comandos_que_gravam_conversa_saem_da_thread_da_janela() {
+    let sources = [
+        include_str!("../commands/ai.rs"),
+        include_str!("../commands/ai_proposals.rs"),
+    ]
+    .concat();
+    let on_window_thread: Vec<&str> = [
+        "ai_conversation_start",
+        "ai_conversation_send",
+        "ai_conversation_delete",
+        "ai_standalone_start",
+        "ai_standalone_send",
+        "ai_standalone_delete",
+        "ai_proposal_discard",
+    ]
+    .into_iter()
+    .filter(|name| {
+        let (_, rest) = sources.split_once(&format!("fn {name}(")).unwrap();
+        let (body, _) = rest.split_once("\n}").unwrap();
+        !sources.contains(&format!("async fn {name}(")) || !body.contains("off_window_thread(")
+    })
+    .collect();
+    assert!(on_window_thread.is_empty(), "{on_window_thread:?}");
+}
+
 /// Uma pergunta com tudo o que a redação tira: usuário do Windows, IP, jogador, e-mail, um
 /// formato conhecido de chave e o valor real da chave do cofre.
 pub(in crate::ai_tools) const PERSONAL_QUESTION: &str = "O Steve_42 caiu do 203.0.113.77, a pasta é \
