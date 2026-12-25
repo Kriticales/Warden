@@ -5,8 +5,9 @@
  * (`config_copy_to_defaultconfigs`).
  *
  * O formulário é calculado do texto que está no editor (com as alterações não salvas), então a
- * chave da query leva o texto. A edição não grava nada: devolve o texto novo, que o editor
- * grava pelo caminho de sempre. As duas ações que gravam no pack invalidam tudo do pack (a
+ * chave da query leva o texto; com a query desligada (modo Texto), a chave não o leva, para não
+ * guardar uma cópia do arquivo a cada tecla. A edição não grava nada: devolve o texto novo, que o
+ * editor grava pelo caminho de sempre. As duas ações que gravam no pack invalidam tudo do pack (a
  * árvore de arquivos, a linha e a lista de Meus packs, a prévia de Exportar e o Histórico).
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -19,7 +20,7 @@ import { packsKeys } from '../../packs/api';
 import { configsKeys } from '../api';
 
 export const formKeys = {
-  form: (packId: PackId, path: string, text: string) =>
+  form: (packId: PackId, path: string, text: string | null) =>
     [...configsKeys.all(packId), 'form', path, text] as const,
   preserve: (packId: PackId, path: string) =>
     [...configsKeys.all(packId), 'preserve', path] as const,
@@ -34,7 +35,7 @@ const keepSameFields = (form: ConfigForm): ConfigForm => form;
 
 export function useConfigForm(packId: PackId, path: string, text: string, enabled: boolean) {
   return useQuery({
-    ...commandQuery(formKeys.form(packId, path, text), () =>
+    ...commandQuery(formKeys.form(packId, path, enabled ? text : null), () =>
       commands.configForm(packId, path, text),
     ),
     select: keepSameFields,

@@ -17,15 +17,18 @@ import { diagnosticsKeys } from '../../../diagnostics/api';
 import { configsKeys, useConfigWrite } from '../../api';
 
 export const defaultsKeys = {
-  /** Prévia sobre o texto do editor. */
-  preview: (packId: PackId, path: string, text: string, keys: readonly string[] | null) =>
+  /** Prévia sobre o texto do editor (`null` com o diálogo fechado). */
+  preview: (packId: PackId, path: string, text: string | null, keys: readonly string[] | null) =>
     [...configsKeys.all(packId), 'restoreDefault', path, text, keys] as const,
   /** Prévia sobre o arquivo do pack (Problemas). */
   packPreview: (packId: PackId, path: string, key: string) =>
     [...configsKeys.all(packId), 'pack', 'restoreDefault', path, key] as const,
 };
 
-/** O texto com os padrões, para a diferença antes de mudar o editor. */
+/**
+ * O texto com os padrões, para a diferença antes de mudar o editor. Desligada (diálogo fechado), a
+ * chave não leva o texto: o cache não guarda uma cópia do arquivo a cada tecla.
+ */
 export function useRestorePreview(
   packId: PackId,
   path: string,
@@ -34,10 +37,12 @@ export function useRestorePreview(
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: defaultsKeys.preview(packId, path, text, keys),
+    queryKey: defaultsKeys.preview(packId, path, enabled ? text : null, keys),
     queryFn: async () =>
       unwrap(await commands.configRestoreDefault(path, text, keys ? [...keys] : null)),
     enabled,
+    // A última prévia continua na tela enquanto o diálogo termina de fechar.
+    placeholderData: (last) => (enabled ? undefined : last),
     staleTime: Infinity,
     // A chave leva o texto inteiro: prévias antigas saem logo do cache.
     gcTime: 10_000,

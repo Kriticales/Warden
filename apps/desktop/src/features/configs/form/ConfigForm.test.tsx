@@ -9,16 +9,20 @@
  *   modo e a saída do arquivo aplicam antes; valor que não serve segura a gravação;
  * - liga/desliga, opção e cor valem na hora, e salvar depois não volta ao valor antigo;
  * - arrastar no seletor de cor aplica só a cor final;
+ * - digitar no texto não guarda cópias do arquivo no cache das consultas desligadas;
  * - queda para o texto com o motivo (arquivo só texto e edição não confirmada; ADR-0054);
  * - "Editar este trecho como texto";
  * - "Não substituir se o jogador já tiver" e "Copiar para defaultconfigs/", que atualizam
  *   todas as telas que mostram o pack.
  */
+import { EditorView } from '@codemirror/view';
+import { createMemoryHistory } from '@tanstack/react-router';
 import { mockWindows } from '@tauri-apps/api/mocks';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { App, createQueryClient } from '../../../app/App';
 import type {
   ConfigContent,
   ConfigField,
@@ -31,7 +35,6 @@ import type {
 import { axePage } from '../../../test/axe';
 import { ipcError } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
-import { renderApp } from '../../../test/render';
 import { editorBackend, overviewFromTree } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
 import { setEditorMode } from './model';
@@ -298,8 +301,14 @@ function open(path: string, options: Options) {
       },
     },
   });
-  renderApp(`${url}/configs?arquivo=${path}`);
-  return { backend, disk };
+  const queryClient = createQueryClient();
+  render(
+    <App
+      history={createMemoryHistory({ initialEntries: [`${url}/configs?arquivo=${path}`] })}
+      queryClient={queryClient}
+    />,
+  );
+  return { backend, disk, queryClient };
 }
 
 async function toForm(user: ReturnType<typeof userEvent.setup>) {
@@ -312,6 +321,39 @@ beforeEach(() => {
 });
 
 describe('Formulário de configs (T12, C-04)', () => {
+  it('digitar no Texto não guarda o arquivo no cache; o Formulário lê o texto digitado', async () => {
+    const user = userEvent.setup();
+    const { backend, queryClient } = open(CREATE, { pack: { [CREATE]: entry(CREATE_TEXT) } });
+    const textbox = await screen.findByRole(
+      'textbox',
+      { name: `Conteúdo de ${CREATE}` },
+      { timeout: 10_000 },
+    );
+    const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor') ?? textbox);
+    if (!view) throw new Error('editor do CodeMirror não encontrado');
+    for (const letter of '# comentário') {
+      act(() => {
+        view.dispatch({ changes: { from: view.state.doc.length, insert: letter } });
+      });
+    }
+    const typed = `${CREATE_TEXT}# comentário`;
+    expect(view.state.sliceDoc()).toBe(typed);
+    const cached = (name: string) =>
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .filter((query) => query.queryKey.includes(name));
+    for (const name of ['form', 'restoreDefault']) {
+      expect(cached(name).length, name).toBeLessThanOrEqual(1);
+      expect(cached(name).some((query) => query.queryHash.includes('maxRotationSpeed'))).toBe(
+        false,
+      );
+    }
+
+    await toForm(user);
+    expect(backend.callsOf('config_form').map((call) => call.args.text)).toEqual([typed]);
+  });
+
   it('mostra rótulo do jar com a chave real, faixa, padrão e deduzido; axe nos dois modos', async () => {
     const user = userEvent.setup();
     const { backend } = open(CREATE, { pack: { [CREATE]: entry(CREATE_TEXT) } });

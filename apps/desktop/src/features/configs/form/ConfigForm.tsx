@@ -64,7 +64,7 @@ export interface FormEditorOptions {
   text: string;
   /** Só arquivos editáveis têm formulário. */
   editable: boolean;
-  /** O formulário só é montado no modo formulário (no texto, cada tecla mudaria a chave). */
+  /** O formulário só é calculado no modo formulário (no texto, seria refeito a cada tecla). */
   active: boolean;
 }
 
