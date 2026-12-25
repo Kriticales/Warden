@@ -228,6 +228,10 @@ export const useTestStore = create<TestStore>()((set, get) => {
           return {};
         }
         const game = store.game?.packId === packId ? store.game : null;
+        // Leitura que chegou depois de a busca do culpado começar: a rodada não é um teste.
+        if (game?.state === 'bisecting') {
+          return {};
+        }
         const run: TestRun = {
           ...newRun(packId, DEFAULT_REQUEST),
           status: game?.state === 'running' ? 'running' : 'preparing',

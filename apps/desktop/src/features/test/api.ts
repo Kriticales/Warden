@@ -128,14 +128,14 @@ export function useGameStateSync(): void {
 /**
  * Reencontra o console do teste aberto quando a interface recarregou no meio dele (sem o
  * canal do `test_start`): lê as linhas do backend a cada segundo enquanto o jogo estiver
- * aberto.
+ * aberto. As rodadas da busca do culpado não são um teste: ficam na tela da busca.
  */
 export function useAdoptedConsole(packId: PackId): void {
   const game = useTestStore((store) => store.game);
   const run = useTestStore((store) => store.runs[packId]);
   const adopt = useTestStore((store) => store.adoptLiveConsole);
-  const gameHere = game?.packId === packId;
-  const needsAdoption = gameHere && (!run || (run.adopted && isActive(run)));
+  const testHere = game?.packId === packId && game.state !== 'bisecting';
+  const needsAdoption = testHere && (!run || (run.adopted && isActive(run)));
 
   useEffect(() => {
     if (!needsAdoption) {

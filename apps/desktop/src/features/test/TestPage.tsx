@@ -35,6 +35,7 @@ import {
   useTestSession,
   useTestSessions,
 } from './api';
+import { useOpenTest } from './TestButton';
 import {
   DEFAULT_REQUEST,
   isActive,
@@ -214,7 +215,8 @@ function FailedView({
 }) {
   const { t } = useTranslation('teste');
   const reveal = useRevealInstance(packId);
-  const navigate = useNavigate();
+  const game = useGame();
+  const openTest = useOpenTest();
   const code = `${error.code.domain}.${error.code.code}`;
 
   if (code === 'app.TEST_PACK_HAS_ERRORS') {
@@ -292,11 +294,11 @@ function FailedView({
               variant="primary"
               icon={Terminal}
               onClick={() => {
-                void navigate({
-                  to: '/packs/$packId/teste',
-                  params: { packId: otherGame },
-                  search: {},
-                });
+                openTest(
+                  otherGame,
+                  undefined,
+                  game?.packId === otherGame && game.state === 'bisecting',
+                );
               }}
             >
               {t('outroJogo.irParaTeste')}

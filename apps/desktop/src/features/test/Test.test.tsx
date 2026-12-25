@@ -423,3 +423,72 @@ describe('tela do teste sem testes', () => {
     ).toBeDefined();
   });
 });
+
+describe('busca do culpado em andamento', () => {
+  it('abrir uma sessão gravada mostra o resultado dela, sem inventar um teste em preparação', async () => {
+    const session = makeSession();
+    const { backend, row, url } = withGame('bisecting', {
+      test_sessions_list: () => [session],
+      test_session_get: () => makeSessionView(session),
+      test_live_console: () => [],
+    });
+    renderApp(`${url}/teste?sessao=${session.id}`);
+    await screen.findByRole('button', { name: /Buscando o culpado/ }, { timeout: 10_000 });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'O jogo fechou normalmente' }),
+    ).toBeDefined();
+    expect(backend.callsOf('test_live_console')).toHaveLength(0);
+    expect(useTestStore.getState().runs[row.id]).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull();
+  });
+
+  it('linhas de console que chegam depois de a busca começar não viram um teste', () => {
+    const packId = '01J9ZQ0000000000000000BUSCA' as PackId;
+    useTestStore.setState({ game: makeGame(packId, 'bisecting') });
+    useTestStore.getState().adoptLiveConsole(packId, []);
+    expect(useTestStore.getState().runs[packId]).toBeUndefined();
+  });
+
+  it('o aviso "O pack mudou" do cabeçalho leva à tela da busca', async () => {
+    const setup = withGame('bisecting', { bisect_get: () => null });
+    await openPack(setup.url);
+    await within(header()).findByRole('button', { name: /Buscando o culpado/ });
+    await act(async () => {
+      await setup.backend.emit('pack-changed', { packId: setup.row.id, areas: ['inventory'] });
+    });
+    await userEvent
+      .setup()
+      .click(await within(header()).findByRole('button', { name: /O pack mudou desde/ }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Buscando o mod culpado' }),
+    ).toBeDefined();
+  });
+
+  it('teste recusado porque a busca está aberta: "Ir para o teste" leva à tela da busca', async () => {
+    let packId = '';
+    const { backend, row, url } = editorBackend({
+      handlers: {
+        bisect_get: () => null,
+        test_start: () =>
+          ipcError(
+            makeAppError(
+              { domain: 'app', code: 'GAME_ALREADY_RUNNING' },
+              { params: { packId, packName: 'Vale Sereno' } },
+            ),
+          ),
+      },
+    });
+    packId = row.id;
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Testar' }));
+    const go = await screen.findByRole('button', { name: 'Ir para o teste' });
+    await act(async () => {
+      await backend.emit('game-state', makeGame(row.id, 'bisecting'));
+    });
+    await user.click(go);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Buscando o mod culpado' }),
+    ).toBeDefined();
+  });
+});
