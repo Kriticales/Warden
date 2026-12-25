@@ -5,8 +5,9 @@
 //! ([`CaptureIgnore`], `data/capture-ignore.txt`): tamanho, data de modificação e SHA-256. O
 //! conteúdo dos arquivos de texto de até [`MAX_TEXT_BYTES`] em `config/`, `defaultconfigs/`,
 //! `kubejs/`, `scripts/`, nas opções da raiz (`options.txt`…), nos ajustes de shader
-//! (`shaderpacks/*.txt`) e em `saves/*/serverconfig/` fica guardado em `state/baseline/blobs/`, endereçado pelo SHA-256: é a versão "antes" das
-//! diferenças por valor e a base do conflito de três vias.
+//! (`shaderpacks/*.txt`) e em `saves/*/serverconfig/` fica guardado em `state/baseline/blobs/`,
+//! endereçado pelo SHA-256: é a versão "antes" das diferenças por valor e a base do conflito de
+//! três vias.
 //!
 //! Também fica registrado o arquivo **do pack** de cada config que veio do pack (pelo
 //! manifesto da instância), com o conteúdo: é o "pack no início do teste", para saber se o
