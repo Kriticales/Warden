@@ -95,9 +95,9 @@ impl Metric {
         }
     }
 
-    /// O aumento absoluto (zero se diminuiu).
+    /// A diferença absoluta, sem sinal.
     pub(super) fn delta(&self) -> u32 {
-        self.after.saturating_sub(self.before)
+        self.after.abs_diff(self.before)
     }
 
     /// A diferença em % (negativa se diminuiu); `None` se o valor antigo é zero.

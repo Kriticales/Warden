@@ -693,6 +693,45 @@ async fn perfil_de_desempenho_erros_de_sessao_inexistente_e_sem_perfil() {
     );
 }
 
+#[tokio::test]
+async fn versao_mais_leve_diz_quanto_diminuiu() {
+    let setup = setup(quiet()).await;
+    let trees = save_versions(&setup, &["1.4.2", "1.5.0"]);
+    let test = |day: u32, open_s: u32, ram: u32, tree: &str| {
+        line(
+            &format!("2026-10-0{day}_21-10-00"),
+            "normal",
+            Some(open_s),
+            Some(ram),
+            tree,
+            None,
+            "sha256:7f3a9c1d2e4b5a69",
+            false,
+        )
+    };
+    write_history(
+        &setup,
+        &[
+            test(1, 125, 6000, &trees[0]),
+            test(2, 125, 6000, &trees[0]),
+            test(3, 105, 5000, &trees[1]),
+            test(4, 105, 5000, &trees[1]),
+        ],
+    );
+    let output = tools(&setup)
+        .call("get_test_performance", &json!({}))
+        .await
+        .unwrap();
+    let comparison = item(&output, "perf:comparacao");
+    for expected in [
+        "1 min 45 s contra 2 min 5 s (-20 s, -16,0%)",
+        "5.000 MB contra 6.000 MB (-1.000 MB, -16,7%)",
+        "sem aviso de versão mais pesada",
+    ] {
+        assert!(comparison.contains(expected), "{expected}: {comparison}");
+    }
+}
+
 /// Laço completo (como os CA-T14): a IA chama `get_test_performance`, cita um teste e a
 /// evidência é conferida contra o texto que de fato foi enviado.
 #[tokio::test]

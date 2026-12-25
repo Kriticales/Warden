@@ -377,7 +377,7 @@ fn tests_word(count: usize) -> &'static str {
     if count == 1 { "teste" } else { "testes" }
 }
 
-/// "+26 s, +26,5%" ou "-20 s, -16,0%" (`time`: o aumento em segundos; senão, em MB).
+/// "+26 s, +26,5%" ou "-20 s, -16,0%" (`time`: a diferença em segundos; senão, em MB).
 fn change_text(delta: u32, percent: Option<f64>, grew: bool, time: bool) -> String {
     let sign = if grew { "+" } else { "-" };
     let amount = if time {
