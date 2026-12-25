@@ -945,6 +945,8 @@ O GitHub distribui o pack: os jogadores apontam o packwiz-installer-bootstrap pa
 
 Link simbólico ou junção num arquivo do índice ou em `server-overrides/` não é seguido nem ignorado: a prévia, a análise e a exportação param com `LINK_IN_PACK` e o caminho do link em `path`.
 
+Na instância do Prism, no `.mrpack` e no zip da CurseForge, só a cópia do passo 2 e o `refresh` do passo 3 precisam da trava do pack (`stage_prism` e `stage_format`; nas análises, `read_source`). As consultas às lojas, os downloads e a gravação no destino (`finish_*`, `analyze_*_files`) usam só o que foi lido: editar o pack nesse meio-tempo não muda o arquivo (§15).
+
 O validador de `.mrpack` (E-02) aceita `env: "unknown"` e outros valores fora da especificação **na leitura** (a importação, §12.2, os encontra em arquivos reais) e **nunca** os gera.
 
 ### 12.1 Pacote para servidor (P1; ADR-0035)
@@ -1055,7 +1057,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **A regra:** com a trava na mão, de leitura ou de escrita, nada de rede nem de espera por uma pessoa.
   - **Três etapas:** ler o disco e o git com a trava; soltar e consultar a rede; pegar a escrita, reler o pack, conferir e gravar, por uma função sem cliente de rede. A pasta do pack é pedida de novo em cada trava.
   - **Conferência na gravação:** a releitura compara só o que a operação usou; se mudou, nada é gravado e a operação não se refaz sozinha (ADR-0078, item 2).
-  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack", e a espera delas não pode ser cancelada. `read_cancellable`, para a leitura de operações canceláveis, também mostra a espera, mas o cancelamento a encerra na hora, com `CANCELLED`. Os comandos canceláveis ainda usam `read_for`.
+  - **Espera:** `read_for` e `write_for` mostram a operação em Tarefas como "Aguardando outra operação neste pack", e a espera delas não pode ser cancelada. `read_cancellable`, para a leitura de operações canceláveis, também mostra a espera, mas o cancelamento a encerra na hora, com `CANCELLED`. As gerações para o Prism, `.mrpack` e zip da CurseForge a usam; os outros comandos canceláveis ainda usam `read_for`.
   - **Reentrada:** a trava não é reentrante. Um comando nunca a pede duas vezes: uma escrita na fila entre as duas travaria os dois para sempre.
   - **Detector:** `warden_core::lock_watch`, só com `debug_assertions`, registra `LOCK_HELD_WHILE_WAITING` no log quando quem está com a trava avisa que vai esperar a rede ou pede a mesma trava. Quem cria tarefas que usam a rede avisa antes do `spawn`.
   - **Histórico, Salvar versão e prévia de publicar:** cumprem a regra. O Salvar versão consulta o Modrinth antes de pedir a escrita e com ela só mexe em disco e git.
@@ -1067,7 +1069,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
   - **Adicionar:** o plano ainda usa a rede com a leitura na mão; gravar, com a escrita.
   - **Mods iniciais e link da CurseForge:** ainda usam a rede com a trava na mão.
   - **Trocar versão e ferramentas da IA:** as opções, o plano, a gravação, as propostas e o changelog ainda usam a rede com a trava na mão; a lista de mods da IA lê o pack sem a trava.
-  - **Prism, `.mrpack` e zip da CurseForge:** a análise e a geração ainda usam a rede com a leitura na mão. A exportação packwiz é só disco.
+  - **Prism, `.mrpack` e zip da CurseForge:** cumprem a regra. A análise lê o pack inteiro e a geração o copia, com a leitura na mão; as lojas, os downloads e o arquivo vêm depois, só do que foi lido. A exportação packwiz é só disco.
   - **Pacote de servidor:** a análise e a geração ainda usam a rede com a leitura na mão.
   - **Publicar e "Tentar de novo":** ainda seguram a escrita durante o envio e a Release.
   - **Testar, servidor local e a cópia da busca:** ainda baixam os mods com a leitura na mão; a espera pelos downloads manuais já solta a trava.
