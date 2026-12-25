@@ -13,9 +13,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use git2::{Commit, ErrorCode, Oid, Repository, RepositoryOpenFlags, RepositoryState, Signature};
+use warden_core::TEMP_SUFFIX;
 
 use crate::error::{Error, GitContext as _, Result};
 use crate::moment::Moment;
+use crate::restore::STAGING_PREFIX;
 
 /// Branch criada pelo Warden em packs novos.
 pub const MAIN_BRANCH: &str = "main";
@@ -138,6 +140,7 @@ impl PackRepo {
                 root: root.to_path_buf(),
             });
         }
+        exclude_restore_leftovers(&repo)?;
         Ok(Self {
             repo,
             root: root.to_path_buf(),
@@ -184,6 +187,7 @@ impl PackRepo {
                 .set_bool("core.longpaths", true)
                 .ctx("gravar a configuração do repositório")?;
         }
+        exclude_restore_leftovers(&repo)?;
         let pack = Self {
             repo,
             root: root.to_path_buf(),
@@ -326,6 +330,14 @@ impl PackRepo {
             Err(error) => Err(Error::git("ler a referência", error)),
         }
     }
+}
+
+/// A pasta de preparação que sobrou de uma volta interrompida nunca é do pack, mesmo que o
+/// `.gitignore` não a exclua (packs importados): a regra vale em memória, enquanto o repositório
+/// está aberto, para as alterações, as versões e os pontos de segurança.
+fn exclude_restore_leftovers(repo: &Repository) -> Result<()> {
+    repo.add_ignore_rule(&format!("/{STAGING_PREFIX}*{TEMP_SUFFIX}/"))
+        .ctx("excluir as sobras de uma restauração")
 }
 
 #[cfg(test)]

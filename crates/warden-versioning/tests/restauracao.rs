@@ -719,3 +719,65 @@ fn ignorado_com_vizinho_de_outra_caixa_tambem_e_guardado() {
         Some(b"so existe na pasta\n".as_slice())
     );
 }
+
+const LEFTOVER: &str = ".warden-restore-1-0.warden-tmp";
+
+/// versioning-7: a pasta de preparação que sobrou de uma volta interrompida nunca conta como
+/// arquivo do pack, mesmo sem a regra no `.gitignore`, e a próxima volta que der certo a apaga.
+#[test]
+fn sobra_de_uma_volta_interrompida_nao_e_do_pack_e_sai_na_proxima() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", &gitignore_without(&["*.warden-tmp"]));
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let version_1 = pack.hashes();
+    let reserve = format!("{LEFTOVER}/0");
+    pack.write(&reserve, b"reserva");
+
+    // Pelo repositório recém-criado e por um aberto depois.
+    let reopened = PackRepo::open(&pack.root).unwrap();
+    for repo in [&repo, &reopened] {
+        assert_eq!(repo.unsaved_changes().unwrap(), []);
+        pack.write("config/a.toml", b"a = 2\n");
+        let files = repo.files_at(&Snapshot::WorkingTree).unwrap();
+        assert!(!files.contains(&reserve), "{files:?}");
+        pack.write("config/a.toml", b"a = 1\n");
+    }
+    pack.write("config/a.toml", b"a = 2\n");
+    save(&reopened, "1.1.0", 2);
+    let saved = repo.files_at(&Snapshot::Version("1.1.0".into())).unwrap();
+    assert!(!saved.contains(&reserve), "{saved:?}");
+
+    // Uma volta que falha não a apaga: ela pode guardar reservas.
+    {
+        let _guard = fault::arm("versioning.restore.apply");
+        restore(&repo, "1.0.0", 3).unwrap_err();
+    }
+    assert!(pack.exists(&reserve));
+    let report = restore(&repo, "1.0.0", 4).unwrap();
+    assert!(report.leftover_temp_files.is_empty());
+    assert_eq!(pack.hashes(), version_1);
+    assert!(!pack.exists(LEFTOVER));
+}
+
+/// versioning-7: se uma versão antiga foi salva com a sobra dentro, voltar para ela continua
+/// devolvendo a árvore exata (CA-T17-01).
+#[test]
+fn sobra_que_faz_parte_da_versao_de_destino_fica() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", &gitignore_without(&["*.warden-tmp"]));
+    let reserve = format!("{LEFTOVER}/0");
+    pack.write(&reserve, b"reserva");
+    let git = raw(&pack);
+    let mut index = git.index().unwrap();
+    index.add_path(std::path::Path::new(&reserve)).unwrap();
+    index.write().unwrap();
+    save(&repo, "1.0.0", 1);
+    let version_1 = pack.hashes();
+    fs::remove_dir_all(pack.path(LEFTOVER)).unwrap();
+    save(&repo, "1.1.0", 2);
+
+    restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.hashes(), version_1);
+}

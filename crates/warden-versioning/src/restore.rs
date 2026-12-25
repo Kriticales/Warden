@@ -41,6 +41,9 @@ use crate::repo::{Identity, PackRepo};
 use crate::safety::{SafetyPoint, SafetyReason};
 use crate::worktree::TreeFile;
 
+/// Começo do nome da pasta de preparação, na raiz do pack; termina em [`TEMP_SUFFIX`].
+pub(crate) const STAGING_PREFIX: &str = ".warden-restore-";
+
 /// Contador para nomes temporários únicos dentro do processo.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -168,7 +171,10 @@ impl PackRepo {
                 }
             });
         }
-        let leftover = transaction.finish(&ops);
+        let mut leftover = transaction.finish(&ops);
+        leftover.extend(self.remove_old_staging(&wanted));
+        leftover.sort();
+        leftover.dedup();
         let mut report = RestoreReport {
             safety_point,
             written: Vec::new(),
@@ -183,6 +189,38 @@ impl PackRepo {
         }
         report.deleted.sort();
         Ok(report)
+    }
+
+    /// Apaga as pastas de preparação que voltas interrompidas deixaram na raiz do pack. Só depois
+    /// de uma restauração que deu certo: após um [`Error::RollbackFailed`], elas guardam as
+    /// reservas que não voltaram. Uma pasta que faz parte do destino fica. Devolve o que sobrou.
+    fn remove_old_staging(&self, wanted: &BTreeMap<String, TreeFile>) -> Vec<String> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(erro = %error, "não deu para procurar sobras de restauração");
+                return Vec::new();
+            }
+        };
+        let mut leftover = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let is_staging = name.starts_with(STAGING_PREFIX)
+                && name.ends_with(TEMP_SUFFIX)
+                && entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let inside = format!("{name}/");
+            if !is_staging || wanted.keys().any(|path| path.starts_with(&inside)) {
+                continue;
+            }
+            let path = entry.path();
+            if let Err(error) = remove_dir_all(&path)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                leftover.push(path.display().to_string());
+            }
+        }
+        leftover
     }
 
     /// Remoções (as mais fundas primeiro) e depois gravações (em ordem de caminho).
@@ -235,7 +273,7 @@ impl Transaction<'_> {
             dir.clone()
         } else {
             let dir = self.repo.root.join(format!(
-                ".warden-restore-{}-{counter}{TEMP_SUFFIX}",
+                "{STAGING_PREFIX}{}-{counter}{TEMP_SUFFIX}",
                 std::process::id()
             ));
             fs::create_dir(&dir).map_err(|e| Error::io("criar a pasta", &dir, e))?;
@@ -373,8 +411,8 @@ impl Transaction<'_> {
         }
         if let Some(staging) = self.staging.take() {
             // Com falhas, a pasta de preparação guarda as reservas que não voltaram: fica para
-            // a pessoa (e o ponto de segurança tem tudo). Sem falhas, a limpeza de sobras
-            // `.warden-tmp` apaga o que não sair agora.
+            // a pessoa (e o ponto de segurança tem tudo). Sem falhas, a próxima restauração que
+            // der certo apaga o que não sair agora ([`PackRepo::remove_old_staging`]).
             if failed.is_empty() {
                 let _ = fs::remove_dir_all(&staging);
             }
