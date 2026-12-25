@@ -337,6 +337,54 @@ async fn um_jogo_por_vez() {
     assert_eq!(summary.outcome, Outcome::StoppedByUser);
 }
 
+/// Uma escrita longa no pack (uma publicação enviando ao GitHub) não prende o fim do teste:
+/// "Fechar o Warden" ainda encontra a sessão gravada, com a captura, dentro do `QUIT_WAIT`.
+///
+/// O relógio do Tokio só anda sozinho com tudo parado, e só no `current_thread`: os limites
+/// vencem na ordem certa sem ninguém esperar de verdade.
+#[tokio::test]
+async fn escrita_presa_no_pack_nao_prende_o_fim_do_teste() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, &[("config/a.toml", b"x = 1")], "filhos 1");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn_test(&state, pack, TestRequest::default());
+    wait_running(&state, &seen).await;
+
+    let writing = state.locks.write(pack).await;
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    std::fs::write(game_dir.join("config/a.toml"), "x = 22").unwrap();
+    state.tests.stop(pack).await.unwrap();
+    // O jogo é um processo de verdade: o relógio só para depois que ele saiu.
+    let deadline = Instant::now() + LIMIT;
+    while seen.console_texts().last().map(String::as_str) != Some("console.encerrado") {
+        assert!(Instant::now() < deadline, "o jogo simulado não fechou");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::pause();
+
+    assert!(
+        state.tests.stop_all(QUIT_WAIT).await,
+        "o fim do teste esperou a trava do pack"
+    );
+    let sessions = sessions_of(&state.paths, pack).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let session = session_dir(&state.paths, pack, &sessions[0].id).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(session.path().join(SESSION_FILE)).unwrap()).unwrap();
+    assert_eq!(json["capture"]["changes"], 1, "{json}");
+    assert_eq!(
+        state.packs.get(pack).unwrap().last_test.as_deref(),
+        Some("ok")
+    );
+    drop(writing);
+    let summary = task.await.unwrap().unwrap();
+    assert_eq!(summary, sessions[0]);
+}
+
 /// CA-T13-06 (parte do Testar): um travamento termina com "Travou", o crash report na sessão e
 /// "crashed" em Meus packs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
