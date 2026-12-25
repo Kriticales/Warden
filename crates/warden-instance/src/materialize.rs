@@ -35,6 +35,12 @@
 //! - um arquivo do pack cujo hash no índice está desatualizado é copiado como está no pack
 //!   (o instalador recusaria) e aparece em [`Report::stale_index`].
 //!
+//! Quem segura a trava do pack não pode usar a rede (ADR-0078). Para esses casos a operação é
+//! um par, com a mesma semântica de [`materialize`]: [`materialize_cached`] copia só com o que
+//! está no pack e no cache e, se faltar arquivo, devolve [`CopyOutcome::Missing`] sem mexer na
+//! instância; [`fetch_missing`], sem a trava, baixa o que falta para o cache. Depois da busca,
+//! [`materialize_cached`] relê o pack e confere tudo de novo.
+//!
 //! Cancelar ([`CancellationToken`]) para os downloads e as cópias entre pedaços; o manifesto é
 //! gravado com o que já foi feito, e nenhum arquivo incompleto fica com o nome final (só os
 //! `.part` no cache, retomados ou limpos depois).
@@ -273,6 +279,87 @@ pub enum Outcome {
     NeedsReview(Vec<ModifiedFile>),
 }
 
+/// Resultado de [`materialize_cached`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyOutcome {
+    /// Como em [`Outcome::Done`].
+    Done(Report),
+    /// Como em [`Outcome::NeedsReview`]. Vem antes de [`CopyOutcome::Missing`]: a revisão não
+    /// espera nenhum download.
+    NeedsReview(Vec<ModifiedFile>),
+    /// Faltam arquivos no cache e nada foi feito na instância: busque-os com
+    /// [`fetch_missing`], sem a trava do pack, e chame [`materialize_cached`] de novo.
+    Missing(MissingFiles),
+}
+
+/// Identidade de um download: o item do índice, o hash esperado e a origem. Se um deles mudou
+/// no pack, o que foi buscado antes não vale mais para o item.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct FileKey {
+    /// Caminho do metafile no índice.
+    index_path: String,
+    /// Hash esperado (`formato:valor`).
+    expected: String,
+    /// Origem.
+    source: RemoteSource,
+}
+
+/// Origem de um download.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RemoteSource {
+    /// Link.
+    Url(String),
+    /// CurseForge, resolvida na hora.
+    Curseforge { project: u32, file: u32 },
+}
+
+/// O que [`fetch_missing`] precisa saber de um arquivo, além da identidade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MissingFile {
+    expected: ExpectedHash,
+    modrinth: Option<ModrinthIds>,
+}
+
+/// Arquivos do pack que não estão no cache de downloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingFiles {
+    files: BTreeMap<FileKey, MissingFile>,
+    max_parallel_downloads: usize,
+}
+
+impl MissingFiles {
+    /// Caminhos dos metafiles no índice do pack, em ordem.
+    pub fn index_paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(|key| key.index_path.as_str())
+    }
+}
+
+/// O que as buscas de uma operação já responderam. Começa vazio ([`Default`]) e acumula as
+/// respostas de cada [`fetch_missing`]. Pode servir a mais de uma instância do mesmo pack; aí o
+/// arquivo que veio da rede entra em [`Report::downloaded`] de cada uma.
+#[derive(Debug, Clone, Default)]
+pub struct FetchedFiles {
+    files: BTreeMap<FileKey, FetchedFile>,
+}
+
+/// Resposta da busca de um arquivo.
+#[derive(Debug, Clone)]
+enum FetchedFile {
+    /// Está no cache. `from_network`: veio da rede nesta busca (`false`: outro download do
+    /// mesmo arquivo terminou antes).
+    Obtained { from_network: bool },
+    /// Bloqueado para apps de terceiros na CurseForge (T20).
+    Blocked { page_url: Option<String> },
+    /// Não veio.
+    Failed(FailureReason),
+}
+
+impl FetchedFiles {
+    fn fail(&mut self, key: FileKey, reason: FailureReason) {
+        self.files.insert(key, FetchedFile::Failed(reason));
+    }
+}
+
 /// Versão do jogo e do loader que a instância precisa, lidas do `pack.toml`. A versão do
 /// loader é sempre a exata do pack (D7; S-R5-3 §13): é com ela que o motor do launcher instala
 /// o loader, sem consultar o meta do loader na rede.
@@ -408,6 +495,24 @@ impl Item {
             name: self.name.clone(),
             reason,
         }
+    }
+
+    /// O download que traz o conteúdo do item; `None` num arquivo do próprio pack.
+    fn remote(&self) -> Option<(FileKey, MissingFile)> {
+        let (source, modrinth) = match &self.source {
+            ItemSource::Pack { .. } => return None,
+            ItemSource::Url { url, modrinth } => (RemoteSource::Url(url.clone()), modrinth.clone()),
+            &ItemSource::Curseforge { project, file } => {
+                (RemoteSource::Curseforge { project, file }, None)
+            }
+        };
+        let expected = self.expected.clone()?;
+        let key = FileKey {
+            index_path: self.index_path.clone(),
+            expected: expected.to_string(),
+            source,
+        };
+        Some((key, MissingFile { expected, modrinth }))
     }
 }
 
@@ -798,7 +903,8 @@ fn disk_state(path: &Path, expected: Option<&ExpectedHash>) -> Result<DiskState>
     })
 }
 
-/// Materializa o pack de `pack_root` na instância `dirs`. Veja o módulo.
+/// Materializa o pack de `pack_root` na instância `dirs`, baixando o que falta. Veja o módulo.
+/// Usa a rede: quem segura a trava do pack usa [`materialize_cached`].
 pub async fn materialize(
     sources: &Sources,
     pack_root: &Path,
@@ -808,6 +914,120 @@ pub async fn materialize(
     cancel: &CancellationToken,
 ) -> Result<Outcome> {
     progress.stage(STAGE, STAGE_LABEL);
+    let mut run = match prepare(pack_root, dirs, options, progress, cancel).await? {
+        Preparation::NeedsReview(modified) => return Ok(Outcome::NeedsReview(modified)),
+        Preparation::Ready(run) => run,
+    };
+    let result = run
+        .download_and_copy(sources, options.max_parallel_downloads)
+        .await;
+    run.finish(result).map(Outcome::Done)
+}
+
+/// Materializa o pack só com o que está nele e no cache: não usa a rede, e pode rodar com a
+/// trava do pack na mão.
+///
+/// Se algum arquivo não está no cache nem foi respondido em `fetched`, devolve
+/// [`CopyOutcome::Missing`] sem apagar, copiar nem gravar o manifesto. O que `fetched` diz que
+/// falhou ou está bloqueado vai para o relatório, e o resto é copiado. A cada chamada o pack e
+/// a instância são lidos de novo. Não anuncia a etapa ([`STAGE`]): quem repete a chamada a
+/// anuncia uma vez só.
+pub async fn materialize_cached(
+    cache: &DownloadCache,
+    pack_root: &Path,
+    dirs: &InstanceDirs,
+    options: &MaterializeOptions,
+    fetched: &FetchedFiles,
+    progress: &dyn ProgressSink,
+    cancel: &CancellationToken,
+) -> Result<CopyOutcome> {
+    let mut run = match prepare(pack_root, dirs, options, progress, cancel).await? {
+        Preparation::NeedsReview(modified) => return Ok(CopyOutcome::NeedsReview(modified)),
+        Preparation::Ready(run) => run,
+    };
+    let to_write = run.sort();
+    let located = run.locate(&to_write, cache, fetched)?;
+    if !located.missing.is_empty() {
+        return Ok(CopyOutcome::Missing(
+            run.missing_files(&located.missing, options.max_parallel_downloads),
+        ));
+    }
+    let result = run.clean_and_copy(&to_write, &located.ready).await;
+    run.finish(result).map(CopyOutcome::Done)
+}
+
+/// Baixa para o cache o que [`materialize_cached`] disse que falta e guarda em `fetched` uma
+/// resposta para cada arquivo: baixado, bloqueado ou com a falha. Não toca no pack nem na
+/// instância e usa a rede: chame **sem** a trava do pack.
+///
+/// O que `fetched` já respondeu não é pedido de novo. Só o cancelamento e um defeito interno
+/// são erro; depois deles, `fetched` pode estar incompleto.
+pub async fn fetch_missing(
+    sources: &Sources,
+    missing: &MissingFiles,
+    fetched: &mut FetchedFiles,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    if let Err(error) = sources.cache.clean_stale_parts(STALE_PART_AGE) {
+        tracing::warn!(%error, "não foi possível limpar downloads abandonados");
+    }
+    check_cancel(cancel)?;
+    let mut downloads = Vec::new();
+    let mut curseforge = Vec::new();
+    for (key, file) in &missing.files {
+        if fetched.files.contains_key(key) {
+            continue;
+        }
+        match &key.source {
+            RemoteSource::Url(url) => match parse_url(url) {
+                Ok(parsed) => {
+                    let origin = match &file.modrinth {
+                        Some(ids) => FileOrigin::modrinth(&ids.project, &ids.version, url),
+                        None => FileOrigin::url(url),
+                    };
+                    let client = sources.curseforge.as_ref();
+                    downloads.push(PendingDownload::new(key, file, parsed, origin, client));
+                }
+                Err(reason) => fetched.fail(key.clone(), reason),
+            },
+            &RemoteSource::Curseforge { project, file: id } => {
+                let file_ref = FileRef {
+                    mod_id: u64::from(project),
+                    file_id: u64::from(id),
+                };
+                curseforge.push((key, file, file_ref));
+            }
+        }
+    }
+    if !curseforge.is_empty() {
+        resolve_curseforge(sources, &curseforge, &mut downloads, fetched, cancel).await?;
+    }
+    run_downloads(
+        sources,
+        missing.max_parallel_downloads,
+        downloads,
+        fetched,
+        cancel,
+    )
+    .await
+}
+
+/// O que a leitura do pack e da instância decidiu.
+enum Preparation<'a> {
+    /// Pode seguir. Nada foi feito ainda.
+    Ready(Box<Run<'a>>),
+    /// Há arquivos alterados para revisar.
+    NeedsReview(Vec<ModifiedFile>),
+}
+
+/// Lê o pack e confere a instância, sem mexer em nada (só garante que a pasta do jogo existe).
+async fn prepare<'a>(
+    pack_root: &Path,
+    dirs: &'a InstanceDirs,
+    options: &MaterializeOptions,
+    progress: &'a dyn ProgressSink,
+    cancel: &'a CancellationToken,
+) -> Result<Preparation<'a>> {
     let choices = match &options.optionals {
         OptionalSelection::Saved => OptionalChoices::load(&dirs.state_dir)?,
         OptionalSelection::Explicit(choices) => choices.clone(),
@@ -820,63 +1040,42 @@ pub async fn materialize(
 
     fs::create_dir_all(&dirs.game_dir)
         .map_err(|e| Error::io("criar a pasta", &dirs.game_dir, e))?;
-    let mut old = Manifest::load(&dirs.state_dir)?;
+    let mut manifest = Manifest::load(&dirs.state_dir)?;
     // Configs pessoais: ficam como estão na instância, quem cuida delas é o
     // `PersonalConfigs`; o manifesto as esquece (não são mais do pack).
     plan.items
         .retain(|item| !options.personal.contains(&item.dest));
-    old.files.retain(|path, _| !options.personal.contains(path));
+    manifest
+        .files
+        .retain(|path, _| !options.personal.contains(path));
 
-    // 1. Situação de cada item e do que saiu do pack, sem mexer em nada.
+    // Situação de cada item e do que saiu do pack.
     let game_dir = dirs.game_dir.clone();
     let items = plan.items.clone();
-    let old_for_check = old.clone();
-    let checked = blocking(move || check_disk(&game_dir, &items, &old_for_check)).await?;
+    let old = manifest.clone();
+    let checked = blocking(move || check_disk(&game_dir, &items, &old)).await?;
     check_cancel(cancel)?;
-    let Checked {
-        actions,
-        removals,
-        modified,
-    } = checked;
-    if options.on_modified == OnModified::Pause && !modified.is_empty() {
-        return Ok(Outcome::NeedsReview(modified));
+    if options.on_modified == OnModified::Pause && !checked.modified.is_empty() {
+        return Ok(Preparation::NeedsReview(checked.modified));
     }
 
-    let report = Report {
-        skipped_side: plan.skipped_side,
-        skipped_disabled: plan.skipped_disabled,
-        skipped_player_tools: plan.skipped_player_tools,
-        ..Report::default()
-    };
-    let failed = plan.failed.clone();
-    let mut manifest = old;
     side.as_str().clone_into(&mut manifest.side);
-    if let Err(error) = sources.cache.clean_stale_parts(STALE_PART_AGE) {
-        tracing::warn!(%error, "não foi possível limpar downloads abandonados");
-    }
-
-    let mut run = Run {
-        sources,
+    Ok(Preparation::Ready(Box::new(Run {
         dirs,
-        items: &plan.items,
+        items: plan.items,
+        actions: checked.actions,
+        removals: checked.removals,
         progress,
         cancel,
         manifest,
-        report,
-        failed,
-    };
-    let result = run.execute(options, &actions, &removals).await;
-    let Run {
-        manifest,
-        mut report,
-        failed,
-        ..
-    } = run;
-    // O manifesto reflete o que foi feito, mesmo cancelado ou com falhas.
-    report.manifest_written = manifest.save_if_changed(&dirs.state_dir)?;
-    result?;
-    report.failed = failed;
-    Ok(Outcome::Done(report))
+        report: Report {
+            skipped_side: plan.skipped_side,
+            skipped_disabled: plan.skipped_disabled,
+            skipped_player_tools: plan.skipped_player_tools,
+            ..Report::default()
+        },
+        failed: plan.failed,
+    })))
 }
 
 /// Resultado da conferência do disco.
@@ -992,21 +1191,44 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
     })
 }
 
-/// Um item que precisa de download.
+/// Um download pronto para começar.
 #[derive(Debug, Clone)]
 struct PendingDownload {
-    item: usize,
+    key: FileKey,
     request: DownloadRequest,
     origin: FileOrigin,
-    curseforge: bool,
+}
+
+impl PendingDownload {
+    /// Os cabeçalhos são os que a `warden-curseforge` pede para o endereço (item 5 do módulo).
+    fn new(
+        key: &FileKey,
+        file: &MissingFile,
+        url: Url,
+        origin: FileOrigin,
+        client: Option<&CurseforgeClient>,
+    ) -> Self {
+        let headers = client.and_then(|client| client.download_headers(&url).ok());
+        let mut request = DownloadRequest::new(url, PathBuf::new());
+        request.expected_hashes.push(file.expected.clone());
+        request.headers = headers.unwrap_or_default();
+        Self {
+            key: key.clone(),
+            request,
+            origin,
+        }
+    }
 }
 
 /// Uma materialização em andamento: o que já foi feito fica em `manifest`, `report` e
 /// `failed`, para o manifesto ser gravado mesmo se a operação parar no meio.
 struct Run<'a> {
-    sources: &'a Sources,
     dirs: &'a InstanceDirs,
-    items: &'a [Item],
+    items: Vec<Item>,
+    /// Ação por item, na ordem de `items`.
+    actions: Vec<Action>,
+    /// O que saiu do pack.
+    removals: Vec<String>,
     progress: &'a dyn ProgressSink,
     cancel: &'a CancellationToken,
     manifest: Manifest,
@@ -1017,62 +1239,58 @@ struct Run<'a> {
 /// Itens prontos para copiar (índice do item → arquivo de origem).
 type Ready = BTreeMap<usize, PathBuf>;
 
+/// Onde está o conteúdo dos itens a gravar.
+struct Located {
+    ready: Ready,
+    /// Itens que ninguém buscou ainda.
+    missing: Vec<usize>,
+}
+
 impl Run<'_> {
-    async fn execute(
+    /// O caminho de [`materialize`]: limpa, baixa e copia.
+    async fn download_and_copy(
         &mut self,
-        options: &MaterializeOptions,
-        actions: &[Action],
-        removals: &[String],
+        sources: &Sources,
+        max_parallel_downloads: usize,
     ) -> Result<()> {
-        // 2. Restos de uma cópia interrompida por queda do app, e remoções (como o
-        //    packwiz-installer, antes dos downloads).
-        self.remove_temp_leftovers();
-        self.remove(removals)?;
-        // 3. Itens certos e preservados; o resto precisa ser gravado.
-        let to_write = self.sort(actions);
-        self.progress
-            .progress(Progress::items(0, Some(to_write.len() as u64)));
-        // 4. Origem de cada item: o pack, o cache ou um download.
-        let (mut ready, mut downloads, curseforge) = self.sources_of(&to_write)?;
-        check_cancel(self.cancel)?;
-        if !curseforge.is_empty() {
-            resolve_curseforge(
-                self.sources,
-                self.items,
-                &curseforge,
-                &mut downloads,
-                &mut self.report,
-                &mut self.failed,
-                self.cancel,
-            )
-            .await?;
+        // Como o packwiz-installer, remove antes dos downloads.
+        self.clean()?;
+        let to_write = self.sort();
+        let mut fetched = FetchedFiles::default();
+        let Located { mut ready, missing } = self.locate(&to_write, &sources.cache, &fetched)?;
+        let missing_files = self.missing_files(&missing, max_parallel_downloads);
+        fetch_missing(sources, &missing_files, &mut fetched, self.cancel).await?;
+        let after = self.locate(&missing, &sources.cache, &fetched)?;
+        if !after.missing.is_empty() {
+            return Err(Error::Internal("arquivo sem resposta da busca".to_owned()));
         }
-        // 5. Downloads em paralelo, para o cache.
-        let downloaded = run_downloads(
-            self.sources,
-            options,
-            self.items,
-            downloads,
-            &mut self.failed,
-            self.cancel,
-        )
-        .await?;
-        let from_network = downloaded
-            .iter()
-            .filter(|(_, fetched)| fetched.from_network)
-            .count();
-        self.report.downloaded = u32::try_from(from_network).unwrap_or(u32::MAX);
-        ready.extend(
-            downloaded
-                .into_iter()
-                .map(|(index, fetched)| (index, fetched.file.path)),
-        );
-        // 6. Cópias para a instância, na ordem dos itens.
+        ready.extend(after.ready);
         self.copy(&to_write, &ready).await
     }
 
+    /// O caminho de [`materialize_cached`], quando nada falta: limpa e copia.
+    async fn clean_and_copy(&mut self, to_write: &[usize], ready: &Ready) -> Result<()> {
+        self.clean()?;
+        self.copy(to_write, ready).await
+    }
+
+    /// Grava o manifesto, que reflete o que foi feito mesmo com cancelamento ou falhas, e
+    /// fecha o relatório.
+    fn finish(mut self, result: Result<()>) -> Result<Report> {
+        self.report.manifest_written = self.manifest.save_if_changed(&self.dirs.state_dir)?;
+        result?;
+        self.report.failed = self.failed;
+        Ok(self.report)
+    }
+
+    /// Restos de uma cópia interrompida por queda do app, e o que saiu do pack.
+    fn clean(&mut self) -> Result<()> {
+        self.remove_temp_leftovers();
+        self.remove()
+    }
+
     fn remove_temp_leftovers(&self) {
-        for item in self.items {
+        for item in &self.items {
             let Ok(path) = resolve_inside(&self.dirs.game_dir, &item.dest) else {
                 continue;
             };
@@ -1084,8 +1302,8 @@ impl Run<'_> {
         }
     }
 
-    fn remove(&mut self, removals: &[String]) -> Result<()> {
-        for dest in removals {
+    fn remove(&mut self) -> Result<()> {
+        for dest in &self.removals {
             check_cancel(self.cancel)?;
             match resolve_inside(&self.dirs.game_dir, dest) {
                 Ok(path) => match remove_if_exists(&path) {
@@ -1106,9 +1324,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn sort(&mut self, actions: &[Action]) -> Vec<usize> {
+    /// Registra os itens certos e os preservados e devolve os que precisam ser gravados. Não
+    /// toca no disco.
+    fn sort(&mut self) -> Vec<usize> {
         let mut to_write = Vec::new();
-        for (index, (item, action)) in self.items.iter().zip(actions).enumerate() {
+        for (index, (item, action)) in self.items.iter().zip(&self.actions).enumerate() {
             match action {
                 Action::Keep(entry) => {
                     self.report.unchanged += 1;
@@ -1123,62 +1343,90 @@ impl Run<'_> {
                 Action::Write => to_write.push(index),
             }
         }
+        self.progress
+            .progress(Progress::items(0, Some(to_write.len() as u64)));
         to_write
     }
 
-    /// Separa os itens a gravar: prontos (pack ou cache), downloads por link e itens da
-    /// CurseForge que precisam do endereço.
-    fn sources_of(
+    /// Acha o conteúdo de cada item: no pack, no cache ou no que a busca respondeu. Só disco:
+    /// o que falta buscar sai em [`Located::missing`].
+    fn locate(
         &mut self,
-        to_write: &[usize],
-    ) -> Result<(Ready, Vec<PendingDownload>, Vec<usize>)> {
+        wanted: &[usize],
+        cache: &DownloadCache,
+        fetched: &FetchedFiles,
+    ) -> Result<Located> {
         let mut ready = Ready::new();
-        let mut downloads = Vec::new();
-        let mut curseforge = Vec::new();
-        for &index in to_write {
+        let mut missing = Vec::new();
+        // Um metafile com dois destinos (`alias`) é um download só.
+        let mut downloaded = BTreeSet::new();
+        for &index in wanted {
             let item = &self.items[index];
             if let ItemSource::Pack { file } = &item.source {
                 ready.insert(index, file.clone());
                 continue;
             }
-            let Some(expected) = item.expected.clone() else {
+            let Some((key, file)) = item.remote() else {
                 continue;
             };
-            if let Some(cached) = self.sources.cache.find(&expected)? {
+            let answer = fetched.files.get(&key);
+            if let Some(cached) = cache.find(&file.expected)? {
                 ready.insert(index, cached.path);
-                continue;
-            }
-            let ItemSource::Url { url, modrinth } = &item.source else {
-                curseforge.push(index);
-                continue;
-            };
-            let parsed = match Url::parse(url) {
-                Ok(parsed) => parsed,
-                Err(error) => {
-                    self.failed
-                        .push(item.failed(FailureReason::InvalidMetafile {
-                            message: format!("endereço inválido: {error}"),
-                        }));
-                    continue;
+                if matches!(answer, Some(FetchedFile::Obtained { from_network: true })) {
+                    downloaded.insert(key);
                 }
-            };
-            let mut request = DownloadRequest::new(parsed.clone(), PathBuf::new());
-            request.expected_hashes.push(expected);
-            if let Some(client) = &self.sources.curseforge {
-                request.headers = client.download_headers(&parsed).unwrap_or_default();
+                continue;
             }
-            let origin = match modrinth {
-                Some(ids) => FileOrigin::modrinth(&ids.project, &ids.version, url),
-                None => FileOrigin::url(url),
-            };
-            downloads.push(PendingDownload {
-                item: index,
-                request,
-                origin,
-                curseforge: false,
-            });
+            match answer {
+                None => {
+                    if let RemoteSource::Url(url) = &key.source
+                        && let Err(reason) = parse_url(url)
+                    {
+                        // Não há o que buscar: a falha não espera a rede.
+                        self.failed.push(item.failed(reason));
+                    } else {
+                        missing.push(index);
+                    }
+                }
+                // Buscar de novo poderia nunca acabar.
+                Some(FetchedFile::Obtained { .. }) => {
+                    self.failed.push(item.failed(FailureReason::DownloadFailed {
+                        message: "o arquivo baixado não está mais no cache de downloads".to_owned(),
+                        retryable: true,
+                    }));
+                }
+                Some(FetchedFile::Blocked { page_url }) => {
+                    if let ItemSource::Curseforge { project, file: id } = item.source {
+                        self.report.blocked.push(BlockedFile {
+                            metafile: item.index_path.clone(),
+                            name: item.name.clone(),
+                            file_name: item.file_name.clone(),
+                            project_id: u64::from(project),
+                            file_id: u64::from(id),
+                            page_url: page_url.clone(),
+                            hash_format: file.expected.format.to_string(),
+                            hash: file.expected.value,
+                        });
+                    }
+                }
+                Some(FetchedFile::Failed(reason)) => {
+                    self.failed.push(item.failed(reason.clone()));
+                }
+            }
         }
-        Ok((ready, downloads, curseforge))
+        self.report.downloaded += u32::try_from(downloaded.len()).unwrap_or(u32::MAX);
+        Ok(Located { ready, missing })
+    }
+
+    /// Os itens que faltam, no formato de [`fetch_missing`].
+    fn missing_files(&self, missing: &[usize], max_parallel_downloads: usize) -> MissingFiles {
+        MissingFiles {
+            files: missing
+                .iter()
+                .filter_map(|&index| self.items[index].remote())
+                .collect(),
+            max_parallel_downloads,
+        }
     }
 
     async fn copy(&mut self, to_write: &[usize], ready: &Ready) -> Result<()> {
@@ -1213,37 +1461,32 @@ impl Run<'_> {
     }
 }
 
-/// Resolve os itens da CurseForge que não estão no cache: em lote, sem gravar o endereço.
+/// Lê o endereço de um metafile.
+fn parse_url(url: &str) -> std::result::Result<Url, FailureReason> {
+    Url::parse(url).map_err(|error| FailureReason::InvalidMetafile {
+        message: format!("endereço inválido: {error}"),
+    })
+}
+
+/// Resolve os arquivos da CurseForge que não estão no cache: em lote, sem gravar o endereço.
 async fn resolve_curseforge(
     sources: &Sources,
-    items: &[Item],
-    wanted: &[usize],
+    wanted: &[(&FileKey, &MissingFile, FileRef)],
     downloads: &mut Vec<PendingDownload>,
-    report: &mut Report,
-    failed: &mut Vec<FailedItem>,
+    fetched: &mut FetchedFiles,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let ids = |index: usize| match items[index].source {
-        ItemSource::Curseforge { project, file } => (u64::from(project), u64::from(file)),
-        _ => (0, 0),
-    };
     let Some(client) = sources
         .curseforge
         .as_ref()
         .filter(|client| client.has_key())
     else {
-        for &index in wanted {
-            failed.push(items[index].failed(FailureReason::CurseforgeKeyMissing));
+        for (key, ..) in wanted {
+            fetched.fail((*key).clone(), FailureReason::CurseforgeKeyMissing);
         }
         return Ok(());
     };
-    let refs: Vec<FileRef> = wanted
-        .iter()
-        .map(|&index| {
-            let (mod_id, file_id) = ids(index);
-            FileRef { mod_id, file_id }
-        })
-        .collect();
+    let refs: Vec<FileRef> = wanted.iter().map(|&(.., file_ref)| file_ref).collect();
     let distributions = match client.distribution(&refs, Some(cancel)).await {
         Ok(distributions) => distributions,
         Err(warden_curseforge::Error::Http(warden_http::Error::Cancelled)) => {
@@ -1251,55 +1494,39 @@ async fn resolve_curseforge(
         }
         Err(error) => {
             let reason = curseforge_reason(&error);
-            for &index in wanted {
-                failed.push(items[index].failed(reason.clone()));
+            for (key, ..) in wanted {
+                fetched.fail((*key).clone(), reason.clone());
             }
             return Ok(());
         }
     };
-    for (&index, distribution) in wanted.iter().zip(distributions) {
-        let item = &items[index];
-        let (project, file) = ids(index);
+    for (&(key, file, file_ref), distribution) in wanted.iter().zip(distributions) {
         match distribution.distribution {
             Distribution::Allowed { url } => {
                 let Ok(parsed) = Url::parse(&url) else {
-                    failed.push(item.failed(FailureReason::CurseforgeUnavailable {
+                    let reason = FailureReason::CurseforgeUnavailable {
                         message: "a CurseForge devolveu um endereço inválido".to_owned(),
                         retryable: false,
-                    }));
+                    };
+                    fetched.fail(key.clone(), reason);
                     continue;
                 };
-                let Some(expected) = item.expected.clone() else {
-                    continue;
-                };
-                let mut request = DownloadRequest::new(parsed.clone(), PathBuf::new());
-                request.expected_hashes.push(expected);
-                request.headers = client.download_headers(&parsed).unwrap_or_default();
-                downloads.push(PendingDownload {
-                    item: index,
-                    request,
-                    origin: FileOrigin::curseforge(project, file),
-                    curseforge: true,
-                });
+                let origin = FileOrigin::curseforge(file_ref.mod_id, file_ref.file_id);
+                downloads.push(PendingDownload::new(
+                    key,
+                    file,
+                    parsed,
+                    origin,
+                    Some(client),
+                ));
             }
             Distribution::Blocked { page_url } => {
-                let expected = item.expected.clone();
-                report.blocked.push(BlockedFile {
-                    metafile: item.index_path.clone(),
-                    name: item.name.clone(),
-                    file_name: item.file_name.clone(),
-                    project_id: project,
-                    file_id: file,
-                    page_url,
-                    hash_format: expected
-                        .as_ref()
-                        .map(|hash| hash.format.to_string())
-                        .unwrap_or_default(),
-                    hash: expected.map(|hash| hash.value).unwrap_or_default(),
-                });
+                fetched
+                    .files
+                    .insert(key.clone(), FetchedFile::Blocked { page_url });
             }
             Distribution::Missing => {
-                failed.push(item.failed(FailureReason::CurseforgeFileMissing));
+                fetched.fail(key.clone(), FailureReason::CurseforgeFileMissing);
             }
         }
     }
@@ -1319,16 +1546,15 @@ fn curseforge_reason(error: &warden_curseforge::Error) -> FailureReason {
     }
 }
 
-/// Roda os downloads com no máximo `max_parallel_downloads` ao mesmo tempo. Devolve os
-/// arquivos baixados por item; as falhas vão para `failed`.
+/// Roda os downloads com no máximo `max_parallel` ao mesmo tempo e guarda a resposta de cada
+/// um em `fetched`.
 async fn run_downloads(
     sources: &Sources,
-    options: &MaterializeOptions,
-    items: &[Item],
+    max_parallel: usize,
     downloads: Vec<PendingDownload>,
-    failed: &mut Vec<FailedItem>,
+    fetched: &mut FetchedFiles,
     cancel: &CancellationToken,
-) -> Result<Vec<(usize, Fetched)>> {
+) -> Result<()> {
     // Os downloads rodam em tarefas filhas, que não têm a trava do pack de quem as cria
     // (ADR-0078): o aviso sai daqui. Com tudo no cache não há rede.
     if !downloads.is_empty() {
@@ -1337,7 +1563,7 @@ async fn run_downloads(
             "instance.downloads",
         );
     }
-    let semaphore = Arc::new(Semaphore::new(options.max_parallel_downloads.max(1)));
+    let semaphore = Arc::new(Semaphore::new(max_parallel.max(1)));
     let mut tasks = JoinSet::<DownloadOutcome>::new();
     for pending in downloads {
         let semaphore = Arc::clone(&semaphore);
@@ -1356,46 +1582,47 @@ async fn run_downloads(
                     Some(&token),
                 )
                 .await;
-            (pending.item, pending.curseforge, url, result)
+            (pending.key, url, result)
         });
     }
-    collect_downloads(tasks, items, failed, cancel).await
+    collect_downloads(tasks, fetched, cancel).await
 }
 
-/// Resultado de uma tarefa de download: item, se é da CurseForge, endereço e resultado.
-type DownloadOutcome = (usize, bool, String, Result<Fetched>);
+/// Resultado de uma tarefa de download: arquivo, endereço e resultado.
+type DownloadOutcome = (FileKey, String, Result<Fetched>);
 
 /// Recolhe os downloads conforme terminam. Ao ver o cancelamento, aborta os que faltam e
 /// devolve [`Error::Cancelled`].
 async fn collect_downloads(
     mut tasks: JoinSet<DownloadOutcome>,
-    items: &[Item],
-    failed: &mut Vec<FailedItem>,
+    fetched: &mut FetchedFiles,
     cancel: &CancellationToken,
-) -> Result<Vec<(usize, Fetched)>> {
-    let mut done = Vec::new();
+) -> Result<()> {
     let mut cancelled = false;
     let mut aborted = false;
     while let Some(joined) = tasks.join_next().await {
-        let (index, curseforge, url, result) = match joined {
+        let (key, url, result) = match joined {
             Ok(value) => value,
             // Abortada por nós depois do cancelamento: é cancelamento. Pânico segue interno.
             Err(error) if error.is_cancelled() && aborted => continue,
             Err(error) => return Err(Error::Internal(format!("tarefa de download: {error}"))),
         };
         match result {
-            Ok(fetched) => done.push((index, fetched)),
+            Ok(file) => {
+                let from_network = file.from_network;
+                fetched
+                    .files
+                    .insert(key, FetchedFile::Obtained { from_network });
+            }
             Err(Error::Http(warden_http::Error::Cancelled) | Error::Cancelled) => cancelled = true,
             Err(error) => {
                 let mut message = error.to_string();
-                if curseforge {
+                if matches!(key.source, RemoteSource::Curseforge { .. }) {
                     // O endereço da CurseForge não vai para mensagens (termos da API).
                     message = message.replace(&url, "[endereço da CurseForge]");
                 }
-                failed.push(items[index].failed(FailureReason::DownloadFailed {
-                    message,
-                    retryable: error.retryable(),
-                }));
+                let retryable = error.retryable();
+                fetched.fail(key, FailureReason::DownloadFailed { message, retryable });
             }
         }
         if cancel.is_cancelled() && !aborted {
@@ -1407,8 +1634,7 @@ async fn collect_downloads(
     if cancelled {
         return Err(Error::Cancelled);
     }
-    done.sort_by_key(|(index, _)| *index);
-    Ok(done)
+    Ok(())
 }
 
 fn io_reason(error: &Error) -> FailureReason {
@@ -1575,6 +1801,14 @@ mod tests {
         assert_eq!(InstallSide::Client.wants(&Side::Other("x".into())), None);
     }
 
+    fn key() -> FileKey {
+        FileKey {
+            index_path: "mods/a.pw.toml".to_owned(),
+            expected: "sha1:00".to_owned(),
+            source: RemoteSource::Url("https://exemplo.invalid/a.jar".to_owned()),
+        }
+    }
+
     /// A corrida de CA-T22-01: um download termina depois do cancelamento enquanto outro ainda
     /// não terminou (esperando a vez no semáforo, ou acordado pelo cancelamento mas ainda não
     /// executado). A coleta vê o cancelamento e aborta o outro; o `JoinError` dessa tarefa
@@ -1584,17 +1818,17 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let mut tasks = JoinSet::<DownloadOutcome>::new();
-        tasks.spawn(async { (0, false, String::new(), Err(Error::Cancelled)) });
+        tasks.spawn(async { (key(), String::new(), Err(Error::Cancelled)) });
         tasks.spawn(async {
             std::future::pending::<()>().await;
             unreachable!()
         });
-        let mut failed = Vec::new();
-        let error = collect_downloads(tasks, &[], &mut failed, &cancel)
+        let mut fetched = FetchedFiles::default();
+        let error = collect_downloads(tasks, &mut fetched, &cancel)
             .await
             .unwrap_err();
         assert!(matches!(error, Error::Cancelled), "{error:?}");
-        assert!(failed.is_empty());
+        assert!(fetched.files.is_empty());
     }
 
     /// Uma tarefa que entra em pânico continua sendo erro interno, mesmo com o cancelamento.
@@ -1607,7 +1841,7 @@ mod tests {
             }
             let mut tasks = JoinSet::<DownloadOutcome>::new();
             tasks.spawn(async { panic!("download quebrou") });
-            let error = collect_downloads(tasks, &[], &mut Vec::new(), &cancel)
+            let error = collect_downloads(tasks, &mut FetchedFiles::default(), &cancel)
                 .await
                 .unwrap_err();
             assert!(matches!(error, Error::Internal(_)), "{error:?}");

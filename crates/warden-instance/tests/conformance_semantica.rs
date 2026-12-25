@@ -1,7 +1,8 @@
 //! Semântica da materialização além do que o packwiz-installer cobre (ROADMAP L-03; SPEC T13,
 //! T15, T20 e T22): contagem de operações, cache por hash, CurseForge na hora com a chave
 //! também na CDN, mods bloqueados, pausa antes de sobrescrever arquivo alterado, opcionais com
-//! o padrão do item, falhas parciais e cancelamento.
+//! o padrão do item, falhas parciais e cancelamento. No fim, a materialização em duas partes
+//! (ADR-0078): a cópia só do cache e a busca do que falta.
 
 // Nos auxiliares dos testes, `unwrap`, `expect` e `panic!` são a forma idiomática de falhar
 // (o `clippy.toml` só os libera dentro das funções `#[test]`).
@@ -19,14 +20,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use conformance_support::{
-    KEY, TestMod, TestPack, TestSide, cf_data, cf_file, cf_project, curseforge, dirs,
-    materialize_ok, sources, temp_dir, tree, write,
+    KEY, TestMod, TestPack, TestSide, cf_data, cf_file, cf_project, copy_cached, curseforge, dirs,
+    fetch, materialize_ok, sources, temp_dir, tree, write,
 };
 use serde_json::json;
 use warden_core::{CancellationToken, DomainError as _, NoProgress};
 use warden_instance::{
-    EntryOrigin, Error, FailureReason, MANIFEST_FILE, Manifest, MaterializeOptions, ModifiedAction,
-    OnModified, OptionalChoices, OriginSource, Outcome, accept_manual_file, materialize,
+    CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, InstanceDirs, MANIFEST_FILE,
+    Manifest, MaterializeOptions, MissingFiles, ModifiedAction, OnModified, OptionalChoices,
+    OriginSource, Outcome, Report, Sources, accept_manual_file, fetch_missing, materialize,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::hash_bytes;
@@ -1131,4 +1133,362 @@ async fn duas_instancias_ao_mesmo_tempo_baixam_cada_arquivo_uma_vez() {
     assert_eq!(requests(&server).await, 2);
     assert_eq!(tree(&one.game_dir), tree(&two.game_dir));
     assert_eq!(tree(&one.game_dir).len(), 3);
+}
+
+/// Um pack servido pelo servidor simulado e uma instância, para a materialização em duas
+/// partes. As passadas usam as opções padrão ([`OnModified::Pause`]).
+struct InParts {
+    dir: tempfile::TempDir,
+    server: MockServer,
+    sources: Sources,
+    instance: InstanceDirs,
+    fetched: FetchedFiles,
+}
+
+impl InParts {
+    async fn new(pack: &TestPack) -> Self {
+        let dir = temp_dir();
+        let server = MockServer::start().await;
+        let parts = Self {
+            sources: sources(&dir.path().join("cache"), None),
+            instance: dirs(&dir.path().join("instancia")),
+            fetched: FetchedFiles::default(),
+            dir,
+            server,
+        };
+        parts.set_pack(pack);
+        parts
+    }
+
+    fn pack_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("pack")
+    }
+
+    fn set_pack(&self, pack: &TestPack) {
+        pack.write_to(&self.pack_dir(), &self.server.uri());
+    }
+
+    async fn pass(&self) -> CopyOutcome {
+        copy_cached(
+            &self.sources,
+            &self.pack_dir(),
+            &self.instance,
+            &MaterializeOptions::default(),
+            &self.fetched,
+        )
+        .await
+    }
+
+    async fn missing(&self) -> MissingFiles {
+        match self.pass().await {
+            CopyOutcome::Missing(missing) => missing,
+            other => panic!("deveria faltar arquivo: {other:?}"),
+        }
+    }
+
+    async fn done(&self) -> Report {
+        match self.pass().await {
+            CopyOutcome::Done(report) => report,
+            other => panic!("a passada deveria copiar: {other:?}"),
+        }
+    }
+
+    async fn fetch(&mut self, missing: &MissingFiles) {
+        fetch(&self.sources, missing, &mut self.fetched).await;
+    }
+
+    /// Tudo o que a materialização pode mexer: arquivos com as datas, e o manifesto.
+    fn snapshot(&self) -> (Vec<(String, std::time::SystemTime)>, Option<String>) {
+        (
+            mtimes(&self.instance.game_dir),
+            fs::read_to_string(self.instance.state_dir.join(MANIFEST_FILE)).ok(),
+        )
+    }
+
+    fn installed(&self, relative: &str) -> bool {
+        self.instance.game_dir.join(relative).exists()
+    }
+}
+
+fn paths(missing: &MissingFiles) -> Vec<&str> {
+    missing.index_paths().collect()
+}
+
+#[tokio::test]
+async fn em_partes_a_passada_que_acha_falta_nao_mexe_na_instancia() {
+    let pack = sample_pack();
+    let mut parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    assert_eq!(
+        paths(&missing),
+        ["mods/lithium.pw.toml", "mods/sodium.pw.toml"]
+    );
+    assert_eq!(parts.snapshot(), (Vec::new(), None));
+    assert_eq!(requests(&parts.server).await, 0, "a cópia usou a rede");
+
+    parts.fetch(&missing).await;
+    let report = parts.done().await;
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!((report.written, report.downloaded), (4, 2), "{report:?}");
+
+    // Numa instância já copiada: um mod sai, um muda e uma config muda. Enquanto o mod novo não
+    // está no cache, nem o que saiu é apagado nem a config é copiada.
+    let updated = pack
+        .without_mod("mods/sodium.pw.toml")
+        .replace_mod(TestMod::new("lithium").version("2.0"))
+        .with_file("options.txt", "renderDistance:20\n");
+    updated.serve(&parts.server).await;
+    parts.set_pack(&updated);
+    // Resto de uma cópia interrompida: também só sai quando nada mais falta.
+    write(&parts.instance.game_dir, "options.txt.warden-tmp", b"rest");
+    let before = parts.snapshot();
+    let requests_before = requests(&parts.server).await;
+    let missing = parts.missing().await;
+    assert_eq!(paths(&missing), ["mods/lithium.pw.toml"]);
+    assert_eq!(parts.snapshot(), before, "a instância mudou");
+    assert_eq!(requests(&parts.server).await, requests_before);
+
+    parts.fetch(&missing).await;
+    let report = parts.done().await;
+    assert_eq!(
+        (report.written, report.removed, report.downloaded),
+        (2, 2, 1),
+        "{report:?}"
+    );
+    assert!(parts.installed("mods/lithium-2.0.jar"));
+    assert!(!parts.installed("options.txt.warden-tmp"));
+}
+
+#[tokio::test]
+async fn em_partes_com_tudo_no_cache_termina_numa_passada() {
+    let pack = sample_pack();
+    let parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let other = dirs(&parts.dir.path().join("outra"));
+    let options = MaterializeOptions::default();
+    materialize_ok(&parts.sources, &parts.pack_dir(), &other, &options).await;
+    let before = requests(&parts.server).await;
+
+    let report = parts.done().await;
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!((report.written, report.downloaded), (4, 0), "{report:?}");
+    assert_eq!(requests(&parts.server).await, before);
+    assert_eq!(tree(&parts.instance.game_dir), tree(&other.game_dir));
+}
+
+#[tokio::test]
+async fn em_partes_falha_parcial_copia_o_resto_e_grava_o_manifesto() {
+    // Só o sodium é servido; o lithium dá 404.
+    let pack = sample_pack();
+    let mut parts = InParts::new(&pack).await;
+    pack.clone()
+        .without_mod("mods/lithium.pw.toml")
+        .serve(&parts.server)
+        .await;
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+    let report = parts.done().await;
+    assert_eq!((report.written, report.downloaded), (3, 1), "{report:?}");
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(report.failed[0].path, "mods/lithium.pw.toml");
+    assert!(matches!(
+        report.failed[0].reason,
+        FailureReason::DownloadFailed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert!(report.manifest_written);
+    let manifest = Manifest::load(&parts.instance.state_dir).unwrap();
+    assert!(manifest.files.contains_key("mods/sodium-1.0.jar"));
+    assert!(!manifest.files.contains_key("mods/lithium-1.0.jar"));
+
+    // O que já foi respondido, com sucesso ou não, não é pedido de novo.
+    let before = requests(&parts.server).await;
+    parts.fetch(&missing).await;
+    assert_eq!(requests(&parts.server).await, before);
+}
+
+#[tokio::test]
+async fn em_partes_arquivo_obtido_que_sumiu_do_cache_vira_falha() {
+    let pack = TestPack::default().with_mod(TestMod::new("lithium"));
+    let mut parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+    let sha256 = hash_bytes(HashFormat::Sha256, &pack.mods[0].data);
+    fs::remove_file(parts.sources.cache.file_path(&sha256)).unwrap();
+
+    let report = parts.done().await;
+    assert_eq!((report.written, report.downloaded), (0, 0), "{report:?}");
+    assert!(
+        matches!(&report.failed[..], [item]
+            if matches!(item.reason, FailureReason::DownloadFailed { retryable: true, .. })),
+        "{report:?}"
+    );
+}
+
+#[tokio::test]
+async fn em_partes_a_revisao_vem_antes_de_qualquer_download() {
+    let pack = sample_pack();
+    let mut parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+    parts.done().await;
+
+    // O jogo mudou um arquivo e o pack ganhou um mod que não está no cache.
+    write(
+        &parts.instance.game_dir,
+        "options.txt",
+        b"renderDistance:12\n",
+    );
+    parts.set_pack(&pack.with_mod(TestMod::new("novo")));
+    let before = requests(&parts.server).await;
+    let outcome = parts.pass().await;
+    assert!(
+        matches!(&outcome, CopyOutcome::NeedsReview(files)
+            if files.len() == 1 && files[0].path == "options.txt"),
+        "{outcome:?}"
+    );
+    assert_eq!(requests(&parts.server).await, before);
+}
+
+#[tokio::test]
+async fn em_partes_arquivo_editado_durante_a_busca_e_percebido_na_volta() {
+    let pack = sample_pack();
+    let mut parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+    parts.done().await;
+
+    let updated = pack.with_mod(TestMod::new("novo"));
+    updated.serve(&parts.server).await;
+    parts.set_pack(&updated);
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+    // Entre as passadas, o jogo mudou uma config da instância e a pessoa editou outra no pack.
+    write(
+        &parts.instance.game_dir,
+        "options.txt",
+        b"renderDistance:12\n",
+    );
+    let config = "config/sodium-options.json";
+    write(&parts.pack_dir(), config, b"{\"quality\": 5}\n");
+    let outcome = parts.pass().await;
+    assert!(
+        matches!(&outcome, CopyOutcome::NeedsReview(files)
+            if files.len() == 1 && files[0].path == "options.txt"),
+        "{outcome:?}"
+    );
+
+    // Com a mudança do jogo desfeita, a edição do pack chega à instância.
+    write(
+        &parts.instance.game_dir,
+        "options.txt",
+        b"renderDistance:8\n",
+    );
+    let report = parts.done().await;
+    assert_eq!((report.written, report.downloaded), (2, 1), "{report:?}");
+    assert_eq!(report.stale_index, [config]);
+    assert_eq!(
+        fs::read(parts.instance.game_dir.join(config)).unwrap(),
+        b"{\"quality\": 5}\n"
+    );
+}
+
+#[tokio::test]
+async fn em_partes_hash_que_mudou_ignora_o_que_foi_buscado_antes() {
+    // A primeira versão dá 404: a resposta guardada é uma falha.
+    let old = TestMod::new("lithium");
+    let pack = TestPack::default().with_mod(old.clone());
+    let mut parts = InParts::new(&pack).await;
+    let missing = parts.missing().await;
+    parts.fetch(&missing).await;
+
+    // O pack passou a pedir outro conteúdo no mesmo item e no mesmo endereço.
+    let mut fixed = old;
+    fixed.data = b"conteudo corrigido".to_vec();
+    let pack = TestPack::default().with_mod(fixed);
+    parts.set_pack(&pack);
+    parts.server.reset().await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    assert_eq!(paths(&missing), ["mods/lithium.pw.toml"]);
+    parts.fetch(&missing).await;
+    let report = parts.done().await;
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!((report.written, report.downloaded), (1, 1), "{report:?}");
+}
+
+#[tokio::test]
+async fn em_partes_bloqueado_da_curseforge_chega_ao_relatorio() {
+    let pack = curseforge_pack();
+    let mut parts = InParts::new(&pack).await;
+    mount_curseforge(&parts.server, &pack).await;
+    pack.serve(&parts.server).await;
+    parts.sources.curseforge = Some(curseforge(&parts.server, Some(KEY)));
+    let missing = parts.missing().await;
+    assert_eq!(paths(&missing).len(), 3);
+    assert_eq!(requests(&parts.server).await, 0);
+    parts.fetch(&missing).await;
+    let report = parts.done().await;
+    assert_eq!((report.written, report.downloaded), (2, 2), "{report:?}");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(report.blocked.len(), 1, "{report:?}");
+    let blocked = &report.blocked[0];
+    assert_eq!(blocked.metafile, "mods/entityculling.pw.toml");
+    assert_eq!(blocked.file_name, "entityculling-1.0.jar");
+    assert_eq!((blocked.project_id, blocked.file_id), (448_233, 6_000_001));
+    assert_eq!(
+        blocked.page_url.as_deref(),
+        Some("https://www.curseforge.com/minecraft/mc-mods/entityculling/files/6000001")
+    );
+
+    // Escolhido à mão (T20), entra pelo cache, mesmo com a resposta antiga ainda guardada.
+    let chosen = parts.dir.path().join("baixado.jar");
+    fs::write(&chosen, &pack.mods[1].data).unwrap();
+    accept_manual_file(&parts.sources.cache, blocked, &chosen).unwrap();
+    let report = parts.done().await;
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!((report.written, report.downloaded), (1, 0), "{report:?}");
+}
+
+#[tokio::test]
+async fn em_partes_endereco_invalido_e_falha_do_item_sem_busca() {
+    let mut broken = TestMod::new("quebrado");
+    broken.url = Some("isto nao e um endereco".to_owned());
+    let pack = TestPack::default()
+        .with_mod(broken)
+        .with_file("options.txt", "renderDistance:8\n");
+    let parts = InParts::new(&pack).await;
+    let report = parts.done().await;
+    assert_eq!(report.written, 1, "{report:?}");
+    assert!(
+        matches!(&report.failed[..], [item]
+            if matches!(item.reason, FailureReason::InvalidMetafile { .. })),
+        "{report:?}"
+    );
+}
+
+#[tokio::test]
+async fn em_partes_busca_cancelada_devolve_cancelado() {
+    let pack = sample_pack();
+    let parts = InParts::new(&pack).await;
+    pack.serve(&parts.server).await;
+    let missing = parts.missing().await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let error = fetch_missing(
+        &parts.sources,
+        &missing,
+        &mut FetchedFiles::default(),
+        &cancel,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert_eq!(requests(&parts.server).await, 0);
 }
