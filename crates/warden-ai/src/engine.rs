@@ -46,8 +46,8 @@ use crate::error::{Error, Result};
 use crate::evidence::check_answer;
 use crate::proposals;
 use crate::providers::{
-    ChatRequest, ChatResponse, Failure, Message, Provider, Role, SearchMode, ToolCall, ToolChoice,
-    ToolResult,
+    ChatRequest, ChatResponse, Failure, Message, Provider, Role, SearchMode, StopReason, ToolCall,
+    ToolChoice, ToolResult,
 };
 use crate::schema::{self, ROUND_LIMIT_MESSAGE, SYSTEM_PROMPT};
 use crate::tools::{
@@ -369,6 +369,14 @@ impl Engine<'_> {
                         .await;
                     continue;
                 }
+            };
+            // Uma resposta cortada ou recusada chega com cara de inteira: vale como malformada.
+            let sent = match sent {
+                Sent::Reply(reply) => match unusable(&reply, mode) {
+                    Some(reason) => Sent::Malformed(reason),
+                    None => Sent::Reply(reply),
+                },
+                malformed @ Sent::Malformed(_) => malformed,
             };
             let content = match sent {
                 Sent::Reply(reply) => reply.message,
@@ -715,6 +723,26 @@ fn switch_reason(error: &Error) -> Option<FallbackReason> {
         Error::Timeout { .. } => Some(FallbackReason::Timeout),
         Error::Unavailable { .. } => Some(FallbackReason::Overloaded),
         Error::RateLimited { .. } => Some(FallbackReason::PerMinute),
+        _ => None,
+    }
+}
+
+/// O motivo de parada que impede de usar uma resposta que veio bem formada (`None`: dá para usar).
+///
+/// Cortada pelo limite de tamanho, uma chamada pode chegar como objeto parcial válido, e o JSON da
+/// reserva, incompleto; o texto de uma rodada de ferramentas segue para a reserva de qualquer jeito.
+/// `refusal` e `schema_enforcement_failed` são da API da Anthropic, que manda não usar o conteúdo.
+/// Os outros motivos não são erro: o Gemini usa vários.
+fn unusable(reply: &ChatResponse, mode: Mode) -> Option<String> {
+    match &reply.stop {
+        StopReason::Length if mode == Mode::Final || !reply.message.calls.is_empty() => {
+            Some("resposta cortada pelo limite de tamanho".to_owned())
+        }
+        StopReason::Other(stop)
+            if matches!(stop.as_str(), "refusal" | "schema_enforcement_failed") =>
+        {
+            Some(format!("o provedor parou a resposta: {stop}"))
+        }
         _ => None,
     }
 }
