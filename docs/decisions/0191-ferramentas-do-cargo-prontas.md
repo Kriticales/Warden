@@ -29,14 +29,14 @@ Isso já acontecia antes desta mudança. **O que mudou foi a origem do programa 
 
 A proteção é a versão e o SHA-256 fixados no xtask. O arquivo baixado é conferido antes de ser instalado e executado pela primeira vez. Depois disso, o setup só confere a versão do que já está instalado (ou veio do cache da CI), não o SHA-256 de novo.
 
-Nos outros comandos e jobs, o xtask não põe as chaves no ambiente. Mas vale a regra geral: todo programa que o xtask executa sem `env_only` herda o ambiente do terminal. Quem exportar as chaves no terminal as entrega a qualquer um deles. Só a 1ª etapa do `test-network` as tira antes. Por isso, as chaves ficam só no `.env`.
+Nos outros comandos e jobs, o xtask não põe as chaves no ambiente, com uma exceção: o `cargo xtask fixtures-packwiz` entrega só a chave da CurseForge ao packwiz, que precisa dela para consultar a CurseForge. O packwiz é compilado aqui e não é uma das ferramentas baixadas prontas. Mas vale a regra geral: todo programa que o xtask executa sem `env_only` herda o ambiente do terminal. Quem exportar as chaves no terminal as entrega a qualquer um deles. Só a 1ª etapa do `test-network` as tira antes. Por isso, as chaves ficam só no `.env`.
 
 ### Fora desta decisão: outros programas baixados também herdam as chaves
 
 Já era assim antes desta mudança, e **esta ADR não resolve**:
 
 - **Nos testes de rede** (2ª etapa do `test-network`), o Java e o packwiz-installer herdam as chaves sem precisar delas. Com `WARDEN_SMOKE_GAME`, `WARDEN_LAUNCHER_JOGO` ou `WARDEN_LAUNCHER_MATRIZ` definidas, que ligam os testes pesados, também as herdam, conforme o teste, os instaladores de loader, o jogo e os mods. Sem essas variáveis, esses testes são pulados.
-- **No `cargo xtask dev`**, o app recebe as chaves do `.env`, e o que ele abre as herda: o Java, os instaladores de loader, **o Minecraft com os mods** e o servidor. O lançador (`build_process`, em `crates/warden-launcher/src/process/mod.rs`) só acrescenta variáveis ao ambiente e não tira nenhuma. Um mod malicioso testado nesse modo pode ler as chaves.
+- **No `cargo xtask dev`**, o app recebe as chaves do `.env`. O que ele abre para instalar e rodar o jogo as herda: o Java, os instaladores de loader, **o Minecraft com os mods** e o servidor. O packwiz embutido no app não as herda, porque roda com o ambiente limpo. O app só lhe entrega a chave da CurseForge, nos comandos que consultam a CurseForge. O lançador (`build_process`, em `crates/warden-launcher/src/process/mod.rs`) só acrescenta variáveis ao ambiente e não tira nenhuma. Um mod malicioso testado nesse modo pode ler as chaves.
 
 É um defeito conhecido, registrado pela revisão de dezembro de 2026 para conserto à parte: o lançador deve tirar as chaves do ambiente do que executa, e os outros pontos que abrem o Java e os instaladores também.
 
