@@ -189,8 +189,11 @@ Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, We
 | Índices de pacotes sem cache | Cada jar era lido duas vezes (uma para o hash, outra para o índice) e o hash calculado duas vezes; os jars eram divididos em blocos fixos por leitor, e o bloco com um mod de 294 MB segurava os outros. | Uma leitura e um hash por jar; cada leitor pega o próximo jar de uma fila. | 1.738 ms (pack real) | 1.387 ms |
 | Índices de pacotes sem cache no Windows (`warden-jarmeta::index`) | Cada arquivo do cache (o índice e a identidade de cada jar) era gravado de forma atômica: `fsync` e um temporário renomeado, e a renomeação esperava o antivírus soltar o arquivo novo. | O cache grava direto: tudo que ele lê é validado, e um arquivo pela metade (queda no meio) não é JSON nem hash válido e é refeito. | 5.580 ms (Windows, release, 300 jars calibrados) | 670 ms |
 | Exportar `.zip` (`warden-export::native`) | Tudo entrava com deflate, inclusive o que já vem comprimido: 420 MB de regiões `.mca` em `config/` do pack real, que o deflate diminui 11% em ~8 s. | Regiões de mundo, zips, jars, imagens e áudio entram guardados no zip; o resto, com deflate. | 12.968 ms (pack real) | 4.718 ms |
+| Lista da seção Configs (`warden-project::config_places`) | Ao abrir a seção e a cada config gravada, os dois lados de cada config que está no pack e no teste eram lidos e comparados um por um. | Em paralelo a partir de 64 configs: cada leitor pega o próximo par de uma fila. Nada fica em cache: o disco é a verdade. | 243 ms (pior 327 ms) | 151 ms (pior 190 ms) |
 
 Efeito no E2E de "abrir o pack com cache": ~1.000 ms (estourava a meta) → 732 ms de mediana. Em Meus packs com packs versionados, o build de debug gastava ~460 ms só no backend, na thread da interface, além dos ~550 ms da interface: a lista passaria de 1 s.
+
+A linha da lista de Configs é do benchmark com 1.000 configs nos dois lados, metade diferente (sem meta na SPEC; a referência é a de abrir um pack, < 1 s), medido em 25/12/2026 num servidor Linux compartilhado (AMD EPYC, 3 núcleos para o benchmark), em release. As outras medidas da mesma execução que não mudaram ficaram iguais antes e depois (Meus packs: 174 e 172 ms). O número do Windows sai na próxima execução do job "Windows · desempenho (release)".
 
 ## CA-T02-01: folga real ou gargalo?
 

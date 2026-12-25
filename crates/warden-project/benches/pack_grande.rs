@@ -8,6 +8,9 @@
 //! - **Abrir um pack de 300 mods (com cache)** (< 1 s até a lista visível): o inventário que a
 //!   lista de Mods mostra, com o cache do Modrinth já preenchido (o endereço da API não
 //!   responde: nada vem da rede).
+//! - **Lista da seção Configs** (sem meta própria na SPEC; referência: a de abrir o pack, < 1 s):
+//!   o `config_places::overview` que o comando `config_overview` chama, com 1.000 configs no pack
+//!   e na instância de teste, metade diferente. É relida a cada config gravada.
 //! - **Atualizar índice** (300 mods + 500 configs, < 5 s): `packwiz refresh` pelo sidecar, com
 //!   uma config alterada antes de cada vez. Sem o sidecar compilado (`cargo xtask setup`), essa
 //!   medida é pulada com aviso.
@@ -27,6 +30,7 @@ mod medida;
 #[path = "../../warden-packwiz/benches/comum/pack_grande.rs"]
 mod pack_grande;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +47,8 @@ use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 const PACKS: usize = 50;
 /// Quantos deles são grandes (300 mods e 500 configs).
 const GRANDES: usize = 5;
+/// Quantas configs a lista da seção Configs compara (nos dois lados).
+const CONFIGS_COMPARADAS: usize = 1000;
 
 /// Um pack pequeno: 10 mods e 20 configs.
 fn pequeno() -> pack_grande::Opcoes {
@@ -216,6 +222,62 @@ fn abrir_pack(c: &mut Criterion) {
     grupo.finish();
 }
 
+/// A config como o teste a deixaria: o primeiro `true`/`false` trocado; sem nenhum, uma linha em
+/// branco a mais (só formatação, mas a comparação lê o arquivo inteiro do mesmo jeito).
+fn alterada(mut bytes: Vec<u8>) -> Vec<u8> {
+    for (de, para) in [("true", "false"), ("false", "true")] {
+        let achado = bytes
+            .windows(de.len())
+            .position(|trecho| trecho == de.as_bytes());
+        if let Some(inicio) = achado {
+            bytes.splice(inicio..inicio + de.len(), para.bytes());
+            return bytes;
+        }
+    }
+    bytes.push(b'\n');
+    bytes
+}
+
+fn lista_de_configs(c: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let opcoes = pack_grande::Opcoes {
+        mods: 0,
+        configs: CONFIGS_COMPARADAS,
+        ..pack_grande::Opcoes::default()
+    };
+    let pack = pack_grande::gerar(&dir.path().join("pack"), &opcoes);
+    let jogo = dir.path().join("minecraft");
+    for (n, config) in pack.configs.iter().enumerate() {
+        let bytes = fs::read(pack.raiz.join(config)).unwrap();
+        let destino = jogo.join(config);
+        fs::create_dir_all(destino.parent().unwrap()).unwrap();
+        fs::write(destino, if n % 2 == 0 { alterada(bytes) } else { bytes }).unwrap();
+    }
+    let pessoais = BTreeSet::new();
+    let listar = || warden_project::config_places::overview(&pack.raiz, &jogo, &pessoais).unwrap();
+    let lista = listar();
+    assert_eq!(lista.files.len(), CONFIGS_COMPARADAS);
+    assert!(lista.files.iter().all(|file| file.in_pack && file.in_test));
+    let diferentes = lista.files.iter().filter(|file| file.differs).count();
+    assert!(
+        diferentes > CONFIGS_COMPARADAS / 4 && diferentes <= CONFIGS_COMPARADAS / 2,
+        "{diferentes} diferentes"
+    );
+
+    medida::resumir(
+        "lista da seção Configs (1.000 configs nos dois lados, metade diferente)",
+        Duration::from_secs(1),
+        || (),
+        |()| listar(),
+    );
+    let mut grupo = c.benchmark_group("lista-de-configs");
+    grupo.sample_size(10);
+    grupo.bench_function("overview de 1.000 configs nos dois lados", |b| {
+        b.iter(listar);
+    });
+    grupo.finish();
+}
+
 /// O sidecar do packwiz, como os testes da crate o procuram.
 fn sidecar() -> Option<PathBuf> {
     let name = if cfg!(windows) {
@@ -289,5 +351,11 @@ fn atualizar_indice(c: &mut Criterion) {
     grupo.finish();
 }
 
-criterion_group!(benches, meus_packs, abrir_pack, atualizar_indice);
+criterion_group!(
+    benches,
+    meus_packs,
+    abrir_pack,
+    lista_de_configs,
+    atualizar_indice
+);
 criterion_main!(benches);
