@@ -286,11 +286,15 @@ export const config: WebdriverIO.Config = {
     }
   },
 
-  onComplete: async () => {
+  onComplete: async (exitCode, _config, _capabilities, results: { finished: number }) => {
     tauriDriver?.kill();
     await mockServer?.close();
     if (dataRoot) {
       rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+    // Com `--shard` (CI do Linux), o WebdriverIO passa sem erro quando não acha nenhum arquivo.
+    if (exitCode === 0 && results.finished === 0) {
+      throw new Error('Nenhum arquivo de E2E rodou: confira `specs` e o `--shard`.');
     }
   },
 };
