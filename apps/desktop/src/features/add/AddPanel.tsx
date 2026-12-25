@@ -85,7 +85,13 @@ import { LocalFilesPanel } from './local/LocalFilesPanel';
 import { ModpackPanel } from './modpacks/ModpackPanel';
 import { ModpackRow } from './modpacks/ModpackRow';
 import { Preview } from './preview/Preview';
-import { readViewMode, saveViewMode, type ViewMode, withoutProjects } from './results/model';
+import {
+  readViewMode,
+  saveViewMode,
+  shownItems,
+  type ViewMode,
+  withoutProjects,
+} from './results/model';
 import { ResultsView, type ResultsViewProps } from './results/ResultsView';
 import { choicesOf, SelectionBar } from './results/SelectionBar';
 import './common/add.css';
@@ -315,6 +321,9 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
       setFilters((now) => ({ ...now, sort }));
     },
   };
+  const visibleCount = modpacks
+    ? results.length
+    : shownItems(results, resultsProps.options).items.length;
   const categoryName =
     filters.category === null
       ? null
@@ -575,10 +584,17 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                 />
               ) : results.length > 0 ? (
                 <MoreResults
+                  // Outra busca ou outros filtros: a contagem das páginas recomeça.
+                  key={JSON.stringify([kind, query, filters])}
                   hasMore={search.hasNextPage}
                   loading={search.isFetchingNextPage}
-                  onMore={() => {
-                    if (!search.isFetchingNextPage) void search.fetchNextPage();
+                  paused={search.isFetching || typing}
+                  pages={pages.length}
+                  visible={visibleCount}
+                  onMore={(automatic) => {
+                    if (search.isFetchingNextPage) return;
+                    // A rolagem nunca interrompe uma releitura em andamento; o botão, sim.
+                    void search.fetchNextPage({ cancelRefetch: !automatic });
                   }}
                 />
               ) : null}
@@ -776,43 +792,85 @@ function EmptyResults({
   );
 }
 
-/** Rolagem infinita: a próxima página é pedida antes de chegar ao fim (e pelo botão). */
+/** Páginas pedidas sozinhas, em seguida, sem nenhum item visível novo; depois, só pelo botão. */
+const MAX_FRUITLESS_PAGES = 5;
+
+/**
+ * Rolagem infinita: a próxima página é pedida antes de chegar ao fim (e pelo botão).
+ *
+ * O observador é refeito a cada página: o primeiro aviso dele diz se o fim da lista continua
+ * perto, mesmo quando a página nova quase não acrescentou linhas (itens que os filtros
+ * escondem). O teto impede que um filtro que esconde tudo peça páginas sem parar.
+ */
 function MoreResults({
   hasMore,
   loading,
+  paused,
+  pages,
+  visible,
   onMore,
 }: {
   hasMore: boolean;
   loading: boolean;
-  onMore: () => void;
+  /** Nada é pedido sozinho agora (há um pedido correndo ou um texto que ainda não virou busca). */
+  paused: boolean;
+  /** Páginas já carregadas. */
+  pages: number;
+  /** Itens que aparecem na lista, com os filtros de agora. */
+  visible: number;
+  /** `automatic`: pedida pela rolagem, não pelo botão. */
+  onMore: (automatic: boolean) => void;
 }) {
   const { t } = useTranslation('adicionar');
   const sentinel = useRef<HTMLDivElement>(null);
   const more = useRef(onMore);
+  const fruitless = useRef({ pages: 0, visible });
+  // Quantos itens havia quando o teto parou a rolagem (até aparecer mais algum).
+  const [stoppedAt, setStoppedAt] = useState<number | null>(null);
   useEffect(() => {
     more.current = onMore;
   });
   useEffect(() => {
+    const run = fruitless.current;
+    if (visible > run.visible) run.pages = 0;
+    run.visible = visible;
     const node = sentinel.current;
-    if (!node || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    if (!node || !hasMore || paused || run.pages >= MAX_FRUITLESS_PAGES) return;
+    if (typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) more.current();
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        run.pages += 1;
+        if (run.pages >= MAX_FRUITLESS_PAGES) setStoppedAt(visible);
+        more.current(true);
       },
-      { rootMargin: '600px 0px' },
+      // A margem só vale na raiz: tem de ser a área que rola, não a janela.
+      { root: node.closest('.addscroll'), rootMargin: '600px 0px' },
     );
     observer.observe(node);
     return () => {
       observer.disconnect();
     };
-  }, [hasMore]);
+  }, [hasMore, paused, pages, visible]);
   if (!hasMore) return null;
   return (
     <div ref={sentinel} className="row disc__more">
-      <Button size="sm" variant="ghost" loading={loading} onClick={onMore}>
+      <Button
+        size="sm"
+        variant="ghost"
+        loading={loading}
+        onClick={() => {
+          fruitless.current.pages = 0;
+          setStoppedAt(null);
+          onMore(false);
+        }}
+      >
         {loading ? t('resultado.carregandoMais') : t('resultado.carregarMais')}
       </Button>
-      <span className="t-xs t-3">{t('resultado.rolarCarrega')}</span>
+      {stoppedAt === null || visible > stoppedAt ? (
+        <span className="t-xs t-3">{t('resultado.rolarCarrega')}</span>
+      ) : null}
     </div>
   );
 }

@@ -7,9 +7,9 @@
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AddResult, SearchCursor, SearchPage } from '../../lib/ipc/bindings';
+import type { AddResult, SearchCursor, SearchPage, SearchResult } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
@@ -112,6 +112,15 @@ function searchDown(): never {
 /** O aviso de que os mods do pack mudaram: a busca é relida. */
 function inventoryChange(url: string) {
   return { packId: url.split('/').at(-1), areas: ['inventory'], external: true };
+}
+
+/** Deixa as respostas simuladas e os avisos do TanStack Query terminarem. */
+async function settle() {
+  for (let turn = 0; turn < 10; turn += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
 }
 
 describe('página Adicionar', () => {
@@ -498,5 +507,125 @@ describe('página Adicionar', () => {
     await backend.emit('pack-changed', inventoryChange(url));
     expect(await screen.findByText('Não foi possível buscar agora.')).toBeDefined();
     expect(screen.getByText('Nada encontrado para “xyz”')).toBeDefined();
+  });
+});
+
+describe('rolagem infinita', () => {
+  /** A raiz e a margem de cada observador criado. */
+  let roots: { root: Element | Document | null | undefined; margin: string | undefined }[] = [];
+
+  /** Um fim de lista sempre à vista: observar avisa na hora, como o primeiro aviso do navegador. */
+  function sentinelAlwaysInView() {
+    roots = [];
+    class FakeObserver {
+      private live = true;
+      constructor(
+        private readonly notify: IntersectionObserverCallback,
+        options?: IntersectionObserverInit,
+      ) {
+        roots.push({ root: options?.root, margin: options?.rootMargin });
+      }
+      observe() {
+        queueMicrotask(() => {
+          if (!this.live) return;
+          act(() => {
+            this.notify(
+              [{ isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            );
+          });
+        });
+      }
+      disconnect() {
+        this.live = false;
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Uma busca de páginas numeradas: `itemsOf(1)` é a primeira. */
+  function pagedSearch(itemsOf: (page: number) => SearchResult[], last = 100) {
+    return (args: Record<string, unknown>) => {
+      const page = (cursorOf(args)?.offsets[0]?.offset ?? 0) / 20 + 1;
+      return makePage(itemsOf(page), { next: page < last ? cursorAt(page * 20) : null });
+    };
+  }
+
+  function numbered(page: number, overrides: Partial<SearchResult> = {}): SearchResult {
+    return makeResult({
+      title: `Mod ${String(page)}`,
+      sources: [ref(`PAGE${String(page)}`)],
+      ...overrides,
+    });
+  }
+
+  it('antecipa pela área que rola e continua quando a página nova só traz itens escondidos', async () => {
+    const { url, backend } = setup({
+      search_projects: pagedSearch((page) => [numbered(page, { inPack: page < 3 })], 3),
+    });
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'O que já está no pack' }));
+    sentinelAlwaysInView();
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+      'mod',
+    );
+    expect(await screen.findByRole('button', { name: 'Mod 3' })).toBeDefined();
+    expect(backend.callsOf('search_projects')).toHaveLength(3);
+    const scroller = document.querySelector('.addscroll');
+    expect(scroller).not.toBeNull();
+    expect(roots.every(({ root }) => root === scroller)).toBe(true);
+    expect(roots[0]?.margin).toBe('600px 0px');
+  });
+
+  it('para depois de 5 páginas sozinhas sem item visível novo; "Carregar mais" recomeça', async () => {
+    const { url, backend } = setup({
+      search_projects: pagedSearch((page) => [numbered(page, { inPack: page > 1 })]),
+    });
+    await openAdd(url);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'O que já está no pack' }));
+    sentinelAlwaysInView();
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+      'mod',
+    );
+    // A primeira página e as 5 pedidas sozinhas; depois, só o botão.
+    await waitFor(() => {
+      expect(screen.queryByText('Rolar carrega mais 20.')).toBeNull();
+      expect(backend.callsOf('search_projects')).toHaveLength(6);
+    });
+    const more = await screen.findByRole('button', { name: 'Carregar mais' });
+    await settle();
+    expect(backend.callsOf('search_projects')).toHaveLength(6);
+
+    await userEvent.click(more);
+    // A do clique e mais 5 sozinhas.
+    await waitFor(() => {
+      expect(backend.callsOf('search_projects')).toHaveLength(12);
+    });
+    await screen.findByRole('button', { name: 'Carregar mais' });
+    await settle();
+    expect(backend.callsOf('search_projects')).toHaveLength(12);
+  });
+
+  it('a falha de uma página pedida pela rolagem não é repetida sozinha', async () => {
+    const { url, backend } = setup({
+      search_projects: (args) =>
+        cursorOf(args) ? searchDown() : makePage([MODMENU], { next: cursorAt(20) }),
+    });
+    await openAdd(url);
+    sentinelAlwaysInView();
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' }),
+      'mod',
+    );
+    expect(await screen.findByText('Não foi possível carregar mais itens.')).toBeDefined();
+    await settle();
+    expect(screen.getByRole('button', { name: 'Mod Menu' })).toBeDefined();
+    expect(backend.callsOf('search_projects')).toHaveLength(2);
   });
 });
