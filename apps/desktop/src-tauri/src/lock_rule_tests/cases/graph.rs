@@ -7,32 +7,23 @@ use std::future::Future;
 use std::sync::Arc;
 
 use serde_json::json;
-use tempfile::TempDir;
 use warden_ai::proposals::{ProposalKind, ProposalSide};
 use warden_ai::tools::ToolSource as _;
 use warden_core::PackId;
 
+use super::setup;
 use crate::ai_tools::PackTools;
 use crate::bisect_session;
 use crate::commands::graph::{dependents_impl, focus_impl, orphans_impl, why_impl};
 use crate::commands::inventory::pack_root;
 use crate::commands::xray::xray_mod_impl;
 use crate::error::AppError;
-use crate::lock_rule_tests::gate::{Answer, NetGate};
-use crate::lock_rule_tests::support::{case_state, pack_with_mods};
+use crate::lock_rule_tests::gate::Answer;
 use crate::lock_rule_tests::templates::{Failure, no_network, uses_network};
 use crate::state::AppState;
 
+/// Com todos os jars na instância o grafo não chegaria à rede: os mods de [`setup`] não têm jar.
 const MOD: &str = "mods/mod-0.pw.toml";
-
-/// Dois mods do Modrinth sem jar: com todos os jars na instância o grafo não chegaria à rede.
-async fn setup() -> (TempDir, NetGate, Arc<AppState>, PackId) {
-    let dir = tempfile::tempdir().unwrap();
-    let gate = NetGate::start().await;
-    let state = case_state(dir.path(), &gate);
-    let pack = pack_with_mods(&state, dir.path(), 2);
-    (dir, gate, Arc::new(state), pack)
-}
 
 /// A fase de rede do grafo: `/v2/versions`. Os projetos têm resposta para que o inventário, se
 /// voltar a consultar o Modrinth, chegue às versões com a trava na mão.
@@ -41,7 +32,7 @@ where
     T: Debug + Send + 'static,
     F: Future<Output = Result<T, AppError>> + Send + 'static,
 {
-    let (_dir, gate, state, pack) = setup().await;
+    let (_dir, gate, state, pack) = setup(2).await;
     gate.answer("GET", "/v2/projects", Answer::json(&json!([])));
     let command = command(Arc::clone(&state), pack);
     uses_network(&state.locks, &gate, pack, ("GET", "/v2/versions"), command).await
@@ -65,7 +56,7 @@ pub(crate) async fn graph_why_in_pack() -> Result<(), Failure> {
 }
 
 pub(crate) async fn xray_mod() -> Result<(), Failure> {
-    let (_dir, gate, state, pack) = setup().await;
+    let (_dir, gate, state, pack) = setup(2).await;
     let command = async move { xray_mod_impl(&state, pack, MOD).await };
     let view = no_network(&gate, pack, command).await?.unwrap();
     assert_eq!(view.names[MOD], "Mod 0");
@@ -74,7 +65,7 @@ pub(crate) async fn xray_mod() -> Result<(), Failure> {
 
 /// `bisect_plan`: a entrada do grafo da busca (a mesma que a busca monta ao começar).
 pub(crate) async fn bisect_plan() -> Result<(), Failure> {
-    let (_dir, gate, state, pack) = setup().await;
+    let (_dir, gate, state, pack) = setup(2).await;
     let command = async move { bisect_session::plan(&state, pack).await };
     let plan = no_network(&gate, pack, command).await?.unwrap();
     assert_eq!(plan.searched, 2);
@@ -83,7 +74,7 @@ pub(crate) async fn bisect_plan() -> Result<(), Failure> {
 
 /// A proposta "mudar o lado" da IA.
 pub(crate) async fn proposal_set_side() -> Result<(), Failure> {
-    let (_dir, gate, state, pack) = setup().await;
+    let (_dir, gate, state, pack) = setup(2).await;
     let command = async move {
         let root = pack_root(&state, pack).unwrap();
         PackTools::new(&state, pack, root, None)
