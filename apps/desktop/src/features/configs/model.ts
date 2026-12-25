@@ -25,9 +25,12 @@ export interface FileNode {
   file: ConfigFile;
 }
 
+/** Um só para o módulo: `localeCompare` com opções monta um comparador novo a cada comparação. */
+const NAMES = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+
 /** Ordem natural, sem diferenciar maiúsculas ("a2" antes de "a10"). */
 export function compareNames(left: string, right: string): number {
-  return left.localeCompare(right, 'pt-BR', { numeric: true, sensitivity: 'base' });
+  return NAMES.compare(left, right);
 }
 
 interface MutableDir {

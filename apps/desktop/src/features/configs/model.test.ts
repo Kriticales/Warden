@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ConfigFile } from '../../lib/ipc/bindings';
 import {
@@ -32,6 +32,19 @@ describe('árvore de arquivos', () => {
     file('defaultconfigs/x.toml'),
     file('saves/Mundo/serverconfig/create-server.toml'),
   ];
+
+  it('ordena uma pasta grande sem montar um comparador por comparação', () => {
+    // `localeCompare` com opções monta um comparador novo a cada chamada (ui-configs-4).
+    const localeCompare = vi.spyOn(String.prototype, 'localeCompare');
+    const many = Array.from({ length: 1300 }, (_, n) => file(`config/mod${String(1300 - n)}.toml`));
+    const [config] = buildTree(many);
+    const calls = localeCompare.mock.calls.length;
+    localeCompare.mockRestore();
+    expect(calls).toBe(0);
+    const sorted = config?.kind === 'dir' ? names(config.children) : [];
+    expect(sorted.slice(0, 2)).toEqual(['mod1.toml', 'mod2.toml']);
+    expect(sorted.at(-1)).toBe('mod1300.toml');
+  });
 
   it('põe pastas antes dos arquivos, em ordem natural, e junta pastas de filho único', () => {
     const tree = buildTree(files);
