@@ -139,8 +139,9 @@ pub(crate) struct AiHub {
     files: Mutex<()>,
     /// Modelos resolvidos de cada provedor e o resumo da chave que os resolveu.
     models: Mutex<HashMap<AiProvider, (String, ModelChoices)>>,
-    /// Tokens do *system prompt* e das ferramentas, por provedor e modelo.
-    base_tokens: Mutex<HashMap<(AiProvider, String), u64>>,
+    /// Tokens do *system prompt* e das ferramentas, por provedor, modelo e se a conversa é sem
+    /// pack (que declara menos ferramentas).
+    base_tokens: Mutex<HashMap<(AiProvider, String, bool), u64>>,
     http: Mutex<Option<HttpClient>>,
     /// A busca de issues no GitHub das consultas da D-14 (o cache de 1 h vale para todas as
     /// conversas).
@@ -762,13 +763,23 @@ fn resolve_subject(
     }
 }
 
-/// Tokens do *system prompt* e das ferramentas, sem nada do pack (uma vez por modelo).
-async fn base_tokens(state: &AppState, client: &dyn Provider, model: &str) -> Option<u64> {
-    let cache = (client.id(), model.to_owned());
+/// Tokens do *system prompt* e das ferramentas que a conversa declara, sem nada do pack (uma vez
+/// por modelo, com e sem pack).
+async fn base_tokens(
+    state: &AppState,
+    client: &dyn Provider,
+    model: &str,
+    standalone: bool,
+) -> Option<u64> {
+    let cache = (client.id(), model.to_owned(), standalone);
     if let Some(count) = lock(&state.ai.base_tokens).get(&cache) {
         return Some(*count);
     }
-    let registry = registry();
+    let registry = if standalone {
+        crate::ai_tools::standalone::registry()
+    } else {
+        registry()
+    };
     let source = NoSource;
     let engine = Engine {
         provider: client,
@@ -846,7 +857,7 @@ pub(crate) async fn preview_impl(
     let tools = PackTools::new(state, pack_id, root, None);
     let built = initial::build(&tools, request.symptom, subject, note.as_deref()).await?;
     let client = state.ai.client(provider, key)?;
-    let base = base_tokens(state, client.as_ref(), &model).await;
+    let base = base_tokens(state, client.as_ref(), &model, false).await;
     let bytes = u64::try_from(built.text.len()).unwrap_or(u64::MAX);
     // A base do aviso "o pack mudou": não pode sair de uma gravação pela metade.
     let snapshot = {
@@ -1607,7 +1618,7 @@ pub(crate) async fn standalone_preview_impl(
     let tools = StandaloneTools::new(state, None, CancellationToken::new());
     let built = build_initial(tools.redactor(), request.symptom, subject, note.as_deref());
     let client = state.ai.client(provider, key)?;
-    let base = base_tokens(state, client.as_ref(), &model).await;
+    let base = base_tokens(state, client.as_ref(), &model, true).await;
     let bytes = u64::try_from(built.text.len()).unwrap_or(u64::MAX);
     let preview_id = new_id();
     let view = AiPreview {

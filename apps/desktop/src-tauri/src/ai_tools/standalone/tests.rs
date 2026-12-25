@@ -26,9 +26,10 @@ use crate::ai_tools::tests::{
     set_player, set_player_name, setup,
 };
 use crate::commands::ai::{
-    AiStandalonePreviewRequest, AiStandaloneSource, provider_set_impl, remember_pick,
-    standalone_delete_impl, standalone_get_impl, standalone_list_impl, standalone_preview_impl,
-    standalone_run_impl, standalone_send_impl, standalone_start_impl,
+    AiPreviewRequest, AiSource, AiStandalonePreviewRequest, AiStandaloneSource, preview_impl,
+    provider_set_impl, remember_pick, standalone_delete_impl, standalone_get_impl,
+    standalone_list_impl, standalone_preview_impl, standalone_run_impl, standalone_send_impl,
+    standalone_start_impl,
 };
 use crate::error::{AppError, AppErrorCode, ErrorCode};
 use crate::state::tests::test_state;
@@ -596,6 +597,52 @@ async fn perguntas_sem_pack_vao_e_ficam_guardadas_sem_dados_pessoais() {
     assert!(last_user_text(&sent[0]).contains(&note), "{note}");
     assert_markers(&view.turns[1].question);
     assert_eq!(view.turns[1].question, last_user_text(&sent[1]));
+}
+
+/// O tamanho do consentimento conta as ferramentas da conversa que vai começar: as três sem pack
+/// (e a resposta) ou todas, sem um valor guardado valer pelo outro.
+#[tokio::test]
+async fn consentimento_conta_as_ferramentas_da_propria_conversa() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    for _ in 0..2 {
+        let with_pack = AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::PackOnly,
+            note: None,
+            mode: None,
+        };
+        preview_impl(&setup.state, setup.pack, with_pack)
+            .await
+            .unwrap();
+        standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+            .await
+            .unwrap();
+    }
+    let counted: Vec<Vec<String>> = setup
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(url, _)| url.ends_with(":countTokens"))
+        .map(|(_, body)| {
+            let body: Value = serde_json::from_str(body).unwrap();
+            body["generateContentRequest"]["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|declaration| declaration["name"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .collect();
+    // Uma contagem por conjunto de ferramentas; a segunda volta usa o valor guardado.
+    assert_eq!(counted.len(), 2, "{counted:?}");
+    assert!(counted[0].iter().any(|name| name == "list_mods"));
+    assert_eq!(
+        counted[1],
+        ["search_log", "read_log", "search_mod_issues", "responder"]
+    );
 }
 
 /// O consentimento e a nota guardada de uma conversa sobre um link com `log`.
