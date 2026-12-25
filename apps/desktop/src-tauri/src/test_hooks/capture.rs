@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use warden_instance::{capture_after_exit_with, load_capture, take_baseline};
 
 use crate::commands::configs_places::personal_paths;
+use crate::commands::inventory::pack_root;
 
 use super::{ExitContext, HookContext, TestHooks};
 use crate::error::{AppError, AppErrorCode};
@@ -51,7 +52,13 @@ impl TestHooks for CaptureHooks {
 
     async fn before_launch(&self, context: &HookContext<'_>) -> Result<(), AppError> {
         let dirs = context.dirs.clone();
-        let pack_root = context.pack_root.to_path_buf();
+        // A linha de base lê o pack: uma gravação em curso termina antes.
+        let _lock = context
+            .state
+            .locks
+            .read_cancellable(context.pack_id, context.operation)
+            .await?;
+        let pack_root = pack_root(context.state, context.pack_id)?;
         blocking(move || {
             take_baseline(&dirs, &pack_root)
                 .map(|_| ())
@@ -66,7 +73,9 @@ impl TestHooks for CaptureHooks {
         exit: &ExitContext<'_>,
     ) -> Result<Map<String, Value>, AppError> {
         let dirs = context.dirs.clone();
-        let pack_root = context.pack_root.to_path_buf();
+        // Sem o cancelamento: "Parar" já cancelou a operação, e a captura não pode se perder.
+        let _lock = context.state.locks.read(context.pack_id).await;
+        let pack_root = pack_root(context.state, context.pack_id)?;
         // Configs pessoais (ADR-0067) nunca aparecem como candidatas ao pack.
         let personal = personal_paths(context.state, context.pack_id);
         let session_id = exit
