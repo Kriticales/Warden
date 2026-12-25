@@ -15,7 +15,7 @@
  * `add_plan` de vários itens. Fechar devolve o foco a quem abriu.
  */
 import { Check, CircleMinus, ExternalLink, PackageX, Plus, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
@@ -37,6 +37,7 @@ import { loaderName } from '../../packs/lib/pack-list';
 import { formatCount } from '../common/model';
 import { ProjectIcon } from '../common/ProjectIcon';
 import { InPackTag, type PackTarget, SourceMark, useTargetText } from '../common/text';
+import { usePanelFocus } from '../common/usePanelFocus';
 import { preferredRef } from '../modrinth/source';
 import { useModpackContents } from './api';
 import {
@@ -58,6 +59,8 @@ export interface ModpackPanelProps {
   inventoryKeys: ReadonlySet<string>;
   /** "Adicionar N selecionados": os itens e os nomes, para um diálogo de dependências só. */
   onAdd: (choices: AddChoice[], titles: string[]) => void;
+  /** Falso quando o painel abriu sozinho, por um link colado: o foco fica onde está. */
+  takesFocus: boolean;
   onClose: () => void;
 }
 
@@ -84,19 +87,11 @@ export function ModpackPanel(props: ModpackPanelProps) {
         actions={<PageButton url={pageOf(contents.error)} />}
       />
     ) : null;
-  const opener = useRef<Element | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // Quem abriu recebe o foco de volta ao fechar; ao abrir, o foco vai para o título do painel.
-  useEffect(() => {
-    opener.current = document.activeElement;
-    heading.current?.focus();
-  }, []);
+  const { heading, restore } = usePanelFocus(props.takesFocus);
 
   const close = () => {
     props.onClose();
-    const target = opener.current;
-    if (target instanceof HTMLElement && target.isConnected) target.focus();
+    restore();
   };
 
   return (

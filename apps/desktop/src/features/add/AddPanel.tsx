@@ -68,6 +68,7 @@ import {
   sourceLabel,
 } from './common/model';
 import { type PackTarget, SourceLegend, useTargetText } from './common/text';
+import { usePanelFocus } from './common/usePanelFocus';
 import { WarningAlert } from './common/WarningAlert';
 import type { LinkPick } from './curseforge/api';
 import { resultOfLink } from './curseforge/link';
@@ -84,7 +85,7 @@ import { takePendingDrop, useDroppedFiles } from './local/dropped';
 import { LocalFilesPanel } from './local/LocalFilesPanel';
 import { ModpackPanel } from './modpacks/ModpackPanel';
 import { ModpackRow } from './modpacks/ModpackRow';
-import { Preview } from './preview/Preview';
+import { Preview, type PreviewProps } from './preview/Preview';
 import {
   readViewMode,
   saveViewMode,
@@ -152,6 +153,8 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   );
   const [selected, setSelected] = useState<ReadonlyMap<string, SearchResult>>(new Map());
   const [current, setCurrent] = useState<SearchResult | null>(null);
+  // O detalhe (ou o modpack) aberto pela lista recebe o foco; o que um link colado abriu, não.
+  const [takesFocus, setTakesFocus] = useState(false);
   const [request, setRequest] = useState<DependenciesRequest | null>(null);
   const [added, setAdded] = useState(0);
   // O projeto do link aberto no detalhe, e a versão escolhida lá para o packwiz ler.
@@ -195,6 +198,16 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
       return next;
     });
   }, []);
+
+  const openFromList = useCallback((result: SearchResult) => {
+    setCurrent(result);
+    setTakesFocus(true);
+  }, []);
+
+  const openFromLink = (result: SearchResult) => {
+    setCurrent(result);
+    setTakesFocus(false);
+  };
 
   const changeView = (next: ViewMode) => {
     setView(next);
@@ -243,7 +256,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     if (found.kind !== kind) changeKind(found.kind);
     setLinkPick(null);
     if (linkUrl !== null) setLinkProject({ url: linkUrl, projectId: found.projectId });
-    setCurrent(resultOfLink(found));
+    openFromLink(resultOfLink(found));
   };
 
   const onLinkFile = (found: LinkTarget) => {
@@ -256,7 +269,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
 
   const onModrinthProject = (found: ModrinthLinkTarget) => {
     if (found.kind !== kind) changeKind(found.kind);
-    setCurrent(resultOfModrinthLink(found));
+    openFromLink(resultOfModrinthLink(found));
   };
 
   const onModrinthVersion = (found: ModrinthLinkTarget) => {
@@ -312,7 +325,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     selected,
     currentKey: current?.key ?? null,
     onToggle: toggle,
-    onOpen: setCurrent,
+    onOpen: openFromList,
     onShowLibraries: () => {
       setFilters((now) => ({ ...now, showLibraries: true }));
     },
@@ -563,7 +576,7 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
                       key={result.key}
                       result={result}
                       current={current?.key === result.key}
-                      onOpen={setCurrent}
+                      onOpen={openFromList}
                     />
                   ))}
                 </ul>
@@ -626,59 +639,38 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
             onAdd={(choices, titles) => {
               setRequest({ choices, titles });
             }}
+            takesFocus={takesFocus}
             onClose={() => {
               setCurrent(null);
             }}
           />
         ) : current && !modpacks ? (
-          <div className="add-side__detail" role="region" aria-label={t('filtros.detalheRotulo')}>
-            <div className="sidehead sidehead--back">
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={ArrowLeft}
-                onClick={() => {
-                  setCurrent(null);
-                }}
-              >
-                {t('filtros.detalheVoltar')}
-              </Button>
-              <span className="grow" />
-              <Button
-                size="sm"
-                variant="ghost"
-                iconOnly
-                icon={X}
-                onClick={() => {
-                  setCurrent(null);
-                }}
-              >
-                {t('filtros.detalheFechar')}
-              </Button>
-            </div>
-            <Preview
-              key={current.key}
-              packId={packId}
-              result={current}
-              inPack={isInPack(current, inventoryKeys)}
-              kind={kind}
-              target={target}
-              onAdd={(choice, title) => {
-                // Do link de projeto: quem lê a versão escolhida é o packwiz (CA-T08-03).
-                const fileId = choice.versionId;
-                const fromLink =
-                  linkUrl !== null &&
-                  linkProject?.url === linkUrl &&
-                  choice.source === 'curseforge' &&
-                  choice.projectId === linkProject.projectId;
-                if (fromLink && typeof fileId === 'string') {
-                  setLinkPick({ projectId: choice.projectId, fileId });
-                } else {
-                  setRequest({ choices: [choice], titles: [title] });
-                }
-              }}
-            />
-          </div>
+          <DetailPanel
+            key={current.key}
+            packId={packId}
+            result={current}
+            inPack={isInPack(current, inventoryKeys)}
+            kind={kind}
+            target={target}
+            takesFocus={takesFocus}
+            onClose={() => {
+              setCurrent(null);
+            }}
+            onAdd={(choice, title) => {
+              // Do link de projeto: quem lê a versão escolhida é o packwiz (CA-T08-03).
+              const fileId = choice.versionId;
+              const fromLink =
+                linkUrl !== null &&
+                linkProject?.url === linkUrl &&
+                choice.source === 'curseforge' &&
+                choice.projectId === linkProject.projectId;
+              if (fromLink && typeof fileId === 'string') {
+                setLinkPick({ projectId: choice.projectId, fileId });
+              } else {
+                setRequest({ choices: [choice], titles: [title] });
+              }
+            }}
+          />
         ) : (
           <FiltersColumn kind={kind} filters={filters} onChange={changeFilters} sources={sources} />
         )}
@@ -693,6 +685,34 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
         }}
         onAdded={onAdded}
       />
+    </div>
+  );
+}
+
+/** O detalhe de um mod no lugar dos filtros: "Filtros", Fechar e a pré-visualização. */
+function DetailPanel({
+  takesFocus,
+  onClose,
+  ...preview
+}: Omit<PreviewProps, 'titleRef'> & { takesFocus: boolean; onClose: () => void }) {
+  const { t } = useTranslation('adicionar');
+  const { heading, restore } = usePanelFocus(takesFocus);
+  const close = () => {
+    onClose();
+    restore();
+  };
+  return (
+    <div className="add-side__detail" role="region" aria-label={t('filtros.detalheRotulo')}>
+      <div className="sidehead sidehead--back">
+        <Button size="sm" variant="ghost" icon={ArrowLeft} onClick={close}>
+          {t('filtros.detalheVoltar')}
+        </Button>
+        <span className="grow" />
+        <Button size="sm" variant="ghost" iconOnly icon={X} onClick={close}>
+          {t('filtros.detalheFechar')}
+        </Button>
+      </div>
+      <Preview {...preview} titleRef={heading} />
     </div>
   );
 }

@@ -228,6 +228,65 @@ describe('início da descoberta', () => {
     expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
   });
 
+  it('pelo teclado: abrir o detalhe leva o foco ao título, e fechar devolve ao nome do mod', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    const name = within(await group('Populares')).getByRole('button', { name: 'Mod Menu' });
+    for (const close of ['Filtros', 'Fechar os detalhes']) {
+      name.focus();
+      await userEvent.keyboard('{Enter}');
+      const detail = await screen.findByRole('complementary', {
+        name: 'Pré-visualização: Mod Menu',
+      });
+      expect(document.activeElement).toBe(
+        within(detail).getByRole('heading', { level: 2, name: 'Mod Menu' }),
+      );
+      screen.getByRole('button', { name: close }).focus();
+      await userEvent.keyboard('{Enter}');
+      expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
+      expect(document.activeElement).toBe(name);
+    }
+  });
+
+  it('trocar de mod com o detalhe aberto: o foco volta ao último nome aberto', async () => {
+    const { url } = setup();
+    await openAdd(url);
+    await userEvent.click(
+      within(await group('Populares')).getByRole('button', { name: 'Mod Menu' }),
+    );
+    const last = within(await group('Atualizados recentemente')).getByRole('button', {
+      name: 'AppleSkin',
+    });
+    await userEvent.click(last);
+    const detail = await screen.findByRole('complementary', {
+      name: 'Pré-visualização: AppleSkin',
+    });
+    expect(document.activeElement).toBe(
+      within(detail).getByRole('heading', { level: 2, name: 'AppleSkin' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar os detalhes' }));
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('o detalhe aberto por um link colado não tira o foco do campo; fechar devolve a ele', async () => {
+    const { url } = setup({
+      add_link_modrinth: () => ({
+        projectId: 'mOgUt4GM',
+        title: 'Mod Menu',
+        kind: 'mod',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    const field = screen.getByRole('searchbox', { name: 'Buscar pelo nome ou colar um link' });
+    await userEvent.click(field);
+    await userEvent.paste('https://modrinth.com/mod/modmenu');
+    await screen.findByRole('complementary', { name: 'Pré-visualização: Mod Menu' });
+    expect(document.activeElement).toBe(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar os detalhes' }));
+    expect(document.activeElement).toBe(field);
+  });
+
   it('releitura do início com erro: as listas ficam, com o erro junto', async () => {
     let offline = false;
     const { url, backend } = setup({
