@@ -7,16 +7,52 @@
 }
 .prep {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: 240px minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
 }
 .prep .panel__title {
   margin-bottom: 10px;
 }
-@media (max-width: 900px) {
-  .prep {
+/* Na preparação, as etapas ficam em lista: o trilho que as liga desce de um marcador ao outro. */
+.test-steps--side .steps {
+  flex-direction: column;
+}
+.test-steps--side .steps__item {
+  flex: none;
+  padding: 0 0 var(--space-5);
+}
+.test-steps--side .steps__item:last-child {
+  padding-bottom: 0;
+}
+.test-steps--side .steps__item:not(:last-child)::after {
+  position: absolute;
+  top: calc(100% - var(--space-5) + 2px);
+  bottom: 2px;
+  left: 12px;
+  width: 2px;
+  min-width: 0;
+  height: auto;
+  background: repeating-linear-gradient(var(--color-border-strong) 0 4px, transparent 4px 8px);
+}
+.test-steps--side .steps__item--done:not(:last-child)::after {
+  background: var(--color-ok);
+}
+/* Esperando download manual numa janela estreita, a tabela dos mods precisa da largura toda: as
+   etapas sobem para cima dela, em linhas. */
+@media (max-width: 1180px) {
+  .prep--manual {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .prep--manual .steps {
+    flex-flow: row wrap;
+    gap: var(--space-2) var(--space-5);
+  }
+  .prep--manual .steps__item {
+    padding-bottom: 0;
+  }
+  .prep--manual .steps__item:not(:last-child)::after {
+    display: none;
   }
 }
 /* Com o jogo aberto, a tela vai até o fim da área principal e o console fica com a altura que
