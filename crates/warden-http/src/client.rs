@@ -35,6 +35,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 use warden_core::CancellationToken;
+use warden_core::lock_watch::{self, Wait};
 
 use crate::config::HttpConfig;
 use crate::error::{Error, Result};
@@ -372,6 +373,8 @@ impl Request {
     pub(crate) async fn send_raw(&mut self) -> Result<Response> {
         let inner = Arc::clone(&self.client.inner);
         let host = host_of(&self.url)?;
+        // Todo pedido passa por aqui: com a trava do pack na mão, o detector acusa (ADR-0078).
+        lock_watch::waiting(Wait::Network, &host);
         let cancel = self.cancel.clone();
         loop {
             let slot = inner.limiter.acquire(&host, cancel.as_ref()).await?;
@@ -803,6 +806,30 @@ pub(crate) fn map_reqwest_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-0078: o funil de todos os pedidos avisa o detector da trava do pack, só com o nome do
+    /// servidor. O pedido já nasce cancelado: não usa a rede.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn pedido_com_a_trava_do_pack_na_mao_e_acusado() {
+        use warden_core::lock_watch::{self, Access};
+
+        let client = HttpClient::new(HttpConfig::for_version("1")).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let pack = warden_core::PackId::new();
+        let hold = lock_watch::hold(pack, Access::Read, std::panic::Location::caller());
+        let get = |host: &str| {
+            let url = Url::parse(&format!("https://{host}/segredo?chave=1")).unwrap();
+            client.get(url).cancel(&cancel).bytes()
+        };
+        get("com-trava.test").await.unwrap_err();
+        drop(hold);
+        get("sem-trava.test").await.unwrap_err();
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, "com-trava.test");
+    }
 
     #[test]
     fn mesmo_site() {

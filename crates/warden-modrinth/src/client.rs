@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 use warden_core::CancellationToken;
+use warden_core::lock_watch::{self, Wait};
 use warden_http::{HttpClient, Url};
 
 use crate::cache::{Cached, MetadataCache};
@@ -177,6 +178,7 @@ impl ModrinthClient {
         query: &SearchQuery,
         cancel: Option<&CancellationToken>,
     ) -> Result<SearchResults> {
+        lock_watch::waiting(Wait::Network, "modrinth.search");
         let url = self.endpoint("search", &query.to_params())?;
         Ok(self.get_json(url, cancel).await?.0)
     }
@@ -188,6 +190,7 @@ impl ModrinthClient {
         id_or_slug: &str,
         cancel: Option<&CancellationToken>,
     ) -> Result<Project> {
+        lock_watch::waiting(Wait::Network, "modrinth.project");
         let cached = self.cached_project(id_or_slug).await;
         if let Some(cached) = cached.as_ref().filter(|cached| cached.fresh) {
             return Ok(cached.value.clone());
@@ -219,6 +222,9 @@ impl ModrinthClient {
         ids: &[String],
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Project>> {
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.projects");
+        }
         let ids = unique(ids);
         let mut found: HashMap<String, Project> = HashMap::new();
         let mut stale: HashMap<String, Project> = HashMap::new();
@@ -354,6 +360,7 @@ impl ModrinthClient {
         filter: &VersionFilter,
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Version>> {
+        lock_watch::waiting(Wait::Network, "modrinth.project_versions");
         let url = self.endpoint(
             &format!("project/{}/version", encode_segment(id_or_slug)),
             &filter.to_params(),
@@ -374,6 +381,7 @@ impl ModrinthClient {
     /// Versão pelo ID (`GET /version/{id}`), com as notas. Versões não vencem no cache. Erro:
     /// [`Error::VersionNotFound`].
     pub async fn version(&self, id: &str, cancel: Option<&CancellationToken>) -> Result<Version> {
+        lock_watch::waiting(Wait::Network, "modrinth.version");
         if let Some(cache) = &self.cache
             && let Some(version) = cache_read(cache.versions(&[id.to_owned()], true).await)
                 .and_then(|mut versions| versions.pop())
@@ -405,6 +413,9 @@ impl ModrinthClient {
         ids: &[String],
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<Version>> {
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.versions");
+        }
         let ids = unique(ids);
         let mut found: HashMap<String, Version> = HashMap::new();
         if let Some(cache) = &self.cache
@@ -445,6 +456,9 @@ impl ModrinthClient {
         algorithm: HashAlgorithm,
         cancel: Option<&CancellationToken>,
     ) -> Result<HashMap<String, Version>> {
+        if !hashes.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.version_files");
+        }
         let hashes = unique_lowercase(hashes);
         let mut result = HashMap::new();
         for batch in hashes.chunks(HASH_BATCH) {
@@ -472,6 +486,9 @@ impl ModrinthClient {
         filter: &UpdateFilter,
         cancel: Option<&CancellationToken>,
     ) -> Result<HashMap<String, Version>> {
+        if !hashes.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.version_files_update");
+        }
         let hashes = unique_lowercase(hashes);
         let mut result = HashMap::new();
         for batch in hashes.chunks(HASH_BATCH) {
@@ -494,6 +511,7 @@ impl ModrinthClient {
 
     /// Loaders (`GET /tag/loader`), com cache de 24 h.
     pub async fn loaders(&self, cancel: Option<&CancellationToken>) -> Result<Vec<LoaderTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.loader");
         self.tag("loader", cancel).await
     }
 
@@ -502,11 +520,13 @@ impl ModrinthClient {
         &self,
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<GameVersionTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.game_version");
         self.tag("game_version", cancel).await
     }
 
     /// Categorias (`GET /tag/category`), com cache de 24 h.
     pub async fn categories(&self, cancel: Option<&CancellationToken>) -> Result<Vec<CategoryTag>> {
+        lock_watch::waiting(Wait::Network, "modrinth.category");
         self.tag("category", cancel).await
     }
 

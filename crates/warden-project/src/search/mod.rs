@@ -865,6 +865,12 @@ pub(crate) async fn search_with_timeout(
                 }
                 let offset = state.map_or(0, |state| state.offset);
                 queried.push(id);
+                // A fonte roda numa tarefa filha, que não tem a trava do pack de quem a cria
+                // (ADR-0078): o aviso sai daqui.
+                warden_core::lock_watch::waiting(
+                    warden_core::lock_watch::Wait::Network,
+                    "project.search",
+                );
                 tasks.spawn(run_source(
                     Arc::clone(source),
                     source_query(request, target, category, offset),
@@ -1080,6 +1086,22 @@ mod tests {
             Duration::from_millis(200),
         )
         .await
+    }
+
+    /// ADR-0078: cada fonte roda numa tarefa filha; o aviso ao detector da trava do pack sai antes
+    /// delas.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn busca_com_a_trava_do_pack_na_mao_e_acusada() {
+        use warden_core::lock_watch::{self, Access};
+
+        let sources = [ready(&Arc::new(Fake::new(SourceId::Modrinth, "m", 1)))];
+        let pack = warden_core::PackId::new();
+        let _hold = lock_watch::hold(pack, Access::Read, std::panic::Location::caller());
+        run(&sources, &request(None)).await.unwrap();
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, "project.search");
     }
 
     #[tokio::test]

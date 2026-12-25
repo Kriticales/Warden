@@ -1329,6 +1329,14 @@ async fn run_downloads(
     failed: &mut Vec<FailedItem>,
     cancel: &CancellationToken,
 ) -> Result<Vec<(usize, Fetched)>> {
+    // Os downloads rodam em tarefas filhas, que não têm a trava do pack de quem as cria
+    // (ADR-0078): o aviso sai daqui. Com tudo no cache não há rede.
+    if !downloads.is_empty() {
+        warden_core::lock_watch::waiting(
+            warden_core::lock_watch::Wait::Network,
+            "instance.downloads",
+        );
+    }
     let semaphore = Arc::new(Semaphore::new(options.max_parallel_downloads.max(1)));
     let mut tasks = JoinSet::<DownloadOutcome>::new();
     for pending in downloads {

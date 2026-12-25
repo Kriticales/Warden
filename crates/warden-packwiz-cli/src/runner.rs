@@ -250,6 +250,11 @@ impl Packwiz {
                 path: self.binary.clone(),
             });
         }
+        if command.needs_curseforge_key() {
+            // O sidecar usa a rede em outro processo: a `warden-http` não o vê (ADR-0078).
+            let step = format!("packwiz {label}");
+            warden_core::lock_watch::waiting(warden_core::lock_watch::Wait::Network, &step);
+        }
         self.prepare_dirs()?;
         let invocation = Invocation::new(
             command,
@@ -802,6 +807,42 @@ mod tests {
             truncated: false,
             elapsed: Duration::ZERO,
         }
+    }
+
+    /// ADR-0078: o sidecar usa a rede em outro processo; `run` avisa o detector da trava do pack
+    /// só nos comandos que falam com a CurseForge. O executável é um arquivo qualquer: nenhum
+    /// processo chega a rodar.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn so_o_comando_com_rede_e_acusado_com_a_trava_do_pack_na_mao() {
+        use warden_core::lock_watch::{self, Access};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(PACK_FILE), "").unwrap();
+        let binary = dir.path().join("nao-executavel");
+        fs::write(&binary, "").unwrap();
+        let packwiz = Packwiz::new(
+            binary,
+            dir.path().join("cache"),
+            dir.path().join("config").join("packwiz.toml"),
+        );
+        let cancel = CancellationToken::new();
+        let pack = warden_core::PackId::new();
+        let _hold = lock_watch::hold(pack, Access::Write, std::panic::Location::caller());
+        let refresh = PackwizCommand::Refresh { build: false };
+        let add = PackwizCommand::CurseForgeAddIds {
+            addon_id: 1,
+            file_id: 2,
+        };
+        for command in [&refresh, &add] {
+            packwiz
+                .run(dir.path(), command, None, RunContext::new(&cancel))
+                .await
+                .unwrap_err();
+        }
+        let found = lock_watch::violations_of(pack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].what, format!("packwiz {}", add.label()));
     }
 
     #[test]
