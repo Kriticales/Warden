@@ -12,7 +12,8 @@
 //! A verificação do loader é a regra `E_LOADERVERSION` do diagnóstico (D-01) sobre os jars que
 //! já estão na instância de teste (ou guardados no próprio pack): a faixa de versões do loader
 //! que cada mod declara. Mod sem jar fica como "não verificado", nunca como compatível.
-//! Finos: validam, pegam a trava do pack e chamam a `warden-project`.
+//! Finos: validam, pegam a trava do pack e chamam a `warden-project`. "Trocar de versão" lê o item
+//! com a trava, a solta e só então consulta a loja; a gravação relê o item (ADR-0078).
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::collections::HashMap;
@@ -27,13 +28,15 @@ use warden_diagnostics::pretest::{self, PackContext, PackItem, Pass};
 use warden_instance::InstanceDirs;
 use warden_jarmeta::{JarMetadata, VersionRange};
 use warden_project::change_version::{
-    ChangeVersionOptions, ChangeVersionPlan, VersionChanged,
+    ChangeVersionOptions, ChangeVersionPlan, ItemBase, VersionChanged, check_change, fetch_change,
+    options_of, plan_of, read_change,
 };
 use warden_project::inventory::Inventory;
 use warden_project::loader_version::{LoaderCheck, LoaderIssue, LoaderVersionChanged};
 use warden_project::orphans::{GraphOrphan, OrphanOffer, orphans_after_removal};
 use warden_project::remove::AffectedItem;
 
+use crate::ai_tools::proposals::create_point;
 use crate::commands::add::add_sources;
 use crate::commands::graph::{candidates, existing, graph_parts_from, loader_of, read_jars};
 use crate::commands::inventory::{notify_changed, pack_root, packwiz};
@@ -54,6 +57,17 @@ fn domain(error: warden_project::Error) -> AppError {
     AppError::from_domain(&error)
 }
 
+/// O item lido do pack, com a trava já solta: as consultas vêm depois, sem ela.
+pub(crate) async fn read_item(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<ItemBase, AppError> {
+    let _lock = state.locks.read(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    warden_project::change_version::read_item(&root, path).map_err(domain)
+}
+
 /// As versões compatíveis do item, com a instalada e as mais antigas marcadas.
 #[tauri::command]
 #[specta::specta]
@@ -62,16 +76,19 @@ pub(crate) async fn item_version_options(
     pack_id: PackId,
     path: String,
 ) -> Result<ChangeVersionOptions, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::change_version::options(
-        &root,
-        &add_sources(&state),
-        &path,
-        &CancellationToken::new(),
-    )
-    .await
-    .map_err(domain)
+    options_impl(&state, pack_id, &path).await
+}
+
+/// As opções de "Trocar de versão".
+pub(crate) async fn options_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<ChangeVersionOptions, AppError> {
+    let base = read_item(state, pack_id, path).await?;
+    options_of(&base, &add_sources(state), &CancellationToken::new())
+        .await
+        .map_err(domain)
 }
 
 /// O que muda trocando o item para a versão escolhida (rebaixamento, dependências que faltam,
@@ -84,17 +101,20 @@ pub(crate) async fn item_version_plan(
     path: String,
     version_id: String,
 ) -> Result<ChangeVersionPlan, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    warden_project::change_version::plan(
-        &root,
-        &add_sources(&state),
-        &path,
-        version_id.trim(),
-        &CancellationToken::new(),
-    )
-    .await
-    .map_err(domain)
+    plan_impl(&state, pack_id, &path, version_id.trim()).await
+}
+
+/// O plano de "Trocar de versão".
+pub(crate) async fn plan_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+    version_id: &str,
+) -> Result<ChangeVersionPlan, AppError> {
+    let base = read_item(state, pack_id, path).await?;
+    plan_of(&base, &add_sources(state), version_id, &CancellationToken::new())
+        .await
+        .map_err(domain)
 }
 
 /// Troca o item para a versão escolhida (uma transação, um `packwiz refresh`).
@@ -121,7 +141,7 @@ pub(crate) async fn item_version_change(
     Ok(changed)
 }
 
-/// A gravação de "Trocar de versão" (também a das propostas da IA, D-14).
+/// A gravação de "Trocar de versão".
 pub(crate) async fn change_impl(
     state: &AppState,
     pack_id: PackId,
@@ -129,22 +149,41 @@ pub(crate) async fn change_impl(
     expected_current_id: Option<&str>,
     version_id: &str,
 ) -> Result<VersionChanged, AppError> {
+    let (changed, _) =
+        change_with_point(state, pack_id, path, expected_current_id, version_id, None).await?;
+    Ok(changed)
+}
+
+/// [`change_impl`] com um ponto de segurança, se `proposal` diz o que a proposta da IA muda (D-14).
+/// Ele nasce depois da conferência, na mesma escrita: uma troca recusada, ou sem nada a gravar, não
+/// deixa ponto no Histórico. Devolve também o nome dele.
+pub(crate) async fn change_with_point(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+    expected_current_id: Option<&str>,
+    version_id: &str,
+    proposal: Option<String>,
+) -> Result<(VersionChanged, Option<String>), AppError> {
     let cli = packwiz(state)?;
     let handle = state.operations.start(CHANGE, Some(pack_id), false);
     let result = async {
+        let base = {
+            let _lock = state.locks.read_for(pack_id, &handle).await;
+            read_change(&pack_root(state, pack_id)?, path, expected_current_id).map_err(domain)?
+        };
+        let ready = fetch_change(base, &add_sources(state), version_id, handle.token())
+            .await
+            .map_err(domain)?;
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let root = pack_root(state, pack_id)?;
-        warden_project::change_version::apply(
-            &root,
-            &add_sources(state),
-            path,
-            expected_current_id,
-            version_id,
-            &cli,
-            handle.token(),
-        )
-        .await
-        .map_err(domain)
+        let checked = check_change(&root, &ready).map_err(domain)?;
+        let point = match proposal {
+            Some(what) if !checked.is_empty() => Some(create_point(root, what).await?),
+            _ => None,
+        };
+        let changed = checked.commit(&cli, handle.token()).await.map_err(domain)?;
+        Ok((changed, point))
     }
     .await;
     handle.finish(result)
@@ -158,18 +197,27 @@ pub(crate) async fn loader_version_check(
     pack_id: PackId,
     version: String,
 ) -> Result<LoaderCheck, AppError> {
-    let to = warden_project::loader_version::validate_version(&version)
+    check_loader_impl(&state, pack_id, &version).await
+}
+
+/// A conferência de outra versão do loader.
+pub(crate) async fn check_loader_impl(
+    state: &AppState,
+    pack_id: PackId,
+    version: &str,
+) -> Result<LoaderCheck, AppError> {
+    let to = warden_project::loader_version::validate_version(version)
         .map_err(domain)?
         .to_owned();
     let (root, inventory) = {
         let _lock = state.locks.read(pack_id).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         let inventory = warden_project::inventory::inventory(&root, None)
             .await
             .map_err(domain)?;
         (root, inventory)
     };
-    check_loader(&state, pack_id, &root, &inventory, &to).await
+    check_loader(state, pack_id, &root, &inventory, &to).await
 }
 
 /// A versão gravada e a verificação rápida dos itens contra ela.
@@ -200,7 +248,8 @@ pub(crate) async fn loader_version_set(
     Ok(set)
 }
 
-async fn set_loader_impl(
+/// A gravação da versão do loader.
+pub(crate) async fn set_loader_impl(
     state: &AppState,
     pack_id: PackId,
     expected_from: &str,

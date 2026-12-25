@@ -23,12 +23,14 @@ use warden_ai::external::{
 };
 use warden_ai::tools::{ToolItem, ToolOutput};
 use warden_http::HttpConfig;
+use warden_project::change_version::options_of;
 use warden_project::inventory::{InventoryItem, ItemSource};
 use warden_project::search::{SourceId, project_preview};
 use warden_secrets::SecretKind;
 
 use super::PackTools;
 use crate::commands::add::{add_sources, search_sources};
+use crate::commands::versions_change::read_item;
 
 /// A busca de issues do app, criada na primeira consulta.
 #[derive(Default)]
@@ -164,17 +166,13 @@ pub(super) async fn mod_changelog(
     let mod_id = super::text_arg(args, "mod_id");
     let item = item_of(tools, &mod_id).await?;
     let (source, project) = source_of(&item)?;
-    let options = {
-        let _lock = tools.state.locks.read(tools.pack_id).await;
-        warden_project::change_version::options(
-            &tools.root,
-            &add_sources(tools.state),
-            &item.path,
-            &tools.cancel,
-        )
+    let failed = |error: String| format!("Não foi possível ler as versões do mod ({error}).");
+    let base = read_item(tools.state, tools.pack_id, &item.path)
         .await
-        .map_err(|error| format!("Não foi possível ler as versões do mod ({error})."))?
-    };
+        .map_err(|error| failed(error.detail.unwrap_or_default()))?;
+    let options = options_of(&base, &add_sources(tools.state), &tools.cancel)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
     let versions: Vec<ChangelogVersion> = options
         .versions
         .iter()

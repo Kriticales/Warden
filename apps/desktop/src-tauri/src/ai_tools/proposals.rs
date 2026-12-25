@@ -16,10 +16,10 @@
 //! A prévia tem um `token` (SHA-256 da prévia e do que será gravado). **Aplicar** prepara de
 //! novo e só grava se o token for o mesmo que o usuário viu (senão, `PROPOSAL_STALE` e nada
 //! muda); quando a proposta muda o pack, cria antes um ponto de segurança e grava pelos mesmos
-//! `*_impl` dos comandos normais (transação, `packwiz refresh`, trava do pack). Em adicionar, que
-//! consulta a internet, o ponto nasce dentro da gravação, depois de conferir o pack. Descartar só
-//! grava a decisão na conversa. A conversa fica marcada como ocupada enquanto isso (nenhuma
-//! pergunta nova nem resposta da IA grava por cima da decisão).
+//! `*_impl` dos comandos normais (transação, `packwiz refresh`, trava do pack). Em adicionar,
+//! atualizar e trocar de versão, que consultam a internet, o ponto nasce dentro da gravação, depois
+//! de conferir o pack. Descartar só grava a decisão na conversa. A conversa fica marcada como
+//! ocupada enquanto isso (nenhuma pergunta nova nem resposta da IA grava por cima da decisão).
 
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -34,7 +34,7 @@ use warden_core::{CancellationToken, PackId};
 use warden_packwiz_cli::Packwiz;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, NodeRole};
 use warden_project::add::{AddApplyRequest, AddChoice, ApplyItem};
-use warden_project::change_version::ChangeVersionPlan;
+use warden_project::change_version::{ChangeVersionPlan, options_of, plan_of};
 use warden_project::configs::ConfigOrigin;
 use warden_project::inventory::ItemSide;
 use warden_project::remove::RemovalPlan;
@@ -256,9 +256,11 @@ async fn prepare(
                 action: Action::Remove(vec![path.clone()]),
             })
         }
-        ProposalKind::UpdateMod { path } => change_version(state, pack_id, &root, path, None).await,
+        ProposalKind::UpdateMod { path } => {
+            change_version(state, pack_id, path, None, cancel).await
+        }
         ProposalKind::ChangeVersion { path, version } => {
-            change_version(state, pack_id, &root, path, Some(version)).await
+            change_version(state, pack_id, path, Some(version), cancel).await
         }
         ProposalKind::SetSide { path, side } => set_side(state, pack_id, &root, path, *side).await,
         ProposalKind::EditConfig { path, key, value } => {
@@ -389,16 +391,14 @@ async fn set_side(
 async fn change_version(
     state: &AppState,
     pack_id: PackId,
-    root: &std::path::Path,
     path: &str,
     version: Option<&String>,
+    cancel: &CancellationToken,
 ) -> Result<Prepared, AppError> {
-    let _lock = state.locks.read(pack_id).await;
+    // Uma leitura só: as opções e o plano são do mesmo item.
+    let base = crate::commands::versions_change::read_item(state, pack_id, path).await?;
     let sources = add_sources(state);
-    let cancel = CancellationToken::new();
-    let options = warden_project::change_version::options(root, &sources, path, &cancel)
-        .await
-        .map_err(domain)?;
+    let options = options_of(&base, &sources, cancel).await.map_err(domain)?;
     let wanted = match version {
         None => options
             .versions
@@ -430,7 +430,7 @@ async fn change_version(
             options.name, wanted.number
         )));
     }
-    let plan = warden_project::change_version::plan(root, &sources, path, &wanted.id, &cancel)
+    let plan = plan_of(&base, &sources, &wanted.id, cancel)
         .await
         .map_err(domain)?;
     Ok(Prepared {
@@ -719,7 +719,7 @@ fn cli_or(state: &AppState, cli: Option<&Packwiz>) -> Result<Packwiz, AppError> 
 /// Se a gravação da proposta consulta a internet antes: o ponto de segurança dela nasce lá dentro,
 /// depois de conferir que o pack não mudou, e uma recusa não o deixa no Histórico.
 fn creates_own_point(action: &Action) -> bool {
-    matches!(action, Action::Add(_))
+    matches!(action, Action::Add(_) | Action::ChangeVersion { .. })
 }
 
 /// Grava o que foi preparado, pelos mesmos `*_impl` dos comandos normais. `what` descreve a
@@ -747,15 +747,16 @@ async fn execute(
             path,
             expected_current_id,
             version_id,
-        } => crate::commands::versions_change::change_impl(
+        } => crate::commands::versions_change::change_with_point(
             state,
             pack_id,
             &path,
             expected_current_id.as_deref(),
             &version_id,
+            Some(what),
         )
         .await
-        .map(|_| None),
+        .map(|(_, point)| point),
         Action::SetSide { path, side } => {
             let cli = cli_or(state, cli)?;
             crate::commands::inventory::set_side_impl(state, &cli, pack_id, &[path], side)
