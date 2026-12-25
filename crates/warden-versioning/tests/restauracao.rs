@@ -572,6 +572,46 @@ fn recuperar_nao_tira_o_que_o_gitignore_do_destino_ignora() {
     );
 }
 
+/// versioning-4: 0.9.0 e 1.0.0 são de antes da regra `/saves/`, que só a última versão tem. Voltar
+/// de uma para a outra, ou para um ponto de segurança tirado nesse estado, não tira os mundos da
+/// pasta nem os copia para dentro do `.git`.
+#[test]
+fn voltar_duas_vezes_nao_tira_o_que_a_ultima_versao_ignora() {
+    let (pack, repo) = TestPack::versioned();
+    // A negação da 0.9.0 não anula a regra da última versão.
+    let mut rules = gitignore_without(&["/saves/"]);
+    rules.extend_from_slice(b"!/saves/\n");
+    pack.write(".gitignore", &rules);
+    pack.write("config/a.toml", b"a = 0\n");
+    save(&repo, "0.9.0", 1);
+    pack.write(".gitignore", &gitignore_without(&["/saves/"]));
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 2);
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.write("config/a.toml", b"a = 2\n");
+    save(&repo, "1.1.0", 3);
+    pack.write("saves/Mundo/level.dat", b"mundo do dono");
+
+    restore(&repo, "1.0.0", 4).unwrap();
+    // Um arquivo novo que nenhuma regra cobre continua saindo.
+    pack.write("config/novo.toml", b"novo = true\n");
+    let second = restore(&repo, "0.9.0", 5).unwrap();
+    let recovered = recover(&repo, &second.safety_point.name, 6);
+
+    assert_eq!(second.deleted, ["config/novo.toml"]);
+    assert!(recovered.deleted.is_empty(), "{:?}", recovered.deleted);
+    assert_eq!(pack.read("saves/Mundo/level.dat"), b"mundo do dono");
+    for report in [&second, &recovered] {
+        let point = &report.safety_point.name;
+        assert_eq!(kept(&repo, point, "saves/Mundo/level.dat"), None);
+    }
+    let blob = git2::Oid::hash_object(git2::ObjectType::Blob, b"mundo do dono").unwrap();
+    assert!(
+        !raw(&pack).odb().unwrap().exists(blob),
+        "o mundo foi copiado para dentro do .git"
+    );
+}
+
 /// versioning-4: o destino tem um arquivo no lugar de uma pasta com arquivos que ele ignora.
 /// O que não foi guardado não sai: a volta falha e tudo fica como estava.
 #[test]

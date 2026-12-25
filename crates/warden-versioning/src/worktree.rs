@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, GitContext as _, Result};
 use crate::repo::PackRepo;
 
+/// Regras de exclusão da raiz do pack.
+const GITIGNORE: &str = ".gitignore";
+
 /// O que aconteceu com um arquivo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -147,9 +150,10 @@ impl PackRepo {
     /// Como [`Self::snapshot_tree`], para o ponto de segurança de uma restauração. `wanted` são
     /// os arquivos do destino.
     ///
-    /// Fica de fora o que o `.gitignore` do destino exclui e não está nem no HEAD nem no
-    /// destino: um mundo que só a versão atual do `.gitignore` deixa à mostra não é do pack. A
-    /// restauração só apaga e troca o que está nesta árvore, então ele também não sai da pasta.
+    /// Fica de fora o que o `.gitignore` do destino ou o do HEAD exclui e não está nem no HEAD nem
+    /// no destino: um mundo que só o `.gitignore` da pasta deixa à mostra não é do pack. O do HEAD
+    /// conta porque, depois de voltar para uma versão antiga, o da pasta é o antigo. A restauração
+    /// só apaga e troca o que está nesta árvore, então o mundo também não sai da pasta.
     ///
     /// Entra o arquivo que o `.gitignore` atual exclui mas que ocupa um caminho do destino: a
     /// restauração vai trocá-lo.
@@ -158,24 +162,47 @@ impl PackRepo {
         wanted: &BTreeMap<String, TreeFile>,
     ) -> Result<Oid> {
         let mut changes = self.unsaved_changes()?;
-        self.drop_ignored_by_target(&mut changes, wanted)?;
+        self.drop_ignored_by_versions(&mut changes, wanted)?;
         self.add_in_the_way(&mut changes, wanted)?;
         self.write_snapshot(&changes)
     }
 
     /// Tira de `changes` os arquivos novos, fora do destino, que o `.gitignore` da raiz do
-    /// destino exclui.
-    fn drop_ignored_by_target(
+    /// destino ou o do HEAD exclui.
+    fn drop_ignored_by_versions(
         &self,
         changes: &mut Vec<FileChange>,
         wanted: &BTreeMap<String, TreeFile>,
     ) -> Result<()> {
-        let Some(file) = wanted.get(".gitignore") else {
-            return Ok(());
+        let in_head = match self.head_tree_id()? {
+            Some(tree) => self.tree_files(tree)?.get(GITIGNORE).copied(),
+            None => None,
         };
+        let files: BTreeSet<Oid> = wanted
+            .get(GITIGNORE)
+            .copied()
+            .into_iter()
+            .chain(in_head)
+            .map(|file| file.oid)
+            .collect();
+        // Um conjunto de regras por vez: juntos, a negação de um anularia a exclusão do outro.
+        for file in files {
+            self.drop_ignored_by(file, changes, wanted)?;
+        }
+        Ok(())
+    }
+
+    /// Tira de `changes` os arquivos novos, fora do destino, que as regras do `.gitignore` gravado
+    /// em `file` excluem.
+    fn drop_ignored_by(
+        &self,
+        file: Oid,
+        changes: &mut Vec<FileChange>,
+        wanted: &BTreeMap<String, TreeFile>,
+    ) -> Result<()> {
         let blob = self
             .repo
-            .find_blob(file.oid)
+            .find_blob(file)
             .ctx("ler o .gitignore da versão")?;
         let rules = String::from_utf8_lossy(blob.content());
         // Como a libgit2 ao ler o arquivo do disco: sem a marca de UTF-8 e até o primeiro NUL.
@@ -183,17 +210,17 @@ impl PackRepo {
         let rules = rules.split('\0').next().unwrap_or_default();
         // As regras em memória valem para o repositório aberto inteiro; noutra abertura do mesmo
         // repositório, elas somem com ela e nunca alcançam o histórico.
-        let target = Repository::open(self.repo.path()).ctx("abrir o repositório")?;
-        target
+        let with_rules = Repository::open(self.repo.path()).ctx("abrir o repositório")?;
+        with_rules
             .add_ignore_rule(rules)
             .ctx("ler o .gitignore da versão")?;
         let mut kept = Vec::with_capacity(changes.len());
         for change in changes.drain(..) {
             // `is_path_ignored` também olha os `.gitignore` do disco: só conta o que passou a
-            // ser ignorado por causa das regras do destino.
+            // ser ignorado por causa das regras da versão.
             let ignored = change.kind == FileChangeKind::Added
                 && !wanted.contains_key(&change.path)
-                && target
+                && with_rules
                     .is_path_ignored(&change.path)
                     .ctx("ler as regras do .gitignore")?
                 && !self
