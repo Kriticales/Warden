@@ -323,13 +323,18 @@ fn fabric_api_original_sem_a_forgified_e_acusada_e_nao_atende() {
     }
 }
 
-/// Com a Forgified no pack, basta remover a original.
+/// Com a Forgified no pack, a original é só um arquivo sem efeito: um aviso, que pede para remover.
 #[test]
-fn fabric_api_original_com_a_forgified_so_pede_para_remover() {
+fn fabric_api_original_com_a_forgified_e_so_um_aviso() {
     for (pack, connector, forgified, original) in packs_with_original() {
         let items = vec![fabric_mod(&pack), connector, original.clone(), forgified];
         let loader = found(pack.clone(), items.clone(), "E_LOADER");
         assert_eq!(paths(&loader), [reference(&original)], "{loader:?}");
+        assert_eq!(loader[0].severity(), crate::Severity::Warning);
+        assert_eq!(
+            loader[0].title_key(),
+            "diagnostico.achados.fabricApiOriginalSobrando"
+        );
         assert_eq!(
             loader[0].fixes(),
             [crate::SuggestedFix::RemoveItem {
@@ -338,6 +343,100 @@ fn fabric_api_original_com_a_forgified_so_pede_para_remover() {
         );
         let missing = found(pack, items, "E_MISSING_DEP");
         assert!(missing.is_empty(), "{missing:?}");
+    }
+}
+
+/// Em cada loja, um mod que ela diz exigir a Fabric API original, a original e a Forgified.
+/// `loaders`: as etiquetas do mod na loja.
+fn from_stores(loaders: &[Loader]) -> [(PackItem, PackItem, PackItem); 2] {
+    [
+        (Source::Modrinth, "P7dR8mSH", "Aqlf1Shp"),
+        (Source::CurseForge, "306612", "889079"),
+    ]
+    .map(|(source, original_id, forgified_id)| {
+        let project = |name: &str, id: &str, loaders: &[Loader]| {
+            let mut item = api_item(name, loaders.to_vec(), "1.21.1");
+            let api = item.api.as_mut().unwrap();
+            api.source = source;
+            api.project_id = id.into();
+            item
+        };
+        let mut user = project("continuity", "1IjD5062", loaders);
+        user.api.as_mut().unwrap().relations = vec![ApiRelation {
+            project_id: original_id.into(),
+            kind: ApiRelationKind::Required,
+            field: "dependencies".into(),
+        }];
+        (
+            user,
+            project("fabric-api", original_id, &[Loader::Fabric]),
+            project("forgified-fabric-api", forgified_id, &[Loader::NeoForge]),
+        )
+    })
+}
+
+/// Os achados de erro da passagem rápida, só com os dados das lojas.
+fn store_errors(mut items: Vec<PackItem>) -> Vec<Finding> {
+    items.push(connector_from_store(
+        Source::Modrinth,
+        "u58R1TMW",
+        Loader::NeoForge,
+    ));
+    let input = Input {
+        pack: neoforge_1211(),
+        items,
+        pass: Pass::Quick,
+    };
+    let mut findings = analyze(&input).unwrap();
+    findings.retain(|finding| finding.severity() == crate::Severity::Error);
+    findings
+}
+
+/// A loja só conhece a relação com a original; quem atende o mod Fabric é a Forgified. Antes, com
+/// ou sem a original sobrava um erro, e cada correção desfazia a outra. Um arquivo antigo da
+/// CurseForge pode não ter etiqueta de loader.
+#[test]
+fn relacao_da_loja_com_a_fabric_api_e_atendida_pela_forgified() {
+    for loaders in [&[Loader::Fabric, Loader::Quilt][..], &[]] {
+        for (user, original, forgified) in from_stores(loaders) {
+            let errors = store_errors(vec![user.clone(), forgified.clone()]);
+            assert!(errors.is_empty(), "{errors:?}");
+            let errors = store_errors(vec![user, original, forgified]);
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+    }
+}
+
+/// Sem a Forgified, a relação continua faltando, tenha o pack a original ou não, e a correção
+/// adiciona a Forgified.
+#[test]
+fn relacao_da_loja_com_a_fabric_api_sem_a_forgified_aponta_para_ela() {
+    for (user, original, _) in from_stores(&[Loader::Fabric]) {
+        for others in [vec![], vec![original]] {
+            let mut errors = store_errors([vec![user.clone()], others].concat());
+            errors.retain(|finding| finding.rule().as_str() == "E_MISSING_DEP");
+            assert_eq!(paths(&errors), [reference(&user)], "{errors:?}");
+            assert!(errors[0].fixes().iter().all(adds_forgified()), "{errors:?}");
+        }
+    }
+}
+
+/// O que não passa pelo Connector segue a relação como a loja a declara: um mod nativo, também
+/// quando o arquivo dele serve aos dois loaders, e qualquer mod num pack Fabric.
+#[test]
+fn relacao_da_loja_com_a_fabric_api_fora_do_connector_nao_muda() {
+    for (user, original, _) in from_stores(&[Loader::Fabric, Loader::NeoForge]) {
+        let target = original.api.as_ref().unwrap().project_id.clone();
+        let errors = store_errors(vec![user.clone()]);
+        assert!(
+            matches!(errors[0].fixes(), [crate::SuggestedFix::AddDependency { mod_id, .. }]
+                if *mod_id == target),
+            "{errors:?}"
+        );
+        let mut pack = neoforge_1211();
+        pack.loader = Loader::Fabric;
+        assert!(quick_rules(pack.clone(), vec![user.clone(), original]).is_empty());
+        assert_eq!(quick_rules(pack, vec![user]), ["E_MISSING_DEP"]);
     }
 }
 

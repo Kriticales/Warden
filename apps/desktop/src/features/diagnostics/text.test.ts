@@ -64,6 +64,21 @@ describe('frases dos achados', () => {
     expect(findingText(original)).toContain('use a Forgified Fabric API no lugar');
   });
 
+  it('ao lado da Forgified, a Fabric API original é só um arquivo sem efeito', () => {
+    const leftover = makeEntry(
+      {
+        rule: 'E_LOADER',
+        severity: 'warning',
+        titleKey: 'diagnostico.achados.fabricApiOriginalSobrando',
+      },
+      [{ path: 'mods/fabric-api.pw.toml', name: 'Fabric API' }],
+    );
+    expect(findingTitle(leftover)).toBe('O Sinytra Connector ignora Fabric API');
+    expect(findingText(leftover)).toBe(
+      'A Forgified Fabric API já atende os mods Fabric deste pack. Este arquivo não tem efeito: pode removê-lo.',
+    );
+  });
+
   it('textos das correções e quando valem', () => {
     expect(fixLabel(MISSING_DEP, firstFix(MISSING_DEP))).toBe('Adicionar Sodium');
     expect(fixLabel(WRONG_SIDE, firstFix(WRONG_SIDE))).toBe('Mudar lado para Só cliente');

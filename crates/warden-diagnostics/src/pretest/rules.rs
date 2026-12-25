@@ -286,6 +286,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     }),
                 );
             }
+            // Mod Fabric pelas etiquetas da loja, ou sem etiqueta de loader (há arquivos assim na
+            // CurseForge).
+            let through_connector = !api.loaders.contains(&input.pack.loader)
+                && (api.loaders.is_empty() || api.loaders.contains(&Loader::Fabric));
             for relation in &api.relations {
                 // Presente pela mesma fonte ou pelo projeto equivalente noutra fonte.
                 let present = input.items.iter().find(|other| {
@@ -296,6 +300,16 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             })
                     })
                 });
+                // A loja só conhece a Fabric API original. Num mod Fabric que passa pelo Connector,
+                // que a descarta, quem atende é a Forgified.
+                let forgified_serves = connector
+                    && through_connector
+                    && in_projects(api.source, &relation.project_id, FABRIC_API_PROJECTS);
+                let missing = if forgified_serves {
+                    !forgified
+                } else {
+                    present.is_none()
+                };
                 match (relation.kind, present) {
                     (ApiRelationKind::Incompatible, Some(other)) => findings.push(pair_finding(
                         "W_INCOMPATIBLE_API",
@@ -309,7 +323,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                         },
                         api_ev(other, "project_id"),
                     )),
-                    (ApiRelationKind::Required, None) => findings.push(
+                    (ApiRelationKind::Required, _) if missing => findings.push(
                         single(
                             "E_MISSING_DEP",
                             Severity::Error,
@@ -321,7 +335,11 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                             },
                         )
                         .with_fix(SuggestedFix::AddDependency {
-                            mod_id: relation.project_id.clone(),
+                            mod_id: if forgified_serves {
+                                FORGIFIED_SLUG.to_owned()
+                            } else {
+                                relation.project_id.clone()
+                            },
                             version_range: None,
                         }),
                     ),
@@ -1049,13 +1067,23 @@ const FORGIFIED_SLUG: &str = "forgified-fabric-api";
 /// Título do `E_LOADER` da Fabric API original num pack com o Sinytra Connector.
 const ORIGINAL_FABRIC_API_TITLE: &str = "diagnostico.achados.fabricApiOriginal";
 
+/// O mesmo, quando a Forgified também está no pack e a original não faz falta.
+const LEFTOVER_FABRIC_API_TITLE: &str = "diagnostico.achados.fabricApiOriginalSobrando";
+
 /// O item é um destes projetos na loja de onde veio.
 fn is_project(item: &PackItem, projects: &[(crate::Source, &str)]) -> bool {
-    item.api.as_ref().is_some_and(|api| {
-        projects
-            .iter()
-            .any(|(source, id)| *source == api.source && *id == api.project_id)
-    })
+    item.api
+        .as_ref()
+        .is_some_and(|api| in_projects(api.source, &api.project_id, projects))
+}
+
+/// O projeto `project_id` da loja `source` é um destes.
+fn in_projects(
+    source: crate::Source,
+    project_id: &str,
+    projects: &[(crate::Source, &str)],
+) -> bool {
+    projects.contains(&(source, project_id))
 }
 
 /// O pack já tem a Forgified Fabric API, pelo projeto da loja ou por um jar.
@@ -1077,7 +1105,8 @@ fn has_forgified(input: &Input) -> bool {
 
 /// A Fabric API original num pack com o Sinytra Connector, que nunca a carrega: reconhecida pelo
 /// projeto da loja e, depois de baixar os jars, pelo mod do próprio jar. O mod Fabric que a traz
-/// embutida carrega normalmente.
+/// embutida carrega normalmente. É erro só sem a Forgified: com ela (`forgified`), os mods Fabric
+/// estão atendidos e a original é um arquivo sem efeito.
 fn original_fabric_api_finding(input: &Input, item: &PackItem, forgified: bool) -> Option<Finding> {
     let loader = input.pack.loader;
     let by_store = is_project(item, FABRIC_API_PROJECTS).then(|| api_ev(item, "project_id"));
@@ -1092,13 +1121,13 @@ fn original_fabric_api_finding(input: &Input, item: &PackItem, forgified: bool) 
         })
         .map(|meta| jar_ev(item, meta.source.path(), format!("id = {}", meta.id)));
     let mut evidence = by_store.into_iter().chain(by_jar);
-    let mut finding = Finding::new(
-        code("E_LOADER"),
-        Severity::Error,
-        ORIGINAL_FABRIC_API_TITLE,
-        evidence.next()?,
-    )
-    .with_item(item_ref(item));
+    let (severity, title) = if forgified {
+        (Severity::Warning, LEFTOVER_FABRIC_API_TITLE)
+    } else {
+        (Severity::Error, ORIGINAL_FABRIC_API_TITLE)
+    };
+    let mut finding =
+        Finding::new(code("E_LOADER"), severity, title, evidence.next()?).with_item(item_ref(item));
     for more in evidence {
         finding = finding.with_evidence(more);
     }
