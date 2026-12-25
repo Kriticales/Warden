@@ -610,6 +610,54 @@ async fn jogo_que_volta_ao_valor_do_indice_desatualizado_pede_revisao() {
     assert_eq!(local.installed("options.txt"), "renderDistance:8\n");
 }
 
+/// Impede a leitura de um arquivo, como um programa que o abre em modo exclusivo. Vale
+/// enquanto o arquivo devolvido estiver aberto.
+fn block_reading(path: &Path) -> fs::File {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.share_mode(0);
+    }
+    let file = options.open(path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    file
+}
+
+/// Um arquivo do pack que não pode ser lido vira falha do item: a cópia não segue com a versão
+/// velha como se estivesse certa.
+#[tokio::test]
+#[allow(clippy::print_stderr)] // diz por que foi pulado
+async fn arquivo_do_pack_que_nao_pode_ser_lido_vira_falha_do_item() {
+    let local = LocalPack::copied().await;
+    local.edit(SCRIPT, "// corrigida no editor\n");
+    local.edit("options.txt", "renderDistance:20\n");
+    let blocked = local.dir.path().join("pack").join(SCRIPT);
+    let _open = block_reading(&blocked);
+    if fs::read(&blocked).is_ok() {
+        eprintln!("pulado: este usuário (root) lê o arquivo mesmo sem permissão");
+        return;
+    }
+
+    let Outcome::Done(report) = local.outcome().await else {
+        panic!("a cópia deveria terminar com a falha do item");
+    };
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(report.failed[0].path, SCRIPT);
+    assert!(
+        matches!(report.failed[0].reason, FailureReason::Io { .. }),
+        "{report:?}"
+    );
+    assert_eq!(local.installed(SCRIPT), "// antiga\n");
+    // O resto do pack chega.
+    assert_eq!(local.installed("options.txt"), "renderDistance:20\n");
+}
+
 #[tokio::test]
 async fn edicao_externa_igual_a_da_instancia_so_atualiza_o_manifesto() {
     let local = LocalPack::copied().await;
