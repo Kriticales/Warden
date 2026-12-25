@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::error::{Error, Result};
@@ -519,51 +520,80 @@ fn mark_index_entries(
 
 /// Lê a pasta do pack (sem seguir links) e roda a verificação de higiene.
 pub fn scan_dir(root: &Path, index: Option<&PackIndex>) -> Result<Vec<HygieneItem>> {
+    scan_dir_with(root, index, &mut |path| fs::symlink_metadata(path))
+}
+
+/// [`scan_dir`] com a leitura dos metadados trocável, para os testes simularem um item sumindo
+/// no meio da varredura.
+fn scan_dir_with(
+    root: &Path,
+    index: Option<&PackIndex>,
+    metadata: &mut dyn FnMut(&Path) -> io::Result<fs::Metadata>,
+) -> Result<Vec<HygieneItem>> {
     let mut entries = Vec::new();
-    collect_entries(root, "", &mut entries)?;
+    let reader = fs::read_dir(root).map_err(|source| io_error("listar", root, source))?;
+    collect_entries(root, "", reader, &mut entries, metadata)?;
     Ok(scan_entries(&entries, index))
 }
 
-fn collect_entries(root: &Path, prefix: &str, entries: &mut Vec<FsEntry>) -> Result<()> {
-    let directory = if prefix.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(prefix)
-    };
-    let io_error = |action, path: &Path, source| Error::Io {
+fn io_error(action: &'static str, path: &Path, source: io::Error) -> Error {
+    Error::Io {
         action,
         path: path.to_path_buf(),
         source,
-    };
-    let reader =
-        fs::read_dir(&directory).map_err(|source| io_error("listar", &directory, source))?;
+    }
+}
+
+/// Junta o que há numa pasta já aberta e nas de dentro dela.
+fn collect_entries(
+    directory: &Path,
+    prefix: &str,
+    reader: fs::ReadDir,
+    entries: &mut Vec<FsEntry>,
+    metadata: &mut dyn FnMut(&Path) -> io::Result<fs::Metadata>,
+) -> Result<()> {
     for item in reader {
-        let item = item.map_err(|source| io_error("listar", &directory, source))?;
+        let item = item.map_err(|source| io_error("listar", directory, source))?;
         let name = item.file_name().to_string_lossy().into_owned();
         let path = if prefix.is_empty() {
-            name.clone()
+            name
         } else {
             format!("{prefix}/{name}")
         };
         if path == ".git" {
             continue;
         }
-        let metadata = fs::symlink_metadata(item.path())
-            .map_err(|source| io_error("ler", &item.path(), source))?;
-        let kind = if metadata.file_type().is_symlink() || is_junction(&metadata) {
+        let full_path = item.path();
+        let found = match metadata(&full_path) {
+            Ok(found) => found,
+            // Sumiu entre a listagem e a leitura (o antivírus, uma gravação do Warden): não está
+            // mais no pack (QUALITY §13.9).
+            Err(source) if source.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(io_error("ler", &full_path, source)),
+        };
+        let kind = if found.file_type().is_symlink() || is_junction(&found) {
             FsKind::Symlink
-        } else if metadata.is_dir() {
+        } else if found.is_dir() {
             FsKind::Dir
         } else {
             FsKind::File
         };
+        let inside = if kind == FsKind::Dir {
+            match fs::read_dir(&full_path) {
+                Ok(reader) => Some(reader),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(io_error("listar", &full_path, source)),
+            }
+        } else {
+            None
+        };
         entries.push(FsEntry {
             path: path.clone(),
             kind,
-            size: metadata.len(),
+            size: found.len(),
         });
-        if kind == FsKind::Dir {
-            collect_entries(root, &path, entries)?;
+        if let Some(reader) = inside {
+            collect_entries(&full_path, &path, reader, entries, metadata)?;
         }
     }
     Ok(())
@@ -894,5 +924,47 @@ desktop.ini
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].path, "logs");
         assert!(scan_dir(&root.join("nada"), None).is_err());
+    }
+
+    #[test]
+    fn item_que_some_no_meio_da_varredura_nao_derruba_a_verificacao() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in [
+            "config/a.bak",
+            "config/some.tmp",
+            "saves/x",
+            "crash-reports/y",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        let paths = |items: Vec<HygieneItem>| -> Vec<String> {
+            items.into_iter().map(|item| item.path).collect()
+        };
+        // Um arquivo some antes da leitura e uma pasta some logo depois dela, antes da listagem.
+        let items = scan_dir_with(root, None, &mut |path| {
+            if path.ends_with("some.tmp") {
+                fs::remove_file(path)?;
+            }
+            let found = fs::symlink_metadata(path)?;
+            if path.ends_with("saves") {
+                fs::remove_dir_all(path)?;
+            }
+            Ok(found)
+        })
+        .unwrap();
+        assert_eq!(paths(items), ["config/a.bak", "crash-reports"]);
+
+        // Só o sumiço é tolerado: um item que existe e não pôde ser lido continua erro.
+        let error = scan_dir_with(root, None, &mut |path| {
+            if path.ends_with("a.bak") {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            fs::symlink_metadata(path)
+        })
+        .unwrap_err();
+        assert!(matches!(error, Error::Io { path, .. } if path.ends_with("a.bak")));
     }
 }

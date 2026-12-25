@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -80,7 +81,7 @@ pub struct ImportedPack {
 pub fn project_id(path: &Path) -> Result<Option<PackId>> {
     let text = match fs::read_to_string(path.join(".warden/project.toml")) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(Error::new(Code::InvalidPack, e.to_string())),
     };
     let doc = text
@@ -298,7 +299,7 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
     let project_path = path.join(".warden/project.toml");
     let old_project = match fs::read_to_string(&project_path) {
         Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(Error::new(Code::Internal, e.to_string())),
     };
     let original_id = old_project
@@ -367,17 +368,60 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
     })
 }
 
-fn cleanup_temp_files(dir: &Path) -> Result<usize> {
+/// Apaga os `.warden-tmp` que sobraram na pasta do pack. A pasta precisa existir.
+fn cleanup_temp_files(root: &Path) -> Result<usize> {
+    let entries = fs::read_dir(root).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+    cleanup_listed(root, entries)
+}
+
+fn cleanup_subfolder(dir: &Path) -> Result<usize> {
+    match fs::read_dir(dir) {
+        Ok(entries) => cleanup_listed(dir, entries),
+        // Sumiu entre a listagem e a limpeza: já está limpa (QUALITY §13.9).
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(Error::new(Code::Internal, e.to_string())),
+    }
+}
+
+fn cleanup_listed(dir: &Path, entries: fs::ReadDir) -> Result<usize> {
     let mut removed =
         remove_temp_files(dir).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-    for entry in fs::read_dir(dir).map_err(|e| Error::new(Code::Internal, e.to_string()))? {
+    for entry in entries {
         let entry = entry.map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-        let kind = entry
-            .file_type()
-            .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::new(Code::Internal, e.to_string())),
+        };
         if kind.is_dir() && entry.file_name() != ".git" {
-            removed += cleanup_temp_files(&entry.path())?;
+            removed += cleanup_subfolder(&entry.path())?;
         }
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limpeza_de_temporarios_tolera_a_subpasta_que_some() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("config")).unwrap();
+        fs::write(dir.path().join("config/a.toml.1-0.warden-tmp"), "x").unwrap();
+        fs::create_dir(dir.path().join("some")).unwrap();
+        // As pastas já listadas; uma some antes de a limpeza entrar nela.
+        let listed: Vec<PathBuf> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        fs::remove_dir(dir.path().join("some")).unwrap();
+        let removed: usize = listed
+            .iter()
+            .map(|path| cleanup_subfolder(path).unwrap())
+            .sum();
+        assert_eq!(removed, 1);
+        // A pasta do pack não some: sem ela, é erro.
+        assert!(cleanup_temp_files(&dir.path().join("some")).is_err());
+    }
 }
