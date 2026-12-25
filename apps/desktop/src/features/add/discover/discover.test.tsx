@@ -391,6 +391,57 @@ describe('início da descoberta', () => {
     expect(namesIn(await group('Resultados'))).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
   });
 
+  it('a ordem por nome sai quando você pede outra ordem, mesmo com a busca já guardada', async () => {
+    const { url, backend } = setup({
+      search_projects: (args) =>
+        makePage(
+          (args.request as SearchRequest).sort === 'downloads'
+            ? [SODIUM, MODMENU, APPLESKIN]
+            : [MODMENU, APPLESKIN, SODIUM],
+        ),
+    });
+    const header = (name: string) => screen.getByRole('columnheader', { name });
+    const results = async () => namesIn(await group('Resultados para “map”'));
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    // Clicar de novo volta à relevância: as duas ordens já estão guardadas.
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    const searches = backend.callsOf('search_projects').length;
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    expect(await results()).toEqual(['AppleSkin', 'Mod Menu', 'Sodium']);
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    expect(header('Downloads').getAttribute('aria-sort')).toBe('descending');
+    expect(header('Nome').getAttribute('aria-sort')).toBeNull();
+
+    // Com o nome por cima dos downloads, só a coluna Nome leva a seta; clicar em Downloads
+    // volta aos downloads (e não à relevância).
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    expect(header('Nome').getAttribute('aria-sort')).toBe('ascending');
+    expect(header('Downloads').getAttribute('aria-sort')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+    expect(await results()).toEqual(['Sodium', 'Mod Menu', 'AppleSkin']);
+    expect(header('Downloads').getAttribute('aria-sort')).toBe('descending');
+
+    // A ordem escolhida nos Cartões também vale na volta à Lista.
+    await userEvent.click(screen.getByRole('button', { name: 'Nome' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Cartões' }));
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Ordenar' }),
+      'Mais relevantes',
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
+    expect(await results()).toEqual(['Mod Menu', 'AppleSkin', 'Sodium']);
+    expect(header('Nome').getAttribute('aria-sort')).toBeNull();
+    // Tudo isso sem pedir nada de novo às fontes.
+    expect(backend.callsOf('search_projects')).toHaveLength(searches);
+  });
+
   it('escolher a categoria Tecnologia filtra a busca; "Todas" volta ao início', async () => {
     const { url, backend } = setup();
     await openAdd(url);
