@@ -464,6 +464,17 @@ impl LocalPack {
         write(&self.dir.path().join("pack"), relative, contents.as_bytes());
     }
 
+    /// Grava um arquivo do pack pelo Warden: o índice acompanha.
+    fn save(&self, relative: &str, contents: &str) {
+        let pack = self.dir.path().join("pack");
+        let old = hash_bytes(HashFormat::Sha256, &fs::read(pack.join(relative)).unwrap());
+        let new = hash_bytes(HashFormat::Sha256, contents.as_bytes());
+        let index = fs::read_to_string(pack.join("index.toml")).unwrap();
+        assert!(index.contains(&old), "{index}");
+        write(&pack, "index.toml", index.replace(&old, &new).as_bytes());
+        self.edit(relative, contents);
+    }
+
     async fn outcome(&self) -> Outcome {
         materialize(
             &self.sources,
@@ -555,6 +566,48 @@ async fn edicao_externa_e_mudanca_do_jogo_no_mesmo_arquivo_pedem_revisao() {
         "{outcome:?}"
     );
     assert_eq!(local.installed("options.txt"), "renderDistance:12\n");
+}
+
+/// O jogo mudou o arquivo e a mudança foi trazida para o pack: a instância é igual à versão do
+/// índice, e uma edição externa depois disso não tem nada do jogo para revisar.
+#[tokio::test]
+async fn edicao_externa_depois_de_trazer_a_mudanca_do_jogo_nao_pede_revisao() {
+    let local = LocalPack::copied().await;
+    write(
+        &local.instance.game_dir,
+        "options.txt",
+        b"renderDistance:12\n",
+    );
+    local.save("options.txt", "renderDistance:12\n");
+    local.edit("options.txt", "renderDistance:20\n");
+
+    let report = local.copy().await;
+    assert_eq!(local.installed("options.txt"), "renderDistance:20\n");
+    assert_eq!((report.written, report.unchanged), (1, 2), "{report:?}");
+    assert_eq!(report.stale_index, ["options.txt"]);
+}
+
+/// A última cópia veio de uma edição externa e o jogo voltou o valor para o do índice: é uma
+/// mudança do jogo, mesmo com a instância igual à versão do índice.
+#[tokio::test]
+async fn jogo_que_volta_ao_valor_do_indice_desatualizado_pede_revisao() {
+    let local = LocalPack::copied().await;
+    local.edit("options.txt", "renderDistance:20\n");
+    local.copy().await;
+    write(
+        &local.instance.game_dir,
+        "options.txt",
+        b"renderDistance:8\n",
+    );
+    local.edit("options.txt", "renderDistance:32\n");
+
+    let outcome = local.outcome().await;
+    assert!(
+        matches!(&outcome, Outcome::NeedsReview(files)
+            if files.len() == 1 && files[0].path == "options.txt" && files[0].managed),
+        "{outcome:?}"
+    );
+    assert_eq!(local.installed("options.txt"), "renderDistance:8\n");
 }
 
 #[tokio::test]

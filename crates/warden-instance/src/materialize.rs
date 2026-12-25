@@ -939,7 +939,14 @@ fn check_disk(game_dir: &Path, items: &[Item], old: &Manifest) -> Result<Checked
                 (Some(entry), Some(sha256)) => !entry.sha256.eq_ignore_ascii_case(sha256),
                 _ => true,
             };
-            if changed {
+            // A mudança do jogo que já foi trazida para o pack deixa a instância igual à versão
+            // do índice: não há o que revisar. Se a última cópia já não era a do índice (pack
+            // editado por fora), a igualdade não prova isso: o jogo pode ter voltado o valor.
+            let already_in_pack = state.matches_expected
+                && recorded
+                    .and_then(|entry| entry.pack_source)
+                    .is_some_and(|source| !source.stale_index);
+            if changed && !already_in_pack {
                 modified.push(ModifiedFile {
                     path: item.dest.clone(),
                     action: ModifiedAction::Overwrite,
