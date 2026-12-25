@@ -2,8 +2,8 @@
 //!
 //! O que o pack traz no `server.properties` (dificuldade, distância de visão…) é mantido, na
 //! ordem; as chaves de segurança são sempre do Warden: só `127.0.0.1`, porta livre testada,
-//! `online-mode=false` (o jogador do teste é offline), RCON e query desligados, sem exigir
-//! perfil assinado e o `motd` com o nome do pack.
+//! `online-mode=false` (o jogador do teste é offline), `white-list=false` (ele não está na lista
+//! do pack), RCON e query desligados, sem exigir perfil assinado e o `motd` com o nome do pack.
 
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
@@ -42,6 +42,7 @@ impl ControlledProperties {
             ("server-ip", LOCAL_HOST.to_owned()),
             ("server-port", self.port.to_string()),
             ("online-mode", "false".to_owned()),
+            ("white-list", "false".to_owned()),
             ("enable-rcon", "false".to_owned()),
             ("enable-query", "false".to_owned()),
             ("enforce-secure-profile", "false".to_owned()),
@@ -193,6 +194,17 @@ mod tests {
         assert_eq!(text.matches("server-ip=").count(), 1);
         assert!(!text.contains("0.0.0.0") && !text.contains("1.2.3.4"));
         assert!(text.contains("enable-query=false") && text.contains("server-port=25570"));
+    }
+
+    #[test]
+    fn lista_de_permitidos_do_pack_nao_barra_o_jogador_do_teste() {
+        // server-scripts-8: o jogador do teste é offline e nunca está na lista do pack.
+        let text = render(Some("white-list=true\ndifficulty=hard\n"), &controlled());
+        assert!(
+            text.starts_with("white-list=false\ndifficulty=hard\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("white-list=").count(), 1);
     }
 
     #[test]
