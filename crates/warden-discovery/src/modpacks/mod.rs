@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use warden_core::{DomainCode, DomainError};
 use warden_project::dedup::{Identity, PackItems};
-use warden_project::search::{PackTarget, SourceId};
+use warden_project::search::{PackTarget, ProjectKind, SourceId};
 
 use crate::DiscoveryErrorCode;
 
@@ -238,13 +238,14 @@ fn store_state(
     pack: &PackView<'_>,
     source: SourceId,
     project_id: &str,
+    kind: Option<ProjectKind>,
     identity: Identity<'_>,
     sha1: Option<&str>,
     compatible: bool,
 ) -> (ModpackModState, Option<String>) {
     let found = pack.items.same_source(source, project_id).or_else(|| {
         pack.items
-            .equivalent(source, project_id, identity, sha1)
+            .equivalent(source, project_id, kind, identity, sha1)
             .map(|(item, _)| item)
     });
     match found {

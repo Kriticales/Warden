@@ -78,6 +78,21 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0075](0075-testes-longos-por-necessidade.md) | Os testes longos rodam por necessidade: rede toda semana, E2E e conformidade só com código novo, completo antes de publicar (muda a D9 e parte da 0022) | dono |
 | [0076](0076-compilacao-do-linux-na-vps.md) | O check do Linux (compilação e conferências) roda na VPS do dono; todos os testes, as chaves e o Windows ficam no GitHub (muda parte da 0022) | dono |
 | [0077](0077-publicar-o-instalador-da-ci.md) | A Release e a pré-versão publicam o instalador que a CI do `main` já testou, sem repetir o Windows (muda parte da 0075) | dono |
+| [0078](0078-a-rede-nunca-segura-a-trava-do-pack.md) | A rede nunca segura a trava do pack: ler com a trava, consultar sem ela, reler e gravar; um detector acusa quem desobedece no desenvolvimento e nos testes (complementa a 0019) | técnica |
+| [0081](0081-limpeza-usa-a-lixeira.md) | O "Limpar" da higiene manda para a Lixeira do sistema o que o ponto de segurança não guarda e nunca apaga de vez; o Remover faz o mesmo com o arquivo que a pessoa colocou e que nenhuma versão salva guarda como está | técnica |
+| [0084](0084-tolerancia-de-versao-do-loader.md) | A análise das versões segue a tolerância do próprio loader (`VersionSupportMatrix`) | técnica |
+| [0090](0090-modelo-forte-que-nao-atende.md) | Sobrecarga ou limite por minuto que continua no modelo forte do Gemini segue no mais leve, e as novas tentativas param nos 3 minutos (complementa a 0074) | técnica |
+| [0100](0100-teto-de-tokens-por-pergunta.md) | O teto de tokens do Sculk conta de novo a cada pergunta, e a resposta guarda qual limite foi atingido (complementa a 0055 e a 0060) | dono |
+| [0110](0110-instalacao-do-motor-com-prazo.md) | A instalação do motor sempre termina: limites de rede, 10 minutos por processor do Forge e JSON do loader gravado por inteiro; o Java do jogo e dos instaladores não herda `_JAVA_OPTIONS` (complementa a 0057, a 0062 e a 0140) | técnica |
+| [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
+| [0140](0140-download-do-motor-com-nome-provisorio.md) | Emenda do portablemc: o download grava em `.part` e só o arquivo inteiro ganha o nome final; biblioteca truncada de antes é baixada de novo (complementa a 0057 e a 0062) | técnica |
+| [0150](0150-aviso-durante-a-primeira-leitura.md) | Aviso de mudança que chega durante a primeira leitura de uma tela é repetido quando ela termina (`WardenQueryClient`) | técnica |
+| [0160](0160-menu-e-cabecalho-enxutos.md) | Menu do pack em uma linha por seção, com a descrição na dica, e cabeçalho de página em uma faixa só | dono |
+| [0170](0170-meus-packs-na-largura-toda.md) | Meus packs na largura toda da janela, nome do pack em Manrope, situação em selos e o pack que não abre numa linha só (muda, nesta tela, a D38) | dono |
+| [0180](0180-tela-do-sensor-sculk-com-menu-aberto.md) | Sensor Sculk com o menu do pack aberto, cabeçalho de tela com Nova conversa e colunas pela largura da tela (muda o item 2 da 0064) | dono |
 | [0191](0191-ferramentas-do-cargo-prontas.md) | O `cargo xtask setup` baixa prontas as ferramentas do cargo, com versão e SHA-256 fixados, no lugar de compilar | técnica |
+| [0200](0200-tela-de-mods-numa-linha-e-compacta.md) | Mods com os filtros e Ver como numa linha só, colunas fixas e linhas de 48 px, pela largura da seção | dono |
+
+A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.
 
 As decisões do dono estão em [SPEC §10](../SPEC.md#10-decisões-do-dono). A escolha do motor do launcher (spike S1) está na ADR-0057.

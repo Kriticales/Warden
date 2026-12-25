@@ -12,6 +12,7 @@
 //! Apagar a conversa apaga o arquivo (e o log escolhido no computador, quando houver).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -205,14 +206,39 @@ pub enum AnswerVia {
     Fallback,
 }
 
+/// O limite que uma pergunta atingiu antes de a IA dar a resposta final: dali em diante não há
+/// mais consultas, só a requisição de reserva.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerLimit {
+    /// As rodadas de consulta da pergunta ([`crate::engine::Limits::max_rounds`]).
+    Rounds,
+    /// Os tokens processados na pergunta ([`crate::engine::Limits::max_tokens`]).
+    Tokens,
+}
+
+impl fmt::Display for AnswerLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Rounds => "rodadas",
+            Self::Tokens => "tokens",
+        })
+    }
+}
+
 /// A resposta final de uma pergunta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FinalAnswer {
     /// Como chegou.
     pub via: AnswerVia,
-    /// A IA estourou o limite de rodadas antes de responder.
+    /// A pergunta atingiu um limite antes de a IA responder ([`Self::limit`] diz qual).
     pub round_limit: bool,
+    /// O limite atingido (`None` com `round_limit`: conversa gravada antes deste campo, em que o
+    /// motivo não ficou guardado).
+    #[serde(default)]
+    #[specta(optional)]
+    pub limit: Option<AnswerLimit>,
     /// A resposta conferida.
     pub checked: CheckedAnswer,
     /// O JSON como a IA mandou.
@@ -254,8 +280,8 @@ pub struct ConversationTurn {
     /// O erro que interrompeu (a conversa continua guardada).
     pub failure: Option<TurnFailure>,
     /// O modelo mais leve que respondeu esta pergunta porque a cota diária do modelo da conversa
-    /// acabou no meio dela, ou porque ele estourou o tempo-limite (a tela avisa; ADR-0060,
-    /// complemento de 19/10/2026).
+    /// acabou no meio dela, ou porque ele não atendeu ([`FallbackReason`]; a tela avisa;
+    /// ADR-0060, complemento de 19/10/2026).
     #[serde(default)]
     #[specta(optional)]
     pub fallback_model: Option<String>,
@@ -275,6 +301,11 @@ pub struct ConversationTurn {
     #[serde(default)]
     #[specta(optional)]
     pub model: Option<String>,
+    /// Os tokens que a conversa já tinha processado quando a pergunta entrou: o teto conta só o
+    /// que passou daqui (ADR-0100). Zero nas conversas gravadas antes deste campo.
+    #[serde(default)]
+    #[specta(optional, type = specta_typescript::Number)]
+    pub tokens_before: u64,
 }
 
 impl ConversationTurn {
@@ -298,6 +329,11 @@ pub enum FallbackReason {
     /// O modelo da conversa demorou demais: estourou o tempo-limite numa requisição (D-15b) ou
     /// a soma das rodadas da pergunta passou de 3 min (ADR-0074).
     Timeout,
+    /// O modelo da conversa continuou sobrecarregado (500, 502, 503 ou 504) depois das novas
+    /// tentativas (ADR-0090).
+    Overloaded,
+    /// O limite por minuto do modelo da conversa continuou depois das esperas (ADR-0090).
+    PerMinute,
 }
 
 /// O corpo exato de uma requisição que voltou com resposta.
@@ -695,6 +731,27 @@ mod tests {
             serde_json::from_slice(&std::fs::read(store.dir().join(format!("{id}.json"))).unwrap())
                 .unwrap();
         assert_eq!(again["applied"][0]["d14"], true);
+    }
+
+    #[test]
+    fn conversa_de_antes_do_teto_por_pergunta_abre() {
+        // ADR-0100: os campos novos faltam nas conversas gravadas por uma versão anterior.
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConversationStore::new(dir.path().to_path_buf());
+        let id = ulid::Ulid::generate().to_string();
+        let mut json = serde_json::to_value(conversation(&id, 1)).unwrap();
+        json["turns"] = serde_json::json!([{
+            "question": "Está lento", "askedAtMs": 1, "steps": [], "failure": null,
+            "answer": { "via": "fallback", "roundLimit": true, "raw": "{}", "atMs": 2,
+                "checked": { "summary": "Não achei a causa.", "noConclusion": true, "claims": [],
+                    "proposals": [], "confidence": "low", "mods": [] } }
+        }]);
+        std::fs::write(store.dir().join(format!("{id}.json")), json.to_string()).unwrap();
+        let turn = store.load(&id).unwrap().turns.remove(0);
+        assert_eq!(turn.tokens_before, 0);
+        let answer = turn.answer.unwrap();
+        assert!(answer.round_limit);
+        assert_eq!(answer.limit, None);
     }
 
     #[test]

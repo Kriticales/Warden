@@ -77,6 +77,16 @@ export function consultDomId(conversationId: string, turn: number, step: number)
   return `tc-${conversationId}-${String(turn)}-${String(step)}`;
 }
 
+/** Id de uma pergunta na página (Detalhes e a rolagem ao enviar levam até ela). */
+export function questionDomId(conversationId: string, turn: number): string {
+  return `me-${conversationId}-${String(turn)}`;
+}
+
+/** Id da resposta de uma pergunta na página (a rolagem quando ela chega). */
+export function answerDomId(conversationId: string, turn: number): string {
+  return `ai-${conversationId}-${String(turn)}`;
+}
+
 /** Id do Texto inicial na página. */
 export function initialDomId(conversationId: string): string {
   return `att-${conversationId}`;
@@ -88,10 +98,19 @@ const reducedMotion = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Rola até o elemento (o jsdom dos testes não tem `scrollIntoView`). */
-function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {
+export function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {
   if ('scrollIntoView' in element && typeof element.scrollIntoView === 'function') {
     element.scrollIntoView({ block, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
+}
+
+/** Destaca o elemento por um instante. */
+function flash(element: HTMLElement): void {
+  // Reinicia a animação do destaque no quadro seguinte.
+  element.classList.remove('is-flash');
+  requestAnimationFrame(() => {
+    element.classList.add('is-flash');
+  });
 }
 
 /** Abre uma consulta (e o bloco dela), rola até ela, destaca e põe o foco no resumo. */
@@ -101,11 +120,7 @@ export function revealConsult(domId: string): void {
   const group = item.parentElement?.closest('details');
   if (group instanceof HTMLDetailsElement) group.open = true;
   item.open = true;
-  // Reinicia a animação do destaque no quadro seguinte.
-  item.classList.remove('is-flash');
-  requestAnimationFrame(() => {
-    item.classList.add('is-flash');
-  });
+  flash(item);
   scrollTo(item, 'center');
   item.querySelector('summary')?.focus({ preventScroll: true });
 }
@@ -117,6 +132,15 @@ export function revealInitial(domId: string): void {
   item.open = true;
   scrollTo(item, 'start');
   item.querySelector('summary')?.focus({ preventScroll: true });
+}
+
+/** Rola até uma pergunta, destaca e põe o foco nela. */
+export function revealQuestion(domId: string): void {
+  const item = document.getElementById(domId);
+  if (!item) return;
+  flash(item);
+  scrollTo(item, 'start');
+  item.focus({ preventScroll: true });
 }
 
 /** Copiar para a área de transferência, com o aviso. */
@@ -179,6 +203,15 @@ export function RawBlock({
   );
 }
 
+/**
+ * Se o texto enviado traz exatamente este id. O id é sempre um texto JSON inteiro: vem entre aspas
+ * (Gemini) ou entre aspas escapadas, quando o resultado vai como JSON dentro de texto (OpenAI e
+ * Claude). Sem as aspas, `…#L1234` casaria com `…#L12345`, e `mod:create` com `mod:create-addon`.
+ */
+function citesId(sent: string, id: string): boolean {
+  return sent.includes(`"${id}"`) || sent.includes(`"${id}\\"`);
+}
+
 export interface ThreadProps {
   packId: PackId | null;
   view: AiConversationView;
@@ -193,7 +226,7 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
   const locate = (evidenceId: string): string | null => {
     for (const [turnIndex, turn] of view.turns.entries()) {
       for (const [stepIndex, step] of turn.steps.entries()) {
-        if (step.sent.includes(evidenceId)) return consultDomId(id, turnIndex, stepIndex);
+        if (citesId(step.sent, evidenceId)) return consultDomId(id, turnIndex, stepIndex);
       }
     }
     return null;
@@ -205,7 +238,7 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
       </div>
       {view.turns.map((turn, index) => (
         <Fragment key={`${String(index)}-${String(turn.askedAtMs)}`}>
-          <MeMessage view={view} turn={turn} first={index === 0} />
+          <MeMessage view={view} turn={turn} index={index} />
           <AiMessage
             packId={packId}
             view={view}
@@ -224,17 +257,23 @@ export function Thread({ packId, view, onRetry }: ThreadProps) {
 function MeMessage({
   view,
   turn,
-  first,
+  index,
 }: {
   view: AiConversationView;
   turn: ConversationTurn;
-  first: boolean;
+  index: number;
 }) {
   const { t } = useTranslation('ia');
+  const first = index === 0;
   const text = first ? (view.note ?? `${symptomLabel(view.summary.symptom)}.`) : turn.question;
   const bytes = byteLength(turn.question);
   return (
-    <article className="msg msg--me" aria-label={t('conversa.suaMensagem')}>
+    <article
+      className="msg msg--me"
+      id={questionDomId(view.summary.id, index)}
+      tabIndex={-1}
+      aria-label={t('conversa.suaMensagem')}
+    >
       <div className="msg__head">
         <span>{t('conversa.voce')}</span>
         <span className="msg__meta">{formatTime(turn.askedAtMs)}</span>
@@ -289,7 +328,12 @@ function AiMessage({
       ? []
       : answer.checked.proposals.filter((proposal) => proposal.discarded === null);
   return (
-    <article className="msg msg--ai" aria-label={t('conversa.mensagemSculk')} aria-busy={!!live}>
+    <article
+      className="msg msg--ai"
+      id={answerDomId(view.summary.id, index)}
+      aria-label={t('conversa.mensagemSculk')}
+      aria-busy={!!live}
+    >
       <div className="msg__head">
         <Icon icon={Sparkles} size="sm" />
         <span>{t('conversa.sculk')}</span>
@@ -320,7 +364,11 @@ function AiMessage({
             {answer.checked.summary ? (
               <p className="ai__summary">{answer.checked.summary}</p>
             ) : null}
-            {answer.roundLimit ? <p className="t-sm t-3">{t('resposta.limite')}</p> : null}
+            {answer.roundLimit ? (
+              <p className="t-sm t-3">
+                {t(answer.limit === 'tokens' ? 'resposta.limiteTokens' : 'resposta.limite')}
+              </p>
+            ) : null}
             {answer.checked.claims.length > 0 ? (
               <ul className="claims">
                 {answer.checked.claims.map((claim, position) => (
@@ -735,6 +783,11 @@ function ManualProposal({
   );
 }
 
+/**
+ * O erro que parou a pergunta. "Tentar de novo" aparece em todo erro, mesmo sem `retryable`: a
+ * pergunta sem resposta bloqueia o campo, então este botão é a única forma de continuar a conversa
+ * depois de corrigir a chave, a cobrança ou o modelo.
+ */
 function Failure({
   view,
   turn,
@@ -755,18 +808,18 @@ function Failure({
     code === 'KEY_INVALID' ||
     code === 'NOT_CONFIGURED' ||
     code === 'PROVIDER_KEY_MISSING' ||
-    code === 'NO_MODEL';
+    code === 'BILLING' ||
+    code === 'NO_MODEL' ||
+    code === 'PROVIDER_NO_MODEL';
   return (
     <Alert
       kind="danger"
       title={aiErrorMessage(toAppError(error), view.provider)}
       actions={
         <>
-          {turn.failure.retryable || code === 'QUOTA_EXCEEDED' ? (
-            <Button size="sm" onClick={onRetry}>
-              {t('erro.tentar')}
-            </Button>
-          ) : null}
+          <Button size="sm" onClick={onRetry}>
+            {t('erro.tentar')}
+          </Button>
           {settingsLink ? (
             <Button size="sm" variant="ghost" asChild>
               <Link

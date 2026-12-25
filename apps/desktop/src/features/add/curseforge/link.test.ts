@@ -10,6 +10,8 @@ describe('links da CurseForge', () => {
       'https://curseforge.com/minecraft/mc-mods/jei?utm=1#x',
       'https://legacy.curseforge.com/minecraft/mc-mods/jei',
       'https://www.curseforge.com/minecraft/mc-mods/jei/files',
+      'https://www.curseforge.com/minecraft/mc-mods/jei/files/all',
+      'https://www.curseforge.com/minecraft/mc-mods/jei/files/all?page=1&pageSize=20',
       'https://www.curseforge.com/minecraft/texture-packs/faithful-32x',
       'https://www.curseforge.com/minecraft/shaders/complementary',
     ]) {

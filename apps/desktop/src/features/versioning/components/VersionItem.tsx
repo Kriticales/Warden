@@ -39,6 +39,9 @@ function useChangelogSummary() {
     if (summary.updated > 0) {
       parts.push(t('versao.resumoAtualizados', { count: summary.updated }));
     }
+    if (summary.adjusted > 0) {
+      parts.push(t('versao.resumoAjustados', { count: summary.adjusted }));
+    }
     if (summary.others > 0) {
       parts.push(t('versao.resumoOutros', { count: summary.others }));
     }

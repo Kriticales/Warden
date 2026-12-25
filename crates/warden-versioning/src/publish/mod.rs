@@ -3,7 +3,7 @@
 //!
 //! - [`line`]: a linha de publicação local (`refs/warden/publish/main`), as tags de
 //!   publicação, o `CHANGELOG.md` publicado e o estado "Release pendente".
-//! - [`run`]: o envio protegido e a Release.
+//! - [`run`]: as etapas da publicação (o envio protegido e a Release) e a sequência delas.
 //! - [`secrets`]: a varredura que bloqueia a publicação.
 //! - [`checks`]: as conferências plugáveis do `publish_plan` (gancho 1.2).
 //! - `transport`: o protocolo "smart HTTP" do git sobre a `warden-http` (ADR-0059).
@@ -24,5 +24,8 @@ pub use line::{
     ADDED_FILES, GITATTRIBUTES, PUBLISH_LINE_REF, PreparedPublication, PublishRequest,
     PublishedVersion, RELEASE_PENDING_PREFIX,
 };
-pub use run::{Published, RemoteStatus, ReplaceRemote, publish, remote_status, retry_release};
+pub use run::{
+    Published, ReadyPublication, RemoteRefs, RemoteStatus, ReplaceRemote, create_release, prepare,
+    publish, read_remote, record_publication, record_release, remote_status, retry_release, send,
+};
 pub use secrets::{SecretFinding, scan_secrets};

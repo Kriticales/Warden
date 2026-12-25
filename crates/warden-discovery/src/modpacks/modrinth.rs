@@ -17,6 +17,7 @@ use warden_core::CancellationToken;
 use warden_modrinth::{
     DependencyType, ModrinthClient, Project, ProjectType, Version, VersionFilter,
 };
+use warden_project::add::modrinth::kind_of;
 use warden_project::dedup::Identity;
 use warden_project::search::modrinth::page_url;
 use warden_project::search::{PackTarget, ProjectKind, SourceId};
@@ -288,6 +289,7 @@ fn store_mod(pack: &PackView<'_>, item: &StoreMod, project: Option<&Project>) ->
         pack,
         SourceId::Modrinth,
         &project.id,
+        kind_of(project.project_type),
         identity,
         None,
         project_compatible(project, pack.target),

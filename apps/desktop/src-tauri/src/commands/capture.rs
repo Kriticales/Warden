@@ -424,6 +424,7 @@ mod tests {
         let operation = state
             .operations
             .start(OperationKind::new("test.start"), Some(id), true);
+        let profile = crate::test_profiles::resolve(&state, id, None).unwrap();
         let context = HookContext {
             state: &state,
             paths: &state.paths,
@@ -431,6 +432,7 @@ mod tests {
             pack_root: &root,
             dirs: &dirs,
             mode: TestMode::Normal,
+            profile: &profile,
             operation: &operation,
             ignore_pack_errors: false,
             perf_profile: false,
@@ -522,6 +524,75 @@ mod tests {
         materialize(&root, &dirs, &dir.path().join("cache")).await;
     }
 
+    /// A linha de base e a comparação leem o pack: com uma gravação em curso, as duas esperam em
+    /// vez de guardar um pack pela metade. A do fim não se perde com "Parar", que cancela a
+    /// operação.
+    #[tokio::test]
+    async fn a_captura_espera_a_gravacao_em_curso_no_pack() {
+        use warden_packwiz::{IndexEntry, PackIndex, PackManifest};
+
+        /// Com a trava ocupada o gancho não termina: o limite só vence quando está certo.
+        const EARLY: std::time::Duration = std::time::Duration::from_millis(500);
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = crate::commands::modpacks::tests::register_pack(&state, dir.path());
+        let root = crate::commands::inventory::pack_root(&state, id).unwrap();
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join("config/a.toml"), "a = 1\n").unwrap();
+        let mut index = PackIndex::default();
+        index
+            .files
+            .push(IndexEntry::new("config/a.toml", &sha(b"a = 1\n")));
+        fs::write(root.join("index.toml"), index.to_toml_string()).unwrap();
+        let manifest = PackManifest::new("Vale", "1.20.1").to_toml_string();
+        fs::write(root.join("pack.toml"), manifest).unwrap();
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        materialize(&root, &dirs, &dir.path().join("cache")).await;
+        let operation = state
+            .operations
+            .start(OperationKind::new("test.start"), Some(id), true);
+        let profile = crate::test_profiles::resolve(&state, id, None).unwrap();
+        let context = HookContext {
+            state: &state,
+            paths: &state.paths,
+            pack_id: id,
+            pack_root: &root,
+            dirs: &dirs,
+            mode: TestMode::Normal,
+            profile: &profile,
+            operation: &operation,
+            ignore_pack_errors: false,
+            perf_profile: false,
+        };
+        let hook = capture_hook();
+
+        let writing = state.locks.write(id).await;
+        let mut before = hook.before_launch(&context);
+        let early = tokio::time::timeout(EARLY, &mut before).await;
+        assert!(early.is_err(), "a linha de base não esperou: {early:?}");
+        drop(writing);
+        before.await.unwrap();
+
+        fs::write(dirs.game_dir.join("config/a.toml"), "a = 22\n").unwrap();
+        state.operations.cancel(operation.id()).unwrap();
+        let exit = exit();
+        let record = record(&exit, &dirs.game_dir);
+        let session_dir = dir.path().join("sessoes/s1");
+        let exit_context = ExitContext {
+            exit: &exit,
+            session_dir: &session_dir,
+            record: &record,
+        };
+        let writing = state.locks.write(id).await;
+        let mut after = hook.after_exit(&context, &exit_context);
+        let early = tokio::time::timeout(EARLY, &mut after).await;
+        assert!(early.is_err(), "a comparação não esperou: {early:?}");
+        drop(writing);
+        let fields = after.await.unwrap();
+        assert_eq!(fields["capture"], json!({"changes": 1, "needsReview": true}));
+    }
+
     /// "Descartar": o pack não muda e a config do pack volta à versão do pack na instância.
     #[tokio::test]
     async fn descartar_devolve_a_config_do_pack() {
@@ -542,6 +613,7 @@ mod tests {
         let operation = state
             .operations
             .start(OperationKind::new("test.start"), Some(id), true);
+        let profile = crate::test_profiles::resolve(&state, id, None).unwrap();
         let context = HookContext {
             state: &state,
             paths: &state.paths,
@@ -549,6 +621,7 @@ mod tests {
             pack_root: &root,
             dirs: &dirs,
             mode: TestMode::Normal,
+            profile: &profile,
             operation: &operation,
             ignore_pack_errors: false,
             perf_profile: false,

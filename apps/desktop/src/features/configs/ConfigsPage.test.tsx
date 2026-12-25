@@ -7,9 +7,12 @@
  * - CA-T12-03: arquivo alterado fora do Warden → aviso com Recarregar, Ver diferenças e
  *   Sobrescrever, e nada é gravado sem escolha;
  * - guarda de alterações não salvas ao trocar de arquivo e de seção;
+ * - o que foi digitado fica na tela quando a releitura falha ou o arquivo muda de lugar;
+ * - fechar a janela com alterações não salvas pergunta antes (salvar, descartar ou continuar);
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
+import { mockWindows } from '@tauri-apps/api/mocks';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -18,14 +21,16 @@ import type {
   ConfigComparison,
   ConfigContent,
   ConfigFile,
+  GameState,
   KeyDifference,
 } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend, overviewFromTree } from '../pack-editor/testing';
 import { makeSettings } from '../settings/testing';
+import { makeGame } from '../test/test.fixtures';
 
 // O painel Detalhes abre sozinho em janelas largas (o jsdom começa com 1024 px).
 window.innerWidth = 1440;
@@ -58,8 +63,12 @@ interface Options {
   readOnly?: Record<string, ConfigContent['readOnly']>;
   /** A primeira leitura de `config_tree` falha. */
   treeErrorOnce?: boolean;
+  /** Enquanto devolver `true`, `config_overview` falha. */
+  overviewFails?: () => boolean;
   /** `config_write` falha com um erro que não é de alteração por fora. */
   writeError?: boolean;
+  /** `config_write` só responde quando esta promessa terminar. */
+  writeWaits?: Promise<void>;
   /** Chaves diferentes entre o teste e o pack, por arquivo (`config_compare`). */
   differences?: Record<string, KeyDifference[]>;
 }
@@ -86,11 +95,14 @@ function openConfigs(path: string, options: Options = {}) {
       truncated: false,
     };
   };
-  const { backend, url } = editorBackend({
+  const { backend, row, url } = editorBackend({
     pack: { loader: options.loader ?? 'forge', minecraft: options.minecraft ?? '1.20.1' },
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: options.diff ?? true }),
       config_overview: async (args) => {
+        if (options.overviewFails?.()) {
+          return ipcError(makeAppError(undefined, { detail: 'disco' }));
+        }
         const overview = await overviewFromTree(tree, args.packId);
         return {
           ...overview,
@@ -134,13 +146,19 @@ function openConfigs(path: string, options: Options = {}) {
           modifiedAtMs: 1,
         } satisfies ConfigContent;
       },
-      config_write: (args) => {
+      config_write: async (args) => {
+        await options.writeWaits;
         if (options.writeError) {
           return ipcError(makeAppError(undefined, { detail: 'disco' }));
         }
         const disk = disks[args.origin as 'pack' | 'instance'] ?? {};
         const file = disk[args.path as string];
-        if (!file || file.hash !== args.expectedHash) {
+        if (!file) {
+          return ipcError(
+            makeAppError({ domain: 'project', code: 'CONFIG_NOT_FOUND' }, { detail: 'sumiu' }),
+          );
+        }
+        if (file.hash !== args.expectedHash) {
           return ipcError(makeAppError({ domain: 'project', code: 'FILE_CHANGED_ON_DISK' }));
         }
         const text = args.text as string;
@@ -153,7 +171,10 @@ function openConfigs(path: string, options: Options = {}) {
     },
   });
   renderApp(`${url}/configs${path}`);
-  return { backend, disks, url };
+  /** O vigia avisa que as configs do pack mudaram por fora: a seção relê tudo. */
+  const changedOutside = () =>
+    act(() => backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: true }));
+  return { backend, disks, url, row, changedOutside };
 }
 
 const CREATE = 'config/create-common.toml';
@@ -170,6 +191,51 @@ async function type(text: string) {
   if (!view) throw new Error('editor do CodeMirror não encontrado');
   act(() => {
     view.dispatch({ changes: { from: view.state.doc.length, insert: text } });
+  });
+}
+
+type Invoke = (command: string, args?: Record<string, unknown>, options?: unknown) => unknown;
+
+/**
+ * A janela do Tauri, com as regras do Rust (`tauri` 2.12.1, `manager/window.rs`, e
+ * `commands/test.rs`): com um ouvinte de `tauri://close-requested` **da janela**, fechar só
+ * avisa a interface; com o jogo aberto, sai `game-quit-requested`; senão, a janela fecha.
+ */
+function simulateWindow(backend: MockBackend, game: GameState | null = null) {
+  mockWindows('main');
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } })
+    .__TAURI_INTERNALS__;
+  const invoke = internals.invoke;
+  const listeners = new Set<unknown>();
+  let closed = false;
+  const requestClose = async () => {
+    const held = listeners.size > 0;
+    if (game) await backend.emit('game-quit-requested', { game });
+    if (held) await backend.emit('tauri://close-requested', null);
+    if (!held && !game) closed = true;
+  };
+  internals.invoke = async (command, args, options) => {
+    if (command === 'plugin:window|close') return requestClose();
+    const result = await invoke(command, args, options);
+    if (args?.event === 'tauri://close-requested') {
+      const target = args.target as { kind: string; label?: string } | undefined;
+      if (command === 'plugin:event|listen' && target?.kind === 'Window') listeners.add(result);
+      if (command === 'plugin:event|unlisten') listeners.delete(args.eventId);
+    }
+    return result;
+  };
+  return {
+    clickClose: () => act(requestClose),
+    closed: () => closed,
+    listeners: () => listeners.size,
+  };
+}
+
+/** Digita sem salvar e espera a janela passar a perguntar antes de fechar. */
+async function typeAndHold(appWindow: ReturnType<typeof simulateWindow>) {
+  await type('\nmeu = 1');
+  await waitFor(() => {
+    expect(appWindow.listeners()).toBe(1);
   });
 }
 
@@ -364,6 +430,7 @@ describe('Configs (T12)', () => {
     await user.click(screen.getByRole('button', { name: 'Salvar' }));
 
     await screen.findByText('Este arquivo foi alterado fora do Warden.');
+    expect(screen.getByText(/Escolha o que fazer antes de salvar/)).toBeDefined();
     expect(disks.pack[CREATE]?.text).toBe(outside);
     expect(screen.getByRole('button', { name: 'Salvar' })).toHaveProperty('disabled', true);
 
@@ -443,6 +510,423 @@ describe('Configs (T12)', () => {
     await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
     await screen.findByRole('textbox', { name: 'Conteúdo de config/outro.toml' });
     expect(backend.callsOf('config_write')).toHaveLength(0);
+  });
+
+  describe('releitura com alterações não salvas', () => {
+    const TYPED = '\nmeu = 1';
+
+    async function expectTyped() {
+      expect((await editorText()).textContent).toContain('meu = 1');
+      expect(screen.getByText(/ainda não salvas?/)).toBeDefined();
+    }
+
+    it('o arquivo sumiu do disco: o texto continua, com o aviso; Descartar mostra o erro', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+        diff: false,
+      });
+      await type(TYPED);
+      const { [CREATE]: gone, ...rest } = disks.pack ?? {};
+      disks.pack = rest;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+
+      // Salvar não tem onde gravar: o erro aparece e o texto fica.
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('Não foi possível salvar create-common.toml.');
+      await expectTyped();
+
+      // O arquivo volta: o aviso sai e o texto é o mesmo.
+      if (gone) disks.pack = { ...rest, [CREATE]: gone };
+      await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+      await waitFor(() => {
+        expect(screen.queryByText(/Não foi possível reler este arquivo/)).toBeNull();
+      });
+      await expectTyped();
+
+      // Sem nada digitado, o arquivo que sumiu mostra o erro no lugar do editor.
+      disks.pack = rest;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await user.click(screen.getByRole('button', { name: 'Desfazer as alterações' }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: 'Desfazer as alterações' }));
+      await screen.findByText(`Não foi possível abrir ${CREATE}.`);
+    });
+
+    it('a lista não pôde ser relida: o texto continua, com o aviso', async () => {
+      let fails = false;
+      const { changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        overviewFails: () => fails,
+      });
+      await type(TYPED);
+      fails = true;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler a lista de configs/);
+      await expectTyped();
+    });
+
+    it('arquivo do pack que passa a existir no teste: o editor fica no pack até salvar', async () => {
+      const user = userEvent.setup();
+      const { backend, disks, changedOutside } = openConfigs(
+        `?origem=instancia&arquivo=${CREATE}`,
+        {
+          pack: { [CREATE]: entry(CREATE_TEXT) },
+          instance: { 'config/outro.toml': entry('b = 1\n') },
+          diff: false,
+        },
+      );
+      await type(TYPED);
+      disks.instance = { ...disks.instance, [CREATE]: entry('# do teste\n') };
+      const before = backend.callsOf('config_overview').length;
+      await changedOutside();
+      await waitFor(() => {
+        expect(backend.callsOf('config_overview').length).toBeGreaterThan(before);
+      });
+      await expectTyped();
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await screen.findByText('create-common.toml salvo.');
+      expect(backend.callsOf('config_write')[0]?.args.origin).toBe('pack');
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}${TYPED}`);
+      // Sem nada a perder, a vista volta a mostrar o arquivo do teste.
+      await waitFor(async () => {
+        expect((await editorText()).textContent).toContain('# do teste');
+      });
+    });
+
+    it('no Comparar, o arquivo que ganha cópia no teste não troca o editor', async () => {
+      const { backend, disks, changedOutside } = openConfigs(`?origem=comparar&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        instance: { 'config/outro.toml': entry('b = 1\n') },
+      });
+      await type(TYPED);
+      disks.instance = { ...disks.instance, [CREATE]: entry('# do teste\n') };
+      const before = backend.callsOf('config_overview').length;
+      await changedOutside();
+      await waitFor(() => {
+        expect(backend.callsOf('config_overview').length).toBeGreaterThan(before);
+      });
+      await expectTyped();
+    });
+
+    it('instância de teste recriada: o texto do arquivo do teste continua', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?origem=instancia&arquivo=${CREATE}`, {
+        pack: { 'config/outro.toml': entry('b = 1\n') },
+        instance: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      await type(TYPED);
+      disks.instance = null;
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+
+      // Sair para outro arquivo continua pedindo confirmação, e então a tela segue.
+      await user.click(screen.getByRole('treeitem', { name: /outro\.toml/ }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await screen.findByText('Ainda não existe uma instância de teste');
+    });
+
+    it('descartar ao trocar de vista limpa o texto, e o que se digita depois segue protegido', async () => {
+      const user = userEvent.setup();
+      const { disks, changedOutside } = openConfigs(`?origem=pack&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        instance: { 'config/outro.toml': entry('b = 1\n') },
+      });
+      await type('\nvelho = 1');
+      // O arquivo só existe no pack: a outra vista mostra o mesmo editor.
+      await user.click(screen.getByRole('radio', { name: 'Do teste local' }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await waitFor(() => {
+        expect(
+          screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+        ).toBe('true');
+      });
+      await screen.findByText('Sem alterações');
+      expect((await editorText()).textContent).not.toContain('velho = 1');
+
+      await type(TYPED);
+      disks.pack = {};
+      await changedOutside();
+      await screen.findByText(/Não foi possível reler este arquivo/);
+      await expectTyped();
+    });
+
+    it.each([
+      { caso: 'virou binário', reason: 'binary', onDisk: '\u0000' },
+      { caso: 'saiu do UTF-8', reason: 'notUtf8', onDisk: 'a = "\uFFFD"\n' },
+      { caso: 'passou de 2 MB', reason: 'tooLarge', onDisk: '# grande\n' },
+    ] as const)('o arquivo $caso: manda copiar o texto antes de recarregar', async (change) => {
+      const user = userEvent.setup();
+      const readOnly: Record<string, ConfigContent['readOnly']> = {};
+      const { disks, changedOutside } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        readOnly,
+      });
+      await type(TYPED);
+      disks.pack = { [CREATE]: entry(change.onDisk) };
+      readOnly[CREATE] = change.reason;
+      await changedOutside();
+      await screen.findByText('Este arquivo foi alterado fora do Warden.');
+      expect(
+        screen.getByText(
+          `Outro programa mudou ${CREATE}, e o Warden não consegue mais gravar nele. Copie o que você escreveu antes de recarregar.`,
+        ),
+      ).toBeDefined();
+      expect(screen.queryByText(/Escolha o que fazer antes de salvar/)).toBeNull();
+      await expectTyped();
+      // O Warden não grava por cima de um arquivo que ele não edita: só resta recarregar.
+      expect(screen.queryByRole('button', { name: 'Sobrescrever' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Ver diferenças' })).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Recarregar' }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: 'Recarregar e descartar' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+      });
+      expect(screen.queryByText(/meu = 1/)).toBeNull();
+      // Do binário não há texto para mostrar; os outros abrem só para leitura.
+      expect(screen.queryAllByRole('textbox', { name: /^Conteúdo de / })).toHaveLength(
+        change.reason === 'binary' ? 0 : 1,
+      );
+    });
+  });
+
+  describe('fechar a janela', () => {
+    it('sem alterações, a janela fecha na hora, sem ouvinte nenhum', async () => {
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend);
+      await editorText();
+      expect(appWindow.listeners()).toBe(0);
+      await appWindow.clickClose();
+      expect(appWindow.closed()).toBe(true);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('com alterações pergunta; Continuar editando mantém a janela e o texto', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      // Pergunta de novo a cada tentativa.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await appWindow.clickClose();
+        const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+        await user.click(within(ask).getByRole('button', { name: 'Continuar editando' }));
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      }
+      expect(appWindow.closed()).toBe(false);
+      expect((await editorText()).textContent).toContain('meu = 1');
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+    });
+
+    it('Salvar e fechar grava uma vez e fecha', async () => {
+      const user = userEvent.setup();
+      const { backend, disks } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      expect(await axePage(document.body)).toHaveNoViolations();
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e fechar' }));
+      await waitFor(() => {
+        expect(appWindow.closed()).toBe(true);
+      });
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}\nmeu = 1`);
+    });
+
+    it('enquanto Salvar e fechar grava, a pergunta fica aberta e ocupada; a janela espera', async () => {
+      const user = userEvent.setup();
+      const writing = deferred<undefined>();
+      const { backend, row, disks } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        writeWaits: writing.promise,
+      });
+      const appWindow = simulateWindow(backend, makeGame(row.id, 'running'));
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e fechar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('config_write')).toHaveLength(1);
+      });
+
+      // Ninguém digita, desiste nem pede para sair de novo no meio da gravação.
+      const game = 'Fechar o Warden com o jogo aberto?';
+      expect(ask.isConnected).toBe(true);
+      const saving = within(ask).getByRole('button', { name: 'Salvando…' });
+      expect(saving.getAttribute('aria-busy')).toBe('true');
+      for (const button of within(ask).getAllByRole('button')) {
+        expect(button).toHaveProperty('disabled', true);
+      }
+      await user.keyboard('{Escape}');
+      await appWindow.clickClose();
+      expect(ask.isConnected).toBe(true);
+      expect(screen.queryByText(game)).toBeNull();
+
+      await act(async () => {
+        writing.resolve(undefined);
+        await writing.promise;
+      });
+      const quit = await screen.findByRole('alertdialog', { name: game });
+      expect(ask.isConnected).toBe(false);
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}\nmeu = 1`);
+
+      // Desistiu de fechar: o que se digita depois volta a segurar a janela, com a pergunta livre.
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(quit.isConnected).toBe(false);
+      });
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const again = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      expect(within(again).getByRole('button', { name: 'Salvar e fechar' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
+
+    it('fechar a janela enquanto Salvar e continuar grava não pergunta de novo no outro arquivo', async () => {
+      const user = userEvent.setup();
+      const writing = deferred<undefined>();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+        writeWaits: writing.promise,
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await user.click(screen.getByRole('treeitem', { name: /outro\.toml/ }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e continuar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('config_write')).toHaveLength(1);
+      });
+      await user.keyboard('{Escape}');
+      await appWindow.clickClose();
+      expect(ask.isConnected).toBe(true);
+
+      await act(async () => {
+        writing.resolve(undefined);
+        await writing.promise;
+      });
+      await screen.findByRole('textbox', { name: 'Conteúdo de config/outro.toml' });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(appWindow.closed()).toBe(false);
+    });
+
+    it('Descartar alterações fecha sem gravar', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await waitFor(() => {
+        expect(appWindow.closed()).toBe(true);
+      });
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+    });
+
+    it('se a gravação falha, a janela continua aberta com o texto e o erro', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        writeError: true,
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e fechar' }));
+      await screen.findByText('Não foi possível salvar create-common.toml.');
+      expect(appWindow.closed()).toBe(false);
+      expect(appWindow.listeners()).toBe(1);
+      // A pergunta sai da frente do erro, que não é de valor recusado.
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByText(/^Corrija o valor de/)).toBeNull();
+      expect((await editorText()).textContent).toContain('meu = 1');
+    });
+
+    it('com o jogo aberto, resolve a config primeiro e depois pergunta sobre o jogo', async () => {
+      const user = userEvent.setup();
+      const { backend, row } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend, makeGame(row.id, 'running'));
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      // Uma pergunta de cada vez.
+      expect(screen.queryByText('Fechar o Warden com o jogo aberto?')).toBeNull();
+      await user.click(within(ask).getByRole('button', { name: 'Salvar e fechar' }));
+      await screen.findByRole('alertdialog', { name: 'Fechar o Warden com o jogo aberto?' });
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      expect(appWindow.closed()).toBe(false);
+    });
+
+    it('com o jogo aberto, descartar e desistir de fechar deixa o arquivo como está salvo', async () => {
+      const user = userEvent.setup();
+      const { backend, row } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+      });
+      const appWindow = simulateWindow(backend, makeGame(row.id, 'running'));
+      await typeAndHold(appWindow);
+      await appWindow.clickClose();
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      const game = await screen.findByRole('alertdialog', {
+        name: 'Fechar o Warden com o jogo aberto?',
+      });
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(game.isConnected).toBe(false);
+      });
+      expect(appWindow.closed()).toBe(false);
+      expect((await editorText()).textContent).not.toContain('meu = 1');
+      // Voltou a digitar: a janela volta a perguntar.
+      await typeAndHold(appWindow);
+    });
+
+    it('depois de salvar ou de sair do arquivo, a janela volta a fechar na hora', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs(`?arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+        diff: false,
+      });
+      const appWindow = simulateWindow(backend);
+      await typeAndHold(appWindow);
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => {
+        expect(appWindow.listeners()).toBe(0);
+      });
+      await typeAndHold(appWindow);
+      await user.click(screen.getByRole('treeitem', { name: /outro\.toml/ }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
+      await screen.findByRole('textbox', { name: 'Conteúdo de config/outro.toml' });
+      await waitFor(() => {
+        expect(appWindow.listeners()).toBe(0);
+      });
+      await appWindow.clickClose();
+      expect(appWindow.closed()).toBe(true);
+    });
   });
 
   it('mostra os avisos do Forge, do NeoForge, do serverconfig e do options.txt', async () => {

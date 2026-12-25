@@ -47,6 +47,10 @@ export function SaveVersionFlow({ packId, open, onOpenChange }: SaveVersionFlowP
     },
   });
   const changeOpen = (next: boolean) => {
+    // Enquanto salva, o diálogo fica aberto: se falhar, as notas continuam no formulário.
+    if (!next && save.isPending) {
+      return;
+    }
     if (!next) {
       save.reset();
     }

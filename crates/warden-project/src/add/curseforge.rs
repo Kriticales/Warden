@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use futures_util::stream::{self, StreamExt as _};
 use warden_core::CancellationToken;
 use warden_curseforge::{
     CurseforgeClient, File, FilesQuery, Mod, ModLoaderType, ProjectClass, RelationType, ReleaseType,
@@ -21,8 +22,8 @@ use warden_curseforge::{
 use warden_packwiz::{CurseForgeFile, HashFormat, Loader, Metafile};
 
 use super::{
-    AddSource, DependencyKind, SideNote, SourceDependency, SourceFile, SourceProject,
-    SourceVersion, VersionChannel,
+    AddSource, CONCURRENT_REQUESTS, DependencyKind, SideNote, SourceDependency, SourceFile,
+    SourceProject, SourceVersion, VersionChannel,
 };
 use crate::search::{PackTarget, ProjectKind, SourceId};
 use crate::side::SideChoice;
@@ -331,8 +332,14 @@ impl AddSource for CurseforgeAdd {
         }
         let mut seen = HashSet::new();
         let mut versions = Vec::new();
-        for query in queries {
-            let page = match self.client.files(mod_id, &query, Some(cancel)).await {
+        let requests: Vec<_> = queries
+            .iter()
+            .map(|query| self.client.files(mod_id, query, Some(cancel)))
+            .collect();
+        // Ao mesmo tempo, com as respostas na ordem das consultas.
+        let mut pages = stream::iter(requests).buffered(CONCURRENT_REQUESTS);
+        while let Some(page) = pages.next().await {
+            let page = match page {
                 Ok(page) => page,
                 Err(warden_curseforge::Error::ModNotFound { .. }) => return Ok(Vec::new()),
                 Err(error) => return Err(unavailable(&error)),

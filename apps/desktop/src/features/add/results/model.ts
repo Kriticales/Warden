@@ -4,7 +4,7 @@
  * (bibliotecas escondidas, o que já está no pack) e a ordem pelo nome.
  */
 import type { SearchResult } from '../../../lib/ipc/bindings';
-import { isInPack } from '../common/model';
+import { isInPack, refKey } from '../common/model';
 
 /** Lista (tabela densa) ou Cartões (grade). */
 export type ViewMode = 'lista' | 'cartoes';
@@ -63,6 +63,20 @@ export function shownItems(items: readonly SearchResult[], options: ShowOptions)
     else shown.push(item);
   }
   return { items: shown, hiddenLibraries };
+}
+
+/**
+ * Os marcados sem os projetos de `keys` (o que acabou de entrar no pack, por qualquer das fontes
+ * do resultado). Sem nada a tirar, devolve o mesmo mapa.
+ */
+export function withoutProjects(
+  selected: ReadonlyMap<string, SearchResult>,
+  keys: ReadonlySet<string>,
+): ReadonlyMap<string, SearchResult> {
+  const kept = [...selected].filter(
+    ([, result]) => !result.sources.some((ref) => keys.has(refKey(ref))),
+  );
+  return kept.length === selected.size ? selected : new Map(kept);
 }
 
 /** Ordem pelo nome, clicando no título da coluna (só o que já foi carregado). */

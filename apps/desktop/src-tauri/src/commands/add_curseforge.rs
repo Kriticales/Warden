@@ -26,21 +26,21 @@ use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_project::add::AddSource;
 use warden_project::add::curseforge::CurseforgeAdd;
 use warden_project::add::link_curseforge::{
-    CurseforgeLink, LinkError, LinkTarget, import_file_link, import_project_file,
-    parse_link, resolve_project,
+    CurseforgeLink, LinkError, LinkStage, LinkTarget, parse_link, project_file,
+    resolve_project,
 };
 use warden_project::search::curseforge::CurseforgeSearch;
 use warden_project::search::{
     ActiveSource, ProjectPreview, SearchSource, SourceFailure, SourceId, SourcePage, SourceQuery,
     SourceWarningReason,
 };
-use warden_packwiz_cli::Packwiz;
+use warden_packwiz_cli::{CurseForgeTarget, Packwiz};
 use warden_project::{ProjectErrorCode, Result as ProjectResult};
 use warden_secrets::SecretKind;
 
 use crate::commands::inventory::{pack_root, packwiz};
 use crate::error::AppError;
-use crate::operations::OperationKind;
+use crate::operations::{OperationHandle, OperationKind};
 use crate::state::AppState;
 
 /// "Ler o link da CurseForge" (cópia do pack e `packwiz curseforge add`).
@@ -65,9 +65,17 @@ fn stored_key(state: &AppState) -> Result<Option<SecretString>, AppError> {
 }
 
 /// Cliente da CurseForge com a chave dada.
-fn client(key: SecretString) -> Result<CurseforgeClient, AppError> {
+#[cfg_attr(not(test), allow(unused_variables))] // `state` só diz se há a CurseForge simulada
+fn client(state: &AppState, key: SecretString) -> Result<CurseforgeClient, AppError> {
     let http = HttpClient::new(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
         .map_err(|error| AppError::from_domain(&error))?;
+    // A CurseForge simulada dos testes (a mesma do Testar), sem o cache da sessão: o que um
+    // teste leu não aparece no outro.
+    #[cfg(test)]
+    if let Some(base) = state.tests.curseforge_base.as_deref() {
+        return CurseforgeClient::with_base_url(http, base, Some(key))
+            .map_err(|error| AppError::from_domain(&error));
+    }
     CurseforgeClient::new(http, Some(key))
         .map(|client| client.with_cache(shared_cache()))
         .map_err(|error| AppError::from_domain(&error))
@@ -149,7 +157,7 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
     if is_rejected(&key) {
         return ActiveSource::Off(SourceId::Curseforge, SourceWarningReason::KeyRejected);
     }
-    match client(key.clone()) {
+    match client(state, key.clone()) {
         Ok(client) => ActiveSource::Ready(Arc::new(Watched {
             inner: CurseforgeSearch::new(client),
             key,
@@ -168,7 +176,7 @@ pub(crate) fn ready_client(state: &AppState) -> Option<CurseforgeClient> {
     if is_rejected(&key) {
         return None;
     }
-    client(key).ok()
+    client(state, key).ok()
 }
 
 /// A CurseForge no plano e na gravação: ligada só com chave que a API não recusou.
@@ -184,7 +192,7 @@ pub(crate) fn lookup_client(state: &AppState) -> Option<CurseforgeClient> {
     if is_rejected(&key) {
         return None;
     }
-    client(key).ok()
+    client(state, key).ok()
 }
 
 fn domain(error: warden_project::Error) -> AppError {
@@ -196,6 +204,11 @@ fn domain(error: warden_project::Error) -> AppError {
 /// §17.1); em release, sempre a API oficial.
 pub(crate) fn link_packwiz(state: &AppState) -> Result<Packwiz, AppError> {
     let packwiz = packwiz(state)?;
+    // A CurseForge simulada dos testes, como em [`client`].
+    #[cfg(test)]
+    if let Some(base) = state.tests.curseforge_base.as_deref() {
+        return Ok(packwiz.with_curseforge_api(base.trim_end_matches('/')));
+    }
     #[cfg(debug_assertions)]
     if let Some(base) = std::env::var(warden_curseforge::BASE_URL_ENV)
         .ok()
@@ -211,6 +224,30 @@ fn link_error(error: LinkError) -> AppError {
         LinkError::Project(error) => domain(error),
         LinkError::Packwiz(error) => AppError::from_domain(&error),
     }
+}
+
+/// Lê o arquivo pelo packwiz numa cópia do pack. A trava só cobre a cópia: o packwiz usa a rede.
+async fn read_link(
+    state: &AppState,
+    pack_id: PackId,
+    key: &SecretString,
+    target: &CurseForgeTarget,
+    operation: &OperationHandle,
+) -> Result<LinkTarget, AppError> {
+    let packwiz = link_packwiz(state)?;
+    let copied = {
+        let _lock = state.locks.read_cancellable(pack_id, operation).await?;
+        let root = pack_root(state, pack_id)?;
+        let staging = state.paths.staging_dir(operation.id());
+        LinkStage::copy(&root, &staging, operation.token())
+            .await
+            .map_err(link_error)?
+    };
+    copied
+        .import(&packwiz, Some(key), target, operation.token())
+        .await
+        .map(|imported| imported.target())
+        .map_err(link_error)
 }
 
 /// Lê o link da CurseForge colado no campo único e diz o que ele aponta.
@@ -229,7 +266,16 @@ pub(crate) async fn curseforge_link_resolve(
     pack_id: PackId,
     url: String,
 ) -> Result<LinkTarget, AppError> {
-    let link = parse_link(&url).ok_or_else(|| {
+    resolve_impl(&state, pack_id, &url).await
+}
+
+/// O corpo de [`curseforge_link_resolve`].
+pub(crate) async fn resolve_impl(
+    state: &AppState,
+    pack_id: PackId,
+    url: &str,
+) -> Result<LinkTarget, AppError> {
+    let link = parse_link(url).ok_or_else(|| {
         domain(
             warden_project::Error::new(
                 ProjectErrorCode::InvalidInput,
@@ -238,32 +284,20 @@ pub(crate) async fn curseforge_link_resolve(
             .param("field", "link"),
         )
     })?;
-    let key = stored_key(&state)?.ok_or_else(|| {
+    let key = stored_key(state)?.ok_or_else(|| {
         AppError::from_domain(&warden_curseforge::Error::KeyMissing)
     })?;
     let operation = state.operations.start(LINK, Some(pack_id), true);
     let result = async {
         match &link {
             CurseforgeLink::Project { .. } => {
-                resolve_project(&client(key)?, &link, operation.token())
+                resolve_project(&client(state, key)?, &link, operation.token())
                     .await
                     .map_err(domain)
             }
             CurseforgeLink::File { .. } => {
-                let _lock = state.locks.read_for(pack_id, &operation).await;
-                let root = pack_root(&state, pack_id)?;
-                let staging = state.paths.staging_dir(operation.id());
-                import_file_link(
-                    &root,
-                    &staging,
-                    &link_packwiz(&state)?,
-                    Some(&key),
-                    url.trim(),
-                    operation.token(),
-                )
-                .await
-                .map(|imported| imported.target())
-                .map_err(link_error)
+                let target = CurseForgeTarget::Url(url.trim().to_owned());
+                read_link(state, pack_id, &key, &target, &operation).await
             }
         }
     }
@@ -290,26 +324,23 @@ pub(crate) async fn curseforge_link_import(
     project_id: String,
     file_id: String,
 ) -> Result<LinkTarget, AppError> {
-    let key = stored_key(&state)?.ok_or_else(|| {
+    import_impl(&state, pack_id, &project_id, &file_id).await
+}
+
+/// O corpo de [`curseforge_link_import`].
+pub(crate) async fn import_impl(
+    state: &AppState,
+    pack_id: PackId,
+    project_id: &str,
+    file_id: &str,
+) -> Result<LinkTarget, AppError> {
+    let key = stored_key(state)?.ok_or_else(|| {
         AppError::from_domain(&warden_curseforge::Error::KeyMissing)
     })?;
     let operation = state.operations.start(LINK, Some(pack_id), true);
     let result = async {
-        let _lock = state.locks.read_for(pack_id, &operation).await;
-        let root = pack_root(&state, pack_id)?;
-        let staging = state.paths.staging_dir(operation.id());
-        import_project_file(
-            &root,
-            &staging,
-            &link_packwiz(&state)?,
-            Some(&key),
-            &project_id,
-            &file_id,
-            operation.token(),
-        )
-        .await
-        .map(|imported| imported.target())
-        .map_err(link_error)
+        let target = project_file(project_id, file_id).map_err(domain)?;
+        read_link(state, pack_id, &key, &target, &operation).await
     }
     .await;
     let result = if operation.is_cancelled() {
@@ -323,6 +354,8 @@ pub(crate) async fn curseforge_link_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock_rule_tests::gate::{Answer, NetGate};
+    use crate::lock_rule_tests::support::{case_state, save_curseforge_key};
 
     #[test]
     fn a_chave_recusada_e_lembrada_sem_guardar_a_chave() {
@@ -333,5 +366,24 @@ mod tests {
         assert!(is_rejected(&key));
         assert!(!is_rejected(&other), "outra chave é tentada de novo");
         *rejected().lock().unwrap() = None;
+    }
+
+    /// Com a CurseForge simulada, o cliente vai para o endereço dela e cada estado tem o seu
+    /// cache: a resposta de um não aparece no outro.
+    #[tokio::test]
+    async fn o_cliente_usa_a_curseforge_simulada_sem_dividir_o_cache() {
+        const PATH: &str = "/v1/mods/7/description";
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["primeira", "segunda"] {
+            let gate = NetGate::start().await;
+            gate.answer("GET", PATH, Answer::json(&serde_json::json!({ "data": text })));
+            let state = case_state(&dir.path().join(text), &gate);
+            save_curseforge_key(&state);
+            for client in [ready_client(&state), lookup_client(&state)] {
+                let client = client.unwrap();
+                assert_eq!(client.base_url().as_str(), gate.url("/v1/"));
+                assert_eq!(client.description(7, None).await.unwrap(), text);
+            }
+        }
     }
 }

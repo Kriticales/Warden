@@ -7,7 +7,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { BisectRequest, BisectView, OperationEvent } from '../../lib/ipc/bindings';
 import { queryKeys } from '../../lib/ipc/keys';
@@ -20,13 +20,35 @@ import { makeReport } from '../diagnostics/diagnostics.fixtures';
 import { makeSettings } from '../settings/testing';
 import { editorBackend } from '../pack-editor/testing';
 import { useTestStore } from '../test/store';
-import { makeGame, makeSession, makeSessionView, sendOnChannel } from '../test/test.fixtures';
+import {
+  gameLine,
+  makeGame,
+  makeSession,
+  makeSessionView,
+  sendOnChannel,
+} from '../test/test.fixtures';
 import { bisectKeys, invalidateAfterBisect } from './api';
 import { item, makeCurrent, makeFound, makePlan, makeRound, makeView } from './bisect.fixtures';
 
 afterEach(() => {
   useTestStore.setState({ game: null, runs: {}, packChanged: {} });
+  vi.restoreAllMocks();
 });
+
+/** O jsdom não mede elementos, e o console virtual só monta as linhas que couberem. */
+function measureConsole() {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('console__log')) return 600;
+    return this.classList.contains('console__line') ? 20 : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('console__log') ? 1000 : 0;
+  });
+}
 
 function setup(handlers: Record<string, Handler> = {}) {
   return editorBackend({
@@ -270,6 +292,35 @@ describe('modo da busca na tela do teste', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('a trilha diz a palavra do veredito de cada rodada que não conta', async () => {
+    const { url } = setup({
+      bisect_get: () =>
+        makeView({
+          rounds: [
+            makeRound(0, { verdict: { kind: 'userSkip' } }),
+            makeRound(1, { verdict: { kind: 'environment' } }),
+            makeRound(2, {
+              verdict: { kind: 'inferred', from: 'mods/a.jar', to: 'mods/b.jar' },
+            }),
+            makeRound(3, { verdict: { kind: 'failedOther' } }),
+          ],
+          current: null,
+        }),
+    });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    const track = screen.getByRole('list', { name: 'Rodadas da busca' });
+    const words = within(track)
+      .getAllByRole('listitem')
+      .slice(0, 4)
+      .map((item) => item.querySelector('.sr-only')?.textContent.replace(/^.*: /, ''));
+    expect(words).toEqual([
+      'Não deu para testar (não conta)',
+      'Problema do Java ou do computador',
+      'Faltou uma dependência; refeita',
+      'Travou diferente (não conta)',
+    ]);
+  });
+
   it('antes da primeira rodada, diz que está criando o mundo de teste até a busca avisar o fim', async () => {
     const run = deferred<BisectView>();
     let view = makeView({ rounds: [], current: null, creatingWorld: true });
@@ -404,6 +455,12 @@ describe('modo da busca na tela do teste', () => {
         'O jogo está aberto com 71 mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
       ),
     ).toBeDefined();
+    // Fechar o jogo não apaga a pergunta; só o travamento marca a rodada sozinho.
+    expect(
+      within(panel).getByText(
+        'Se o jogo travar, a rodada é marcada sozinha. Se você fechou o jogo, é só responder aqui.',
+      ),
+    ).toBeDefined();
     const user = userEvent.setup();
     expect(within(panel).getByRole('button', { name: 'Não aconteceu' })).toBeDefined();
     expect(within(panel).getByRole('button', { name: 'Não deu para testar' })).toBeDefined();
@@ -455,6 +512,47 @@ describe('modo da busca na tela do teste', () => {
     expect(backend.callsOf('bisect_pause')).toHaveLength(1);
   });
 
+  it('continuar pelo menu ▾ depois de pausar devolve o botão de pausar', async () => {
+    let view = makeView();
+    const { backend, row, url } = setup({
+      bisect_get: () => view,
+      bisect_pause: () => null,
+      bisect_resume: () => deferred<BisectView>().promise,
+    });
+    useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Pausar depois desta rodada' }));
+    expect(await screen.findByRole('button', { name: 'Pausa pedida' })).toBeDefined();
+    // A rodada acabou e a busca pausou.
+    view = makeView({ status: 'paused', current: null });
+    act(() => {
+      useTestStore.setState({ game: null });
+    });
+    expect(await screen.findByText('Busca pausada.')).toBeDefined();
+    // Continua pelo diálogo, sem sair da tela.
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: /Encontrar o mod culpado…/,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Encontrar o mod culpado' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Continuar a busca pausada' }),
+    );
+    await waitFor(() => {
+      expect(backend.callsOf('bisect_resume')).toHaveLength(1);
+    });
+    view = makeView();
+    act(() => {
+      useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    });
+    const pause = await screen.findByRole('button', { name: 'Pausar depois desta rodada' });
+    expect(pause).toHaveProperty('disabled', false);
+    expect(screen.queryByText('A busca pausa quando esta rodada terminar.')).toBeNull();
+  });
+
   it('pausada: "Continuar a busca" continua do estado guardado', async () => {
     const { backend, url } = setup({
       bisect_get: () => makeView({ status: 'paused', current: null }),
@@ -473,6 +571,41 @@ describe('modo da busca na tela do teste', () => {
     await waitFor(() => {
       expect(backend.callsOf('bisect_resume')).toHaveLength(1);
     });
+  });
+
+  it('"Ver log" de uma busca nova não mostra o log da busca anterior', async () => {
+    measureConsole();
+    let view = makeView();
+    let text = 'log da busca anterior';
+    const { backend, row, url } = setup({
+      bisect_get: () => view,
+      bisect_round_log: () => [gameLine(text)],
+    });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    const user = userEvent.setup();
+    const openLog = () => user.click(screen.getByRole('button', { name: /log da rodada 0/i }));
+    await openLog();
+    const first = await screen.findByRole('dialog', { name: /rodada 0/ });
+    expect(await within(first).findByText('log da busca anterior')).toBeDefined();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    // Outra busca, com as rodadas numeradas de novo desde a 0.
+    view = makeView({ id: '20261018-160000-000' });
+    text = 'log da busca nova';
+    const reads = backend.callsOf('bisect_get').length;
+    act(() => {
+      useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    });
+    await waitFor(() => {
+      expect(backend.callsOf('bisect_get').length).toBeGreaterThan(reads);
+    });
+    await openLog();
+    const second = await screen.findByRole('dialog', { name: /rodada 0/ });
+    expect(await within(second).findByText('log da busca nova')).toBeDefined();
+    expect(within(second).queryByText('log da busca anterior')).toBeNull();
+    expect(backend.callsOf('bisect_round_log')).toHaveLength(2);
   });
 
   it('cancelar: confirmação, parcial e "O culpado está entre estes 7 mods"', async () => {

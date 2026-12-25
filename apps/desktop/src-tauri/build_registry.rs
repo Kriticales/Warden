@@ -192,6 +192,9 @@ pub(crate) fn discover(commands_dir: &Path) -> Result<Vec<CommandModule>, String
 }
 
 /// Texto de `commands_registry.rs`. `events_source` é o `src/events.rs` (eventos globais).
+///
+/// `COMMAND_NAMES` só existe nos testes: a tabela da regra da trava (`src/lock_rule_tests`)
+/// confere que tem uma linha para cada comando registrado.
 pub(crate) fn render(modules: &[CommandModule], events_source: &str) -> Result<String, String> {
     let global_events =
         scan_events(events_source).map_err(|error| format!("src/events.rs, {error}"))?;
@@ -210,8 +213,12 @@ pub(crate) fn render(modules: &[CommandModule], events_source: &str) -> Result<S
             let _ = writeln!(out, "        {}::{command},", module.name);
         }
     }
+    out.push_str("    ]\n}\n\n#[cfg(test)]\npub(crate) const COMMAND_NAMES: &[&str] = &[\n");
+    for command in modules.iter().flat_map(|module| &module.commands) {
+        let _ = writeln!(out, "    {command:?},");
+    }
     out.push_str(
-        "    ]\n}\n\npub(crate) fn events() -> tauri_specta::Events {\n    \
+        "];\n\npub(crate) fn events() -> tauri_specta::Events {\n    \
          tauri_specta::collect_events![\n",
     );
     for event in global_events {
@@ -359,6 +366,9 @@ pub struct PackChanged { pub a: u8 }
         let text = render(&modules, SAMPLE).unwrap();
         assert!(text.contains("#[path = \"C:/x/app.rs\"]\npub(crate) mod app;"));
         assert!(text.contains("app::app_info,"));
+        assert!(text.contains(
+            "#[cfg(test)]\npub(crate) const COMMAND_NAMES: &[&str] = &[\n    \"app_info\",\n];"
+        ));
         assert!(text.contains("crate::events::PackChanged,"));
     }
 }

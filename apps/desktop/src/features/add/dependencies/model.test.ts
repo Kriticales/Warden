@@ -280,6 +280,28 @@ describe('diálogo Adicionar itens: árvore, situação e conta', () => {
 });
 
 describe('nomes conhecidos', () => {
+  it('titlesOf monta o mapa de nomes uma vez por plano, e não a cada linha do diálogo', () => {
+    let reads = 0;
+    const base = makePlan();
+    const plan = Object.defineProperty(makePlan(), 'nodes', {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return base.nodes;
+      },
+    });
+    for (let line = 0; line < 50; line += 1) {
+      expect(titlesOf(plan, [MODMENU, 'modrinth:SEM-NOME'])).toEqual([
+        'Mod Menu',
+        'modrinth:SEM-NOME',
+      ]);
+    }
+    expect(reads).toBe(1);
+    // Outro plano (o diálogo releu) tem os seus próprios nomes.
+    const other = makePlan({ nodes: [makeNode({ title: 'Outro nome' })] });
+    expect(titlesOf(other, [MODMENU])).toEqual(['Outro nome']);
+  });
+
   it('withKnownTitles: o escolhido sem versão que veio só com o ID ganha o nome da busca', () => {
     const plan = makePlan({
       missing: [

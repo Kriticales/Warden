@@ -45,6 +45,7 @@ import { CHAVE_BOA } from './mock-server/curseforge';
 import { GEMINI_E2E_KEY } from './mock-server/gemini';
 import { storedZip } from './mock-server/jars';
 import { openOrImport } from './open-or-import';
+import { clickStable, openAddPage } from './steps';
 import { dismissToasts } from './toasts';
 import { zipEntries } from './zip';
 
@@ -215,14 +216,6 @@ async function fullText(selector: string): Promise<string> {
   return browser.execute((sel) => document.querySelector(sel)?.textContent ?? '', selector);
 }
 
-/** Clica depois de fechar os avisos e de o alvo parar de mexer. */
-async function clickStable(element: ReturnType<typeof $>): Promise<void> {
-  await dismissToasts();
-  await element.waitForClickable({ timeout: 30_000 });
-  await element.waitForStable({ timeout: 10_000 });
-  await element.click();
-}
-
 function sectionLink(name: string) {
   return $('nav[aria-label="Seções do pack"]').$(`a*=${name}`);
 }
@@ -307,8 +300,7 @@ describe('Fluxo 6: descobrir e adicionar vários mods (A-07)', () => {
       await $('tr.modrow*=Lithium').waitForDisplayed({ timeout: 30_000 });
     });
     await step('Adicionar', async () => {
-      await clickStable($('a=Adicionar'));
-      await $('h1=Adicionar ao pack').waitForDisplayed();
+      await openAddPage(pack);
       await $('h2=Populares').waitForDisplayed({ timeout: 30_000 });
       await $('h2=Atualizados recentemente').waitForDisplayed();
     });
@@ -440,8 +432,7 @@ describe('Fluxo 7: trazer mods de outro modpack (A-07)', () => {
     await step('abrir o pack e Adicionar', async () => {
       await openPackFolder(pack);
       await $('tr.modrow*=Lithium').waitForDisplayed({ timeout: 30_000 });
-      await clickStable($('a=Adicionar'));
-      await $('h1=Adicionar ao pack').waitForDisplayed();
+      await openAddPage(pack);
     });
     await step('Tipo = Modpacks', async () => {
       await $('button[role="radio"]=Modpacks').click();

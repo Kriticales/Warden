@@ -54,12 +54,16 @@ export function useItemDetails(packId: PackId, path: string | null) {
   });
 }
 
-export function useRemovalPlan(packId: PackId, paths: readonly string[] | null) {
+/**
+ * O plano de remoção dos itens. `paused` desliga a leitura e mantém o que já foi lido: durante a
+ * remoção, os caminhos do plano deixam de existir e relê-lo só daria erro.
+ */
+export function useRemovalPlan(packId: PackId, paths: readonly string[] | null, paused: boolean) {
   return useQuery({
     ...commandQuery(editorKeys.removalPlan(packId, paths ?? []), () =>
       commands.itemsRemovePlan(packId, [...(paths ?? [])]),
     ),
-    enabled: paths !== null && paths.length > 0,
+    enabled: !paused && paths !== null && paths.length > 0,
     staleTime: 0,
     gcTime: 0,
   });
@@ -84,7 +88,8 @@ export function useTestSettings(packId: PackId, enabled = true) {
 /** O que muda o inventário também muda a linha do pack (alterações não salvas). */
 function inventoryChanged(packId: PackId) {
   return {
-    invalidates: [queryKeys.packArea(packId, 'inventory'), packsKeys.row(packId), packsKeys.list],
+    announcedKeys: [queryKeys.packArea(packId, 'inventory')],
+    invalidates: [packsKeys.row(packId), packsKeys.list],
   } as const;
 }
 
@@ -92,7 +97,8 @@ export function useSetSide(packId: PackId) {
   return useCommandMutation(
     ({ paths, side }: { paths: string[]; side: SideChoice }) =>
       commands.itemsSetSide(packId, paths, side),
-    inventoryChanged(packId),
+    // O controle mostra o lado da lista: libera quando ela chega, sem esperar os detalhes (rede).
+    { ...inventoryChanged(packId), waitForInvalidation: [editorKeys.inventory(packId)] },
   );
 }
 

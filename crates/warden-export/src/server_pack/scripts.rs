@@ -9,7 +9,8 @@
 //!    não tiver `eula=true`; o Warden nunca grava o aceite no pacote);
 //! 3. pelo link: roda o packwiz-installer-bootstrap fixado com `--bootstrap-no-update` e
 //!    `-s server` (se falhar com os mods já instalados, avisa e abre com eles) e copia o
-//!    `server-overrides/` por cima (o `server.properties` só se ainda não existir);
+//!    `server-overrides/` por cima; o que o servidor muda sozinho ([`SERVER_STATE_FILES`] e o
+//!    mundo, uma pasta de primeiro nível com `level.dat`) só se ainda não existir;
 //! 4. instala o loader na primeira vez (ou quando a versão do pacote muda): o `server.jar`, o
 //!    lançador do Fabric ou o instalador do Forge/NeoForge com `--installServer`, conferindo o
 //!    SHA-1 quando a fonte publica um;
@@ -23,6 +24,17 @@ use url::Url;
 
 use super::model::{JavaRange, LoaderDownload};
 use crate::{Error, ExportErrorCode, Result};
+
+/// Arquivos da raiz que o próprio servidor muda: de `server-overrides/`, só vão se ainda não
+/// existirem, para não desfazer o que mudou desde a última abertura.
+const SERVER_STATE_FILES: [&str; 6] = [
+    "server.properties",
+    "ops.json",
+    "whitelist.json",
+    "banned-players.json",
+    "banned-ips.json",
+    "usercache.json",
+];
 
 /// Nome do bootstrap dentro do pacote.
 pub(super) const BOOTSTRAP_JAR: &str = "packwiz-installer-bootstrap.jar";
@@ -497,16 +509,30 @@ if ! "$JAVA" -jar {BOOTSTRAP_JAR} --bootstrap-no-update --bootstrap-main-jar {IN
     fi
 fi
 if [ -d server-overrides ]; then
-    (cd server-overrides && find . -type f) | while IFS= read -r ARQUIVO; do
+    # O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat) só é copiado se
+    # ainda não existir; o resto, sempre. O level.dat do mundo vai por último: se a cópia parar no
+    # meio, a próxima vez começa de novo.
+    (
+        cd server-overrides || exit 1
+        find . -type f ! \( -path './*/level.dat' ! -path './*/*/level.dat' \)
+        find . -type f -path './*/level.dat' ! -path './*/*/level.dat'
+    ) | while IFS= read -r ARQUIVO; do
         DESTINO=${{ARQUIVO#./}}
-        if [ "$DESTINO" = server.properties ] && [ -f server.properties ]; then
-            continue
-        fi
-        mkdir -p "$(dirname "$DESTINO")"
-        cp -f "server-overrides/$DESTINO" "$DESTINO"
-    done
+        PASTA=${{DESTINO%%/*}}
+        case "$DESTINO" in
+            {state})
+                if [ -f "$ARQUIVO" ]; then continue; fi
+                ;;
+            */*)
+                if [ -f "server-overrides/$PASTA/level.dat" ] && [ -f "$PASTA/level.dat" ]; then continue; fi
+                ;;
+        esac
+        mkdir -p "$(dirname "$ARQUIVO")" || exit 1
+        cp -f "server-overrides/$DESTINO" "$ARQUIVO" || exit 1
+    done || falhar "Não foi possível copiar a pasta server-overrides. Feche o servidor que ainda estiver aberto e confira se a pasta permite gravação."
 fi
-"#
+"#,
+                state = SERVER_STATE_FILES.join(" | "),
             ),
         );
     }
@@ -692,11 +718,26 @@ if not exist packwiz.json goto sem_mods
 echo AVISO: não foi possível atualizar os mods agora; o servidor abre com os mods que já estão aqui.
 :mods_ok
 if not exist "server-overrides\" goto overrides_ok
-robocopy "server-overrides" "." /E /XF server.properties /NFL /NDL /NJH /NJS /NP >nul
+rem O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat) só é copiado se
+rem ainda não existir; o resto, sempre. O level.dat do mundo vai por último: se a cópia parar no
+rem meio, a próxima vez começa de novo.
+robocopy "server-overrides" "." /XF {state} /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto sem_overrides
-if not exist server.properties if exist "server-overrides\server.properties" copy /y "server-overrides\server.properties" server.properties >nul
+for %%f in ({state}) do if not exist "%%f" if exist "server-overrides\%%f" copy /y "server-overrides\%%f" "%%f" >nul || goto sem_overrides
+for /d %%d in ("server-overrides\*") do (
+    if not exist "%%d\level.dat" (
+        robocopy "%%d" "%%~nxd" /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+        if errorlevel 8 goto sem_overrides
+    ) else if not exist "%%~nxd\level.dat" (
+        robocopy "%%d" "%%~nxd" /E /XF "%%~fd\level.dat" /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+        if errorlevel 8 goto sem_overrides
+        robocopy "%%d" "%%~nxd" level.dat /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+        if errorlevel 8 goto sem_overrides
+    )
+)
 :overrides_ok
-"#
+"#,
+                state = SERVER_STATE_FILES.join(" "),
             ),
         );
     }
@@ -838,7 +879,7 @@ echo ERRO: Não foi possível baixar os mods pelo link do pack. Confira a intern
 goto falhou
 :sem_overrides
 echo.
-echo ERRO: Não foi possível copiar a pasta server-overrides.
+echo ERRO: Não foi possível copiar a pasta server-overrides. Feche o servidor que ainda estiver aberto e confira se a pasta permite gravação.
 goto falhou
 ",
         );
@@ -955,6 +996,37 @@ mod tests {
         .unwrap();
         assert!(!scripts.start_sh.contains("bootstrap"));
         assert!(!scripts.start_bat.contains("bootstrap"));
+    }
+
+    /// Sem `/R` e `/W`, o robocopy tenta um milhão de vezes, com 30 s entre elas: um arquivo
+    /// preso deixaria a janela parada, sem mensagem.
+    #[test]
+    fn start_bat_nao_espera_para_sempre_um_arquivo_preso() {
+        let download = LoaderDownload::Fabric {
+            url: url("https://meta.fabricmc.net/x/server/jar"),
+        };
+        let link = url("https://raw.githubusercontent.com/dono/pack/main/pack.toml");
+        let bat = render(
+            &input(
+                LoaderKind::Fabric,
+                "1.20.1",
+                "0.16.5",
+                &download,
+                Some(&link),
+            ),
+            4096,
+        )
+        .unwrap()
+        .start_bat;
+        let calls: Vec<&str> = bat
+            .lines()
+            .filter(|line| line.trim_start().starts_with("robocopy "))
+            .collect();
+        assert!(!calls.is_empty());
+        for call in calls {
+            assert!(call.contains(" /R:3 /W:2 "), "{call}");
+        }
+        assert!(bat.contains("Feche o servidor que ainda estiver aberto"));
     }
 
     #[test]
@@ -1164,6 +1236,187 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Uma pasta de servidor pelo link pronta para abrir: o `start.sh` de verdade, um Java de
+    /// mentira que só responde a versão, a EULA aceita e o loader já instalado.
+    #[cfg(unix)]
+    struct LinkServer(tempfile::TempDir);
+
+    #[cfg(unix)]
+    impl LinkServer {
+        fn new(overrides: &[(&str, &str)]) -> Self {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let download = LoaderDownload::Fabric {
+                url: url("https://meta.fabricmc.net/a/server/jar"),
+            };
+            let link = url("https://raw.githubusercontent.com/dono/pack/main/pack.toml");
+            let input = input(
+                LoaderKind::Fabric,
+                "1.20.1",
+                "0.16.5",
+                &download,
+                Some(&link),
+            );
+            let server = Self(tempfile::tempdir().unwrap());
+            server.write(START_SH, &render(&input, 4096).unwrap().start_sh);
+            server.write("eula.txt", "eula=true\n");
+            server.write(LOADER_MARKER, plan(&input).unwrap().marker.as_str());
+            server.write(
+                "jdk/bin/java",
+                "#!/bin/sh\n[ \"$1\" != -version ] || echo 'openjdk version \"17.0.1\"' >&2\n",
+            );
+            std::fs::set_permissions(
+                server.0.path().join("jdk/bin/java"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            for (path, text) in overrides {
+                server.write(&format!("server-overrides/{path}"), text);
+            }
+            server
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.0.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        /// O texto do arquivo, ou `None` se ele não existe.
+        fn read(&self, path: &str) -> Option<String> {
+            std::fs::read_to_string(self.0.path().join(path)).ok()
+        }
+
+        /// Roda o `start.sh` até o fim: se deu certo e o que ele escreveu.
+        fn run(&self) -> (bool, String) {
+            let output = std::process::Command::new("sh")
+                .arg(START_SH)
+                .current_dir(self.0.path())
+                .env("JAVA_HOME", self.0.path().join("jdk"))
+                .output()
+                .unwrap();
+            let text = [output.stdout, output.stderr].concat();
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&text).into_owned(),
+            )
+        }
+
+        fn open(&self) {
+            let (ok, output) = self.run();
+            assert!(ok && output.contains("Abrindo o servidor..."), "{output}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_de_novo_repoe_as_configs_mas_nao_o_mundo_nem_as_listas() {
+        const WORLD: &str = "meu mundo 100% & cia!";
+        let level = format!("{WORLD}/level.dat");
+        let region = format!("{WORLD}/region/r.0.0.mca");
+        let server_files = [
+            level.as_str(),
+            region.as_str(),
+            "server.properties",
+            "ops.json",
+            "whitelist.json",
+            "banned-players.json",
+            "banned-ips.json",
+            "usercache.json",
+        ];
+        // O mesmo nome de uma lista dentro de config/ é config, não lista do servidor.
+        let configs = ["config/x.toml", "config/mod/ops.json"];
+        let all: Vec<(&str, &str)> = server_files
+            .into_iter()
+            .chain(configs)
+            .map(|path| (path, "do pacote"))
+            .collect();
+        let server = LinkServer::new(&all);
+
+        server.open();
+        for (path, _) in &all {
+            assert_eq!(server.read(path).as_deref(), Some("do pacote"), "{path}");
+        }
+
+        for (path, _) in &all {
+            server.write(path, "mudou no servidor");
+        }
+        let new_region = format!("{WORLD}/region/r.1.0.mca");
+        server.write(&new_region, "criada jogando");
+        server.open();
+        for path in server_files {
+            assert_eq!(
+                server.read(path).as_deref(),
+                Some("mudou no servidor"),
+                "{path}"
+            );
+        }
+        assert_eq!(server.read(&new_region).as_deref(), Some("criada jogando"));
+        for path in configs {
+            assert_eq!(server.read(path).as_deref(), Some("do pacote"), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_nao_mistura_o_mundo_do_pacote_com_o_que_ja_existe() {
+        let server = LinkServer::new(&[
+            ("world/level.dat", "do pacote"),
+            ("world/region/r.0.0.mca", "do pacote"),
+        ]);
+        server.write("world/level.dat", "do servidor");
+        server.open();
+        assert_eq!(
+            server.read("world/level.dat").as_deref(),
+            Some("do servidor")
+        );
+        assert_eq!(server.read("world/region/r.0.0.mca"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_sempre_copia_a_pasta_do_mundo_que_so_tem_datapacks() {
+        let server = LinkServer::new(&[("world/datapacks/x.zip", "do pacote")]);
+        server.write("world/level.dat", "do servidor");
+        server.write("world/datapacks/x.zip", "versão antiga");
+        server.open();
+        assert_eq!(
+            server.read("world/datapacks/x.zip").as_deref(),
+            Some("do pacote")
+        );
+        assert_eq!(
+            server.read("world/level.dat").as_deref(),
+            Some("do servidor")
+        );
+    }
+
+    /// O `level.dat` diz que o mundo está inteiro: uma cópia que parou no meio não pode deixá-lo,
+    /// senão a próxima abertura pularia o que faltou.
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_nao_abre_com_o_mundo_pela_metade_e_termina_a_copia_depois() {
+        let server = LinkServer::new(&[
+            ("world/level.dat", "do pacote"),
+            ("world/region/r.0.0.mca", "do pacote"),
+        ]);
+        // Um arquivo no lugar da pasta impede a cópia das regiões.
+        server.write("world/region", "no caminho");
+        let (ok, output) = server.run();
+        assert!(!ok, "{output}");
+        assert!(
+            output.contains("ERRO: Não foi possível copiar a pasta server-overrides."),
+            "{output}"
+        );
+        assert!(!output.contains("Abrindo o servidor..."), "{output}");
+        assert_eq!(server.read("world/level.dat"), None);
+
+        std::fs::remove_file(server.0.path().join("world/region")).unwrap();
+        server.open();
+        for path in ["world/level.dat", "world/region/r.0.0.mca"] {
+            assert_eq!(server.read(path).as_deref(), Some("do pacote"), "{path}");
         }
     }
 }

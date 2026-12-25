@@ -7,7 +7,8 @@
 //!   (`include_changelog=false`) fica marcada como incompleta e não atende quem pede a versão
 //!   avulsa (que traz as notas).
 //! - Listas de referência (loaders, versões do Minecraft, categorias): valem 24 h.
-//! - Sem rede, o cliente usa o que houver, mesmo vencido.
+//! - Sem rede, o cliente usa o que houver, mesmo vencido. Os projetos vencidos pedidos em lote
+//!   são renovados sem prender quem pediu (ADR-0130).
 //!
 //! O arquivo é dividido com o catálogo (P1-05): as tabelas desta crate têm o prefixo
 //! `modrinth_`. Cache é descartável: um arquivo corrompido é apagado e recriado. O caminho vem
@@ -179,7 +180,8 @@ impl MetadataCache {
         self.inner.path.as_deref()
     }
 
-    fn now(&self) -> i64 {
+    /// Agora, no relógio do cache (segundos Unix).
+    pub(crate) fn now(&self) -> i64 {
         (self.inner.clock)()
     }
 
@@ -507,7 +509,7 @@ fn remove_database(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn is_fresh(fetched_at: i64, now: i64, ttl: Duration) -> bool {
+pub(crate) fn is_fresh(fetched_at: i64, now: i64, ttl: Duration) -> bool {
     let ttl = i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX);
     now >= fetched_at && now - fetched_at < ttl
 }

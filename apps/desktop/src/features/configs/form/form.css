@@ -5,6 +5,12 @@
   overflow: auto;
   align-content: start;
 }
+/* O navegador não calcula nem pinta a linha fora da tela (arquivos com mais de mil opções). A
+   altura estimada vale até a linha aparecer pela primeira vez. */
+.cfg-form .cfgform__row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 80px;
+}
 .cfg-form .cfgform__desc p {
   margin: 0;
 }

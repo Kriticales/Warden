@@ -61,11 +61,17 @@ export interface ResultsViewProps {
 
 export function ResultsView(props: ResultsViewProps) {
   const [nameSort, setNameSort] = useState<NameSort>(null);
+  // Pedir outra ordem tira a ordem por nome, que fica por cima da ordem das fontes.
+  const onSort = (sort: SearchSort) => {
+    setNameSort(null);
+    props.onSort(sort);
+  };
   return props.view === 'cartoes' ? (
-    <ResultsCards {...props} />
+    <ResultsCards {...props} onSort={onSort} />
   ) : (
     <ResultsTable
       {...props}
+      onSort={onSort}
       nameSort={nameSort}
       onNameSort={() => {
         setNameSort(nextNameSort);
@@ -129,8 +135,10 @@ function ResultsTable({
 }: TableProps) {
   const { t } = useTranslation('adicionar');
   const groupCount = useGroupCount();
+  // Com a ordem por nome por cima, a das fontes não está à vista: o clique volta a ela.
+  const visibleSort = nameSort === null ? sort : null;
   const serverSort = (by: SearchSort) => {
-    onSort(sort === by ? 'relevance' : by);
+    onSort(visibleSort === by ? 'relevance' : by);
   };
   return (
     <div className="tbl" role="table" aria-label={t('resultado.tabela')}>
@@ -149,7 +157,7 @@ function ResultsTable({
         <SortHeader
           className="r"
           label={t('colunas.downloads')}
-          sort={sort === 'downloads' ? 'descending' : null}
+          sort={visibleSort === 'downloads' ? 'descending' : null}
           onClick={() => {
             serverSort('downloads');
           }}
@@ -157,7 +165,7 @@ function ResultsTable({
         <SortHeader
           className="tupd"
           label={t('colunas.atualizado')}
-          sort={sort === 'updated' ? 'descending' : null}
+          sort={visibleSort === 'updated' ? 'descending' : null}
           onClick={() => {
             serverSort('updated');
           }}

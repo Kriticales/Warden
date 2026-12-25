@@ -16,8 +16,12 @@ export const project: Record<ProjectErrorCode, string> = {
   INVALID_LOADER_VERSION: 'A versão escolhida não está disponível para esse loader e Minecraft.',
   ALREADY_REGISTERED: 'Este pack já está em Meus packs.',
   PACK_CHANGED_EXTERNALLY: 'O pack mudou fora do Warden. Atualize e tente de novo.',
+  PACK_CHANGED_MEANWHILE:
+    'O pack mudou enquanto o Warden preparava esta operação. Nada foi gravado. Confira o pack e tente de novo.',
   READ_ONLY: 'O repositório está em um estado que permite apenas leitura.',
   TRASH_CONFIRMATION: 'Digite o nome exato do pack para enviá-lo à Lixeira.',
+  TRASH_FAILED:
+    'Não foi possível mandar {{path}} para a Lixeira. O que não foi para lá continua na pasta do pack. Feche os programas que usam esses arquivos e tente de novo.',
   ITEM_NOT_FOUND: 'Este item não está mais no pack. Atualize a lista e tente de novo.',
   SEARCH_SOURCE_UNAVAILABLE:
     'Não foi possível falar com o {{source}} agora. Confira a internet e tente de novo.',

@@ -106,12 +106,23 @@ export function onlyIncluded(keys: readonly string[], included: ReadonlySet<stri
   return keys.filter((key) => included.has(key));
 }
 
-/** Os nomes dos itens do plano pelas chaves (para "Pedida por X e Y"). */
-export function titlesOf(plan: AddPlan, keys: readonly string[]): string[] {
+/** O mapa de nomes de cada plano (o plano nunca muda no lugar: outro nome, outro objeto). */
+const titlesByPlan = new WeakMap<AddPlan, ReadonlyMap<string, string>>();
+
+function titleMap(plan: AddPlan): ReadonlyMap<string, string> {
+  const known = titlesByPlan.get(plan);
+  if (known) return known;
   const byKey = new Map<string, string>(plan.nodes.map((node) => [node.key, node.title]));
   for (const installed of plan.installed) byKey.set(installed.key, installed.title);
   for (const missing of plan.missing)
     if (!byKey.has(missing.key)) byKey.set(missing.key, missing.title);
+  titlesByPlan.set(plan, byKey);
+  return byKey;
+}
+
+/** Os nomes dos itens do plano pelas chaves (para "Pedida por X e Y"). Chamada em cada linha. */
+export function titlesOf(plan: AddPlan, keys: readonly string[]): string[] {
+  const byKey = titleMap(plan);
   return keys.map((key) => byKey.get(key) ?? key);
 }
 

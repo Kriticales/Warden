@@ -5,26 +5,22 @@
 //! as inferidas que algum item do pack satisfaz, com todos os fornecedores (qualquer um
 //! basta). O grafo já trata o que o spike pediu dos descritores: no `neoforge.mods.toml`, a
 //! dependência sem `type` é obrigatória (e no `mods.toml` do Forge vale `mandatory`), e num
-//! pack NeoForge com o Sinytra Connector o `fabric.mod.json` dos mods Fabric é lido. O que
-//! falta lá e entra aqui: `fabric-api` e `fabric_api` são o mesmo mod (a Forgified Fabric API
-//! declara `fabric_api`; os mods Fabric pedem `fabric-api`), então uma dependência que o grafo
-//! deu como faltando é procurada de novo pelo id normalizado (minúsculas, `-` = `_`), nos mods
-//! de cima e nos embutidos de cada jar.
+//! pack NeoForge com o Sinytra Connector o `fabric.mod.json` dos mods Fabric é lido, com
+//! `fabric-api` e `fabric_api` como o mesmo mod (a Forgified Fabric API declara `fabric_api`;
+//! os mods Fabric pedem `fabric-api`). Como reserva, uma dependência que o grafo deu como
+//! faltando ainda é procurada aqui pelo id normalizado em **todos** os descritores de cada jar e
+//! dos embutidos, não só nos do loader do pack.
 
 use std::collections::{BTreeMap, HashSet};
 
 use crate::universe::{ItemSpec, Requirement};
 use warden_diagnostics::graph::{DependsOnState, Graph, GraphInput};
 
+pub use warden_diagnostics::graph::normalize_id;
+
 /// Ids de mods que são ferramentas do jogador (desligadas na busca, salvo suspeitas; R5A
 /// §3.5, S-R5-3 §14 item 12), além das marcadas em `.warden/project.toml`.
 pub const KNOWN_PLAYER_TOOLS: &[&str] = &["spark", "crash_assistant", "notenoughcrashes"];
-
-/// O id como o Connector compara (`fabric-api` = `fabric_api`).
-#[must_use]
-pub fn normalize_id(id: &str) -> String {
-    id.trim().to_ascii_lowercase().replace('-', "_")
-}
 
 /// Ids normalizados dos mods de cada item (o jar de cima e os embutidos, de todos os
 /// descritores: o Connector carrega mods Fabric num pack NeoForge).

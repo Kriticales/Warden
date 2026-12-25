@@ -401,6 +401,11 @@ const CHAIN_PLAN: RemovalPlan = {
       optionalUsers: ['Mod Menu'],
     },
   ],
+  recovery: [
+    { path: SODIUM.path, way: 'history' },
+    { path: 'mods/kotlin.pw.toml', way: 'trash' },
+    { path: 'mods/cloth.pw.toml', way: 'addAgain' },
+  ],
 };
 
 describe('Remover com a cadeia e as dependências sem uso (CA-T06-06)', () => {
@@ -440,7 +445,14 @@ describe('Remover com a cadeia e as dependências sem uso (CA-T06-06)', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
 
     expect(within(dialog).queryByText('mods/kotlin.pw.toml')).toBeNull();
+    expect(within(dialog).getByText(/^O item sai do pack\./)).toBeDefined();
     await user.click(kotlin);
+    // CA-T06-08: a frase passa a contar a dependência marcada.
+    expect(
+      within(dialog).getByText(
+        /ponto de segurança.* 1 arquivo que nenhuma versão salva guarda como está agora vai para a Lixeira do sistema\.$/,
+      ),
+    ).toBeDefined();
     // O arquivo da dependência marcada entra na lista do que é apagado.
     expect(within(dialog).getByText('mods/kotlin.pw.toml')).toBeDefined();
     await user.click(within(dialog).getByRole('button', { name: 'Remover 2 itens' }));

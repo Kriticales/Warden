@@ -9,7 +9,7 @@
 //!   ([`ToolRegistry::allowed`], [`ToolChoice::Required`]).
 //! - Todos os resultados de uma rodada numa só mensagem, cada um com o `id` da chamada.
 //! - Resposta final pela ferramenta `responder`. Reserva: quando o modelo responde em texto, ou
-//!   ao passar de 8 rodadas ou do teto de tokens da conversa, uma requisição sem ferramentas
+//!   ao passar de 8 rodadas ou do teto de tokens da pergunta, uma requisição sem ferramentas
 //!   ([`ToolChoice::None`]) com a resposta em JSON pelo esquema (CA-T14-18).
 //! - Novas tentativas (S-R5-4 §13), pela classificação comum ([`Failure`]): temporário
 //!   (sobrecarga, falta de conexão, tempo esgotado sem modelo mais leve) até 4 vezes com espera
@@ -26,6 +26,9 @@
 //!   mesmo modelo. A próxima pergunta volta ao modelo da conversa.
 //! - A mesma troca vale quando nenhuma requisição estoura, mas a soma das rodadas da pergunta
 //!   passa de 3 min ([`Limits::strong_model_wait`]; ADR-0074).
+//! - E vale quando a sobrecarga ou o limite por minuto do modelo da conversa continua depois das
+//!   novas tentativas, ou quando a próxima só sairia depois desses 3 min (ADR-0090). Sem modelo
+//!   mais leve, as novas tentativas vão até o fim e o erro sai como sempre.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,14 +40,15 @@ use warden_core::{CancellationToken, DomainCode, DomainError};
 use warden_http::Timer;
 
 use crate::conversation::{
-    AnswerVia, Conversation, ConversationTurn, FallbackReason, FinalAnswer, ToolStep, TurnFailure,
+    AnswerLimit, AnswerVia, Conversation, ConversationTurn, FallbackReason, FinalAnswer, ToolStep,
+    TurnFailure,
 };
 use crate::error::{Error, Result};
 use crate::evidence::check_answer;
 use crate::proposals;
 use crate::providers::{
-    ChatRequest, ChatResponse, Failure, Message, Provider, Role, SearchMode, ToolCall, ToolChoice,
-    ToolResult,
+    ChatRequest, ChatResponse, Failure, Message, Provider, Role, SearchMode, StopReason, ToolCall,
+    ToolChoice, ToolResult,
 };
 use crate::schema::{self, ROUND_LIMIT_MESSAGE, SYSTEM_PROMPT};
 use crate::tools::{
@@ -62,8 +66,9 @@ pub struct Limits {
     pub model_retries: u32,
     /// Esperas do limite por minuto por requisição.
     pub rate_waits: u32,
-    /// Teto de tokens processados por conversa (ARCHITECTURE §9.5 "Laço"): passando dele, a
-    /// pergunta vai direto para a reserva, sem mais consultas, como no estouro das rodadas.
+    /// Teto de tokens processados por pergunta (ARCHITECTURE §9.5 "Laço"; ADR-0100): passando
+    /// dele, a pergunta vai para a reserva, sem mais consultas, como no estouro das rodadas. A
+    /// pergunta seguinte conta de novo.
     pub max_tokens: u64,
     /// Quanto uma pergunta espera o modelo da conversa, somando as rodadas, antes de seguir no
     /// mais leve (ADR-0074). O tempo-limite de cada requisição não cobre a lentidão espalhada:
@@ -90,8 +95,8 @@ impl Default for Limits {
             transient_retries: 4,
             model_retries: 2,
             rate_waits: 4,
-            // Uma conversa típica processa de 10 a 100 mil (S-R5-4 §14); o teto só pega a que
-            // fugiu do normal (cerca de US$ 0,15 no Flash-Lite).
+            // Uma conversa típica processa de 10 a 100 mil (S-R5-4 §14); o teto só pega a pergunta
+            // que fugiu do normal (cerca de US$ 0,15 no Flash-Lite).
             max_tokens: 400_000,
             // As 22 conversas do Noturno que passaram entre 20/10 e 21/12/2026 levaram de 32 a
             // 144 s: 3 min não corta nenhuma delas.
@@ -172,6 +177,7 @@ pub fn now_ms() -> u64 {
 
 /// Acrescenta uma pergunta (novo turno) sem mandar nada: [`Engine::run`] manda depois.
 pub fn push_question(conversation: &mut Conversation, question: String) {
+    let tokens_before = conversation.usage.total();
     conversation.messages.push(Message::user(question.clone()));
     conversation.turns.push(ConversationTurn {
         question,
@@ -183,6 +189,7 @@ pub fn push_question(conversation: &mut Conversation, question: String) {
         fallback_reason: None,
         mode: None,
         model: None,
+        tokens_before,
     });
     conversation.updated_at_ms = now_ms();
 }
@@ -301,6 +308,23 @@ impl Engine<'_> {
         (u32::try_from(rounds).unwrap_or(u32::MAX), limit_sent)
     }
 
+    /// O limite que a última pergunta já atingiu, com `rounds` rodadas feitas. O teto de tokens
+    /// conta só o que ela processou, somando as retomadas depois de um erro (ADR-0100).
+    fn limit_reached(&self, conversation: &Conversation, rounds: u32) -> Option<AnswerLimit> {
+        let before = conversation
+            .turns
+            .last()
+            .map_or(0, |turn| turn.tokens_before);
+        let used = conversation.usage.total().saturating_sub(before);
+        if rounds >= self.limits.max_rounds {
+            Some(AnswerLimit::Rounds)
+        } else if used >= self.limits.max_tokens {
+            Some(AnswerLimit::Tokens)
+        } else {
+            None
+        }
+    }
+
     fn opened(&self, conversation: &Conversation) -> bool {
         conversation
             .turns
@@ -313,7 +337,12 @@ impl Engine<'_> {
     async fn run_turn(&self, conversation: &mut Conversation) -> Result<()> {
         let (mut rounds, mut fallback) = Self::progress(conversation);
         let mut model_retries = 0;
-        let mut round_limit = fallback;
+        // Retomada depois do aviso do limite: o motivo sai da mesma conta de antes.
+        let mut limit = if fallback {
+            self.limit_reached(conversation, rounds)
+        } else {
+            None
+        };
         // A pergunta que já trocou para o modelo mais leve (retomada depois de um erro) continua
         // nele;
         // e a do modo escolhido (ADR-0064), no modelo do modo.
@@ -334,16 +363,14 @@ impl Engine<'_> {
                 self.switch_model(conversation, &mut model, lighter, FallbackReason::Timeout)
                     .await;
             }
-            let over = rounds >= self.limits.max_rounds
-                || conversation.usage.total() >= self.limits.max_tokens;
-            if over && !fallback {
+            if !fallback && let Some(reached) = self.limit_reached(conversation, rounds) {
                 // Estourou as rodadas ou o teto de tokens: o Warden avisa e pede a resposta sem
                 // ferramentas.
                 conversation
                     .messages
                     .push(Message::user(ROUND_LIMIT_MESSAGE));
                 fallback = true;
-                round_limit = true;
+                limit = Some(reached);
             }
             let mode = if fallback {
                 Mode::Final
@@ -353,24 +380,27 @@ impl Engine<'_> {
                 }
             };
             let request = self.request(&model, &conversation.messages, mode);
-            let sent = match self.send(conversation, &request).await {
+            let sent = match self.send(conversation, &request, started).await {
                 Ok(sent) => sent,
-                Err(error @ (Error::QuotaExceeded { .. } | Error::Timeout { .. })) => {
-                    let Some(lighter) = lighter_than(conversation, &model) else {
+                Err(error) => {
+                    let (Some(reason), Some(lighter)) =
+                        (switch_reason(&error), lighter_than(conversation, &model))
+                    else {
                         return Err(error);
                     };
-                    // A cota diária do modelo acabou, ou ele não respondeu no tempo-limite: esta
-                    // pergunta segue no mais leve.
-                    let reason = if matches!(error, Error::Timeout { .. }) {
-                        FallbackReason::Timeout
-                    } else {
-                        FallbackReason::Quota
-                    };
+                    // O modelo da conversa não atende agora: esta pergunta segue no mais leve.
                     self.switch_model(conversation, &mut model, lighter, reason)
                         .await;
                     continue;
                 }
-                Err(error) => return Err(error),
+            };
+            // Uma resposta cortada ou recusada chega com cara de inteira: vale como malformada.
+            let sent = match sent {
+                Sent::Reply(reply) => match unusable(&reply, mode) {
+                    Some(reason) => Sent::Malformed(reason),
+                    None => Sent::Reply(reply),
+                },
+                malformed @ Sent::Malformed(_) => malformed,
             };
             let content = match sent {
                 Sent::Reply(reply) => reply.message,
@@ -395,21 +425,21 @@ impl Engine<'_> {
                         if calls.is_empty() && !schema::degenerate_given(&answer, proposed) =>
                     {
                         conversation.messages.push(content);
-                        self.finish(conversation, &answer, AnswerVia::Fallback, round_limit)
+                        self.finish(conversation, &answer, AnswerVia::Fallback, limit)
                             .await;
                         return Ok(());
                     }
                     _ => {
                         model_retries += 1;
                         if model_retries > self.limits.model_retries {
-                            return Err(if round_limit {
-                                Error::ToolLimit {
+                            return Err(match limit {
+                                Some(limit) => Error::ToolLimit {
+                                    limit,
                                     rounds: self.limits.max_rounds,
-                                }
-                            } else {
-                                Error::BadResponse {
+                                },
+                                None => Error::BadResponse {
                                     reason: "a resposta final não veio em JSON válido".into(),
-                                }
+                                },
                             });
                         }
                         continue;
@@ -419,7 +449,17 @@ impl Engine<'_> {
 
             if let Some(respond) = calls.iter().find(|call| call.name == RESPOND) {
                 let answer = respond.args.clone();
-                if schema::degenerate_given(&answer, proposals::made_in_last_turn(conversation)) {
+                // As propostas do mesmo lote valem, mas só com uma resposta que será aceita:
+                // a repetida não deixa cartão nem passo. A que ficar vazia mesmo com elas (resumo
+                // de reticências) nem as confere.
+                let closing = if schema::degenerate_given(&answer, true) {
+                    None
+                } else {
+                    let closing = self.close(conversation, &calls).await;
+                    let proposed = proposals::made_in_last_turn(conversation);
+                    (!schema::degenerate_given(&answer, proposed)).then_some(closing)
+                };
+                let Some((responses, steps)) = closing else {
                     model_retries += 1;
                     if model_retries > self.limits.model_retries {
                         return Err(Error::BadResponse {
@@ -427,23 +467,15 @@ impl Engine<'_> {
                         });
                     }
                     continue;
+                };
+                if let Some(turn) = conversation.turns.last_mut() {
+                    turn.steps.extend(steps);
                 }
                 // A chamada e uma resposta curta entram no histórico, para a conversa poder
                 // continuar com outra pergunta.
-                let responses: Vec<ToolResult> = calls
-                    .iter()
-                    .map(|call| {
-                        let response = if call.name == RESPOND {
-                            json!({ "ok": true })
-                        } else {
-                            error_response("não executada: a resposta final já foi dada")
-                        };
-                        tool_result(call, response)
-                    })
-                    .collect();
                 conversation.messages.push(content);
                 conversation.messages.push(Message::tool_results(responses));
-                self.finish(conversation, &answer, AnswerVia::Respond, round_limit)
+                self.finish(conversation, &answer, AnswerVia::Respond, limit)
                     .await;
                 return Ok(());
             }
@@ -482,6 +514,31 @@ impl Engine<'_> {
             rounds += 1;
             model_retries = 0;
         }
+    }
+
+    /// As respostas às chamadas da rodada que trouxe a `responder`: as propostas são conferidas e
+    /// viram cartão, com o passo de cada uma; as consultas não são feitas, porque a resposta já
+    /// não as usaria.
+    async fn close(
+        &self,
+        conversation: &mut Conversation,
+        calls: &[ToolCall],
+    ) -> (Vec<ToolResult>, Vec<ToolStep>) {
+        let mut responses = Vec::with_capacity(calls.len());
+        let mut steps = Vec::new();
+        for call in calls {
+            if proposals::is_proposal(&call.name) {
+                let (response, step) = self.execute(conversation, call).await;
+                responses.push(response);
+                steps.push(step);
+            } else if call.name == RESPOND {
+                responses.push(tool_result(call, json!({ "ok": true })));
+            } else {
+                let unused = error_response("não executada: a resposta final já foi dada");
+                responses.push(tool_result(call, unused));
+            }
+        }
+        (responses, steps)
     }
 
     /// Passa a pergunta para o modelo mais leve e guarda a troca e o motivo, para a tela avisar.
@@ -557,14 +614,15 @@ impl Engine<'_> {
         conversation: &mut Conversation,
         answer: &Value,
         via: AnswerVia,
-        round_limit: bool,
+        limit: Option<AnswerLimit>,
     ) {
         let mods = self.source.known_mods().await;
         let checked = check_answer(answer, &conversation.sent, &mods);
         if let Some(turn) = conversation.turns.last_mut() {
             turn.answer = Some(FinalAnswer {
                 via,
-                round_limit,
+                round_limit: limit.is_some(),
+                limit,
                 checked,
                 raw: answer.to_string(),
                 at_ms: now_ms(),
@@ -576,8 +634,21 @@ impl Engine<'_> {
 
     /// Manda uma requisição com as novas tentativas dos erros temporários e as esperas do
     /// limite por minuto. Devolve as respostas que o provedor leu (usáveis ou malformadas).
-    async fn send(&self, conversation: &mut Conversation, request: &ChatRequest) -> Result<Sent> {
+    /// `started` é quando a pergunta começou: com um modelo mais leve conhecido, não há nova
+    /// tentativa que só sairia depois de [`Limits::strong_model_wait`] (ADR-0090).
+    async fn send(
+        &self,
+        conversation: &mut Conversation,
+        request: &ChatRequest,
+        started: Duration,
+    ) -> Result<Sent> {
         let model = request.model.clone();
+        let has_lighter = lighter_than(conversation, &model).is_some();
+        let too_late = |wait: Duration| {
+            has_lighter
+                && (self.timer.now() + wait).saturating_sub(started)
+                    >= self.limits.strong_model_wait
+        };
         let mut transient = 0;
         let mut waits = 0;
         loop {
@@ -603,9 +674,7 @@ impl Engine<'_> {
                     conversation.usage.add(usage);
                     return Ok(Sent::Malformed(reason));
                 }
-                Err(Failure::Network(warden_http::Error::Timeout { .. }))
-                    if lighter_than(conversation, &model).is_some() =>
-                {
+                Err(Failure::Network(warden_http::Error::Timeout { .. })) if has_lighter => {
                     // Tempo-limite com um modelo mais leve conhecido: sem novas tentativas no
                     // mesmo modelo, o laço troca de modelo (D-15b).
                     return Err(Error::Timeout {
@@ -613,13 +682,20 @@ impl Engine<'_> {
                     });
                 }
                 Err(failure) if failure.is_temporary() => {
-                    if transient >= self.limits.transient_retries {
+                    let late = too_late(backoff_wait(transient + 1));
+                    if late || transient >= self.limits.transient_retries {
                         return Err(match failure {
                             Failure::Network(warden_http::Error::Timeout { .. }) => {
                                 Error::Timeout {
                                     seconds: self.provider.timeout().as_secs(),
                                 }
                             }
+                            // Conexões que caem até acabar a espera da pergunta: para o laço é
+                            // demora, e ele troca de modelo. Sem ela, é falta de internet, que
+                            // também pararia o mais leve.
+                            Failure::Network(_) if late => Error::Timeout {
+                                seconds: self.limits.strong_model_wait.as_secs(),
+                            },
                             other => other.into_error(&model),
                         });
                     }
@@ -627,28 +703,28 @@ impl Engine<'_> {
                     self.backoff(transient).await?;
                 }
                 Err(Failure::PerMinute { wait }) => {
-                    if waits >= self.limits.rate_waits {
+                    let wait = wait + Duration::from_secs(1);
+                    if waits >= self.limits.rate_waits || too_late(wait) {
                         return Err(Error::RateLimited { waits });
                     }
                     waits += 1;
                     self.observer.live(LiveStatus::WaitingPerMinute {
-                        seconds: wait.as_secs() + 1,
+                        seconds: wait.as_secs(),
                     });
-                    self.sleep(wait + Duration::from_secs(1)).await?;
+                    self.sleep(wait).await?;
                 }
                 Err(failure) => return Err(failure.into_error(&model)),
             }
         }
     }
 
-    /// Espera exponencial: 2, 4, 8, 16 s.
+    /// Espera a nova tentativa, com o aviso na tela.
     async fn backoff(&self, attempt: u32) -> Result<()> {
         self.observer.live(LiveStatus::Retrying {
             attempt,
             of: self.limits.transient_retries,
         });
-        let seconds = 1u64 << attempt.min(6);
-        self.sleep(Duration::from_secs(seconds)).await
+        self.sleep(backoff_wait(attempt)).await
     }
 
     async fn sleep(&self, duration: Duration) -> Result<()> {
@@ -656,6 +732,43 @@ impl Engine<'_> {
             () = self.cancel.cancelled() => Err(Error::Cancelled),
             () = self.timer.sleep(duration) => Ok(()),
         }
+    }
+}
+
+/// A espera antes da nova tentativa `attempt`: 2, 4, 8, 16 s.
+fn backoff_wait(attempt: u32) -> Duration {
+    Duration::from_secs(1u64 << attempt.min(6))
+}
+
+/// O motivo da troca para o mais leve quando o modelo da conversa falha com `error` (`None`: a
+/// troca não ajudaria, a pergunta para com o erro).
+fn switch_reason(error: &Error) -> Option<FallbackReason> {
+    match error {
+        Error::QuotaExceeded { .. } => Some(FallbackReason::Quota),
+        Error::Timeout { .. } => Some(FallbackReason::Timeout),
+        Error::Unavailable { .. } => Some(FallbackReason::Overloaded),
+        Error::RateLimited { .. } => Some(FallbackReason::PerMinute),
+        _ => None,
+    }
+}
+
+/// O motivo de parada que impede de usar uma resposta que veio bem formada (`None`: dá para usar).
+///
+/// Cortada pelo limite de tamanho, uma chamada pode chegar como objeto parcial válido, e o JSON da
+/// reserva, incompleto; o texto de uma rodada de ferramentas segue para a reserva de qualquer jeito.
+/// `refusal` e `schema_enforcement_failed` são da API da Anthropic, que manda não usar o conteúdo.
+/// Os outros motivos não são erro: o Gemini usa vários.
+fn unusable(reply: &ChatResponse, mode: Mode) -> Option<String> {
+    match &reply.stop {
+        StopReason::Length if mode == Mode::Final || !reply.message.calls.is_empty() => {
+            Some("resposta cortada pelo limite de tamanho".to_owned())
+        }
+        StopReason::Other(stop)
+            if matches!(stop.as_str(), "refusal" | "schema_enforcement_failed") =>
+        {
+            Some(format!("o provedor parou a resposta: {stop}"))
+        }
+        _ => None,
     }
 }
 

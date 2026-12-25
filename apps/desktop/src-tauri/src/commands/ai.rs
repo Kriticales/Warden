@@ -50,6 +50,7 @@ use warden_ai::proposals::{Proposal, ProposalState};
 use warden_ai::providers::{self, AiProvider, Message, ModelChoices, SearchMode, Provider};
 use warden_ai::tools::AiPermissions;
 use warden_core::{CancellationToken, PackId, atomic_write_private};
+use warden_diagnostics::Redactor;
 use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_launcher::outcome::Outcome;
 use warden_secrets::{SecretKind, SecretString};
@@ -108,7 +109,6 @@ pub(crate) fn app_notify(app: AppHandle) -> Notify {
 struct Preview {
     pack_id: PackId,
     symptom: AiSymptom,
-    note: Option<String>,
     provider: AiProvider,
     model: String,
     /// Como procurar na primeira pergunta (`None` no Gemini).
@@ -881,7 +881,6 @@ pub(crate) async fn preview_impl(
         Preview {
             pack_id,
             symptom: request.symptom,
-            note,
             provider,
             model,
             mode,
@@ -929,7 +928,7 @@ pub(crate) fn start_impl(
         permissions,
         preview.symptom,
         preview.initial.origin,
-        preview.note,
+        preview.initial.note,
         preview.snapshot,
     );
     conversation.fallback_model = preview.fallback_model;
@@ -1016,6 +1015,7 @@ pub(crate) async fn run_impl(
         hub: &state.ai,
         id: id.to_owned(),
     };
+    forget_last_failure(&mut conversation);
     notify(pack_id, id);
     let result = async {
         let key = conversation_key(state, conversation.provider)?;
@@ -1025,6 +1025,7 @@ pub(crate) async fn run_impl(
             .then(|| store.local_log(id).ok())
             .flatten();
         let tools = PackTools::new(state, pack_id, root, local_log).with_cancel(cancel.clone());
+        redact_questions(&mut conversation, &tools.redactor);
         let registry = registry();
         let observer = AppObserver {
             hub: &state.ai,
@@ -1078,6 +1079,14 @@ pub(crate) async fn run_impl(
     drop(guard);
     notify(pack_id, id);
     result
+}
+
+/// Tira da pergunta pendente o motivo da falha anterior: o que ela tiver depois desta tentativa
+/// é desta tentativa. No arquivo, ele só muda na próxima gravação.
+fn forget_last_failure(conversation: &mut Conversation) {
+    if let Some(turn) = conversation.turns.last_mut() {
+        turn.failure = None;
+    }
 }
 
 /// O modelo da pergunta pendente feita com um modo e ainda sem modelo (uma pergunta nova no
@@ -1145,6 +1154,30 @@ pub(crate) async fn ai_conversation_run(
     run_impl(&state, pack_id, &conversation_id, app_notify(app)).await
 }
 
+/// A redação das perguntas: a mesma do texto inicial e das ferramentas.
+fn redactor(state: &AppState) -> Redactor {
+    crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets)
+}
+
+/// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
+/// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
+/// juntas: a tela mostra o que é enviado. A primeira fica como está (é o texto do
+/// consentimento, já redigido).
+fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) {
+    for turn in conversation.turns.iter_mut().skip(1) {
+        let clean = redactor.redact_again(&turn.question);
+        if clean == turn.question {
+            continue;
+        }
+        for message in &mut conversation.messages {
+            if message.user_text() == Some(turn.question.as_str()) {
+                message.text.clone_from(&clean);
+            }
+        }
+        turn.question = clean;
+    }
+}
+
 pub(crate) fn send_impl(
     state: &AppState,
     pack_id: PackId,
@@ -1163,7 +1196,7 @@ pub(crate) fn send_impl(
     if state.ai.live(id).is_some() || pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
-    push_question(&mut conversation, text.to_owned());
+    push_question(&mut conversation, redactor(state).redact(text).text);
     let mode = mode_for(conversation.provider, mode);
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
@@ -1171,8 +1204,8 @@ pub(crate) fn send_impl(
     store.save(&conversation).map_err(|error| domain(&error))
 }
 
-/// Acrescenta uma pergunta à conversa (sem rede); a interface chama `ai_conversation_run` em
-/// seguida.
+/// Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama
+/// `ai_conversation_run` em seguida.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn ai_conversation_send(
@@ -1600,7 +1633,6 @@ pub(crate) async fn standalone_preview_impl(
         preview_id,
         StandalonePreview {
             symptom: request.symptom,
-            note,
             provider,
             model,
             mode,
@@ -1641,7 +1673,7 @@ pub(crate) fn standalone_start_impl(
         permissions,
         preview.symptom,
         preview.initial.origin,
-        preview.note,
+        preview.initial.note,
         PackSnapshot::default(),
     );
     conversation.fallback_model = preview.fallback_model;
@@ -1710,12 +1742,14 @@ pub(crate) async fn standalone_run_impl(
         hub: &state.ai,
         id: id.to_owned(),
     };
+    forget_last_failure(&mut conversation);
     notify(id);
     let result = async {
         let key = conversation_key(state, conversation.provider)?;
         resolve_turn_model(state, &mut conversation, &key).await?;
         let client = state.ai.client(conversation.provider, key)?;
         let tools = StandaloneTools::new(state, store.local_log(id).ok(), cancel.clone());
+        redact_questions(&mut conversation, tools.redactor());
         let registry = standalone_registry();
         let observer = StandaloneObserver {
             hub: &state.ai,
@@ -1795,7 +1829,7 @@ pub(crate) fn standalone_send_impl(
     if state.ai.live(id).is_some() || pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
-    push_question(&mut conversation, text.to_owned());
+    push_question(&mut conversation, redactor(state).redact(text).text);
     let mode = mode_for(conversation.provider, mode);
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
@@ -1803,7 +1837,7 @@ pub(crate) fn standalone_send_impl(
     store.save(&conversation).map_err(|error| domain(&error))
 }
 
-/// Acrescenta uma pergunta à conversa sem pack (sem rede); a interface chama
+/// Acrescenta uma pergunta à conversa sem pack, já redigida (sem rede); a interface chama
 /// `ai_standalone_run` em seguida.
 #[tauri::command]
 #[specta::specta]

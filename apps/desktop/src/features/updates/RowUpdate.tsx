@@ -38,7 +38,9 @@ export function RowUpdate({ item, update, onUpdate }: RowUpdateProps) {
         >
           {t('linha.atualizar')}
         </Button>
-        <span className="t-mono t-xs t-primary">{update.newVersion.number}</span>
+        <span className="t-mono t-xs t-primary" title={update.newVersion.number}>
+          {update.newVersion.number}
+        </span>
       </span>
     );
   }

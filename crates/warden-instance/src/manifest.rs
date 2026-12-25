@@ -82,6 +82,24 @@ pub struct ManifestEntry {
     pub expected: String,
     /// Origem.
     pub origin: EntryOrigin,
+    /// Num arquivo do próprio pack, como estava o arquivo de origem na última conferência.
+    /// `None` nos downloads e nos manifestos gravados antes deste campo existir (a próxima
+    /// materialização lê a origem e preenche).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_source: Option<PackSource>,
+}
+
+/// O arquivo do pack de onde um item foi copiado. Com o tamanho e a data iguais aos do disco,
+/// o arquivo não foi editado e não precisa ser relido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackSource {
+    /// Tamanho em bytes.
+    pub size: u64,
+    /// Data de modificação (nanossegundos desde 1970).
+    pub modified_ns: u64,
+    /// Se o conteúdo não confere com o hash do índice (editado sem `packwiz refresh`).
+    pub stale_index: bool,
 }
 
 /// O manifesto inteiro.
@@ -110,24 +128,31 @@ impl Manifest {
     /// Lê o manifesto de `state_dir`. Sem arquivo: vazio. Arquivo ilegível ou de versão mais
     /// nova: vazio, com aviso.
     pub fn load(state_dir: &Path) -> Result<Self> {
+        Ok(Self::load_existing(state_dir)?.unwrap_or_default())
+    }
+
+    /// Como [`Self::load`], mas diz quando não há manifesto legível: `None` sem o arquivo, com
+    /// ele ilegível ou de versão mais nova (com aviso nos dois últimos). Para quem não pode
+    /// confundir isso com um manifesto sem arquivos.
+    pub fn load_existing(state_dir: &Path) -> Result<Option<Self>> {
         let path = state_dir.join(MANIFEST_FILE);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(Error::io("ler", path, error)),
         };
         match serde_json::from_slice::<Self>(&bytes) {
-            Ok(manifest) if manifest.schema_version <= MANIFEST_SCHEMA => Ok(manifest),
+            Ok(manifest) if manifest.schema_version <= MANIFEST_SCHEMA => Ok(Some(manifest)),
             Ok(manifest) => {
                 tracing::warn!(
                     versao = manifest.schema_version,
                     "manifesto da instância de versão mais nova; ignorado"
                 );
-                Ok(Self::default())
+                Ok(None)
             }
             Err(error) => {
                 tracing::warn!(%error, caminho = %path.display(), "manifesto da instância ilegível; ignorado");
-                Ok(Self::default())
+                Ok(None)
             }
         }
     }
@@ -184,6 +209,7 @@ mod tests {
                 project: 1,
                 file: 2,
             },
+            pack_source: None,
         }
     }
 

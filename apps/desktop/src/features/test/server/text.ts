@@ -72,6 +72,9 @@ export function gameSideText(side: ServerSide): string {
     case 'opened':
       return t('resultado.jogoNaoEntrou');
     case 'notOpened':
-      return t('resultado.jogoNaoAbriu');
+      // A mesma condição do "Travou antes de ficar pronto" do lado do servidor.
+      return side.outcome === 'crashed' && side.readyMs === null
+        ? t('resultado.jogoNaoAbriu')
+        : t('resultado.jogoNaoAbriuFechou');
   }
 }

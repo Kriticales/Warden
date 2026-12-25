@@ -108,6 +108,7 @@ export const ia = {
       arquivoDica: '{{tamanho}}.',
       pack: 'Só o pack, sem log',
       dica: 'O texto passa pela limpeza de dados pessoais antes de ir para o Sculk.',
+      erro: 'Não foi possível ler os testes deste pack.',
     },
     nota: 'Conte o que aconteceu',
     opcional: '(opcional)',
@@ -278,6 +279,9 @@ export const ia = {
   troca: {
     quota: 'O limite diário do modelo mais forte acabou; esta resposta usou o mais leve.',
     timeout: 'O modelo mais forte demorou demais para responder; esta resposta usou o mais leve.',
+    overloaded: 'O modelo mais forte estava sobrecarregado; esta resposta usou o mais leve.',
+    perMinute:
+      'O modelo mais forte continuou no limite por minuto; esta resposta usou o mais leve.',
   },
   faltaChave: {
     texto:
@@ -294,6 +298,8 @@ export const ia = {
   },
   resposta: {
     limite: 'O Sculk chegou ao limite de consultas desta pergunta e respondeu com o que já tinha.',
+    limiteTokens:
+      'O Sculk chegou ao limite de tokens desta pergunta e respondeu com o que já tinha. Se faltou algo, faça outra pergunta: nela, ele volta a consultar.',
     semConclusao: 'O Sculk não encontrou a causa com o que consultou.',
     semConclusaoTexto:
       'Isso é uma resposta válida. A busca do culpado testa o pack por partes até achar o mod que causa o problema.',
@@ -416,6 +422,14 @@ export const ia = {
       'O modelo mais forte demorou demais para responder; {{count}} resposta usou o mais leve ({{modelo}}).',
     timeout_other:
       'O modelo mais forte demorou demais para responder; {{count}} respostas usaram o mais leve ({{modelo}}).',
+    overloaded_one:
+      'O modelo mais forte estava sobrecarregado; {{count}} resposta usou o mais leve ({{modelo}}).',
+    overloaded_other:
+      'O modelo mais forte estava sobrecarregado; {{count}} respostas usaram o mais leve ({{modelo}}).',
+    perMinute_one:
+      'O modelo mais forte continuou no limite por minuto; {{count}} resposta usou o mais leve ({{modelo}}).',
+    perMinute_other:
+      'O modelo mais forte continuou no limite por minuto; {{count}} respostas usaram o mais leve ({{modelo}}).',
     planoGratuito:
       'No plano gratuito, o Google pode usar o conteúdo enviado para melhorar os produtos dele.',
     apagar: 'Apagar esta conversa',

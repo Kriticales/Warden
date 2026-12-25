@@ -2,14 +2,22 @@
  * Pack aberto (T05), Mods (T06) e detalhes do item (T07), no app inteiro com o backend
  * simulado. Os critérios de aceite estão no nome de cada teste.
  */
+import { EditorView } from '@codemirror/view';
 import { focusManager } from '@tanstack/react-query';
+import { mockWindows } from '@tauri-apps/api/mocks';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { InventoryItem, PackRow } from '../../lib/ipc/bindings';
+import type {
+  ConfigContent,
+  Inventory,
+  InventoryItem,
+  PackRow,
+  Recovery,
+} from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError, type Handler } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { makeChangeSet, makeHistory } from '../versioning/versioning.fixtures';
@@ -259,6 +267,153 @@ describe('pack aberto (T05)', () => {
     expect(screen.queryByRole('navigation', { name: 'Seções do pack' })).toBeNull();
   });
 
+  describe('acab-30: o pack fica ilegível com uma config digitada e não salva', () => {
+    const FILE = 'config/create-common.toml';
+    const SAVED = 'maxRotationSpeed = 256\n';
+    const UNREADABLE = 'Não foi possível ler este pack';
+    const failure = () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' }));
+
+    /** Digita em Configs; `breakPack` e `fixPack` mudam o pack por fora, com o aviso do vigia. */
+    async function typeInConfigs() {
+      let broken: (() => unknown) | null = null;
+      const opened = editorBackend({
+        handlers: {
+          pack_get: () => (broken ? broken() : opened.row),
+          // Com o pack fora do ar, nada dele se relê.
+          config_tree: ({ origin }) => ({
+            available: origin === 'pack',
+            files:
+              origin === 'pack' ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }] : [],
+            truncated: false,
+          }),
+          config_read: () =>
+            broken
+              ? failure()
+              : ({
+                  path: FILE,
+                  text: SAVED,
+                  hash: 'h1',
+                  size: SAVED.length,
+                  lineEnding: 'lf',
+                  readOnly: null,
+                  modifiedAtMs: 1,
+                } satisfies ConfigContent),
+        },
+      });
+      const { backend, row, url } = opened;
+      mockWindows('main');
+      renderApp(`${url}/configs?arquivo=${FILE}`);
+      const textbox = await screen.findByRole(
+        'textbox',
+        { name: `Conteúdo de ${FILE}` },
+        { timeout: 10_000 },
+      );
+      const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor') ?? textbox);
+      act(() => {
+        view?.dispatch({ changes: { from: view.state.doc.length, insert: 'meu = 1' } });
+      });
+      expect(await screen.findByText(/ainda não salvas?/)).toBeDefined();
+      const change = (answer: typeof broken) => {
+        broken = answer;
+        return act(() =>
+          backend.emit('pack-changed', {
+            packId: row.id,
+            areas: ['meta', 'configs'],
+            external: true,
+          }),
+        );
+      };
+      return {
+        backend,
+        breakPack: (answer: () => unknown = () => ({ ...row, status: 'invalidPack' })) =>
+          change(answer),
+        fixPack: () => change(null),
+      };
+    }
+
+    /** Só o aviso está à vista e ao alcance: a moldura do pack fica escondida. */
+    function expectOnlyNotice() {
+      expect(screen.queryByRole('navigation', { name: 'Seções do pack' })).toBeNull();
+      expect(screen.queryByRole('banner', { name: 'Pack aberto' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: `Conteúdo de ${FILE}` })).toBeNull();
+      expect(document.querySelectorAll('#conteudo')).toHaveLength(1);
+      expect(screen.getByRole('main').id).toBe('conteudo');
+    }
+
+    async function expectTyped() {
+      const textbox = await screen.findByRole('textbox', { name: `Conteúdo de ${FILE}` });
+      expect(textbox.textContent).toContain('meu = 1');
+      expect(screen.getByText(/ainda não salvas?/)).toBeDefined();
+      expect(sectionMenu()).toBeDefined();
+      expect(document.querySelectorAll('#conteudo')).toHaveLength(1);
+    }
+
+    it('pack.toml ilegível: mostra o aviso e, quando o pack volta, o texto continua lá', async () => {
+      const { breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      expect(await screen.findByText(UNREADABLE)).toBeDefined();
+      expectOnlyNotice();
+      expect(await axePage(document.body)).toHaveNoViolations();
+
+      await fixPack();
+      await waitFor(() => {
+        expect(screen.queryByText(UNREADABLE)).toBeNull();
+      });
+      await expectTyped();
+    });
+
+    it('a releitura do pack falha: mostra o erro e, quando ela volta, o texto continua lá', async () => {
+      const { breakPack, fixPack } = await typeInConfigs();
+      await breakPack(failure);
+      expect(await screen.findByText('Não foi possível abrir o pack.')).toBeDefined();
+      expectOnlyNotice();
+
+      await fixPack();
+      await waitFor(() => {
+        expect(screen.queryByText('Não foi possível abrir o pack.')).toBeNull();
+      });
+      await expectTyped();
+    });
+
+    it('com o aviso na tela, fechar a janela e sair do pack ainda perguntam pelo texto', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      expect(within(closing).getByRole('button', { name: 'Salvar e fechar' })).toBeDefined();
+      await user.click(within(closing).getByRole('button', { name: 'Continuar editando' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+
+      await user.click(screen.getByRole('link', { name: 'Meus packs' }));
+      const leaving = await screen.findByRole('alertdialog');
+      await user.click(within(leaving).getByRole('button', { name: 'Continuar editando' }));
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('Ctrl+S com o aviso na tela abre as diferenças, que podem ser fechadas', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await user.keyboard('{Control>}s{/Control}');
+      const dialog = await screen.findByRole('dialog', { name: /create-common\.toml/ });
+      await user.click(within(dialog).getByRole('button', { name: 'Continuar editando' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      expect(backend.callsOf('config_write')).toHaveLength(0);
+      await fixPack();
+      await expectTyped();
+    });
+  });
+
   it('A-05: config editada por fora relê as alterações não salvas do Histórico, sem sair dele', async () => {
     let history = makeHistory({ lastVersion: '1.4.2' });
     const { backend, row } = editorBackend({
@@ -499,6 +654,7 @@ describe('Mods (T06)', () => {
             },
           ],
           orphans: [],
+          recovery: [{ path: SODIUM.path, way: 'history' }],
         }),
         items_remove: () => ['mods/sodium.pw.toml'],
       },
@@ -523,6 +679,294 @@ describe('Mods (T06)', () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
+  describe('ui-pack-editor-4: a conferência de quem depende do item', () => {
+    const NO_DEPENDENTS = 'Nenhum outro item do pack depende disso.';
+    const NOT_CHECKED = 'Não foi possível conferir se outros itens do pack dependem disso.';
+    const EMPTY_PLAN = { targets: [], dependents: [], orphans: [], recovery: [] };
+    const failure = () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' }));
+
+    async function openRemove(user: ReturnType<typeof userEvent.setup>, name: string) {
+      await user.click(screen.getByRole('checkbox', { name: `Selecionar ${name}` }));
+      await user.click(screen.getByRole('button', { name: 'Remover' }));
+      return screen.findByRole('alertdialog', { name: `Remover ${name}?` });
+    }
+
+    it('falhou: não diz que ninguém depende, oferece tentar de novo e ainda deixa remover', async () => {
+      let fail = true;
+      const { url } = editorBackend({
+        handlers: { items_remove_plan: () => (fail ? failure() : EMPTY_PLAN) },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+      expect(dialog.textContent).not.toContain(NO_DEPENDENTS);
+      expect(within(dialog).getByText(NOT_CHECKED)).toBeDefined();
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Remover Sodium' }).disabled,
+      ).toBe(false);
+
+      fail = false;
+      await user.click(retry);
+      expect(await within(dialog).findByText(NO_DEPENDENTS)).toBeDefined();
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+    });
+
+    it('não é refeita enquanto remove, e a remoção seguinte tem a sua', async () => {
+      let removed = false;
+      const removal = deferred<string[]>();
+      const reread = deferred<Inventory>();
+      const { backend, row, url } = editorBackend({
+        handlers: {
+          inventory_list: () => (removed ? reread.promise : makeInventory([SODIUM, AE2])),
+          // Como o Rust: o plano de um caminho que já saiu do pack falha.
+          items_remove_plan: ({ paths }) =>
+            removed && (paths as string[]).includes(SODIUM.path) ? failure() : EMPTY_PLAN,
+          items_remove: () => removal.promise,
+        },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      await within(dialog).findByText(NO_DEPENDENTS);
+      const reads = backend.callsOf('inventory_list').length;
+      await user.click(within(dialog).getByRole('button', { name: 'Remover Sodium' }));
+      await within(dialog).findByRole('button', { name: 'Removendo…' });
+      // O Rust apaga os arquivos, avisa que o pack mudou e só então responde.
+      removed = true;
+      await act(async () => {
+        await backend.emit('pack-changed', {
+          packId: row.id,
+          areas: ['inventory'],
+          external: false,
+        });
+        removal.resolve([SODIUM.path]);
+      });
+      // A lista já está sendo relida: o plano, da mesma área, também teria sido.
+      await waitFor(() => {
+        expect(backend.callsOf('inventory_list').length).toBeGreaterThan(reads);
+      });
+      expect(within(dialog).getByText(NO_DEPENDENTS)).toBeDefined();
+
+      await act(async () => {
+        reread.resolve(makeInventory([AE2]));
+        await reread.promise;
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+      expect(backend.callsOf('items_remove_plan')).toHaveLength(1);
+
+      const next = await openRemove(user, 'Applied Energistics 2');
+      expect(await within(next).findByText(NO_DEPENDENTS)).toBeDefined();
+      expect(backend.callsOf('items_remove_plan')).toHaveLength(2);
+    });
+
+    it('é refeita quando a remoção falha', async () => {
+      const { backend, url } = editorBackend({
+        handlers: { items_remove_plan: () => EMPTY_PLAN, items_remove: failure },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      await within(dialog).findByText(NO_DEPENDENTS);
+      await user.click(within(dialog).getByRole('button', { name: 'Remover Sodium' }));
+      expect(await within(dialog).findByRole('alert')).toBeDefined();
+      await waitFor(() => {
+        expect(backend.callsOf('items_remove_plan')).toHaveLength(2);
+      });
+    });
+  });
+
+  describe('como o item removido volta (T06, ADR-0081)', () => {
+    const HOMEMADE = makeItem({
+      key: 'path:mods/caseiro.jar',
+      path: 'mods/caseiro.jar',
+      name: 'caseiro.jar',
+      fileName: 'caseiro.jar',
+      source: 'local',
+      sideEditable: false,
+      projectId: null,
+      sourceVersionId: null,
+    });
+    const NOT_CHECKED =
+      'O que você mesmo colocou no pack e nenhuma versão salva guarda vai para a Lixeira do sistema.';
+
+    /** Como o Rust: o plano de um caminho que não está no pack falha. */
+    function planOf(paths: string[], ways: Record<string, Recovery>, inPack = paths) {
+      if (paths.some((path) => !inPack.includes(path))) {
+        return ipcError(makeAppError({ domain: 'project', code: 'ITEM_NOT_FOUND' }));
+      }
+      return {
+        targets: paths.map((path) => ({ key: path, path, name: path, files: [path] })),
+        dependents: [],
+        orphans: [],
+        recovery: paths.map((path) => ({ path, way: ways[path] })),
+      };
+    }
+
+    async function openRemove(names: string[], handlers: Record<string, Handler>) {
+      const { backend, url } = editorBackend({
+        inventory: makeInventory([SODIUM, AE2, HOMEMADE]),
+        handlers,
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      for (const name of names) {
+        await user.click(screen.getByRole('checkbox', { name: `Selecionar ${name}` }));
+      }
+      await user.click(screen.getByRole('button', { name: 'Remover' }));
+      return { backend, user, dialog: await screen.findByRole('alertdialog') };
+    }
+
+    it.each<[Recovery, string]>([
+      ['history', 'O item sai do pack. Dá para voltar atrás pelo Histórico.'],
+      [
+        'trash',
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+      ],
+      [
+        'addAgain',
+        'O item sai do pack. Nenhuma versão salva guarda este item como está agora. Para voltar atrás, adicione o item de novo.',
+      ],
+    ])('CA-T06-08: um item (%s) diz por onde volta', async (way, sentence) => {
+      const { dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: ({ paths }) => planOf(paths as string[], { [HOMEMADE.path]: way }),
+      });
+      expect(await within(dialog).findByText(sentence)).toBeDefined();
+      if (way !== 'history') expect(dialog.textContent).not.toContain('pelo Histórico');
+      expect(dialog.textContent.includes('(vai para a Lixeira)')).toBe(way === 'trash');
+    });
+
+    it('CA-T06-08: vários itens citam o ponto de segurança e quantos vão para a Lixeira', async () => {
+      const { dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        items_remove_plan: ({ paths }) =>
+          planOf(paths as string[], { [SODIUM.path]: 'addAgain', [HOMEMADE.path]: 'trash' }),
+      });
+      expect(
+        await within(dialog).findByText(
+          'Os itens saem do pack. Antes, o Warden cria um ponto de segurança: dá para voltar atrás pelo Histórico. 1 arquivo que nenhuma versão salva guarda como está agora vai para a Lixeira do sistema.',
+        ),
+      ).toBeDefined();
+      const files = within(dialog)
+        .getByText('Arquivos que saem do pack')
+        .closest('details')
+        ?.querySelectorAll('li');
+      expect([...(files ?? [])].map((file) => file.textContent)).toEqual([
+        SODIUM.path,
+        `${HOMEMADE.path} (vai para a Lixeira)`,
+      ]);
+    });
+
+    it('sem o plano, não promete o Histórico', async () => {
+      const { dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' })),
+      });
+      await within(dialog).findByRole('alert');
+      expect(within(dialog).getByText(NOT_CHECKED)).toBeDefined();
+      expect(dialog.textContent).not.toContain('pelo Histórico');
+    });
+
+    it('acab-67: a Lixeira recusou um de dois; tentar de novo manda só o que sobrou', async () => {
+      let inPack = [SODIUM, AE2, HOMEMADE];
+      const { backend, user, dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        inventory_list: () => makeInventory(inPack),
+        items_remove_plan: ({ paths }) =>
+          planOf(
+            paths as string[],
+            { [SODIUM.path]: 'history', [HOMEMADE.path]: 'trash' },
+            inPack.map((item) => item.path),
+          ),
+        items_remove: ({ paths }) => {
+          if ((paths as string[]).length === 1) {
+            inPack = [AE2];
+            return paths;
+          }
+          inPack = [AE2, HOMEMADE];
+          return ipcError(
+            makeAppError(
+              { domain: 'project', code: 'TRASH_FAILED' },
+              { params: { path: HOMEMADE.path } },
+            ),
+          );
+        },
+      });
+      await within(dialog).findByText('Arquivos que saem do pack');
+      await user.click(within(dialog).getByRole('button', { name: 'Remover 2 itens' }));
+
+      const again = await within(dialog).findByRole('button', { name: 'Remover caseiro.jar' });
+      expect(screen.getByRole('alertdialog', { name: 'Remover caseiro.jar?' })).toBe(dialog);
+      await within(dialog).findByText(/Dá para restaurar por lá\./);
+      // A única mensagem é a da Lixeira: o plano foi pedido só para o que sobrou.
+      const alerts = within(dialog).getAllByRole('alert');
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.textContent).toContain(
+        'Não foi possível mandar mods/caseiro.jar para a Lixeira.',
+      );
+      expect(backend.callsOf('items_remove_plan').map((call) => call.args.paths)).toEqual([
+        [SODIUM.path, HOMEMADE.path],
+        [HOMEMADE.path],
+      ]);
+
+      await user.click(again);
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+      expect(backend.callsOf('items_remove').map((call) => call.args.paths)).toEqual([
+        [SODIUM.path, HOMEMADE.path],
+        [HOMEMADE.path],
+      ]);
+      // O que saiu na primeira tentativa também deixa a seleção.
+      expect(screen.queryByRole('region', { name: 'Ações para os selecionados' })).toBeNull();
+    });
+
+    it('acab-67: outro erro depois de parte dos itens sair também deixa só o que sobrou', async () => {
+      let inPack = [SODIUM, AE2, HOMEMADE];
+      const { backend, user, dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        inventory_list: () => makeInventory(inPack),
+        items_remove_plan: ({ paths }) =>
+          planOf(
+            paths as string[],
+            { [SODIUM.path]: 'history', [HOMEMADE.path]: 'trash' },
+            inPack.map((item) => item.path),
+          ),
+        // A Lixeira aceitou o arquivo, mas o índice não foi atualizado e ainda o lista.
+        items_remove: () => {
+          inPack = [AE2, HOMEMADE];
+          return ipcError(makeAppError({ domain: 'project', code: 'INTERNAL' }));
+        },
+      });
+      await within(dialog).findByText('Arquivos que saem do pack');
+      await user.click(within(dialog).getByRole('button', { name: 'Remover 2 itens' }));
+
+      await user.click(await within(dialog).findByRole('button', { name: 'Remover caseiro.jar' }));
+      await waitFor(() => {
+        expect(backend.callsOf('items_remove').map((call) => call.args.paths)).toEqual([
+          [SODIUM.path, HOMEMADE.path],
+          [HOMEMADE.path],
+        ]);
+      });
+    });
+
+    it('acab-67: erro em que nada saiu mantém os itens e as dependências marcadas', async () => {
+      const { backend, user, dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: ({ paths }) => ({
+          ...planOf(paths as string[], { [HOMEMADE.path]: 'trash' }),
+          orphans: [{ key: AE2.key, path: AE2.path, name: AE2.name, optionalUsers: [] }],
+        }),
+        items_remove: () => ipcError(makeAppError({ domain: 'project', code: 'INTERNAL' })),
+      });
+      await user.click(await within(dialog).findByRole('checkbox', { name: AE2.name }));
+      await user.click(within(dialog).getByRole('button', { name: /^Remover/ }));
+
+      await within(dialog).findByRole('alert');
+      expect(backend.callsOf('items_remove')).toHaveLength(1);
+      expect(screen.getByRole('alertdialog', { name: 'Remover caseiro.jar?' })).toBe(dialog);
+      const orphan = await within(dialog).findByRole('checkbox', { name: AE2.name });
+      expect(orphan).toHaveProperty('checked', true);
     });
   });
 
@@ -695,7 +1139,7 @@ describe('detalhes do item (T07)', () => {
     await openDetails(SODIUM, {
       handlers: {
         item_details: () => makeDetails(SODIUM),
-        items_remove_plan: () => ({ targets: [], dependents: [], orphans: [] }),
+        items_remove_plan: () => ({ targets: [], dependents: [], orphans: [], recovery: [] }),
       },
     });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Remover' }));

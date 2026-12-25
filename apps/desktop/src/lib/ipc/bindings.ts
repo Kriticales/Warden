@@ -104,8 +104,8 @@ export const commands = {
 	 */
 	aiConversationRun: (packId: PackId, conversationId: string) => typedError<null, AppError>(__TAURI_INVOKE("ai_conversation_run", { packId, conversationId })),
 	/**
-	 *  Acrescenta uma pergunta à conversa (sem rede); a interface chama `ai_conversation_run` em
-	 *  seguida.
+	 *  Acrescenta uma pergunta à conversa, já redigida (sem rede); a interface chama
+	 *  `ai_conversation_run` em seguida.
 	 */
 	aiConversationSend: (packId: PackId, conversationId: string, text: string, mode: 
 /**  "Procurar rápido": o modelo estável mais econômico do provedor e menos consultas. */
@@ -144,7 +144,7 @@ export const commands = {
 	 */
 	aiStandaloneRun: (conversationId: string) => typedError<null, AppError>(__TAURI_INVOKE("ai_standalone_run", { conversationId })),
 	/**
-	 *  Acrescenta uma pergunta à conversa sem pack (sem rede); a interface chama
+	 *  Acrescenta uma pergunta à conversa sem pack, já redigida (sem rede); a interface chama
 	 *  `ai_standalone_run` em seguida.
 	 */
 	aiStandaloneSend: (conversationId: string, text: string, mode: 
@@ -655,13 +655,14 @@ export const commands = {
 	 */
 	itemsSetSide: (packId: PackId, paths: string[], side: SideChoice) => typedError<string[], AppError>(__TAURI_INVOKE("items_set_side", { packId, paths, side })),
 	/**
-	 *  O que "Remover" vai apagar, o que deixa de funcionar (a cadeia inteira, pelo grafo da D-07)
-	 *  e as dependências que ficam sem uso (diálogo de confirmação; P1-15).
+	 *  O que "Remover" vai tirar do pack e como cada item volta, o que deixa de funcionar (a cadeia
+	 *  inteira, pelo grafo da D-07) e as dependências que ficam sem uso (diálogo de confirmação;
+	 *  P1-15).
 	 */
 	itemsRemovePlan: (packId: PackId, paths: string[]) => typedError<RemovalPlan, AppError>(__TAURI_INVOKE("items_remove_plan", { packId, paths })),
 	/**
-	 *  Remove os itens (apaga o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve os
-	 *  arquivos apagados.
+	 *  Remove os itens (tira da pasta o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve
+	 *  os arquivos que saíram.
 	 */
 	itemsRemove: (packId: PackId, paths: string[]) => typedError<string[], AppError>(__TAURI_INVOKE("items_remove", { packId, paths })),
 	/**
@@ -726,7 +727,8 @@ export const commands = {
 	packTestSettingsGet: (packId: PackId) => typedError<TestSettingsView, AppError>(__TAURI_INVOKE("pack_test_settings_get", { packId })),
 	/**
 	 *  "Recriar instância de teste": apaga a instância do pack, que é refeita no próximo teste.
-	 *  Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica.
+	 *  Com `keep_worlds`, a pasta `saves/` (os mundos de teste) fica. Recusado com um teste, o
+	 *  servidor local ou a busca do culpado do pack em andamento (`app.GAME_ALREADY_RUNNING`).
 	 */
 	instanceRecreate: (packId: PackId, keepWorlds: boolean) => typedError<null, AppError>(__TAURI_INVOKE("instance_recreate", { packId, keepWorlds })),
 	/**
@@ -1336,7 +1338,7 @@ export type AiErrorCode =
 "TIMEOUT" | 
 /**  A resposta da IA veio num formato que não dá para usar, mesmo depois das novas tentativas. */
 "BAD_RESPONSE" | 
-/**  A IA passou do limite de consultas e não deu a resposta final. */
+/**  A pergunta chegou ao limite (de rodadas ou de tokens) e a IA não deu a resposta final. */
 "TOOL_LIMIT" | 
 /**  O Google pediu cobrança ou pagamento (faturamento desligado, crédito, cartão). */
 "BILLING" | 
@@ -1583,6 +1585,16 @@ export type Anchor =
 /**  A linha escolhida no modo "aparece uma mensagem no log". */
 "logLine";
 
+/**
+ *  O limite que uma pergunta atingiu antes de a IA dar a resposta final: dali em diante não há
+ *  mais consultas, só a requisição de reserva.
+ */
+export type AnswerLimit = 
+/**  As rodadas de consulta da pergunta ([`crate::engine::Limits::max_rounds`]). */
+"rounds" | 
+/**  Os tokens processados na pergunta ([`crate::engine::Limits::max_tokens`]). */
+"tokens";
+
 /**  Como a resposta final chegou. */
 export type AnswerVia = 
 /**  Pela ferramenta `responder`. */
@@ -1634,6 +1646,11 @@ export type AppErrorCode =
  *  substituídos (`params.count`, `params.files`).
  */
 "TEST_INSTANCE_CHANGED" | 
+/**
+ *  O pack mudou em todas as tentativas de baixar os arquivos dele e copiá-lo para o teste
+ *  (ADR-0078, item 11).
+ */
+"TEST_PACK_KEEPS_CHANGING" | 
 /**  O loader do pack não é aceito pelo Testar (`params.loader`). */
 "TEST_LOADER_UNSUPPORTED" | 
 /**  A sessão de teste pedida não existe mais (`params.sessionId`). */
@@ -2064,10 +2081,10 @@ export type CaptureChange =
 /**  Sumiu. */
 "removed";
 
-/**  O arquivo do pack mudou durante o teste (CA-T15-05). */
+/**  O arquivo do pack é diferente do que o teste usou no início (CA-T15-05). */
 export type CaptureConflict = {
 	/**
-	 *  O que mudou no pack desde o início do teste, por valor (formatos conhecidos; no
+	 *  O que o pack tem de diferente do início do teste, por valor (formatos conhecidos; no
 	 *  `options.txt`, as chaves).
 	 */
 	packValues: CaptureValue[],
@@ -2100,7 +2117,7 @@ export type CaptureFileView = {
 	 *  "Trazer" para conferir que o pack não mudou depois.
 	 */
 	packSha256: string | null,
-	/**  O conflito, se o arquivo também mudou no pack durante o teste. */
+	/**  O conflito, se o arquivo do pack também é diferente do início do teste. */
 	conflict: CaptureConflict | null,
 };
 
@@ -2863,8 +2880,8 @@ export type ConversationTurn = {
 	failure: TurnFailure | null,
 	/**
 	 *  O modelo mais leve que respondeu esta pergunta porque a cota diária do modelo da conversa
-	 *  acabou no meio dela, ou porque ele estourou o tempo-limite (a tela avisa; ADR-0060,
-	 *  complemento de 19/10/2026).
+	 *  acabou no meio dela, ou porque ele não atendeu ([`FallbackReason`]; a tela avisa;
+	 *  ADR-0060, complemento de 19/10/2026).
 	 */
 	fallbackModel?: string | null,
 	/**
@@ -2883,6 +2900,11 @@ export type ConversationTurn = {
 	 *  escolha por pergunta). A troca para o mais leve fica em `fallback_model`.
 	 */
 	model?: string | null,
+	/**
+	 *  Os tokens que a conversa já tinha processado quando a pergunta entrou: o teto conta só o
+	 *  que passou daqui (ADR-0100). Zero nas conversas gravadas antes deste campo.
+	 */
+	tokensBefore?: number,
 };
 
 /**  Resultado de "Copiar para defaultconfigs/". */
@@ -3641,6 +3663,8 @@ export type ExportErrorCode =
 "DESTINATION_NOT_EMPTY" | 
 /**  O destino escolhido fica dentro da pasta do pack. */
 "DESTINATION_INSIDE_PACK" | 
+/**  O pack (ou `server-overrides/`) tem um link simbólico ou junção, que o Warden não segue. */
+"LINK_IN_PACK" | 
 /**  O `packwiz refresh` mudou o pack na cópia: o índice estava desatualizado. */
 "PACK_OUT_OF_DATE" | 
 /**  O caminho tem colchetes, que o `.packwizignore` lê como padrão: excluir à mão. */
@@ -3772,7 +3796,14 @@ export type FallbackReason =
  *  O modelo da conversa demorou demais: estourou o tempo-limite numa requisição (D-15b) ou
  *  a soma das rodadas da pergunta passou de 3 min (ADR-0074).
  */
-"timeout";
+"timeout" | 
+/**
+ *  O modelo da conversa continuou sobrecarregado (500, 502, 503 ou 504) depois das novas
+ *  tentativas (ADR-0090).
+ */
+"overloaded" | 
+/**  O limite por minuto do modelo da conversa continuou depois das esperas (ADR-0090). */
+"perMinute";
 
 /**  O controle que o formulário mostra. */
 export type FieldControl = 
@@ -3907,8 +3938,13 @@ export type FileReport = {
 export type FinalAnswer = {
 	/**  Como chegou. */
 	via: AnswerVia,
-	/**  A IA estourou o limite de rodadas antes de responder. */
+	/**  A pergunta atingiu um limite antes de a IA responder ([`Self::limit`] diz qual). */
 	roundLimit: boolean,
+	/**
+	 *  O limite atingido (`None` com `round_limit`: conversa gravada antes deste campo, em que o
+	 *  motivo não ficou guardado).
+	 */
+	limit?: AnswerLimit | null,
 	/**  A resposta conferida. */
 	checked: CheckedAnswer,
 	/**  O JSON como a IA mandou. */
@@ -4852,7 +4888,10 @@ export type ImportPendingReason =
 "unknownSide" | 
 /**  Opcional no modpack: entrou opcional e marcado. */
 "optional" | 
-/**  Opcional desligado no modpack: entrou opcional e desmarcado. */
+/**
+ *  Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+ *  entrou opcional e desmarcado.
+ */
 "optionalDisabled" | 
 /**  Veio de `client-overrides/`: entrou para todos. */
 "clientOverride" | 
@@ -4925,7 +4964,10 @@ export type ImportReviewReason =
 "unknownSide" | 
 /**  Opcional no modpack: entra opcional e marcado. */
 "optional" | 
-/**  Opcional desligado no zip da CurseForge. */
+/**
+ *  Desligado na origem (opcional do zip da CurseForge ou `<arquivo>.disabled` na instância):
+ *  entra opcional e desmarcado.
+ */
 "optionalDisabled" | 
 /**  Veio de `client-overrides/`: entra para todos. */
 "clientOverride";
@@ -4976,6 +5018,11 @@ export type ImportedPack = {
 	path: string,
 	/**  Um ID de uma cópia foi substituído. */
 	copiedIdReplaced: boolean,
+	/**
+	 *  A pasta é de um pack da lista que não está mais na pasta antiga: o registro dele passou
+	 *  a apontar para ela, com o mesmo identificador.
+	 */
+	relocated: boolean,
 	/**  Linhas acrescentadas ao bloco obrigatório. */
 	requiredIgnoreAdded: string[],
 	/**  Estado somente leitura do git. */
@@ -5324,6 +5371,14 @@ page_url: string | null } |
 { kind: "unavailable" } | 
 /**  O jar vai dentro do arquivo gerado; pede a confirmação de licença. */
 { kind: "embed" };
+
+/**  Como volta um item do pack, se for removido. */
+export type ItemRecovery = {
+	/**  Caminho do item no pack. */
+	path: string,
+	/**  Como ele volta. */
+	way: Recovery,
+};
 
 /**
  *  Item envolvido num achado.
@@ -7558,10 +7613,20 @@ export type ProjectErrorCode =
 "ALREADY_REGISTERED" | 
 /**  Arquivo mudou entre planejamento e escrita. */
 "PACK_CHANGED_EXTERNALLY" | 
+/**
+ *  Algo que a operação usou mudou no pack enquanto ela consultava a internet; nada foi gravado
+ *  (ADR-0078). Parâmetro `path`, quando foi um item.
+ */
+"PACK_CHANGED_MEANWHILE" | 
 /**  Repositório está em estado somente leitura. */
 "READ_ONLY" | 
 /**  A confirmação para apagar não corresponde ao nome do pack. */
 "TRASH_CONFIRMATION" | 
+/**
+ *  A Lixeira do sistema recusou um item da limpeza ou da remoção, que continua na pasta do
+ *  pack (parâmetro `path`; ADR-0081).
+ */
+"TRASH_FAILED" | 
 /**  O item pedido não está no inventário do pack. */
 "ITEM_NOT_FOUND" | 
 /**
@@ -7958,6 +8023,15 @@ export type ReadOnlyReason =
 /**  Não é UTF-8: o texto vem com os bytes inválidos trocados, só para olhar. */
 "notUtf8";
 
+/**  Como um item removido volta para o pack. */
+export type Recovery = 
+/**  Uma versão salva guarda o arquivo como está agora: volta pelo Histórico. */
+"history" | 
+/**  A pessoa o colocou no pack e nenhuma versão salva o guarda como está: vai para a Lixeira. */
+"trash" | 
+/**  Nenhuma versão salva o guarda, mas não há o que perder: basta adicionar de novo. */
+"addAgain";
+
 /**  Tipo de uma ligação entre itens. */
 export type RelationKind = 
 /**  Obrigatória (`depends`, `required`, `mandatory`; ou relação obrigatória da API). */
@@ -8031,6 +8105,8 @@ export type RemovalPlan = {
 	dependents: Dependent[],
 	/**  Dependências que ficam sem uso e podem sair junto (P1). */
 	orphans: OrphanOffer[],
+	/**  Como volta cada item que pode sair: os alvos e depois as dependências sem uso. */
+	recovery: ItemRecovery[],
 };
 
 /**  Um item que será removido. */
@@ -8041,7 +8117,7 @@ export type RemovalTarget = {
 	path: string,
 	/**  Nome legível. */
 	name: string,
-	/**  Arquivos que serão apagados (o `.pw.toml`, ou o arquivo local). */
+	/**  Arquivos que saem da pasta (o `.pw.toml`, ou o arquivo local). */
 	files: string[],
 };
 
@@ -8771,8 +8847,8 @@ export type ServerPackOptions = {
 	/**  Memória do servidor em MB, gravada em `user_jvm_args.txt` (`-Xms` e `-Xmx`). */
 	memoryMb: number,
 	/**
-	 *  Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip (mods,
-	 *  na variante com mods dentro).
+	 *  Confirmou que pode distribuir os arquivos de terceiros que vão dentro do zip: os mods,
+	 *  na variante com mods dentro; os de `server-overrides/mods/`, nas duas.
 	 */
 	confirmThirdParty: boolean,
 };

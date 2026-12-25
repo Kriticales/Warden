@@ -4,9 +4,9 @@
  *
  * - `read`: leitura e formulários (Configurações), até 880 px.
  * - `default`: o padrão, até 1180 px.
- * - `wide`: listas e grades que aproveitam telas largas (Meus packs, Mods), até 1600 px.
- * - `full`: telas em colunas que ocupam a janela toda, sem a margem da área principal
- *   (Configs, Adicionar).
+ * - `wide`: listas e grades que aproveitam telas largas (Mods), até 1600 px.
+ * - `full`: a janela toda. Dentro do pack, sem a margem da área principal (Configs, Adicionar); em
+ *   `AppPage`, com a margem normal (Meus packs, ADR-0170).
  */
 import { cn } from '../../lib/cn';
 

@@ -788,6 +788,113 @@ async fn ca_t24_04_instancia_do_prism() {
     assert!(report.is_conforming(), "{report:?}");
 }
 
+/// `.pw.toml` como o Prism grava em `mods/.index/`: o nome do arquivo nunca leva `.disabled`.
+fn prism_index(name: &str, project: &str, filename: &str) -> String {
+    format!(
+        "filename = \"{filename}\"\nname = \"{name}\"\nside = \"both\"\n\
+         x-prismlauncher-release-type = \"release\"\n\n\
+         [download]\nhash = \"{}\"\nhash-format = \"sha512\"\nmode = \"url\"\n\
+         url = \"https://cdn.modrinth.com/data/{project}/versions/{project}V/{filename}\"\n\n\
+         [update.modrinth]\nmod-id = \"{project}\"\nversion = \"{project}V\"\n",
+        sha512(filename.as_bytes())
+    )
+}
+
+/// Os itens para revisar: caminho no pack → motivo.
+fn review_of(plan: &ImportPlan) -> BTreeMap<&str, ImportReviewReason> {
+    plan.summary
+        .review
+        .iter()
+        .map(|item| (item.path.as_str(), item.reason))
+        .collect()
+}
+
+/// Achado import-1 da revisão de 12/2026: o Prism desliga um mod trocando o nome do jar para
+/// `<nome>.disabled` e mantém o nome normal nos metadados.
+#[tokio::test]
+async fn mod_desativado_no_prism_entra_opcional_e_desligado() {
+    let temp = tempfile::tempdir().unwrap();
+    let origin = prism_instance(temp.path());
+    let game = origin.join(".minecraft");
+    for (stem, name, project) in [
+        ("desligado", "Desligado", "DESLIGAD"),
+        ("trocado", "Trocado", "TROCADOO"),
+        ("sem-jar", "Sem Jar", "SEMJARRR"),
+    ] {
+        write(
+            &game,
+            &format!("mods/.index/{stem}.pw.toml"),
+            prism_index(name, project, &format!("{stem}.jar")),
+        );
+    }
+    write(&game, "mods/desligado.jar.disabled", b"jar desligado");
+    // Um `.disabled` antigo ao lado do jar em uso não desliga o mod.
+    write(&game, "mods/trocado.jar", b"jar em uso");
+    write(&game, "mods/trocado.jar.disabled", b"jar antigo");
+    let server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&server);
+    let binary = sidecar();
+    let cli = binary.as_deref().map(|binary| packwiz(binary, temp.path()));
+    let fake = Packwiz::new(
+        PathBuf::from("x"),
+        temp.path().join("c"),
+        temp.path().join("c.toml"),
+    );
+    let tools = CurseforgeTools {
+        packwiz: cli.as_ref().unwrap_or(&fake),
+        key: None,
+        staging_parent: &temp.path().join("staging"),
+    };
+    let plan = analyze(
+        &origin,
+        &services(&modrinth, tools),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        review_of(&plan),
+        BTreeMap::from([(
+            "mods/desligado.pw.toml",
+            ImportReviewReason::OptionalDisabled
+        )])
+    );
+    // O jar que a referência cobre não aparece também como lixo; o antigo aparece.
+    let junk: Vec<&str> = plan
+        .summary
+        .excluded
+        .iter()
+        .map(|item| item.path.as_str())
+        .filter(|path| path.starts_with("mods/"))
+        .collect();
+    assert_eq!(junk, vec!["mods/trocado.jar.disabled"]);
+
+    let Some(cli) = cli else { return };
+    let registry = Registry::open(temp.path().join("dados/packs.json")).unwrap();
+    let created = apply(
+        &plan,
+        &request(temp.path(), "Com desligado"),
+        &registry,
+        &cli,
+        &NoProgress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let option = |stem: &str| {
+        let path = created.path.join(format!("mods/{stem}.pw.toml"));
+        Metafile::parse(&fs::read_to_string(path).unwrap())
+            .unwrap()
+            .value
+            .option
+    };
+    let off = option("desligado").unwrap();
+    assert!(off.optional);
+    assert!(!off.default);
+    assert_eq!(option("trocado"), None);
+    assert_eq!(option("sem-jar"), None);
+}
+
 #[tokio::test]
 async fn preferencias_entram_so_quando_a_pessoa_quer() {
     let Some(binary) = sidecar() else { return };
@@ -1380,6 +1487,82 @@ async fn instancia_do_app_da_curseforge_sem_consultar_a_curseforge() {
         assert!(excluded.contains(&path), "{path}: {excluded:?}");
     }
     assert!(cf_server.received_requests().await.unwrap().is_empty());
+}
+
+/// Achado import-1 da revisão de 12/2026, no app da CurseForge: o jar desligado fica no disco
+/// com `.disabled` no fim, em `mods/` ou em outra pasta.
+#[tokio::test]
+async fn mod_desativado_no_app_da_curseforge_entra_opcional_e_desligado() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Com Desligados");
+    let addon = |id: u64, name: &str, file: &str| {
+        json!({
+            "addonID": id, "name": name,
+            "installedFile": {
+                "id": id + 1, "fileName": file,
+                "hashes": [{"type": 1, "value": sha1(file.as_bytes())}]
+            }
+        })
+    };
+    write(
+        &root,
+        "minecraftinstance.json",
+        serde_json::to_vec(&json!({
+            "name": "Com Desligados", "gameVersion": "1.20.1",
+            "baseModLoader": {"name": "forge-47.3.0", "minecraftVersion": "1.20.1"},
+            "installedAddons": [
+                addon(100, "Desligado", "desligado.jar"),
+                addon(200, "Trocado", "trocado.jar"),
+                addon(300, "Sem Jar", "sem-jar.jar"),
+                addon(400, "Textura", "textura.zip"),
+            ]
+        }))
+        .unwrap(),
+    );
+    write(&root, "mods/desligado.jar.disabled", b"jar desligado");
+    write(&root, "mods/trocado.jar", b"jar em uso");
+    write(&root, "mods/trocado.jar.disabled", b"jar antigo");
+    write(&root, "resourcepacks/textura.zip.disabled", b"textura");
+    let server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&server);
+    let fake = Packwiz::new(
+        PathBuf::from("x"),
+        temp.path().join("c"),
+        temp.path().join("c.toml"),
+    );
+    let tools = CurseforgeTools {
+        packwiz: &fake,
+        key: None,
+        staging_parent: &temp.path().join("staging"),
+    };
+    let plan = analyze(
+        &root,
+        &services(&modrinth, tools),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        review_of(&plan),
+        BTreeMap::from([
+            (
+                "mods/desligado.pw.toml",
+                ImportReviewReason::OptionalDisabled
+            ),
+            (
+                "resourcepacks/textura.pw.toml",
+                ImportReviewReason::OptionalDisabled
+            ),
+        ])
+    );
+    let references: Vec<&str> = plan
+        .summary
+        .references
+        .iter()
+        .map(|item| item.path.as_str())
+        .collect();
+    assert!(references.contains(&"mods/trocado.pw.toml"));
+    assert!(references.contains(&"mods/sem-jar.pw.toml"));
 }
 
 // ---------- Outros hosts, CDN fora do padrão, CDN da CurseForge, licença e falhas ----------

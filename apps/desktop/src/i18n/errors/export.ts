@@ -11,6 +11,8 @@ export const exportErrors: Record<ExportErrorCode, string> = {
     'O destino escolhido já existe. Escolha uma pasta vazia ou um nome de arquivo novo. Nada foi gravado.',
   DESTINATION_INSIDE_PACK:
     'O destino fica dentro da pasta do pack. Escolha um lugar fora dela, para a exportação não entrar no próprio pack.',
+  LINK_IN_PACK:
+    'O pack tem um atalho de pasta ou arquivo (link simbólico ou junção) em {{path}}, que o Warden não segue. Troque o atalho pelos arquivos de verdade, ou tire-o do pack, e tente de novo. Nada foi gravado.',
   PACK_OUT_OF_DATE:
     'O índice do pack não confere com os arquivos da pasta: algo mudou fora do Warden. Em Mods, confira os arquivos fora do índice (Incluir no pack) e exporte de novo. Nada foi gravado.',
   EXCLUDE_NEEDS_MANUAL_RULE:
@@ -56,7 +58,7 @@ export const exportErrors: Record<ExportErrorCode, string> = {
   SERVER_PACK_NOT_PUBLISHED:
     'Para baixar os mods pelo link do pack, publique uma versão antes (Publicar versão, no Histórico) ou escolha Mods dentro do zip. Nada foi gravado.',
   SERVER_PACK_NEEDS_CONFIRMATION:
-    'Os mods iriam dentro do zip e falta a sua confirmação de que pode distribuí-los. Marque a confirmação e gere de novo. Nada foi gravado.',
+    'Há arquivos de terceiros que iriam dentro do zip e falta a sua confirmação de que pode distribuí-los. Marque a confirmação e gere de novo. Nada foi gravado.',
   SERVER_PACK_MANUAL_DOWNLOADS:
     'Estes mods da CurseForge precisam ser baixados à mão antes de gerar: {{mods}}. Gere de novo e baixe cada um pela lista que aparece. Nada foi gravado.',
   SERVER_PACK_DOWNLOAD_FAILED:

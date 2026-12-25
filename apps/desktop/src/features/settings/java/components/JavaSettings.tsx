@@ -264,6 +264,19 @@ function updateToast(report: UpdateReport, t: ReturnType<typeof useTranslation<'
   });
 }
 
+/** O que "Remover Javas sem uso" apagou; se saíram Javas e pastas incompletas, bastam os Javas. */
+function removedMessage(
+  before: JavaOverview,
+  after: JavaOverview,
+  t: ReturnType<typeof useTranslation<'java'>>['t'],
+): string {
+  const javas = before.runtimes.length - after.runtimes.length;
+  if (javas > 0) return t('resultado.removidos', { count: javas });
+  const folders = before.brokenCount - after.brokenCount;
+  if (folders > 0) return t('resultado.pastasRemovidas', { count: folders });
+  return t('resultado.nadaRemovido');
+}
+
 function JavaActions({ overview }: { overview: JavaOverview }) {
   const { t } = useTranslation('java');
   const check = useCheckJavaUpdates();
@@ -317,16 +330,8 @@ function JavaActions({ overview }: { overview: JavaOverview }) {
         confirmingLabel={t('acoes.removendo')}
         cancelLabel={t('confirmarSemUso.cancelar')}
         onConfirm={async () => {
-          const before = overview.runtimes.length;
           const after = await removeUnused.mutateAsync(undefined);
-          const removed = before - after.runtimes.length;
-          showToast({
-            kind: 'ok',
-            title:
-              removed > 0
-                ? t('resultado.removidos', { count: removed })
-                : t('resultado.nadaRemovido'),
-          });
+          showToast({ kind: 'ok', title: removedMessage(overview, after, t) });
         }}
       />
     </>

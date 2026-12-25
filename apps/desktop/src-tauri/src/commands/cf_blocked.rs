@@ -6,6 +6,10 @@
 //! copia de novo o pack (agora com os arquivos achados no cache) e continua sozinho. Cancelar
 //! o teste para a espera e o vigia.
 //!
+//! Um pack tem uma lista por vez. Quando duas operações do mesmo pack precisam de arquivos (por
+//! exemplo, testar e gerar o pacote para servidor), a segunda espera a sua vez numa fila e
+//! começa com o que a primeira já trouxe para o cache.
+//!
 //! Comandos:
 //! - `cf_blocked_list`: a lista do pack, com o estado de cada item (vazia fora da espera);
 //! - `cf_blocked_provide_file`: "Selecionar arquivo baixado…": o diálogo nativo e a conferência
@@ -26,7 +30,8 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 use tauri_specta::Event;
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
+use warden_core::lock_watch::{self, Wait};
 use warden_core::{PackId, Progress, ProgressSink as _};
 use warden_instance::{
     BlockedFile, DownloadCache, DownloadsWatch, FoundVia, ManualDownloadItem, ManualDownloads,
@@ -73,6 +78,8 @@ struct Connection {
 #[derive(Default)]
 pub(crate) struct ManualDownloadsHub {
     waiting: Mutex<HashMap<PackId, Waiting>>,
+    /// A vez de cada pack: quem a tem é o dono da lista em `waiting`.
+    turns: Mutex<HashMap<PackId, Arc<AsyncMutex<()>>>>,
     connection: Mutex<Connection>,
 }
 
@@ -93,6 +100,14 @@ fn unpoisoned<'a, T>(
 impl ManualDownloadsHub {
     fn lock(&self) -> MutexGuard<'_, HashMap<PackId, Waiting>> {
         unpoisoned(self.waiting.lock())
+    }
+
+    /// A fila do pack (quem chega primeiro é atendido primeiro).
+    fn turn_of(&self, pack_id: PackId) -> Arc<AsyncMutex<()>> {
+        let mut turns = unpoisoned(self.turns.lock());
+        // Esquece as filas que ninguém usa (só o mapa as guarda), como em `PackLocks`.
+        turns.retain(|id, turn| *id == pack_id || Arc::strong_count(turn) > 1);
+        Arc::clone(turns.entry(pack_id).or_default())
     }
 
     /// Liga o evento e a pasta Downloads observada (`None`: não observa).
@@ -193,6 +208,9 @@ impl ManualDownloadsHub {
     /// Publica a lista e espera até todos os itens estarem no cache (`Ok`) ou o teste ser
     /// cancelado (`CANCELLED`). Enquanto espera, observa a pasta Downloads. No fim, de qualquer
     /// jeito, a lista some e o vigia para.
+    ///
+    /// Com outra espera no mesmo pack, aguarda a vez antes de publicar a sua lista. A vez vale
+    /// só até o fim desta função: quem chama copia o pack de novo sem segurar a fila.
     pub(crate) async fn wait(
         self: &Arc<Self>,
         pack_id: PackId,
@@ -200,6 +218,17 @@ impl ManualDownloadsHub {
         cache: Arc<DownloadCache>,
         handle: &OperationHandle,
     ) -> Result<(), AppError> {
+        // Espera por uma pessoa: com a trava do pack na mão, o detector acusa (ADR-0078).
+        lock_watch::waiting(Wait::Network, "curseforge.manual_downloads");
+        handle.stage(STAGE_MANUAL, STAGE_MANUAL_LABEL);
+        // Declarada antes da lista e do vigia para ser solta depois deles.
+        let _turn = tokio::select! {
+            biased;
+            () = handle.token().cancelled() => {
+                return Err(AppError::cancelled().in_operation(handle.id()));
+            }
+            turn = self.turn_of(pack_id).lock_owned() => turn,
+        };
         let (changed, mut receiver) = watch::channel(0_u64);
         let list = ManualDownloads::new(blocked);
         tracing::info!(count = list.items().len(), "esperando downloads manuais da CurseForge");
@@ -216,15 +245,18 @@ impl ManualDownloadsHub {
             pack_id,
         };
         // O vigia começa antes de a lista aparecer na tela: nada que chegue depois escapa.
-        let _watch = self.watch_downloads(pack_id, cache);
+        let _watch = self.watch_downloads(pack_id, Arc::clone(&cache));
+        // Com a lista já publicada: um arquivo que entre no cache durante a procura também conta.
+        self.mark_cached(pack_id, cache).await?;
         self.emit(pack_id);
-        handle.stage(STAGE_MANUAL, STAGE_MANUAL_LABEL);
         loop {
             let (found, total, complete) = {
                 let guard = self.lock();
-                let list = guard.get(&pack_id).map(|waiting| &waiting.list);
-                let total = list.map_or(0, |list| list.items().len());
-                let missing = list.map_or(0, |list| list.waiting().len());
+                let Some(waiting) = guard.get(&pack_id) else {
+                    return Err(AppError::internal("lista de downloads manuais perdida"));
+                };
+                let total = waiting.list.items().len();
+                let missing = waiting.list.waiting().len();
                 (total - missing, total, missing == 0)
             };
             handle.progress(Progress::items(found as u64, Some(total as u64)));
@@ -244,6 +276,39 @@ impl ManualDownloadsHub {
                 }
             }
         }
+    }
+
+    /// Marca como encontrados os itens que já estão no cache: a espera anterior do pack pode ter
+    /// trazido os mesmos arquivos enquanto esta estava na fila.
+    async fn mark_cached(
+        &self,
+        pack_id: PackId,
+        cache: Arc<DownloadCache>,
+    ) -> Result<(), AppError> {
+        let waiting = self
+            .lock()
+            .get(&pack_id)
+            .map(|waiting| waiting.list.waiting())
+            .unwrap_or_default();
+        let cached = tokio::task::spawn_blocking(move || {
+            let mut cached = Vec::new();
+            for file in waiting {
+                if cache.find(&file.expected()?)?.is_some() {
+                    cached.push(file.metafile);
+                }
+            }
+            Ok::<_, warden_instance::Error>(cached)
+        })
+        .await
+        .map_err(|error| AppError::internal(format!("procura no cache interrompida: {error}")))?
+        .map_err(|error| AppError::from_domain(&error))?;
+        // Não se sabe como o arquivo chegou: `Selected` é o que a tela mostra só como "Encontrado".
+        for metafile in cached {
+            self.update(pack_id, &metafile, |list| {
+                list.mark_found(&metafile, FoundVia::Selected)
+            });
+        }
+        Ok(())
     }
 
     /// O vigia da pasta Downloads (P1), se houver pasta. Falhar ao observar não impede o
@@ -420,6 +485,7 @@ mod tests {
     use warden_packwiz::hash::hash_bytes;
 
     use super::*;
+    use crate::operations::tests::recording_registry;
     use crate::operations::{OperationKind, OperationRegistry};
 
     fn blocked(metafile: &str, file_name: &str, data: &[u8]) -> BlockedFile {
@@ -470,6 +536,56 @@ mod tests {
             handle.finish(result)
         });
         (task, token)
+    }
+
+    /// Como [`spawn_wait`], mas só volta quando a operação já está na etapa dos downloads
+    /// manuais (com outra espera no mesmo pack, vai para a fila e a lista não muda).
+    async fn start_wait(
+        hub: &Arc<ManualDownloadsHub>,
+        pack: PackId,
+        items: Vec<BlockedFile>,
+        cache: Arc<DownloadCache>,
+    ) -> (
+        tokio::task::JoinHandle<Result<(), AppError>>,
+        CancellationToken,
+    ) {
+        let (registry, seen) = recording_registry();
+        let handle = registry.start(OperationKind::new("test.start"), Some(pack), true);
+        let token = handle.token().clone();
+        let hub = Arc::clone(hub);
+        let task = tokio::spawn(async move {
+            let result = hub.wait(pack, items, cache, &handle).await;
+            handle.finish(result)
+        });
+        until(|| {
+            seen.lock().unwrap().iter().any(|snapshot| {
+                snapshot
+                    .stage
+                    .as_ref()
+                    .is_some_and(|stage| stage.id == STAGE_MANUAL)
+            })
+        })
+        .await;
+        (task, token)
+    }
+
+    /// Os metafiles da lista do pack que já foram encontrados e os que faltam.
+    fn found_and_missing(hub: &ManualDownloadsHub, pack: PackId) -> (Vec<String>, Vec<String>) {
+        let (found, missing): (Vec<_>, Vec<_>) = hub
+            .list(pack)
+            .into_iter()
+            .partition(|item| matches!(item.status, ManualDownloadStatus::Found { .. }));
+        let names = |items: Vec<ManualDownloadItem>| {
+            items.into_iter().map(|item| item.metafile).collect()
+        };
+        (names(found), names(missing))
+    }
+
+    fn assert_cancelled(result: Result<(), AppError>) {
+        assert_eq!(
+            result.unwrap_err().code,
+            crate::ErrorCode::Core(warden_core::CoreErrorCode::Cancelled)
+        );
     }
 
     async fn until(what: impl Fn() -> bool) {
@@ -551,6 +667,30 @@ mod tests {
         );
     }
 
+    /// ADR-0078: esperar a pessoa com a trava do pack na mão prende o pack pelo tempo que ela
+    /// quiser; o detector acusa.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn espera_com_a_trava_do_pack_na_mao_e_acusada() {
+        let dir = temp_dir();
+        let cache = Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
+        let (hub, _) = hub(None);
+        let pack = PackId::new();
+        let registry = OperationRegistry::new(Arc::new(|_| {}));
+        let handle = registry.start(OperationKind::new("test.start"), Some(pack), true);
+        handle.token().cancel();
+        let locks = crate::locks::PackLocks::new();
+        let _guard = locks.read(pack).await;
+        let items = vec![blocked("mods/a.pw.toml", "a.jar", b"jar a")];
+        let result = hub.wait(pack, items, cache, &handle).await;
+        handle.finish(result).unwrap_err();
+        let whats: Vec<String> = warden_core::lock_watch::violations_of(pack)
+            .into_iter()
+            .map(|violation| violation.what)
+            .collect();
+        assert_eq!(whats, ["curseforge.manual_downloads"]);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn cancelar_o_teste_para_a_espera_e_tira_a_lista() {
         let dir = temp_dir();
@@ -610,6 +750,117 @@ mod tests {
         std::fs::write(&file, b"jar a").unwrap();
         hub.provide(pack, &a.metafile, file).await.unwrap();
         task.await.unwrap().unwrap();
+    }
+
+    /// t-concorrencia-8: testar e gerar o pacote para servidor do mesmo pack ao mesmo tempo.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn duas_esperas_no_mesmo_pack_nao_se_atropelam() {
+        let dir = temp_dir();
+        let cache = Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
+        let (hub, _) = hub(None);
+        let pack = PackId::new();
+        let a = blocked("mods/a.pw.toml", "a.jar", b"jar a");
+        let b = blocked("mods/b.pw.toml", "b.jar", b"jar b");
+        let (first, cancel_first) =
+            start_wait(&hub, pack, vec![a.clone()], Arc::clone(&cache)).await;
+        until(|| !hub.list(pack).is_empty()).await;
+        let (second, _) =
+            start_wait(&hub, pack, vec![a.clone(), b.clone()], Arc::clone(&cache)).await;
+        assert_eq!(
+            found_and_missing(&hub, pack),
+            (vec![], vec![a.metafile.clone()]),
+            "a lista continua a da primeira"
+        );
+        cancel_first.cancel();
+        assert_cancelled(first.await.unwrap());
+
+        until(|| hub.list(pack).len() == 2).await;
+        assert!(!second.is_finished(), "a segunda espera os dois arquivos");
+        for (item, data) in [(&a, b"jar a"), (&b, b"jar b")] {
+            assert!(!second.is_finished());
+            let file = dir.path().join(&item.file_name);
+            std::fs::write(&file, data).unwrap();
+            hub.provide(pack, &item.metafile, file).await.unwrap();
+        }
+        second.await.unwrap().unwrap();
+        assert!(hub.list(pack).is_empty());
+    }
+
+    /// Cada operação abre o cache por conta própria: o que uma trouxe, a outra não pede de novo.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn espera_da_fila_ja_comeca_com_o_que_a_anterior_trouxe() {
+        let dir = temp_dir();
+        let open = || Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
+        let (hub, _) = hub(None);
+        let pack = PackId::new();
+        let a = blocked("mods/a.pw.toml", "a.jar", b"jar a");
+        let b = blocked("mods/b.pw.toml", "b.jar", b"jar b");
+        let (first, _) = start_wait(&hub, pack, vec![a.clone()], open()).await;
+        until(|| !hub.list(pack).is_empty()).await;
+        let (second, _) = start_wait(&hub, pack, vec![a.clone(), b.clone()], open()).await;
+
+        let file_a = dir.path().join("a.jar");
+        std::fs::write(&file_a, b"jar a").unwrap();
+        hub.provide(pack, &a.metafile, file_a).await.unwrap();
+        first.await.unwrap().unwrap();
+
+        let expected = (vec![a.metafile.clone()], vec![b.metafile.clone()]);
+        until(|| found_and_missing(&hub, pack) == expected).await;
+        assert!(!second.is_finished(), "falta o b");
+        let (third, _) = start_wait(&hub, pack, vec![b.clone()], open()).await;
+
+        // Com o b no cache, a terceira não tem mais nada para pedir.
+        let file_b = dir.path().join("b.jar");
+        std::fs::write(&file_b, b"jar b").unwrap();
+        hub.provide(pack, &b.metafile, file_b).await.unwrap();
+        second.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(15), third)
+            .await
+            .expect("a terceira terminou sozinha")
+            .unwrap()
+            .unwrap();
+        assert!(hub.list(pack).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelar_na_fila_nao_mexe_na_espera_da_frente() {
+        let dir = temp_dir();
+        let cache = Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
+        let (hub, _) = hub(None);
+        let pack = PackId::new();
+        let a = blocked("mods/a.pw.toml", "a.jar", b"jar a");
+        let b = blocked("mods/b.pw.toml", "b.jar", b"jar b");
+        let (first, _) = start_wait(&hub, pack, vec![a.clone()], Arc::clone(&cache)).await;
+        until(|| !hub.list(pack).is_empty()).await;
+        let (second, cancel_second) =
+            start_wait(&hub, pack, vec![b.clone()], Arc::clone(&cache)).await;
+        cancel_second.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(15), second)
+            .await
+            .expect("cancelar não espera a vez")
+            .unwrap();
+        assert_cancelled(result);
+        assert_eq!(
+            found_and_missing(&hub, pack),
+            (vec![], vec![a.metafile.clone()])
+        );
+
+        let file = dir.path().join("a.jar");
+        std::fs::write(&file, b"jar a").unwrap();
+        hub.provide(pack, &a.metafile, file).await.unwrap();
+        first.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn filas_de_packs_sem_espera_nao_se_acumulam() {
+        let (hub, _) = hub(None);
+        let busy = PackId::new();
+        let in_use = hub.turn_of(busy);
+        for _ in 0..5 {
+            hub.turn_of(PackId::new());
+        }
+        assert!(Arc::ptr_eq(&in_use, &hub.turn_of(busy)));
+        assert_eq!(hub.turns.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

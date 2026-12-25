@@ -131,6 +131,7 @@ Regras:
 - **Testes de interface** cobrem para cada tela os estados vazio, carregando, erro e sucesso, e passam no `axe` sem violações sérias.
 - **E2E** cobre pelo menos o caminho feliz de cada fluxo P0 e um caminho de erro, pela interface real (clique, digitação), sem chamar comandos diretamente.
 - **Guarda de contrato:** teste que lista os comandos registrados no Rust e verifica que cada um é usado por algum código em `src/features/` (equivalente ao `ipcConsumerGuard` de R4); a lista de exceções só pode diminuir.
+- **Regra da trava (ADR-0078):** todo comando novo ganha uma linha na tabela de `apps/desktop/src-tauri/src/lock_rule_tests/` que diz como ele prova que não segura o pack durante a rede; sem a linha, o teste da tabela reprova.
 - **Algoritmos com executor simulado (D4):** a busca do culpado e a nota de saúde são funções puras testadas com executores e dados simulados e com `proptest` (nenhum prefixo sem dependências; um achado a mais nunca aumenta a nota).
 - **Nunca malware real (1.2):** nenhum arquivo malicioso real entra no repositório, em fixtures ou em caches de teste. Os sinais são provados com jars sintéticos que reproduzem só o padrão (constantes e instruções), sem código que funcione; os hashes de arquivos maliciosos conhecidos entram como dados, sem o arquivo.
 - **Nada de jogo, servidor ou IA de verdade para provar a interface:** E2E usam processos Java de teste que imitam o jogo e o servidor (imprimem os marcadores, travam, criam filhos) e servidores HTTP simulados.

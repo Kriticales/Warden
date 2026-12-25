@@ -189,10 +189,14 @@ describe('Pack aberto: cabeçalho, Mods, detalhes e informações (P1-08)', () =
 
   it('versão legível pelo cache do Modrinth e pelo arquivo; nunca um ID (CA-T06-02)', async () => {
     // Sodium: número da versão das respostas gravadas do Modrinth.
-    await expect(modRow('Sodium')).toHaveText(expect.stringContaining('mc1.21.1-0.8.13-fabric'));
+    // A versão corta com reticências, e o WebKitGTK não devolve esse texto no `getText()`.
+    await expect(modRow('Sodium')).toHaveElementProperty(
+      'textContent',
+      expect.stringContaining('mc1.21.1-0.8.13-fabric'),
+    );
     await expect(modRow('Jade')).toHaveText(expect.stringContaining('CurseForge'));
     await expect(modRow('Text Placeholder API')).toHaveText(expect.stringContaining('Link direto'));
-    const text = await $('main').getText();
+    const text = await fullText('main');
     for (const id of ['SMxNOGZ6', 'AANobbMI', '8591528', '324717']) {
       expect(text).not.toContain(id);
     }

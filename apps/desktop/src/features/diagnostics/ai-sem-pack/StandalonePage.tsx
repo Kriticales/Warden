@@ -39,7 +39,7 @@ import { KEYS_PAGE } from '../../settings/pages';
 import { useAiSettings } from '../ai/api';
 import { ConversationList } from '../ai/ConversationList';
 import { ChipRadios, ModeField, SymptomChips } from '../ai/NewConversation';
-import { ChatColumn, ChatHead } from '../ai/SculkPage';
+import { ChatColumn, ChatHead, SculkHead } from '../ai/SculkPage';
 import {
   useChooseStandaloneLog,
   useDeleteStandalone,
@@ -129,21 +129,21 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
   }
   return (
     <AppPage back={{ to: '/', label: t('pagina.voltar') }} where={t('pagina.titulo')}>
-      <div className="sculk sculk--app" data-testid="analisar-log">
-        {/* O título da página, para o leitor de tela (a barra de cima já mostra onde se está). */}
-        <h1 className="sr-only">{t('pagina.titulo')}</h1>
-        <ConversationList
-          conversations={list}
-          selectedId={conversationId}
-          onNew={goNew}
-          renderLink={(id, props) => (
-            <Link to="/analisar-log/$conversaId" params={{ conversaId: id }} {...props} />
-          )}
-          provider={provider}
-          keyConfigured={settings.data?.keyConfigured ?? false}
-          empty={{ title: t('conversas.vazio'), hint: t('conversas.onde') }}
-        />
-        {main}
+      <div className="sculk" data-testid="analisar-log">
+        <SculkHead title={t('pagina.titulo')} sub={t('pagina.sub')} onNew={goNew} />
+        <div className="sculk__cols">
+          <ConversationList
+            conversations={list}
+            selectedId={conversationId}
+            renderLink={(id, props) => (
+              <Link to="/analisar-log/$conversaId" params={{ conversaId: id }} {...props} />
+            )}
+            provider={provider}
+            keyConfigured={settings.data?.keyConfigured ?? false}
+            empty={{ title: t('conversas.vazio'), hint: t('conversas.onde') }}
+          />
+          {main}
+        </div>
       </div>
     </AppPage>
   );
@@ -292,13 +292,11 @@ function NewAnalysis({
     <form
       className="newconv"
       noValidate
-      aria-labelledby={`${ids}-titulo`}
+      aria-label={t('nova.titulo')}
       onSubmit={(event) => {
         event.preventDefault();
       }}
     >
-      <h3 id={`${ids}-titulo`}>{t('nova.titulo')}</h3>
-      <p className="newconv__sub">{t('pagina.sub')}</p>
       <div className="fgroup">
         <span className="flabel" id={`${ids}-sintoma`}>
           {ti('nova.sintoma')}

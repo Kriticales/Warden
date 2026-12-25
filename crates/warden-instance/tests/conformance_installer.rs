@@ -6,7 +6,8 @@
 //! mesmo pack em pastas separadas, e as árvores precisam ser idênticas, arquivo a arquivo e
 //! pasta a pasta (ignorando o `packwiz.json` do instalador; o estado do Warden fica fora do
 //! `gameDir`). Entre os passos, o mesmo "jogo" mexe nas duas pastas (mundo criado, arquivo
-//! preservado editado ou apagado).
+//! preservado editado ou apagado). O Warden instala duas vezes, em instâncias e caches separados:
+//! com `materialize` e com o par `materialize_cached` e `fetch_missing` (ADR-0078).
 //!
 //! O instalador, sem janela, liga **todos** os opcionais; por isso aqui o Warden recebe as
 //! escolhas "todos ligados". O padrão do Warden (o `default` de cada item) é testado em
@@ -31,8 +32,8 @@ use std::fs;
 use std::path::Path;
 
 use conformance_support::{
-    TestMod, TestPack, TestSide, dirs, externals, materialize_ok, run_installer, sources, temp_dir,
-    tree, write,
+    TestMod, TestPack, TestSide, dirs, externals, materialize_in_parts_ok, materialize_ok,
+    run_installer, sources, temp_dir, tree, write,
 };
 use warden_instance::{MaterializeOptions, OptionalChoices, OptionalSelection};
 use warden_packwiz::HashFormat;
@@ -76,14 +77,18 @@ async fn conformance(name: &str, steps: Vec<Step>) {
     let installer_out = root.join("instalador").join("minecraft");
     let installer_cwd = root.join("instalador").join("cwd");
     let warden = dirs(&root.join("warden"));
+    let in_parts = dirs(&root.join("warden-em-partes"));
+    let in_parts_sources = sources(&root.join("cache-em-partes"), None);
     let sources = sources(&root.join("cache"), None);
     for (number, step) in steps.iter().enumerate() {
         step.pack.write_to(&pack_root, &server.uri());
         if let Some(touch) = step.touch {
             fs::create_dir_all(&installer_out).unwrap();
-            fs::create_dir_all(&warden.game_dir).unwrap();
             touch(&installer_out);
-            touch(&warden.game_dir);
+            for instance in [&warden, &in_parts] {
+                fs::create_dir_all(&instance.game_dir).unwrap();
+                touch(&instance.game_dir);
+            }
         }
         let (ext, pack_toml, out, cwd) = (
             externals.clone(),
@@ -100,20 +105,25 @@ async fn conformance(name: &str, steps: Vec<Step>) {
             )),
             ..MaterializeOptions::default()
         };
-        materialize_ok(&sources, &pack_root, &warden, &options).await;
+        let whole = materialize_ok(&sources, &pack_root, &warden, &options).await;
+        let parts =
+            materialize_in_parts_ok(&in_parts_sources, &pack_root, &in_parts, &options).await;
+        assert_eq!(parts, whole, "{name}, passo {}: relatórios", number + 1);
         let expected = tree(&installer_out);
-        let actual = tree(&warden.game_dir);
         assert!(
             expected.len() > 1,
             "{name}, passo {}: o instalador não instalou nada",
             number + 1
         );
-        assert_eq!(
-            actual,
-            expected,
-            "{name}, passo {}: árvores diferentes (esquerda: Warden; direita: packwiz-installer)",
-            number + 1
-        );
+        for (way, instance) in [("de uma vez", &warden), ("em partes", &in_parts)] {
+            assert_eq!(
+                tree(&instance.game_dir),
+                expected,
+                "{name}, passo {}, {way}: árvores diferentes (esquerda: Warden; direita: \
+                 packwiz-installer)",
+                number + 1
+            );
+        }
     }
 }
 

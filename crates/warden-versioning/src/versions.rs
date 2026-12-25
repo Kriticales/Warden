@@ -9,6 +9,11 @@
 //! - Versão final: `refs/warden/final/vX.Y.Z`; publicada: `refs/warden/publish-tags/vX.Y.Z`
 //!   (gravada pela V-03). Marcar e desmarcar não mexe na árvore de trabalho.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::Path;
+
 use git2::{ErrorCode, ObjectType, Oid};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -81,6 +86,17 @@ pub(crate) struct VersionTag {
     pub(crate) commit: Oid,
     pub(crate) date: Moment,
     pub(crate) message: String,
+}
+
+/// Um arquivo da pasta do pack, comparado com o que as versões guardam.
+#[derive(Debug, Clone, Copy)]
+enum OnDisk {
+    /// Não existe mais.
+    Missing,
+    /// O conteúdo de agora, identificado como o git identifica.
+    Content(Oid),
+    /// Existe, mas não pôde ser lido: não se sabe se é igual ao de alguma versão.
+    Unreadable,
 }
 
 impl PackRepo {
@@ -179,6 +195,69 @@ impl PackRepo {
             .into_iter()
             .next()
             .map(|tag| tag.version))
+    }
+
+    /// Dos caminhos pedidos (relativos à pasta do pack), os que voltam por alguma versão salva:
+    /// uma delas, alcançável ou não, tem o mesmo caminho com o conteúdo que está no disco agora.
+    /// O que já não existe no disco conta se alguma versão tem o caminho: não há conteúdo a
+    /// perder. Commits sem versão e pontos de segurança não contam.
+    ///
+    /// Compara os bytes crus, sem os filtros do git, porque é assim que a restauração os grava.
+    /// Um arquivo que não pôde ser lido fica de fora, com aviso no log.
+    pub fn kept_in_versions(&self, paths: &[String]) -> Result<BTreeSet<String>> {
+        let mut kept = BTreeSet::new();
+        let mut pending: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+        // Cada arquivo é lido no máximo uma vez, e só se alguma versão tiver o caminho.
+        let mut on_disk: HashMap<&str, OnDisk> = HashMap::new();
+        let mut trees = HashSet::new();
+        for tag in self.version_tags()? {
+            if pending.is_empty() {
+                break;
+            }
+            let tree = self
+                .repo
+                .find_commit(tag.commit)
+                .and_then(|commit| commit.tree())
+                .ctx("ler a árvore de uma versão")?;
+            if !trees.insert(tree.id()) {
+                continue;
+            }
+            for path in pending.clone() {
+                let saved = match tree.get_path(Path::new(path)) {
+                    Ok(entry) if entry.kind() == Some(ObjectType::Blob) => entry.id(),
+                    Ok(_) => continue,
+                    Err(error) if error.code() == ErrorCode::NotFound => continue,
+                    Err(error) => return Err(Error::git("ler um arquivo da versão", error)),
+                };
+                let same = match *on_disk.entry(path).or_insert_with(|| self.on_disk(path)) {
+                    OnDisk::Missing => true,
+                    OnDisk::Content(now) => now == saved,
+                    OnDisk::Unreadable => false,
+                };
+                if same {
+                    pending.remove(path);
+                    kept.insert(path.to_owned());
+                }
+            }
+        }
+        Ok(kept)
+    }
+
+    fn on_disk(&self, path: &str) -> OnDisk {
+        let hash = || -> Result<OnDisk> {
+            let absolute = warden_core::resolve_inside(self.root(), path)?;
+            match fs::symlink_metadata(&absolute) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OnDisk::Missing),
+                Err(error) => Err(Error::io("ler um arquivo do pack", absolute, error)),
+                Ok(_) => Oid::hash_file(ObjectType::Blob, &absolute)
+                    .map(OnDisk::Content)
+                    .ctx("ler um arquivo do pack"),
+            }
+        };
+        hash().unwrap_or_else(|error| {
+            tracing::warn!(arquivo = %path, erro = %error, "arquivo não comparado com as versões");
+            OnDisk::Unreadable
+        })
     }
 
     /// Confere se `version` pode ser salva agora (CA-T16-04): `SemVer` válido, maior que todas as

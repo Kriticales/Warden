@@ -48,12 +48,12 @@ describe('Meus packs (T02)', () => {
     ).toBeDefined();
     expect(screen.getByRole('button', { name: 'Criar pack' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Abrir ou importar…' })).toBeDefined();
-    // Centralizado na tela, numa coluna larga (relato do dono, issue #1).
+    // Centralizado na tela, na largura toda (relato do dono, issue #1; ADR-0170).
     const empty = screen
       .getByRole('heading', { name: 'Você ainda não tem packs' })
       .closest('.empty');
     expect(empty?.classList.contains('empty--center')).toBe(true);
-    expect(empty?.parentElement?.classList.contains('content--wide')).toBe(true);
+    expect(empty?.parentElement?.classList.contains('content--full')).toBe(true);
     expect(await axePage(container)).toHaveNoViolations();
   });
 
@@ -325,7 +325,8 @@ describe('Meus packs (T02)', () => {
       },
     });
     const { container } = renderApp('/packs');
-    expect(await screen.findByText('Pasta não encontrada: D:/Packs/antigo-survival')).toBeDefined();
+    expect(await screen.findByText('D:/Packs/antigo-survival')).toBeDefined();
+    expect(screen.getByText('Pasta não encontrada')).toBeDefined();
     expect(screen.getByText('Foi movida ou apagada fora do Warden.')).toBeDefined();
     expect(await axePage(container)).toHaveNoViolations();
     await user.click(screen.getByRole('button', { name: 'Localizar…' }));

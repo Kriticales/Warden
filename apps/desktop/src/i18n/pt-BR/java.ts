@@ -91,6 +91,8 @@ export const java = {
       'O Java antigo continua instalado até o jogo aberto fechar, e depois é removido.',
     removidos_one: '{{count}} Java removido.',
     removidos_other: '{{count}} Javas removidos.',
+    pastasRemovidas_one: '{{count}} pasta de Java incompleta apagada.',
+    pastasRemovidas_other: '{{count}} pastas de Java incompletas apagadas.',
     nadaRemovido: 'Nenhum Java sem uso para remover.',
   },
   etapa: {

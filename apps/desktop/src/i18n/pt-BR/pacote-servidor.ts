@@ -53,7 +53,7 @@ export const pacoteServidor = {
     raiz_other: '{{count}} arquivos soltos na raiz',
     semClientScripts: '(sem client_scripts/)',
     overridesLink:
-      'O que está em server-overrides/ vai como pasta e é copiado por cima do pack sempre que o servidor abre.',
+      'O que está em server-overrides/ vai como pasta e é copiado por cima do pack sempre que o servidor abre. O mundo, as listas (operadores, whitelist e banidos) e o server.properties só são copiados se ainda não existirem no servidor.',
     overridesDentro_one:
       '{{count}} arquivo de server-overrides/ já vai no lugar do arquivo do pack.',
     overridesDentro_other:
@@ -77,8 +77,10 @@ export const pacoteServidor = {
   licenca: {
     titulo_one: '{{count}} arquivo de terceiros vai dentro do zip',
     titulo_other: '{{count}} arquivos de terceiros vão dentro do zip',
-    texto:
-      'Os mods vão dentro do pacote, e quem recebe o zip ganha uma cópia de cada um. Pelo link, ninguém recebe cópia: o servidor baixa de onde o pack aponta.',
+    texto: 'Os mods vão dentro do pacote, e quem recebe o zip ganha uma cópia de cada um.',
+    semCopiaPeloLink: 'Pelo link, ninguém recebe cópia: o servidor baixa de onde o pack aponta.',
+    textoLink:
+      'O servidor baixa os mods do pack pelo link, mas o que está em server-overrides/mods/ vai dentro do zip, e quem recebe o zip ganha uma cópia de cada arquivo.',
     confirmar: 'Tenho o direito de distribuir estes arquivos',
     confirmarDesc: 'A licença de cada mod permite que outras pessoas recebam uma cópia.',
   },
@@ -98,6 +100,7 @@ export const pacoteServidor = {
     somenteLeitura: 'Este pack é somente leitura, mas o pacote pode ser gerado mesmo assim.',
     falha: 'Não foi possível gerar o pacote para servidor.',
     confirmar: 'Confirme os arquivos de terceiros acima para gerar com mods dentro.',
+    confirmarLink: 'Confirme os arquivos de terceiros acima para gerar o pacote.',
   },
   andamento: {
     rotulo: 'Gerando o pacote para servidor',
@@ -110,6 +113,9 @@ export const pacoteServidor = {
     montar: 'Montando o pacote',
     testar: 'Testando o pacote no servidor deste computador',
   },
+  /** Aviso do teste reprovado com o painel fora da tela; o título é o do resultado. */
+  aviso:
+    'Veja o motivo em Exportar, no formato Pacote para servidor (.zip). O pacote está em {{caminho}}.',
   resultado: {
     titulo: 'Pacote para servidor gerado',
     resumo_one: '{{count}} arquivo ({{tamanho}}), salvo em',

@@ -24,8 +24,8 @@ pub(crate) mod toml;
 pub(crate) enum EditStyle {
     /// Seção: não tem valor próprio para editar.
     Section,
-    /// Valor TOML; `literal` quando o texto estava entre aspas simples.
-    Toml { literal: bool },
+    /// Valor TOML, com o tipo de aspas do texto.
+    Toml(toml::Quotes),
     /// Valor JSON/JSON5; `single_quote` quando o texto estava entre aspas simples (JSON5).
     Json { single_quote: bool },
     /// Valor de `.properties`.
@@ -153,7 +153,7 @@ pub(crate) fn render(
             path: path.clone(),
             reason: "é uma seção; edite as chaves dentro dela".into(),
         }),
-        EditStyle::Toml { literal } => toml::render(path, value, *literal),
+        EditStyle::Toml(quotes) => toml::render(path, value, *quotes),
         EditStyle::Json { single_quote } => json::render(format, path, value, *single_quote),
         EditStyle::Properties {
             needs_separator,
