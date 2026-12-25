@@ -71,6 +71,21 @@ export function editorOrigin(view: View, file: PlacedConfig | undefined): Config
   return file.inTest ? 'instance' : 'pack';
 }
 
+/**
+ * O que a vista mostra para o arquivo: o editor, pela origem de onde ele lê, ou os dois lados do
+ * Comparar. `null`: não dá para saber (o arquivo não está na lista, ou ela ainda não chegou) ou
+ * a vista não abre arquivo nenhum (sem teste local).
+ */
+export function paneOf(
+  view: View,
+  file: PlacedConfig | undefined,
+  testAvailable: boolean,
+): ConfigOrigin | 'sideBySide' | null {
+  if (!file || (view !== 'pack' && !testAvailable)) return null;
+  if (view === 'compare' && file.place === 'pack' && file.inTest) return 'sideBySide';
+  return editorOrigin(view, file);
+}
+
 /** Os três grupos da árvore. */
 export interface Groups {
   /** No pack: vai para os jogadores. */

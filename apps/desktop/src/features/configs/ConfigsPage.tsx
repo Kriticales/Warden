@@ -16,12 +16,12 @@
  * a seção que lia só o pack mostrava só a config do Crash Assistant.
  *
  * O arquivo, a vista e a linha moram na URL (`arquivo`, `origem`, `linha`). Com alterações não
- * salvas, qualquer saída (outro arquivo, outra vista, outra seção, fechar o app) pede
- * confirmação: Salvar e continuar, Descartar ou Continuar editando. Fechar o app passa por
- * `closing.ts`.
+ * salvas, qualquer saída (outro arquivo, outra seção, uma vista que troca o editor, fechar o app)
+ * pede confirmação: Salvar e continuar, Descartar ou Continuar editando. A vista que mostra o
+ * mesmo editor (`paneOf`) não pergunta, porque nada se perde. Fechar o app passa por `closing.ts`.
  *
  * Com alterações não salvas, a releitura do disco nunca troca o editor por outra coisa: ele fica
- * com a vista e a origem em que foi aberto (`Editing`), mesmo que a lista ou o arquivo não possam
+ * com a vista e a origem em que está (`Editing`), mesmo que a lista ou o arquivo não possam
  * ser relidos (uma faixa avisa) ou que o arquivo passe a existir em outro lugar.
  */
 import { useBlocker } from '@tanstack/react-router';
@@ -70,6 +70,7 @@ import {
   groupFiles,
   initiallyOpen,
   openPathTo,
+  paneOf,
   paramOf,
   viewOf,
   type OriginParam,
@@ -171,10 +172,11 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const dirty = editing !== null;
   const held =
-    editing !== null &&
-    editing.path === path &&
-    (search.origem === undefined || search.origem === paramOf(editing.view))
-      ? editing
+    editing !== null && editing.path === path
+      ? {
+          origin: editing.origin,
+          view: search.origem ? viewOf(search.origem, testAvailable) : editing.view,
+        }
       : null;
   const view = held?.view ?? viewOf(search.origem, testAvailable, search.arquivo !== undefined);
   const origin: ConfigOrigin = held?.origin ?? editorOrigin(view, placed);
@@ -242,14 +244,22 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   // Sem `origem` na URL vale a vista calculada: escolher outra linha do mesmo arquivo não é
   // trocar de vista.
   const originOf = (value: unknown) => (value as ConfigsSearch).origem ?? paramOf(view);
+  // A vista pedida mostra este mesmo editor, com o que foi digitado. Na dúvida, não.
+  const keepsEditor = (next: unknown) => {
+    const { origem } = next as ConfigsSearch;
+    return (
+      origem !== undefined &&
+      paneOf(viewOf(origem, testAvailable), placed, testAvailable) === origin
+    );
+  };
   const blocker = useBlocker({
-    // Ir para outra linha do mesmo arquivo não sai dele.
+    // Ir para outra linha do mesmo arquivo, ou para outra vista do mesmo editor, não sai dele.
     shouldBlockFn: ({ current, next }) =>
       (guard.current?.dirty ?? false) &&
       !(
         current.pathname === next.pathname &&
         (current.search as ConfigsSearch).arquivo === (next.search as ConfigsSearch).arquivo &&
-        originOf(current.search) === originOf(next.search)
+        (originOf(current.search) === originOf(next.search) || keepsEditor(next.search))
       ),
     enableBeforeUnload: () => guard.current?.dirty ?? false,
     withResolver: true,
@@ -273,8 +283,8 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     latestStay.current = stay;
   });
   const discardAndLeave = () => {
-    // O editor pode continuar na tela: a outra vista mostra o mesmo arquivo do pack, ou a pessoa
-    // desiste de fechar com o jogo aberto. O descarte vale antes de seguir.
+    // O editor pode continuar na tela (a pessoa desiste de fechar com o jogo aberto, por exemplo).
+    // O descarte vale antes de seguir.
     guard.current?.discard();
     if (!closing) {
       blocker.proceed?.();
@@ -392,7 +402,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
   ) : null;
 
   const friendly = placed?.place === 'personal' ? friendlyKey(placed.path) : null;
-  const compareMode = view === 'compare' && placed?.place === 'pack' && placed.inTest;
+  const compareMode = paneOf(view, placed, testAvailable) === 'sideBySide';
   // `compareMode` já garante o arquivo; o TypeScript não acompanha.
   const compared = compareMode ? placed : undefined;
 

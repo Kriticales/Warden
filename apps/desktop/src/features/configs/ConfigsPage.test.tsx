@@ -6,7 +6,8 @@
  * - Salvar com diferenças (e sem, quando Configurações desliga), `Ctrl+S`, CRLF preservado;
  * - CA-T12-03: arquivo alterado fora do Warden → aviso com Recarregar, Ver diferenças e
  *   Sobrescrever, e nada é gravado sem escolha;
- * - guarda de alterações não salvas ao trocar de arquivo e de seção;
+ * - guarda de alterações não salvas ao trocar de arquivo e de seção; trocar de vista só pergunta
+ *   quando o editor vai mudar;
  * - o que foi digitado fica na tela quando a releitura falha ou o arquivo muda de lugar;
  * - fechar a janela com alterações não salvas pergunta antes (salvar, descartar ou continuar);
  * - avisos contextuais e arquivos só de leitura.
@@ -649,26 +650,24 @@ describe('Configs (T12)', () => {
       await screen.findByText('Ainda não existe uma instância de teste');
     });
 
-    it('descartar ao trocar de vista limpa o texto, e o que se digita depois segue protegido', async () => {
+    it('trocar de vista com o mesmo editor não pergunta, e o texto segue protegido', async () => {
       const user = userEvent.setup();
       const { disks, changedOutside } = openConfigs(`?origem=pack&arquivo=${CREATE}`, {
         pack: { [CREATE]: entry(CREATE_TEXT) },
         instance: { 'config/outro.toml': entry('b = 1\n') },
       });
-      await type('\nvelho = 1');
+      await type(TYPED);
       // O arquivo só existe no pack: a outra vista mostra o mesmo editor.
       await user.click(screen.getByRole('radio', { name: 'Do teste local' }));
-      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
-      await user.click(within(ask).getByRole('button', { name: 'Descartar alterações' }));
       await waitFor(() => {
         expect(
           screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
         ).toBe('true');
       });
-      await screen.findByText('Sem alterações');
-      expect((await editorText()).textContent).not.toContain('velho = 1');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      await expectTyped();
 
-      await type(TYPED);
+      // Na vista nova, a releitura que falha também não leva o texto.
       disks.pack = {};
       await changedOutside();
       await screen.findByText(/Não foi possível reler este arquivo/);
@@ -1363,6 +1362,38 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
     });
     // A pergunta da migração continua, para tentar de novo.
     expect(screen.getByRole('button', { name: 'Manter no pack' })).toBeDefined();
+  });
+
+  describe('trocar de vista com alterações não salvas', () => {
+    it('arquivo só do teste: o Comparar mostra o mesmo editor e não pergunta', async () => {
+      const user = userEvent.setup();
+      tested(`?origem=instancia&arquivo=${CREATE}`);
+      await type('\nmeu = 1');
+      await user.click(screen.getByRole('radio', { name: 'Comparar' }));
+      await screen.findByText(/^Comparar só vale para configs/);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect((await editorText()).textContent).toContain('meu = 1');
+
+      // O pack não tem o arquivo: ali o editor não é o mesmo.
+      await user.click(screen.getByRole('radio', { name: 'Do pack' }));
+      await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+    });
+
+    it('arquivo nos dois lados: o Comparar tira o editor da tela e pergunta', async () => {
+      const user = userEvent.setup();
+      tested(`?origem=instancia&arquivo=${DH}`);
+      await type('\nmeu = 1');
+      await user.click(screen.getByRole('radio', { name: 'Comparar' }));
+      const ask = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(ask).getByRole('button', { name: 'Continuar editando' }));
+      expect((await editorText()).textContent).toContain('meu = 1');
+
+      await user.click(screen.getByRole('radio', { name: 'Comparar' }));
+      const again = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+      await user.click(within(again).getByRole('button', { name: 'Descartar alterações' }));
+      await screen.findByRole('region', { name: 'Comparar o teste local com o pack' });
+      expect(screen.queryByRole('textbox', { name: /^Conteúdo de / })).toBeNull();
+    });
   });
 
   it('Comparar de um arquivo que ficou igual não mostra as diferenças de antes', async () => {
