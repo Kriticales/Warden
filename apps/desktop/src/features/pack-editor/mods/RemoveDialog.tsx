@@ -28,8 +28,10 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
   const paths = items ? items.map((item) => item.path) : null;
   // Dependências sem uso marcadas para sair junto (some com o diálogo).
   const [orphans, setOrphans] = useState<string[]>([]);
-  const plan = useRemovalPlan(packId, paths);
   const remove = useRemoveItems(packId);
+  // Também depois do sucesso: a lista já mudou e o diálogo ainda não fechou.
+  const removing = remove.isPending || remove.isSuccess;
+  const plan = useRemovalPlan(packId, paths, removing);
   const count = items?.length ?? 0;
   const single = count === 1 ? items?.[0] : undefined;
   const singleName = single?.name ?? '';
@@ -40,7 +42,7 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
   if (plan.isPending) {
     description = t('mods.remover.carregando');
   } else if (dependents.length === 0) {
-    description = t('mods.remover.semDependentes');
+    description = t(plan.isError ? 'mods.remover.naoConferido' : 'mods.remover.semDependentes');
   } else if (single) {
     description = t('mods.remover.dependentesUm', { count: dependents.length, nomes: names });
   } else {
@@ -57,6 +59,8 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
       onOpenChange={(open) => {
         if (!open) {
           setOrphans([]);
+          // O diálogo continua montado: sem isto, a próxima remoção abriria com o plano parado.
+          remove.reset();
           onClose();
         }
       }}
@@ -83,7 +87,15 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
         onRemoved(all);
       }}
     >
-      {plan.isError ? <ErrorPanel compact error={plan.error} /> : null}
+      {plan.isError && !removing ? (
+        <ErrorPanel
+          compact
+          error={plan.error}
+          onRetry={() => {
+            void plan.refetch();
+          }}
+        />
+      ) : null}
       {plan.data ? (
         <RemovalDetails plan={plan.data} orphans={extra} onOrphansChange={setOrphans} />
       ) : null}

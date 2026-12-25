@@ -54,12 +54,16 @@ export function useItemDetails(packId: PackId, path: string | null) {
   });
 }
 
-export function useRemovalPlan(packId: PackId, paths: readonly string[] | null) {
+/**
+ * O plano de remoção dos itens. `paused` desliga a leitura e mantém o que já foi lido: durante a
+ * remoção, os caminhos do plano deixam de existir e relê-lo só daria erro.
+ */
+export function useRemovalPlan(packId: PackId, paths: readonly string[] | null, paused: boolean) {
   return useQuery({
     ...commandQuery(editorKeys.removalPlan(packId, paths ?? []), () =>
       commands.itemsRemovePlan(packId, [...(paths ?? [])]),
     ),
-    enabled: paths !== null && paths.length > 0,
+    enabled: !paused && paths !== null && paths.length > 0,
     staleTime: 0,
     gcTime: 0,
   });

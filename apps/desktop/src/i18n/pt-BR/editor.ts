@@ -167,6 +167,7 @@ export const editor = {
       dependentesVarios_one: 'Este mod depende dos itens removidos: {{nomes}}.',
       dependentesVarios_other: 'Estes mods dependem dos itens removidos: {{nomes}}.',
       semDependentes: 'Nenhum outro item do pack depende disso.',
+      naoConferido: 'Não foi possível conferir se outros itens do pack dependem disso.',
       arquivos: 'Arquivos apagados',
       volta: 'O item sai do pack. Dá para voltar atrás pelo Histórico.',
       manter: 'Manter no pack',

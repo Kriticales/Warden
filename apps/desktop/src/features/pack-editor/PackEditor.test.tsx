@@ -9,9 +9,9 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConfigContent, InventoryItem, PackRow } from '../../lib/ipc/bindings';
+import type { ConfigContent, Inventory, InventoryItem, PackRow } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { makeChangeSet, makeHistory } from '../versioning/versioning.fixtures';
@@ -672,6 +672,105 @@ describe('Mods (T06)', () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
+  describe('ui-pack-editor-4: a conferência de quem depende do item', () => {
+    const NO_DEPENDENTS = 'Nenhum outro item do pack depende disso.';
+    const NOT_CHECKED = 'Não foi possível conferir se outros itens do pack dependem disso.';
+    const EMPTY_PLAN = { targets: [], dependents: [], orphans: [] };
+    const failure = () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' }));
+
+    async function openRemove(user: ReturnType<typeof userEvent.setup>, name: string) {
+      await user.click(screen.getByRole('checkbox', { name: `Selecionar ${name}` }));
+      await user.click(screen.getByRole('button', { name: 'Remover' }));
+      return screen.findByRole('alertdialog', { name: `Remover ${name}?` });
+    }
+
+    it('falhou: não diz que ninguém depende, oferece tentar de novo e ainda deixa remover', async () => {
+      let fail = true;
+      const { url } = editorBackend({
+        handlers: { items_remove_plan: () => (fail ? failure() : EMPTY_PLAN) },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' });
+      expect(dialog.textContent).not.toContain(NO_DEPENDENTS);
+      expect(within(dialog).getByText(NOT_CHECKED)).toBeDefined();
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Remover Sodium' }).disabled,
+      ).toBe(false);
+
+      fail = false;
+      await user.click(retry);
+      expect(await within(dialog).findByText(NO_DEPENDENTS)).toBeDefined();
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+    });
+
+    it('não é refeita enquanto remove, e a remoção seguinte tem a sua', async () => {
+      let removed = false;
+      const removal = deferred<string[]>();
+      const reread = deferred<Inventory>();
+      const { backend, row, url } = editorBackend({
+        handlers: {
+          inventory_list: () => (removed ? reread.promise : makeInventory([SODIUM, AE2])),
+          // Como o Rust: o plano de um caminho que já saiu do pack falha.
+          items_remove_plan: ({ paths }) =>
+            removed && (paths as string[]).includes(SODIUM.path) ? failure() : EMPTY_PLAN,
+          items_remove: () => removal.promise,
+        },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      await within(dialog).findByText(NO_DEPENDENTS);
+      const reads = backend.callsOf('inventory_list').length;
+      await user.click(within(dialog).getByRole('button', { name: 'Remover Sodium' }));
+      await within(dialog).findByRole('button', { name: 'Removendo…' });
+      // O Rust apaga os arquivos, avisa que o pack mudou e só então responde.
+      removed = true;
+      await act(async () => {
+        await backend.emit('pack-changed', {
+          packId: row.id,
+          areas: ['inventory'],
+          external: false,
+        });
+        removal.resolve([SODIUM.path]);
+      });
+      // A lista já está sendo relida: o plano, da mesma área, também teria sido.
+      await waitFor(() => {
+        expect(backend.callsOf('inventory_list').length).toBeGreaterThan(reads);
+      });
+      expect(within(dialog).getByText(NO_DEPENDENTS)).toBeDefined();
+
+      await act(async () => {
+        reread.resolve(makeInventory([AE2]));
+        await reread.promise;
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+      expect(backend.callsOf('items_remove_plan')).toHaveLength(1);
+
+      const next = await openRemove(user, 'Applied Energistics 2');
+      expect(await within(next).findByText(NO_DEPENDENTS)).toBeDefined();
+      expect(backend.callsOf('items_remove_plan')).toHaveLength(2);
+    });
+
+    it('é refeita quando a remoção falha', async () => {
+      const { backend, url } = editorBackend({
+        handlers: { items_remove_plan: () => EMPTY_PLAN, items_remove: failure },
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      const dialog = await openRemove(user, 'Sodium');
+      await within(dialog).findByText(NO_DEPENDENTS);
+      await user.click(within(dialog).getByRole('button', { name: 'Remover Sodium' }));
+      expect(await within(dialog).findByRole('alert')).toBeDefined();
+      await waitFor(() => {
+        expect(backend.callsOf('items_remove_plan')).toHaveLength(2);
+      });
     });
   });
 
