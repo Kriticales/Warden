@@ -323,6 +323,17 @@ impl JavaRuntimes {
             .await
     }
 
+    /// A trava de instalação. Cancelar vale também durante a espera por outra instalação.
+    async fn install_guard(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        cancel
+            .run_until_cancelled(self.inner.install_lock.lock())
+            .await
+            .ok_or(Error::Cancelled)
+    }
+
     /// O Java para a escolha: o já instalado, ou instala o que atende.
     pub async fn ensure_choice(
         &self,
@@ -352,7 +363,7 @@ impl JavaRuntimes {
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        let _guard = self.inner.install_lock.lock().await;
+        let _guard = self.install_guard(cancel).await?;
         let installed = self.installed()?;
         match policy::pick_runtime(&requirement, &installed) {
             Some(reserve) if self.is_reserve(&requirement, reserve) => {
@@ -702,7 +713,7 @@ impl JavaRuntimes {
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<UpdateReport> {
-        let _guard = self.inner.install_lock.lock().await;
+        let _guard = self.install_guard(cancel).await?;
         let mut report = UpdateReport::default();
         let installed = self.installed()?;
         let current: Vec<&InstalledRuntime> = installed
@@ -953,7 +964,7 @@ impl JavaRuntimes {
         requirement: JavaRequirement,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        let _guard = self.inner.install_lock.lock().await;
+        let _guard = self.install_guard(cancel).await?;
         self.install_newest(requirement, &NoProgress, cancel).await
     }
 }

@@ -1173,3 +1173,43 @@ async fn adoptium_que_nao_responde_nao_segura_o_teste_com_java_instalado() {
     .unwrap();
     assert_eq!(runtime.id, java312.id);
 }
+
+#[tokio::test]
+async fn cancelar_as_atualizacoes_na_espera_da_trava_vale_na_hora() {
+    let server = MockServer::start().await;
+    // O teste de um pack segura a trava de instalação enquanto o Adoptium demora.
+    let slow = ResponseTemplate::new(503).set_delay(Duration::from_secs(2));
+    latest_answers(&server, 21, slow).await;
+    publish_mojang(&server, "java-runtime-delta", "21.0.7").await;
+    let env = env(&base(&server), &no_mojang(&server));
+    let service = env.runtimes.clone();
+    let install = tokio::spawn(async move {
+        service
+            .ensure(req(21), &NoProgress, &CancellationToken::new())
+            .await
+    });
+    while latest_lookups(&server, 21).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let cancel = CancellationToken::new();
+    let check = env.runtimes.check_updates(&NoProgress, &cancel);
+    tokio::pin!(check);
+    tokio::select! {
+        biased;
+        result = &mut check => panic!("não esperou a trava: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    cancel.cancel();
+    let error = check.await.unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert!(
+        !install.is_finished(),
+        "o cancelamento só valeu depois da instalação do outro teste"
+    );
+    // A instalação em andamento não foi afetada.
+    assert_eq!(
+        install.await.unwrap().unwrap().source,
+        RuntimeSource::Mojang
+    );
+}
