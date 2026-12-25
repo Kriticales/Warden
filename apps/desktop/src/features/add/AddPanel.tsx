@@ -60,6 +60,7 @@ import {
   type UserFilters,
 } from './common/FiltersColumn';
 import {
+  filterSources,
   isInPack,
   knownSources,
   mergePages,
@@ -672,7 +673,12 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
             }}
           />
         ) : (
-          <FiltersColumn kind={kind} filters={filters} onChange={changeFilters} sources={sources} />
+          <FiltersColumn
+            kind={kind}
+            filters={filters}
+            onChange={changeFilters}
+            sources={filterSources(categories.data ?? [], sources)}
+          />
         )}
       </div>
 

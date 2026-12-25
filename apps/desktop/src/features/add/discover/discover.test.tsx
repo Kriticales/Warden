@@ -14,6 +14,7 @@ import { axePage } from '../../../test/axe';
 import { type Handler, ipcError } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
+import type { SearchRequest } from '../../../lib/ipc/bindings';
 import { makeInventory, SODIUM as SODIUM_ITEM } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
 import { FABRIC_KIT } from '../../packs/create/initial-mods/initial-mods.fixtures';
@@ -487,6 +488,54 @@ describe('início da descoberta', () => {
     expect(
       within(filters).getByRole('radio', { name: 'Qualquer' }).getAttribute('aria-checked'),
     ).toBe('true');
+  });
+
+  it('o filtro Fonte continua à vista depois de escolher uma loja só, e volta às duas', async () => {
+    const { url, backend } = setup({
+      search_projects: (args) => {
+        const { source = 'all' } = args.request as SearchRequest;
+        // Como no backend: a página só cita as fontes que o filtro deixou consultar.
+        return makePage([MODMENU, APPLESKIN], {
+          sources: source === 'all' ? ['modrinth', 'curseforge'] : [source],
+        });
+      },
+    });
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    await group('Resultados para “map”');
+    const source = () => screen.getByRole('radiogroup', { name: 'Fonte' });
+    await userEvent.click(within(source()).getByRole('radio', { name: 'Modrinth' }));
+    await waitFor(() => {
+      expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+        source: 'modrinth',
+      });
+    });
+    await group('Resultados para “map”');
+    const modrinth = within(source()).getByRole('radio', { name: 'Modrinth' });
+    expect(modrinth.getAttribute('aria-checked')).toBe('true');
+    // Trocar direto de uma loja para a outra, sem passar pelo Limpar.
+    await userEvent.click(within(source()).getByRole('radio', { name: 'CurseForge' }));
+    await waitFor(() => {
+      expect(backend.callsOf('search_projects').at(-1)?.args.request).toMatchObject({
+        source: 'curseforge',
+      });
+    });
+    await userEvent.click(within(source()).getByRole('radio', { name: 'As duas' }));
+    expect(
+      within(source()).getByRole('radio', { name: 'As duas' }).getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it('sem a CurseForge ligada, o filtro Fonte não aparece', async () => {
+    const { url } = setup({
+      discover_categories: () =>
+        CATEGORIES.map((category) => ({ ...category, sources: ['modrinth' as const] })),
+    });
+    await openAdd(url);
+    await userEvent.type(screen.getByRole('searchbox'), 'map');
+    await group('Resultados para “map”');
+    await screen.findByRole('button', { name: 'Tecnologia' });
+    expect(screen.queryByRole('radiogroup', { name: 'Fonte' })).toBeNull();
   });
 
   it('fonte fora do ar no início: aviso com "Tentar de novo" que refaz o início', async () => {

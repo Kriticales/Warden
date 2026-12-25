@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makePage, makeResult, ref } from '../add.fixtures';
 import {
   ago,
+  filterSources,
   formatCount,
   isInPack,
   knownSources,
@@ -47,6 +48,20 @@ describe('página Adicionar: regras puras', () => {
     expect(knownSources(pages)).toEqual(['modrinth', 'curseforge']);
     expect(pageWarnings(pages)).toHaveLength(1);
     expect(knownSources([makePage([])])).toEqual(['modrinth']);
+  });
+
+  it('o filtro Fonte oferece as fontes ligadas, e não só as da última busca', () => {
+    const both = [
+      { id: 'a', name: 'A', sources: ['modrinth' as const] },
+      { id: 'b', name: 'B', sources: ['curseforge' as const, 'modrinth' as const] },
+    ];
+    expect(filterSources(both, ['curseforge'])).toEqual(['modrinth', 'curseforge']);
+    // Sem a chave da CurseForge, as categorias só citam o Modrinth.
+    const alone = [{ id: 'a', name: 'A', sources: ['modrinth' as const] }];
+    expect(filterSources(alone, ['modrinth'])).toEqual(['modrinth']);
+    // A chave ligada com o app aberto: as categorias guardadas ainda não sabem, a busca sim.
+    expect(filterSources(alone, ['modrinth', 'curseforge'])).toEqual(['modrinth', 'curseforge']);
+    expect(filterSources([], [])).toEqual([]);
   });
 
   it('contagem curta e "há quanto tempo"', () => {
