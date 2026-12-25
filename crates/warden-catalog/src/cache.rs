@@ -11,6 +11,10 @@
 //! `catalog_` e a versão do esquema fica em `catalog_meta`. Cache é descartável: um arquivo
 //! corrompido é apagado e recriado, e um esquema de outra versão do Warden só limpa as tabelas
 //! `catalog_*`. O caminho vem de `AppPaths::metadata_db_file`.
+//!
+//! O dano pode aparecer só numa consulta, com o arquivo já aberto (pelas duas crates): aí a
+//! sessão segue com um cache em memória e um marcador ao lado do arquivo
+//! (`metadata.sqlite.corrompido`) faz a próxima abertura, de qualquer das duas, recriá-lo.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +30,10 @@ pub const LIST_TTL: Duration = Duration::from_hours(6);
 
 /// Versão do esquema das tabelas `catalog_*`.
 const SCHEMA_VERSION: i64 = 1;
+
+/// Final do nome do marcador de arquivo corrompido, ao lado do banco. É o mesmo na
+/// `warden-modrinth`, que divide o arquivo: mudar aqui pede mudar lá.
+const CORRUPTED_SUFFIX: &str = ".corrompido";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS catalog_meta (
@@ -105,10 +113,19 @@ impl CatalogCache {
                 source,
             })?;
         }
+        // Antes de abrir: no Windows, um arquivo aberto não pode ser apagado.
+        if with_suffix(path, CORRUPTED_SUFFIX).exists() {
+            tracing::warn!(caminho = %path.display(), "cache marcado como corrompido; recriando");
+            if let Err(error) = remove_database(path) {
+                tracing::warn!(%error, "o cache corrompido não pôde ser apagado; fica para a próxima abertura");
+            }
+        }
         let connection = match open_connection(path) {
             Ok(connection) => connection,
             Err(error) if is_corruption(&error) => {
                 tracing::warn!(caminho = %path.display(), %error, "cache do catálogo corrompido; recriando");
+                // Se não der para apagar agora, a próxima abertura apaga.
+                mark_corrupted(path);
                 remove_database(path)?;
                 open_connection(path).map_err(Error::cache("abrir"))?
             }
@@ -123,8 +140,7 @@ impl CatalogCache {
 
     /// Cache só em memória (testes e uso sem disco).
     pub fn in_memory(clock: Option<WallClock>) -> Result<Self> {
-        let connection = Connection::open_in_memory().map_err(Error::cache("abrir"))?;
-        prepare(&connection).map_err(Error::cache("criar as tabelas"))?;
+        let connection = memory_connection().map_err(Error::cache("abrir"))?;
         Ok(Self::from_connection(
             connection,
             clock.unwrap_or_else(system_clock),
@@ -168,7 +184,13 @@ impl CatalogCache {
                 .connection
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            work(&mut connection)
+            let result = work(&mut connection);
+            if let (Err(error), Some(path)) = (&result, &inner.path)
+                && is_corruption(error)
+            {
+                set_aside(&mut connection, path, error);
+            }
+            result
         })
         .await
         .map_err(|e| Error::Internal(format!("tarefa do cache: {e}")))?
@@ -260,6 +282,12 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
+fn memory_connection() -> rusqlite::Result<Connection> {
+    let connection = Connection::open_in_memory()?;
+    prepare(&connection)?;
+    Ok(connection)
+}
+
 fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(SCHEMA)?;
     let version: Option<i64> = connection
@@ -290,11 +318,35 @@ fn is_corruption(error: &rusqlite::Error) -> bool {
     )
 }
 
+/// Uma consulta achou o arquivo corrompido: marca-o para a próxima abertura recriar e segue a
+/// sessão com um cache em memória. Apagar agora não dá: a outra crate também o mantém aberto, e
+/// `DELETE` e `DROP TABLE` falham num banco danificado.
+fn set_aside(connection: &mut Connection, path: &Path, error: &rusqlite::Error) {
+    tracing::warn!(caminho = %path.display(), %error, "cache do catálogo corrompido; usando cache em memória até a próxima abertura");
+    mark_corrupted(path);
+    match memory_connection() {
+        Ok(memory) => *connection = memory,
+        Err(error) => tracing::warn!(%error, "o cache em memória não abriu"),
+    }
+}
+
+fn mark_corrupted(path: &Path) {
+    let marker = with_suffix(path, CORRUPTED_SUFFIX);
+    if let Err(error) = fs::write(&marker, b"") {
+        tracing::warn!(caminho = %marker.display(), %error, "o cache corrompido não pôde ser marcado");
+    }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Apaga o banco com os arquivos auxiliares e, só depois de todos, o marcador.
 fn remove_database(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm"] {
-        let mut name = path.as_os_str().to_os_string();
-        name.push(suffix);
-        let file = PathBuf::from(name);
+    for suffix in ["", "-wal", "-shm", CORRUPTED_SUFFIX] {
+        let file = with_suffix(path, suffix);
         match fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -394,6 +446,143 @@ mod tests {
         let cache = CatalogCache::open(&path).unwrap();
         cache.put_document("k", b"v".to_vec()).await.unwrap();
         assert!(cache.document("k").await.unwrap().is_some());
+    }
+
+    /// O marcador tem este nome também na outra crate que divide o arquivo.
+    fn marker(path: &Path) -> PathBuf {
+        path.with_file_name("metadata.sqlite.corrompido")
+    }
+
+    /// Zera páginas do meio do arquivo, como um disco que estragou um pedaço dele: o esquema
+    /// (no começo) continua legível.
+    fn zero_middle_pages(path: &Path) {
+        const PAGE: usize = 4096;
+        let mut bytes = fs::read(path).unwrap();
+        let first = bytes.len() / PAGE / 2;
+        assert!(first > 20, "arquivo pequeno demais: {} bytes", bytes.len());
+        bytes[first * PAGE..(first + 5) * PAGE].fill(0);
+        fs::write(path, bytes).unwrap();
+    }
+
+    const ROWS: usize = 400;
+
+    async fn fill(cache: &CatalogCache) {
+        for i in 0..ROWS {
+            cache
+                .put_version_json(&format!("{i:040}"), "1.7.10", vec![b'x'; 1_000])
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn read_all(cache: &CatalogCache) -> Result<usize> {
+        let mut found = 0;
+        for i in 0..ROWS {
+            found += usize::from(cache.version_json(&format!("{i:040}")).await?.is_some());
+        }
+        Ok(found)
+    }
+
+    #[tokio::test]
+    async fn pagina_de_dados_corrompida_troca_o_cache_e_o_recria_na_proxima_abertura() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.sqlite");
+        {
+            let cache = CatalogCache::open(&path).unwrap();
+            fill(&cache).await;
+        }
+        zero_middle_pages(&path);
+        {
+            // A abertura só lê o esquema: passa. A leitura descobre o dano e falha uma vez.
+            let cache = CatalogCache::open(&path).unwrap();
+            read_all(&cache).await.unwrap_err();
+            // Daí em diante a sessão funciona, com um cache vazio em memória.
+            assert_eq!(read_all(&cache).await.unwrap(), 0);
+            fill(&cache).await;
+            assert_eq!(read_all(&cache).await.unwrap(), ROWS);
+            assert!(marker(&path).is_file());
+        }
+        {
+            // A abertura seguinte recria o arquivo e tira o marcador.
+            let cache = CatalogCache::open(&path).unwrap();
+            assert!(!marker(&path).exists());
+            assert_eq!(read_all(&cache).await.unwrap(), 0);
+            fill(&cache).await;
+        }
+        let cache = CatalogCache::open(&path).unwrap();
+        assert_eq!(read_all(&cache).await.unwrap(), ROWS);
+        assert!(!marker(&path).exists());
+    }
+
+    /// O marcador deixado pela outra crate limpa o arquivo inteiro, com os auxiliares.
+    #[tokio::test]
+    async fn marcador_da_outra_crate_recria_o_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE modrinth_x (a);")
+            .unwrap();
+        fs::write(marker(&path), b"").unwrap();
+        let cache = CatalogCache::open(&path).unwrap();
+        assert!(!marker(&path).exists());
+        let tables = cache
+            .run("contar", |connection| {
+                connection.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE name = 'modrinth_x'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(tables, 0);
+    }
+
+    /// Limpeza que falha (no Windows, arquivo aberto por outro) não impede a abertura.
+    #[tokio::test]
+    async fn marcador_que_nao_sai_nao_impede_a_abertura() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.sqlite");
+        // Uma pasta no lugar do marcador: `remove_file` falha.
+        fs::create_dir(marker(&path)).unwrap();
+        let cache = CatalogCache::open(&path).unwrap();
+        assert_eq!(read_all(&cache).await.unwrap(), 0);
+        assert!(marker(&path).exists());
+    }
+
+    /// Arquivo ilegível que não pôde ser apagado agora: fica marcado para a próxima abertura.
+    #[test]
+    fn arquivo_corrompido_que_nao_sai_fica_marcado() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.sqlite");
+        fs::write(&path, "isto nao e um banco sqlite. ".repeat(10)).unwrap();
+        fs::create_dir(path.with_file_name("metadata.sqlite-shm")).unwrap();
+        let error = CatalogCache::open(&path).unwrap_err();
+        assert!(matches!(error, Error::CacheIo { .. }), "{error}");
+        assert!(marker(&path).is_file());
+    }
+
+    /// Banco ocupado e disco cheio não são corrupção: o arquivo continua em uso.
+    #[tokio::test]
+    async fn banco_ocupado_ou_disco_cheio_nao_marca() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.sqlite");
+        let cache = CatalogCache::open(&path).unwrap();
+        fill(&cache).await;
+        for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_FULL] {
+            cache
+                .run("falhar", move |_| {
+                    Err::<(), _>(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(code),
+                        None,
+                    ))
+                })
+                .await
+                .unwrap_err();
+        }
+        assert!(!marker(&path).exists());
+        assert_eq!(read_all(&cache).await.unwrap(), ROWS);
     }
 
     #[tokio::test]

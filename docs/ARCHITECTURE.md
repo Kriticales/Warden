@@ -1017,6 +1017,7 @@ shared/runtimes/                      Javas instalados pelo Warden
 cache/downloads/                      jars e arquivos baixados, por sha256 (+ index.sqlite de hashes)
 cache/packwiz/                        cache do sidecar (--cache)
 cache/metadata.sqlite                 cache do Modrinth e do catálogo
+cache/metadata.sqlite.corrompido      marcador: uma consulta achou o banco danificado; a próxima abertura o recria e apaga o marcador
 cache/staging/<operação>/             cópias temporárias do pack (apagadas ao fim; limpeza ao iniciar)
 cache/tmp/                            temporários diversos
 EBWebView/                            perfil do WebView2 (cache e armazenamento da interface), pelo `AppPaths::webview_dir`
