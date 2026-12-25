@@ -3,13 +3,13 @@
  * (CA-T19-01 e CA-T19-02) é provada no Rust (`warden-export`) e no E2E; aqui ficam a tela, os
  * alertas, "Excluir do pack", a limpeza da higiene (CA-T19-03) e o fluxo de Exportar.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import type { ExportPreview, PreviewFile } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { ipcError } from '../../test/backend';
+import { deferred, ipcError } from '../../test/backend';
 import { makeAppError, makeHygieneFinding, makeOperation, nextPackId } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
@@ -298,6 +298,49 @@ describe('Exportar (T19)', () => {
       [backup.path],
     ]);
     expect(screen.queryByText(/^0 arquivos? limpo/)).toBeNull();
+  });
+
+  it('não fecha a limpeza no meio, para a falha da Lixeira aparecer, e reabre sem o erro antigo', async () => {
+    const user = userEvent.setup();
+    const saves = makeHygieneFinding({ path: 'saves', isDir: true, inIndex: false });
+    const fix = deferred<string[]>();
+    await openExport({
+      export_preview: () =>
+        makePreview({
+          preflight: { hygiene: [saves], unsavedChanges: false, diagnosticErrors: null },
+        }),
+      pack_hygiene_fix: () => fix.promise,
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    await user.click(within(dialog).getByRole('button', { name: 'Limpar 1 arquivo' }));
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+    const cancel = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancelar' });
+    expect(cancel.disabled).toBe(true);
+    await user.click(cancel);
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+
+    act(() => {
+      fix.fail(
+        makeAppError({ domain: 'project', code: 'TRASH_FAILED' }, { params: { path: 'saves' } }),
+      );
+    });
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Não foi possível mandar saves para a Lixeira.');
+    // Nesta seção o erro fica abaixo da tabela.
+    const table = within(dialog).getByRole('table');
+    expect(table.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // Com a falha à vista, fecha normalmente.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await user.click(screen.getByRole('button', { name: 'Revisar e limpar' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Limpar a pasta do pack' });
+    expect(within(reopened).queryByRole('alert')).toBeNull();
   });
 
   it('Exportar em .zip: chama export_run com o formato e mostra o resultado com Mostrar o arquivo', async () => {
