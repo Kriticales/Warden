@@ -340,7 +340,7 @@ impl PackRepo {
             && match self.set_final(&version.to_string(), true) {
                 Ok(()) => true,
                 Err(error) => {
-                    tracing::warn!(%version, erro = %error, "versão salva, mas não marcada como final");
+                    tracing::warn!(versao = %version, erro = %error, "versão salva, mas não marcada como final");
                     false
                 }
             };
