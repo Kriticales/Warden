@@ -7579,6 +7579,11 @@ export type ProjectErrorCode =
 "ALREADY_REGISTERED" | 
 /**  Arquivo mudou entre planejamento e escrita. */
 "PACK_CHANGED_EXTERNALLY" | 
+/**
+ *  Algo que a operação usou mudou no pack enquanto ela consultava a internet; nada foi gravado
+ *  (ADR-0078). Parâmetro `path`, quando foi um item.
+ */
+"PACK_CHANGED_MEANWHILE" | 
 /**  Repositório está em estado somente leitura. */
 "READ_ONLY" | 
 /**  A confirmação para apagar não corresponde ao nome do pack. */

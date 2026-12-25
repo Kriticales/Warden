@@ -32,6 +32,9 @@ pub enum ProjectErrorCode {
     AlreadyRegistered,
     /// Arquivo mudou entre planejamento e escrita.
     PackChangedExternally,
+    /// Algo que a operação usou mudou no pack enquanto ela consultava a internet; nada foi gravado
+    /// (ADR-0078). Parâmetro `path`, quando foi um item.
+    PackChangedMeanwhile,
     /// Repositório está em estado somente leitura.
     ReadOnly,
     /// A confirmação para apagar não corresponde ao nome do pack.

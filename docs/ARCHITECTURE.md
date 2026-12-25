@@ -281,7 +281,7 @@ pub enum ErrorCode {
 ```
 
 - Códigos já integrados (F0-05): `app` = `INTERNAL`, `OPERATION_NOT_FOUND`, `OPERATION_NOT_CANCELLABLE`, `SETTINGS_INVALID` (`params.field` diz qual), `SETTINGS_NEWER_VERSION` (o `settings.json` é de uma versão mais nova e não é alterado); `secrets` = `INTERNAL`, `INVALID_VALUE`, `NOT_CONFIGURED`, `VAULT_UNAVAILABLE`, `VAULT_FAILED`, `ENV_FILE_UNREADABLE`, `VERIFY_FAILED`, `BACKEND_SWITCH_FAILED`.
-- `CoreErrorCode` (de `warden-core`) reúne o que é comum a todos: `CANCELLED`, `TIMEOUT`, `IO`, `PATH_OUTSIDE_ROOT`, `NETWORK_UNAVAILABLE`. `PACK_CHANGED_EXTERNALLY` pertence a `Project`.
+- `CoreErrorCode` (de `warden-core`) reúne o que é comum a todos: `CANCELLED`, `TIMEOUT`, `IO`, `PATH_OUTSIDE_ROOT`, `NETWORK_UNAVAILABLE`. `PACK_CHANGED_EXTERNALLY` e `PACK_CHANGED_MEANWHILE` (algo que a operação usou mudou durante as consultas dela, ADR-0078) pertencem a `Project`.
 - A F0-05 cria todos os domínios acima, exceto o `Security` da 1.2 (acrescentado pela W-01), já com um código `INTERNAL` (os domínios da D4 também, para que as tarefas novas só acrescentem códigos); tarefas posteriores só acrescentam códigos no enum da própria crate e as frases no arquivo `apps/desktop/src/i18n/errors/<domínio>.ts`, tipado como `Record<<Domínio>ErrorCode, string>` (o TypeScript falha se faltar tradução).
 - Frontend: `ErrorPanel` mostra a frase traduzida, a sugestão de ação, e "Detalhes técnicos" com `domain.code`, `detail` e `operationId`, com botão Copiar.
 - `detail` nunca contém segredo (§14) e é truncado em 16 KB.
