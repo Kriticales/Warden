@@ -1091,7 +1091,7 @@ async fn configs_pessoais_nunca_viram_candidatas_ao_pack() {
     assert!(!shown.contains(&"config/xaerominimap.txt"), "{shown:?}");
 
     // A cópia guardada acompanha o que o jogo deixou.
-    personal.save_from(&lab.instance.game_dir).unwrap();
+    personal.save_from(&lab.instance).unwrap();
     assert!(
         String::from_utf8(personal.stored("options.txt").unwrap().unwrap())
             .unwrap()

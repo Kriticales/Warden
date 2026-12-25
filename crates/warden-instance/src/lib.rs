@@ -92,7 +92,9 @@ pub use materialize::{
     materialize_cached,
 };
 pub use optional_choices::{OPTIONAL_CHOICES_FILE, OptionalChoices};
-pub use personal::{DEFAULT_PERSONAL, PERSONAL_FILE, PERSONAL_FILES_DIR, PersonalConfigs};
+pub use personal::{
+    DEFAULT_PERSONAL, PERSONAL_FILE, PERSONAL_FILES_DIR, PersonalConfigs, PersonalSync,
+};
 pub use player_tools::PlayerToolsMode;
 pub use three_way::{
     CaptureConflict, CaptureFileView, CaptureTexts, CaptureView, capture_texts, capture_view, merge,

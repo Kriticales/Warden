@@ -32,7 +32,7 @@ Dois defeitos visuais do print antigo ficaram explicados: a borda branca grossa 
 
 - **Lista padrão** (`DEFAULT_PERSONAL` em `crates/warden-instance/src/personal.rs`): `options.txt`, `optionsof.txt`, `optionsshaders.txt`, `config/xaerominimap.txt` e `config/xaeroworldmap.txt`.
 - **Onde ficam:** nos dados do Warden, por pack, em `<dados>/personal/<pack-id>/` (`AppPaths::personal_dir`): `personal.json` com as escolhas e `files/<caminho>` com as cópias.
-- **Quando voltam:** em todo teste. O gancho `personal` do Testar, em `before_launch` (antes da linha de base da captura), põe as cópias na instância; quando o jogo fecha, `after_exit` guarda de novo. Editar um deles no Warden pela origem "teste" também atualiza a cópia.
+- **Quando voltam:** em todo teste, menos se a da instância for mais nova (seção 3). O gancho `personal` do Testar, em `before_launch` (antes da linha de base da captura), põe as cópias na instância; quando o jogo fecha, `after_exit` guarda de novo. Editar um deles no Warden pela origem "teste" também atualiza a cópia.
 - **Nunca vão para o pack:** a materialização do pack na instância não escreve, não apaga e não pede revisão desses caminhos (`MaterializeOptions::personal`) e o manifesto da instância os esquece. O "O que mudou durante o teste" não os mostra como candidatos. O teste como servidor ignora as configs pessoais.
 - **Marcar como pessoal** acrescenta um arquivo à lista. Se estava no pack, ele sai do pack depois de a pessoa confirmar; a cópia guardada é a da instância, ou a do pack se a instância não tem. **Deixar de ser pessoal…** tira da lista (inclusive um padrão), apaga a cópia guardada, e o arquivo continua na instância como "Só no teste"; para ir aos jogadores, **Trazer para o pack**.
 - **Migração:** quando o pack aberto ainda leva uma config pessoal (por exemplo o `options.txt` que a captura antiga gravava no pack), aparece ao abrir o pack o aviso "O options.txt agora fica só neste computador" com três escolhas:
@@ -41,7 +41,22 @@ Dois defeitos visuais do print antigo ficaram explicados: a borda branca grossa 
   - **Agora não:** pergunta de novo na próxima abertura.
   Nada some sem o dono ver.
 
+### 3. A instância mais nova vence (complemento de 2026-12-25)
+
+**Motivo:** devolver a cópia guardada em todo teste, sem olhar qual é a mais nova, desfazia as preferências em dois casos: a pessoa colava o seu `options.txt` na pasta de teste, ou o Warden caía com o jogo aberto e o `after_exit` não rodava. O objetivo desta ADR é não perder as preferências; a cópia continua voltando, com esta exceção.
+
+- **Registro:** `state/personal-sync.json`, na instância, guarda o SHA-256 de cada config pessoal na última vez que a instância e a cópia ficaram iguais (cópia devolvida, jogo fechado, edição no Warden, arquivo marcado como pessoal). Fica na instância, e não em `personal.json`, porque a cópia é uma por pack e as instâncias são várias: a do "Testar como o jogador recebe" é limpa a cada vez. Recriar a instância apaga o registro.
+- **Regra** (`PersonalConfigs::sync`), por arquivo que tem cópia guardada:
+  - instância sem o arquivo, ou igual ao registro: a cópia volta;
+  - instância diferente do registro e da cópia: a cópia guardada passa a ser a da instância;
+  - sem registro (dados antigos, instância recriada) ou com ele ilegível: a cópia volta, como antes.
+- **O que não vira cópia:** arquivo vazio ou só com bytes zero. No `options.txt`, também o que tem bytes zero no meio, o que não tem fim de linha no final e é menor que a cópia (gravação cortada) e o que só tem `onboardAccessibility` (a linha que o Warden grava para entrar direto no mundo). Nesses casos a cópia volta.
+- **Quando:** no teste normal e no de desempenho, em `before_prepare` e de novo em `before_launch`. O primeiro momento garante que o Quick Play, que grava no `options.txt` entre os dois, encontre o arquivo inteiro; o segundo pega o que mudou durante os downloads. No "Testar como o jogador recebe", só em `before_launch`: antes disso o instalador ainda vai escrever na instância. O teste como servidor continua sem mexer em nada.
+- **Consequência:** o que muda no jogo aberto pelo teste como servidor fica na instância e vale a partir do próximo teste normal. Se a instância normal e o "como o jogador recebe" mudarem o mesmo arquivo, vence a instância normal.
+
 ## Alternativas consideradas
+
+- **Comparar pela data do arquivo (seção 3):** uma cópia colada mantém a data antiga, e a data muda sem o conteúdo mudar.
 
 - **Manter o `options.txt` por chave na captura (como na SPEC antiga):** as preferências do dono (teclas, volume) iam para todos os jogadores; bastava um clique errado para vazar.
 - **Só avisar sem guardar as cópias:** o `options.txt` da instância seria sobrescrito ou apagado pela sincronização com o pack, e a pessoa perderia as preferências a cada teste.

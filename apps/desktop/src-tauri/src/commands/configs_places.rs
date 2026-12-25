@@ -20,7 +20,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, State};
 use warden_core::{PackId, atomic_write};
-use warden_instance::PersonalConfigs;
+use warden_instance::{InstanceDirs, PersonalConfigs};
 use warden_project::config_places::{
     ConfigComparison, ConfigOverview, bring_bytes, compare_places, overview, revert_bytes,
 };
@@ -205,19 +205,20 @@ async fn take_out_of_pack(
     handle: &crate::operations::OperationHandle,
 ) -> Result<u32, AppError> {
     let root = pack_root(state, pack_id)?;
-    let game = game_dir(state, pack_id);
+    let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
     let mut transaction = PackTransaction::new(root.clone());
     let mut removed = 0_u32;
     for path in paths {
-        let in_test = read_optional(&game.join(path))?;
+        let in_test = read_optional(&dirs.game_dir.join(path))?;
         let in_pack = read_optional(&root.join(path))?;
-        let copy = match (in_test, personal.stored(path).map_err(instance)?) {
-            (Some(bytes), _) => Some(bytes),
-            (None, Some(_)) => None,
-            (None, None) => in_pack.clone(),
-        };
-        if let Some(bytes) = copy {
-            personal.store(path, &bytes).map_err(instance)?;
+        if let Some(bytes) = in_test {
+            personal
+                .store_from(&dirs, path, &bytes)
+                .map_err(instance)?;
+        } else if let Some(bytes) = &in_pack
+            && personal.stored(path).map_err(instance)?.is_none()
+        {
+            personal.store(path, bytes).map_err(instance)?;
         }
         if in_pack.is_some() {
             transaction.delete(path).map_err(domain)?;
@@ -367,6 +368,15 @@ mod tests {
         assert_eq!(
             personal.stored("options.txt").unwrap().as_deref(),
             Some(&b"renderDistance:16\n"[..])
+        );
+        // E a instância ficou registrada como igual a ela: uma cópia guardada depois volta.
+        personal.store("options.txt", b"renderDistance:24\n").unwrap();
+        personal
+            .sync(&InstanceDirs::for_pack(&state.paths, id))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(game.join("options.txt")).unwrap(),
+            "renderDistance:24\n"
         );
     }
 

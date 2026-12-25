@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, State};
 use warden_core::PackId;
+use warden_instance::InstanceDirs;
 use warden_packwiz_cli::Packwiz;
 use warden_project::configs::{
     ConfigContent, ConfigFileList, ConfigOrigin, ConfigSaved, list_files, read_file,
@@ -139,7 +140,7 @@ pub(crate) async fn write_impl(
                 .map_err(domain);
         }
         let saved = save_to_instance(&root, path, text, expected_hash).map_err(domain)?;
-        keep_personal_copy(state, pack_id, &root, path);
+        keep_personal_copy(state, pack_id, path);
         Ok(saved)
     }
     .await;
@@ -149,7 +150,7 @@ pub(crate) async fn write_impl(
 /// Uma config pessoal editada na instância (ADR-0067): a cópia guardada acompanha, para o
 /// próximo teste devolver o que a pessoa escreveu. Falha aqui não desfaz a gravação: o fim do
 /// próximo teste guarda de novo.
-fn keep_personal_copy(state: &AppState, pack_id: PackId, game: &std::path::Path, path: &str) {
+fn keep_personal_copy(state: &AppState, pack_id: PackId, path: &str) {
     let Ok(personal) = crate::commands::configs_places::personal_of(state, pack_id) else {
         return;
     };
@@ -157,11 +158,12 @@ fn keep_personal_copy(state: &AppState, pack_id: PackId, game: &std::path::Path,
     if !personal.contains(&normalized) {
         return;
     }
-    let result = std::fs::read(game.join(&normalized))
+    let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
+    let result = std::fs::read(dirs.game_dir.join(&normalized))
         .map_err(|error| error.to_string())
         .and_then(|bytes| {
             personal
-                .store(&normalized, &bytes)
+                .store_from(&dirs, &normalized, &bytes)
                 .map_err(|error| error.to_string())
         });
     if let Err(error) = result {
@@ -316,6 +318,15 @@ mod tests {
         assert_eq!(
             personal.stored("options.txt").unwrap().as_deref(),
             Some(&b"renderDistance:20\n"[..])
+        );
+        // A edição já está guardada, então não conta como mais nova: uma cópia guardada depois
+        // (por um teste em outra instância) volta para esta.
+        personal.store("options.txt", b"renderDistance:24\n").unwrap();
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        personal.sync(&dirs).unwrap();
+        assert_eq!(
+            fs::read_to_string(game.join("options.txt")).unwrap(),
+            "renderDistance:24\n"
         );
     }
 

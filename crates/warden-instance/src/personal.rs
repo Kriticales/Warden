@@ -5,8 +5,9 @@
 //! jogador tem o seu. Por isso o Warden os guarda nos próprios dados, por pack
 //! (`<dados>/personal/<pack-id>/`), e:
 //!
-//! - [`PersonalConfigs::restore_into`] copia a cópia guardada para a instância de teste em todo
-//!   teste (logo antes de abrir o jogo), mesmo depois de a instância ser apagada;
+//! - [`PersonalConfigs::sync`] põe a cópia guardada na instância de teste em todo teste, mesmo
+//!   depois de a instância ser apagada. Se a instância mudou desde a última vez (a pessoa colou
+//!   o arquivo dela, ou o Warden caiu com o jogo aberto), é a cópia que se atualiza;
 //! - [`PersonalConfigs::save_from`] guarda o que o jogo deixou na instância quando ele fecha;
 //! - a materialização nunca escreve, apaga nem pede revisão desses caminhos
 //!   ([`crate::MaterializeOptions::personal`]) e a captura nunca os mostra como candidatos ao
@@ -14,9 +15,10 @@
 //!
 //! A lista começa com [`DEFAULT_PERSONAL`]; "Marcar como pessoal" acrescenta um caminho e
 //! "Deixar de ser pessoal" tira (inclusive um dos padrões). As escolhas ficam em
-//! `personal.json`; as cópias, em `files/<caminho>`.
+//! `personal.json`; as cópias, em `files/<caminho>`. O que cada instância tinha na última vez que
+//! ficou igual à cópia está no `state/` dela ([`SYNC_FILE`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +26,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use warden_core::{atomic_write, resolve_inside};
 
+use crate::baseline::sha256_hex;
 use crate::error::Error;
+use crate::materialize::InstanceDirs;
 
 /// As escolhas (`personal.json`).
 pub const PERSONAL_FILE: &str = "personal.json";
@@ -34,6 +38,20 @@ pub const PERSONAL_FILES_DIR: &str = "files";
 
 /// Versão do formato de `personal.json`.
 const PERSONAL_SCHEMA: u32 = 1;
+
+/// O registro da última sincronização, no `state/` da instância. Fica lá, e não ao lado das
+/// cópias, porque elas são do pack e o pack tem mais de uma instância ("Testar como o jogador
+/// recebe" usa uma limpa).
+const SYNC_FILE: &str = "personal-sync.json";
+
+/// Versão do formato de [`SYNC_FILE`].
+const SYNC_SCHEMA: u32 = 1;
+
+/// O arquivo de opções do jogo.
+const OPTIONS: &str = "options.txt";
+
+/// A opção que o Warden grava sozinho para o Quick Play (`warden_launcher::quick_play`).
+const ONBOARD_ACCESSIBILITY: &[u8] = b"onboardAccessibility";
 
 /// Preferências pessoais conhecidas: as opções do jogo (vídeo, som, teclas), as do `OptiFine`
 /// e dos shaders, e o minimapa e o mapa do Xaero (zoom, tamanho, pontos marcados).
@@ -56,6 +74,102 @@ struct Choices {
     /// Padrões que deixaram de ser pessoais.
     #[serde(default)]
     removed: BTreeSet<String>,
+}
+
+/// O SHA-256 de cada config pessoal na última vez que a instância e a cópia guardada ficaram
+/// iguais ([`SYNC_FILE`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Synced {
+    schema_version: u32,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+}
+
+impl Synced {
+    /// Lê de `state_dir`. Sem arquivo, ilegível ou de versão mais nova: vazio (a cópia guardada
+    /// volta para a instância).
+    fn load(state_dir: &Path) -> Result<Self, Error> {
+        let Some(bytes) = read_optional(&state_dir.join(SYNC_FILE), &format!("state/{SYNC_FILE}"))?
+        else {
+            return Ok(Self::default());
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(synced) if synced.schema_version <= SYNC_SCHEMA => Ok(synced),
+            Ok(synced) => {
+                tracing::warn!(
+                    versao = synced.schema_version,
+                    "registro das configs pessoais de versão mais nova; vale a cópia guardada"
+                );
+                Ok(Self::default())
+            }
+            Err(error) => {
+                tracing::warn!(%error, "registro das configs pessoais ilegível; vale a cópia guardada");
+                Ok(Self::default())
+            }
+        }
+    }
+
+    /// Grava em `state_dir` se mudou.
+    fn save(mut self, state_dir: &Path) -> Result<(), Error> {
+        self.schema_version = SYNC_SCHEMA;
+        let shown = format!("state/{SYNC_FILE}");
+        let path = state_dir.join(SYNC_FILE);
+        let mut bytes = serde_json::to_vec_pretty(&self).map_err(|error| {
+            Error::Internal(format!("registro das configs pessoais em JSON: {error}"))
+        })?;
+        bytes.push(b'\n');
+        if read_optional(&path, &shown)?.as_deref() == Some(bytes.as_slice()) {
+            return Ok(());
+        }
+        fs::create_dir_all(state_dir).map_err(|e| Error::io("criar a pasta", state_dir, e))?;
+        atomic_write(&path, &bytes)?;
+        Ok(())
+    }
+
+    fn set(&mut self, path: &str, bytes: &[u8]) {
+        self.files.insert(path.to_owned(), sha256_hex(bytes));
+    }
+
+    /// Se a instância mudou desde o registro. Sem registro, não dá para saber: `false`.
+    fn changed_since(&self, path: &str, current: &[u8]) -> bool {
+        self.files
+            .get(path)
+            .is_some_and(|last| *last != sha256_hex(current))
+    }
+}
+
+/// O que a sincronização fez ([`PersonalConfigs::sync`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonalSync {
+    /// Caminhos gravados na instância, a partir da cópia guardada.
+    pub restored: Vec<String>,
+    /// Caminhos em que a instância era a mais nova e a cópia guardada se atualizou.
+    pub saved: Vec<String>,
+}
+
+/// Se o arquivo da instância pode substituir a cópia guardada: uma queda do computador deixa
+/// arquivos vazios, com bytes zero ou cortados, e o Quick Play cria um `options.txt` só com a
+/// linha dele. Não exige UTF-8: o Minecraft antigo grava na codificação do Windows.
+fn is_intact(path: &str, current: &[u8], copy: &[u8]) -> bool {
+    if current
+        .iter()
+        .all(|byte| *byte == 0 || byte.is_ascii_whitespace())
+    {
+        return false;
+    }
+    if path != OPTIONS {
+        return true;
+    }
+    // O jogo termina o arquivo com fim de linha: sem ele e menor que a cópia, foi cortado.
+    let cut = !current.ends_with(b"\n") && current.len() < copy.len();
+    let has_option = current.split(|byte| *byte == b'\n').any(|line| {
+        line.iter()
+            .position(|byte| *byte == b':')
+            .and_then(|colon| line.get(..colon))
+            .is_some_and(|key| !key.is_empty() && key != ONBOARD_ACCESSIBILITY)
+    });
+    has_option && !cut && !current.contains(&0)
 }
 
 /// As configs pessoais de um pack.
@@ -212,40 +326,72 @@ impl PersonalConfigs {
         Ok(true)
     }
 
-    /// Guarda as configs pessoais que estão na instância (`game_dir`), quando o jogo fecha ou
-    /// quando uma é editada no Warden. Devolve os caminhos que mudaram na cópia guardada.
-    pub fn save_from(&self, game_dir: &Path) -> Result<Vec<String>, Error> {
+    /// Guarda `bytes`, o conteúdo de `path` na `instance`, como a cópia, e registra que as duas
+    /// estão iguais. Igual ao que já estava guardado: devolve `false`.
+    pub fn store_from(
+        &self,
+        instance: &InstanceDirs,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<bool, Error> {
+        let path = normalized(path)?;
+        let changed = self.store(&path, bytes)?;
+        let mut synced = Synced::load(&instance.state_dir)?;
+        synced.set(&path, bytes);
+        synced.save(&instance.state_dir)?;
+        Ok(changed)
+    }
+
+    /// Guarda as configs pessoais que estão na `instance`, quando o jogo fecha. Devolve os
+    /// caminhos que mudaram na cópia guardada.
+    pub fn save_from(&self, instance: &InstanceDirs) -> Result<Vec<String>, Error> {
+        let mut synced = Synced::load(&instance.state_dir)?;
         let mut saved = Vec::new();
         for path in self.paths() {
-            let full = resolve_inside(game_dir, &path)?;
+            let full = resolve_inside(&instance.game_dir, &path)?;
             let Some(bytes) = read_optional(&full, &format!("instância/{path}"))? else {
                 continue;
             };
+            synced.set(&path, &bytes);
             if self.store(&path, &bytes)? {
                 saved.push(path);
             }
         }
+        synced.save(&instance.state_dir)?;
         Ok(saved)
     }
 
-    /// Copia as cópias guardadas para a instância (`game_dir`), em todo teste. Só grava o que
-    /// está diferente; o que não tem cópia guardada fica como está. Devolve os caminhos
-    /// gravados.
-    pub fn restore_into(&self, game_dir: &Path) -> Result<Vec<String>, Error> {
-        let mut restored = Vec::new();
+    /// Deixa a `instance` e as cópias guardadas iguais, em todo teste. A cópia vai para a
+    /// instância, menos quando a instância mudou desde a última vez que as duas ficaram iguais:
+    /// aí ela é a mais nova, e a cópia guardada é que se atualiza. O que não tem cópia guardada
+    /// fica como está.
+    pub fn sync(&self, instance: &InstanceDirs) -> Result<PersonalSync, Error> {
+        let mut synced = Synced::load(&instance.state_dir)?;
+        let mut report = PersonalSync::default();
         for path in self.paths() {
-            let Some(bytes) = self.stored(&path)? else {
+            let Some(copy) = self.stored(&path)? else {
                 continue;
             };
-            let full = resolve_inside(game_dir, &path)?;
-            let current = read_optional(&full, &format!("instância/{path}"))?;
-            if current.as_deref() == Some(bytes.as_slice()) {
-                continue;
+            let full = resolve_inside(&instance.game_dir, &path)?;
+            match read_optional(&full, &format!("instância/{path}"))? {
+                Some(current) if current == copy => synced.set(&path, &copy),
+                Some(current)
+                    if synced.changed_since(&path, &current)
+                        && is_intact(&path, &current, &copy) =>
+                {
+                    self.store(&path, &current)?;
+                    synced.set(&path, &current);
+                    report.saved.push(path);
+                }
+                _ => {
+                    write_creating(&full, &copy, &path)?;
+                    synced.set(&path, &copy);
+                    report.restored.push(path);
+                }
             }
-            write_creating(&full, &bytes, &path)?;
-            restored.push(path);
         }
-        Ok(restored)
+        synced.save(&instance.state_dir)?;
+        Ok(report)
     }
 }
 
@@ -253,6 +399,14 @@ impl PersonalConfigs {
 mod tests {
     use super::*;
     use crate::test_support::temp_dir;
+
+    fn sync(personal: &PersonalConfigs, dirs: &InstanceDirs) {
+        personal.sync(dirs).unwrap();
+    }
+
+    fn save(personal: &PersonalConfigs, dirs: &InstanceDirs) {
+        personal.save_from(dirs).unwrap();
+    }
 
     #[test]
     fn padroes_e_escolhas() {
@@ -299,39 +453,148 @@ mod tests {
         fs::write(game.join("config/outra.toml"), "a = 1\n").unwrap();
         let personal = PersonalConfigs::load(&store).unwrap();
 
-        let mut saved = personal.save_from(&game).unwrap();
+        let dirs = InstanceDirs {
+            game_dir: game.clone(),
+            state_dir: dir.path().join("state"),
+        };
+        let mut saved = personal.save_from(&dirs).unwrap();
         saved.sort();
         assert_eq!(saved, ["config/xaerominimap.txt", "options.txt"]);
         // Sem mudança, nada é regravado.
-        assert!(personal.save_from(&game).unwrap().is_empty());
+        assert!(personal.save_from(&dirs).unwrap().is_empty());
         assert_eq!(
             personal.stored("options.txt").unwrap().as_deref(),
             Some(&b"renderDistance:12\n"[..])
         );
         assert_eq!(personal.stored("config/outra.toml").unwrap(), None);
 
-        // A instância foi apagada (ou o jogo mudou o arquivo): o próximo teste devolve a cópia.
+        // A instância foi apagada: o próximo teste devolve a cópia.
         fs::remove_dir_all(&game).unwrap();
-        let restored = personal.restore_into(&game).unwrap();
-        assert_eq!(restored.len(), 2);
+        let report = personal.sync(&dirs).unwrap();
+        assert_eq!(report.restored.len(), 2);
+        assert!(report.saved.is_empty());
         assert_eq!(
             fs::read_to_string(game.join("options.txt")).unwrap(),
             "renderDistance:12\n"
         );
-        assert!(personal.restore_into(&game).unwrap().is_empty());
+        assert_eq!(personal.sync(&dirs).unwrap(), PersonalSync::default());
     }
 
     #[test]
     fn deixar_de_ser_pessoal_apaga_a_copia_e_mantem_a_instancia() {
         let dir = temp_dir();
-        let game = dir.path().join("minecraft");
-        fs::create_dir_all(&game).unwrap();
-        fs::write(game.join("options.txt"), "lang:pt_br\n").unwrap();
-        let mut personal = PersonalConfigs::load(&dir.path().join("personal")).unwrap();
-        personal.save_from(&game).unwrap();
+        let (mut personal, dirs) = played(dir.path(), "lang:pt_br\n");
         personal.unmark("options.txt").unwrap();
         assert_eq!(personal.stored("options.txt").unwrap(), None);
-        assert!(game.join("options.txt").exists());
+        assert_eq!(in_test(&dirs), "lang:pt_br\n");
         assert!(personal.store("options.txt", b"x").is_err());
+    }
+
+    /// Uma instância com o `options.txt` dado, já guardado e sincronizado (o fim de um teste).
+    fn played(root: &Path, options: &str) -> (PersonalConfigs, InstanceDirs) {
+        let dirs = InstanceDirs {
+            game_dir: root.join("minecraft"),
+            state_dir: root.join("state"),
+        };
+        fs::create_dir_all(&dirs.game_dir).unwrap();
+        fs::write(dirs.game_dir.join("options.txt"), options).unwrap();
+        let personal = PersonalConfigs::load(&root.join("personal")).unwrap();
+        save(&personal, &dirs);
+        (personal, dirs)
+    }
+
+    fn in_test(dirs: &InstanceDirs) -> String {
+        fs::read_to_string(dirs.game_dir.join("options.txt")).unwrap()
+    }
+
+    fn kept(personal: &PersonalConfigs) -> String {
+        String::from_utf8(personal.stored("options.txt").unwrap().unwrap()).unwrap()
+    }
+
+    /// `instance-4`: arquivo colado na pasta de teste, ou teclas mudadas num teste em que o
+    /// Warden caiu antes do fim.
+    #[test]
+    fn instancia_mais_nova_atualiza_a_copia() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "lang:pt_br\n");
+        fs::write(dirs.game_dir.join("options.txt"), "lang:en_us\n").unwrap();
+
+        sync(&personal, &dirs);
+        assert_eq!(in_test(&dirs), "lang:en_us\n");
+        assert_eq!(kept(&personal), "lang:en_us\n");
+
+        // E a seguinte também: o registro acompanhou.
+        fs::write(dirs.game_dir.join("options.txt"), "lang:fr_fr\n").unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(kept(&personal), "lang:fr_fr\n");
+    }
+
+    /// Outra instância (o "Testar como o jogador recebe") atualizou a cópia: a instância normal
+    /// está como o Warden a deixou, então é ela que está velha.
+    #[test]
+    fn copia_mais_nova_volta_para_a_instancia_que_ninguem_mudou() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "lang:pt_br\n");
+        personal.store("options.txt", b"lang:en_us\n").unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(in_test(&dirs), "lang:en_us\n");
+        // A volta também entra no registro.
+        personal.store("options.txt", b"lang:fr_fr\n").unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(in_test(&dirs), "lang:fr_fr\n");
+    }
+
+    /// Sem registro (dados de versões antigas, instância recriada) ou com ele ilegível não dá
+    /// para saber quem é a mais nova: a cópia volta.
+    #[test]
+    fn sem_registro_a_copia_volta() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "lang:pt_br\n");
+        for broken in [
+            None,
+            Some("{ cortado"),
+            Some(r#"{"schemaVersion":99,"files":{}}"#),
+        ] {
+            let _ = fs::remove_file(dirs.state_dir.join("personal-sync.json"));
+            if let Some(text) = broken {
+                fs::create_dir_all(&dirs.state_dir).unwrap();
+                fs::write(dirs.state_dir.join("personal-sync.json"), text).unwrap();
+            }
+            fs::write(dirs.game_dir.join("options.txt"), "lang:en_us\n").unwrap();
+            sync(&personal, &dirs);
+            assert_eq!(in_test(&dirs), "lang:pt_br\n", "{broken:?}");
+            assert_eq!(kept(&personal), "lang:pt_br\n", "{broken:?}");
+        }
+    }
+
+    /// Arquivo estragado por uma queda, ou só com a linha que o Warden grava para o Quick Play:
+    /// não é preferência de ninguém e não substitui a cópia.
+    #[test]
+    fn arquivo_estragado_nao_vira_a_copia() {
+        const GOOD: &str = "version:3465\nlang:pt_br\nrenderDistance:12\n";
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), GOOD);
+        let broken: [&[u8]; 6] = [
+            b"",
+            b"\r\n",
+            b"\0\0\0\0",
+            b"version:3465\nlang:\0\0\0\0",
+            b"version:3465\nlang:p",
+            b"onboardAccessibility:false\n",
+        ];
+        for bytes in broken {
+            fs::write(dirs.game_dir.join("options.txt"), bytes).unwrap();
+            sync(&personal, &dirs);
+            assert_eq!(in_test(&dirs), GOOD, "{bytes:?}");
+            assert_eq!(kept(&personal), GOOD, "{bytes:?}");
+        }
+        // Versões antigas gravam na codificação do Windows: não ser UTF-8 não é estrago.
+        let old = b"version:1343\nresourcePacks:[\"Portugu\xeas.zip\"]\n";
+        fs::write(dirs.game_dir.join("options.txt"), old).unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(
+            personal.stored("options.txt").unwrap().as_deref(),
+            Some(&old[..])
+        );
     }
 }
