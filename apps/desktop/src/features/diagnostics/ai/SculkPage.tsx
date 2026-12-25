@@ -10,7 +10,7 @@
  */
 import { Link, useNavigate } from '@tanstack/react-router';
 import { KeyRound, PanelRight } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { PAGE_TITLE_ATTRIBUTE } from '../../../app/layout/focus';
@@ -46,7 +46,7 @@ import { ConversationList, conversationTitle } from './ConversationList';
 import { DetailsDrawer, DRAWER_ID } from './DetailsDrawer';
 import { NewConversation } from './NewConversation';
 import { lastMode, noticesOf } from './status';
-import { Thread } from './Thread';
+import { answerDomId, questionDomId, scrollTo, Thread } from './Thread';
 import './sculk.css';
 
 export function SculkPage({
@@ -276,6 +276,63 @@ export function KeyMissing({ provider }: { provider: AiProvider }) {
   );
 }
 
+/** Até esta distância do fim (px), a pessoa está acompanhando a conversa. */
+const NEAR_END_PX = 80;
+
+const isNearEnd = (area: HTMLElement): boolean =>
+  area.scrollHeight - area.clientHeight - area.scrollTop <= NEAR_END_PX;
+
+/**
+ * A conversa acompanha a pergunta e a resposta: ao enviar, rola até a pergunta nova; quando a
+ * resposta (ou o erro) chega, rola até o começo dela, mas só se a pessoa estava no fim. Abrir uma
+ * conversa não rola. Devolve o que vai na área que rola.
+ */
+function useFollowConversation(view: AiConversationView) {
+  const area = useRef<HTMLDivElement>(null);
+  /** A pessoa está no fim. Só muda quando ela rola ou abre algo, nunca porque chegou conteúdo. */
+  const following = useRef(true);
+  const lastTop = useRef(0);
+  const seen = useRef<{ id: string; turns: number; settled: boolean } | null>(null);
+
+  const id = view.summary.id;
+  const turns = view.turns.length;
+  const last = view.turns.at(-1);
+  const settled = !!last?.answer || (!!last?.failure && view.live === null);
+
+  // Antes da pintura: depois dela, o navegador pode mexer na rolagem por conta do conteúdo novo.
+  useLayoutEffect(() => {
+    const before = seen.current;
+    seen.current = { id, turns, settled };
+    if (before?.id !== id) {
+      if (area.current) following.current = isNearEnd(area.current);
+      return;
+    }
+    let target: HTMLElement | null = null;
+    if (turns > before.turns) {
+      following.current = true;
+      target = document.getElementById(questionDomId(id, turns - 1));
+    } else if (settled && !before.settled && following.current) {
+      target = document.getElementById(answerDomId(id, turns - 1));
+    }
+    if (target) scrollTo(target, 'start');
+  }, [id, turns, settled]);
+
+  return {
+    ref: area,
+    onScroll: () => {
+      if (!area.current) return;
+      const top = area.current.scrollTop;
+      // Descer não tira do fim: a rolagem suave passa pelo meio do caminho.
+      following.current = isNearEnd(area.current) || (following.current && top >= lastTop.current);
+      lastTop.current = top;
+    },
+    // Abrir uma consulta para ler empurra o fim para baixo sem rolar.
+    onToggleCapture: () => {
+      if (area.current) following.current = isNearEnd(area.current);
+    },
+  };
+}
+
 /** A conversa aberta: topo, mensagens, campo de pergunta e a gaveta Detalhes. */
 export function ChatColumn({
   packId,
@@ -307,6 +364,7 @@ export function ChatColumn({
   const { t } = useTranslation('ia');
   const notices = noticesOf(view, view.provider);
   const last = view.turns.at(-1);
+  const follow = useFollowConversation(view);
   return (
     <>
       <section className="sculk__chat" aria-label={conversationTitle(view.summary)}>
@@ -325,7 +383,7 @@ export function ChatColumn({
             }}
           />
         </ChatHead>
-        <div className="sculk__scroll">
+        <div className="sculk__scroll" {...follow}>
           <Thread packId={packId} view={view} onRetry={onRetry} />
         </div>
         <div className="composer__key">

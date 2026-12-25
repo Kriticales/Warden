@@ -98,7 +98,7 @@ const reducedMotion = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Rola até o elemento (o jsdom dos testes não tem `scrollIntoView`). */
-function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {
+export function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {
   if ('scrollIntoView' in element && typeof element.scrollIntoView === 'function') {
     element.scrollIntoView({ block, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }

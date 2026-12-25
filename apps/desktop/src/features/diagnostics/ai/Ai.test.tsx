@@ -8,11 +8,15 @@
  * o que o Sculk pode ler, tudo o que foi enviado, apagar), o pack mudado, os dados sempre atuais
  * pelos eventos e o nome da seção no menu. Os critérios estão no nome de cada teste.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AiConversationSummary, SecretsStatus } from '../../../lib/ipc/bindings';
+import type {
+  AiConversationSummary,
+  AiConversationView,
+  SecretsStatus,
+} from '../../../lib/ipc/bindings';
 import { formatBytes } from '../../../lib/format';
 import { axePage } from '../../../test/axe';
 import { deferred, ipcError, type Handler } from '../../../test/backend';
@@ -999,6 +1003,154 @@ describe('Sensor Sculk: a conversa (T14)', () => {
     const user = userEvent.setup();
     await user.click(within(aside).getByRole('button', { name: 'Nova conversa' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'Nova conversa' })).toBeDefined();
+  });
+});
+
+describe('Sensor Sculk: a conversa acompanha a pergunta e a resposta (T14)', () => {
+  /** Cada rolagem pedida: em que mensagem e em que ponto dela. */
+  const scrolled: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+
+  beforeEach(() => {
+    scrolled.length = 0;
+    // O jsdom não tem `scrollIntoView`.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: function (this: Element, options: ScrollIntoViewOptions) {
+        const articles = [...document.querySelectorAll('article')];
+        scrolled.push(
+          `${String(articles.indexOf(this as HTMLElement))} ${this.getAttribute('aria-label') ?? ''} ${options.block ?? ''}`,
+        );
+      },
+    });
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  const FIRST = makeTurn();
+  const ASKED = makeTurn({ question: 'E agora?', steps: [], answer: null });
+  const RUNNING = makeView({ turns: [FIRST, ASKED], live: { kind: 'thinking' } });
+  const DONE = makeView({ turns: [FIRST, { ...ASKED, answer: makeAnswer() }] });
+  const FAILED = makeView({
+    turns: [
+      FIRST,
+      {
+        ...ASKED,
+        failure: { domain: 'ai', code: 'TIMEOUT', params: {}, detail: null, retryable: true },
+      },
+    ],
+  });
+
+  /** A área que rola, com as medidas que o jsdom não calcula. */
+  function scrollArea(height: number, content: number) {
+    const area = closestOf(screen.getByTestId('conversa'), '.sculk__scroll');
+    Object.defineProperty(area, 'clientHeight', { configurable: true, value: height });
+    Object.defineProperty(area, 'scrollHeight', { configurable: true, value: content });
+    return {
+      to: (top: number) => {
+        area.scrollTop = top;
+        fireEvent.scroll(area);
+      },
+    };
+  }
+
+  /** Abre a conversa em `first`; `show` troca o que o backend devolve e avisa pelo evento. */
+  async function openWith(first: AiConversationView) {
+    let view = first;
+    const { backend, url, row } = setup({
+      ai_conversation_get: () => view,
+      ai_conversation_send: () => {
+        view = RUNNING;
+        return null;
+      },
+    });
+    await openConversation(url);
+    return {
+      show: async (next: AiConversationView) => {
+        view = next;
+        await backend.emit('ai-conversation-updated', {
+          packId: row.id,
+          conversationId: CONVERSATION_ID,
+        });
+      },
+    };
+  }
+
+  it('ao enviar, rola até a pergunta nova, mesmo com a pessoa lendo o começo; ao abrir, não rola', async () => {
+    await openWith(makeView());
+    const area = scrollArea(500, 3000);
+    area.to(0);
+    expect(scrolled).toEqual([]);
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole('textbox', { name: 'Pergunte mais ao Sculk' }),
+      'E agora?{Enter}',
+    );
+    expect(await screen.findByText('Sculk lendo…')).toBeDefined();
+    expect(scrolled).toEqual(['2 Sua mensagem start']);
+  });
+
+  it.each([
+    ['a resposta', DONE, 'O Sculk pode errar. Confira antes de mudar o pack.', 2],
+    ['o erro', FAILED, 'Nada foi alterado no pack. A conversa fica guardada.', 1],
+  ])(
+    'quando %s chega com a pessoa no fim, rola até o começo dela',
+    async (_n, end, text, count) => {
+      const chat = await openWith(RUNNING);
+      const area = scrollArea(500, 3000);
+      area.to(1000);
+      area.to(2480);
+      await chat.show(end);
+      await waitFor(() => {
+        expect(screen.getAllByText(text)).toHaveLength(count);
+      });
+      expect(scrolled).toEqual(['3 Resposta do Sculk start']);
+    },
+  );
+
+  it('quando a resposta chega com a pessoa lendo mais acima, a conversa fica onde está', async () => {
+    const chat = await openWith(RUNNING);
+    const area = scrollArea(500, 3000);
+    area.to(2500);
+    area.to(900);
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual([]);
+  });
+
+  it('quem abriu uma consulta para ler, sem rolar, não é tirado dela pela resposta', async () => {
+    const chat = await openWith(RUNNING);
+    scrollArea(500, 3000).to(2500);
+    // O conteúdo da consulta aberta empurra o fim para baixo.
+    scrollArea(500, 4000);
+    const consult = closestDetails(screen.getByText(/trecho do log do teste de 03\/10/));
+    fireEvent(consult, new Event('toggle'));
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual([]);
+  });
+
+  it('as consultas que chegam durante a leitura não rolam nem tiram a pessoa do fim', async () => {
+    const chat = await openWith(RUNNING);
+    scrollArea(500, 3000).to(2500);
+    await chat.show({ ...RUNNING, turns: [FIRST, { ...ASKED, steps: [CRASH_STEP] }] });
+    await waitFor(() => {
+      expect(screen.getAllByText(/trecho do log do teste de 03\/10/)).toHaveLength(2);
+    });
+    expect(scrolled).toEqual([]);
+    // As consultas empurraram o fim para baixo sem a pessoa rolar.
+    scrollArea(500, 3400);
+    await chat.show(DONE);
+    await waitFor(() => {
+      expect(screen.queryByText('Sculk lendo…')).toBeNull();
+    });
+    expect(scrolled).toEqual(['3 Resposta do Sculk start']);
   });
 });
 
