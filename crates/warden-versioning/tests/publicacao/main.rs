@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TestPack, at, identity};
-use servidor::{FakeGithub, LOGIN, PushFault, TOKEN};
+use servidor::{FakeGithub, LOGIN, PushFault, RELEASE_BODY_MAX, TOKEN};
 use sha2::{Digest as _, Sha256};
 use warden_core::{CancellationToken, DomainError as _};
 use warden_http::HttpConfig;
@@ -665,6 +665,74 @@ async fn release_que_falha_fica_pendente_e_tentar_de_novo_cria_so_ela() {
         .await
         .unwrap();
     assert_eq!(ctx.github.releases().len(), 1);
+}
+
+/// Notas com cerca de 200 mil caracteres, com acentos: uma linha por config.
+fn huge_notes() -> String {
+    let mut notes = "Primeira versão.\n\n### Configs adicionadas\n".to_owned();
+    for number in 0..5_000 {
+        writeln!(notes, "- config/configuração/opção-{number:05}.toml").unwrap();
+    }
+    assert!(notes.chars().count() > RELEASE_BODY_MAX * 3 / 2);
+    notes.trim_end().to_owned()
+}
+
+/// A Release tem o começo das notas, em linhas inteiras, e termina com o link da lista completa.
+fn assert_cut_release(ctx: &Ctx, notes: &str) {
+    let releases = ctx.github.releases();
+    assert_eq!(releases.len(), 1);
+    let body = &releases[0].body;
+    assert!(body.chars().count() <= RELEASE_BODY_MAX);
+    assert!(body.chars().count() > RELEASE_BODY_MAX * 9 / 10);
+    let (kept, ending) = body.rsplit_once("\n\n").unwrap();
+    assert!(
+        notes.starts_with(&format!("{kept}\n")),
+        "corta em fim de linha"
+    );
+    let link = format!(
+        "{}/git/{LOGIN}/vale-sereno/blob/v1.0.0/CHANGELOG.md",
+        ctx.github.server.uri()
+    );
+    assert!(ending.contains(&link), "{ending}");
+}
+
+#[tokio::test]
+async fn notas_maiores_que_o_limite_do_github_sao_cortadas_so_na_release() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    let notes = huge_notes();
+
+    let published = ctx.publish("1.0.0", &notes).await.unwrap();
+    assert_cut_release(&ctx, &notes);
+    assert!(!ctx.repo().published_versions().unwrap()[0].release_pending);
+    // O texto para copiar, o CHANGELOG.md e a tag continuam completos.
+    assert_eq!(published.notes, notes);
+    let changelog = ctx.github.main_files(&ctx.repo_ref)["CHANGELOG.md"].clone();
+    assert!(String::from_utf8(changelog).unwrap().contains(&notes));
+    let version = "1.0.0".parse().unwrap();
+    assert_eq!(
+        ctx.repo().published_release_text(&version).unwrap().1,
+        notes
+    );
+}
+
+#[tokio::test]
+async fn release_pendente_com_notas_enormes_e_criada_ao_tentar_de_novo() {
+    let ctx = Ctx::new().await;
+    ctx.pack.write("config/a.toml", b"a = 1\n");
+    save(&ctx.repo(), &ctx.pack, "1.0.0", 10, true);
+    let notes = huge_notes();
+    ctx.github.state.lock().unwrap().fail_releases = 1;
+    let error = ctx.publish("1.0.0", &notes).await.unwrap_err();
+    assert!(matches!(error, Error::ReleasePending { .. }), "{error:?}");
+
+    let done = retry_release(&ctx.github.client(), &ctx.pack.root, &ctx.repo_ref, "1.0.0")
+        .await
+        .unwrap();
+    assert_eq!(done.notes, notes);
+    assert_cut_release(&ctx, &notes);
+    assert!(!ctx.repo().published_versions().unwrap()[0].release_pending);
 }
 
 #[tokio::test]

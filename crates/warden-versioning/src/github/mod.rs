@@ -10,6 +10,7 @@
 //! `Debug` (CA-T18-02). Os endereços vêm de [`GithubEndpoints`]: os oficiais no app e um
 //! servidor local nos testes.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret as _, SecretString};
@@ -32,6 +33,30 @@ const API_VERSION: &str = "2022-11-28";
 
 /// Tempo total do envio de uma versão, que pode passar dos 30 s das chamadas de API.
 pub(crate) const PUSH_TIMEOUT: Duration = Duration::from_mins(15);
+
+/// Maior texto de Release enviado, em caracteres. O GitHub recusa (422) acima de 125.000: o
+/// número vem de relatos do erro, não da documentação, por isso a margem.
+const RELEASE_BODY_LIMIT: usize = 120_000;
+
+/// O texto da Release: `notes` inteiras ou, se passarem de [`RELEASE_BODY_LIMIT`], o começo
+/// delas até um fim de linha e o endereço da lista completa (`changelog`).
+fn release_body<'a>(notes: &'a str, changelog: &str) -> Cow<'a, str> {
+    if notes.chars().count() <= RELEASE_BODY_LIMIT {
+        return Cow::Borrowed(notes);
+    }
+    let ending = format!(
+        "\n\nAs notas desta versão não cabem inteiras aqui. A lista completa está no \
+         [CHANGELOG.md]({changelog})."
+    );
+    let room = RELEASE_BODY_LIMIT.saturating_sub(ending.chars().count());
+    let end = notes
+        .char_indices()
+        .nth(room)
+        .map_or(notes.len(), |(offset, _)| offset);
+    let start = notes.get(..end).unwrap_or_default();
+    let kept = start.rsplit_once('\n').map_or(start, |(lines, _)| lines);
+    Cow::Owned(format!("{}{ending}", kept.trim_end()))
+}
 
 /// Permissão que o token precisa ter para cada etapa (a mensagem diz qual falta, SPEC T18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -540,7 +565,8 @@ impl GithubClient {
     }
 
     /// Cria a Release da tag (já enviada). Se ela já existir (uma tentativa anterior cuja
-    /// resposta se perdeu), devolve a existente.
+    /// resposta se perdeu), devolve a existente. Um `body` maior do que o GitHub aceita vai
+    /// cortado, com o link do `CHANGELOG.md` da tag, que tem as notas inteiras.
     ///
     /// Erros: [`Error::GithubPermissionMissing`] com [`GithubPermission::Release`] e os de
     /// [`GithubClient::user`].
@@ -555,6 +581,8 @@ impl GithubClient {
         if let Some(existing) = self.release_by_tag(repo, tag).await? {
             return Ok(existing);
         }
+        let changelog = format!("{}/blob/{tag}/CHANGELOG.md", self.endpoints.repo_page(repo));
+        let body = release_body(body, &changelog);
         let json = serde_json::json!({
             "tag_name": tag,
             "name": name,

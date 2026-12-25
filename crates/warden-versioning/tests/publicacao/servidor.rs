@@ -33,6 +33,8 @@ use wiremock::matchers::{method, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 pub const LOGIN: &str = "dono-teste";
+/// Maior texto de Release que o servidor aceita, em caracteres (acima dele: 422).
+pub const RELEASE_BODY_MAX: usize = 125_000;
 pub const TOKEN: &str = "ghp_tokenDeTesteQueNuncaPodeVazar0123456789";
 
 #[derive(Debug, Clone)]
@@ -198,6 +200,15 @@ impl Handler {
                     .is_some_and(|repo| repo.find_reference(&format!("refs/tags/{tag}")).is_ok());
                 if !has_tag {
                     return json(422, serde_json::json!({ "message": "tag inexistente" }));
+                }
+                if body["body"].as_str().unwrap().chars().count() > RELEASE_BODY_MAX {
+                    return json(
+                        422,
+                        serde_json::json!({
+                            "message": "Validation Failed",
+                            "errors": [{ "message": "body is too long (maximum is 125000 characters)" }],
+                        }),
+                    );
                 }
                 let mut state = self.state.lock().unwrap();
                 let id = 1000 + state.releases.len() as u64;
