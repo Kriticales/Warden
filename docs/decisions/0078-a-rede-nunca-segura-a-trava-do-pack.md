@@ -18,7 +18,7 @@ Os comandos passam para a regra um assunto por vez. Os itens abaixo são a decis
 
 1. **Ler** o pack com a trava de leitura: só disco e git. A função devolve os dados já lidos, nunca um leitor que lê depois.
 2. **Consultar** a rede sem trava nenhuma do pack.
-3. **Gravar** com a trava de escrita, por uma função que **não recebe cliente de rede**: consultar sob a trava nem compila. O que vem da rede (`Ready*`) são dados próprios, sem o `.pw.toml` pronto; só em Adicionar ele vem pronto, porque o arquivo é novo e nada nele sai do pack.
+3. **Gravar** com a trava de escrita, por uma função que **não recebe cliente de rede**: consultar sob a trava nem compila. O que vem da rede (`Ready*`) são dados próprios, sem o `.pw.toml` pronto; só em Adicionar ele vem pronto, porque o arquivo é novo e nada nele sai do pack. Em Trocar versão, o `ReadyChange` guarda o `Metafile` montado pela fonte, mas dele só valem o arquivo e a referência: nome, lado, fixado e opcional vêm do arquivo relido.
 
 A guarda acaba no fim de um bloco, e não por `drop` no meio de um caminho com `?`. A pasta do pack é pedida de novo dentro de cada trava, porque pode mudar com o app aberto. A exceção é publicar, que resolve a pasta e o repositório uma vez só (sem isso, retirar o pack da lista durante o envio deixaria a versão no ar e sem registro).
 
