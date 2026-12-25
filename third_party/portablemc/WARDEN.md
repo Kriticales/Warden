@@ -54,6 +54,14 @@ Cada processor do instalador do Forge e do NeoForge rodava sem prazo: um travado
 
 O teste `crates/warden-launcher/tests/processor_do_motor.rs` roda a função do patch (`portablemc::process::output_with_limit`) com o Java falso. O processor dentro do instalador não tem teste automático, como no patch 0001.
 
+### `0006-json-da-versao-inteiro.patch`
+
+O JSON da versão do loader era gravado direto no nome final, e a falha da última escrita (disco cheio) era ignorada. Um cortado impedia aquele loader de abrir, porque o motor só pede de novo o que falta. O patch grava em `<arquivo>.part`, com `sync_all`, e só depois renomeia, com a mesma função do patch 0003 ([ADR-0110](../../docs/decisions/0110-instalacao-do-motor-com-prazo.md)).
+
+O teste `crates/warden-launcher/tests/ficha_do_motor.rs` enche o disco (`/dev/full`, no Linux). Sem o patch, a falha é dada como sucesso.
+
+Correção a propor ao autor do portablemc (o Warden não abriu as issues): as mesmas dos patches 0004 a 0006.
+
 ## Como atualizar o portablemc
 
 Uma versão nova do portablemc passa pela matriz L-05 (ADR-0057). Para trocar a cópia: baixar o crate novo (`cargo fetch` com a versão nova no `Cargo.toml`, sem o `[patch]`), copiar os arquivos acima para esta pasta, regravar `ORIGINAL.sha256` a partir do crate baixado (`sha256sum` dos arquivos, caminhos relativos), aplicar cada patch com `git apply` (refazendo o que não aplicar) e atualizar esta página e o `THIRD_PARTY.md`. Se o autor corrigir o problema de um patch, o patch sai.

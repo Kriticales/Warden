@@ -510,8 +510,46 @@ fn is_cancel(error: &base::Error) -> bool {
     matches!(error, base::Error::DownloadResourcesCancelled { .. })
 }
 
-/// A instalação, dentro da thread do motor.
-fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game, RawError> {
+/// O nome da versão do loader em `versions/`, como o motor a chama. `None` no vanilla.
+fn loader_version_id(job: &Job) -> Option<String> {
+    let minecraft = job.spec.minecraft.as_str();
+    let name = &job.loader_name;
+    match &job.spec.loader {
+        LoaderSpec::Vanilla => None,
+        LoaderSpec::Fabric { version } => Some(format!("fabric-{minecraft}-{version}")),
+        LoaderSpec::Quilt { version } => Some(format!("quilt-{minecraft}-{version}")),
+        LoaderSpec::Forge { .. } => Some(format!("forge-{name}")),
+        LoaderSpec::NeoForge { .. } => Some(format!("neoforge-{name}")),
+    }
+}
+
+/// Apaga o JSON da versão que não é um JSON inteiro. O motor só pede de novo o que falta: um
+/// cortado (de antes da ADR-0110) impediria esse loader de abrir para sempre. Falha de leitura
+/// não prova nada: fica como está.
+fn remove_broken_version_json(versions: &Path, id: &str) {
+    let file = versions.join(id).join(format!("{id}.json"));
+    let Ok(content) = fs::read(&file) else {
+        return;
+    };
+    let Err(cause) = serde_json::from_slice::<serde::de::IgnoredAny>(&content) else {
+        return;
+    };
+    match warden_core::remove_file_with_retry(&file) {
+        Ok(()) => tracing::warn!(
+            file = %file.display(),
+            %cause,
+            "JSON do loader estragado apagado; o motor vai pedi-lo de novo"
+        ),
+        Err(error) => tracing::warn!(
+            file = %file.display(),
+            %error,
+            "JSON do loader estragado não pôde ser apagado"
+        ),
+    }
+}
+
+/// Deixa o armazenamento pronto para o motor. Só com a trava de instalação na mão.
+fn prepare(job: &Job) -> std::result::Result<(), RawError> {
     // O motor canoniza estas pastas no fim e falha se alguma não existir (por exemplo
     // `libraries/` numa instalação sem nenhuma biblioteca a baixar).
     for dir in [
@@ -524,6 +562,15 @@ fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game
     ] {
         fs::create_dir_all(dir).map_err(|error| failure(FailureKind::Files, &error))?;
     }
+    if let Some(id) = loader_version_id(job) {
+        remove_broken_version_json(&job.dirs.versions, &id);
+    }
+    Ok(())
+}
+
+/// A instalação, dentro da thread do motor.
+fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game, RawError> {
+    prepare(job)?;
     let minecraft = job.spec.minecraft.as_str().to_owned();
     match &job.spec.loader {
         LoaderSpec::Vanilla => {
@@ -1102,6 +1149,67 @@ mod tests {
             matches!(&error, base::Error::LibraryNotFound { name } if name.as_str() == LEGACY_FORGE),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn ficha_cortada_do_loader_e_apagada_para_o_motor_pedir_de_novo() {
+        let whole = br#"{"id":"x","libraries":[]}"#;
+        let fabric = LoaderSpec::Fabric {
+            version: "0.19.5".into(),
+        };
+        let forge = LoaderSpec::Forge {
+            version: "47.4.10".into(),
+        };
+        let neoforge = LoaderSpec::NeoForge {
+            version: "47.1.106".into(),
+        };
+        let quilt = LoaderSpec::Quilt {
+            version: "0.29.0".into(),
+        };
+        // (loader, nome para o motor, versão no disco, conteúdo, se deve continuar lá)
+        let cases = [
+            (&fabric, "", "fabric-1.20.1-0.19.5", &whole[..10], false),
+            (&fabric, "", "fabric-1.20.1-0.19.5", &[][..], false),
+            // O que uma queda de energia deixa: o tamanho certo, com o conteúdo zerado.
+            (&fabric, "", "fabric-1.20.1-0.19.5", &[0; 26][..], false),
+            (&fabric, "", "fabric-1.20.1-0.19.5", &whole[..], true),
+            (&quilt, "", "quilt-1.20.1-0.29.0", &whole[..10], false),
+            (
+                &forge,
+                "1.20.1-47.4.10",
+                "forge-1.20.1-47.4.10",
+                &whole[..10],
+                false,
+            ),
+            (
+                &neoforge,
+                "1.20.1-47.1.106",
+                "neoforge-1.20.1-47.1.106",
+                &whole[..10],
+                false,
+            ),
+            // Só a versão pedida: a do Minecraft o motor confere sozinho, e outra não é deste teste.
+            (&fabric, "", "1.20.1", &whole[..10], true),
+            (&fabric, "", "fabric-1.20.1-0.19.4", &whole[..10], true),
+            (&LoaderSpec::Vanilla, "", "1.20.1", &whole[..10], true),
+        ];
+        for (index, (loader, loader_name, id, content, kept)) in cases.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let job = Job {
+                dirs: EngineDirs::under(dir.path()),
+                spec: GameSpec::new("1.20.1", loader.clone()).unwrap(),
+                loader_name: loader_name.into(),
+                java: "java".into(),
+            };
+            let file = dir.path().join(format!("versions/{id}/{id}.json"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, content).unwrap();
+            prepare(&job).unwrap();
+            assert_eq!(file.is_file(), kept, "caso {index}: {id}");
+            // Sem ficha nenhuma, nada a fazer.
+            fs::remove_dir_all(file.parent().unwrap()).unwrap();
+            prepare(&job).unwrap();
+        }
     }
 
     #[test]

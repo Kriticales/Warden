@@ -1109,7 +1109,7 @@ async fn finish_file(mut file: File, part_file: &Path, entry: &Entry) -> io::Res
 
 /// Warden: rename, trying again for around 600 ms while Windows reports that the file is in
 /// use, because antivirus and indexers briefly open the files that were just written.
-async fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) async fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
 
     for delay in [20, 40, 80, 160, 300] {
         match fs::rename(from, to).await {
