@@ -347,11 +347,14 @@ describe('Publicar versão (T18)', () => {
   });
 
   /** A 1.5.0 bloqueada pela higiene: vem da versão salva, então limpar a pasta não tira o bloqueio. */
-  const blockedByHygiene = (deleted: string[]): Options['handlers'] => ({
+  const blockedByHygiene = (
+    deleted: string[],
+    hygiene = [makeHygieneFinding({ path: 'config/x.toml.bak' })],
+  ): Options['handlers'] => ({
     github_status: () => publishedStatus(),
     publish_plan: (): PublishPlan =>
       makePublishPlan({
-        findings: [{ kind: 'hygiene', finding: makeHygieneFinding({ path: 'config/x.toml.bak' }) }],
+        findings: hygiene.map((finding) => ({ kind: 'hygiene', finding })),
         blocked: true,
       }),
     pack_hygiene_fix: () => deleted,
@@ -377,6 +380,48 @@ describe('Publicar versão (T18)', () => {
     expect(toast.textContent).toBe(
       'Este arquivo já saiu da pasta do pack. Salve uma versão nova e publique essa.',
     );
+  });
+
+  it('Limpar com mundos na versão: limpa o resto e avisa que a pasta ficou no computador', async () => {
+    const { backend, user } = await openHistory(
+      blockedByHygiene(
+        ['config/x.toml.bak'],
+        [
+          makeHygieneFinding({ path: 'config/x.toml.bak' }),
+          makeHygieneFinding({ path: 'saves', isDir: true }),
+        ],
+      ),
+    );
+    await openPublish(user);
+    await user.click(await within(await planDialog()).findByRole('button', { name: 'Limpar' }));
+    expect(
+      await screen.findByText(
+        'A pasta saves não foi limpa e continua no seu computador. Salve uma versão nova e publique essa.',
+      ),
+    ).toBeDefined();
+    expect(screen.getByText(/^1 arquivo limpo\./)).toBeDefined();
+    expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([
+      ['config/x.toml.bak'],
+    ]);
+  });
+
+  it('Limpar só com mundos e capturas: acerta o índice sem tirar nada da pasta', async () => {
+    const { backend, user } = await openHistory(
+      blockedByHygiene(
+        [],
+        [
+          makeHygieneFinding({ path: 'saves', isDir: true }),
+          makeHygieneFinding({ path: 'screenshots', isDir: true }),
+        ],
+      ),
+    );
+    await openPublish(user);
+    await user.click(await within(await planDialog()).findByRole('button', { name: 'Limpar' }));
+    const toast = await screen.findByText(/Salve uma versão nova e publique essa\./);
+    expect(toast.textContent).toBe(
+      'As pastas saves e screenshots não foram limpas e continuam no seu computador. Salve uma versão nova e publique essa.',
+    );
+    expect(backend.callsOf('pack_hygiene_fix').map((call) => call.args.paths)).toEqual([[]]);
   });
 
   it('CA-T18-08: os 2 mods só da CurseForge, Trocar pelo Modrinth só no que existe lá', async () => {

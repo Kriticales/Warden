@@ -39,6 +39,7 @@ import { commandError } from '../../lib/ipc/query';
 import { openExternal } from '../../lib/external';
 import type { HeaderSlotProps } from '../pack-editor/header/slots';
 import { useHygieneFix } from '../packs/api';
+import { startsUnchecked } from '../packs/lib/hygiene';
 import { Choice, TextField } from '../settings/components/fields';
 import {
   useGithubSetup,
@@ -629,9 +630,13 @@ function PlanView({
 function BlockingFindings({ packId, findings }: { packId: PackId; findings: PublishFinding[] }) {
   const { t } = useTranslation('publicar');
   const fix = useHygieneFix();
-  const hygienePaths = findings.flatMap((finding) =>
-    finding.kind === 'hygiene' ? [finding.finding.path] : [],
+  const hygiene = findings.flatMap((finding) =>
+    finding.kind === 'hygiene' ? [finding.finding] : [],
   );
+  // Aqui não há caixas para desmarcar: mundos e capturas de tela ficam no computador. A limpeza,
+  // mesmo sem nenhum caminho, completa o .packwizignore e os tira do que vai para os jogadores.
+  const kept = hygiene.filter(startsUnchecked).map((item) => item.path);
+  const paths = hygiene.filter((item) => !startsUnchecked(item)).map((item) => item.path);
   return (
     <>
       {findings.map((finding) => {
@@ -651,26 +656,38 @@ function BlockingFindings({ packId, findings }: { packId: PackId; findings: Publ
         }
         return null;
       })}
-      {hygienePaths.length > 0 ? (
+      {hygiene.length > 0 ? (
         <div>
           <Button
             size="sm"
             loading={fix.isPending}
             onClick={() => {
               fix.mutate(
-                { packId, paths: hygienePaths },
+                { packId, paths },
                 {
                   onSuccess: (deleted) => {
                     // O bloqueio vem da versão salva e continua na tela depois de limpar a pasta:
                     // numa segunda vez, nada mais sai dela.
-                    showToast(
-                      deleted.length > 0
-                        ? { kind: 'ok', title: t('achado.limpo', { count: deleted.length }) }
-                        : {
-                            kind: 'info',
-                            title: t('achado.jaLimpo', { count: hygienePaths.length }),
-                          },
-                    );
+                    if (deleted.length > 0) {
+                      showToast({
+                        kind: 'ok',
+                        title: t('achado.limpo', { count: deleted.length }),
+                      });
+                    } else if (kept.length === 0) {
+                      showToast({
+                        kind: 'info',
+                        title: t('achado.jaLimpo', { count: paths.length }),
+                      });
+                    }
+                    if (kept.length > 0) {
+                      showToast({
+                        kind: 'info',
+                        title: t('achado.pastasMantidas', {
+                          count: kept.length,
+                          pastas: kept.join(' e '),
+                        }),
+                      });
+                    }
                   },
                 },
               );

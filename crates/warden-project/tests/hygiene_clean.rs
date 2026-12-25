@@ -651,3 +651,27 @@ async fn item_so_no_indice_conta_como_limpo() {
             .contains(&"mods/x.jar.disabled".to_owned())
     );
 }
+
+// "Limpar" de Publicar com mundos numa versão salva: eles ficam no computador e só deixam de ir
+// para os jogadores.
+#[tokio::test]
+async fn limpar_sem_escolher_os_mundos_tira_do_indice_e_deixa_a_pasta() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    // Pack feito fora do Warden, sem a regra dos mundos.
+    let ignore = bench.root.join(".packwizignore");
+    let rules = fs::read_to_string(&ignore).unwrap();
+    fs::write(&ignore, rules.replace("/saves/\n", "")).unwrap();
+    bench.write("saves/Mundo/level.dat", b"mundo");
+    bench.refresh().await;
+    let world = "saves/Mundo/level.dat".to_owned();
+    assert!(bench.index_files().contains(&world));
+
+    let deleted = bench.clean(&[], None).await.unwrap();
+
+    assert!(deleted.is_empty(), "{deleted:?}");
+    assert!(!bench.index_files().contains(&world));
+    assert_eq!(fs::read(bench.root.join(&world)).unwrap(), b"mundo");
+    assert_eq!(fs::read_dir(&bench.trash).unwrap().count(), 0);
+}
