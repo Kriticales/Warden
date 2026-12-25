@@ -23,7 +23,9 @@ use warden_project::details::{DescriptionFormat, DetailsSource, item_details};
 use warden_project::inventory::{ItemSide, ItemSource, ItemState, inventory};
 use warden_project::meta::{MetaUpdate, read_meta, update_meta};
 use warden_project::registry::Registry;
-use warden_project::remove::{direct_dependencies, removal_plan, remove, remove_with};
+use warden_project::remove::{
+    ItemRecovery, Recovery, direct_dependencies, recovery, removal_plan, remove, remove_with,
+};
 use warden_project::side::{SideChoice, set_sides};
 use warden_versioning::{Identity, Moment, PackRepo, SaveVersion, Snapshot};
 
@@ -512,6 +514,7 @@ async fn dependencias_diretas_pelo_cache_do_modrinth() {
         &["mods/fabric-api.pw.toml".into()],
         &affected,
         Vec::new(),
+        &[],
     )
     .unwrap();
     assert_eq!(plan.targets[0].name, "Fabric API");
@@ -1038,6 +1041,47 @@ async fn metafile_so_com_link_nunca_salvo_vai_para_a_lixeira() {
         assert!(trash.join(name).is_file(), "{name}");
         assert!(!pack.join("mods").join(name).exists(), "{name}");
     }
+}
+
+/// O que a confirmação diz de cada item é o que a remoção faria com ele.
+#[tokio::test]
+async fn recovery_diz_como_cada_item_volta() {
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (pack, cli, _) = pack_with_own_jar(temp.path(), binary).await;
+    write(&pack, "mods/some-salvo.jar", "salvo");
+    save_version(&pack, "1.0.0");
+    let changed = modrinth_metafile("Mod 01", "proj0001", "outraver", "mod01-2.jar");
+    write(&pack, "mods/mod01.pw.toml", &changed.to_toml_string());
+    write(&pack, "mods/novo.jar", "novo");
+    write(&pack, "mods/some-novo.jar", "some");
+    write(&pack, "mods/link.pw.toml", LINK_METAFILE);
+    write(&pack, "mods/quebrado.pw.toml", "name = ");
+    refresh(&cli, &pack).await;
+    fs::remove_file(pack.join("mods/some-salvo.jar")).unwrap();
+    fs::remove_file(pack.join("mods/some-novo.jar")).unwrap();
+
+    let expected = [
+        ("mods/novo.jar", Recovery::Trash),
+        ("mods/caseiro.jar", Recovery::History),
+        ("mods/mod00.pw.toml", Recovery::History),
+        ("mods/mod01.pw.toml", Recovery::AddAgain),
+        ("mods/link.pw.toml", Recovery::Trash),
+        ("mods/quebrado.pw.toml", Recovery::Trash),
+        // Só o índice ainda os lista: não há conteúdo a mandar para a Lixeira.
+        ("mods/some-salvo.jar", Recovery::History),
+        ("mods/some-novo.jar", Recovery::AddAgain),
+    ]
+    .map(|(path, way)| ItemRecovery {
+        path: path.to_owned(),
+        way,
+    });
+    let paths: Vec<String> = expected.iter().map(|item| item.path.clone()).collect();
+    let listed = inventory(&pack, None).await.unwrap();
+    assert_eq!(recovery(&pack, &listed, &paths).unwrap(), expected);
+
+    let error = recovery(&pack, &listed, &["mods/outro.jar".to_owned()]).unwrap_err();
+    assert_eq!(error.code, Code::ItemNotFound);
 }
 
 /// `.pw.toml` de um arquivo baixado por link direto, sem loja.

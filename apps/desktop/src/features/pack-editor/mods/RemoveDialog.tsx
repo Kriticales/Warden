@@ -1,15 +1,15 @@
 /**
- * Confirmação de "Remover" (SPEC T06; protótipo `removeDialog`): o que sai do pack, os arquivos
- * apagados e quem depende dos itens ("Estes mods dependem dele: …"). O `items_remove_plan` traz
- * a cadeia inteira pelo grafo da D-07 e as dependências que ficam sem uso (P1-15), mostradas por
- * `RemovalDetails`; as marcadas saem junto.
+ * Confirmação de "Remover" (SPEC T06; protótipo `removeDialog`): o que sai do pack, como
+ * cada item volta (CA-T06-08) e quem depende dos itens ("Estes mods dependem dele: …"). O
+ * `items_remove_plan` traz a cadeia inteira pelo grafo da D-07 e as dependências que ficam sem uso
+ * (P1-15), mostradas por `RemovalDetails`; as marcadas saem junto.
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
-import type { InventoryItem, PackId } from '../../../lib/ipc/bindings';
+import type { InventoryItem, PackId, Recovery } from '../../../lib/ipc/bindings';
 import { useRemovalPlan, useRemoveItems } from '../api';
 import { RemovalDetails } from '../change-version/RemovalDetails';
 
@@ -21,6 +21,13 @@ export interface RemoveDialogProps {
   /** Depois de remover (limpa a seleção, fecha os detalhes). */
   onRemoved: (paths: string[]) => void;
 }
+
+/** A frase de um item só, conforme o jeito de voltar. */
+const WAY_BACK = {
+  history: 'mods.remover.volta',
+  trash: 'mods.remover.voltaLixeira',
+  addAgain: 'mods.remover.voltaAdicionar',
+} as const satisfies Record<Recovery, string>;
 
 export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialogProps) {
   const { t } = useTranslation('editor');
@@ -50,9 +57,24 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
   }
 
   const extra = orphans.filter((path) => plan.data?.orphans.some((orphan) => orphan.path === path));
-  // As dependências sem uso marcadas também são apagadas (o `.pw.toml` ou o arquivo local).
+  // As dependências sem uso marcadas também saem (o `.pw.toml` ou o arquivo local).
   const files = [...(plan.data?.targets.flatMap((target) => target.files) ?? []), ...extra];
   const total = count + extra.length;
+  const ways = new Map(plan.data?.recovery.map((item) => [item.path, item.way]));
+  const trashed = files.filter((file) => ways.get(file) === 'trash').length;
+  const onlyWay = single ? ways.get(single.path) : undefined;
+
+  let wayBack: string;
+  if (!plan.data || plan.isError) {
+    wayBack = t('mods.remover.voltaSemConferir');
+  } else if (total > 1) {
+    wayBack = t('mods.remover.voltaVarios');
+    if (trashed > 0) {
+      wayBack += ` ${t('mods.remover.voltaVariosLixeira', { count: trashed })}`;
+    }
+  } else {
+    wayBack = t(onlyWay ? WAY_BACK[onlyWay] : 'mods.remover.voltaSemConferir');
+  }
   return (
     <ConfirmDialog
       open={items !== null}
@@ -106,12 +128,15 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
             {files.map((file) => (
               <li key={file} className="path">
                 {file}
+                {ways.get(file) === 'trash' ? (
+                  <span className="t-3"> ({t('mods.remover.vaiParaLixeira')})</span>
+                ) : null}
               </li>
             ))}
           </ul>
         </details>
       ) : null}
-      <p className="t-sm t-3">{t('mods.remover.volta')}</p>
+      <p className="t-sm t-3">{wayBack}</p>
     </ConfirmDialog>
   );
 }

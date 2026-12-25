@@ -655,13 +655,14 @@ export const commands = {
 	 */
 	itemsSetSide: (packId: PackId, paths: string[], side: SideChoice) => typedError<string[], AppError>(__TAURI_INVOKE("items_set_side", { packId, paths, side })),
 	/**
-	 *  O que "Remover" vai apagar, o que deixa de funcionar (a cadeia inteira, pelo grafo da D-07)
-	 *  e as dependências que ficam sem uso (diálogo de confirmação; P1-15).
+	 *  O que "Remover" vai tirar do pack e como cada item volta, o que deixa de funcionar (a cadeia
+	 *  inteira, pelo grafo da D-07) e as dependências que ficam sem uso (diálogo de confirmação;
+	 *  P1-15).
 	 */
 	itemsRemovePlan: (packId: PackId, paths: string[]) => typedError<RemovalPlan, AppError>(__TAURI_INVOKE("items_remove_plan", { packId, paths })),
 	/**
-	 *  Remove os itens (apaga o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve os
-	 *  arquivos apagados.
+	 *  Remove os itens (tira da pasta o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve
+	 *  os arquivos que saíram.
 	 */
 	itemsRemove: (packId: PackId, paths: string[]) => typedError<string[], AppError>(__TAURI_INVOKE("items_remove", { packId, paths })),
 	/**
@@ -5351,6 +5352,14 @@ page_url: string | null } |
 /**  O jar vai dentro do arquivo gerado; pede a confirmação de licença. */
 { kind: "embed" };
 
+/**  Como volta um item do pack, se for removido. */
+export type ItemRecovery = {
+	/**  Caminho do item no pack. */
+	path: string,
+	/**  Como ele volta. */
+	way: Recovery,
+};
+
 /**
  *  Item envolvido num achado.
  * 
@@ -7994,6 +8003,15 @@ export type ReadOnlyReason =
 /**  Não é UTF-8: o texto vem com os bytes inválidos trocados, só para olhar. */
 "notUtf8";
 
+/**  Como um item removido volta para o pack. */
+export type Recovery = 
+/**  Uma versão salva guarda o arquivo como está agora: volta pelo Histórico. */
+"history" | 
+/**  A pessoa o colocou no pack e nenhuma versão salva o guarda como está: vai para a Lixeira. */
+"trash" | 
+/**  Nenhuma versão salva o guarda, mas não há o que perder: basta adicionar de novo. */
+"addAgain";
+
 /**  Tipo de uma ligação entre itens. */
 export type RelationKind = 
 /**  Obrigatória (`depends`, `required`, `mandatory`; ou relação obrigatória da API). */
@@ -8067,6 +8085,8 @@ export type RemovalPlan = {
 	dependents: Dependent[],
 	/**  Dependências que ficam sem uso e podem sair junto (P1). */
 	orphans: OrphanOffer[],
+	/**  Como volta cada item que pode sair: os alvos e depois as dependências sem uso. */
+	recovery: ItemRecovery[],
 };
 
 /**  Um item que será removido. */
@@ -8077,7 +8097,7 @@ export type RemovalTarget = {
 	path: string,
 	/**  Nome legível. */
 	name: string,
-	/**  Arquivos que serão apagados (o `.pw.toml`, ou o arquivo local). */
+	/**  Arquivos que saem da pasta (o `.pw.toml`, ou o arquivo local). */
 	files: string[],
 };
 

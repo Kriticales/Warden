@@ -545,7 +545,7 @@ mod tests {
             removal_queries(state, id, root, &inventory, loader.as_deref(), &paths)
                 .await
                 .unwrap();
-        warden_project::remove::removal_plan(&inventory, &paths, &affected, orphans).unwrap()
+        warden_project::remove::removal_plan(&inventory, &paths, &affected, orphans, &[]).unwrap()
     }
 
     /// CA-T06-06 pelo app: A → B → C com B e C bibliotecas. Remover C lista B e A (a cadeia);

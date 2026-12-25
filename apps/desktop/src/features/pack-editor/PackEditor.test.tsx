@@ -9,9 +9,15 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConfigContent, Inventory, InventoryItem, PackRow } from '../../lib/ipc/bindings';
+import type {
+  ConfigContent,
+  Inventory,
+  InventoryItem,
+  PackRow,
+  Recovery,
+} from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
-import { deferred, ipcError } from '../../test/backend';
+import { deferred, ipcError, type Handler } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { makeChangeSet, makeHistory } from '../versioning/versioning.fixtures';
@@ -648,6 +654,7 @@ describe('Mods (T06)', () => {
             },
           ],
           orphans: [],
+          recovery: [{ path: SODIUM.path, way: 'history' }],
         }),
         items_remove: () => ['mods/sodium.pw.toml'],
       },
@@ -678,7 +685,7 @@ describe('Mods (T06)', () => {
   describe('ui-pack-editor-4: a conferência de quem depende do item', () => {
     const NO_DEPENDENTS = 'Nenhum outro item do pack depende disso.';
     const NOT_CHECKED = 'Não foi possível conferir se outros itens do pack dependem disso.';
-    const EMPTY_PLAN = { targets: [], dependents: [], orphans: [] };
+    const EMPTY_PLAN = { targets: [], dependents: [], orphans: [], recovery: [] };
     const failure = () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' }));
 
     async function openRemove(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -771,6 +778,96 @@ describe('Mods (T06)', () => {
       await waitFor(() => {
         expect(backend.callsOf('items_remove_plan')).toHaveLength(2);
       });
+    });
+  });
+
+  describe('como o item removido volta (T06, ADR-0081)', () => {
+    const HOMEMADE = makeItem({
+      key: 'path:mods/caseiro.jar',
+      path: 'mods/caseiro.jar',
+      name: 'caseiro.jar',
+      fileName: 'caseiro.jar',
+      source: 'local',
+      sideEditable: false,
+      projectId: null,
+      sourceVersionId: null,
+    });
+    const NOT_CHECKED =
+      'O que você mesmo colocou no pack e nenhuma versão salva guarda vai para a Lixeira do sistema.';
+
+    /** Como o Rust: o plano de um caminho que não está no pack falha. */
+    function planOf(paths: string[], ways: Record<string, Recovery>, inPack = paths) {
+      if (paths.some((path) => !inPack.includes(path))) {
+        return ipcError(makeAppError({ domain: 'project', code: 'ITEM_NOT_FOUND' }));
+      }
+      return {
+        targets: paths.map((path) => ({ key: path, path, name: path, files: [path] })),
+        dependents: [],
+        orphans: [],
+        recovery: paths.map((path) => ({ path, way: ways[path] })),
+      };
+    }
+
+    async function openRemove(names: string[], handlers: Record<string, Handler>) {
+      const { backend, url } = editorBackend({
+        inventory: makeInventory([SODIUM, AE2, HOMEMADE]),
+        handlers,
+      });
+      await openMods(url);
+      const user = userEvent.setup();
+      for (const name of names) {
+        await user.click(screen.getByRole('checkbox', { name: `Selecionar ${name}` }));
+      }
+      await user.click(screen.getByRole('button', { name: 'Remover' }));
+      return { backend, user, dialog: await screen.findByRole('alertdialog') };
+    }
+
+    it.each<[Recovery, string]>([
+      ['history', 'O item sai do pack. Dá para voltar atrás pelo Histórico.'],
+      [
+        'trash',
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+      ],
+      [
+        'addAgain',
+        'O item sai do pack. Nenhuma versão salva guarda este item como está agora. Para voltar atrás, adicione o item de novo.',
+      ],
+    ])('CA-T06-08: um item (%s) diz por onde volta', async (way, sentence) => {
+      const { dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: ({ paths }) => planOf(paths as string[], { [HOMEMADE.path]: way }),
+      });
+      expect(await within(dialog).findByText(sentence)).toBeDefined();
+      if (way !== 'history') expect(dialog.textContent).not.toContain('pelo Histórico');
+      expect(dialog.textContent.includes('(vai para a Lixeira)')).toBe(way === 'trash');
+    });
+
+    it('CA-T06-08: vários itens citam o ponto de segurança e quantos vão para a Lixeira', async () => {
+      const { dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        items_remove_plan: ({ paths }) =>
+          planOf(paths as string[], { [SODIUM.path]: 'addAgain', [HOMEMADE.path]: 'trash' }),
+      });
+      expect(
+        await within(dialog).findByText(
+          'Os itens saem do pack. Antes, o Warden cria um ponto de segurança: dá para voltar atrás pelo Histórico. 1 arquivo que nenhuma versão salva guarda como está agora vai para a Lixeira do sistema.',
+        ),
+      ).toBeDefined();
+      const files = within(dialog)
+        .getByText('Arquivos que saem do pack')
+        .closest('details')
+        ?.querySelectorAll('li');
+      expect([...(files ?? [])].map((file) => file.textContent)).toEqual([
+        SODIUM.path,
+        `${HOMEMADE.path} (vai para a Lixeira)`,
+      ]);
+    });
+
+    it('sem o plano, não promete o Histórico', async () => {
+      const { dialog } = await openRemove(['caseiro.jar'], {
+        items_remove_plan: () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' })),
+      });
+      await within(dialog).findByRole('alert');
+      expect(within(dialog).getByText(NOT_CHECKED)).toBeDefined();
+      expect(dialog.textContent).not.toContain('pelo Histórico');
     });
   });
 
@@ -943,7 +1040,7 @@ describe('detalhes do item (T07)', () => {
     await openDetails(SODIUM, {
       handlers: {
         item_details: () => makeDetails(SODIUM),
-        items_remove_plan: () => ({ targets: [], dependents: [], orphans: [] }),
+        items_remove_plan: () => ({ targets: [], dependents: [], orphans: [], recovery: [] }),
       },
     });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Remover' }));

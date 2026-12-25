@@ -28,8 +28,10 @@ use warden_packwiz_cli::Packwiz;
 use warden_project::ProjectErrorCode;
 use warden_project::details::{ItemDetails, fetch_details, read_details};
 use warden_project::hygiene::system_trash;
-use warden_project::inventory::{Inventory, enrich_inventory, read_inventory};
-use warden_project::remove::RemovalPlan;
+use warden_project::inventory::{
+    Inventory, ItemKind, ItemState, enrich_inventory, read_inventory,
+};
+use warden_project::remove::{ItemRecovery, RemovalPlan};
 use warden_project::side::SideChoice;
 use warden_project::transaction::PackTransaction;
 use warden_secrets::SecretKind;
@@ -216,8 +218,9 @@ pub(crate) async fn set_side_impl(
     handle.finish(result)
 }
 
-/// O que "Remover" vai apagar, o que deixa de funcionar (a cadeia inteira, pelo grafo da D-07)
-/// e as dependências que ficam sem uso (diálogo de confirmação; P1-15).
+/// O que "Remover" vai tirar do pack e como cada item volta, o que deixa de funcionar (a cadeia
+/// inteira, pelo grafo da D-07) e as dependências que ficam sem uso (diálogo de confirmação;
+/// P1-15).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn items_remove_plan(
@@ -228,6 +231,36 @@ pub(crate) async fn items_remove_plan(
     remove_plan_impl(&state, pack_id, &paths).await
 }
 
+/// O que o plano de remover lê do pack, tudo de uma vez e com a trava.
+struct RemovalRead {
+    inventory: Inventory,
+    loader: Option<String>,
+    ways: Vec<ItemRecovery>,
+}
+
+/// Quais mods ficariam sem uso só se sabe depois da rede, já sem a trava. Por isso a leitura
+/// confere como voltam os pedidos e todos os mods que o grafo conhece; o plano usa o que precisa.
+fn read_for_removal(root: &Path, paths: &[String]) -> Result<RemovalRead, AppError> {
+    let inventory = read_inventory(root).map_err(domain)?;
+    let loader = warden_project::meta::read_meta(root)
+        .map_err(domain)?
+        .loader;
+    let mut wanted = paths.to_vec();
+    wanted.extend(
+        inventory
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
+            .map(|item| item.path.clone()),
+    );
+    let ways = warden_project::remove::recovery(root, &inventory, &wanted).map_err(domain)?;
+    Ok(RemovalRead {
+        inventory,
+        loader,
+        ways,
+    })
+}
+
 /// Lê o pack com a trava e a solta antes das consultas do grafo, que recebem o que foi lido e
 /// podem usar a rede pelas dependências dos mods sem jar na instância (ADR-0078).
 pub(crate) async fn remove_plan_impl(
@@ -236,15 +269,21 @@ pub(crate) async fn remove_plan_impl(
     paths: &[String],
 ) -> Result<RemovalPlan, AppError> {
     ensure_paths(paths)?;
-    let (root, inventory, loader) = {
+    let (root, read) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
-        let inventory = read_inventory(&root).map_err(domain)?;
-        let loader = warden_project::meta::read_meta(&root)
-            .map_err(domain)?
-            .loader;
-        (root, inventory, loader)
+        let (pack, wanted) = (root.clone(), paths.to_vec());
+        // Fora das tarefas do Tokio: compara os arquivos inteiros com as versões salvas.
+        let read = tauri::async_runtime::spawn_blocking(move || read_for_removal(&pack, &wanted))
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))??;
+        (root, read)
     };
+    let RemovalRead {
+        inventory,
+        loader,
+        ways,
+    } = read;
     let (affected, orphans) = crate::commands::versions_change::removal_queries(
         state,
         pack_id,
@@ -254,11 +293,11 @@ pub(crate) async fn remove_plan_impl(
         paths,
     )
     .await?;
-    warden_project::remove::removal_plan(&inventory, paths, &affected, orphans).map_err(domain)
+    warden_project::remove::removal_plan(&inventory, paths, &affected, orphans, &ways).map_err(domain)
 }
 
-/// Remove os itens (apaga o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve os
-/// arquivos apagados.
+/// Remove os itens (tira da pasta o `.pw.toml` ou o arquivo local e atualiza o índice). Devolve
+/// os arquivos que saíram.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn items_remove(
@@ -381,6 +420,7 @@ pub(crate) mod tests {
     use std::fs;
     use std::sync::Arc;
 
+    use warden_project::remove::Recovery;
     use warden_project::registry::PackRecord;
 
     use super::*;
@@ -583,6 +623,28 @@ pub(crate) mod tests {
         )
         .unwrap();
         (id, root)
+    }
+
+    /// O plano sabe como volta também o que ainda pode ser oferecido como sem uso.
+    #[tokio::test]
+    async fn a_leitura_do_plano_confere_os_pedidos_e_os_mods_que_podem_sair_junto() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (_, root) = pack_with_own_jar(&state, dir.path(), &cli).await;
+
+        let read = read_for_removal(&root, &["mods/mod-0.pw.toml".to_owned()]).unwrap();
+        let way = |path: &str| {
+            read.ways
+                .iter()
+                .find(|item| item.path == path)
+                .map(|item| item.way)
+        };
+        assert_eq!(way("mods/mod-0.pw.toml"), Some(Recovery::AddAgain));
+        assert_eq!(way("mods/caseiro.jar"), Some(Recovery::Trash));
     }
 
     /// Com a Lixeira recusando um arquivo, o resto já saiu e o ponto de segurança já existe: a

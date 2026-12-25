@@ -32,7 +32,7 @@ pub struct RemovalTarget {
     pub path: String,
     /// Nome legível.
     pub name: String,
-    /// Arquivos que serão apagados (o `.pw.toml`, ou o arquivo local).
+    /// Arquivos que saem da pasta (o `.pw.toml`, ou o arquivo local).
     pub files: Vec<String>,
 }
 
@@ -86,6 +86,8 @@ pub struct RemovalPlan {
     pub dependents: Vec<Dependent>,
     /// Dependências que ficam sem uso e podem sair junto (P1).
     pub orphans: Vec<OrphanOffer>,
+    /// Como volta cada item que pode sair: os alvos e depois as dependências sem uso.
+    pub recovery: Vec<ItemRecovery>,
 }
 
 /// Um item que deixa de funcionar se os alvos saírem, como o grafo da D-07 responde
@@ -163,7 +165,8 @@ pub async fn direct_dependencies(
 /// `affected` é o fecho transitivo das dependências do grafo da D-07 (`Graph::dependents`, que
 /// considera `provides` e jar-in-jar; CA-T06-06) e `orphans`, o resultado de
 /// [`crate::orphans::orphans_after_removal`]. Afetado que não está no inventário ou que também
-/// é alvo fica de fora.
+/// é alvo fica de fora. `ways` é o que [`recovery`] leu do disco; entra no plano só o que é dos
+/// alvos e das dependências sem uso.
 ///
 /// Erro [`Code::ItemNotFound`] (parâmetro `path`) se um caminho não está no inventário.
 pub fn removal_plan(
@@ -171,6 +174,7 @@ pub fn removal_plan(
     paths: &[String],
     affected: &[AffectedItem],
     orphans: Vec<OrphanOffer>,
+    ways: &[ItemRecovery],
 ) -> Result<RemovalPlan> {
     let mut wanted = BTreeSet::new();
     for path in paths {
@@ -199,9 +203,15 @@ pub fn removal_plan(
             })
         })
         .collect();
-    let orphans = orphans
+    let orphans: Vec<OrphanOffer> = orphans
         .into_iter()
         .filter(|orphan| !wanted.contains(&orphan.path))
+        .collect();
+    let recovery = targets
+        .iter()
+        .map(|item| &item.path)
+        .chain(orphans.iter().map(|orphan| &orphan.path))
+        .filter_map(|path| ways.iter().find(|item| &item.path == path).cloned())
         .collect();
     Ok(RemovalPlan {
         targets: targets
@@ -215,6 +225,7 @@ pub fn removal_plan(
             .collect(),
         dependents,
         orphans,
+        recovery,
     })
 }
 
@@ -381,6 +392,49 @@ mod tests {
         }
     }
 
+    fn orphan(key: &str, name: &str) -> OrphanOffer {
+        OrphanOffer {
+            key: key.into(),
+            path: format!("mods/{name}.pw.toml"),
+            name: name.into(),
+            optional_users: Vec::new(),
+        }
+    }
+
+    /// O plano diz como voltam os alvos e as dependências oferecidas, nessa ordem, e só eles.
+    #[test]
+    fn plano_diz_como_volta_o_que_pode_sair() {
+        let inventory = Inventory {
+            items: vec![
+                item("modrinth:a", "A"),
+                item("modrinth:b", "B"),
+                item("modrinth:c", "C"),
+            ],
+            index_error: None,
+        };
+        let way = |name: &str, way| ItemRecovery {
+            path: format!("mods/{name}.pw.toml"),
+            way,
+        };
+        let read = [
+            way("A", Recovery::Trash),
+            way("B", Recovery::History),
+            way("C", Recovery::AddAgain),
+        ];
+        let plan = removal_plan(
+            &inventory,
+            &["mods/C.pw.toml".into()],
+            &[],
+            vec![orphan("modrinth:a", "A")],
+            &read,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.recovery,
+            [way("C", Recovery::AddAgain), way("A", Recovery::Trash)]
+        );
+    }
+
     #[test]
     fn plano_lista_a_cadeia_inteira_fora_dos_alvos() {
         let inventory = Inventory {
@@ -399,8 +453,14 @@ mod tests {
             affected("mods/A.pw.toml", 2, &["B"]),
             affected("mods/fora.pw.toml", 2, &["C"]),
         ];
-        let plan =
-            removal_plan(&inventory, &["mods/C.pw.toml".into()], &chain, Vec::new()).unwrap();
+        let plan = removal_plan(
+            &inventory,
+            &["mods/C.pw.toml".into()],
+            &chain,
+            Vec::new(),
+            &[],
+        )
+        .unwrap();
         assert_eq!(plan.targets.len(), 1);
         assert_eq!(plan.targets[0].files, ["mods/C.pw.toml"]);
         let names: Vec<(&str, u32, &[String])> = plan
@@ -422,12 +482,8 @@ mod tests {
             &inventory,
             &["mods/B.pw.toml".into(), "mods/C.pw.toml".into()],
             &chain,
-            vec![OrphanOffer {
-                key: "modrinth:b".into(),
-                path: "mods/B.pw.toml".into(),
-                name: "B".into(),
-                optional_users: Vec::new(),
-            }],
+            vec![orphan("modrinth:b", "B")],
+            &[],
         )
         .unwrap();
         let names: Vec<&str> = plan.dependents.iter().map(|d| d.name.as_str()).collect();
@@ -436,8 +492,14 @@ mod tests {
             plan.orphans.is_empty(),
             "um alvo nunca é oferecido como órfão"
         );
-        let error =
-            removal_plan(&inventory, &["mods/X.pw.toml".into()], &chain, Vec::new()).unwrap_err();
+        let error = removal_plan(
+            &inventory,
+            &["mods/X.pw.toml".into()],
+            &chain,
+            Vec::new(),
+            &[],
+        )
+        .unwrap_err();
         assert_eq!(error.code, Code::ItemNotFound);
         assert_eq!(error.params["path"], "mods/X.pw.toml");
     }

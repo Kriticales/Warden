@@ -168,8 +168,21 @@ export const editor = {
       dependentesVarios_other: 'Estes mods dependem dos itens removidos: {{nomes}}.',
       semDependentes: 'Nenhum outro item do pack depende disso.',
       naoConferido: 'Não foi possível conferir se outros itens do pack dependem disso.',
-      arquivos: 'Arquivos apagados',
+      arquivos: 'Arquivos que saem do pack',
+      vaiParaLixeira: 'vai para a Lixeira',
       volta: 'O item sai do pack. Dá para voltar atrás pelo Histórico.',
+      voltaLixeira:
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+      voltaAdicionar:
+        'O item sai do pack. Nenhuma versão salva guarda este item como está agora. Para voltar atrás, adicione o item de novo.',
+      voltaVarios:
+        'Os itens saem do pack. Antes, o Warden cria um ponto de segurança: dá para voltar atrás pelo Histórico.',
+      voltaVariosLixeira_one:
+        '{{count}} arquivo que nenhuma versão salva guarda como está agora vai para a Lixeira do sistema.',
+      voltaVariosLixeira_other:
+        '{{count}} arquivos que nenhuma versão salva guarda como estão agora vão para a Lixeira do sistema.',
+      voltaSemConferir:
+        'O que você mesmo colocou no pack e nenhuma versão salva guarda vai para a Lixeira do sistema.',
       manter: 'Manter no pack',
       confirmarUm: 'Remover {{name}}',
       confirmarVarios_one: 'Remover {{count}} item',
