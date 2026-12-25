@@ -33,8 +33,10 @@ use warden_configs::{ConfigDocument, ConfigFormat, ConfigValue, KeyPath};
 use warden_core::{CancellationToken, PackId};
 use warden_packwiz_cli::Packwiz;
 use warden_project::add::plan::{AddPlan, AddPlanRequest, NodeRole};
-use warden_project::add::{AddApplyRequest, AddChoice, ApplyItem};
-use warden_project::change_version::{ChangeVersionPlan, options_of, plan_of};
+use warden_project::add::{AddApplyRequest, AddChoice, ApplyItem, ChannelPolicy};
+use warden_project::change_version::{
+    ChangeVersionOptions, ChangeVersionPlan, VersionChoice, options_of, plan_of,
+};
 use warden_project::configs::ConfigOrigin;
 use warden_project::inventory::ItemSide;
 use warden_project::remove::RemovalPlan;
@@ -43,7 +45,7 @@ use warden_project::side::SideChoice;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use super::PackTools;
-use crate::commands::add::add_sources;
+use crate::commands::add::{add_sources, channel_policy};
 use crate::commands::inventory::{pack_root, packwiz};
 use crate::error::AppError;
 use crate::events::PackArea;
@@ -387,7 +389,44 @@ async fn set_side(
     })
 }
 
-/// Atualizar (`version` = `None`: a compatível mais nova) ou trocar de versão.
+/// A versão que "Atualizar" propõe, com a regra da verificação de atualizações (SPEC T10): a
+/// primeira da lista (o loader do pack antes da data) no canal escolhido em Configurações e nunca
+/// mais antiga que a instalada. A instalada conta em qualquer canal: se é ela, não há o que
+/// atualizar.
+fn newest_allowed(
+    options: &ChangeVersionOptions,
+    policy: ChannelPolicy,
+) -> Result<&VersionChoice, AppError> {
+    if options.versions.is_empty() {
+        return Err(invalid("o mod não tem versões compatíveis com o pack"));
+    }
+    // Sem a instalada na fonte, nenhuma versão sai marcada e a escolhida poderia ser mais antiga.
+    let installed_found = options.current_incompatible
+        || options
+            .versions
+            .iter()
+            .any(|choice| choice.installed || choice.older);
+    if !installed_found {
+        return Err(invalid(format!(
+            "a versão instalada de {} não foi achada na fonte, e não dá para saber qual é mais \
+             nova; proponha uma versão específica com propose_change_version",
+            options.name
+        )));
+    }
+    options
+        .versions
+        .iter()
+        .find(|choice| !choice.older && (choice.installed || policy.allows(choice.channel)))
+        .ok_or_else(|| {
+            invalid(format!(
+                "{} não tem versão compatível mais nova que a instalada no canal escolhido em \
+                 Configurações",
+                options.name
+            ))
+        })
+}
+
+/// Atualizar (`version` = `None`: a de [`newest_allowed`]) ou trocar de versão.
 async fn change_version(
     state: &AppState,
     pack_id: PackId,
@@ -400,10 +439,7 @@ async fn change_version(
     let sources = add_sources(state);
     let options = options_of(&base, &sources, cancel).await.map_err(domain)?;
     let wanted = match version {
-        None => options
-            .versions
-            .first()
-            .ok_or_else(|| invalid("o mod não tem versões compatíveis com o pack"))?,
+        None => newest_allowed(&options, channel_policy(state))?,
         Some(version) => {
             let version = version.trim();
             options

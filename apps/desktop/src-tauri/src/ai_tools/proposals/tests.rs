@@ -7,9 +7,11 @@ use std::fs;
 
 use serde_json::{Value, json};
 use warden_ai::proposals::{ProposalKind, ProposalState};
-use warden_ai::tools::AiPermissions;
+use warden_ai::tools::{AiPermissions, ToolSource as _};
 use warden_project::configs::LineEnding;
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
+use wiremock::matchers::{method, path as url_path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
 use crate::ai_tools::tests::{Setup, calls, folder_hash, noop, setup};
@@ -320,4 +322,186 @@ fn areas_relidas_pela_interface() {
         [PackArea::Inventory, PackArea::History]
     );
     assert!(areas_of(&ProposalKind::RunTest).is_empty());
+}
+
+const MOD: &str = "mods/create.pw.toml";
+
+/// Uma versão do mod no Modrinth simulado (o ID é também o número).
+fn version(id: &str, kind: &str, loader: &str, date: &str) -> Value {
+    json!({
+        "id": id, "project_id": "PROJ0000", "name": id, "version_number": id,
+        "version_type": kind, "game_versions": ["1.20.1"], "loaders": [loader],
+        "date_published": date,
+        "files": [{
+            "hashes": { "sha1": "1".repeat(40), "sha512": "cd".repeat(64) },
+            "url": format!("https://cdn.modrinth.com/data/PROJ0000/{id}.jar"),
+            "filename": format!("{id}.jar"), "primary": true, "size": 10
+        }],
+        "dependencies": []
+    })
+}
+
+/// `GET /v2/versions?ids=[...]`: só as pedidas.
+struct ByIds(Vec<Value>);
+
+impl Respond for ByIds {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let ids = request
+            .url
+            .query_pairs()
+            .find(|(key, _)| key == "ids")
+            .map(|(_, value)| serde_json::from_str::<Vec<String>>(&value).unwrap())
+            .unwrap_or_default();
+        let found: Vec<&Value> = self
+            .0
+            .iter()
+            .filter(|version| ids.iter().any(|id| version["id"] == id.as_str()))
+            .collect();
+        ResponseTemplate::new(200).set_body_json(found)
+    }
+}
+
+/// O pack com o mod instalado na versão `installed` e o Modrinth simulado: `listed` são as
+/// versões do projeto que servem para o pack; `others`, as que só saem pelo ID.
+async fn with_modrinth(
+    installed: &str,
+    listed: Vec<Value>,
+    others: Vec<Value>,
+) -> (Setup, MockServer) {
+    let mut setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    let metafile = warden_packwiz::Metafile::modrinth(
+        &warden_packwiz::ModrinthFile {
+            title: "Create".into(),
+            project_id: "PROJ0000".into(),
+            version_id: installed.into(),
+            filename: format!("{installed}.jar"),
+            url: format!("https://cdn.modrinth.com/data/PROJ0000/{installed}.jar"),
+            hash_format: warden_packwiz::HashFormat::Sha512,
+            hash: "cd".repeat(64),
+        },
+        warden_packwiz::Side::Both,
+    );
+    fs::write(setup.root.join(MOD), metafile.to_toml_string()).unwrap();
+
+    let mut project: Value = serde_json::from_str(include_str!(
+        "../../../../../../crates/warden-modrinth/tests/fixtures/http/2026-10-04-project-sodium.json"
+    ))
+    .unwrap();
+    project["id"] = json!("PROJ0000");
+    let server = MockServer::start().await;
+    let by_id = listed.iter().cloned().chain(others).collect();
+    for (route, response) in [
+        ("/v2/projects", json!([project])),
+        ("/v2/project/PROJ0000/version", json!(listed)),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(url_path("/v2/versions"))
+        .respond_with(ByIds(by_id))
+        .mount(&server)
+        .await;
+    let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+    setup.state.modrinth = warden_modrinth::ModrinthClient::with_base_url(
+        http,
+        &format!("{}/v2/", server.uri()),
+        None,
+    )
+    .unwrap();
+    (setup, server)
+}
+
+/// O que a IA recebe ao propor: a versão do cartão, ou a frase da recusa.
+async fn proposed(setup: &Setup, change: ProposalKind) -> Result<String, String> {
+    PackTools::new(&setup.state, setup.pack, setup.root.clone(), None)
+        .check_proposal(&change)
+        .await
+        .map(|summary| summary.to.unwrap())
+}
+
+fn update() -> ProposalKind {
+    ProposalKind::UpdateMod { path: MOD.into() }
+}
+
+const JAN: &str = "2026-01-01T00:00:00Z";
+const FEB: &str = "2026-02-01T00:00:00Z";
+const MAR: &str = "2026-03-01T00:00:00Z";
+
+/// Como na verificação de atualizações (CA-T10-03): só o canal escolhido em Configurações.
+#[tokio::test]
+async fn atualizar_so_propoe_versao_do_canal_escolhido() {
+    let alpha = || version("2.9.0", "alpha", "fabric", MAR);
+    let installed = || version("2.8.17", "release", "fabric", JAN);
+
+    let (setup, _server) = with_modrinth("2.8.17", vec![alpha(), installed()], vec![]).await;
+    let refused = proposed(&setup, update()).await.unwrap_err();
+    assert!(refused.contains("já está na versão 2.8.17"), "{refused}");
+    // Pedida pelo número, a alfa continua valendo: quem decide é o usuário, com o canal à vista.
+    let explicit = ProposalKind::ChangeVersion {
+        path: MOD.into(),
+        version: "2.9.0".into(),
+    };
+    assert_eq!(proposed(&setup, explicit).await.unwrap(), "2.9.0");
+    // Com beta e alfa ligadas em Configurações, a mais nova é a alfa.
+    setup
+        .state
+        .settings
+        .update(crate::settings::SettingsPatch {
+            show_prerelease_versions: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(proposed(&setup, update()).await.unwrap(), "2.9.0");
+
+    let stable = version("2.8.21", "release", "fabric", FEB);
+    let (setup, _server) =
+        with_modrinth("2.8.17", vec![alpha(), stable, installed()], vec![]).await;
+    assert_eq!(proposed(&setup, update()).await.unwrap(), "2.8.21");
+}
+
+/// Num `NeoForge` 1.20.1, a lista traz as versões `NeoForge` antes das `Forge` mais novas.
+#[tokio::test]
+async fn atualizar_nunca_propoe_versao_mais_antiga() {
+    let (setup, _server) = with_modrinth(
+        "forge-2",
+        vec![
+            version("neo-1", "release", "neoforge", JAN),
+            version("forge-2", "release", "forge", FEB),
+        ],
+        vec![],
+    )
+    .await;
+    let manifest = setup.root.join("pack.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let neoforge = text.replace("fabric = \"0.16.10\"", "neoforge = \"47.1.106\"");
+    assert_ne!(text, neoforge);
+    fs::write(&manifest, neoforge).unwrap();
+    let refused = proposed(&setup, update()).await.unwrap_err();
+    assert!(refused.contains("já está na versão forge-2"), "{refused}");
+}
+
+/// A instalada fora da lista: achada pelo ID, dá para comparar as datas; sumida da fonte, não
+/// dá para saber o que é mais novo, e a proposta é recusada.
+#[tokio::test]
+async fn atualizar_com_a_instalada_fora_das_compativeis() {
+    let stable = || version("2.8.21", "release", "fabric", FEB);
+    let mut other_minecraft = version("2.8.17", "release", "fabric", JAN);
+    other_minecraft["game_versions"] = json!(["1.19.2"]);
+
+    let (setup, _server) =
+        with_modrinth("2.8.17", vec![stable()], vec![other_minecraft.clone()]).await;
+    assert_eq!(proposed(&setup, update()).await.unwrap(), "2.8.21");
+
+    other_minecraft["date_published"] = json!(MAR);
+    let (setup, _server) = with_modrinth("2.8.17", vec![stable()], vec![other_minecraft]).await;
+    let refused = proposed(&setup, update()).await.unwrap_err();
+    assert!(refused.contains("mais nova que a instalada"), "{refused}");
+
+    let (setup, _server) = with_modrinth("2.8.17", vec![stable()], vec![]).await;
+    let refused = proposed(&setup, update()).await.unwrap_err();
+    assert!(refused.contains("propose_change_version"), "{refused}");
 }

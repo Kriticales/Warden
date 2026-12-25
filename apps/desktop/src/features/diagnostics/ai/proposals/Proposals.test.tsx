@@ -228,6 +228,55 @@ describe('Propostas do Sculk (D-14)', () => {
     expect(backend.callsOf('ai_proposal_discard')).toHaveLength(0);
   });
 
+  it.each([
+    ['alpha', 'É uma versão alfa: ainda está em teste e pode ter defeitos.'],
+    ['beta', 'É uma versão beta: ainda está em teste e pode ter defeitos.'],
+    ['release', null],
+  ] as const)(
+    'a troca para uma versão %s mostra o canal só se não é estável',
+    async (channel, notice) => {
+      const proposal = makeProposal({
+        change: { kind: 'changeVersion', path: 'mods/create.pw.toml', version: '2.9.0' },
+        summary: { target: 'Create', from: '2.8.17', to: '2.9.0' },
+      });
+      const { url } = setup([proposal], {
+        ai_proposal_review: () => ({
+          ...makeReview(),
+          preview: {
+            kind: 'changeVersion',
+            plan: {
+              path: 'mods/create.pw.toml',
+              name: 'Create',
+              current: '2.8.17',
+              to: {
+                id: 'V290',
+                number: '2.9.0',
+                channel,
+                published: '2026-03-01T00:00:00Z',
+                fileName: 'create-2.9.0.jar',
+                installed: false,
+                older: false,
+              },
+              same: false,
+              downgrade: false,
+              newDependencies: [],
+              conflicts: [],
+            },
+          },
+        }),
+      });
+      renderApp(`${url}/ia/${CONVERSATION_ID}`);
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole('button', { name: /^Aplicar a proposta/ }, { timeout: 10_000 }),
+      );
+      const preview = await screen.findByTestId('previa-versao');
+      expect(within(preview).getByText('Create: 2.8.17 → 2.9.0')).toBeDefined();
+      if (notice) expect(within(preview).getByText(notice)).toBeDefined();
+      else expect(within(preview).queryByText(/ainda está em teste/)).toBeNull();
+    },
+  );
+
   it('enquanto aplica, Esc, X e Cancelar não fecham o diálogo; se a gravação falha, o erro aparece nele', async () => {
     const applying = deferred<never>();
     const { url } = decidable({ ai_proposal_apply: () => applying.promise });

@@ -184,6 +184,9 @@ function Preview({ preview }: { preview: ProposalPreview }) {
           <p className="t-sm">
             {t('dialogo.versao', { nome: plan.name, de: plan.current ?? '', para: plan.to.number })}
           </p>
+          {plan.to.channel !== 'release' ? (
+            <p className="t-sm t-warn">{t(`dialogo.canal.${plan.to.channel}`)}</p>
+          ) : null}
           {plan.downgrade ? <p className="t-sm t-warn">{t('dialogo.rebaixamento')}</p> : null}
           {plan.newDependencies.length > 0 ? (
             <p className="t-sm t-warn">

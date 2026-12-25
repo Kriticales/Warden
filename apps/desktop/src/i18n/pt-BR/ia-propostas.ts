@@ -89,6 +89,10 @@ export const iaPropostas = {
     semUso: 'Ficam sem uso (continuam no pack): {{nomes}}.',
     versao: '{{nome}}: {{de}} → {{para}}',
     rebaixamento: 'É uma versão mais antiga que a instalada.',
+    canal: {
+      beta: 'É uma versão beta: ainda está em teste e pode ter defeitos.',
+      alpha: 'É uma versão alfa: ainda está em teste e pode ter defeitos.',
+    },
     novasDependencias: 'Precisa de dependências que não estão no pack: {{nomes}}.',
     conflitos: 'Declara incompatibilidade com: {{nomes}}.',
     lado: '{{nome}}: {{de}} → {{para}}',
