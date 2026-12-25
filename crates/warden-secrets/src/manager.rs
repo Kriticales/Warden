@@ -101,32 +101,72 @@ pub struct EnvMigration {
     pub file_removed: bool,
 }
 
-/// Cofre que não pôde ser aberto: toda operação devolve o erro de abertura.
-#[derive(Debug)]
-struct UnavailableStore {
-    message: String,
+/// Como abrir o cofre (injetável nos testes).
+type OpenVault = Box<dyn Fn() -> Result<Arc<dyn SecretStore>, SecretsError> + Send + Sync>;
+
+/// Cofre que não abriu junto com o app (no Linux, o Secret Service pode ainda não responder):
+/// cada operação tenta abrir de novo, até conseguir. Enquanto não conseguir, a operação devolve
+/// [`SecretsError::VaultUnavailable`].
+struct ReopeningStore {
+    open: OpenVault,
+    /// O cofre, depois de aberto. A trava só é segurada durante a abertura, nunca durante uma
+    /// operação no cofre.
+    vault: Mutex<Option<Arc<dyn SecretStore>>>,
 }
 
-impl UnavailableStore {
-    fn error(&self, kind: SecretKind) -> SecretsError {
-        SecretsError::VaultUnavailable {
-            kind,
-            message: self.message.clone(),
+impl std::fmt::Debug for ReopeningStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReopeningStore")
+            .field("vault", &self.vault)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReopeningStore {
+    fn vault(&self, kind: SecretKind) -> Result<Arc<dyn SecretStore>, SecretsError> {
+        let mut vault = self.vault.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(vault) = vault.as_ref() {
+            return Ok(Arc::clone(vault));
         }
+        let opened = self
+            .open_apart()
+            .map_err(|message| SecretsError::VaultUnavailable { kind, message })?;
+        tracing::info!("cofre do sistema aberto numa nova tentativa");
+        *vault = Some(Arc::clone(&opened));
+        Ok(opened)
+    }
+
+    /// Abre o cofre numa thread própria: o cliente D-Bus espera a conexão com `block_on`, que
+    /// entra em pânico numa thread do executor assíncrono, de onde a operação pode ter vindo.
+    fn open_apart(&self) -> Result<Arc<dyn SecretStore>, String> {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("abrir-cofre".to_owned())
+                .spawn_scoped(scope, || (self.open)())
+                .map_err(|error| format!("a thread de abertura não começou: {error}"))?
+                .join()
+                .map_err(|_| "a abertura do cofre parou no meio".to_owned())?
+                .map_err(|error| match error {
+                    // Sem repetir a frase do erro que vai por fora.
+                    SecretsError::VaultUnavailable { message, .. }
+                    | SecretsError::VaultFailed { message, .. } => message,
+                    other => other.to_string(),
+                })
+        })
     }
 }
 
-impl SecretStore for UnavailableStore {
+impl SecretStore for ReopeningStore {
     fn get(&self, kind: SecretKind) -> Result<Option<SecretString>, SecretsError> {
-        Err(self.error(kind))
+        self.vault(kind)?.get(kind)
     }
 
-    fn set(&self, kind: SecretKind, _value: &SecretString) -> Result<(), SecretsError> {
-        Err(self.error(kind))
+    fn set(&self, kind: SecretKind, value: &SecretString) -> Result<(), SecretsError> {
+        self.vault(kind)?.set(kind, value)
     }
 
     fn remove(&self, kind: SecretKind) -> Result<(), SecretsError> {
-        Err(self.error(kind))
+        self.vault(kind)?.remove(kind)
     }
 }
 
@@ -153,7 +193,8 @@ const MIN_LEN_FOR_HINT: usize = 16;
 
 impl Secrets {
     /// Abre o cofre do sistema (ou o de teste, em debug). Não falha: se o cofre do sistema não
-    /// abrir, cada operação devolve [`SecretsError::VaultUnavailable`].
+    /// abrir, cada operação tenta abri-lo de novo e, enquanto não der, devolve
+    /// [`SecretsError::VaultUnavailable`].
     #[must_use]
     pub fn open(config: SecretsConfig) -> Self {
         let store = store_for(&config);
@@ -330,12 +371,18 @@ fn store_for(config: &SecretsConfig) -> Arc<dyn SecretStore> {
     }
     #[cfg(not(debug_assertions))]
     let _ = config;
-    match KeyringStore::system() {
-        Ok(store) => Arc::new(store),
+    open_store(Box::new(|| Ok(Arc::new(KeyringStore::system()?))))
+}
+
+/// Abre o cofre agora ou, se ele não estiver pronto, deixa para a próxima operação.
+fn open_store(open: OpenVault) -> Arc<dyn SecretStore> {
+    match open() {
+        Ok(store) => store,
         Err(error) => {
-            tracing::error!(%error, "cofre do sistema indisponível");
-            Arc::new(UnavailableStore {
-                message: error.to_string(),
+            tracing::error!(%error, "cofre do sistema indisponível; cada operação tenta de novo");
+            Arc::new(ReopeningStore {
+                open,
+                vault: Mutex::new(None),
             })
         }
     }
@@ -346,6 +393,7 @@ mod tests {
     use super::*;
     use crate::error::{SecretsErrorCode, core};
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
 
     const CF: &str = "$2a$10$chave-de-teste-da-curseforge";
@@ -599,9 +647,7 @@ mod tests {
         write_legacy_env(dir.path());
         let secrets = Secrets {
             config: config(dir.path()),
-            store: Arc::new(UnavailableStore {
-                message: "serviço parado".to_owned(),
-            }),
+            store: store_ready_after(usize::MAX, dir.path()).0,
             writes: Mutex::new(()),
         };
         let error = secrets.migrate_legacy_env(true).unwrap_err();
@@ -638,11 +684,28 @@ mod tests {
         assert!(env_file(dir.path()).exists());
     }
 
+    /// Cofre que falha nas primeiras `failures` tentativas de abrir e depois abre (o Secret
+    /// Service do Linux que ainda não respondia). Devolve também o contador de tentativas.
+    fn store_ready_after(failures: usize, root: &Path) -> (Arc<dyn SecretStore>, Arc<AtomicUsize>) {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let vault = root.join("cofre-de-teste");
+        let store = open_store(Box::new(move || {
+            if counter.fetch_add(1, Ordering::SeqCst) < failures {
+                return Err(SecretsError::VaultUnavailable {
+                    kind: SecretKind::Curseforge,
+                    message: "serviço parado".to_owned(),
+                });
+            }
+            Ok(Arc::new(crate::testfile::TestFileStore::new(vault.clone())))
+        }));
+        (store, attempts)
+    }
+
     #[test]
     fn cofre_indisponivel_responde_com_erro() {
-        let store = UnavailableStore {
-            message: "serviço parado".to_owned(),
-        };
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = store_ready_after(usize::MAX, dir.path());
         for result in [
             store.get(SecretKind::Gemini).map(|_| ()),
             store.set(SecretKind::Gemini, &secret("x")),
@@ -654,7 +717,76 @@ mod tests {
                 DomainCode::Domain(SecretsErrorCode::VaultUnavailable)
             );
             assert!(error.retryable());
+            // O erro é da operação pedida, com o motivo do sistema uma vez só.
+            assert_eq!(
+                error.to_string(),
+                "cofre do sistema inacessível (Gemini): serviço parado"
+            );
         }
+    }
+
+    /// O cofre que não estava pronto na abertura do app é aberto na operação seguinte, uma vez
+    /// só, sem reiniciar o Warden.
+    #[test]
+    fn cofre_que_fica_pronto_depois_volta_a_funcionar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, attempts) = store_ready_after(2, dir.path());
+        let secrets = Secrets {
+            config: config(dir.path()),
+            store,
+            writes: Mutex::new(()),
+        };
+        assert_eq!(
+            secrets.get(SecretKind::Gemini).unwrap_err().code(),
+            DomainCode::Domain(SecretsErrorCode::VaultUnavailable)
+        );
+        secrets.set(SecretKind::Gemini, &secret(GEMINI)).unwrap();
+        assert_eq!(value(&secrets, SecretKind::Gemini).as_deref(), Some(GEMINI));
+        secrets.remove(SecretKind::Gemini).unwrap();
+        assert_eq!(value(&secrets, SecretKind::Gemini), None);
+        // Abertura do app, a leitura que falhou e a gravação que conseguiu.
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert!(!format!("{secrets:?}").contains(GEMINI));
+    }
+
+    /// A nova tentativa roda fora da thread de quem pediu (que pode ser do executor assíncrono),
+    /// e um pânico do cliente do cofre vira erro.
+    #[test]
+    fn nova_tentativa_roda_em_thread_propria() {
+        let caller = std::thread::current().id();
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let store = open_store(Box::new(move || {
+            if first.swap(false, Ordering::SeqCst) {
+                return Err(SecretsError::VaultUnavailable {
+                    kind: SecretKind::Curseforge,
+                    message: "serviço parado".to_owned(),
+                });
+            }
+            assert_eq!(std::thread::current().id(), caller, "pânico esperado");
+            unreachable!("abriu na thread de quem pediu")
+        }));
+        let error = store.get(SecretKind::Gemini).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "cofre do sistema inacessível (Gemini): a abertura do cofre parou no meio"
+        );
+    }
+
+    /// "Tentar de novo" da migração do `.env` com o cofre já no ar (ADR-0069).
+    #[test]
+    fn migracao_tentada_de_novo_com_o_cofre_no_ar_termina() {
+        let dir = tempfile::tempdir().unwrap();
+        write_legacy_env(dir.path());
+        let secrets = Secrets {
+            config: config(dir.path()),
+            store: store_ready_after(2, dir.path()).0,
+            writes: Mutex::new(()),
+        };
+        secrets.migrate_legacy_env(true).unwrap_err();
+        assert!(env_file(dir.path()).exists());
+        let migration = secrets.migrate_legacy_env(true).unwrap().unwrap();
+        assert!(migration.file_removed);
+        assert_all(&secrets);
     }
 
     #[test]
