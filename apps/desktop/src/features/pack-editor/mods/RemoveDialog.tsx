@@ -4,13 +4,20 @@
  * `items_remove_plan` traz a cadeia inteira pelo grafo da D-07 e as dependências que ficam sem uso
  * (P1-15), mostradas por `RemovalDetails`; as marcadas saem junto.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
-import type { InventoryItem, PackId, Recovery } from '../../../lib/ipc/bindings';
-import { useRemovalPlan, useRemoveItems } from '../api';
+import {
+  commands,
+  type InventoryItem,
+  type PackId,
+  type Recovery,
+} from '../../../lib/ipc/bindings';
+import { commandError, commandQuery } from '../../../lib/ipc/query';
+import { editorKeys, useRemovalPlan, useRemoveItems } from '../api';
 import { RemovalDetails } from '../change-version/RemovalDetails';
 
 export interface RemoveDialogProps {
@@ -29,15 +36,27 @@ const WAY_BACK = {
   addAgain: 'mods.remover.voltaAdicionar',
 } as const satisfies Record<Recovery, string>;
 
-export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialogProps) {
+/** O que sobrou de uma remoção em que a Lixeira recusou algum arquivo. */
+interface Leftover {
+  items: InventoryItem[];
+  /** Caminhos que já saíram do pack. */
+  gone: string[];
+}
+
+export function RemoveDialog({ packId, items: requested, onClose, onRemoved }: RemoveDialogProps) {
   const { t } = useTranslation('editor');
   const { t: tv } = useTranslation('trocarVersao');
+  const queryClient = useQueryClient();
+  const [left, setLeft] = useState<Leftover | null>(null);
+  const items = requested && (left?.items ?? requested);
   const paths = items ? items.map((item) => item.path) : null;
   // Dependências sem uso marcadas para sair junto (some com o diálogo).
   const [orphans, setOrphans] = useState<string[]>([]);
   const remove = useRemoveItems(packId);
+  // Até saber o que sobrou: o plano dos caminhos que já saíram só daria erro.
+  const [confirming, setConfirming] = useState(false);
   // Também depois do sucesso: a lista já mudou e o diálogo ainda não fechou.
-  const removing = remove.isPending || remove.isSuccess;
+  const removing = confirming || remove.isPending || remove.isSuccess;
   const plan = useRemovalPlan(packId, paths, removing);
   const count = items?.length ?? 0;
   const single = count === 1 ? items?.[0] : undefined;
@@ -75,12 +94,33 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
   } else {
     wayBack = t(onlyWay ? WAY_BACK[onlyWay] : 'mods.remover.voltaSemConferir');
   }
+
+  /**
+   * A Lixeira recusou um arquivo e os outros já saíram: o diálogo fica só com o que sobrou, para
+   * tentar de novo funcionar. Lê o inventário aqui porque o diálogo também abre em telas que não
+   * mostram a lista.
+   */
+  const keepLeftover = async (sent: string[]) => {
+    const inventory = await queryClient
+      .query({
+        ...commandQuery(editorKeys.inventory(packId), () => commands.inventoryList(packId)),
+        staleTime: 0,
+      })
+      // Sem a lista, tudo fica como estava; quem explica a falha é o erro da Lixeira.
+      .catch(() => null);
+    const kept = inventory?.items.filter((item) => sent.includes(item.path)) ?? [];
+    if (kept.length === 0) return;
+    const gone = sent.filter((path) => !kept.some((item) => item.path === path));
+    setLeft({ items: kept, gone: [...(left?.gone ?? []), ...gone] });
+    setOrphans([]);
+  };
   return (
     <ConfirmDialog
-      open={items !== null}
+      open={requested !== null}
       onOpenChange={(open) => {
         if (!open) {
           setOrphans([]);
+          setLeft(null);
           // O diálogo continua montado: sem isto, a próxima remoção abriria com o plano parado.
           remove.reset();
           onClose();
@@ -104,9 +144,17 @@ export function RemoveDialog({ packId, items, onClose, onRemoved }: RemoveDialog
       onConfirm={async () => {
         if (!paths) return;
         const all = [...paths, ...extra];
-        await remove.mutateAsync(all);
+        setConfirming(true);
+        try {
+          await remove.mutateAsync(all);
+        } catch (error) {
+          if (commandError(error)?.code.code === 'TRASH_FAILED') await keepLeftover(all);
+          throw error;
+        } finally {
+          setConfirming(false);
+        }
         setOrphans([]);
-        onRemoved(all);
+        onRemoved([...(left?.gone ?? []), ...all]);
       }}
     >
       {plan.isError && !removing ? (

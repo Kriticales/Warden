@@ -869,6 +869,59 @@ describe('Mods (T06)', () => {
       expect(within(dialog).getByText(NOT_CHECKED)).toBeDefined();
       expect(dialog.textContent).not.toContain('pelo Histórico');
     });
+
+    it('acab-67: a Lixeira recusou um de dois; tentar de novo manda só o que sobrou', async () => {
+      let inPack = [SODIUM, AE2, HOMEMADE];
+      const { backend, user, dialog } = await openRemove(['Sodium', 'caseiro.jar'], {
+        inventory_list: () => makeInventory(inPack),
+        items_remove_plan: ({ paths }) =>
+          planOf(
+            paths as string[],
+            { [SODIUM.path]: 'history', [HOMEMADE.path]: 'trash' },
+            inPack.map((item) => item.path),
+          ),
+        items_remove: ({ paths }) => {
+          if ((paths as string[]).length === 1) {
+            inPack = [AE2];
+            return paths;
+          }
+          inPack = [AE2, HOMEMADE];
+          return ipcError(
+            makeAppError(
+              { domain: 'project', code: 'TRASH_FAILED' },
+              { params: { path: HOMEMADE.path } },
+            ),
+          );
+        },
+      });
+      await within(dialog).findByText('Arquivos que saem do pack');
+      await user.click(within(dialog).getByRole('button', { name: 'Remover 2 itens' }));
+
+      const again = await within(dialog).findByRole('button', { name: 'Remover caseiro.jar' });
+      expect(screen.getByRole('alertdialog', { name: 'Remover caseiro.jar?' })).toBe(dialog);
+      await within(dialog).findByText(/Dá para restaurar por lá\./);
+      // A única mensagem é a da Lixeira: o plano foi pedido só para o que sobrou.
+      const alerts = within(dialog).getAllByRole('alert');
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.textContent).toContain(
+        'Não foi possível mandar mods/caseiro.jar para a Lixeira.',
+      );
+      expect(backend.callsOf('items_remove_plan').map((call) => call.args.paths)).toEqual([
+        [SODIUM.path, HOMEMADE.path],
+        [HOMEMADE.path],
+      ]);
+
+      await user.click(again);
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+      expect(backend.callsOf('items_remove').map((call) => call.args.paths)).toEqual([
+        [SODIUM.path, HOMEMADE.path],
+        [HOMEMADE.path],
+      ]);
+      // O que saiu na primeira tentativa também deixa a seleção.
+      expect(screen.queryByRole('region', { name: 'Ações para os selecionados' })).toBeNull();
+    });
   });
 
   it('arquivos fora do índice: aviso com "Incluir no pack"', async () => {

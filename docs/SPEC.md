@@ -396,7 +396,7 @@ Seção **Mods**: uma lista única, agrupada por tipo (Mods, Resource packs, Sha
 | CA-T06-05 | Com 500 itens, rolar a lista mantém 60 quadros por segundo em máquina de referência (medido no teste de desempenho A-04). |
 | CA-T06-06 | Num pack de teste com a cadeia A → B → C (A depende de B, que depende de C), remover C lista B e A como dependentes; uma biblioteca que nenhum mod usa mais aparece como "sem uso"; as consultas consideram `provides` e jar-in-jar (teste de domínio com o modelo do diagnóstico). |
 | CA-T06-07 | (P1) No modo Grafo, com o Create no centro de um pack de teste, aparecem à esquerda as dependências obrigatórias (com as embutidas dentro do nó) e à direita os dependentes, com o tipo de cada ligação na legenda e na lista em texto; todos os nós são alcançáveis por teclado e abrem os detalhes; `axe` sem violações (teste de componente). |
-| CA-T06-08 | Remover um ou vários itens manda para a Lixeira do sistema o arquivo que a pessoa colocou no pack e que nenhuma versão salva guarda como está no disco; o diálogo diz, antes de confirmar, se o item volta pelo Histórico, pela Lixeira ou adicionando de novo; se a Lixeira recusar, o arquivo fica no pack. |
+| CA-T06-08 | Remover um ou vários itens manda para a Lixeira do sistema o arquivo que a pessoa colocou no pack e que nenhuma versão salva guarda como está no disco; o diálogo diz, antes de confirmar, se o item volta pelo Histórico, pela Lixeira ou adicionando de novo; se a Lixeira recusar, o arquivo fica no pack e tentar de novo na mesma janela remove só o que sobrou. |
 
 ---
 
