@@ -193,3 +193,49 @@ fn ca_t14_04_maria_jogador_ip_e_chave_nao_aparecem() {
         assert!(!output.contains(secret), "{secret} sobrou: {output}");
     }
 }
+
+/// Uma linha de senha: três pedaços com espaço, letras e sinais. As aspas ficam de fora porque
+/// têm regra própria, e o `#` e o `//`, porque depois de um espaço começam um comentário.
+fn password() -> impl Strategy<Value = String> {
+    "[A-Za-z0-9!@$%&*+.,;\\[\\]{}_-]{4,8}( [A-Za-z0-9!@$%&*+.,;\\[\\]{}_-]{4,8}){2}"
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    #[test]
+    fn senha_de_config_some_em_cada_forma_e_as_linhas_ficam(
+        secret in password(),
+        indent in " {0,6}",
+        end in prop_oneof![Just("\n"), Just("\r\n")],
+        // Um texto qualquer depois da chave: as linhas continuam as mesmas.
+        broken in noise(),
+    ) {
+        let redactor = Redactor::new(RedactionProfile::new());
+        for form in [
+            format!("{indent}password = {secret}"),
+            format!("{indent}S:password={secret}"),
+            format!("{indent}rcon-password: {secret} # nota"),
+            format!("{indent}password:{end}{indent}  {secret}"),
+            format!("{indent}password:{end}{indent}- {secret}"),
+            format!("{indent}password: |{end}{indent}  {secret}{end}{indent}  {secret}"),
+            format!("{indent}S:password <{end}{indent}    {secret}{end}{indent} >"),
+            format!("{indent}password=\\{end}{secret}"),
+        ] {
+            let text = format!("antes: 1{end}{form}{end}{indent}depois: 2{end}");
+            let output = redactor.redact(&text).text;
+            for part in secret.split(' ') {
+                prop_assert!(!output.contains(part), "{part:?} sobrou em {output:?}");
+            }
+            // Quem numera as linhas depende disso.
+            prop_assert_eq!(output.lines().count(), text.lines().count());
+            let first = format!("antes: 1{end}");
+            prop_assert!(output.starts_with(&first), "{output:?}");
+            let kept = format!("{end}{indent}depois: 2{end}");
+            prop_assert!(output.ends_with(&kept), "{output:?}");
+        }
+        let text = format!("password:{broken}\n{broken}\n  {broken}\\\n- {broken}");
+        let output = redactor.redact(&text).text;
+        prop_assert_eq!(output.matches('\n').count(), text.matches('\n').count());
+    }
+}
