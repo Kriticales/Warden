@@ -189,9 +189,10 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
-/// Tudo o que um executável baixado recebe do ambiente para dizer a versão (o `SystemRoot`, só no
-/// Windows). As chaves de quem chamou o xtask ficam de fora: o teste de rede roda com elas.
-const VERSION_ENV: &[&str] = &["PATH", "HOME", "SystemRoot"];
+/// Tudo o que um executável baixado, para dizer a versão, e o `tar`, para extrair, recebem do
+/// ambiente (o `SystemRoot`, só no Windows). As chaves de quem chamou o xtask ficam de fora: o
+/// teste de rede roda com elas.
+const MINIMAL_ENV: &[&str] = &["PATH", "HOME", "SystemRoot"];
 
 impl Tool {
     /// Pacote pronto para a máquina `triple`.
@@ -211,7 +212,7 @@ impl Tool {
         // Como o cargo chama: `cargo-deny deny ...`. O `cargo-llvm-cov` só responde assim.
         let subcommand = self.executable.trim_start_matches("cargo-");
         let output = Cmd::new(path)
-            .env_only(VERSION_ENV)
+            .env_only(MINIMAL_ENV)
             .args([subcommand, "--version"])
             .read()?;
         parse_version(&output)
@@ -250,6 +251,8 @@ fn tar_program() -> Result<PathBuf> {
 /// Extrai só `member` de `archive` em `destination` e devolve o caminho do arquivo.
 fn extract(archive: &Path, member: &str, destination: &Path) -> Result<PathBuf> {
     Cmd::new(tar_program()?)
+        // No Linux, o `tar` acha o `gzip` pelo `PATH`; o do Windows descompacta sozinho.
+        .env_only(MINIMAL_ENV)
         .args(["-xf"])
         .args([archive])
         .args(["-C"])
@@ -565,6 +568,72 @@ mod tests {
             .filter_map(|line| Some(line.split_once('=')?.0))
             .collect();
         assert!(!names.contains(&"FALSA_API_KEY"), "{names:?}");
+        Ok(())
+    }
+
+    /// Como o teste acima: o processo filho tem uma chave falsa no ambiente e, na frente do
+    /// `PATH`, um `curl` e um `tar` que gravam tudo o que receberam.
+    #[cfg(unix)]
+    #[test]
+    fn o_curl_e_o_tar_nao_recebem_as_chaves() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        const FOLDER: &str = "WARDEN_TESTE_PASTA";
+        if let Some(folder) = std::env::var_os(FOLDER) {
+            let folder = Path::new(&folder);
+            assert!(std::env::var_os("FALSA_API_KEY").is_some());
+            // O `curl` de mentira não baixa nada: entrega um arquivo vazio.
+            let pinned = Pinned {
+                url: "https://example.invalid/pacote.tar.gz",
+                file_name: "pacote.tar.gz",
+                sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            };
+            let archive = ensure_pinned(folder, &pinned)?;
+            // O `tar` de mentira não extrai nada: o arquivo já está lá.
+            fs::write(folder.join("cargo-x"), b"x")?;
+            extract(&archive, "cargo-x", folder)?;
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        for (name, action) in [("curl", ": > \"$FALSO_DESTINO\""), ("tar", ":")] {
+            let program = temp.path().join(name);
+            fs::write(
+                &program,
+                format!("#!/bin/sh\nenv > \"$0.ambiente\"\n{action}\n"),
+            )?;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+        }
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(temp.path().to_path_buf());
+        let path = std::env::join_paths(folders.chain(std::env::split_paths(&old_path)))?;
+        Cmd::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "setup::tests::o_curl_e_o_tar_nao_recebem_as_chaves",
+            ])
+            .env(FOLDER, temp.path())
+            .env("FALSO_DESTINO", temp.path().join("pacote.tar.gz.part"))
+            .env("PATH", path)
+            .env("HTTPS_PROXY", "http://proxy.invalid")
+            .env("FALSA_API_KEY", "chave-falsa")
+            .run()?;
+        // Só os nomes: numa falha, os valores não vão para o log.
+        let names = |program: &str| -> Result<Vec<String>> {
+            let received = fs::read_to_string(temp.path().join(format!("{program}.ambiente")))?;
+            Ok(received
+                .lines()
+                .filter_map(|line| Some(line.split_once('=')?.0.to_owned()))
+                .collect())
+        };
+        let has = |names: &[String], name: &str| names.iter().any(|item| item == name);
+        let curl = names("curl")?;
+        assert!(!has(&curl, "FALSA_API_KEY"), "curl: {curl:?}");
+        // O resto continua: sem o proxy, o `curl` de quem precisa dele não baixa.
+        assert!(has(&curl, "HTTPS_PROXY") && has(&curl, "PATH"), "{curl:?}");
+        let tar = names("tar")?;
+        assert!(!has(&tar, "FALSA_API_KEY"), "tar: {tar:?}");
+        assert!(!has(&tar, "HTTPS_PROXY"), "tar: {tar:?}");
+        assert!(has(&tar, "PATH"), "{tar:?}");
         Ok(())
     }
 

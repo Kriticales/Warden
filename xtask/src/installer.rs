@@ -154,6 +154,8 @@ pub fn ensure_pinned(dir: &Path, pinned: &Pinned) -> Result<PathBuf> {
         .args(curl_args(pinned.url, &partial))
         // Uma queda passageira da rede não pode reprovar a CI.
         .args(["--retry", "5", "--retry-all-errors"])
+        // O teste de rede das ferramentas do cargo roda com as chaves no ambiente (ADR-0191).
+        .env_without_secrets()
         .run()
         .with_context(|| format!("falha ao baixar {}", pinned.url))?;
     accept_download(&partial, &path, pinned)?;

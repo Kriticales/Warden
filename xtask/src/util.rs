@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 
+use crate::env_file::{EnvVars, secret_names};
+
 /// Limite do caminho da pasta `target` (QUALITY §13.3).
 pub const TARGET_PATH_LIMIT: usize = 100;
 
@@ -127,6 +129,15 @@ impl Cmd {
             }
         }
         self
+    }
+
+    /// Tira do ambiente herdado as variáveis com nome de segredo ([`secret_names`]) e deixa o
+    /// resto, para o programa que precisa de proxy, certificados ou da pasta do usuário.
+    pub fn env_without_secrets(self) -> Self {
+        let inherited = std::env::vars_os().map(|(name, _)| name);
+        secret_names(&EnvVars::default(), inherited)
+            .iter()
+            .fold(self, Self::env_remove)
     }
 
     /// Texto do comando para o terminal: programa (só o nome) e argumentos.
