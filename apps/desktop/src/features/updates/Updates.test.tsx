@@ -3,7 +3,7 @@
  * de cada teste; o contador de requisições à API (CA-T10-01), o canal (CA-T10-03) e a falha de
  * rede no domínio (CA-T10-04) são testados em Rust (`crates/warden-project/tests/updates.rs`).
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -467,5 +467,82 @@ describe('revisão e aplicação (T10)', () => {
     const again = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
     expect(await within(again).findByText('Biblioteca X, exigido por Alfa')).toBeDefined();
     expect(within(again).queryByText(/mudou fora do Warden/i)).toBeNull();
+  });
+});
+
+describe('imagens dos mods na revisão (T10)', () => {
+  const ALFA_ICON = 'https://cdn.modrinth.com/data/projA/icon.png';
+  const GAMA_ICON = 'https://cdn.modrinth.com/data/300/icon.png';
+
+  it('cada linha tem a imagem do mod; a que chega depois entra sem mexer nas caixas', async () => {
+    let gamaIcon: string | null = null;
+    const { backend, row, url } = backendWith(REPORT, {
+      inventory_list: () =>
+        makeInventory([
+          { ...ALFA, iconUrl: ALFA_ICON },
+          BETA,
+          { ...GAMA, iconUrl: gamaIcon },
+          FIXADO,
+        ]),
+      updates_plan: () =>
+        makePlan([
+          planItem(available(ALFA, '1.1', 'newA')),
+          planItem(available(GAMA, 'gama-2', '600')),
+        ]),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    const cellOf = (name: string) => within(dialog).getByRole('cell', { name });
+    const srcOf = (name: string) => cellOf(name).querySelector('img')?.getAttribute('src') ?? null;
+
+    await within(dialog).findByRole('cell', { name: 'Alfa' });
+    expect(srcOf('Alfa')).toBe(ALFA_ICON);
+    expect(srcOf('Gama')).toBeNull();
+    expect(cellOf('Gama').querySelector('.tile--sm svg')).not.toBeNull();
+
+    // A imagem do Gama chega com a revisão aberta e o Alfa desmarcado.
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Atualizar Alfa' }));
+    gamaIcon = GAMA_ICON;
+    await act(() => backend.emit('pack-changed', { packId: row.id, areas: ['inventory'] }));
+    await waitFor(() => {
+      expect(srcOf('Gama')).toBe(GAMA_ICON);
+    });
+    expect(
+      within(dialog).getByRole<HTMLInputElement>('checkbox', { name: 'Atualizar Alfa' }).checked,
+    ).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Atualizar Gama' })).toBeDefined();
+    expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('o item que sai da lista com a revisão aberta continua nela, com a imagem do clique', async () => {
+    let listed = [{ ...ALFA, iconUrl: ALFA_ICON }, GAMA];
+    const { backend, row, url } = backendWith(REPORT, {
+      inventory_list: () => makeInventory(listed),
+      updates_plan: () =>
+        makePlan([
+          planItem(available(ALFA, '1.1', 'newA')),
+          planItem(available(GAMA, 'gama-2', '600')),
+        ]),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    await within(dialog).findByRole('cell', { name: 'Alfa' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Atualizar Gama' }));
+
+    listed = [GAMA];
+    await act(() => backend.emit('pack-changed', { packId: row.id, areas: ['inventory'] }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Alfa', hidden: true })).toBeNull();
+    });
+    const alfa = within(dialog).getByRole('cell', { name: 'Alfa' });
+    expect(alfa.querySelector('img')?.getAttribute('src')).toBe(ALFA_ICON);
+    expect(
+      within(dialog).getByRole<HTMLInputElement>('checkbox', { name: 'Atualizar Gama' }).checked,
+    ).toBe(false);
+    expect(screen.getByRole('dialog', { name: 'Atualizar 2 itens' })).toBeDefined();
   });
 });

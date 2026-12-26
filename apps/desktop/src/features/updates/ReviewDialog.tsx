@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../components/common/ErrorPanel';
+import { ItemIcon } from '../../components/common/ItemIcon';
 import { LoadingState } from '../../components/common/LoadingState';
 import { SafeHtml } from '../../components/common/SafeHtml';
 import { SafeMarkdown } from '../../components/common/SafeMarkdown';
@@ -62,6 +63,7 @@ export function ReviewDialog({ packId, items, onClose, onApplied }: ReviewDialog
           key={paths.join('\n')}
           packId={packId}
           paths={paths}
+          icons={new Map(items.map((item) => [item.path, item.iconUrl]))}
           apply={apply}
           onClose={close}
           onApplied={(applied) => {
@@ -77,12 +79,15 @@ export function ReviewDialog({ packId, items, onClose, onApplied }: ReviewDialog
 function ReviewBody({
   packId,
   paths,
+  icons,
   apply,
   onClose,
   onApplied,
 }: {
   packId: PackId;
   paths: string[];
+  /** A imagem de cada item na lista de Mods, pelo caminho. */
+  icons: ReadonlyMap<string, string | null>;
   apply: ReturnType<typeof useApplyUpdates>;
   onClose: () => void;
   onApplied: (applied: AppliedUpdates) => void;
@@ -178,6 +183,7 @@ function ReviewBody({
                     key={item.path}
                     packId={packId}
                     item={item}
+                    icon={icons.get(item.path) ?? null}
                     paused={paused}
                     checked={!unchecked.has(item.path)}
                     onToggle={() => {
@@ -205,12 +211,14 @@ function ReviewBody({
 function ReviewRow({
   packId,
   item,
+  icon,
   paused,
   checked,
   onToggle,
 }: {
   packId: PackId;
   item: PlanItem;
+  icon: string | null;
   /** A atualização está sendo gravada, ou já foi: as novidades não são mais pedidas. */
   paused: boolean;
   checked: boolean;
@@ -232,7 +240,12 @@ function ReviewRow({
             />
           </label>
         </td>
-        <td className="t-strong">{item.name}</td>
+        <td className="t-strong">
+          <span className="row">
+            <ItemIcon url={icon} name={item.name} size="sm" />
+            <span>{item.name}</span>
+          </span>
+        </td>
         <td className="t-mono t-2">{item.current ?? ''}</td>
         <td>
           <span className="t-mono t-primary">{item.newVersion.number}</span>
