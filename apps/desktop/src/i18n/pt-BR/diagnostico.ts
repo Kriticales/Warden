@@ -385,6 +385,11 @@ export const diagnostico = {
       texto:
         'A Forgified Fabric API já atende os mods Fabric deste pack. Este arquivo não tem efeito: pode removê-lo.',
     },
+    dependenciaNaoConfirmada: {
+      titulo: '{{nome}} precisa de {{dep}}, que pode estar faltando',
+      texto:
+        'O pack tem arquivos que o Warden não conseguiu identificar, e {{dep}} pode ser um deles. Confira a lista de mods e, se não estiver lá, adicione a dependência.',
+    },
     jarDeOutroLoader: {
       titulo: '{{file}} é para outro loader',
       texto:

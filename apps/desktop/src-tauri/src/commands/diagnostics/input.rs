@@ -298,7 +298,7 @@ pub(crate) async fn build_input(
 
     let candidates: Vec<&InventoryItem> =
         snapshot.items.iter().filter(|item| checked(item)).collect();
-    let api = api_metadata(state, &candidates, &snapshot.metafiles).await;
+    let mut stores = api_metadata(state, &candidates, &snapshot.metafiles).await;
 
     let mut pass = pass;
     let mut jars = HashMap::new();
@@ -352,7 +352,8 @@ pub(crate) async fn build_input(
                     .unwrap_or_else(|| file_name_of(&item.path)),
                 side: meta.map_or(Side::Unset, |meta| meta.side.clone()),
                 file_hash: meta.and_then(|meta| meta.file_hash.clone()),
-                api: api.get(&item.path).cloned(),
+                projects: stores.projects.remove(&item.path).unwrap_or_default(),
+                api: stores.api.remove(&item.path),
                 jar: jars.remove(&item.path),
                 accepted_minecraft_versions: Vec::new(),
                 resource_pack_format: None,
@@ -484,16 +485,71 @@ fn java_for(
     (chosen, minimum)
 }
 
+/// O que se sabe de cada item (pelo caminho) nas lojas.
+struct StoreData {
+    /// Os metadados que a loja do item devolveu.
+    api: HashMap<String, ApiMetadata>,
+    /// Os projetos conhecidos sem ela ([`PackItem::projects`]).
+    projects: HashMap<String, Vec<(Source, String)>>,
+}
+
+impl StoreData {
+    /// Se algum item é o projeto `id` de `source`, por ali ou por outra fonte.
+    fn has(&self, source: Source, id: &str) -> bool {
+        let listed = |projects: &[(Source, String)]| {
+            projects
+                .iter()
+                .any(|(known, known_id)| *known == source && known_id == id)
+        };
+        self.projects.values().any(|projects| listed(projects))
+            || self.api.values().any(|api| {
+                (api.source == source && api.project_id == id) || listed(&api.equivalents)
+            })
+    }
+
+    /// O item `path` é também o projeto `id` de `source`. Sem os metadados da loja dele, isso só
+    /// serve para atender dependências.
+    fn add_equivalent(&mut self, path: &str, source: Source, id: &str) {
+        let known = match self.api.get_mut(path) {
+            Some(api) if api.source == source => return,
+            Some(api) => &mut api.equivalents,
+            None => self.projects.entry(path.to_owned()).or_default(),
+        };
+        if !known
+            .iter()
+            .any(|(known, known_id)| *known == source && known_id == id)
+        {
+            known.push((source, id.to_owned()));
+        }
+    }
+}
+
+/// A loja de um item, se ele vem de uma.
+fn store_of(item: &InventoryItem) -> Option<Source> {
+    match item.source {
+        ItemSource::Modrinth => Some(Source::Modrinth),
+        ItemSource::Curseforge => Some(Source::CurseForge),
+        ItemSource::Url | ItemSource::Local => None,
+    }
+}
+
 /// Metadados das APIs por caminho do item, com o mesmo projeto noutra fonte. Falha de rede: o
-/// item fica sem eles.
+/// item fica só com o projeto que o `.pw.toml` grava.
 async fn api_metadata(
     state: &AppState,
     items: &[&InventoryItem],
     metafiles: &HashMap<String, MetafileInfo>,
-) -> HashMap<String, ApiMetadata> {
-    let mut found = HashMap::new();
-    found.extend(modrinth_metadata(state, items).await);
-    found.extend(curseforge_metadata(state, items).await);
+) -> StoreData {
+    let projects = items
+        .iter()
+        .filter_map(|item| {
+            let project = (store_of(item)?, item.project_id.clone()?);
+            Some((item.path.clone(), vec![project]))
+        })
+        .collect();
+    let mut api = modrinth_metadata(state, items).await;
+    api.extend(curseforge_metadata(state, items).await);
+    let mut found = StoreData { api, projects };
     link_equivalents(state, items, metafiles, &mut found).await;
     found
 }
@@ -507,17 +563,18 @@ async fn api_metadata(
 ///   cada uma).
 ///
 /// A impressão digital da CurseForge (murmur2) pediria os bytes dos jars, que a passagem
-/// rápida não tem; o nome cobre o caminho do Modrinth para a CurseForge. Falha de rede: o
-/// item fica sem equivalentes.
+/// rápida não tem; o nome cobre o caminho do Modrinth para a CurseForge. Vale também para o item
+/// sem os metadados da loja dele (fora do ar, arquivo do computador, link direto): o SHA-1 e o
+/// nome são do pack. Falha de rede: o item fica sem equivalentes.
 async fn link_equivalents(
     state: &AppState,
     items: &[&InventoryItem],
     metafiles: &HashMap<String, MetafileInfo>,
-    found: &mut HashMap<String, ApiMetadata>,
+    found: &mut StoreData,
 ) {
     let by_path: Vec<(String, String)> = items
         .iter()
-        .filter(|item| item.source == ItemSource::Curseforge && found.contains_key(&item.path))
+        .filter(|item| item.source == ItemSource::Curseforge)
         .filter_map(|item| {
             let hash = metafiles.get(&item.path)?.file_hash.as_deref();
             let sha1 = hash?.strip_prefix("sha1:")?;
@@ -534,7 +591,7 @@ async fn link_equivalents(
             Ok(versions) => {
                 for (path, sha1) in &by_path {
                     if let Some(version) = versions.get(sha1) {
-                        add_equivalent(found, path, Source::Modrinth, &version.project_id);
+                        found.add_equivalent(path, Source::Modrinth, &version.project_id);
                     }
                 }
             }
@@ -546,24 +603,23 @@ async fn link_equivalents(
     for target in unmet_targets(state, found).await {
         let wanted = target.identity();
         for item in items {
-            let Some(api) = found.get(&item.path) else {
-                continue;
-            };
             let identity = CrossIdentity {
-                source: Some(source_id(api.source)),
-                project_id: Some(&api.project_id),
+                source: store_of(item).map(source_id),
+                project_id: item.project_id.as_deref(),
                 kind: kind_of_path(&item.path),
                 sha1: None,
                 equivalents: &[],
-                slug: api
-                    .project_slug
-                    .as_deref()
+                slug: found
+                    .api
+                    .get(&item.path)
+                    .and_then(|api| api.project_slug.as_deref())
                     .or_else(|| warden_packwiz::metafile_stem(&item.path))
+                    .or_else(|| Path::new(&item.path).file_stem()?.to_str())
                     .unwrap_or_default(),
                 title: &item.name,
             };
             if same_across(&wanted, &identity).is_some() {
-                add_equivalent(found, &item.path, target.source, &target.id);
+                found.add_equivalent(&item.path, target.source, &target.id);
             }
         }
     }
@@ -593,21 +649,12 @@ impl Target {
     }
 }
 
-async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -> Vec<Target> {
-    let met = |source: Source, id: &str| {
-        found.values().any(|api| {
-            (api.source == source && api.project_id == id)
-                || api
-                    .equivalents
-                    .iter()
-                    .any(|(known, known_id)| *known == source && known_id == id)
-        })
-    };
+async fn unmet_targets(state: &AppState, found: &StoreData) -> Vec<Target> {
     let mut modrinth = Vec::new();
     let mut curseforge = Vec::new();
-    for api in found.values() {
+    for api in found.api.values() {
         for relation in &api.relations {
-            if met(api.source, &relation.project_id) {
+            if found.has(api.source, &relation.project_id) {
                 continue;
             }
             match api.source {
@@ -650,18 +697,6 @@ async fn unmet_targets(state: &AppState, found: &HashMap<String, ApiMetadata>) -
         }
     }
     targets
-}
-
-fn add_equivalent(found: &mut HashMap<String, ApiMetadata>, path: &str, source: Source, id: &str) {
-    if let Some(api) = found.get_mut(path)
-        && api.source != source
-        && !api
-            .equivalents
-            .iter()
-            .any(|(known, known_id)| *known == source && known_id == id)
-    {
-        api.equivalents.push((source, id.to_owned()));
-    }
 }
 
 fn source_id(source: Source) -> SourceId {
@@ -909,6 +944,7 @@ pub(crate) fn index_input(snapshot: &PackSnapshot) -> Option<Input> {
                 .unwrap_or_else(|| file_name_of(&item.path)),
             side: Side::Unset,
             file_hash: None,
+            projects: Vec::new(),
             api: None,
             jar: None,
             accepted_minecraft_versions: Vec::new(),

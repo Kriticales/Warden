@@ -362,6 +362,7 @@ async fn check_loader_between(
                 filename: candidate.name.clone(),
                 side: warden_packwiz::Side::Both,
                 file_hash: None,
+                projects: Vec::new(),
                 api: None,
                 jar: Some(jar),
                 accepted_minecraft_versions: Vec::new(),

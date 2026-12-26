@@ -88,6 +88,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     let mut equivalent_of: HashMap<(crate::Source, &str), &PackItem> = HashMap::new();
     let mut cross_pairs: HashSet<(&str, &str)> = HashSet::new();
     let mut ids = Owners::default();
+    let mut unconfirmed = Vec::new();
     let tolerance = LoaderTolerance::of(
         input.pack.loader,
         &input.pack.minecraft,
@@ -306,9 +307,10 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                     && through_connector
                     && in_projects(api.source, &relation.project_id, FABRIC_API_PROJECTS);
                 let missing = if forgified_serves {
-                    !forgified
+                    !forgified && !listed(input, FORGIFIED_PROJECTS)
                 } else {
                     present.is_none()
+                        && !listed(input, &[(api.source, relation.project_id.as_str())])
                 };
                 match (relation.kind, present) {
                     (ApiRelationKind::Incompatible, Some(other)) => findings.push(pair_finding(
@@ -323,17 +325,27 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                         },
                         api_ev(other, "project_id"),
                     )),
-                    (ApiRelationKind::Required, _) if missing => findings.push(
-                        single(
-                            "E_MISSING_DEP",
-                            Severity::Error,
-                            item,
+                    (ApiRelationKind::Required, _) if missing => {
+                        let confirmed = !input
+                            .items
+                            .iter()
+                            .any(|other| may_be_dependency(item, other, api.source));
+                        let (severity, title) = if confirmed {
+                            (Severity::Error, key("E_MISSING_DEP"))
+                        } else {
+                            (Severity::Warning, UNCONFIRMED_DEP_TITLE.to_owned())
+                        };
+                        let finding = Finding::new(
+                            code("E_MISSING_DEP"),
+                            severity,
+                            title,
                             Evidence::Api {
                                 source: api.source,
                                 url: api.url.clone(),
                                 field: relation.field.clone(),
                             },
                         )
+                        .with_item(item_ref(item))
                         .with_fix(SuggestedFix::AddDependency {
                             mod_id: if forgified_serves {
                                 FORGIFIED_SLUG.to_owned()
@@ -341,8 +353,13 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
                                 relation.project_id.clone()
                             },
                             version_range: None,
-                        }),
-                    ),
+                        });
+                        if confirmed {
+                            findings.push(finding);
+                        } else {
+                            unconfirmed.push((item, api.source, finding));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -591,6 +608,14 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             inspect_mod(input, m, &ids, &mut findings);
         }
     }
+    for of_item in unconfirmed.chunk_by(|(a, ..), (b, ..)| a.path == b.path) {
+        let served = of_item.first().map_or(0, |(item, source, _)| {
+            served_by_unidentified(input, item, *source, &seen, &ids)
+        });
+        if served < of_item.len() {
+            findings.extend(of_item.iter().map(|(_, _, finding)| finding.clone()));
+        }
+    }
 
     // Na passagem rápida, IDs fornecidos pelo nome do arquivo são apenas pistas; regras curadas
     // exigem IDs do jar para evitar falsos positivos.
@@ -702,6 +727,64 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
     }
     merge_loader_findings(&mut findings);
     Ok(findings)
+}
+
+/// Frase do `E_MISSING_DEP` que não dá para confirmar: a dependência pode ser um dos itens que o
+/// Warden não ligou à loja.
+const UNCONFIRMED_DEP_TITLE: &str = "diagnostico.achados.dependenciaNaoConfirmada";
+
+/// Algum item é um destes projetos, mesmo sem os metadados da loja ([`PackItem::projects`]).
+fn listed(input: &Input, projects: &[(crate::Source, &str)]) -> bool {
+    input
+        .items
+        .iter()
+        .flat_map(|item| &item.projects)
+        .any(|(source, id)| in_projects(*source, id, projects))
+}
+
+/// Não se sabe que projeto este item é na loja `source`: arquivo do computador, link direto ou
+/// item de outra loja que não respondeu.
+fn unidentified(item: &PackItem, source: crate::Source) -> bool {
+    item.api.is_none() && item.projects.iter().all(|(known, _)| *known != source)
+}
+
+/// A pasta do item na raiz do pack (`mods`, `resourcepacks`...).
+fn folder(item: &PackItem) -> Option<&str> {
+    item.path.split_once('/').map(|(folder, _)| folder)
+}
+
+/// `other` pode ser o projeto da loja `source` que `item` exige e que não foi achado no pack: ele
+/// não foi identificado e fica numa pasta que serve, a dos mods ou a do próprio `item`.
+fn may_be_dependency(item: &PackItem, other: &PackItem, source: crate::Source) -> bool {
+    let place = folder(other);
+    other.path != item.path
+        && unidentified(other, source)
+        && (place == Some("mods") || place == folder(item))
+}
+
+/// Quantos mods que o jar de `item` exige são atendidos só por itens não identificados na loja
+/// `source`: são eles as dependências que a loja declara e que não foram achadas pelo projeto.
+/// Zero na passagem rápida, que não lê os jars.
+fn served_by_unidentified(
+    input: &Input,
+    item: &PackItem,
+    source: crate::Source,
+    seen: &[SeenMod<'_>],
+    ids: &Owners<'_>,
+) -> usize {
+    seen.iter()
+        .filter(|m| m.top && m.item.path == item.path)
+        .flat_map(|m| m.meta.dependencies.iter().map(move |dep| (m.meta, dep)))
+        .filter(|(_, dep)| {
+            dep.kind == DependencyKind::Required && side_applies(dep.side, &item.side)
+        })
+        .filter(|(meta, dep)| {
+            let owners = ids.serving(dep, runs_through_connector(input.pack.loader, meta));
+            !owners.is_empty() && owners.iter().all(|owner| unidentified(owner.item, source))
+        })
+        .map(|(_, dep)| dep.id.to_lowercase())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// As correções de um item de outro loader: trocar pela versão certa (só para item de uma fonte,

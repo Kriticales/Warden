@@ -187,6 +187,7 @@ mod tests {
             filename: filename.into(),
             side: Side::Both,
             file_hash: None,
+            projects: vec![],
             api: None,
             jar: None,
             accepted_minecraft_versions: vec![],

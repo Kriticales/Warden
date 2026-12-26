@@ -127,6 +127,10 @@ pub struct PackItem {
     pub side: Side,
     /// Hash do arquivo real, quando conhecido. Deve ser o hash dos bytes, não do metafile.
     pub file_hash: Option<String>,
+    /// Os projetos deste item nas lojas (fonte, ID), conhecidos sem os metadados de API: o que o
+    /// `.pw.toml` grava e, num item sem [`PackItem::api`], o mesmo projeto noutra fonte. Uma
+    /// dependência destes projetos está no pack mesmo com a loja fora do ar.
+    pub projects: Vec<(Source, String)>,
     /// Metadados de API opcionais.
     pub api: Option<ApiMetadata>,
     /// Metadados extraídos do jar; usados só na passagem completa.
@@ -160,6 +164,7 @@ pub fn analyze(input: &Input) -> crate::Result<Vec<Finding>> {
 mod tests {
     mod alarmes_falsos;
     mod connector;
+    mod dependencias;
     mod fornecedores;
 
     use std::time::Instant;
@@ -204,6 +209,7 @@ mod tests {
             filename: format!("{id}.jar"),
             side: Side::Both,
             file_hash: None,
+            projects: vec![],
             api: None,
             jar: Some(JarMetadata {
                 descriptors: vec![m.source],

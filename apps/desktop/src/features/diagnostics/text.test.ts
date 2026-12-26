@@ -123,4 +123,21 @@ describe('frases dos achados', () => {
     expect(formatAgo(now - 2 * 3_600_000, now)).toBe('há 2 horas');
     expect(formatAgo(now - 26 * 3_600_000, now)).toBe('ontem');
   });
+
+  it('app-diag-2: a dependência sem confirmação não é dada como ausente', () => {
+    const unconfirmed = makeEntry(
+      {
+        rule: 'E_MISSING_DEP',
+        severity: 'warning',
+        titleKey: 'diagnostico.achados.dependenciaNaoConfirmada',
+        fixes: [{ kind: 'addDependency', modId: 'mrMezz001', versionRange: null }],
+      },
+      [{ path: 'mods/jei.pw.toml', name: 'Just Enough Items' }],
+    );
+    unconfirmed.labels = { mrMezz001: 'MezzConfig' };
+    expect(findingTitle(unconfirmed)).toBe(
+      'Just Enough Items precisa de MezzConfig, que pode estar faltando',
+    );
+    expect(findingText(unconfirmed)).toContain('MezzConfig pode ser um deles');
+  });
 });

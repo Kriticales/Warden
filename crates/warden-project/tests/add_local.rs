@@ -513,6 +513,7 @@ async fn ca_t08_05_jar_fabric_num_pack_forge() {
             filename: "sodium-fabric-0.5.13.jar".into(),
             side: warden_packwiz::Side::Both,
             file_hash: Some(facts.sha256.clone()),
+            projects: Vec::new(),
             api: None,
             jar: Some(jar),
             accepted_minecraft_versions: Vec::new(),

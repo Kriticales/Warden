@@ -1308,3 +1308,131 @@ async fn verificar_agora_registra_a_tarefa() {
         crate::operations::OperationState::Failed
     );
 }
+
+/// Os `E_MISSING_DEP` da passagem rápida (gravidade e frase) de um pack com os arquivos dados.
+async fn missing_deps(
+    state: &AppState,
+    dir: &Path,
+    cli: &Packwiz,
+    files: &[(&str, &[u8])],
+) -> Vec<(Severity, String)> {
+    let (pack, _root) = fabric_pack(state, dir, cli, files).await;
+    check(state, pack, CheckPass::Quick, None)
+        .await
+        .unwrap()
+        .findings
+        .iter()
+        .filter(|entry| entry.finding.rule().as_str() == "E_MISSING_DEP")
+        .map(|entry| {
+            (
+                entry.finding.severity(),
+                entry.finding.title_key().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// O Modrinth do caso do `MezzConfig`, que também informa o nome do projeto pedido e, com
+/// `by_hash` falso, não conhece nenhum arquivo pelo SHA-1.
+async fn mezz_modrinth_with_names(state: &mut AppState, by_hash: bool) -> MockServer {
+    let modrinth = mezz_modrinth(state).await;
+    let project = |id: &str, slug: &str, title: &str| {
+        serde_json::json!({
+            "id": id, "slug": slug, "project_type": "mod", "title": title, "status": "approved",
+            "client_side": "required", "server_side": "required"
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            project("mrJei0001", "jei", "Just Enough Items"),
+            project("mrMezz001", "mezzconfig", "MezzConfig"),
+        ])))
+        .with_priority(1)
+        .mount(&modrinth)
+        .await;
+    if !by_hash {
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .with_priority(1)
+            .mount(&modrinth)
+            .await;
+    }
+    modrinth
+}
+
+/// app-diag-2: com a CurseForge fora do ar, a biblioteca que veio dela continua no pack: achada no
+/// Modrinth pelo SHA-1 do `.pw.toml` ou, sem isso, pelo nome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn curseforge_fora_do_ar_nao_faz_faltar_a_dependencia_dela() {
+    for by_hash in [true, false] {
+        let Some((dir, mut state, cli)) = setup() else {
+            return;
+        };
+        let _modrinth = mezz_modrinth_with_names(&mut state, by_hash).await;
+        let curseforge = mezz_curseforge(&mut state).await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(1)
+            .mount(&curseforge)
+            .await;
+        let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+        // O nome do arquivo não ajuda: no caso do SHA-1, só ele liga os dois.
+        let name = if by_hash { "Biblioteca" } else { "MezzConfig" };
+        let mezz = curseforge_metafile(name, 920_002, 9_200_020, MEZZ_SHA1);
+        let files: [(&str, &[u8]); 2] = [
+            ("mods/jei.pw.toml", jei.as_bytes()),
+            ("mods/biblioteca.pw.toml", mezz.as_bytes()),
+        ];
+        let found = missing_deps(&state, dir.path(), &cli, &files).await;
+        assert!(found.is_empty(), "pelo SHA-1: {by_hash}: {found:?}");
+    }
+}
+
+/// A biblioteca do próprio Modrinth que ele não devolveu: o `.pw.toml` já diz qual projeto é.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn item_sem_resposta_da_loja_atende_pelo_projeto_gravado() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _modrinth = mezz_modrinth(&mut state).await;
+    let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+    let mezz = modrinth_metafile("MezzConfig", "mrMezz001", "vMezz0001");
+    let files: [(&str, &[u8]); 2] = [
+        ("mods/jei.pw.toml", jei.as_bytes()),
+        ("mods/mezzconfig.pw.toml", mezz.as_bytes()),
+    ];
+    let found = missing_deps(&state, dir.path(), &cli, &files).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// diag-pretest-grafo-7: um jar do computador com o nome da biblioteca a atende; com outro nome,
+/// pode ser ela, e a falta é um aviso, que não barra o teste. Sem nenhum item desses, é erro.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn jar_do_computador_pode_ser_a_dependencia() {
+    let jar = meu_mod_jar();
+    let warning = (
+        Severity::Warning,
+        "diagnostico.achados.dependenciaNaoConfirmada".to_owned(),
+    );
+    let error = (
+        Severity::Error,
+        "diagnostics.pretest.e_missing_dep".to_owned(),
+    );
+    for (local, expected) in [
+        (Some("mods/MezzConfig.jar"), None),
+        (Some("mods/mezzconfig-1.21.1-4.2.jar"), Some(warning)),
+        (None, Some(error)),
+    ] {
+        let Some((dir, mut state, cli)) = setup() else {
+            return;
+        };
+        let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
+        let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+        let mut files: Vec<(&str, &[u8])> = vec![("mods/jei.pw.toml", jei.as_bytes())];
+        files.extend(local.map(|path| (path, jar.as_slice())));
+        let found = missing_deps(&state, dir.path(), &cli, &files).await;
+        assert_eq!(found, Vec::from_iter(expected), "{local:?}");
+    }
+}

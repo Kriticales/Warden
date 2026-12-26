@@ -816,6 +816,7 @@ fn converte_os_itens_do_diagnostico_ligando_a_api_pelo_projeto() {
         filename: format!("{id}.jar"),
         side: Side::Both,
         file_hash: None,
+        projects: vec![],
         api: Some(api),
         jar: None,
         accepted_minecraft_versions: vec![],
