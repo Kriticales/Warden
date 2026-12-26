@@ -7,11 +7,16 @@
  * Teclado: só um item por vez fica na ordem do Tab (o último que recebeu o foco; senão o
  * escolhido, ou a pasta fechada que o esconde; senão o primeiro); as setas para cima e para baixo
  * andam entre os itens visíveis dos três grupos, a seta para a direita abre a pasta e a para a
- * esquerda fecha. O foco é um contorno fino por dentro do item (o contorno
+ * esquerda fecha; Enter e Espaço são o clique. O foco é um contorno fino por dentro do item (o contorno
  * grosso do botão era a "borda branca" do relatório de bugs nº 1).
+ *
+ * Cada linha e o cabeçalho "Só no teste" têm o ⋯ com as ações (`TreeMenu`; ADR-0172); o clique
+ * direito e Shift+F10 (ou a tecla de menu) na linha abrem o mesmo menu. O ⋯ fica dentro do item, que
+ * por isso não é um `<button>`, e não muda a seleção.
  */
 import {
   ChevronRight,
+  Ellipsis,
   File,
   FileCode,
   Folder,
@@ -23,12 +28,25 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import {
+  Fragment,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type HTMLAttributes,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { MenuAt } from '../../../components/ui/menu';
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
 import { buildTree, baseName, languageOf, type DirNode, type TreeNode } from '../model';
+import type { PlaceActions } from './actions';
 import { friendlyKey, PACK, TEST, type Groups, type View } from './model';
+import { TreeMenuItems, type MenuTarget } from './TreeMenu';
 
 export interface PlacesTreeProps {
   groups: Groups;
@@ -43,6 +61,7 @@ export interface PlacesTreeProps {
   expandAll: boolean;
   /** Arquivos só no teste quando a vista é "Do pack" (o aviso com "Ver no teste local"). */
   onlyTestCount: number;
+  actions: PlaceActions;
   onSelect: (path: string) => void;
   onShowTest: () => void;
 }
@@ -73,10 +92,39 @@ function friendlyIcon(path: string): LucideIcon {
   return File;
 }
 
+/** As pastas (e as de cima) com algum arquivo que o pack leva: só elas têm o que trazer. */
+function bringableDirs(files: readonly PlacedConfig[]): ReadonlySet<string> {
+  const dirs = new Set<string>();
+  for (const file of files) {
+    if (!file.bringable) continue;
+    for (let end = file.path.lastIndexOf('/'); end > 0; end = file.path.lastIndexOf('/', end - 1)) {
+      dirs.add(file.path.slice(0, end));
+    }
+  }
+  return dirs;
+}
+
+/** O menu aberto: de que linha, onde e quem recebe o foco quando ele fecha. */
+interface OpenMenu {
+  /** A chave da linha (`data-item`) ou {@link TEST_GROUP}. */
+  key: string;
+  target: MenuTarget;
+  point: { x: number; y: number };
+  open: boolean;
+}
+
+/** A chave do cabeçalho "Só no teste". */
+const TEST_GROUP = 'grupo:teste';
+
+/** A linha da árvore em que o elemento está (ou ele mesmo); `null` no cabeçalho do grupo. */
+function rowOf(element: Element | null): HTMLElement | null {
+  return element?.closest<HTMLElement>('[role="treeitem"]') ?? null;
+}
+
 /** Move o foco entre os itens visíveis (todas as árvores da coluna). */
 function moveFocus(root: HTMLElement, step: 1 | -1 | 'first' | 'last') {
   const items = Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]'));
-  const current = items.indexOf(document.activeElement as HTMLElement);
+  const current = items.findIndex((item) => item.contains(document.activeElement));
   const next =
     step === 'first'
       ? 0
@@ -96,6 +144,7 @@ export function PlacesTree({
   onOpenChange,
   expandAll,
   onlyTestCount,
+  actions,
   onSelect,
   onShowTest,
 }: PlacesTreeProps) {
@@ -144,8 +193,81 @@ export function PlacesTree({
     if (key !== undefined && key !== tabKey) setFocused({ key, selected });
   };
 
+  // Um menu só para a árvore, na linha pedida. Fechado, ele guarda a linha: o menu termina de sair
+  // da tela depois de um item abrir a confirmação, que devolve o foco ao ⋯.
+  const ids = useId();
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  const withBringable = useMemo(() => bringableDirs(groups.test), [groups.test]);
+  const idOf = (key: string, part: 'nome' | 'fim' | 'menu') =>
+    `${ids}-${part}-${encodeURIComponent(key)}`;
+  const menuOpen = (key: string) => menu?.open === true && menu.key === key;
+  const showMenu = (key: string, target: MenuTarget, point: OpenMenu['point']) => {
+    setMenu({ key, target, point, open: true });
+  };
+  const below = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.left, y: box.bottom };
+  };
+  const moreButton = (key: string, name: string, target: MenuTarget, tabIndex?: 0 | -1) => (
+    <button
+      type="button"
+      id={idOf(key, 'menu')}
+      className="ctree__more"
+      aria-label={t('arvore.maisAcoesDe', { nome: name })}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen(key)}
+      title={t('arvore.maisAcoes')}
+      tabIndex={tabIndex}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (menuOpen(key)) setMenu((current) => current && { ...current, open: false });
+        else showMenu(key, target, below(event.currentTarget));
+      }}
+    >
+      <Ellipsis className="icon" aria-hidden="true" />
+    </button>
+  );
+
+  /** O que toda linha tem: o clique, o teclado e o menu, se houver (`target`). */
+  const row = (
+    key: string,
+    target: MenuTarget | null,
+    activate: () => void,
+  ): HTMLAttributes<HTMLDivElement> & { 'data-item': string } => ({
+    role: 'treeitem',
+    tabIndex: tabFor(key),
+    'data-item': key,
+    'aria-labelledby': `${idOf(key, 'nome')} ${idOf(key, 'fim')}`,
+    onClick: activate,
+    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+      // As teclas do ⋯ são dele.
+      if (event.target !== event.currentTarget) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activate();
+      } else if (
+        target &&
+        (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+      ) {
+        event.preventDefault();
+        showMenu(key, target, below(event.currentTarget));
+      }
+    },
+    onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      if (!target) return;
+      // Sem o botão direito, foi a tecla de menu: não há ponto do mouse.
+      const byMouse = event.button === 2;
+      showMenu(
+        key,
+        target,
+        byMouse ? { x: event.clientX, y: event.clientY } : below(event.currentTarget),
+      );
+    },
+  });
+
   const marks = (file: PlacedConfig) => (
-    <span className="ctree__end">
+    <span className="ctree__end" id={idOf(file.path, 'fim')}>
       {dirty === file.path ? (
         <span className="mk mk--dirty" title={t('arvore.naoSalvo')}>
           <span className="sr-only">{t('arvore.naoSalvo')}</span>
@@ -175,22 +297,29 @@ export function PlacesTree({
   const render = (prefix: string, node: TreeNode, level: number) => {
     if (node.kind === 'dir') {
       const expanded = isOpen(prefix, node);
+      const key = `${prefix}${node.path}`;
+      const place = prefix === PACK ? 'pack' : 'test';
+      const target: MenuTarget | null =
+        place === 'pack' || withBringable.has(node.path)
+          ? {
+              kind: 'dir',
+              place,
+              path: node.path,
+              files: groups[place].filter((file) => file.path.startsWith(`${node.path}/`)),
+            }
+          : null;
       return (
-        <Fragment key={`${prefix}${node.path}`}>
-          <button
-            type="button"
-            role="treeitem"
+        <Fragment key={key}>
+          <div
+            {...row(key, target, () => {
+              toggle(key, !expanded);
+            })}
             aria-level={level}
             aria-expanded={expanded}
             aria-selected={false}
-            tabIndex={tabFor(`${prefix}${node.path}`)}
             className="ctree__item ctree__item--dir"
             style={{ '--lvl': level - 1 } as React.CSSProperties}
-            data-item={`${prefix}${node.path}`}
-            data-dir={`${prefix}${node.path}`}
-            onClick={() => {
-              toggle(`${prefix}${node.path}`, !expanded);
-            }}
+            data-dir={key}
           >
             <ChevronRight className="icon ctree__chev" aria-hidden="true" />
             {expanded ? (
@@ -198,9 +327,14 @@ export function PlacesTree({
             ) : (
               <Folder className="icon" aria-hidden="true" />
             )}
-            <span className="ctree__name">{node.name}</span>
-            <span className="ctree__end">{node.count}</span>
-          </button>
+            <span className="ctree__name" id={idOf(key, 'nome')}>
+              {node.name}
+            </span>
+            <span className="ctree__end" id={idOf(key, 'fim')}>
+              {node.count}
+            </span>
+            {target ? moreButton(key, node.path, target, tabFor(key)) : null}
+          </div>
           {expanded ? (
             <div role="group">{node.children.map((child) => render(prefix, child, level + 1))}</div>
           ) : null}
@@ -210,27 +344,27 @@ export function PlacesTree({
     const file = byPath.get(node.path);
     if (!file) return null;
     const Icon = fileIcon(node.path);
+    const target: MenuTarget = { kind: 'file', file };
     return (
-      <button
+      <div
         key={`${prefix}${node.path}`}
-        type="button"
-        role="treeitem"
+        {...row(node.path, target, () => {
+          onSelect(node.path);
+        })}
         aria-level={level}
         aria-selected={selected === node.path}
-        tabIndex={tabFor(node.path)}
-        data-item={node.path}
         className="ctree__item ctree__item--file"
         style={{ '--lvl': level - 1 } as React.CSSProperties}
         title={node.path}
-        onClick={() => {
-          onSelect(node.path);
-        }}
       >
         <span aria-hidden="true" />
         <Icon className="icon" aria-hidden="true" />
-        <span className="ctree__name">{node.name}</span>
+        <span className="ctree__name" id={idOf(node.path, 'nome')}>
+          {node.name}
+        </span>
         {marks(file)}
-      </button>
+        {moreButton(node.path, node.name, target, tabFor(node.path))}
+      </div>
     );
   };
 
@@ -250,8 +384,9 @@ export function PlacesTree({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const all = root.current;
     if (!all) return;
-    const target = event.target as HTMLElement;
-    if (target.getAttribute('role') !== 'treeitem') return;
+    // O foco pode estar no ⋯ da linha (é para lá que ele volta depois de uma confirmação).
+    const target = rowOf(event.target as HTMLElement);
+    if (!target) return;
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
@@ -303,28 +438,26 @@ export function PlacesTree({
           {groups.personal.map((file) => {
             const key = friendlyKey(file.path);
             const Icon = friendlyIcon(file.path);
+            const target: MenuTarget = { kind: 'file', file };
+            const name = key ? t(`pessoal.nomes.${key}`) : baseName(file.path);
             return (
-              <button
+              <div
                 key={file.path}
-                type="button"
-                role="treeitem"
+                {...row(file.path, target, () => {
+                  onSelect(file.path);
+                })}
                 aria-level={1}
                 aria-selected={selected === file.path}
-                tabIndex={tabFor(file.path)}
-                data-item={file.path}
                 className="ctree__item ctree__item--file ctree__item--friendly"
                 title={file.path}
-                onClick={() => {
-                  onSelect(file.path);
-                }}
               >
                 <span aria-hidden="true" />
                 <Icon className="icon" aria-hidden="true" />
-                <span className="ctree__name">
-                  {key ? t(`pessoal.nomes.${key}`) : baseName(file.path)}
+                <span className="ctree__name" id={idOf(file.path, 'nome')}>
+                  {name}
                   {key ? <span className="ctree__sub">{baseName(file.path)}</span> : null}
                 </span>
-                <span className="ctree__end">
+                <span className="ctree__end" id={idOf(file.path, 'fim')}>
                   {dirty === file.path ? (
                     <span className="mk mk--dirty" title={t('arvore.naoSalvo')}>
                       <span className="sr-only">{t('arvore.naoSalvo')}</span>
@@ -335,7 +468,8 @@ export function PlacesTree({
                     <span className="sr-only">{t('pessoal.marca')}</span>
                   </span>
                 </span>
-              </button>
+                {moreButton(file.path, name, target, tabFor(file.path))}
+              </div>
             );
           })}
         </div>
@@ -382,12 +516,34 @@ export function PlacesTree({
             <Monitor className="icon" aria-hidden="true" />
             {t('grupos.teste')}
             <span className="tgroup__n">{groups.test.length}</span>
+            {groups.test.some((file) => file.bringable)
+              ? moreButton(TEST_GROUP, t('grupos.teste'), {
+                  kind: 'testGroup',
+                  files: groups.test,
+                })
+              : null}
           </div>
           <p className="ctree__note">{t('grupos.testeNota')}</p>
           {groups.test.length > 0 ? folderTree(TEST, testTree, t('grupos.testeArvore')) : null}
           {personalGroup}
         </>
       )}
+      {menu ? (
+        <MenuAt
+          open={menu.open}
+          point={menu.point}
+          labelledBy={idOf(menu.key, 'menu')}
+          returnFocus={() => {
+            const button = document.getElementById(idOf(menu.key, 'menu'));
+            return rowOf(button) ?? button;
+          }}
+          onClose={() => {
+            setMenu((current) => current && { ...current, open: false });
+          }}
+        >
+          <TreeMenuItems target={menu.target} dirty={dirty} actions={actions} />
+        </MenuAt>
+      ) : null}
     </div>
   );
 }

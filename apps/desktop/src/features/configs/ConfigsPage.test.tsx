@@ -14,6 +14,7 @@
  * - mover o cursor (ou trazer um arquivo no Comparar) não compara os textos de novo;
  * - Salvar termina com o arquivo gravado, sem esperar a releitura da lista;
  * - a config pessoal que só tem a cópia guardada aparece e pode deixar de ser pessoal;
+ * - o menu ⋯ da árvore: trazer para o pack e tirar do pack, por arquivo, por pasta e por grupo;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
@@ -34,7 +35,7 @@ import type {
 import type * as DiffModule from '../../lib/diff';
 import { diffLines } from '../../lib/diff';
 import { appErrorMessage } from '../../lib/ipc/errors';
-import { axePage } from '../../test/axe';
+import { axeComponent, axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp, renderWithProviders } from '../../test/render';
@@ -97,8 +98,12 @@ interface Options {
   differences?: Record<string, KeyDifference[]>;
   /** Resposta de `config_search`. */
   search?: Handler;
-  /** `config_revert` e `config_unmark_personal` falham. */
+  /** `config_revert`, `config_unmark_personal`, `config_take_out` e `config_bring_many` falham. */
   placesFail?: boolean;
+  /** Configs do pack que uma versão salva guarda como estão (`config_kept_in_versions`). */
+  kept?: string[];
+  /** Arquivos do teste que o pack não leva. */
+  notBringable?: string[];
 }
 
 function isBinary(options: Options, path: string): boolean {
@@ -152,6 +157,7 @@ function openConfigs(path: string, options: Options = {}) {
           files: [
             ...overview.files.map((file) => {
               const keys = options.differences?.[file.path];
+              if (options.notBringable?.includes(file.path)) return { ...file, bringable: false };
               return keys ? { ...file, differs: true, differences: keys.length } : file;
             }),
             ...Object.keys(stored)
@@ -180,6 +186,30 @@ function openConfigs(path: string, options: Options = {}) {
         }) satisfies ConfigComparison,
       ...(options.search ? { config_search: options.search } : {}),
       config_bring: () => ({ hash: 'x', size: 1, changed: true }),
+      config_bring_many: (args) => {
+        if (options.placesFail) return placesError();
+        const paths = args.paths as string[];
+        for (const path of paths) {
+          const copy = disks.instance?.[path];
+          if (copy) disks.pack = { ...disks.pack, [path]: copy };
+        }
+        return paths.length;
+      },
+      config_kept_in_versions: (args) =>
+        (args.paths as string[]).filter((path) => options.kept?.includes(path)),
+      config_take_out: (args) => {
+        if (options.placesFail) return placesError();
+        const paths = args.paths as string[];
+        for (const path of paths) {
+          const file = disks.pack?.[path];
+          // A cópia do teste fica como está; se falta, é a do pack.
+          if (file && disks.instance) disks.instance[path] ??= file;
+        }
+        disks.pack = Object.fromEntries(
+          Object.entries(disks.pack ?? {}).filter(([path]) => !paths.includes(path)),
+        );
+        return paths.length;
+      },
       config_revert: () =>
         options.placesFail ? placesError() : { hash: 'x', size: 1, changed: true },
       config_mark_personal: (args) => {
@@ -1794,6 +1824,8 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       const [busy, setBusy] = useState<string | null>(null);
       const actions: PlaceActions = {
         bring: setBusy,
+        bringMany: () => undefined,
+        takeOut: () => undefined,
         revert: setBusy,
         busy,
         markPersonal: () => undefined,
@@ -1841,5 +1873,278 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
     await screen.findByText('Nada para trazer.');
     expect(screen.queryByRole('button', bring)).toBeNull();
     expect(screen.queryByText('quality.lodDistance')).toBeNull();
+  });
+
+  describe('o menu da árvore: trazer para o pack e tirar do pack (dono-2612-8, CA-T12-16)', () => {
+    const PACK_TREE = 'Configs que estão no pack';
+    const TEST_TREE = 'Configs que estão só no teste';
+    const CRASH = 'config/crash_assistant/config.toml';
+    const WORLD = 'config/mundo.toml';
+
+    const row = (tree: string, name: RegExp) =>
+      within(screen.getByRole('tree', { name: tree })).getByRole('treeitem', { name });
+    const more = (item: HTMLElement) =>
+      within(item).getByRole('button', { name: /^Mais ações para / });
+    const ready = () => screen.findByRole('tree', { name: PACK_TREE }, { timeout: 10_000 });
+    const items = async () =>
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent);
+    /** Abre o ⋯ da linha, escolhe a ação e devolve a confirmação. */
+    const ask = async (user: User, button: HTMLElement, action: string) => {
+      await user.click(button);
+      await user.click(await screen.findByRole('menuitem', { name: action }));
+      return screen.findByRole('alertdialog');
+    };
+    const noDialog = () =>
+      waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+    // Só os avisos à vista: o texto também passa, por um instante, pela região que o leitor de
+    // tela lê.
+    const toasts = (pattern: RegExp) =>
+      [...document.querySelectorAll('.toast')].filter((toast) => pattern.test(toast.textContent));
+
+    it('cada linha oferece só as ações que valem para ela; axe', async () => {
+      const user = userEvent.setup();
+      tested();
+      await ready();
+      const lines: [HTMLElement, string[]][] = [
+        [row(PACK_TREE, /DistantHorizons/), ['Tirar do pack…', 'Marcar como pessoal']],
+        [row(PACK_TREE, /^config 2/), ['Tirar a pasta do pack…']],
+        [row(TEST_TREE, /create-common/), ['Trazer para o pack', 'Marcar como pessoal']],
+        [row(TEST_TREE, /^config 1/), ['Trazer a pasta para o pack…']],
+        [row('Preferências pessoais', /Opções do jogo/), ['Deixar de ser pessoal…']],
+      ];
+      for (const [line, actions] of lines) {
+        await user.click(more(line));
+        expect(await items()).toEqual(actions);
+        expect(more(line).getAttribute('aria-expanded')).toBe('true');
+        // Clicar de novo no ⋯ fecha.
+        await user.click(more(line));
+        await waitFor(() => {
+          expect(screen.queryByRole('menu')).toBeNull();
+        });
+        // O clique direito abre o mesmo menu.
+        await user.pointer({ target: line, keys: '[MouseRight]' });
+        expect(await items()).toEqual(actions);
+        await user.keyboard('{Escape}');
+      }
+      // O ⋯ não abre o arquivo nem recolhe a pasta.
+      expect(screen.getByText('Escolha um arquivo')).toBeDefined();
+      expect(row(PACK_TREE, /^config 2/).getAttribute('aria-expanded')).toBe('true');
+
+      await user.click(screen.getByRole('button', { name: 'Mais ações para Só no teste' }));
+      expect(await items()).toEqual(['Trazer todas para o pack…']);
+      // O menu fica num portal, fora das regiões da página (como todo menu): axe no menu.
+      expect(await axeComponent(screen.getByRole('menu'))).toHaveNoViolations();
+      // Os outros dois grupos não têm ações de grupo.
+      expect(screen.queryByRole('button', { name: 'Mais ações para No pack' })).toBeNull();
+    });
+
+    it('pelo teclado: Shift+F10 abre, Esc devolve o foco à linha e Enter escolhe', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested();
+      await ready();
+      const line = row(TEST_TREE, /create-common/);
+      line.focus();
+      await user.keyboard('{Shift>}{F10}{/Shift}');
+      const menu = await screen.findByRole('menu', { name: /create-common\.toml/ });
+      await waitFor(() => {
+        expect(menu.contains(document.activeElement)).toBe(true);
+      });
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(line);
+      });
+      expect(screen.queryByRole('menu')).toBeNull();
+
+      await user.keyboard('{ContextMenu}');
+      const first = await screen.findByRole('menuitem', { name: 'Trazer para o pack' });
+      first.focus();
+      await user.keyboard('{Enter}');
+      await screen.findByText('create-common.toml foi para o pack.');
+      expect(backend.callsOf('config_bring')[0]?.args).toMatchObject({ path: CREATE, keys: null });
+    });
+
+    it('Enter e Espaço na linha continuam abrindo o arquivo e a pasta', async () => {
+      const user = userEvent.setup();
+      tested();
+      await ready();
+      const folder = row(PACK_TREE, /crash_assistant/);
+      folder.focus();
+      await user.keyboard('{Enter}');
+      row(PACK_TREE, /^config\.toml/).focus();
+      await user.keyboard(' ');
+      await screen.findByRole('textbox', { name: `Conteúdo de ${CRASH}` });
+    });
+
+    it('Tirar do pack: Cancelar não muda nada; confirmar tira, com um aviso só', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested();
+      await ready();
+      let dialog = await ask(user, more(row(PACK_TREE, /DistantHorizons/)), 'Tirar do pack…');
+      expect(
+        within(dialog).getByText(
+          'Os jogadores deixam de receber este arquivo na próxima versão. Ele continua no seu teste local. Onde o teste está diferente do pack, fica a versão do teste.',
+        ),
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await noDialog();
+      expect(backend.callsOf('config_take_out')).toHaveLength(0);
+      // O foco volta para o ⋯ da linha, e dali as setas continuam andando pela árvore.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(more(row(PACK_TREE, /DistantHorizons/)));
+      });
+      await user.keyboard('{ArrowUp}{ArrowDown}');
+      expect(document.activeElement).toBe(row(PACK_TREE, /DistantHorizons/));
+
+      dialog = await ask(user, more(row(PACK_TREE, /DistantHorizons/)), 'Tirar do pack…');
+      await user.click(within(dialog).getByRole('button', { name: 'Tirar do pack' }));
+      await noDialog();
+      expect(backend.callsOf('config_take_out').map((call) => call.args)).toEqual([
+        expect.objectContaining({ paths: [DH], deleteWithoutTest: false }),
+      ]);
+      await waitFor(() => {
+        expect(row(TEST_TREE, /DistantHorizons/)).toBeDefined();
+      });
+      expect(toasts(/saiu do pack/)).toHaveLength(1);
+      expect(backend.callsOf('config_kept_in_versions')).toHaveLength(0);
+    });
+
+    it('Tirar a pasta e trazê-la de volta: um pedido só, com os arquivos dela', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested();
+      await ready();
+      let dialog = await ask(user, more(row(PACK_TREE, /^config 2/)), 'Tirar a pasta do pack…');
+      expect(within(dialog).getByText('Tirar 2 arquivos de config do pack?')).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Tirar do pack' }));
+      await screen.findByText('2 arquivos saíram do pack e continuam no teste local.');
+      const [taken, ...others] = backend.callsOf('config_take_out');
+      expect(others).toEqual([]);
+      expect([...(taken?.args.paths as string[])].sort()).toEqual([CRASH, DH].sort());
+
+      await waitFor(() => {
+        expect(row(TEST_TREE, /crash_assistant/)).toBeDefined();
+      });
+      dialog = await ask(
+        user,
+        more(row(TEST_TREE, /crash_assistant/)),
+        'Trazer a pasta para o pack…',
+      );
+      expect(
+        within(dialog).getByText('Trazer 1 arquivo de config/crash_assistant para o pack?'),
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Trazer para o pack' }));
+      await screen.findByText('1 arquivo foi para o pack.');
+      expect(backend.callsOf('config_bring_many').map((call) => call.args)).toEqual([
+        expect.objectContaining({ paths: [CRASH] }),
+      ]);
+    });
+
+    it('Trazer todas: as que o pack não leva ficam de fora e a confirmação diz', async () => {
+      const user = userEvent.setup();
+      const { backend, disks } = tested('', { notBringable: [WORLD] });
+      disks.instance = { ...disks.instance, [WORLD]: entry('a = 1\n') };
+      await ready();
+      await user.click(screen.getByRole('button', { name: 'Reler os arquivos' }));
+      const world = await screen.findByRole('treeitem', { name: /mundo\.toml/ });
+      await user.click(more(world));
+      expect(await items()).toEqual(['Marcar como pessoal']);
+      await user.keyboard('{Escape}');
+
+      const group = screen.getByRole('button', { name: 'Mais ações para Só no teste' });
+      let dialog = await ask(user, group, 'Trazer todas para o pack…');
+      expect(within(dialog).getByText('Trazer 1 config só do teste para o pack?')).toBeDefined();
+      expect(within(dialog).getByText(/1 fica só no teste/)).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await noDialog();
+      expect(backend.callsOf('config_bring_many')).toHaveLength(0);
+
+      dialog = await ask(user, group, 'Trazer todas para o pack…');
+      await user.click(within(dialog).getByRole('button', { name: 'Trazer para o pack' }));
+      await screen.findByText('1 arquivo foi para o pack.');
+      expect(backend.callsOf('config_bring_many').map((call) => call.args)).toEqual([
+        expect.objectContaining({ paths: [CREATE] }),
+      ]);
+      // Só sobrou o que o pack não leva: o grupo e a pasta não têm o que trazer.
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Mais ações para Só no teste' })).toBeNull();
+      });
+      expect(
+        within(row(TEST_TREE, /^config 1/)).queryByRole('button', { name: /Mais ações/ }),
+      ).toBeNull();
+    });
+
+    it('o lote que falha mostra o erro na confirmação, e nada sai da lista', async () => {
+      const user = userEvent.setup();
+      tested('', { placesFail: true });
+      await ready();
+      const dialog = await ask(user, more(row(PACK_TREE, /^config 2/)), 'Tirar a pasta do pack…');
+      await user.click(within(dialog).getByRole('button', { name: 'Tirar do pack' }));
+      expect(await within(dialog).findByText(PLACES_ERROR)).toBeDefined();
+      expect(toasts(/do pack e continua/)).toHaveLength(0);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await noDialog();
+      expect(row(PACK_TREE, /DistantHorizons/)).toBeDefined();
+    });
+
+    it('sem teste local: diz se volta pelo Histórico e, se não volta, "Apagar do pack"', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs('', {
+        pack: { [CREATE]: entry(CREATE_TEXT), [DH]: entry(DH_PACK) },
+        kept: [DH],
+      });
+      await ready();
+      let dialog = await ask(user, more(row(PACK_TREE, /DistantHorizons/)), 'Tirar do pack…');
+      expect(within(dialog).getByText(/Dá para recuperar pelo Histórico/)).toBeDefined();
+      expect(within(dialog).getByRole('button', { name: 'Tirar do pack' })).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await noDialog();
+
+      dialog = await ask(user, more(row(PACK_TREE, /create-common/)), 'Tirar do pack…');
+      expect(within(dialog).getByText(/não vai dar para recuperar/)).toBeDefined();
+      await user.click(within(dialog).getByRole('button', { name: 'Apagar do pack' }));
+      await screen.findByText('1 arquivo foi apagado do pack.');
+      expect(backend.callsOf('config_take_out').map((call) => call.args)).toEqual([
+        expect.objectContaining({ paths: [CREATE], deleteWithoutTest: true }),
+      ]);
+    });
+
+    it('com alterações não salvas, tirar do pack espera salvar, no arquivo e na pasta', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested(`?origem=pack&arquivo=${DH}`);
+      await screen.findByRole('textbox', { name: /^Conteúdo de / }, { timeout: 10_000 });
+      await type('# meu');
+      const reason = 'Salve as alterações de DistantHorizons.toml antes de tirar do pack.';
+      for (const [name, action] of [
+        [/DistantHorizons/, 'Tirar do pack…'],
+        [/^config 2/, 'Tirar a pasta do pack…'],
+      ] as const) {
+        await user.click(more(row(PACK_TREE, name)));
+        const item = await screen.findByRole('menuitem', { name: new RegExp(action) });
+        expect(item.getAttribute('aria-disabled')).toBe('true');
+        expect(within(item).getByText(reason)).toBeDefined();
+        await user.keyboard('{Escape}');
+      }
+      expect(backend.callsOf('config_take_out')).toHaveLength(0);
+    });
+
+    it('pelos Detalhes e pela faixa do editor: o arquivo aberto passa para o teste local', async () => {
+      const user = userEvent.setup();
+      const { backend } = tested(`?origem=pack&arquivo=${DH}`);
+      const details = await openDetails(user);
+      expect(within(details).getByRole('button', { name: 'Tirar do pack…' })).toBeDefined();
+      const band = bandOf('Config do pack.');
+      await user.click(within(band).getByRole('button', { name: 'Tirar do pack…' }));
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Tirar do pack' }));
+      await screen.findByText('DistantHorizons.toml saiu do pack e continua no teste local.');
+      await screen.findByText('Só no teste local.');
+      expect(
+        screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+      ).toBe('true');
+      expect(backend.callsOf('config_take_out')).toHaveLength(1);
+    });
   });
 });

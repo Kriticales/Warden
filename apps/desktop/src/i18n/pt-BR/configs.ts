@@ -75,6 +75,58 @@ export const configs = {
     desmarcarConfirmar: 'Deixar de ser pessoal',
     desmarcadoToast: '{{arquivo}} deixou de ser pessoal.',
   },
+  tirar: {
+    acao: 'Tirar do pack…',
+    acaoPasta: 'Tirar a pasta do pack…',
+    titulo: 'Tirar {{arquivo}} do pack?',
+    tituloPasta_one: 'Tirar {{count}} arquivo de {{pasta}} do pack?',
+    tituloPasta_other: 'Tirar {{count}} arquivos de {{pasta}} do pack?',
+    texto_one:
+      'Os jogadores deixam de receber este arquivo na próxima versão. Ele continua no seu teste local.',
+    texto_other:
+      'Os jogadores deixam de receber estes arquivos na próxima versão. Eles continuam no seu teste local.',
+    difere: 'Onde o teste está diferente do pack, fica a versão do teste.',
+    semTeste_one:
+      'Este pack ainda não tem teste local para ficar com uma cópia: o arquivo será apagado do pack, e os jogadores deixam de receber na próxima versão.',
+    semTeste_other:
+      'Este pack ainda não tem teste local para ficar com uma cópia: os arquivos serão apagados do pack, e os jogadores deixam de receber na próxima versão.',
+    volta_one: 'Dá para recuperar pelo Histórico: uma versão salva guarda o arquivo como está.',
+    volta_other:
+      'Dá para recuperar pelo Histórico: as versões salvas guardam os arquivos como estão.',
+    naoVolta_one:
+      'Nenhuma versão salva guarda o arquivo como está agora: não vai dar para recuperar.',
+    naoVolta_other:
+      'Nenhuma versão salva guarda os arquivos como estão agora: não vai dar para recuperar.',
+    naoVoltaParte_one:
+      '{{count}} deles não está em nenhuma versão salva como está agora e não vai dar para recuperar. Os outros voltam pelo Histórico.',
+    naoVoltaParte_other:
+      '{{count}} deles não estão em nenhuma versão salva como estão agora e não vai dar para recuperar. Os outros voltam pelo Histórico.',
+    confirmar: 'Tirar do pack',
+    confirmarApagar: 'Apagar do pack',
+    salveAntes: 'Salve as alterações de {{arquivo}} antes de tirar do pack.',
+    toast: '{{arquivo}} saiu do pack e continua no teste local.',
+    toastVarios_one: '{{count}} arquivo saiu do pack e continua no teste local.',
+    toastVarios_other: '{{count}} arquivos saíram do pack e continuam no teste local.',
+    toastApagado_one: '{{count}} arquivo foi apagado do pack.',
+    toastApagado_other: '{{count}} arquivos foram apagados do pack.',
+  },
+  trazer: {
+    acaoPasta: 'Trazer a pasta para o pack…',
+    acaoGrupo: 'Trazer todas para o pack…',
+    tituloPasta_one: 'Trazer {{count}} arquivo de {{pasta}} para o pack?',
+    tituloPasta_other: 'Trazer {{count}} arquivos de {{pasta}} para o pack?',
+    tituloGrupo_one: 'Trazer {{count}} config só do teste para o pack?',
+    tituloGrupo_other: 'Trazer {{count}} configs só do teste para o pack?',
+    texto_one: 'Os jogadores passam a receber este arquivo na próxima versão.',
+    texto_other: 'Os jogadores passam a receber estes arquivos na próxima versão.',
+    deFora_one:
+      '{{count}} fica só no teste: o pack não leva configs de mundo nem o que o .packwizignore exclui.',
+    deFora_other:
+      '{{count}} ficam só no teste: o pack não leva configs de mundo nem o que o .packwizignore exclui.',
+    confirmar: 'Trazer para o pack',
+    toast_one: '{{count}} arquivo foi para o pack.',
+    toast_other: '{{count}} arquivos foram para o pack.',
+  },
   migracao: {
     titulo_one: 'O {{arquivos}} agora fica só neste computador',
     titulo_other: 'Estes arquivos agora ficam só neste computador',
@@ -170,6 +222,8 @@ export const configs = {
   arvore: {
     rotulo: 'Arquivos',
     naoSalvo: 'alterações não salvas',
+    maisAcoes: 'Mais ações',
+    maisAcoesDe: 'Mais ações para {{nome}}',
     binario: 'binário, sem edição',
     cortada: 'A lista passou do limite de {{max}} arquivos e foi cortada. Use a busca.',
     nenhumNoPack: 'Nenhum arquivo do pack com esses filtros.',

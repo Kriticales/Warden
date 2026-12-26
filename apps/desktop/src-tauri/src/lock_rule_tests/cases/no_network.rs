@@ -38,7 +38,8 @@ use crate::bisect_session::tests::{fabric_jar, sha256};
 use crate::commands::diagnostics::crash::crash_of_session;
 use crate::commands::inventory::pack_root;
 use crate::commands::{
-    capture, configs, configs_form, github, inventory, item_options, pack_meta, versioning,
+    capture, configs, configs_form, configs_places, github, inventory, item_options, pack_meta,
+    versioning,
 };
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::NetGate;
@@ -205,6 +206,27 @@ pub(crate) async fn copy_to_defaultconfigs() -> Result<(), Failure> {
     .await?;
     let copy = read(&setup.2, setup.3, "defaultconfigs/vale-server.toml");
     assert_eq!(copy, SAVED);
+    Ok(())
+}
+
+/// "Tirar do pack" e "Trazer para o pack" em lote (ADR-0172): a config salva numa versão sai do
+/// pack para o teste e volta.
+pub(crate) async fn bring_and_take_out_configs() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let (kept, removed, brought) = without_network(&setup, |state, pack| async move {
+        let cli = packwiz(&state);
+        let paths = || vec![CONFIG.to_owned()];
+        let kept = configs_places::kept_in_versions_impl(&state, pack, paths()).await?;
+        let removed = configs_places::take_out_impl(&state, &cli, pack, paths(), false).await?;
+        let brought = configs_places::bring_many_impl(&state, &cli, pack, paths()).await?;
+        Ok((kept, removed, brought))
+    })
+    .await?;
+    assert_eq!(
+        (kept.as_slice(), removed, brought),
+        ([CONFIG.to_owned()].as_slice(), 1, 1)
+    );
+    assert_eq!(read(&setup.2, setup.3, CONFIG), SAVED);
     Ok(())
 }
 
@@ -432,6 +454,11 @@ mod tests {
     #[tokio::test]
     async fn copiar_para_defaultconfigs_nao_usa_a_rede() {
         super::copy_to_defaultconfigs().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tirar_configs_do_pack_e_trazer_de_volta_nao_usa_a_rede() {
+        super::bring_and_take_out_configs().await.unwrap();
     }
 
     #[tokio::test]

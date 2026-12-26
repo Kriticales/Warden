@@ -851,16 +851,24 @@ fn pending_capture(dirs: &InstanceDirs, session_id: &str) -> Result<Capture, Cap
 }
 
 /// Configs do pack (que voltam com a próxima cópia) que mudaram na instância: com "Descartar"
-/// ou depois de "Trazer", voltam à versão do pack se ainda forem diferentes dela.
-fn managed_changes(capture: &Capture, layout: &PackLayout) -> Vec<String> {
-    capture
+/// ou depois de "Trazer", voltam à versão do pack se ainda forem diferentes dela. A que saiu do
+/// manifesto da instância depois da captura ("Tirar do pack", ADR-0172) fica como está: não há
+/// mais versão do pack para onde voltar, e a da instância é a que resta.
+fn managed_changes(
+    dirs: &InstanceDirs,
+    capture: &Capture,
+    layout: &PackLayout,
+) -> Result<Vec<String>, Error> {
+    let manifest = Manifest::load(&dirs.state_dir)?;
+    Ok(capture
         .files
         .iter()
         .filter(|file| file.managed && file.change != CaptureChange::Added)
         .filter(|file| matches!(file.group, CaptureGroup::PackConfig | CaptureGroup::Options))
         .filter(|file| !layout.preserved.contains(&file.path))
+        .filter(|file| manifest.files.contains_key(&file.path))
         .map(|file| file.path.clone())
-        .collect()
+        .collect())
 }
 
 /// "Descartar": as configs do pack que mudaram na instância voltam à versão do pack no próximo
@@ -874,7 +882,7 @@ pub fn discard(
     session_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let mut capture = pending_capture(dirs, session_id)?;
-    let changed = managed_changes(&capture, &pack_layout(pack_root));
+    let changed = managed_changes(dirs, &capture, &pack_layout(pack_root))?;
     let restored = restore_instance(dirs, &changed)?;
     capture.status = CaptureStatus::Discarded;
     save_capture(&dirs.state_dir, &capture)?;
@@ -1107,7 +1115,9 @@ pub fn finish_apply(
 ) -> Result<Vec<String>, CaptureError> {
     let mut capture = pending_capture(dirs, session_id)?;
     let layout = pack_layout(pack_root);
-    let mut candidates: BTreeSet<String> = managed_changes(&capture, &layout).into_iter().collect();
+    let mut candidates: BTreeSet<String> = managed_changes(dirs, &capture, &layout)?
+        .into_iter()
+        .collect();
     candidates.extend(
         plan.writes
             .keys()

@@ -584,7 +584,7 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 **Layout em três colunas** (ADR-0067; esboço aprovado `design/bug-01/configs.html`):
 - **Esquerda, "Configs":** o seletor **Do pack | Do teste local | Comparar**, uma busca só e a árvore. Colunas cortam nomes longos com reticências; o foco do teclado é uma linha fina por dentro do item.
 - **Meio, editor:** Formulário | Texto, com uma faixa colorida dizendo para onde o arquivo vai ("Vai para os jogadores", "Só neste teste", "Só neste computador").
-- **Direita, Detalhes:** formato, tamanho, se foi alterado, onde está, diferenças com o pack, avisos e **Marcar como pessoal**. Recolhível pelo botão **Detalhes**.
+- **Direita, Detalhes:** formato, tamanho, se foi alterado, onde está, diferenças com o pack, avisos, **Tirar do pack…** (num arquivo que está no pack) e **Marcar como pessoal**. Recolhível pelo botão **Detalhes**.
 
 **Origens e grupos:** a seção junta o pack e a instância de teste (as configs dos mods só nascem na instância quando o jogo abre). A árvore tem três grupos:
 - **No pack:** `config/`, `defaultconfigs/`, `kubejs/`, `scripts/` e demais arquivos de texto do pack. Vai para os jogadores.
@@ -597,6 +597,21 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 
 **Trazer para o pack e Voltar ao do pack:** quando a config do teste difere do pack, o editor mostra "no pack: X" e **Trazer para o pack** em cada chave; no modo Texto, as linhas diferentes do pack ficam marcadas. Trazer grava o arquivo inteiro ou só as chaves escolhidas, pela mesma transação das outras mudanças do pack, com atualização do índice (`packwiz refresh`). **Voltar ao do pack** grava o valor do pack na instância de teste.
 
+**Menu da árvore (ADR-0172; decisão D43):** cada linha tem o botão ⋯, que aparece com o mouse na linha, com o foco do teclado e na linha aberta. O clique direito e Shift+F10 (ou a tecla de menu) abrem o mesmo menu, e abrir o menu não muda o arquivo aberto. Ele só oferece o que vale para a linha:
+
+| Linha | Ações |
+|---|---|
+| Arquivo só no teste | **Trazer para o pack** (se o pack leva esse arquivo), **Marcar como pessoal** |
+| Arquivo no pack | **Tirar do pack…**, **Marcar como pessoal** |
+| Config pessoal | **Deixar de ser pessoal…** |
+| Pasta em "Só no teste" | **Trazer a pasta para o pack…** |
+| Pasta em "No pack" | **Tirar a pasta do pack…** |
+| Cabeçalho "Só no teste" | **Trazer todas para o pack…** |
+
+Pasta e grupo agem nos arquivos que a árvore mostra: com um filtro ligado, só nos filtrados. A confirmação diz quantos são e quantos ficam de fora porque o pack não os leva (configs de mundo e o que o `.packwizignore` exclui). O lote é uma gravação só: ou todos mudam, ou nenhum, e o erro diz qual arquivo falhou. Configs pessoais nunca entram.
+
+**Tirar do pack** (árvore, faixa do editor ou Detalhes; ADR-0172): o arquivo sai do pack e do índice, os jogadores deixam de recebê-lo na próxima versão e ele continua no teste local, em "Só no teste". A cópia do teste não muda; se ela não existe, recebe a do pack antes. Sem teste local não há onde deixar a cópia: a confirmação avisa que o arquivo será apagado e se ele volta pelo **Histórico**; quando nenhuma versão salva o guarda como está, o botão é **Apagar do pack**. Com alterações não salvas no arquivo, a ação pede para salvar antes.
+
 Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (ex.: `servers.dat`) aparecem sem edição na v1.
 
 **Buscar em todas as configs (P0; R5B §2.4):** campo no topo da coluna da esquerda. Procura nos nomes de arquivo, nas chaves, nos valores, nos comentários e (P1) nos rótulos traduzidos de todos os arquivos de `config/`, `defaultconfigs/`, `kubejs/config/` e demais arquivos de texto da origem escolhida, sem diferenciar maiúsculas nem acentos. Os resultados substituem a árvore enquanto a busca está ativa, agrupados por arquivo ("8 resultados em 5 arquivos"), com a chave, o valor e o trecho do comentário; clicar abre o arquivo **já na chave**, no modo em que você estava (formulário ou texto). Filtros, como botões que se ligam e desligam (não são caixas de seleção): "Mudou do padrão" (P1) e "Diferente do pack". O índice se atualiza sozinho quando um arquivo muda.
@@ -607,7 +622,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 - **A mais nova vence:** se o arquivo da instância mudou desde a última vez que o Warden o copiou ou guardou (você colou o seu `options.txt` na pasta, ou o Warden caiu com o jogo aberto), ele fica, e é a cópia guardada que se atualiza. Um arquivo apagado, vazio ou estragado recebe a cópia de volta.
 - **Só com a cópia guardada:** uma config pessoal que não está no pack nem na instância (marcada antes do primeiro teste, ou depois de recriar a instância) continua na lista, no grupo **Só neste computador**. Ao abri-la, o Warden explica que ela entra no teste local no próximo teste e oferece **Deixar de ser pessoal…** (ADR-0171).
 - **Nunca vão para o pack:** a sincronização do pack com a instância não escreve, não apaga e não pede revisão desses arquivos, e "O que mudou durante o teste" (T15) não os mostra. O teste como servidor (T27) os ignora.
-- **Marcar como pessoal** (Detalhes ou menu ⋯): acrescenta o arquivo à lista. Se estava no pack, ele sai do pack depois de você confirmar; a cópia guardada é a da instância de teste, ou a do pack se a instância não tem o arquivo. **Deixar de ser pessoal…** tira da lista (inclusive um dos padrões) e apaga a cópia guardada; o arquivo continua na instância como "Só no teste" (se só havia a cópia guardada, ela vai para a instância antes de ser apagada) e, para ir aos jogadores, usa **Trazer para o pack**.
+- **Marcar como pessoal** (Detalhes ou menu ⋯ da árvore): acrescenta o arquivo à lista. Se estava no pack, ele sai do pack depois de você confirmar; a cópia guardada é a da instância de teste, ou a do pack se a instância não tem o arquivo. **Deixar de ser pessoal…** tira da lista (inclusive um dos padrões) e apaga a cópia guardada; o arquivo continua na instância como "Só no teste" (se só havia a cópia guardada, ela vai para a instância antes de ser apagada) e, para ir aos jogadores, usa **Trazer para o pack**.
 - **Aviso ao abrir um pack que ainda leva uma config pessoal** (por exemplo o `options.txt` que versões antigas do Warden gravavam no pack): "O options.txt agora fica só neste computador." com **Tirar do pack e guardar aqui** (guarda a cópia, a da instância de teste se houver, senão a do pack, e tira o arquivo do pack, com atualização do índice), **Manter no pack** (o arquivo deixa de ser pessoal) e **Agora não** (pergunta de novo na próxima abertura). Nada sai do pack sem você ver. A seção Mods só aparece quando o Warden já sabe se este aviso entra: ao abrir o pack, os dois surgem juntos. Se a conferência falhar, a lista aparece sem o aviso.
 
 **Editor de texto (P0):** realce de sintaxe por extensão (TOML, JSON, JSON5, YAML, `.properties`, `.cfg`, JavaScript, texto), números de linha, buscar e substituir, desfazer. Arquivos acima de 2 MB abrem só para leitura com aviso.
@@ -644,6 +659,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 | CA-T12-13 | Mudar `renderDistance` no `options.txt` e testar de novo: o valor volta igual na instância em todo teste, o `options.txt` do pack não muda (hash antes e depois) e o arquivo nunca entra na sincronização do pack nem em "O que mudou durante o teste". |
 | CA-T12-14 | Abrir um pack que ainda leva `options.txt` mostra o aviso "O options.txt agora fica só neste computador" antes de qualquer mudança: **Agora não** não altera nada e o aviso volta na próxima abertura; **Tirar do pack e guardar aqui** guarda a cópia e tira o arquivo do pack numa transação; **Manter no pack** deixa de tratar o arquivo como pessoal. |
 | CA-T12-15 | Com a conferência do aviso das configs pessoais ainda sem resposta, a seção Mods mostra só o carregamento, sem **Adicionar**; quando ela responde, a lista e o aviso aparecem juntos; se ela falha, a lista aparece sem o aviso; ao voltar para Mods com a resposta já lida, a lista aparece sem carregar de novo (teste de componente). |
+| CA-T12-16 | Pelo menu da árvore: **Trazer para o pack** e **Tirar do pack…** num arquivo, numa pasta e (só trazer) em "Só no teste" inteiro. Tirar mantém a cópia do teste byte a byte, no próximo teste inclusive; o lote é uma transação só (com um arquivo que falha, o pack e o índice não mudam e o erro diz qual foi), mostra um aviso só e nunca inclui configs pessoais; sem teste local, nada é apagado sem a confirmação que diz isso (testes de domínio, de comando e de componente, e E2E). |
 
 ---
 
@@ -1550,6 +1566,7 @@ Respondidas pelo dono em 01/10/2026. O dono aceitou as recomendações, com exce
 | D40 | IA com mais de um provedor na 1.0? | **Sim: Gemini (padrão, tem plano gratuito), OpenAI e Claude (Anthropic)**, todos pela API oficial e com a chave do próprio usuário; nada de "compatível com OpenAI", agregador ou IA local nesta versão. Cada conversa fica no provedor em que começou (T14, T21; ADR-0060). Decidida em 18/10/2026. |
 | D41 | Ignorar direto no cartão Saúde do pack o que tirou pontos? (pedido do dono) | **Sim, e a nota sobe na hora**: botão **Ignorar** em cada aviso sobre os mods, inclusive "sem versão nova há N meses", que antes não dava para ignorar; o ignorado continua à vista em "Ignorados por você", com **Voltar a contar**. Erros se ignoram só na lista de achados, e o resultado dos testes não se ignora (T14; ADR-0091). Decidida em 26/12/2026. |
 | D42 | O menu do pack recolhe em alguma tela? (pedido do dono, 26/12/2026) | **Não: fica sempre aberto**, com ícone, nome e contador, em todas as telas do pack. E ganha a entrada **Loja de mods**, logo abaixo de Mods, que abre a página Adicionar ao pack; as seções continuam 6 (T05, T08, ADR-0201; muda a N6 da ESTRUTURA). Decidida em 26/12/2026. |
+| D43 | Como tirar uma config do pack e colocar de volta, na seção Configs? | **Direto na árvore, por arquivo, por pasta e por grupo**, com **Trazer para o pack** e **Tirar do pack…**. O arquivo tirado continua no teste local (T12; ADR-0172; CA-T12-16). Pedida em 26/12/2026. |
 
 ### Decisões pendentes do dono
 

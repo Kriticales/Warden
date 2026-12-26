@@ -2,8 +2,8 @@
  * O painel **Detalhes** à direita (esboço aprovado `design/bug-01/configs.html`, opção 1):
  * o arquivo (formato, tamanho, alterado), onde ele está (pack, teste local, este computador),
  * as diferenças com o pack com **Trazer para o pack** e **Voltar ao do pack** e as outras ações
- * (**Marcar como pessoal**). Recolhível pelo botão Detalhes do editor. Os avisos do arquivo
- * ficam no editor, junto das ações deles (Copiar para defaultconfigs/, Não substituir).
+ * (**Tirar do pack…** e **Marcar como pessoal**). Recolhível pelo botão Detalhes do editor. Os
+ * avisos do arquivo ficam no editor, junto das ações deles (Copiar para defaultconfigs/, Não substituir).
  */
 import { Lock, Monitor, Package, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -16,6 +16,7 @@ import { cn } from '../../../lib/cn';
 import { formatKey, languageOf } from '../model';
 import type { PlaceActions } from './actions';
 import type { View } from './model';
+import { TakeOutButton } from './TakeOutButton';
 
 export interface DetailsPanelProps {
   file: PlacedConfig;
@@ -182,6 +183,9 @@ export function DetailsPanel({
         <section className="dsec">
           <h3>{t('detalhes.acoes')}</h3>
           <div className="cfgx__actlist">
+            {file.place === 'pack' ? (
+              <TakeOutButton file={file} dirty={dirty} actions={actions} />
+            ) : null}
             {file.place === 'personal' ? (
               <Button
                 size="sm"

@@ -53,6 +53,9 @@ pub enum ProjectErrorCode {
     ConfigNotFound,
     /// O arquivo de config só abre para leitura (binário, acima de 2 MB ou fora de UTF-8).
     ConfigNotEditable,
+    /// Um arquivo de config não pôde ser lido ou gravado (preso por outro programa, sem
+    /// permissão), e nada foi mudado (parâmetro `path`).
+    ConfigFileFailed,
 }
 
 /// Erro do serviço de packs, com parâmetro opcional para a frase da interface.

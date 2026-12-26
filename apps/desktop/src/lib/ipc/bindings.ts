@@ -380,6 +380,31 @@ export const commands = {
 	 */
 	configBring: (packId: PackId, path: string, keys: string[] | null) => typedError<ConfigSaved, AppError>(__TAURI_INVOKE("config_bring", { packId, path, keys })),
 	/**
+	 *  "Trazer para o pack" para vários arquivos (uma pasta ou o grupo "Só no teste"): uma transação
+	 *  e uma atualização do índice. Se um falha, nada muda. Devolve quantos foram pedidos, sem
+	 *  repetição.
+	 * 
+	 *  Sem operação em Tarefas: a tela já espera a resposta e mostra um aviso só (ADR-0172).
+	 */
+	configBringMany: (packId: PackId, paths: string[]) => typedError<number, AppError>(__TAURI_INVOKE("config_bring_many", { packId, paths })),
+	/**
+	 *  Das configs do pack em `paths`, as que voltam pelo Histórico como estão agora: alguma versão
+	 *  salva guarda o mesmo conteúdo. Sem conseguir ler as versões, nenhuma.
+	 */
+	configKeptInVersions: (packId: PackId, paths: string[]) => typedError<string[], AppError>(__TAURI_INVOKE("config_kept_in_versions", { packId, paths })),
+	/**
+	 *  "Tirar do pack": os arquivos saem do pack (os jogadores deixam de receber) numa transação só
+	 *  e continuam na instância de teste, como "Só no teste". O que a instância já tem fica como
+	 *  está; o que falta é copiado do pack antes. Devolve quantos saíram.
+	 * 
+	 *  `delete_without_test`: a pessoa confirmou que, sem instância de teste, o arquivo é apagado. Só
+	 *  vale se a instância continua não existindo; sem a confirmação, ela é criada para guardar a
+	 *  cópia.
+	 * 
+	 *  Sem operação em Tarefas, pelo mesmo motivo de [`config_bring_many`].
+	 */
+	configTakeOut: (packId: PackId, paths: string[], deleteWithoutTest: boolean) => typedError<number, AppError>(__TAURI_INVOKE("config_take_out", { packId, paths, deleteWithoutTest })),
+	/**
 	 *  "Voltar ao do pack": grava na instância de teste o arquivo do pack inteiro (`keys` =
 	 *  `None`) ou só o valor dessas chaves.
 	 */
@@ -7669,7 +7694,12 @@ export type ProjectErrorCode =
 /**  O arquivo de config pedido não existe mais. */
 "CONFIG_NOT_FOUND" | 
 /**  O arquivo de config só abre para leitura (binário, acima de 2 MB ou fora de UTF-8). */
-"CONFIG_NOT_EDITABLE";
+"CONFIG_NOT_EDITABLE" | 
+/**
+ *  Um arquivo de config não pôde ser lido ou gravado (preso por outro programa, sem
+ *  permissão), e nada foi mudado (parâmetro `path`).
+ */
+"CONFIG_FILE_FAILED";
 
 /**
  *  Tipo de projeto buscado (seletor **Tipo** da página Adicionar). Modpacks (P1-17) só são

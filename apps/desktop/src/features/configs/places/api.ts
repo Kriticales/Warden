@@ -2,7 +2,8 @@
  * Dados da seção Configs com as três origens juntas (SPEC T12; ADR-0067): a lista juntada
  * (`config_overview`), só as pessoais que ainda estão no pack (`config_personal_in_pack`), as
  * diferenças de um arquivo entre o teste e o pack (`config_compare`), "Trazer para o pack"
- * (`config_bring`), "Voltar ao do pack" (`config_revert`) e as configs pessoais
+ * (`config_bring`; vários de uma vez, `config_bring_many`), "Tirar do pack" (`config_take_out`),
+ * "Voltar ao do pack" (`config_revert`) e as configs pessoais
  * (`config_mark_personal`, `config_unmark_personal`, `config_keep_personal_out`).
  *
  * Regra do disco como verdade, como o resto da seção: a lista e a comparação são relidas ao
@@ -16,6 +17,7 @@ import { READ_ON_WINDOW_FOCUS } from '../../../app/window-focus';
 import { commands, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import { unwrap } from '../../../lib/ipc/result';
 import { editorKeys } from '../../pack-editor/api';
 import { packsKeys } from '../../packs/api';
 import { configsKeys } from '../api';
@@ -77,6 +79,33 @@ export function useBring(packId: PackId) {
     ({ path, keys }: CopyRequest) => commands.configBring(packId, path, keys ?? null),
     { invalidates: configsWide(packId) },
   );
+}
+
+/** "Trazer para o pack" para vários arquivos inteiros, numa transação só. */
+export function useBringMany(packId: PackId) {
+  return useCommandMutation((paths: string[]) => commands.configBringMany(packId, paths), {
+    invalidates: configsWide(packId),
+  });
+}
+
+export interface TakeOutRequest {
+  paths: string[];
+  /** A pessoa confirmou que, sem teste local, os arquivos são apagados. */
+  deleteWithoutTest: boolean;
+}
+
+/** "Tirar do pack": os arquivos saem do pack e continuam no teste local (ADR-0172). */
+export function useTakeOut(packId: PackId) {
+  return useCommandMutation(
+    ({ paths, deleteWithoutTest }: TakeOutRequest) =>
+      commands.configTakeOut(packId, paths, deleteWithoutTest),
+    { invalidates: configsWide(packId) },
+  );
+}
+
+/** Quais das configs do pack voltam pelo Histórico como estão agora. */
+export async function keptInVersions(packId: PackId, paths: string[]): Promise<string[]> {
+  return unwrap(await commands.configKeptInVersions(packId, paths));
 }
 
 /** "Voltar ao do pack": grava no teste o arquivo do pack (ou só as chaves). */

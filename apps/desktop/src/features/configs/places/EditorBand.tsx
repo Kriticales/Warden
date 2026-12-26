@@ -1,8 +1,8 @@
 /**
  * A faixa abaixo da barra do editor (esboço aprovado `design/bug-01/configs.html`): diz para
  * onde o arquivo aberto vai, na cor do lugar (pack em ciano, teste local em âmbar, pessoal em
- * osso), e as ações daquele lugar: Trazer para o pack, Voltar ao do pack, Marcar como pessoal,
- * Deixar de ser pessoal… e Ver no teste local.
+ * osso), e as ações daquele lugar: Trazer para o pack, Voltar ao do pack, Tirar do pack…, Marcar
+ * como pessoal, Deixar de ser pessoal… e Ver no teste local.
  */
 import { Lock, Monitor, Package, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +11,7 @@ import { Button } from '../../../components/ui/button';
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
 import type { PlaceActions } from './actions';
 import type { View } from './model';
+import { TakeOutButton } from './TakeOutButton';
 
 export interface EditorBandProps {
   file: PlacedConfig;
@@ -19,6 +20,8 @@ export interface EditorBandProps {
   testAvailable: boolean;
   /** Chaves que dá para trazer uma a uma (as que existem nos dois lados). */
   perKeys: string[];
+  /** O editor tem alterações não salvas. */
+  dirty: boolean;
   actions: PlaceActions;
   onShowTest: () => void;
 }
@@ -28,6 +31,7 @@ export function EditorBand({
   view,
   testAvailable,
   perKeys,
+  dirty,
   actions,
   onShowTest,
 }: EditorBandProps) {
@@ -58,6 +62,7 @@ export function EditorBand({
   }
 
   const count = file.differences;
+  const takeOut = <TakeOutButton file={file} dirty={dirty} actions={actions} />;
   if (view === 'pack' || !file.inTest) {
     if (view !== 'pack' && !file.inTest) {
       return (
@@ -66,6 +71,7 @@ export function EditorBand({
           <span className="band__t">
             <b>{t('faixa.naoNoTeste')}</b> {t('faixa.naoNoTesteTexto')}
           </span>
+          <span className="band__acts">{takeOut}</span>
         </div>
       );
     }
@@ -81,13 +87,14 @@ export function EditorBand({
             </>
           ) : null}
         </span>
-        {file.differs && testAvailable ? (
-          <span className="band__acts">
+        <span className="band__acts">
+          {file.differs && testAvailable ? (
             <Button size="sm" icon={Monitor} onClick={onShowTest}>
               {t('grupos.verNoTeste')}
             </Button>
-          </span>
-        ) : null}
+          ) : null}
+          {takeOut}
+        </span>
       </div>
     );
   }
@@ -134,6 +141,7 @@ export function EditorBand({
         <span className="band__t">
           <b>{t('faixa.teste')}</b> {t('faixa.testeIgual')}
         </span>
+        <span className="band__acts">{takeOut}</span>
       </div>
     );
   }
@@ -167,6 +175,7 @@ export function EditorBand({
         >
           {t('faixa.voltar')}
         </Button>
+        {takeOut}
       </span>
     </div>
   );

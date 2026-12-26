@@ -166,6 +166,13 @@ pub(super) const ROWS: &[Row] = &[
         },
     ),
     (
+        "config_bring_many",
+        Rule::NoNetwork {
+            reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::bring_and_take_out_configs)),
+        },
+    ),
+    (
         "config_compare",
         Rule::NoNetwork {
             reason: "só disco",
@@ -201,6 +208,13 @@ pub(super) const ROWS: &[Row] = &[
             proof: Proof::Reading(
                 "commands/configs_places.rs, config_keep_personal_out: PersonalConfigs::load e take_out_of_pack, que copia o arquivo e chama PackTransaction::commit",
             ),
+        },
+    ),
+    (
+        "config_kept_in_versions",
+        Rule::NoNetwork {
+            reason: "só disco: o pack e o repositório git dele",
+            proof: Proof::Case(case!(no_network::bring_and_take_out_configs)),
         },
     ),
     (
@@ -270,6 +284,13 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoNetwork {
             reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
             proof: Proof::Case(case!(no_network::set_preserve)),
+        },
+    ),
+    (
+        "config_take_out",
+        Rule::NoNetwork {
+            reason: "grava na instância e pela PackTransaction, com o packwiz refresh, que não usa a rede",
+            proof: Proof::Case(case!(no_network::bring_and_take_out_configs)),
         },
     ),
     (

@@ -1,6 +1,6 @@
 # ADR-0067 — Configs pessoais só neste computador e a seção Configs com três origens
 
-- **Status:** aceita · **Data:** 2026-10-25 · **Origem:** decisão do dono (esboço `design/bug-01/configs.html`, opção 1 "Três colunas" com o seletor "Comparar" da opção 3; tarefa T3-CONFIGS) · **Complementa:** [ADR-0013](0013-editor-de-configs.md) e [ADR-0009](0009-exportacao-nativa-e-separacao.md) · **Muda trechos de:** SPEC T12 e T15 · **Complementada por:** [ADR-0171](0171-configs-pessoais-antes-do-primeiro-teste.md)
+- **Status:** aceita · **Data:** 2026-10-25 · **Origem:** decisão do dono (esboço `design/bug-01/configs.html`, opção 1 "Três colunas" com o seletor "Comparar" da opção 3; tarefa T3-CONFIGS) · **Complementa:** [ADR-0013](0013-editor-de-configs.md) e [ADR-0009](0009-exportacao-nativa-e-separacao.md) · **Muda trechos de:** SPEC T12 e T15 · **Complementada por:** [ADR-0171](0171-configs-pessoais-antes-do-primeiro-teste.md) e [ADR-0172](0172-tirar-do-pack-pela-arvore-das-configs.md)
 
 ## Contexto
 

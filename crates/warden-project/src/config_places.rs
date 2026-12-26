@@ -18,7 +18,10 @@
 //! - [`compare_places`]: as diferenças de um arquivo, chave a chave, e os dois textos;
 //! - [`bring_bytes`] e [`revert_bytes`]: o conteúdo novo do pack (Trazer para o pack) ou do
 //!   teste (Voltar ao do pack), de chaves escolhidas ou do arquivo inteiro. Quem grava é o
-//!   comando do app (pela [`crate::transaction::PackTransaction`] no pack).
+//!   comando do app (pela [`crate::transaction::PackTransaction`] no pack);
+//! - [`bring_files`]: o mesmo de [`bring_bytes`] para vários arquivos inteiros;
+//! - [`paths_in_pack`] e [`keep_in_test`]: "Tirar do pack" (ADR-0172) confere os caminhos e, antes
+//!   de o arquivo sair do pack, garante a cópia na instância de teste.
 //!
 //! O caminho é o mesmo nas duas pastas (o índice do pack na raiz, como o editor já supõe).
 
@@ -30,6 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 use warden_configs::{ConfigDocument, ConfigEdit, ConfigFormat, ConfigValue, SemanticChange};
+use warden_core::{atomic_write, resolve_inside};
 
 use crate::configs::{ConfigFile, ConfigOrigin, MAX_EDIT_BYTES, Scope, components, list_files};
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -129,11 +133,19 @@ pub struct ConfigComparison {
     pub test_text: Option<String>,
 }
 
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::read(path) {
+/// Uma config que não se conseguiu ler ou gravar. O caminho vai na frase da interface: numa ação
+/// com vários arquivos, é o que diz qual falhou.
+fn file_failed(path: &str, action: &str, error: &dyn std::fmt::Display) -> Error {
+    Error::new(Code::ConfigFileFailed, format!("{action} {path}: {error}"))
+        .param("path", path.to_owned())
+}
+
+/// Lê `path` (relativo) em `root`. `None` se não existe.
+fn read_optional(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
+    match fs::read(root.join(path)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Error::new(Code::Internal, format!("ler a config: {error}"))),
+        Err(error) => Err(file_failed(path, "ler a config", &error)),
     }
 }
 
@@ -225,8 +237,8 @@ fn differences(path: &str, pack: &[u8], test: &[u8]) -> (u32, bool) {
 /// programa, sem permissão) não derruba a lista: conta como diferente, sem contar, e abrir a
 /// comparação ([`compare_places`]) mostra o erro.
 fn place_differences(pack_root: &Path, game_dir: &Path, path: &str) -> (u32, bool) {
-    let sides = read_optional(&pack_root.join(path))
-        .and_then(|pack| Ok((pack, read_optional(&game_dir.join(path))?)));
+    let sides =
+        read_optional(pack_root, path).and_then(|pack| Ok((pack, read_optional(game_dir, path)?)));
     match sides {
         Ok((Some(pack), Some(test))) => differences(path, &pack, &test),
         Ok(_) => (0, true),
@@ -440,8 +452,8 @@ fn checked(path: &str) -> Result<String> {
 /// Erros: `INVALID_INPUT` (caminho), disco.
 pub fn compare_places(pack_root: &Path, game_dir: &Path, path: &str) -> Result<ConfigComparison> {
     let path = checked(path)?;
-    let pack = read_optional(&pack_root.join(&path))?;
-    let test = read_optional(&game_dir.join(&path))?;
+    let pack = read_optional(pack_root, &path)?;
+    let test = read_optional(game_dir, &path)?;
     let mut comparison = ConfigComparison {
         path: path.clone(),
         by_key: false,
@@ -543,11 +555,11 @@ pub fn bring_bytes(
         )
         .param("field", "path"));
     }
-    let test = read_optional(&game_dir.join(&path))?.ok_or_else(|| not_found(&path))?;
+    let test = read_optional(game_dir, &path)?.ok_or_else(|| not_found(&path))?;
     let bytes = match keys {
         None => test,
         Some(keys) => {
-            let pack = read_optional(&pack_root.join(&path))?.ok_or_else(|| not_found(&path))?;
+            let pack = read_optional(pack_root, &path)?.ok_or_else(|| not_found(&path))?;
             copy_keys(&path, &test, &pack, keys)?
         }
     };
@@ -565,15 +577,76 @@ pub fn revert_bytes(
     keys: Option<&[String]>,
 ) -> Result<(String, Vec<u8>)> {
     let path = checked(path)?;
-    let pack = read_optional(&pack_root.join(&path))?.ok_or_else(|| not_found(&path))?;
+    let pack = read_optional(pack_root, &path)?.ok_or_else(|| not_found(&path))?;
     let bytes = match keys {
         None => pack,
         Some(keys) => {
-            let test = read_optional(&game_dir.join(&path))?.ok_or_else(|| not_found(&path))?;
+            let test = read_optional(game_dir, &path)?.ok_or_else(|| not_found(&path))?;
             copy_keys(&path, &pack, &test, keys)?
         }
     };
     Ok((path, bytes))
+}
+
+/// O conteúdo novo do **pack** para trazer vários arquivos inteiros do teste: só os que mudam o
+/// pack, em ordem de caminho e sem repetição. Um que não dá para trazer falha a lista toda, antes
+/// de qualquer gravação.
+///
+/// Erros: os de [`bring_bytes`], com o caminho em `path`.
+pub fn bring_files(
+    pack_root: &Path,
+    game_dir: &Path,
+    paths: &[String],
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut writes = BTreeMap::new();
+    for path in paths {
+        let (path, bytes) = bring_bytes(pack_root, game_dir, path, None)?;
+        if read_optional(pack_root, &path)?.as_deref() != Some(bytes.as_slice()) {
+            writes.insert(path, bytes);
+        }
+    }
+    Ok(writes)
+}
+
+/// Os caminhos pedidos em "Tirar do pack", normalizados e sem repetição. Só passa o que a seção
+/// Configs lista no pack: o `pack.toml`, o índice e os itens de `mods/` nunca saem por aqui.
+///
+/// Erros: `INVALID_INPUT` (caminho), `CONFIG_NOT_FOUND` (não é uma config que está no pack).
+pub fn paths_in_pack(pack_root: &Path, paths: &[String]) -> Result<Vec<String>> {
+    let scope = Scope::new(pack_root, ConfigOrigin::Pack);
+    let mut found = BTreeSet::new();
+    for path in paths {
+        let parts = components(path)?;
+        let path = parts.join("/");
+        if !scope.is_listed(&parts) || !is_plain_file(pack_root, &parts) {
+            return Err(not_found(&path));
+        }
+        found.insert(path);
+    }
+    Ok(found.into_iter().collect())
+}
+
+/// Copia do pack para a instância de teste (`game_dir`, criada se faltar) os arquivos de `paths`
+/// que ela não tem. O que ela já tem fica como está. Se um falhar, os já copiados ficam: são
+/// iguais aos do pack, como a próxima cópia do pack os poria.
+///
+/// Erros: `CONFIG_NOT_FOUND` (sumiu do pack), `CONFIG_FILE_FAILED` (disco), `INVALID_INPUT`
+/// (um atalho leva para fora da instância).
+pub fn keep_in_test(pack_root: &Path, game_dir: &Path, paths: &[String]) -> Result<()> {
+    for path in paths {
+        let target = resolve_inside(game_dir, path)
+            .map_err(|error| Error::new(Code::InvalidInput, error.to_string()))?;
+        if read_optional(game_dir, path)?.is_some() {
+            continue;
+        }
+        let bytes = read_optional(pack_root, path)?.ok_or_else(|| not_found(path))?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| file_failed(path, "criar a pasta de", &error))?;
+        }
+        atomic_write(&target, &bytes).map_err(|error| file_failed(path, "gravar", &error))?;
+    }
+    Ok(())
 }
 
 fn not_found(path: &str) -> Error {
@@ -777,11 +850,10 @@ mod tests {
                 }
             }
             assert_eq!(view.files.len(), expected.files.len());
-            // Abrir a comparação dele mostra o erro de verdade.
-            assert_eq!(
-                compare_places(&p.pack, &p.game, path).unwrap_err().code,
-                Code::Internal
-            );
+            // Abrir a comparação dele mostra o erro de verdade, com o caminho.
+            let error = compare_places(&p.pack, &p.game, path).unwrap_err();
+            assert_eq!(error.code, Code::ConfigFileFailed);
+            assert_eq!(error.params["path"], path);
             drop(held);
         }
     }
@@ -969,6 +1041,93 @@ mod tests {
                 .code,
             Code::InvalidInput
         );
+    }
+
+    fn owned(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    #[test]
+    fn trazer_varios_devolve_so_o_que_muda_e_para_no_que_falha() {
+        let p = places();
+        let writes = bring_files(
+            &p.pack,
+            &p.game,
+            &owned(&[
+                "config/jei/jei-client.ini",
+                "config/create-client.toml",
+                "config\\create-client.toml",
+                // Igual nos dois lados: nada a gravar.
+                "config/crash_assistant/config.toml",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            writes.keys().collect::<Vec<_>>(),
+            ["config/create-client.toml", "config/jei/jei-client.ini"]
+        );
+        assert_eq!(
+            writes["config/jei/jei-client.ini"],
+            b"[a]\nCenterSearch = false\n"
+        );
+        let error = bring_files(
+            &p.pack,
+            &p.game,
+            &owned(&["config/create-client.toml", "config/nada.toml"]),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, Code::ConfigNotFound);
+        assert_eq!(error.params["path"], "config/nada.toml");
+    }
+
+    #[test]
+    fn so_uma_config_que_esta_no_pack_pode_sair_dele() {
+        let p = places();
+        write(&p.pack, "pack.toml", "name = \"Vale\"\n");
+        write(&p.pack, "mods/a.pw.toml", "name = \"A\"\n");
+        assert_eq!(
+            paths_in_pack(
+                &p.pack,
+                &owned(&[
+                    "options.txt",
+                    "config\\jei/jei-client.ini",
+                    "config/jei/jei-client.ini",
+                ]),
+            )
+            .unwrap(),
+            ["config/jei/jei-client.ini", "options.txt"]
+        );
+        for (path, code) in [
+            ("config/create-client.toml", Code::ConfigNotFound),
+            ("config", Code::ConfigNotFound),
+            ("pack.toml", Code::ConfigNotFound),
+            ("mods/a.pw.toml", Code::ConfigNotFound),
+            ("../minecraft/options.txt", Code::InvalidInput),
+        ] {
+            let error = paths_in_pack(&p.pack, &owned(&["options.txt", path])).unwrap_err();
+            assert_eq!(error.code, code, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_copia_do_teste_so_e_criada_onde_falta() {
+        let p = places();
+        write(&p.pack, "config/novo/a.toml", "a = 1\n");
+        let paths = owned(&["config/jei/jei-client.ini", "config/novo/a.toml"]);
+        keep_in_test(&p.pack, &p.game, &paths).unwrap();
+        let read = |path: &str| fs::read_to_string(p.game.join(path)).unwrap();
+        assert_eq!(read("config/novo/a.toml"), "a = 1\n");
+        assert_eq!(
+            read("config/jei/jei-client.ini"),
+            "[a]\nCenterSearch = false\n"
+        );
+
+        // Um arquivo no lugar da pasta: o erro diz qual config falhou.
+        write(&p.pack, "config/outra/b.toml", "b = 1\n");
+        write(&p.game, "config/outra", "");
+        let error = keep_in_test(&p.pack, &p.game, &owned(&["config/outra/b.toml"])).unwrap_err();
+        assert_eq!(error.code, Code::ConfigFileFailed);
+        assert_eq!(error.params["path"], "config/outra/b.toml");
     }
 
     #[test]

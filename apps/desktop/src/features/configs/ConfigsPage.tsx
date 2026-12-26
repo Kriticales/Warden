@@ -196,17 +196,19 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       ...(line === undefined ? {} : { linha: line }),
     });
   };
-  const actions = usePlaceActions(
-    packId,
-    (file) => {
-      // O editor que lia do pack ficou sem arquivo; o que lê do teste continua como está.
-      if (origin === 'pack') go(file.inTest ? 'test' : view, file.inTest ? path : null);
+  const actions = usePlaceActions(packId, {
+    testAvailable,
+    onLeftPack: (left, inTest) => {
+      // A árvore age em qualquer arquivo; só o aberto muda a tela. O editor que lia do pack ficou
+      // sem arquivo; o que lê do teste continua como está.
+      if (origin !== 'pack' || !left.some((file) => file.path === path)) return;
+      go(inTest ? 'test' : view, inTest ? path : null);
     },
-    (file) => {
+    onUnmarked: (file) => {
       // O pack não tem o arquivo: ele agora é uma config comum do teste local.
       if (view === 'pack' && !file.inPack) go('test');
     },
-  );
+  });
   const [searchText, setSearchText] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
   const [onlyChanged, setOnlyChanged] = useState(false);
@@ -470,6 +472,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
               view={view}
               testAvailable={testAvailable}
               perKeys={perKeys}
+              dirty={dirty}
               actions={actions}
               onShowTest={() => {
                 go('test');
@@ -747,6 +750,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
                   onOpenChange={setOpenDirs}
                   expandAll={filtering}
                   onlyTestCount={onlyTestCount}
+                  actions={actions}
                   onSelect={select}
                   onShowTest={() => {
                     go('test', null);

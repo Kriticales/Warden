@@ -31,4 +31,6 @@ export const project: Record<ProjectErrorCode, string> = {
     'O arquivo {{path}} não existe mais. Atualize a lista de arquivos e escolha outro.',
   CONFIG_NOT_EDITABLE:
     'Este arquivo só abre para leitura (binário, acima de 2 MB ou fora de UTF-8), então o Warden não grava nele.',
+  CONFIG_FILE_FAILED:
+    'Não foi possível ler ou gravar {{path}}, e o pack não mudou. Feche os programas que usam esse arquivo e tente de novo.',
 };

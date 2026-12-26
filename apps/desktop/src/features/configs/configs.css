@@ -137,6 +137,8 @@
 }
 
 /* ---------- Árvore em três grupos ---------- */
+/* O ⋯ ocupa a ponta da linha, com o lugar sempre reservado: o nome não se mexe quando ele aparece
+   nem corta antes por causa dele (o espaço entre as colunas é 4 px, e não 6, para compensar). */
 .ctrees:focus-visible {
   outline-offset: -2px;
 }
@@ -152,13 +154,12 @@
   display: grid;
   grid-template-columns: 14px 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   height: 30px;
-  padding: 0 var(--space-3) 0 calc(var(--space-3) + var(--lvl, 0) * var(--space-4));
-  border: 0;
-  background: transparent;
-  text-align: left;
+  padding: 0 18px 0 calc(var(--space-3) + var(--lvl, 0) * var(--space-4));
+  cursor: pointer;
+  user-select: none;
   color: var(--color-text-2);
   font-size: var(--text-sm);
 }
@@ -175,6 +176,53 @@
   width: 14px;
   height: 14px;
   color: var(--color-text-3);
+}
+.ctree__more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+}
+.ctree__item:hover .ctree__more,
+.ctree__item:focus-within .ctree__more,
+.ctree__item[aria-selected='true'] .ctree__more,
+.ctree__more[aria-expanded='true'],
+.tgroup .ctree__more {
+  opacity: 1;
+}
+.ctree__more .icon,
+.ctree__item[aria-selected='true'] .ctree__more .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-2);
+}
+.ctree__more:hover .icon,
+.ctree__more:focus-visible .icon,
+.ctree__more[aria-expanded='true'] .icon,
+.ctree__item[aria-selected='true'] .ctree__more:hover .icon {
+  color: var(--color-primary-text);
+}
+.ctree__more:focus-visible {
+  outline: var(--border-thin) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--border-thin));
+}
+/* O cabeçalho "Só no teste" também tem o ⋯: os números dos três grupos continuam na mesma coluna. */
+.ctrees .tgroup {
+  position: relative;
+  padding-right: 20px;
+}
+.tgroup .ctree__more {
+  top: auto;
+  bottom: 0;
+  height: 24px;
 }
 .ctree__chev {
   transition: transform var(--duration-fast) var(--ease-out);

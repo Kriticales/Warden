@@ -254,6 +254,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | A IA dentro do app | **Sculk** ("Perguntar ao Sculk", "Conversar com o Sculk", "O Sculk pode errar. Confira antes de mudar o pack."); "IA" só onde se fala do serviço ("provedores de IA") | a IA, o assistente, o bot, o modelo |
 | Como o Sculk procura numa pergunta, no Claude e na OpenAI (ADR-0064) | **Procurar rápido** / **Procurar a fundo** | modo econômico, análise cuidadosa, nível do modelo |
 | Etapa que leva o pack para a instância | Copiar o pack para o teste | sincronizar, sync |
+| Uma config que estava só no teste passa a ir para os jogadores (ADR-0067, ADR-0172) | Trazer para o pack | adicionar, incluir, enviar, copiar |
+| Uma config que está no pack deixa de ir para os jogadores (ADR-0172) | Tirar do pack; "Apagar do pack" só quando ela não volta | remover, excluir |
 | Revisão das mudanças feitas no jogo | O que mudou durante o teste | diff, sincronização reversa |
 | Tela inicial do app | Meus packs | Início, Modpacks, Dashboard |
 | Nome, autor e descrição do pack | Informações do pack (ação "Editar informações") | Ajustes do pack, Configurações do pack |

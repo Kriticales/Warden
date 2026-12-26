@@ -13,6 +13,8 @@
  * - CA-T12-03: arquivo alterado por fora → o aviso aparece e nada é gravado sem escolha.
  * - Alterações não salvas: trocar de arquivo pede confirmação.
  * - Ctrl+S com o foco no editor salva uma vez (o atalho sobe do CodeMirror até a janela).
+ * - CA-T12-16 (ADR-0172): pelo ⋯ da árvore, trazer para o pack e tirar do pack um arquivo e trazer
+ *   uma pasta. A instância de teste é só a pasta com as configs, criada aqui: nenhum jogo roda.
  *
  * Com `WARDEN_E2E_SCREENSHOTS=<pasta>`, grava as capturas das telas.
  */
@@ -64,6 +66,33 @@ const CONFIG = join(PACK, 'config', 'exemplo.properties');
 const OTHER = join(PACK, 'config', 'outra.properties');
 const SETTINGS_FILE = join(DATA_ROOT, 'config', 'settings.json');
 const REGISTRY_FILE = join(DATA_ROOT, 'config', 'packs.json');
+
+/** A pasta da instância de teste do pack aberto (o único registrado neste spec). */
+function instanceDir(): string {
+  const registry = JSON.parse(readFileSync(REGISTRY_FILE, 'utf8')) as { packs: { id: string }[] };
+  const id = registry.packs[0]?.id;
+  if (!id) throw new Error('nenhum pack registrado');
+  return join(DATA_ROOT, 'data', 'instances', id);
+}
+
+/** Abre o ⋯ da linha da árvore e escolhe a ação. */
+async function choose(tree: string, row: string, action: string): Promise<void> {
+  await dismissToasts();
+  const item = $(`[role="tree"][aria-label="${tree}"]`).$(`[role="treeitem"]*=${row}`);
+  await item.waitForDisplayed();
+  // O ⋯ aparece com o mouse na linha.
+  await item.moveTo();
+  await item.$('button[aria-haspopup="menu"]').click();
+  const option = $(`[role="menuitem"]*=${action}`);
+  await option.waitForDisplayed();
+  await option.click();
+}
+
+async function waitRow(tree: string, row: string): Promise<void> {
+  await $(`[role="tree"][aria-label="${tree}"]`)
+    .$(`[role="treeitem"]*=${row}`)
+    .waitForDisplayed({ timeout: 30_000 });
+}
 
 async function screenshot(name: string): Promise<void> {
   if (!SCREENSHOTS) return;
@@ -189,6 +218,8 @@ describe('Configs (C-02; T12)', () => {
   });
 
   after(() => {
+    // Os outros specs (o do Testar) contam com uma instância só em `instances/`.
+    if (existsSync(REGISTRY_FILE)) rmSync(instanceDir(), { recursive: true, force: true });
     rmSync(SETTINGS_FILE, { force: true });
     rmSync(REGISTRY_FILE, { force: true });
   });
@@ -352,5 +383,50 @@ describe('Configs (C-02; T12)', () => {
     ).toEqual([]);
     await screenshot('44-configs-1024');
     await resizeTo(1366);
+  });
+
+  it('CA-T12-16: pelo menu da árvore, traz e tira do pack um arquivo e traz uma pasta', async () => {
+    const inPack = 'Configs que estão no pack';
+    const onlyTest = 'Configs que estão só no teste';
+    const game = join(instanceDir(), 'minecraft');
+    const index = () => readFileSync(join(PACK, 'index.toml'), 'utf8');
+    mkdirSync(join(game, 'config', 'pasta-do-jogo'), { recursive: true });
+    writeFileSync(join(game, 'config', 'do-jogo.properties'), 'a=1\n');
+    writeFileSync(join(game, 'config', 'pasta-do-jogo', 'um.properties'), 'um=1\n');
+    writeFileSync(join(game, 'config', 'pasta-do-jogo', 'dois.properties'), 'dois=2\n');
+    await $('button*=Reler os arquivos').click();
+    const testView = $('[role="radio"]*=Do teste local');
+    await expect(testView).not.toHaveAttribute('aria-disabled', 'true');
+    await testView.click();
+
+    await choose(onlyTest, 'do-jogo.properties', 'Trazer para o pack');
+    await waitToast('do-jogo.properties foi para o pack.');
+    await waitRow(inPack, 'do-jogo.properties');
+    expect(readFileSync(join(PACK, 'config', 'do-jogo.properties'), 'utf8')).toBe('a=1\n');
+    expect(index()).toContain('do-jogo.properties');
+
+    await choose(inPack, 'do-jogo.properties', 'Tirar do pack…');
+    const takeOut = $('[role="alertdialog"]*=Tirar do-jogo.properties do pack?');
+    await takeOut.waitForDisplayed();
+    expect(existsSync(join(PACK, 'config', 'do-jogo.properties'))).toBe(true);
+    await screenshot('44-configs-tirar-do-pack');
+    await takeOut.$('button=Tirar do pack').click();
+    await waitToast('do-jogo.properties saiu do pack e continua no teste local.');
+    await waitRow(onlyTest, 'do-jogo.properties');
+    expect(existsSync(join(PACK, 'config', 'do-jogo.properties'))).toBe(false);
+    expect(index()).not.toContain('do-jogo.properties');
+    expect(readFileSync(join(game, 'config', 'do-jogo.properties'), 'utf8')).toBe('a=1\n');
+
+    await choose(onlyTest, 'pasta-do-jogo', 'Trazer a pasta para o pack…');
+    const bring = $('[role="alertdialog"]*=Trazer 2 arquivos de config/pasta-do-jogo');
+    await bring.waitForDisplayed();
+    await bring.$('button=Trazer para o pack').click();
+    await waitToast('2 arquivos foram para o pack.');
+    await waitRow(inPack, 'pasta-do-jogo');
+    expect(readFileSync(join(PACK, 'config', 'pasta-do-jogo', 'um.properties'), 'utf8')).toBe(
+      'um=1\n',
+    );
+    expect(index()).toContain('pasta-do-jogo/dois.properties');
+    await screenshot('45-configs-pasta-trazida');
   });
 });

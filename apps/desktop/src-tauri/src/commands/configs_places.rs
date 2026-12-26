@@ -9,7 +9,11 @@
 //! - `config_compare`: as diferenças de um arquivo, chave a chave, e os dois textos.
 //! - `config_bring`: "Trazer para o pack" (o arquivo do teste inteiro, ou só chaves), pela
 //!   `PackTransaction`.
+//! - `config_bring_many`: o mesmo para vários arquivos inteiros, numa transação só.
 //! - `config_revert`: "Voltar ao do pack" na instância de teste.
+//! - `config_take_out`: "Tirar do pack" (ADR-0172). O arquivo sai do pack e continua no teste.
+//! - `config_kept_in_versions`: quais configs do pack voltam pelo Histórico, para a confirmação
+//!   de "Tirar do pack" quando não há instância de teste.
 //! - `config_mark_personal` e `config_unmark_personal`: "Marcar como pessoal" e "Deixar de ser
 //!   pessoal". Marcar uma config que está no pack tira do pack (a interface confirma antes).
 //! - `config_keep_personal_out`: a migração do ADR-0067, quando o pack ainda leva o
@@ -19,17 +23,19 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, State};
-use warden_core::{PackId, atomic_write, resolve_inside};
-use warden_instance::{InstanceDirs, PERSONAL_FILES_DIR, PersonalConfigs};
+use warden_core::{CancellationToken, PackId, atomic_write, resolve_inside};
+use warden_instance::{InstanceDirs, Manifest, PERSONAL_FILES_DIR, PersonalConfigs};
+use warden_packwiz_cli::Packwiz;
 use warden_project::config_places::{
-    ConfigComparison, ConfigOverview, ConfigPlace, PlacedConfig, bring_bytes, compare_places,
-    overview, personal_in_pack, revert_bytes,
+    ConfigComparison, ConfigOverview, ConfigPlace, PlacedConfig, bring_bytes, bring_files,
+    compare_places, keep_in_test, overview, paths_in_pack, personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
 use warden_project::transaction::PackTransaction;
+use warden_versioning::PackRepo;
 
 use crate::commands::inventory::{notify_changed, pack_root, packwiz};
 use crate::error::AppError;
@@ -56,7 +62,7 @@ fn joined<T>(result: Result<T, tauri::Error>) -> Result<T, AppError> {
 }
 
 /// A pasta do jogo da instância de teste.
-fn game_dir(state: &AppState, pack_id: PackId) -> std::path::PathBuf {
+fn game_dir(state: &AppState, pack_id: PackId) -> PathBuf {
     state.paths.instance_dir(pack_id).join("minecraft")
 }
 
@@ -211,7 +217,8 @@ pub(crate) async fn config_bring(
                 "{path} é uma config pessoal e não vai para o pack"
             )));
         }
-        let (normalized, bytes) = bring_bytes(&root, &game, &path, keys.as_deref()).map_err(domain)?;
+        let (normalized, bytes) =
+            bring_bytes(&root, &game, &path, keys.as_deref()).map_err(domain)?;
         let current = read_optional(&root.join(&normalized))?;
         let saved = ConfigSaved {
             hash: hash_bytes(&bytes),
@@ -234,6 +241,197 @@ pub(crate) async fn config_bring(
         notify_changed(&app, pack_id, vec![PackArea::Configs]);
     }
     result
+}
+
+/// Uma config pessoal nunca vai para o pack nem sai dele por estas ações (ADR-0067). A interface
+/// não as oferece; aqui é a garantia.
+fn refuse_personal(personal: &PersonalConfigs, paths: &[String]) -> Result<(), AppError> {
+    let personal = personal.paths();
+    match paths
+        .iter()
+        .find(|path| personal.contains(&path.replace('\\', "/")))
+    {
+        Some(path) => Err(AppError::internal(format!("{path} é uma config pessoal"))),
+        None => Ok(()),
+    }
+}
+
+/// "Trazer para o pack" para vários arquivos (uma pasta ou o grupo "Só no teste"): uma transação
+/// e uma atualização do índice. Se um falha, nada muda. Devolve quantos foram pedidos, sem
+/// repetição.
+///
+/// Sem operação em Tarefas: a tela já espera a resposta e mostra um aviso só (ADR-0172).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn config_bring_many(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: PackId,
+    paths: Vec<String>,
+) -> Result<u32, AppError> {
+    let brought = bring_many_impl(&state, &packwiz(&state)?, pack_id, paths).await?;
+    notify_changed(&app, pack_id, vec![PackArea::Configs]);
+    Ok(brought)
+}
+
+/// O [`config_bring_many`], sem o Tauri.
+pub(crate) async fn bring_many_impl(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: Vec<String>,
+) -> Result<u32, AppError> {
+    let _lock = state.locks.write(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    let game = game_dir(state, pack_id);
+    refuse_personal(&personal_of(state, pack_id)?, &paths)?;
+    let count = u32::try_from(paths.iter().collect::<BTreeSet<_>>().len()).unwrap_or(u32::MAX);
+    let pack = root.clone();
+    let writes = joined(
+        tauri::async_runtime::spawn_blocking(move || bring_files(&pack, &game, &paths)).await,
+    )?
+    .map_err(domain)?;
+    if !writes.is_empty() {
+        let mut transaction = PackTransaction::new(root);
+        for (path, bytes) in writes {
+            transaction.write(&path, bytes).map_err(domain)?;
+        }
+        transaction
+            .commit(cli, &CancellationToken::new())
+            .await
+            .map_err(domain)?;
+    }
+    Ok(count)
+}
+
+/// Das configs do pack em `paths`, as que voltam pelo Histórico como estão agora: alguma versão
+/// salva guarda o mesmo conteúdo. Sem conseguir ler as versões, nenhuma.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn config_kept_in_versions(
+    state: State<'_, AppState>,
+    pack_id: PackId,
+    paths: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    kept_in_versions_impl(&state, pack_id, paths).await
+}
+
+/// O [`config_kept_in_versions`], sem o Tauri.
+pub(crate) async fn kept_in_versions_impl(
+    state: &AppState,
+    pack_id: PackId,
+    paths: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    let _lock = state.locks.read(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    joined(
+        tauri::async_runtime::spawn_blocking(move || {
+            let paths = paths_in_pack(&root, &paths).map_err(domain)?;
+            let kept = PackRepo::open(&root)
+                .and_then(|repo| repo.kept_in_versions(&paths))
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "versões salvas ilegíveis: nenhuma config conta como guardada");
+                    BTreeSet::new()
+                });
+            Ok(kept.into_iter().collect())
+        })
+        .await,
+    )?
+}
+
+/// "Tirar do pack": os arquivos saem do pack (os jogadores deixam de receber) numa transação só
+/// e continuam na instância de teste, como "Só no teste". O que a instância já tem fica como
+/// está; o que falta é copiado do pack antes. Devolve quantos saíram.
+///
+/// `delete_without_test`: a pessoa confirmou que, sem instância de teste, o arquivo é apagado. Só
+/// vale se a instância continua não existindo; sem a confirmação, ela é criada para guardar a
+/// cópia.
+///
+/// Sem operação em Tarefas, pelo mesmo motivo de [`config_bring_many`].
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn config_take_out(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: PackId,
+    paths: Vec<String>,
+    delete_without_test: bool,
+) -> Result<u32, AppError> {
+    let cli = packwiz(&state)?;
+    let removed = take_out_impl(&state, &cli, pack_id, paths, delete_without_test).await?;
+    if removed > 0 {
+        notify_changed(&app, pack_id, vec![PackArea::Configs]);
+    }
+    Ok(removed)
+}
+
+/// O [`config_take_out`], sem o Tauri.
+pub(crate) async fn take_out_impl(
+    state: &AppState,
+    cli: &Packwiz,
+    pack_id: PackId,
+    paths: Vec<String>,
+    delete_without_test: bool,
+) -> Result<u32, AppError> {
+    let _lock = state.locks.write(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    refuse_personal(&personal_of(state, pack_id)?, &paths)?;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
+    let (pack, instance_dirs) = (root.clone(), dirs.clone());
+    let (paths, manifest) = joined(
+        tauri::async_runtime::spawn_blocking(move || {
+            let paths = paths_in_pack(&pack, &paths).map_err(domain)?;
+            if !delete_without_test || instance_dirs.game_dir.is_dir() {
+                keep_in_test(&pack, &instance_dirs.game_dir, &paths).map_err(domain)?;
+            }
+            let manifest = forget_in_manifest(&instance_dirs, &paths)?;
+            Ok::<_, AppError>((paths, manifest))
+        })
+        .await,
+    )??;
+    let removed = delete_from_pack(root, &paths, cli, &CancellationToken::new()).await;
+    if removed.is_err()
+        && let Some(manifest) = manifest
+        && let Err(error) = manifest.save_if_changed(&dirs.state_dir)
+    {
+        // O pior caso: a próxima cópia do pack trata esses arquivos como desconhecidos e
+        // pergunta antes de substituir um que esteja diferente.
+        tracing::warn!(%error, "manifesto da instância não voltou depois da falha");
+    }
+    removed
+}
+
+/// Tira `paths` do manifesto da instância, antes de os arquivos saírem do pack: o que está nele
+/// e não está mais no pack é apagado da instância no próximo teste. Devolve o manifesto de antes,
+/// se mudou.
+fn forget_in_manifest(dirs: &InstanceDirs, paths: &[String]) -> Result<Option<Manifest>, AppError> {
+    let Some(before) = Manifest::load_existing(&dirs.state_dir).map_err(instance)? else {
+        return Ok(None);
+    };
+    let mut after = before.clone();
+    for path in paths {
+        after.files.remove(path);
+    }
+    let changed = after.save_if_changed(&dirs.state_dir).map_err(instance)?;
+    Ok(changed.then_some(before))
+}
+
+/// Apaga `paths` do pack numa transação só, com a atualização do índice. Devolve quantos.
+async fn delete_from_pack(
+    root: PathBuf,
+    paths: &[String],
+    cli: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<u32, AppError> {
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let mut transaction = PackTransaction::new(root);
+    for path in paths {
+        transaction.delete(path).map_err(domain)?;
+    }
+    transaction.commit(cli, cancel).await.map_err(domain)?;
+    Ok(u32::try_from(paths.len()).unwrap_or(u32::MAX))
 }
 
 /// "Voltar ao do pack": grava na instância de teste o arquivo do pack inteiro (`keys` =
@@ -280,37 +478,27 @@ async fn take_out_of_pack(
     pack_id: PackId,
     personal: &PersonalConfigs,
     paths: &[String],
-    cli: &warden_packwiz_cli::Packwiz,
+    cli: &Packwiz,
     handle: &crate::operations::OperationHandle,
 ) -> Result<u32, AppError> {
     let root = pack_root(state, pack_id)?;
     let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
-    let mut transaction = PackTransaction::new(root.clone());
-    let mut removed = 0_u32;
+    let mut leaving = Vec::new();
     for path in paths {
         let in_test = read_optional(&dirs.game_dir.join(path))?;
         let in_pack = read_optional(&root.join(path))?;
         if let Some(bytes) = in_test {
-            personal
-                .store_from(&dirs, path, &bytes)
-                .map_err(instance)?;
+            personal.store_from(&dirs, path, &bytes).map_err(instance)?;
         } else if let Some(bytes) = &in_pack
             && personal.stored(path).map_err(instance)?.is_none()
         {
             personal.store(path, bytes).map_err(instance)?;
         }
         if in_pack.is_some() {
-            transaction.delete(path).map_err(domain)?;
-            removed += 1;
+            leaving.push(path.clone());
         }
     }
-    if removed > 0 {
-        transaction
-            .commit(cli, handle.token())
-            .await
-            .map_err(domain)?;
-    }
-    Ok(removed)
+    delete_from_pack(root, &leaving, cli, handle.token()).await
 }
 
 /// "Marcar como pessoal": `path` passa a ficar só neste computador. Se estava no pack, sai
@@ -323,7 +511,9 @@ pub(crate) async fn config_mark_personal(
     pack_id: PackId,
     path: String,
 ) -> Result<u32, AppError> {
-    let handle = state.operations.start(CONFIG_PERSONAL, Some(pack_id), false);
+    let handle = state
+        .operations
+        .start(CONFIG_PERSONAL, Some(pack_id), false);
     let result = async {
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let mut personal = personal_of(&state, pack_id)?;
@@ -406,7 +596,9 @@ pub(crate) async fn config_keep_personal_out(
     pack_id: PackId,
     paths: Vec<String>,
 ) -> Result<u32, AppError> {
-    let handle = state.operations.start(CONFIG_PERSONAL, Some(pack_id), false);
+    let handle = state
+        .operations
+        .start(CONFIG_PERSONAL, Some(pack_id), false);
     let result = async {
         let _lock = state.locks.write_for(pack_id, &handle).await;
         let personal = personal_of(&state, pack_id)?;
@@ -429,13 +621,14 @@ pub(crate) async fn config_keep_personal_out(
 mod tests {
     use std::sync::Arc;
 
-    use warden_core::CancellationToken;
+    use warden_instance::{DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources};
+    use warden_versioning::{Identity, InitialPoint, Moment, SaveVersion};
 
     use super::*;
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
     use crate::state::tests::test_state;
 
-    async fn refresh(root: &Path, cli: &warden_packwiz_cli::Packwiz) {
+    async fn refresh(root: &Path, cli: &Packwiz) {
         PackTransaction::new(root.to_path_buf())
             .commit(cli, &CancellationToken::new())
             .await
@@ -488,7 +681,9 @@ mod tests {
             Some(&b"renderDistance:16\n"[..])
         );
         // E a instância ficou registrada como igual a ela: uma cópia guardada depois volta.
-        personal.store("options.txt", b"renderDistance:24\n").unwrap();
+        personal
+            .store("options.txt", b"renderDistance:24\n")
+            .unwrap();
         personal
             .sync(&InstanceDirs::for_pack(&state.paths, id))
             .unwrap();
@@ -511,9 +706,16 @@ mod tests {
         refresh(&root, &cli).await;
         let personal = personal_of(&state, id).unwrap();
         let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
-        take_out_of_pack(&state, id, &personal, &["options.txt".to_owned()], &cli, &handle)
-            .await
-            .unwrap();
+        take_out_of_pack(
+            &state,
+            id,
+            &personal,
+            &["options.txt".to_owned()],
+            &cli,
+            &handle,
+        )
+        .await
+        .unwrap();
         handle.finish::<()>(Ok(())).unwrap();
         assert_eq!(
             personal.stored("options.txt").unwrap().as_deref(),
@@ -560,8 +762,8 @@ mod tests {
     async fn untested_with_personal(
         state: &AppState,
         dir: &Path,
-        cli: &warden_packwiz_cli::Packwiz,
-    ) -> (PackId, std::path::PathBuf) {
+        cli: &Packwiz,
+    ) -> (PackId, PathBuf) {
         let (id, root) = registered_pack(state, dir, cli, 0).await;
         fs::create_dir_all(root.join("config")).unwrap();
         fs::write(root.join(FOO), "a = 1\n").unwrap();
@@ -648,5 +850,251 @@ mod tests {
         let (id, _root) = registered_pack(&state, dir.path(), &cli, 0).await;
         assert!(unmark_personal(&state, id, "options.txt").await.unwrap());
         assert!(!game_dir(&state, id).exists());
+    }
+
+    const BAR: &str = "config/sub/bar.toml";
+
+    /// Um pack com `config/foo.toml` e `config/sub/bar.toml` no índice.
+    async fn pack_with_configs(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 0).await;
+        fs::create_dir_all(root.join("config/sub")).unwrap();
+        fs::write(root.join(FOO), "a = 1\n").unwrap();
+        fs::write(root.join(BAR), "b = 1\n").unwrap();
+        refresh(&root, cli).await;
+        (id, root)
+    }
+
+    /// Copia o pack para a instância, como o Testar.
+    async fn copy_to_test(state: &AppState, id: PackId, root: &Path) {
+        let config = warden_http::HttpConfig::for_version("teste");
+        let sources = Sources {
+            http: warden_http::HttpClient::new(config).unwrap(),
+            curseforge: None,
+            cache: Arc::new(
+                DownloadCache::open(&state.paths.cache_dir().join("downloads")).unwrap(),
+            ),
+        };
+        let options = MaterializeOptions {
+            optionals: OptionalSelection::Saved,
+            personal: personal_paths(state, id),
+            ..MaterializeOptions::default()
+        };
+        let outcome = warden_instance::materialize(
+            &sources,
+            root,
+            &InstanceDirs::for_pack(&state.paths, id),
+            &options,
+            &warden_core::NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    }
+
+    fn index(root: &Path) -> String {
+        fs::read_to_string(root.join("index.toml")).unwrap()
+    }
+
+    fn owned(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    /// O arquivo sai do pack e do índice, a cópia do teste fica como está e o próximo teste não a
+    /// apaga (o manifesto da instância o tinha como instalado pelo Warden).
+    #[tokio::test]
+    async fn dono_2612_8_tirar_do_pack_deixa_a_copia_do_teste_e_ela_sobrevive_ao_proximo_teste() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let in_test = game_dir(&state, id).join(FOO);
+        assert_eq!(fs::read_to_string(&in_test).unwrap(), "a = 1\n");
+
+        let removed = take_out_impl(&state, &cli, id, owned(&[FOO]), false)
+            .await
+            .unwrap();
+        assert_eq!(removed, 1);
+        assert!(!root.join(FOO).exists());
+        assert!(!index(&root).contains(FOO) && index(&root).contains(BAR));
+        let list = places_overview(&state, id).await.unwrap();
+        let foo = list.files.iter().find(|file| file.path == FOO).unwrap();
+        assert_eq!(foo.place, ConfigPlace::Test);
+        assert!(foo.bringable && !foo.in_pack && foo.in_test);
+
+        copy_to_test(&state, id, &root).await;
+        assert_eq!(
+            fs::read_to_string(&in_test).unwrap(),
+            "a = 1\n",
+            "o próximo teste apagou a config"
+        );
+    }
+
+    /// Uma pasta: o que o teste não tem é copiado antes; o que ele tem de diferente fica.
+    #[tokio::test]
+    async fn dono_2612_8_tirar_uma_pasta_copia_para_o_teste_o_que_falta() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        let game = game_dir(&state, id);
+        fs::create_dir_all(game.join("config")).unwrap();
+        fs::write(game.join(FOO), "a = 9\n").unwrap();
+
+        // `true` só apaga de vez quando não há instância: aqui há.
+        let removed = take_out_impl(&state, &cli, id, owned(&[FOO, BAR, FOO]), true)
+            .await
+            .unwrap();
+        assert_eq!(removed, 2);
+        assert!(!root.join("config/foo.toml").exists() && !root.join(BAR).exists());
+        assert!(!index(&root).contains("config/"));
+        assert_eq!(fs::read_to_string(game.join(FOO)).unwrap(), "a = 9\n");
+        assert_eq!(fs::read_to_string(game.join(BAR)).unwrap(), "b = 1\n");
+    }
+
+    #[tokio::test]
+    async fn dono_2612_8_sem_instancia_so_apaga_com_a_confirmacao() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        let game = game_dir(&state, id);
+
+        assert_eq!(
+            take_out_impl(&state, &cli, id, owned(&[FOO]), true)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!root.join(FOO).exists());
+        assert!(!game.exists());
+
+        // Sem a confirmação (a instância sumiu com a pergunta aberta), a cópia fica no teste.
+        take_out_impl(&state, &cli, id, owned(&[BAR]), false)
+            .await
+            .unwrap();
+        assert!(!root.join(BAR).exists());
+        assert_eq!(fs::read_to_string(game.join(BAR)).unwrap(), "b = 1\n");
+    }
+
+    #[tokio::test]
+    async fn dono_2612_8_se_um_arquivo_falha_nada_sai_do_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        let before = (index(&root), Manifest::load(&dirs.state_dir).unwrap());
+        let unchanged = || {
+            assert!(root.join(FOO).exists() && root.join(BAR).exists());
+            let now = (index(&root), Manifest::load(&dirs.state_dir).unwrap());
+            assert_eq!(now, before);
+        };
+
+        // Uma config pessoal entre os pedidos.
+        let mut personal = personal_of(&state, id).unwrap();
+        personal.mark(BAR).unwrap();
+        take_out_impl(&state, &cli, id, owned(&[FOO, BAR]), false)
+            .await
+            .unwrap_err();
+        unchanged();
+        personal.unmark(BAR).unwrap();
+
+        // A cópia de um deles não tem como ser gravada no teste.
+        fs::remove_dir_all(dirs.game_dir.join("config/sub")).unwrap();
+        fs::write(dirs.game_dir.join("config/sub"), "").unwrap();
+        let error = take_out_impl(&state, &cli, id, owned(&[FOO, BAR]), false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.params["path"], BAR);
+        unchanged();
+        fs::remove_file(dirs.game_dir.join("config/sub")).unwrap();
+
+        // O packwiz não roda: a transação volta atrás, e o manifesto também.
+        let broken = test_packwiz(&state, dir.path().join("nao-existe"));
+        take_out_impl(&state, &broken, id, owned(&[FOO, BAR]), false)
+            .await
+            .unwrap_err();
+        unchanged();
+    }
+
+    #[tokio::test]
+    async fn dono_2612_8_trazer_varios_grava_todos_ou_nenhum() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = registered_pack(&state, dir.path(), &cli, 0).await;
+        let game = game_dir(&state, id);
+        fs::create_dir_all(game.join("config/sub")).unwrap();
+        fs::write(game.join(FOO), "a = 1\n").unwrap();
+        fs::write(game.join(BAR), [1, 0, 2]).unwrap();
+        fs::write(game.join("options.txt"), "fov:90\n").unwrap();
+
+        for wrong in ["options.txt", "config/nada.toml"] {
+            bring_many_impl(&state, &cli, id, owned(&[FOO, wrong]))
+                .await
+                .unwrap_err();
+            assert!(!root.join(FOO).exists(), "{wrong}");
+        }
+        let brought = bring_many_impl(&state, &cli, id, owned(&[FOO, BAR]))
+            .await
+            .unwrap();
+        assert_eq!(brought, 2);
+        assert_eq!(fs::read_to_string(root.join(FOO)).unwrap(), "a = 1\n");
+        assert_eq!(fs::read(root.join(BAR)).unwrap(), [1, 0, 2]);
+        assert!(index(&root).contains(FOO) && index(&root).contains(BAR));
+        // De novo, já iguais: nada a gravar.
+        assert_eq!(
+            bring_many_impl(&state, &cli, id, owned(&[FOO, BAR]))
+                .await
+                .unwrap(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn dono_2612_8_so_a_config_que_uma_versao_guarda_volta_pelo_historico() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        let both = || kept_in_versions_impl(&state, id, owned(&[FOO, BAR]));
+        // Sem repositório.
+        assert!(both().await.unwrap().is_empty());
+
+        let identity = Identity::for_pack("Autor", None);
+        let when = Moment::now_utc();
+        let repo = PackRepo::init(&root, InitialPoint::Created, &identity, when).unwrap();
+        fs::write(root.join(BAR), "b = 2\n").unwrap();
+        repo.save_version(&SaveVersion {
+            version: "1.0.0",
+            tag_message: "## 1.0.0\n",
+            identity: &identity,
+            when,
+            mark_final: false,
+        })
+        .unwrap();
+        fs::write(root.join(BAR), "b = 3\n").unwrap();
+        assert_eq!(both().await.unwrap(), [FOO]);
     }
 }

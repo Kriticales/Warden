@@ -22,9 +22,9 @@ use std::time::{Duration, SystemTime};
 use conformance_support::{TestPack, dirs, materialize_ok, sources, temp_dir};
 use warden_instance::{
     CaptureApplyRequest, CaptureChange, CaptureDecision, CaptureError, CaptureGroup,
-    CaptureResolution, CaptureStatus, InstanceDirs, MaterializeOptions, OnModified, Outcome,
-    PersonalConfigs, capture_after_exit, capture_after_exit_with, capture_texts, capture_view,
-    discard, finish_apply, load_capture, materialize, plan_apply, take_baseline,
+    CaptureResolution, CaptureStatus, InstanceDirs, Manifest, MaterializeOptions, OnModified,
+    Outcome, PersonalConfigs, capture_after_exit, capture_after_exit_with, capture_texts,
+    capture_view, discard, finish_apply, load_capture, materialize, plan_apply, take_baseline,
 };
 
 const OPTIONS: &str = "version:3465\nrenderDistance:12\nguiScale:0\nlang:en_us\nfullscreen:false\nkey_key.jump:key.keyboard.space\n";
@@ -836,6 +836,29 @@ async fn descartar_devolve_as_configs_do_pack_e_mantem_o_resto() {
         discard(&lab.instance, &lab.pack, "sessao-1"),
         Err(CaptureError::AlreadyResolved)
     ));
+}
+
+/// "Tirar do pack" entre o teste e o "Descartar" (ADR-0172): a config saiu do pack e do manifesto
+/// da instância, e a versão do teste é a única que resta.
+#[tokio::test]
+async fn descartar_nao_apaga_a_config_que_saiu_do_pack_depois_do_teste() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    let played = SODIUM.replace("DEFAULT", "FANCY");
+    lab.play_write("config/sodium-options.json", played.as_bytes());
+    lab.capture();
+
+    fs::remove_file(lab.pack.join("config/sodium-options.json")).unwrap();
+    let mut manifest = Manifest::load(&lab.instance.state_dir).unwrap();
+    manifest.files.remove("config/sodium-options.json").unwrap();
+    manifest.save_if_changed(&lab.instance.state_dir).unwrap();
+
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert!(restored.is_empty(), "apagou {restored:?} do teste");
+    assert_eq!(
+        fs::read_to_string(lab.game("config/sodium-options.json")).unwrap(),
+        played
+    );
 }
 
 #[tokio::test]
