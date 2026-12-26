@@ -716,6 +716,7 @@ mod tests {
                 origin_crash: None,
                 minecraft: "1.20.1".into(),
                 loader: None,
+                pack: None,
                 world: None,
                 search: Search::new(Universe::new(vec![item], &[], &[])),
                 rounds: Vec::new(),

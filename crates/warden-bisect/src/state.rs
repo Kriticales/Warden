@@ -5,6 +5,7 @@
 //! Gravado depois de **cada** rodada com [`atomic_write`] (que espera o antivírus soltar o arquivo
 //! e resiste à queda de energia): pausar e reabrir o app continua da rodada seguinte.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,38 @@ pub struct RoundInfo {
     pub server_failed: bool,
 }
 
+/// O pack que a busca abre: o que, se mudar entre uma rodada e outra, invalida as rodadas já
+/// feitas. As configs ficam de fora.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackPrint {
+    /// Versão do Minecraft.
+    pub minecraft: String,
+    /// Loader com a versão (`fabric 0.16.10`; `None` = vanilla).
+    pub loader: Option<String>,
+    /// Os mods do cliente: caminho do item no pack e SHA-256 do arquivo.
+    pub client: BTreeMap<String, String>,
+    /// Os do servidor local, quando a busca o usa.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub server: BTreeMap<String, String>,
+}
+
+impl PackPrint {
+    /// Se é o mesmo pack, sem contar os itens de `except` (os que a busca já tirou podem até ter
+    /// saído do pack).
+    #[must_use]
+    pub fn same_as(&self, other: &Self, except: &BTreeSet<&str>) -> bool {
+        let same = |a: &BTreeMap<String, String>, b: &BTreeMap<String, String>| {
+            let counts = |(path, _): &(&String, &String)| !except.contains(path.as_str());
+            a.iter().filter(counts).eq(b.iter().filter(counts))
+        };
+        self.minecraft == other.minecraft
+            && self.loader == other.loader
+            && same(&self.client, &other.client)
+            && same(&self.server, &other.server)
+    }
+}
+
 /// O estado inteiro de uma busca.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +103,9 @@ pub struct BisectState {
     pub minecraft: String,
     /// Loader do `pack.toml` (`neoforge`, `fabric`…; `None` = vanilla).
     pub loader: Option<String>,
+    /// O pack em que as rodadas foram feitas (`None` nas buscas de antes deste campo existir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackPrint>,
     /// O mundo de teste (pasta em `saves/` da instância de teste), copiado a cada rodada.
     pub world: Option<String>,
     /// O algoritmo.
@@ -184,6 +220,7 @@ mod tests {
             origin_crash: Some("abc".into()),
             minecraft: "1.21.1".into(),
             loader: Some("neoforge".into()),
+            pack: None,
             world: Some("mundo".into()),
             search: Search::new(Universe::new(items, &[], &[])),
             rounds: Vec::new(),
@@ -222,6 +259,56 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["b", "a"]
         );
+    }
+
+    #[test]
+    fn compara_o_pack_sem_o_que_a_busca_tirou() {
+        let mods = |list: &[(&str, &str)]| -> BTreeMap<String, String> {
+            list.iter()
+                .map(|&(path, hash)| (path.to_owned(), hash.to_owned()))
+                .collect()
+        };
+        let print = PackPrint {
+            minecraft: "1.21.1".into(),
+            loader: Some("neoforge 21.1.200".into()),
+            client: mods(&[("a", "1"), ("b", "2")]),
+            server: mods(&[("a", "1"), ("s", "3")]),
+        };
+        let none = BTreeSet::new();
+        assert!(print.same_as(&print, &none));
+        for changed in [
+            PackPrint {
+                minecraft: "1.21.4".into(),
+                ..print.clone()
+            },
+            PackPrint {
+                loader: Some("neoforge 21.1.201".into()),
+                ..print.clone()
+            },
+            PackPrint {
+                client: mods(&[("a", "1"), ("b", "9")]),
+                ..print.clone()
+            },
+            PackPrint {
+                client: mods(&[("a", "1"), ("b", "2"), ("c", "4")]),
+                ..print.clone()
+            },
+            PackPrint {
+                server: mods(&[("a", "1")]),
+                ..print.clone()
+            },
+        ] {
+            assert!(!print.same_as(&changed, &none), "{changed:?}");
+            assert!(!changed.same_as(&print, &none), "{changed:?}");
+        }
+        // `a` saiu da busca: pode ter saído do pack, mas `b` não.
+        let without_a = PackPrint {
+            client: mods(&[("b", "2")]),
+            server: mods(&[("s", "3")]),
+            ..print.clone()
+        };
+        assert!(print.same_as(&without_a, &BTreeSet::from(["a"])));
+        assert!(!print.same_as(&without_a, &BTreeSet::from(["b"])));
     }
 
     #[test]

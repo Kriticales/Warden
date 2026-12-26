@@ -43,6 +43,9 @@ pub enum BisectErrorCode {
     TestWorldFailed,
     /// A versão do Minecraft só entra no mundo pelo servidor local (D-13).
     NeedsServer,
+    /// Os mods, o Minecraft ou o loader do pack mudaram depois das rodadas já feitas: a busca
+    /// guardada não vale para o pack de agora.
+    PackChanged,
 }
 
 /// Erro da busca do culpado.
@@ -84,6 +87,9 @@ pub enum BisectError {
         /// Versão do jogo.
         minecraft: String,
     },
+    /// O pack mudou desde as rodadas já feitas.
+    #[error("o pack mudou desde as rodadas já feitas")]
+    PackChanged,
     /// Falha de disco.
     #[error("falha ao gravar ou ler {}", short(path))]
     Io {
@@ -128,6 +134,7 @@ impl DomainError for BisectError {
             Self::EulaNeeded => BisectErrorCode::EulaNeeded,
             Self::TestWorldFailed { .. } => BisectErrorCode::TestWorldFailed,
             Self::NeedsServer { .. } => BisectErrorCode::NeedsServer,
+            Self::PackChanged => BisectErrorCode::PackChanged,
             Self::Io { .. } => return DomainCode::Core(CoreErrorCode::Io),
             Self::Internal(_) => BisectErrorCode::Internal,
         })
@@ -184,6 +191,7 @@ mod tests {
             (BisectError::NoQuestion, BisectErrorCode::NoQuestion),
             (BisectError::NotResumable, BisectErrorCode::NotResumable),
             (BisectError::EulaNeeded, BisectErrorCode::EulaNeeded),
+            (BisectError::PackChanged, BisectErrorCode::PackChanged),
             (BisectError::Internal("x".into()), BisectErrorCode::Internal),
         ] {
             assert_eq!(error.code(), DomainCode::Domain(code));

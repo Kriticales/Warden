@@ -19,4 +19,6 @@ export const bisect: Record<BisectErrorCode, string> = {
     'O Warden não conseguiu criar o mundo de teste com o servidor do Minecraft {{minecraft}}. Confira a internet e tente de novo; os detalhes técnicos dizem o que falhou.',
   NEEDS_SERVER:
     'No Minecraft {{minecraft}} o jogo não entra sozinho num mundo: a busca precisa abrir um servidor neste computador. Aceite o servidor local no diálogo, use “Trava ao abrir o jogo” ou o modo em que você diz se aconteceu.',
+  PACK_CHANGED:
+    'Os mods, o Minecraft ou o loader deste pack mudaram depois das rodadas já feitas, e elas não valem para o pack de agora. Comece uma busca nova em “Encontrar o mod culpado…”, no menu ao lado do Testar.',
 };
