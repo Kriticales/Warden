@@ -266,6 +266,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | Index do packwiz | índice | index |
 | Chave de API | chave | token (exceto o do GitHub, que é "token") |
 | Nota que resume os problemas do pack (D4) | saúde do pack; faixas Ótimo, Bom, Atenção, Crítico | score, pontuação, health |
+| Tirar um aviso da nota de saúde e desfazer (ADR-0091) | Ignorar; Voltar a contar; "Ignorados por você" | silenciar, dispensar, esconder |
 | Bisseção automática (D4) | encontrar o mod culpado; busca do culpado; rodada | bisseção, bisect, busca binária |
 | Raio-x de mixins (D4) | o que este mod altera no jogo; "alteram o mesmo ponto do jogo" | mixin (na interface, fora da coluna técnica), conflito de mixin, "são incompatíveis" |
 | Sessão de perguntas com a IA (D4) | conversa | chat, sessão de IA |

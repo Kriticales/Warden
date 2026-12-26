@@ -433,9 +433,14 @@
         <div class="health__blocks" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="${i < on ? "on" : ""}"></i>`).join("")}</div>
         <p class="health__note">${o.note || "Resumo dos problemas conhecidos. Não garante que o pack funciona."}</p></div></div>`;
   }
-  // items: [pontos, categoria, texto, ação?, ignorado?]
+  // items: [pontos, categoria, texto, ação?, ignorado?, motivos?]; motivos: [texto, ação?], um por linha
+  const lossWhy = ([txt, act]) => `<span class="losses__what">${txt}</span>${act || ""}`;
   function healthLosses(items) {
-    return `<ul class="losses">${items.map(([pts, cat, txt, act, ign]) => `<li class="${ign ? "is-ignored" : ""}"><span class="losses__pts">${pts}</span><span class="losses__txt"><b>${cat}</b> ${txt}${ign ? ' <span class="t-3">(ignorado por você)</span>' : ""}</span>${act || "<span></span>"}</li>`).join("")}</ul>`;
+    return `<ul class="losses">${items.map(([pts, cat, txt, act, ign, whys]) => whys ? `<li class="has-whys"><span class="losses__pts">${pts}</span><div class="losses__txt"><b>${cat}</b> ${txt}<ul class="losses__whys">${whys.map((why) => `<li class="losses__why">${lossWhy(why)}</li>`).join("")}</ul></div></li>` : `<li class="${ign ? "is-ignored" : ""}"><span class="losses__pts">${pts}</span><span class="losses__txt"><b>${cat}</b> ${txt}${ign ? ' <span class="t-3">(ignorado por você)</span>' : ""}</span>${act || "<span></span>"}</li>`).join("")}</ul>`;
+  }
+  // Os motivos ignorados, num grupo recolhível. items: [pontos, texto]
+  function healthIgnored(items, o = {}) {
+    return `<details class="disclosure"${o.open ? " open" : ""}><summary>Ignorados por você (${items.length})</summary><ul class="losses">${items.map(([pts, txt]) => `<li class="is-ignored has-whys"><span class="losses__pts">${pts}</span><div class="losses__txt losses__why">${lossWhy([`<s>${txt}</s> <span class="t-3">(ignorado por você)</span>`, btn("Voltar a contar", { size: "sm", variant: "ghost" })])}</div></li>`).join("")}</ul></details>`;
   }
 
   // ---------- Busca do culpado ----------
@@ -955,6 +960,6 @@
       ${o.evidence ? `<p class="dup__ev">${icon("scan-search", "icon--sm")}<span><b>Como sabemos:</b> ${o.evidence}</span></p>` : ""}${fix}</li>`;
   }
 
-  window.W = { esc, attrs, id, icon, tile, tileSvg, brandMark, art, btn, testButton, input, textarea, select, omnibox, switchCtl, check, choice, segmented, memory, tag, source, side, badge, count, status, alert, issue, empty, toast, skeletonRows, progress, steps, consoleLines, consoleBox, diff, dialog, drawer, menu, meter, aiBlock, tlItem, topbar, statusbar, packHeader, sectionMenu, modRow, modTableHead, packRow, packTableHead, consoleGroups, healthBand, health, healthLosses, rounds, roundsLegend, suspects, chatMsg, toolCall, evidence, claim, proposal, blockChart, perfStrip, mixinRow, depGraph, sceneSvg, galleryStrip, discoverRow, cfgHits, cfgRow, scriptErrors, completions, SOURCES, SIDES,
+  window.W = { esc, attrs, id, icon, tile, tileSvg, brandMark, art, btn, testButton, input, textarea, select, omnibox, switchCtl, check, choice, segmented, memory, tag, source, side, badge, count, status, alert, issue, empty, toast, skeletonRows, progress, steps, consoleLines, consoleBox, diff, dialog, drawer, menu, meter, aiBlock, tlItem, topbar, statusbar, packHeader, sectionMenu, modRow, modTableHead, packRow, packTableHead, consoleGroups, healthBand, health, healthLosses, healthIgnored, rounds, roundsLegend, suspects, chatMsg, toolCall, evidence, claim, proposal, blockChart, perfStrip, mixinRow, depGraph, sceneSvg, galleryStrip, discoverRow, cfgHits, cfgRow, scriptErrors, completions, SOURCES, SIDES,
     verifyPanel, secStatus, maintTag, replacementRow, blockMeter, versionMatch, logSource, groupChip, groupPicker, noteBlock, versionChart, versionTable, fmtValue, dupMaterial, SEC, MAINT };
 })();

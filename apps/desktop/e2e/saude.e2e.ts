@@ -5,7 +5,8 @@
  * - Problemas mostra a nota no topo: o Sodium está como "Cliente e servidor", mas o Modrinth diz
  *   que só funciona no cliente (aviso, −3), e o pack nunca foi testado (−10): 87, Bom, com "O que
  *   tirou pontos" na ordem da tabela e o link para o item.
- * - "Ignorar neste pack" devolve os 3 pontos na hora (90, Ótimo) e a linha do aviso fica riscada.
+ * - "Ignorar neste pack" devolve os 3 pontos na hora (90, Ótimo) e o aviso vai, riscado, para
+ *   "Ignorados por você".
  * - Meus packs mostra a mesma nota e faixa na coluna Saúde (gravada em `packs.json`); um pack que
  *   nunca passou pelo diagnóstico mostra "Sem dados", e abrir a lista não roda o diagnóstico
  *   (CA-T02-05).
@@ -200,14 +201,15 @@ describe('Saúde do pack: Problemas e Meus packs (D-08; T14 e T02)', function ()
 
     // "O que tirou pontos" fica à vista no painel (esboço aprovado do bug-01).
     await expect(healthBlock().$('h3=O que tirou pontos')).toBeDisplayed();
-    const rows = healthBlock().$$('ul.losses > li');
+    const rows = healthBlock().$$('.health-panel__losses > ul.losses > li');
     await browser.waitUntil(async () => (await rows.length) === 2, {
       timeout: 10_000,
       timeoutMsg: '"O que tirou pontos" não mostrou as 2 linhas',
     });
     const texts = await rows.map((row) => row.getText());
     expect(texts[0]).toContain('−3');
-    expect(texts[0]).toContain('Problemas encontrados: 1 aviso: Sodium está no lado errado.');
+    expect(texts[0]).toContain('Problemas encontrados: 1 aviso');
+    expect(texts[0]).toContain('Sodium está no lado errado');
     expect(texts[1]).toContain('−10');
     expect(texts[1]).toContain('Último teste: o pack ainda não foi testado.');
     const link = healthBlock().$('a=Sodium está no lado errado');
@@ -216,14 +218,20 @@ describe('Saúde do pack: Problemas e Meus packs (D-08; T14 e T02)', function ()
     await screenshot('d08-01-saude-em-problemas');
   });
 
-  it('"Ignorar neste pack" devolve os pontos e a linha do aviso fica riscada', async () => {
+  it('"Ignorar neste pack" devolve os pontos e o aviso vai para "Ignorados por você"', async () => {
     await dismissToasts();
     const card = $('article*=Sodium está no lado errado');
     const ignore = card.$('button=Ignorar neste pack');
     await ignore.waitForClickable({ timeout: 30_000 });
     await ignore.click();
     await healthMeter('Saúde do pack: 90 de 100, Ótimo').waitForDisplayed({ timeout: 30_000 });
-    const ignored = healthBlock().$('ul.losses > li.is-ignored');
+    // Fora da lista do que tira pontos, num grupo que começa fechado.
+    await expect(
+      healthBlock().$$('.health-panel__losses > ul.losses > li'),
+    ).toBeElementsArrayOfSize(1);
+    const ignored = healthBlock().$('li.is-ignored');
+    await expect(ignored).not.toBeDisplayed();
+    await healthBlock().$('summary=Ignorados por você (1)').click();
     await ignored.waitForDisplayed({ timeout: 10_000 });
     await expect(ignored).toHaveText(expect.stringContaining('(ignorado por você)'));
     expect(await seriousViolationSummaries()).toEqual([]);
@@ -255,5 +263,56 @@ describe('Saúde do pack: Problemas e Meus packs (D-08; T14 e T02)', function ()
     expect(registry().packs?.find((pack) => pack.id === newId)?.health).toBeUndefined();
     expect(await seriousViolationSummaries()).toEqual([]);
     await screenshot('d08-03-coluna-saude');
+  });
+
+  it('CA-T14-33: Ignorar pelo cartão sobe a nota, vale na lista de achados e "Voltar a contar" desfaz', async () => {
+    await healthCell('Vale Saudável').waitForDisplayed({ timeout: 30_000 });
+    await dismissToasts();
+    await $('tr.packrow*=Vale Saudável').$('button.packrow__title').click();
+    await waitHeading('Mods');
+    await sectionLink('Problemas').click();
+    await waitHeading('Problemas');
+    // O aviso ficou ignorado no caso anterior: volta a contar pelo próprio cartão.
+    await healthMeter('Saúde do pack: 90 de 100, Ótimo').waitForDisplayed({ timeout: 60_000 });
+    const group = healthBlock().$('summary=Ignorados por você (1)');
+    await group.waitForClickable({ timeout: 10_000 });
+    await group.click();
+    const back = healthBlock().$('button=Voltar a contar');
+    await back.waitForClickable({ timeout: 10_000 });
+    await back.click();
+    await healthMeter('Saúde do pack: 87 de 100, Bom').waitForDisplayed({ timeout: 30_000 });
+    await expect(group).not.toBeExisting();
+    await expect($('article*=Sodium está no lado errado')).toBeDisplayed();
+
+    // Espera o aviso rápido antes de fechá-lo: ele sai logo depois da nota.
+    await $('.toast*=A saúde foi de 90 para 87.').waitForDisplayed({ timeout: 10_000 });
+    await dismissToasts();
+    const ignore = healthBlock().$('button=Ignorar');
+    await ignore.waitForClickable({ timeout: 10_000 });
+    await ignore.click();
+    await healthMeter('Saúde do pack: 90 de 100, Ótimo').waitForDisplayed({ timeout: 30_000 });
+    await $('.toast*=A saúde foi de 87 para 90.').waitForDisplayed({ timeout: 10_000 });
+    await expect($$('.toast')).toBeElementsArrayOfSize(1);
+    await group.waitForDisplayed({ timeout: 10_000 });
+    // O mesmo achado, ignorado também em "Achados antes do teste".
+    await expect($('article*=Sodium está no lado errado')).not.toBeExisting();
+    await expect($('.diag-findings')).toHaveText(
+      expect.stringContaining('1 aviso ignorado por você neste pack'),
+    );
+
+    // Nada passa da largura do cartão, com o grupo aberto.
+    await group.click();
+    await back.waitForDisplayed({ timeout: 10_000 });
+    const [content, visible] = await browser.execute(() => {
+      const card = document.querySelector('section.health-panel');
+      return [card?.scrollWidth ?? -1, card?.clientWidth ?? -2] as const;
+    });
+    expect(content).toBeLessThanOrEqual(visible);
+    expect(await seriousViolationSummaries()).toEqual([]);
+    await screenshot('d08-04-ignorar-pelo-cartao');
+
+    await dismissToasts();
+    await back.click();
+    await healthMeter('Saúde do pack: 87 de 100, Bom').waitForDisplayed({ timeout: 30_000 });
   });
 });

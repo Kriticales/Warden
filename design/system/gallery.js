@@ -387,8 +387,12 @@
       st("Ótimo (90 a 100)", W.health(97)), st("Bom (75 a 89)", W.health(88)), st("Atenção (50 a 74)", W.health(61)), st("Crítico (abaixo de 50)", W.health(33)), st("Sem dados", W.health(null, { note: "O pack ainda não foi verificado." })),
       st("Na tabela", `<div class="stack-2">${[97, 88, 61, 33].map((n) => W.health(n, { size: "sm" })).join("<br>")}</div>`),
     ], "gx-states--wide") +
-    `<h3>O que tirou pontos</h3><div style="max-width:760px">${W.healthLosses([["−30", "Problemas do pré-teste:", "2 erros."], ["−20", "Último teste:", "travou hoje às 14:40.", btn("Ver", { size: "sm", variant: "ghost" })], ["−3", "Problemas do pré-teste:", "1 aviso.", "", true]])}</div>` +
-    rules([["Explique cada ponto", "Toda linha diz a categoria, o motivo e leva ao problema."]], [["Prometer", "Nunca “o pack está saudável, pode publicar”. A nota resume o que se sabe."]]));
+    `<h3>O que tirou pontos</h3><p class="t-sm t-3">Um motivo por linha, com <b>Ignorar</b> nos avisos sobre os mods. À direita, na coluna de Problemas (340 px).</p><div style="display:flex;flex-wrap:wrap;gap:var(--space-6)">${[560, 308].map((w) => `<div style="width:${w}px;max-width:100%">${W.healthLosses([
+      ["−18", "Problemas encontrados:", "1 erro e 1 aviso", "", false, [[`<a class="link" href="#">Falta a Fabric API</a>`], [`<a class="link" href="#">Sodium está no lado errado</a>`, btn("Ignorar", { size: "sm", variant: "ghost" })]]],
+      ["−20", "Último teste:", "o último teste travou.", btn("Ver", { size: "sm", variant: "ghost" })],
+      ["−2", "Manutenção", "", "", false, [[`<a class="link" href="#">“spark” está sem versão nova há 22 meses</a>`, btn("Ignorar", { size: "sm", variant: "ghost" })]]],
+    ])}${W.healthIgnored([["−1", "Lithium e ModernFix alteram o mesmo ponto do jogo"]], { open: true })}</div>`).join("")}</div>` +
+    rules([["Explique cada ponto", "Toda linha diz a categoria, o motivo e leva ao problema."], ["Ignorar sem esconder", "O que foi ignorado sai da lista e fica em “Ignorados por você”, com os pontos que tiraria e Voltar a contar."]], [["Prometer", "Nunca “o pack está saudável, pode publicar”. A nota resume o que se sabe."]]));
 
   sec("rodadas", G, "Busca do culpado: rodadas e suspeitos",
     "Trilha de rodadas no lugar das 5 etapas quando a tela do teste está no modo Busca do culpado. Cada resultado tem um ícone de forma diferente (x, visto, menos, relógio, carregador, tracejado) e o nome completo para leitor de tela. A faixa de suspeitos mostra quanto do pack ainda pode ser o culpado.",

@@ -8,16 +8,26 @@
  * `packs.json`, por isso invalida a lista de Meus packs: a linha do pack nunca fica com outra
  * nota.
  */
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 
 import {
   commands,
   type DiagnosticsReport,
+  type HealthScore,
   type HealthSummary,
   type PackId,
 } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { unwrap } from '../../../lib/ipc/result';
+import { diagnosticsKeys } from '../api';
+import { crashesKeys } from '../crashes/api';
 
 export const healthKeys = {
   /** A nota de um pack (o resto da chave diz de que relatório e travamentos ela é). */
@@ -37,6 +47,24 @@ export function reportStamp(report: DiagnosticsReport | null | undefined): strin
   return `${String(report.checkedAtMs)}|${ignored.join('\n')}`;
 }
 
+/** A consulta da nota: a mesma na tela e na releitura depois de ignorar um motivo. */
+function packHealthQuery(
+  queryClient: QueryClient,
+  packId: PackId,
+  report: DiagnosticsReport | null | undefined,
+  crashesAt: number | undefined,
+) {
+  return queryOptions({
+    queryKey: [...healthKeys.pack(packId), reportStamp(report), crashesAt] as const,
+    queryFn: async () => {
+      const health = unwrap(await commands.healthGet(packId));
+      void queryClient.invalidateQueries({ queryKey: healthKeys.list });
+      return health;
+    },
+    staleTime: 0,
+  });
+}
+
 /**
  * A nota do pack agora (`null`: nunca verificado). `crashesAt` é a última leitura dos
  * travamentos (`undefined`: ainda lendo; a nota espera, para não calcular duas vezes).
@@ -48,16 +76,54 @@ export function usePackHealth(
 ) {
   const queryClient = useQueryClient();
   return useQuery({
-    queryKey: [...healthKeys.pack(packId), reportStamp(report), crashesAt] as const,
-    queryFn: async () => {
-      const health = unwrap(await commands.healthGet(packId));
-      void queryClient.invalidateQueries({ queryKey: healthKeys.list });
-      return health;
-    },
+    ...packHealthQuery(queryClient, packId, report, crashesAt),
     enabled: report !== undefined && crashesAt !== undefined,
-    staleTime: 0,
     // Relatório novo muda a chave: a nota anterior fica na tela até a nova chegar.
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * Ignora um motivo de "O que tirou pontos" neste pack (ou volta a contá-lo) e relê a nota, com as
+ * notas de antes e de depois. É o comando do "Ignorar neste pack" dos achados; a releitura é
+ * daqui porque "sem versão nova" não é achado: o relatório não muda, nem a chave da nota.
+ *
+ * Um de cada vez por pack (`scope`): o Desfazer do aviso rápido pode chegar durante outro clique.
+ */
+export function useIgnoreReason(packId: PackId) {
+  const queryClient = useQueryClient();
+  // Lido do cache na hora, e não da tela: o Desfazer funciona depois de sair de Problemas.
+  const query = (report: DiagnosticsReport | null | undefined) => {
+    const crashes = queryClient.getQueryState(crashesKeys.list(packId));
+    return packHealthQuery(
+      queryClient,
+      packId,
+      report,
+      crashes === undefined || crashes.status === 'pending' ? undefined : crashes.dataUpdatedAt,
+    );
+  };
+  return useMutation({
+    scope: { id: `saude-ignorar:${packId}` },
+    mutationFn: async ({
+      id,
+      ignored,
+    }: {
+      id: string;
+      ignored: boolean;
+    }): Promise<{ before: HealthScore | null; after: HealthScore | null }> => {
+      const reportKey = diagnosticsKeys.report(packId);
+      const shown = query(queryClient.getQueryData<DiagnosticsReport | null>(reportKey));
+      const before = queryClient.getQueryData(shown.queryKey) ?? null;
+      const report = unwrap(await commands.diagnosticsIgnore(packId, id, ignored));
+      const next = query(report);
+      // Uma leitura já em andamento pode ter começado antes da gravação.
+      await queryClient.cancelQueries({ queryKey: next.queryKey, exact: true });
+      queryClient.setQueryData<DiagnosticsReport | null>(reportKey, report);
+      // A gravação já deu certo: se a releitura falhar, o erro aparece no cartão, com "Tentar de
+      // novo", e o aviso rápido sai sem as notas.
+      const after = await queryClient.query(next).catch(() => null);
+      return { before, after };
+    },
   });
 }
 

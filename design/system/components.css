@@ -1057,14 +1057,21 @@ button.packrow__title:hover { text-decoration: underline; text-underline-offset:
 .health__note { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-3); }
 .health--sm { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-sm); }
 .health--sm .health__num { min-width: 26px; font-family: var(--font-mono); font-weight: var(--font-weight-semibold); }
-/* O que tirou pontos */
+/* O que tirou pontos. `.has-whys`: os motivos vêm um por linha (`.losses__whys`), cada um com a sua
+   ação; o botão que não cabe ao lado do texto desce para baixo dele. A margem
+   negativa desconta o respiro do botão, para o rótulo alinhar com o texto. */
 .losses { display: grid; gap: 0; font-size: var(--text-sm); }
-.losses li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: var(--border-thin) solid var(--color-border); }
-.losses li:last-child { border-bottom: 0; }
+.losses > li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: var(--border-thin) solid var(--color-border); }
+.losses > li:last-child { border-bottom: 0; }
 .losses__pts { font-family: var(--font-mono); font-weight: var(--font-weight-semibold); color: var(--color-danger-text); text-align: right; }
 .losses__txt { color: var(--color-text-2); }
 .losses__txt b { color: var(--color-text); }
-.losses .is-ignored .losses__pts, .losses .is-ignored .losses__txt b { color: var(--color-text-3); text-decoration: line-through; }
+.losses .is-ignored .losses__pts, .losses .is-ignored .losses__txt b, .losses .is-ignored s { color: var(--color-text-3); text-decoration: line-through; }
+.losses > .has-whys { grid-template-columns: 48px minmax(0, 1fr); align-items: baseline; }
+.losses__whys { display: grid; gap: var(--space-1); margin: var(--space-1) 0 0; }
+.losses__why { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.losses__what { flex: 1 1 148px; min-width: 0; overflow-wrap: anywhere; }
+.losses__why .btn { flex: none; margin-left: calc(-1 * var(--space-3)); }
 /* Saúde no painel da coluna (Problemas): 20 blocos que ocupam a largura */
 .health__blocks--fill { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); }
 .health__blocks--fill i { width: auto; }

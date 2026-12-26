@@ -1,7 +1,8 @@
 /**
  * Saúde do pack na coluna da direita da seção Problemas (SPEC T14 item 1; ROADMAP D-08;
  * ADR-0034; esboço aprovado do bug-01, "Separadas"): a nota de 0 a 100 em fonte pixel, a faixa,
- * a barra de 20 blocos, "O que tirou pontos" com os links e o texto fixo, calculada
+ * a barra de 20 blocos, "O que tirou pontos" com os links e **Ignorar**, os ignorados e o texto
+ * fixo, calculada
  * com o último relatório, os testes gravados e o último "Verificar atualizações". Bloco
  * registrado em `problems-blocks.ts` (ordem 100, coluna `side`).
  *
@@ -21,8 +22,8 @@ import { useCrashes } from '../crashes/api';
 import type { ProblemsBlockProps } from '../problems-blocks';
 import { formatAgo } from '../text';
 import { usePackHealth } from './api';
-import { HealthLosses } from './HealthLosses';
 import { HealthMeter } from './HealthMeter';
+import { HealthReasons } from './HealthReasons';
 import './health.css';
 
 export function HealthBlock({ packId, report }: ProblemsBlockProps) {
@@ -63,22 +64,15 @@ export function HealthBlock({ packId, report }: ProblemsBlockProps) {
     content = (
       <>
         <HealthMeter value={data} size="lg" note={null} />
-        <div className="health-panel__losses">
-          <h3 className="panel__subtitle">{t('tirouPontos')}</h3>
-          {data.lines.length > 0 ? (
-            <HealthLosses
-              lines={data.lines}
-              context={{
-                packId,
-                findings,
-                crashes: groups,
-                recentSessions: data.recentSessions,
-              }}
-            />
-          ) : (
-            <p className="t-sm t-3">{t('nadaTirou')}</p>
-          )}
-        </div>
+        <HealthReasons
+          lines={data.lines}
+          context={{
+            packId,
+            findings,
+            crashes: groups,
+            recentSessions: data.recentSessions,
+          }}
+        />
         <p className="t-xs t-3">{t('aviso')}</p>
         <details className="disclosure">
           <summary>{t('comoCalcula')}</summary>

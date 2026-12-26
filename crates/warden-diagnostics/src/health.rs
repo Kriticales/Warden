@@ -1,17 +1,17 @@
 //! Nota de saúde do pack (D-08; SPEC T14 "Saúde do pack"; ADR-0034; R5A §6.2; decisão D24).
 //!
 //! [`score`] é uma função pura: recebe o que o Warden já sabe do pack ([`HealthInput`]: os
-//! achados do último relatório com a marca "ignorado por você", as sessões de teste gravadas, o
-//! resumo do pack agora e as datas das versões mais novas) e devolve a nota de 0 a 100, a faixa e
-//! "O que tirou pontos" ([`HealthLine`]), uma linha por categoria na ordem da tabela da SPEC
-//! ([`HealthCategory::ORDER`]). Os pesos, os tetos e os limites vêm de
+//! achados do último relatório com a marca "ignorado por você", os ids ignorados no pack, as
+//! sessões de teste gravadas, o resumo do pack agora e as datas das versões mais novas) e devolve
+//! a nota de 0 a 100, a faixa e "O que tirou pontos" ([`HealthLine`]), uma linha por categoria na
+//! ordem da tabela da SPEC ([`HealthCategory::ORDER`]). Os pesos, os tetos e os limites vêm de
 //! `data/health-score.toml` ([`weights`]).
 //!
 //! Regras que valem sempre (testes de propriedade):
 //! - a nota fica entre 0 e 100;
 //! - um achado a mais nunca aumenta a nota, e um a menos nunca a diminui;
-//! - um achado ignorado não tira pontos e aparece numa linha à parte, marcada
-//!   ([`HealthLine::ignored`]), com os pontos que tiraria.
+//! - um motivo ignorado (achado ou "sem versão nova") não tira pontos e aparece numa linha à
+//!   parte, marcada ([`HealthLine::ignored`]), com os pontos que tiraria; desfazer devolve a nota.
 //!
 //! Cada achado conta numa categoria só: o aviso de mixin (`W_MIXIN_OVERLAP`) em "Mods que
 //! alteram o mesmo ponto do jogo", o download bloqueado da CurseForge em "Download pelos
@@ -34,6 +34,10 @@ const DOWNLOAD_BLOCKED_RULE: &str = "W_DOWNLOAD_BLOCKED";
 const PRERELEASE_RULE: &str = "I_PRERELEASE";
 /// Mod obsoleto (lista curada) ou projeto arquivado (campo `status` da API).
 const OBSOLETE_RULE: &str = "W_OBSOLETE";
+/// Começo do id de ignorar de "sem versão nova" ([`no_new_version_id`]). Não é achado: a letra `H`
+/// (de *health*) nunca é o começo de um código de regra ([`crate::model::RuleCode`]), e o id não
+/// se confunde com o de um achado na lista do pack.
+const NO_NEW_VERSION_ID: &str = "H_NO_NEW_VERSION";
 /// Campo da API que marca o projeto arquivado.
 const ARCHIVED_FIELD: &str = "status";
 /// Um mês médio, em milissegundos (365,25 / 12 dias).
@@ -349,8 +353,18 @@ pub struct HealthInput {
     pub current_tree: Option<String>,
     /// As versões mais novas conhecidas (do último "Verificar atualizações").
     pub releases: Vec<LatestRelease>,
+    /// Os ids que o usuário mandou ignorar neste pack (a lista de `.warden/project.toml`). Vale
+    /// para os motivos que não são achados; o achado traz a sua marca ([`HealthFinding::ignored`]).
+    pub ignored: BTreeSet<String>,
     /// Agora, em milissegundos desde 1970.
     pub now_ms: u64,
+}
+
+/// O id que ignora "sem versão nova" de um item, gravado na mesma lista dos achados. Só o caminho
+/// conta: quem ignorou o mod não é avisado de novo a cada mês que passa.
+#[must_use]
+pub fn no_new_version_id(item: &str) -> String {
+    format!("{NO_NEW_VERSION_ID}|{item}")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,13 +471,15 @@ pub enum HealthReason {
     /// Mod sem versão nova há meses.
     #[serde(rename_all = "camelCase")]
     NoNewVersion {
+        /// O id que ignora este motivo ([`no_new_version_id`]).
+        ignore_id: String,
         /// O item (caminho no pack).
         item: String,
         /// Nome do item.
         name: String,
         /// Meses desde a versão mais nova.
         months: u32,
-        /// Pontos que tira.
+        /// Pontos que tira (ou tiraria, se ignorado).
         points: u32,
     },
     /// O último teste.
@@ -600,7 +616,18 @@ pub fn score(input: &HealthInput, weights: &Weights) -> HealthScore {
             counted[slot(category)].push(reason);
         }
     }
-    counted[slot(HealthCategory::Maintenance)].extend(no_new_version(input, weights));
+    for reason in no_new_version(input, weights) {
+        let ignored_here = matches!(
+            &reason,
+            HealthReason::NoNewVersion { ignore_id, .. } if input.ignored.contains(ignore_id)
+        );
+        let lines = if ignored_here {
+            &mut ignored
+        } else {
+            &mut counted
+        };
+        lines[slot(HealthCategory::Maintenance)].push(reason);
+    }
 
     let mut sessions: Vec<&HealthSession> = input.sessions.iter().collect();
     sessions.sort_by(|a, b| session_order(b.started_at_ms, &b.id, a.started_at_ms, &a.id));
@@ -685,6 +712,7 @@ fn no_new_version(input: &HealthInput, weights: &Weights) -> Vec<HealthReason> {
         .filter_map(|release| {
             let elapsed = input.now_ms.checked_sub(release.published_ms)?;
             (elapsed > limit).then(|| HealthReason::NoNewVersion {
+                ignore_id: no_new_version_id(&release.item),
                 item: release.item.clone(),
                 name: release.name.clone(),
                 months: u32::try_from(elapsed / MONTH_MS).unwrap_or(u32::MAX),
@@ -888,6 +916,7 @@ mod tests {
             ],
             current_tree: Some("sha256:agora".into()),
             releases: Vec::new(),
+            ignored: BTreeSet::new(),
             now_ms: 10_000,
         }
     }
@@ -1168,6 +1197,7 @@ mod tests {
                     published_ms: now - 18 * MONTH_MS,
                 },
             ],
+            ignored: BTreeSet::new(),
             now_ms: now,
         };
         let health = score(&input, w);
@@ -1178,6 +1208,7 @@ mod tests {
         assert_eq!(maintenance.category, HealthCategory::Maintenance);
         assert_eq!(maintenance.points, 6);
         assert!(maintenance.reasons.contains(&HealthReason::NoNewVersion {
+            ignore_id: "H_NO_NEW_VERSION|mods/velho.pw.toml".into(),
             item: "mods/velho.pw.toml".into(),
             name: "Velho".into(),
             months: 19,
@@ -1242,6 +1273,59 @@ mod tests {
             json,
             serde_json::json!({"kind":"slowLoad","session":"s","loadedMs":1,"goodSession":"g","goodMs":2,"points":3})
         );
+    }
+
+    /// Um mod sem versão nova, com o id dele ignorado ou não.
+    fn stale_mod(ignored: &[&str]) -> HealthInput {
+        HealthInput {
+            findings: vec![HealthFinding {
+                ignored: true,
+                ..finding("beta", PRERELEASE_RULE, Severity::Info)
+            }],
+            sessions: vec![session("s", 1, SessionEnd::ClosedNormally, None)],
+            current_tree: Some("sha256:agora".into()),
+            releases: vec![LatestRelease {
+                item: "mods/spark.pw.toml".into(),
+                name: "spark".into(),
+                published_ms: 0,
+            }],
+            ignored: ignored.iter().map(|id| (*id).to_owned()).collect(),
+            now_ms: 22 * MONTH_MS,
+        }
+    }
+
+    #[test]
+    fn sem_versao_nova_ignorado_nao_tira_pontos_e_vai_para_a_linha_dos_ignorados() {
+        let w = weights().unwrap();
+        // O id de outro item não vale para este.
+        assert_eq!(
+            score(&stale_mod(&["H_NO_NEW_VERSION|mods/outro.pw.toml"]), w).score,
+            98
+        );
+        let health = score(&stale_mod(&["H_NO_NEW_VERSION|mods/spark.pw.toml"]), w);
+        assert_eq!(health.score, 100);
+        // Uma linha só, com o achado ignorado da categoria e o que os dois tirariam.
+        let [line] = &health.lines[..] else {
+            panic!("{:?}", health.lines);
+        };
+        assert_eq!(
+            (line.category, line.ignored, line.points, line.raw_points),
+            (HealthCategory::Maintenance, true, 0, 4)
+        );
+        assert!(matches!(
+            &line.reasons[..],
+            [
+                HealthReason::Finding { .. },
+                HealthReason::NoNewVersion { ignore_id, months: 22, points: 2, .. }
+            ] if ignore_id == "H_NO_NEW_VERSION|mods/spark.pw.toml"
+        ));
+    }
+
+    /// Um código de regra nunca começa com `H_`: o id não se confunde com o de um achado.
+    #[test]
+    fn id_de_sem_versao_nova_nunca_e_de_um_achado() {
+        assert_eq!(RuleCode::parse(NO_NEW_VERSION_ID), None);
+        assert!(no_new_version_id("mods/a.pw.toml").starts_with("H_"));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1340,6 +1424,7 @@ mod tests {
                         published_ms,
                     })
                     .collect(),
+                ignored: BTreeSet::new(),
                 now_ms: 60 * MONTH_MS,
             })
     }
@@ -1423,6 +1508,35 @@ mod tests {
                 published_ms: published,
             });
             prop_assert!(score(&more, w).score <= before);
+        }
+
+        /// Ignorar "sem versão nova" nunca diminui a nota, o motivo troca de linha com os mesmos
+        /// pontos, e desfazer devolve exatamente a nota anterior.
+        #[test]
+        fn sem_versao_nova_ignorado_e_desfeito(input in any_input(), index in any::<prop::sample::Index>()) {
+            let w = weights().unwrap();
+            prop_assume!(!input.releases.is_empty());
+            let id = no_new_version_id(&input.releases[index.index(input.releases.len())].item);
+            let points = |health: &HealthScore, want_ignored: bool| health
+                .lines
+                .iter()
+                .filter(|line| line.ignored == want_ignored)
+                .flat_map(|line| &line.reasons)
+                .find_map(|reason| match reason {
+                    HealthReason::NoNewVersion { ignore_id, points, .. } if *ignore_id == id => {
+                        Some(*points)
+                    }
+                    _ => None,
+                });
+            let before = score(&input, w);
+            let mut changed = input.clone();
+            changed.ignored.insert(id.clone());
+            let health = score(&changed, w);
+            prop_assert!(health.score >= before.score);
+            prop_assert_eq!(points(&health, false), None);
+            prop_assert_eq!(points(&health, true), points(&before, false));
+            changed.ignored.remove(&id);
+            prop_assert_eq!(score(&changed, w), before);
         }
     }
 }

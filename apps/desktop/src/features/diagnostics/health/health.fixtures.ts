@@ -18,6 +18,18 @@ export function finding(
   return { kind: 'finding', findingId, rule, severity, risk, item, points };
 }
 
+/** Mod sem versão nova há meses. */
+export function noNewVersion(item: string, name: string, months: number): HealthReason {
+  return {
+    kind: 'noNewVersion',
+    ignoreId: `H_NO_NEW_VERSION|${item}`,
+    item,
+    name,
+    months,
+    points: 2,
+  };
+}
+
 export function line(
   category: HealthLine['category'],
   reasons: HealthReason[],

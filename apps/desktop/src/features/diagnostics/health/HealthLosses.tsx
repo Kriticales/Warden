@@ -1,12 +1,16 @@
 /**
- * "O que tirou pontos" (`healthLosses()` do design system; SPEC T14): uma linha por categoria,
- * na ordem da tabela, com os pontos, o que aconteceu e o link para o problema, o mod ou o teste.
- * A linha dos itens ignorados vem riscada, com "(ignorado por você)", e não tira pontos.
+ * "O que tirou pontos" (`healthLosses()` do design system; SPEC T14): um bloco por categoria, na
+ * ordem da tabela, com os pontos. Nas categorias dos achados e da manutenção, um motivo por
+ * linha, com o link para o item e o botão **Ignorar** nos ignoráveis (`ignore.ts`); nas dos
+ * testes, uma frase com o link para o teste. Os ignorados (`IgnoredLosses`) vêm riscados, com
+ * "(ignorado por você)", os pontos que tirariam e **Voltar a contar**.
  */
 import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Button } from '../../../components/ui/button';
+import { Tooltip } from '../../../components/ui/tooltip';
 import type {
   CrashGroupView,
   HealthLine,
@@ -17,6 +21,7 @@ import type {
 import { formatDuration, formatMemory } from '../../test/text';
 import { crashTitle } from '../crashes/text';
 import { findingTitle } from '../text';
+import { canIgnore, ignoreIdOf } from './ignore';
 
 /** O que a tela já leu e as linhas citam. */
 export interface LossesContext {
@@ -29,28 +34,90 @@ export interface LossesContext {
   recentSessions: number;
 }
 
-type FindingReason = Extract<HealthReason, { kind: 'finding' }>;
+/** O motivo de um botão: o id na lista de ignorados do pack e a categoria dele. */
+export interface IgnoreTarget {
+  id: string;
+  category: HealthLine['category'];
+}
 
-export function HealthLosses({ lines, context }: { lines: HealthLine[]; context: LossesContext }) {
+export interface IgnoreActions {
+  /** O id cujo comando está rodando: até ele terminar, nenhum outro botão responde. */
+  busyId: string | null;
+  onChange: (target: IgnoreTarget, ignored: boolean) => void;
+}
+
+type FindingReason = Extract<HealthReason, { kind: 'finding' }>;
+type Translate = ReturnType<typeof useTranslation<'saude'>>['t'];
+
+export function HealthLosses({
+  lines,
+  context,
+  actions,
+}: {
+  lines: HealthLine[];
+  context: LossesContext;
+  actions: IgnoreActions;
+}) {
   const { t } = useTranslation('saude');
   return (
     <ul className="losses">
       {lines.map((line) => {
-        const capped = !line.ignored && line.rawPoints > line.points;
-        const points = line.ignored ? line.rawPoints : line.points;
+        const name = t(`categoria.${line.category}`);
+        const limit =
+          line.rawPoints > line.points ? <span className="t-3"> {t('limite')}</span> : null;
+        const byTests =
+          line.category === 'lastTest' ||
+          line.category === 'crashes' ||
+          line.category === 'performance';
+        if (byTests) {
+          return (
+            <li key={line.category}>
+              <Points value={line.points} />
+              <span className="losses__txt">
+                <b>{t('comResumo', { categoria: name })}</b>{' '}
+                <SessionReasons line={line} context={context} />
+                {limit}
+              </span>
+            </li>
+          );
+        }
+        const summary = summaryOf(line, t);
         return (
-          <li
-            key={`${line.category}:${String(line.ignored)}`}
-            className={line.ignored ? 'is-ignored' : undefined}
-          >
-            <span className="losses__pts" aria-label={t('pontosRotulo', { pontos: points })}>
-              {t('pontos', { pontos: points })}
-            </span>
-            <span className="losses__txt">
-              <b>{t(`categoria.${line.category}`)}</b> <LineText line={line} context={context} />
-              {capped ? <span className="t-3"> {t('limite')}</span> : null}
-              {line.ignored ? <span className="t-3"> {t('ignorado')}</span> : null}
-            </span>
+          <li key={line.category} className="has-whys">
+            <Points value={line.points} />
+            <div className="losses__txt">
+              <b>{summary === '' ? name : t('comResumo', { categoria: name })}</b> {summary}
+              {limit}
+              <ul className="losses__whys">
+                {line.reasons.map((reason) => {
+                  const id = canIgnore(reason) ? ignoreIdOf(reason) : null;
+                  const text = reasonText(reason, line.category, context, t);
+                  return (
+                    <li key={reasonKey(reason)} className="losses__why">
+                      <span className="losses__what">
+                        <ItemLink packId={context.packId} path={text.item} label={text.short} />
+                      </span>
+                      {id !== null ? (
+                        <Tooltip content={t('ignorar.dica')}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-ignorar={id}
+                            aria-label={t('ignorar.rotulo', { motivo: text.full })}
+                            {...busyProps(actions, id)}
+                            onClick={() => {
+                              actions.onChange({ id, category: line.category }, true);
+                            }}
+                          >
+                            {t('ignorar.botao')}
+                          </Button>
+                        </Tooltip>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </li>
         );
       })}
@@ -58,76 +125,134 @@ export function HealthLosses({ lines, context }: { lines: HealthLine[]; context:
   );
 }
 
-function LineText({ line, context }: { line: HealthLine; context: LossesContext }) {
+/** Os motivos ignorados, um por linha. `id` nulo: sem botão (nenhum motivo assim é ignorado hoje). */
+export function IgnoredLosses({
+  items,
+  context,
+  actions,
+}: {
+  items: { reason: HealthReason; category: HealthLine['category']; id: string | null }[];
+  context: LossesContext;
+  actions: IgnoreActions;
+}) {
   const { t } = useTranslation('saude');
+  return (
+    <ul className="losses">
+      {items.map(({ reason, category, id }) => {
+        const text = reasonText(reason, category, context, t);
+        return (
+          <li key={reasonKey(reason)} className="is-ignored has-whys">
+            <Points value={reason.points} />
+            <div className="losses__txt losses__why">
+              <span className="losses__what">
+                <s>
+                  <ItemLink packId={context.packId} path={text.item} label={text.full} />
+                </s>{' '}
+                <span className="t-3">{t('ignorado')}</span>
+              </span>
+              {id !== null ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-voltar={id}
+                  aria-label={t('ignorar.voltarRotulo', { motivo: text.full })}
+                  {...busyProps(actions, id)}
+                  onClick={() => {
+                    actions.onChange({ id, category }, false);
+                  }}
+                >
+                  {t('ignorar.voltar')}
+                </Button>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * Ocupado sem `disabled`: um botão desabilitado perde o foco do teclado antes de a nota nova
+ * chegar. O clique durante a espera é recusado em `onChange`.
+ */
+function busyProps({ busyId }: IgnoreActions, id: string) {
+  return busyId === null ? {} : { 'aria-disabled': true, 'aria-busy': busyId === id };
+}
+
+function Points({ value }: { value: number }) {
+  const { t } = useTranslation('saude');
+  return (
+    <span className="losses__pts" aria-label={t('pontosRotulo', { pontos: value })}>
+      {t('pontos', { pontos: value })}
+    </span>
+  );
+}
+
+/** O resumo ao lado do nome da categoria (vazio em Manutenção: as linhas já dizem tudo). */
+function summaryOf(line: HealthLine, t: Translate): string {
   const findings = line.reasons.filter(
     (reason): reason is FindingReason => reason.kind === 'finding',
   );
+  const parts: string[] = [];
   switch (line.category) {
     case 'problems': {
       const errors = findings.filter((reason) => reason.severity === 'error').length;
       const warnings = findings.length - errors;
-      const parts: string[] = [];
       if (errors > 0) parts.push(t('erros', { count: errors }));
       if (warnings > 0) parts.push(t('avisos', { count: warnings }));
-      return (
-        <>
-          {joinParts(parts, t)}
-          {': '}
-          <FindingLinks reasons={findings} context={context} />.
-        </>
-      );
+      return joinParts(parts, t);
     }
     case 'mixins': {
       const high = findings.filter((reason) => reason.risk === 'high').length;
       const medium = findings.length - high;
-      const parts: string[] = [];
       if (high > 0) parts.push(t('riscoAlto', { count: high }));
       if (medium > 0) parts.push(t('riscoMedio', { count: medium }));
-      return (
-        <>
-          {joinParts(parts, t)}
-          {': '}
-          <FindingLinks reasons={findings} context={context} />.
-        </>
-      );
+      return joinParts(parts, t);
     }
     case 'download':
-      return (
-        <>
-          {t('download', { count: findings.length })}{' '}
-          <Joined
-            items={findings.map((reason) => (
-              <ItemLink
-                key={reason.findingId}
-                packId={context.packId}
-                path={reason.item}
-                label={t('nomeEntreAspas', { nome: itemName(reason, context) ?? t('achado') })}
-              />
-            ))}
-          />
-        </>
-      );
+      return t('download', { count: findings.length });
     case 'maintenance':
-      return (
-        <>
-          <Joined
-            items={line.reasons.map((reason) => (
-              <MaintenanceEntry key={reasonKey(reason)} reason={reason} context={context} />
-            ))}
-          />
-          .
-        </>
-      );
     case 'lastTest':
     case 'crashes':
     case 'performance':
-      return <SessionReasons line={line} context={context} />;
+      return '';
   }
 }
 
+/**
+ * O texto de um motivo que não vem dos testes: o da linha (`short`), o que se entende fora do
+ * bloco da categoria (`full`: o grupo dos ignorados e o nome do botão) e o item do link.
+ */
+function reasonText(
+  reason: HealthReason,
+  category: HealthLine['category'],
+  context: LossesContext,
+  t: Translate,
+): { short: string; full: string; item: string | null } {
+  if (reason.kind === 'noNewVersion') {
+    const text = t('semVersaoNova', { nome: reason.name, meses: reason.months });
+    return { short: text, full: text, item: reason.item };
+  }
+  if (reason.kind !== 'finding') return { short: '', full: '', item: null };
+  const nome = itemName(reason, context) ?? t('achado');
+  const both = (text: string) => ({ short: text, full: text, item: reason.item });
+  if (category === 'download') {
+    return {
+      short: t('nomeEntreAspas', { nome }),
+      full: t('baixarAMao', { nome }),
+      item: reason.item,
+    };
+  }
+  if (category === 'maintenance') {
+    return both(t(reason.rule === 'I_PRERELEASE' ? 'alfaOuBeta' : 'arquivado', { nome }));
+  }
+  const entry = context.findings.get(reason.findingId);
+  return both(entry ? findingTitle(entry) : t('achado'));
+}
+
 /** "2 erros e 1 aviso". */
-function joinParts(parts: string[], t: ReturnType<typeof useTranslation<'saude'>>['t']): string {
+function joinParts(parts: string[], t: Translate): string {
   const [first, second] = parts;
   if (first === undefined) return '';
   return second === undefined ? first : t('e', { a: first, b: second });
@@ -153,7 +278,7 @@ function reasonKey(reason: HealthReason): string {
     case 'finding':
       return reason.findingId;
     case 'noNewVersion':
-      return `nova:${reason.item}`;
+      return reason.ignoreId;
     case 'crash':
       return `crash:${reason.signature}`;
     case 'lastTest':
@@ -170,26 +295,6 @@ function itemName(reason: FindingReason, context: LossesContext): string | null 
   if (item) return item.name;
   const file = reason.item?.split('/').pop();
   return file ? file.replace(/\.pw\.toml$/, '') : null;
-}
-
-/** Os títulos dos achados, cada um com o link para o item (quando ele está no pack). */
-function FindingLinks({ reasons, context }: { reasons: FindingReason[]; context: LossesContext }) {
-  const { t } = useTranslation('saude');
-  return (
-    <Joined
-      items={reasons.map((reason) => {
-        const entry = context.findings.get(reason.findingId);
-        return (
-          <ItemLink
-            key={reason.findingId}
-            packId={context.packId}
-            path={reason.item}
-            label={entry ? findingTitle(entry) : t('achado')}
-          />
-        );
-      })}
-    />
-  );
 }
 
 /** Link para o item na lista de Mods (texto simples quando o item não está no pack). */
@@ -221,28 +326,6 @@ function SessionLink({
     >
       {children}
     </Link>
-  );
-}
-
-function MaintenanceEntry({ reason, context }: { reason: HealthReason; context: LossesContext }) {
-  const { t } = useTranslation('saude');
-  if (reason.kind === 'noNewVersion') {
-    return (
-      <ItemLink
-        packId={context.packId}
-        path={reason.item}
-        label={t('semVersaoNova', { nome: reason.name, meses: reason.months })}
-      />
-    );
-  }
-  if (reason.kind !== 'finding') return null;
-  const nome = itemName(reason, context) ?? t('achado');
-  return (
-    <ItemLink
-      packId={context.packId}
-      path={reason.item}
-      label={reason.rule === 'I_PRERELEASE' ? t('alfaOuBeta', { nome }) : t('arquivado', { nome })}
-    />
   );
 }
 

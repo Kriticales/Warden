@@ -4496,13 +4496,15 @@ item: string | null;
 points: number } | 
 /**  Mod sem versão nova há meses. */
 { kind: "noNewVersion"; 
+/**  O id que ignora este motivo ([`no_new_version_id`]). */
+ignoreId: string; 
 /**  O item (caminho no pack). */
 item: string; 
 /**  Nome do item. */
 name: string; 
 /**  Meses desde a versão mais nova. */
 months: number; 
-/**  Pontos que tira. */
+/**  Pontos que tira (ou tiraria, se ignorado). */
 points: number } | 
 /**  O último teste. */
 { kind: "lastTest"; 

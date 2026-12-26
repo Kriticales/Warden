@@ -279,7 +279,7 @@ Na galeria, grupo “Funções avançadas (D4)”. Mesmas regras de sempre: só 
 
 | Componente | Quando usar | Estados mostrados | Evite |
 |---|---|---|---|
-| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena: a nota e a faixa num selo) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com item ignorado riscado | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
+| **Saúde do pack** (`health`, `healthLosses`) | Topo de Problemas (grande) e coluna Saúde de Meus packs (pequena: a nota e a faixa num selo) | Ótimo, Bom, Atenção, Crítico, sem dados; “O que tirou pontos” com um motivo por linha e **Ignorar** (botão fantasma pequeno, sempre à vista) nos ignoráveis; “Ignorados por você (N)” recolhido embaixo, com o texto riscado e **Voltar a contar** | Chamar de “pack saudável” ou usar como promessa; esconder de onde vieram os pontos |
 | **Rodadas da busca** (`rounds`, `suspects`) | No lugar das 5 etapas, quando a tela do teste está buscando o culpado | travou igual, passou, travou diferente (não conta), tempo esgotado, em andamento, pausada, esperando você, ainda não | Resultado só na cor; barra de progresso de 0 a 100% (o número de rodadas é estimado) |
 | **Mensagem de conversa** (`chatMsg`) | Conversa com a IA | sua, da IA | Balões arredondados de app de mensagem |
 | **Bloco “Enviado à IA”** (`toolCall`) | Cada consulta da IA, com o texto exato | recolhido, aberto, em andamento, erro; variante “Enviado ao GitHub” | Resumir o que foi enviado em vez de mostrar |

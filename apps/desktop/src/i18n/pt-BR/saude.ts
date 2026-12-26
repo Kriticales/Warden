@@ -31,16 +31,35 @@ export const saude = {
   pontosRotulo: 'menos {{pontos}} pontos',
   limite: '(o limite desta categoria)',
   ignorado: '(ignorado por você)',
+  /** O grupo recolhido do que foi ignorado, embaixo de "O que tirou pontos". */
+  ignorados: 'Ignorados por você ({{count}})',
+  ignorar: {
+    botao: 'Ignorar',
+    dica: 'Deixa de tirar pontos neste pack. Dá para voltar atrás em “Ignorados por você”.',
+    rotulo: 'Ignorar neste pack: {{motivo}}',
+    voltar: 'Voltar a contar',
+    voltarRotulo: 'Voltar a contar: {{motivo}}',
+    /** Avisos rápidos: o título e, embaixo, o que aconteceu com a nota. */
+    ignorado: 'Este aviso fica ignorado neste pack.',
+    voltou: 'O aviso voltou a valer neste pack.',
+    foi: 'A saúde foi de {{antes}} para {{depois}}.',
+    continua: 'A saúde continua em {{nota}}.',
+    continuaNoLimite: 'A saúde continua em {{nota}}: “{{categoria}}” ainda está no limite.',
+    desfazer: 'Desfazer',
+    desfazerOnde: 'Use Voltar a contar em “Ignorados por você”, na Saúde do pack.',
+  },
   faixas:
-    'Faixas: {{otimo}} a 100 Ótimo, {{bom}} a {{bomAte}} Bom, {{atencao}} a {{atencaoAte}} Atenção, abaixo de {{atencao}} Crítico. Avisos que você mandar ignorar não tiram pontos.',
+    'Faixas: {{otimo}} a 100 Ótimo, {{bom}} a {{bomAte}} Bom, {{atencao}} a {{atencaoAte}} Atenção, abaixo de {{atencao}} Crítico. Avisos que você mandar ignorar não tiram pontos. Por aqui dá para ignorar avisos sobre os mods; erros se ignoram só na lista de problemas, e o resultado dos testes não dá para ignorar.',
+  /** O nome da categoria seguido do resumo dela. */
+  comResumo: '{{categoria}}:',
   categoria: {
-    problems: 'Problemas encontrados:',
-    lastTest: 'Último teste:',
-    crashes: 'Travamentos recentes:',
-    mixins: 'Mods que alteram o mesmo ponto do jogo:',
-    maintenance: 'Manutenção:',
-    download: 'Download pelos jogadores:',
-    performance: 'Desempenho:',
+    problems: 'Problemas encontrados',
+    lastTest: 'Último teste',
+    crashes: 'Travamentos recentes',
+    mixins: 'Mods que alteram o mesmo ponto do jogo',
+    maintenance: 'Manutenção',
+    download: 'Download pelos jogadores',
+    performance: 'Desempenho',
   },
   /** Junta duas partes do resumo ("2 erros e 1 aviso"). */
   e: '{{a}} e {{b}}',
@@ -68,6 +87,7 @@ export const saude = {
   download_one: '{{count}} mod da CurseForge precisa ser baixado à mão.',
   download_other: '{{count}} mods da CurseForge precisam ser baixados à mão.',
   nomeEntreAspas: '“{{nome}}”',
+  baixarAMao: '“{{nome}}” precisa ser baixado à mão',
   lento:
     'o último teste levou {{agora}} para carregar, {{mais}}% a mais que o último teste bom ({{antes}}).',
   memoriaAbaixo:

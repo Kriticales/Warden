@@ -112,8 +112,17 @@ static REFRESHING: Mutex<()> = Mutex::new(());
 
 /// Calcula a nota agora e a guarda em `packs.json` (só quando mudou).
 pub(crate) fn refresh(state: &AppState, pack_id: PackId) -> Result<Option<HealthScore>, AppError> {
+    refresh_at(state, pack_id, now_ms())
+}
+
+/// [`refresh`] com o relógio de quem chama.
+fn refresh_at(
+    state: &AppState,
+    pack_id: PackId,
+    now_ms: u64,
+) -> Result<Option<HealthScore>, AppError> {
     let _one = REFRESHING.lock().unwrap_or_else(PoisonError::into_inner);
-    let health = compute(state, pack_id)?;
+    let health = compute(state, pack_id, now_ms)?;
     let summary = health.as_ref().map(HealthSummary::from);
     let stored = state
         .packs
@@ -168,9 +177,13 @@ fn now_ms() -> u64 {
 }
 
 /// A nota com o que está guardado agora.
-fn compute(state: &AppState, pack_id: PackId) -> Result<Option<HealthScore>, AppError> {
+fn compute(
+    state: &AppState,
+    pack_id: PackId,
+    now_ms: u64,
+) -> Result<Option<HealthScore>, AppError> {
     let root = pack_root(state, pack_id)?;
-    let Some(input) = input(state, pack_id, &root, now_ms()) else {
+    let Some(input) = input(state, pack_id, &root, now_ms) else {
         return Ok(None);
     };
     let weights = weights().map_err(|error| AppError::from_domain(&error))?;
@@ -180,7 +193,8 @@ fn compute(state: &AppState, pack_id: PackId) -> Result<Option<HealthScore>, App
 /// A entrada da nota (`None` sem relatório do pré-teste).
 fn input(state: &AppState, pack_id: PackId, root: &Path, now_ms: u64) -> Option<HealthInput> {
     let mut report = load_report(state.paths.data_dir(), pack_id)?;
-    apply_ignored(&mut report.findings, &read_ignored(root));
+    let ignored = read_ignored(root);
+    apply_ignored(&mut report.findings, &ignored);
     let findings = report
         .findings
         .iter()
@@ -198,6 +212,7 @@ fn input(state: &AppState, pack_id: PackId, root: &Path, now_ms: u64) -> Option<
             .get(pack_id)
             .map(|report| releases(&report))
             .unwrap_or_default(),
+        ignored,
         now_ms,
     })
 }
@@ -289,7 +304,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
 
-    use warden_diagnostics::health::HealthCategory;
+    use warden_diagnostics::health::{HealthCategory, no_new_version_id};
     use warden_diagnostics::{Evidence, Finding, RuleCode, Severity};
     use warden_launcher::outcome::{CrashArtifacts, Outcome};
     use warden_launcher::session::{SESSION_SCHEMA, SessionDir};
@@ -302,6 +317,8 @@ mod tests {
     use crate::commands::diagnostics::report::{
         CheckPass, DiagnosticsReport, ReportFinding, ReportItem, store_report, write_ignored,
     };
+    use crate::commands::updates::tests::{MOD, save_report};
+    use crate::lock_rule_tests::support::pack_with_mods;
     use crate::state::tests::test_state;
 
     fn finding(rule: &str, severity: Severity, path: &str) -> ReportFinding {
@@ -540,5 +557,43 @@ mod tests {
             found.iter().map(|release| release.item.as_str()).collect::<Vec<_>>(),
             ["mods/a.pw.toml", "mods/b.pw.toml"]
         );
+    }
+
+    /// "Sem versão nova" ignorado na mesma lista dos achados (a que `diagnostics_ignore` grava): a
+    /// nota guardada, a de Meus packs, sobe; a escolha vale quando as datas voltam depois de
+    /// reabrir o app; desfazer devolve a nota.
+    #[test]
+    fn ignorar_sem_versao_nova_sobe_a_nota_guardada_e_sobrevive_a_reabrir_o_app() {
+        // 22 meses depois da versão mais nova de `save_report` (março de 2026).
+        let now = published_ms("2028-01-10T00:00:00Z").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let id = pack_with_mods(&state, dir.path(), 1);
+        let root = pack_root(&state, id).unwrap();
+        store_report(state.paths.data_dir(), id, &report(Vec::new()), None);
+        let note = |state: &AppState| {
+            let health = refresh_at(state, id, now).unwrap().unwrap();
+            let ignored = health.lines.iter().filter(|line| line.ignored).count();
+            (health.score, ignored)
+        };
+        save_report(&state, id);
+        // Nunca testado (−10) e o mod parado (−2).
+        assert_eq!(note(&state), (88, 0));
+
+        let ignore_id = no_new_version_id(MOD);
+        assert!(write_ignored(&root, &ignore_id, true).unwrap());
+        assert_eq!(note(&state), (90, 1));
+        assert_eq!(listed(&state), [(id, 90, HealthBand::Great)]);
+
+        // O app reaberto não tem as datas até verificar as atualizações de novo.
+        drop(state);
+        let state = test_state(dir.path());
+        assert_eq!(note(&state), (90, 0));
+        save_report(&state, id);
+        assert_eq!(note(&state), (90, 1));
+
+        assert!(write_ignored(&root, &ignore_id, false).unwrap());
+        assert_eq!(note(&state), (88, 0));
+        assert_eq!(listed(&state), [(id, 88, HealthBand::Good)]);
     }
 }

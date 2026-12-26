@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { App, createQueryClient } from '../../../app/App';
-import type { HealthScore } from '../../../lib/ipc/bindings';
+import type { HealthLine, HealthReason, HealthScore } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
 import { deferred, ipcError, mockBackend, type Handler } from '../../../test/backend';
 import { makeAppError, makePackRow } from '../../../test/factories';
@@ -24,7 +24,7 @@ import { MISSING_DEP, WRONG_SIDE, makeEntry, makeReport } from '../diagnostics.f
 import { findingTitle } from '../text';
 import { healthKeys } from './api';
 import { HealthCell } from './HealthColumn';
-import { CA_T14_07, finding, line, makeHealth } from './health.fixtures';
+import { CA_T14_07, finding, line, makeHealth, noNewVersion } from './health.fixtures';
 
 const inventory = makeInventory([
   makeItem({ path: 'mods/meu-mod.jar', name: 'Meu Mod', source: 'local', sideEditable: false }),
@@ -59,12 +59,14 @@ async function openHealth(url: string) {
   return block;
 }
 
-/** As linhas de "O que tirou pontos" (sempre à vista no painel, como no esboço do bug-01). */
+/** Os blocos de "O que tirou pontos", um por categoria (sempre à vista no painel, como no esboço do bug-01). */
 function losses(block: HTMLElement): Promise<HTMLElement[]> {
   expect(
     within(block).getByRole('heading', { level: 3, name: 'O que tirou pontos' }),
   ).toBeDefined();
-  return Promise.resolve(within(block).getAllByRole('listitem'));
+  return Promise.resolve(
+    Array.from(block.querySelectorAll<HTMLElement>('.health-panel__losses > ul.losses > li')),
+  );
 }
 
 function sectionMenu() {
@@ -105,7 +107,7 @@ describe('saúde do pack em Problemas (T14)', () => {
       HTMLElement,
       HTMLElement,
     ];
-    expect(problems.textContent).toContain('2 erros e 1 aviso: ');
+    expect(problems.textContent).toContain('Problemas encontrados: 2 erros e 1 aviso');
     // Cada achado leva ao item na lista de Mods (o que não está no pack fica sem link).
     const missing = within(problems).getByRole('link', { name: findingTitle(MISSING_DEP) });
     expect(missing.getAttribute('href')).toContain('/mods?item=mods%2Fmeu-mod.jar');
@@ -131,22 +133,29 @@ describe('saúde do pack em Problemas (T14)', () => {
     ]);
     expect(causes[1]?.getAttribute('href')).toContain('sessao=2026-10-07_14-20-00');
 
-    expect(mixins.textContent).toContain('1 com risco alto: ');
-    expect(download.textContent).toContain(
-      '2 mods da CurseForge precisam ser baixados à mão. “Create Extra”; “f”',
+    expect(mixins.textContent).toContain(
+      'Mods que alteram o mesmo ponto do jogo: 1 com risco alto',
     );
+    expect(download.textContent).toContain(
+      'Download pelos jogadores: 2 mods da CurseForge precisam ser baixados à mão.',
+    );
+    expect(
+      within(download)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['“Create Extra”', '“f”']);
     expect(within(download).getAllByRole('link')[1]?.getAttribute('href')).toContain(
       'item=mods%2Ff.pw.toml',
     );
     expect(
       within(block).getByText(
-        'Faixas: 90 a 100 Ótimo, 75 a 89 Bom, 50 a 74 Atenção, abaixo de 50 Crítico. Avisos que você mandar ignorar não tiram pontos.',
+        'Faixas: 90 a 100 Ótimo, 75 a 89 Bom, 50 a 74 Atenção, abaixo de 50 Crítico. Avisos que você mandar ignorar não tiram pontos. Por aqui dá para ignorar avisos sobre os mods; erros se ignoram só na lista de problemas, e o resultado dos testes não dá para ignorar.',
       ),
     ).toBeDefined();
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
-  it('item ignorado: linha riscada com "(ignorado por você)", sem desconto; teto avisado', async () => {
+  it('item ignorado: riscado em "Ignorados por você", sem desconto; teto avisado', async () => {
     const { url } = setup({
       health_get: () =>
         makeHealth({
@@ -171,12 +180,17 @@ describe('saúde do pack em Problemas (T14)', () => {
         }),
     });
     const block = await openHealth(url);
-    const [counted, ignored] = (await losses(block)) as [HTMLElement, HTMLElement];
-    expect(counted.className).not.toContain('is-ignored');
+    // O ignorado sai da lista e vai para o grupo de baixo, fechado.
+    const rows = await losses(block);
+    expect(rows).toHaveLength(1);
+    const [counted] = rows as [HTMLElement];
+    const group = within(block).getByText('Ignorados por você (1)').closest('details');
+    expect(group?.open).toBe(false);
+    const ignored = group?.querySelector('li');
+    if (!ignored) throw new Error('linha do ignorado');
     expect(counted.textContent).toContain('(o limite desta categoria)');
     expect(within(counted).getByLabelText('menos 40 pontos').textContent).toBe('−40');
-    expect(ignored.className).toContain('is-ignored');
-    expect(ignored.textContent).toContain('1 aviso: ');
+    expect(ignored.querySelector('s')?.textContent).toBe(findingTitle(WRONG_SIDE));
     expect(ignored.textContent).toContain('(ignorado por você)');
     // Riscado com os pontos que tiraria, mas a nota não os conta.
     expect(within(ignored).getByLabelText('menos 3 pontos').textContent).toBe('−3');
@@ -211,13 +225,7 @@ describe('saúde do pack em Problemas (T14)', () => {
                 2,
                 'mods/sodium.pw.toml',
               ),
-              {
-                kind: 'noNewVersion',
-                item: 'mods/velho.pw.toml',
-                name: 'Velho',
-                months: 20,
-                points: 2,
-              },
+              noNewVersion('mods/velho.pw.toml', 'Velho', 20),
             ]),
             line('performance', [
               {
@@ -493,5 +501,232 @@ describe('coluna Saúde de Meus packs (T02)', () => {
         )
       ).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
+  const PRERELEASE = 'I_PRERELEASE|mods/sodium.pw.toml';
+  const SPARK = 'H_NO_NEW_VERSION|mods/spark.pw.toml';
+  const SPARK_TEXT = '“spark” está sem versão nova há 22 meses';
+  const BETA_TEXT = '“sodium” está numa versão alfa ou beta';
+  const SIDE_TEXT = 'Sodium está no lado errado';
+
+  const idOf = (reason: HealthReason) =>
+    reason.kind === 'finding'
+      ? reason.findingId
+      : reason.kind === 'noNewVersion'
+        ? reason.ignoreId
+        : '';
+
+  /**
+   * Backend que soma como o Rust (teto e linha dos ignorados), com os motivos dados por categoria.
+   * O relatório só tem o aviso do lado errado: "sem versão nova" não é achado e não o muda.
+   */
+  function cardBackend(
+    categories: [HealthLine['category'], HealthReason[], cap: number][],
+    handlers: Record<string, Handler> = {},
+  ) {
+    const ignored = new Set<string>();
+    const report = () =>
+      makeReport({
+        checkedAtMs: 1_000,
+        findings: [{ ...WRONG_SIDE, ignored: ignored.has(WRONG_SIDE.id) }],
+      });
+    return setup({
+      diagnostics_report_get: report,
+      diagnostics_ignore: (args) => {
+        const id = String(args.findingId);
+        if (args.ignored) ignored.add(id);
+        else ignored.delete(id);
+        return report();
+      },
+      health_get: () => {
+        const lines = categories.flatMap(([category, reasons, cap]) => {
+          const out: HealthLine[] = [];
+          const counted = reasons.filter((reason) => !ignored.has(idOf(reason)));
+          const off = reasons.filter((reason) => ignored.has(idOf(reason)));
+          if (counted.length > 0) {
+            const { rawPoints } = line(category, counted);
+            out.push(line(category, counted, { points: Math.min(rawPoints, cap) }));
+          }
+          if (off.length > 0) out.push(line(category, off, { points: 0, ignored: true }));
+          return out;
+        });
+        const score = 100 - lines.reduce((sum, entry) => sum + entry.points, 0);
+        return makeHealth({ score, lines });
+      },
+      ...handlers,
+    });
+  }
+
+  const side = finding(WRONG_SIDE.id, 'W_SIDE', 'warning', 3, 'mods/sodium.pw.toml');
+  const beta = finding(PRERELEASE, 'I_PRERELEASE', 'info', 2, 'mods/sodium.pw.toml');
+  const spark = noNewVersion('mods/spark.pw.toml', 'spark', 22);
+
+  const ignoreButton = (block: HTMLElement, text: string) =>
+    within(block).getByRole('button', { name: `Ignorar neste pack: ${text}` });
+  const meter = (block: HTMLElement, score: number) =>
+    within(block).findByRole('group', { name: new RegExp(`: ${String(score)} de 100`) });
+  const toastTexts = () =>
+    Array.from(document.querySelectorAll('.toast .toast__text')).map((toast) => toast.textContent);
+  const ignoredTitle = (block: HTMLElement) => within(block).queryByText(/^Ignorados por você/);
+
+  it('Ignorar só nos avisos permanentes: nem em erro, nem no que vem dos testes; axe', async () => {
+    const error = finding(MISSING_DEP.id, 'E_MISSING_DEP', 'error', 15, 'mods/meu-mod.jar');
+    const mixin = finding('W_MIXIN_OVERLAP|a', 'W_MIXIN_OVERLAP', 'warning', 1, null, 'medium');
+    const blocked = finding(BLOCKED.id, 'W_DOWNLOAD_BLOCKED', 'warning', 2, 'mods/e.pw.toml');
+    const { url } = cardBackend([
+      ['problems', [error, side], 40],
+      ['lastTest', [{ kind: 'lastTest', state: 'crashed', session: 's-1', points: 20 }], 25],
+      ['crashes', [{ kind: 'crash', signature: 'x', session: 's-1', points: 3 }], 10],
+      ['mixins', [mixin], 10],
+      ['maintenance', [beta, spark], 10],
+      ['download', [blocked], 10],
+      [
+        'performance',
+        [{ kind: 'lowMemory', session: 's-1', memoryMb: 2048, suggestedMb: 6144, points: 2 }],
+        5,
+      ],
+    ]);
+    const block = await openHealth(url);
+    const names = within(block)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+    expect(names).toEqual([
+      `Ignorar neste pack: ${SIDE_TEXT}`,
+      'Ignorar neste pack: Um problema do pré-teste',
+      `Ignorar neste pack: ${BETA_TEXT}`,
+      `Ignorar neste pack: ${SPARK_TEXT}`,
+      'Ignorar neste pack: “e” precisa ser baixado à mão',
+    ]);
+    expect(ignoredTitle(block)).toBeNull();
+    expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('"sem versão nova": relê a nota (o relatório não muda), um aviso rápido só, e Desfazer', async () => {
+    const { backend, url } = cardBackend([['maintenance', [spark], 10]]);
+    const block = await openHealth(url);
+    await meter(block, 98);
+    const user = userEvent.setup();
+    await user.click(ignoreButton(block, SPARK_TEXT));
+
+    await meter(block, 100);
+    expect(backend.callsOf('diagnostics_ignore')[0]?.args).toMatchObject({
+      findingId: SPARK,
+      ignored: true,
+    });
+    await waitFor(() => {
+      expect(toastTexts()).toEqual([
+        'Este aviso fica ignorado neste pack.A saúde foi de 98 para 100.',
+      ]);
+    });
+    // Tudo ignorado: nada tirou pontos, e o grupo fechado embaixo recebe o foco.
+    expect(within(block).getByText('Nada tirou pontos.')).toBeDefined();
+    const title = ignoredTitle(block);
+    expect(title?.textContent).toBe('Ignorados por você (1)');
+    expect(title?.closest('details')?.open).toBe(false);
+    expect(document.activeElement).toBe(title);
+    expect(await axePage(document.body)).toHaveNoViolations();
+
+    await user.click(screen.getByRole('button', { name: 'Desfazer' }));
+    await meter(block, 98);
+    expect(ignoreButton(block, SPARK_TEXT)).toBeDefined();
+    expect(ignoredTitle(block)).toBeNull();
+    await waitFor(() => {
+      expect(toastTexts()).toContain(
+        'O aviso voltou a valer neste pack.A saúde foi de 100 para 98.',
+      );
+    });
+    expect(backend.callsOf('diagnostics_ignore')).toHaveLength(2);
+  });
+
+  it('achado ignorado pelo cartão vale na lista de achados; o foco segue nos botões', async () => {
+    const { url } = cardBackend([
+      ['problems', [side], 40],
+      ['maintenance', [beta, spark], 10],
+    ]);
+    const block = await openHealth(url);
+    await meter(block, 93);
+    const user = userEvent.setup();
+    expect(screen.getByRole('article', { name: SIDE_TEXT })).toBeDefined();
+
+    await user.click(ignoreButton(block, SIDE_TEXT));
+    await meter(block, 96);
+    expect(document.activeElement).toBe(ignoreButton(block, BETA_TEXT));
+    expect(screen.queryByRole('article', { name: SIDE_TEXT })).toBeNull();
+    expect(screen.getByText('1 aviso ignorado por você neste pack')).toBeDefined();
+
+    // O último da lista: o foco vai para o que sobrou antes dele.
+    await user.click(ignoreButton(block, SPARK_TEXT));
+    await meter(block, 98);
+    expect(document.activeElement).toBe(ignoreButton(block, BETA_TEXT));
+
+    // Voltar a contar: o próximo do grupo e, com o grupo vazio, o primeiro Ignorar.
+    const title = ignoredTitle(block);
+    if (!title) throw new Error('grupo dos ignorados');
+    await user.click(title);
+    const back = (text: string) =>
+      within(block).getByRole('button', { name: `Voltar a contar: ${text}` });
+    await user.click(back(SIDE_TEXT));
+    await meter(block, 95);
+    expect(document.activeElement).toBe(back(SPARK_TEXT));
+    expect(screen.getByRole('article', { name: SIDE_TEXT })).toBeDefined();
+    await user.click(back(SPARK_TEXT));
+    await meter(block, 93);
+    expect(document.activeElement).toBe(ignoreButton(block, SIDE_TEXT));
+    expect(await axePage(block)).toHaveNoViolations();
+  });
+
+  it('categoria no limite: o aviso rápido diz por que a nota não mudou', async () => {
+    const mods = Array.from({ length: 7 }, (_, n) =>
+      noNewVersion(`mods/m${String(n)}.pw.toml`, `m${String(n)}`, 20),
+    );
+    const { url } = cardBackend([['maintenance', mods, 10]]);
+    const block = await openHealth(url);
+    await meter(block, 90);
+    expect(within(block).getAllByRole('button')).toHaveLength(7);
+    const user = userEvent.setup();
+    await user.click(ignoreButton(block, '“m0” está sem versão nova há 20 meses'));
+    await waitFor(() => {
+      expect(toastTexts()).toEqual([
+        'Este aviso fica ignorado neste pack.A saúde continua em 90: “Manutenção” ainda está no limite.',
+      ]);
+    });
+    // Seis motivos (12 pontos) contra cinco (os 10 do teto): também continua no limite.
+    await user.click(ignoreButton(block, '“m1” está sem versão nova há 20 meses'));
+    await waitFor(() => {
+      expect(toastTexts()).toHaveLength(2);
+    });
+    expect(toastTexts()[1]).toContain('“Manutenção” ainda está no limite.');
+    await user.click(ignoreButton(block, '“m2” está sem versão nova há 20 meses'));
+    await meter(block, 92);
+  });
+
+  it('um clique por vez, com o foco no botão; se o comando falha, nada muda na tela', async () => {
+    const running = deferred<never>();
+    const { backend, url } = cardBackend([['maintenance', [beta, spark], 10]], {
+      diagnostics_ignore: () => running.promise,
+    });
+    const block = await openHealth(url);
+    await meter(block, 96);
+    const user = userEvent.setup();
+    const button = ignoreButton(block, SPARK_TEXT);
+    await user.click(button);
+    await waitFor(() => {
+      expect(button.getAttribute('aria-busy')).toBe('true');
+    });
+    await user.click(button);
+    await user.click(ignoreButton(block, BETA_TEXT));
+    button.focus();
+    expect(backend.callsOf('diagnostics_ignore')).toHaveLength(1);
+
+    running.fail(makeAppError());
+    await waitFor(() => {
+      expect(document.querySelectorAll('.toast--danger')).toHaveLength(1);
+    });
+    await meter(block, 96);
+    expect(ignoreButton(block, SPARK_TEXT).getAttribute('aria-busy')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(ignoredTitle(block)).toBeNull();
   });
 });
