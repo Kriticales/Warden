@@ -314,8 +314,18 @@ pub(crate) async fn import_apply(
 /// Esquece o plano (e apaga a cópia de staging do zip da CurseForge, quando ninguém a lê mais).
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn import_discard(token: String) {
-    forget(&token);
+pub(crate) async fn import_discard(token: String) {
+    // Numa linha própria, como em [`forget`]: a trava do mapa não fica presa na remoção.
+    let forgotten = plans().remove(&token);
+    release(forgotten).await;
+}
+
+/// Solta `value` fora da thread de quem pediu: apagar a cópia de staging de um modpack grande
+/// demora.
+async fn release<T: Send + 'static>(value: T) {
+    if let Err(error) = tauri::async_runtime::spawn_blocking(move || drop(value)).await {
+        tracing::warn!(%error, "descarte do plano da importação interrompido");
+    }
 }
 
 /// Os itens que a importação marcou para revisar (`null`: pack não importado, nada a revisar
@@ -574,6 +584,35 @@ mod tests {
                 .values()
                 .any(|stored| stored.plan.summary.name == "Vale Cancelado")
         );
+    }
+
+    /// Desistir de um zip grande não pode ocupar a thread de quem chamou enquanto apaga.
+    #[tokio::test]
+    async fn descarte_apaga_fora_da_thread_que_pediu() {
+        struct Probe(Arc<Mutex<Option<std::thread::ThreadId>>>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                *self.0.lock().unwrap() = Some(std::thread::current().id());
+            }
+        }
+        let released_on = Arc::new(Mutex::new(None));
+        release(Probe(Arc::clone(&released_on))).await;
+        let released_on = released_on.lock().unwrap().expect("solto antes de voltar");
+        assert_ne!(released_on, std::thread::current().id());
+    }
+
+    #[tokio::test]
+    async fn desistir_esquece_o_plano_e_apaga_a_copia_de_staging() {
+        let Some(binary) = crate::commands::inventory::tests::packwiz_binary() else {
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let token = remember(curseforge_plan(temp.path(), binary).await);
+        let copies = || std::fs::read_dir(temp.path().join("staging")).unwrap().count();
+        assert_eq!(copies(), 1);
+        import_discard(token.clone()).await;
+        assert!(lookup(&token).is_err());
+        assert_eq!(copies(), 0);
     }
 
     #[test]
