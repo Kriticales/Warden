@@ -105,7 +105,7 @@ pub struct Preflight {
     pub diagnostic_errors: Option<u32>,
 }
 
-/// Prévia lida dos mesmos bytes que a exportação vai considerar.
+/// Prévia dos mesmos arquivos que a exportação vai considerar.
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportPreview {
@@ -168,6 +168,21 @@ impl SourceReader {
                 None => Ok(None),
             },
             Self::Saved { repo, snapshot } => repo.read_file_at(snapshot, relative).map_err(err),
+        }
+    }
+
+    /// Tamanho do arquivo, com as mesmas recusas de [`Self::find`]. Na pasta do pack, não abre o
+    /// arquivo; na versão salva, lê e solta o conteúdo.
+    fn size(&self, relative: &str) -> Result<Option<u64>> {
+        match self {
+            Self::Current(root) => {
+                check_relative_path(relative).map_err(err)?;
+                Ok(regular_file(root, relative)?.map(|(_, metadata)| metadata.len()))
+            }
+            Self::Saved { .. } => self
+                .find(relative)?
+                .map(|bytes| u64::try_from(bytes.len()).map_err(err))
+                .transpose(),
         }
     }
 
@@ -247,7 +262,14 @@ pub(crate) fn err(error: impl std::fmt::Display) -> Error {
     Error::internal(error.to_string())
 }
 
-pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Vec<u8>>> {
+/// O `pack.toml` e o `index.toml` da origem, com o índice já interpretado.
+struct Control {
+    manifest: Vec<u8>,
+    index: Vec<u8>,
+    parsed: PackIndex,
+}
+
+fn read_control(reader: &SourceReader) -> Result<Control> {
     let manifest_bytes = reader.read(PACK_FILE)?;
     let manifest = PackManifest::parse(std::str::from_utf8(&manifest_bytes).map_err(err)?)
         .map_err(err)?
@@ -257,44 +279,74 @@ pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Ve
         return Err(Error::internal("o índice do pack precisa ser index.toml"));
     }
     let index_bytes = reader.read("index.toml")?;
-    let index = PackIndex::parse(std::str::from_utf8(&index_bytes).map_err(err)?)
+    let parsed = PackIndex::parse(std::str::from_utf8(&index_bytes).map_err(err)?)
         .map_err(err)?
         .value;
-    let mut files = BTreeMap::from([
-        (PACK_FILE.to_owned(), manifest_bytes),
-        ("index.toml".to_owned(), index_bytes),
-    ]);
+    Ok(Control {
+        manifest: manifest_bytes,
+        index: index_bytes,
+        parsed,
+    })
+}
+
+/// O que `get` lê de cada arquivo do índice, por caminho, depois de conferir os caminhos.
+fn read_entries<T>(
+    reader: &SourceReader,
+    index: &PackIndex,
+    get: impl Fn(&str) -> Result<Option<T>>,
+) -> Result<BTreeMap<String, T>> {
+    let mut entries = BTreeMap::new();
     for entry in index.normalized_entries() {
-        check_relative_path(&entry.file).map_err(err)?;
-        if entry.file.contains('\\') {
-            return Err(Error::internal(format!(
-                "separador inválido no índice: {}",
-                entry.file
-            )));
-        }
-        if entry.file == "CHANGELOG.md"
-            || entry.file == ".warden"
-            || entry.file.starts_with(".warden/")
-            || entry.file == ".git"
-            || entry.file.starts_with(".git/")
-        {
-            return Err(Error::internal(format!(
-                "arquivo privado no índice: {}",
-                entry.file
-            )));
-        }
-        if matches!(entry.file.as_str(), PACK_FILE | "index.toml") {
-            return Err(Error::internal(format!(
-                "arquivo de controle repetido no índice: {}",
-                entry.file
-            )));
-        }
-        let bytes = reader
-            .find(&entry.file)?
-            .ok_or_else(|| reader.missing_from_index(&entry.file))?;
-        files.insert(entry.file, bytes);
+        check_index_path(&entry.file)?;
+        let value = get(&entry.file)?.ok_or_else(|| reader.missing_from_index(&entry.file))?;
+        entries.insert(entry.file, value);
     }
+    Ok(entries)
+}
+
+/// Recusa caminho que não pode estar no índice de um pack exportado.
+fn check_index_path(file: &str) -> Result<()> {
+    check_relative_path(file).map_err(err)?;
+    if file.contains('\\') {
+        return Err(Error::internal(format!(
+            "separador inválido no índice: {file}"
+        )));
+    }
+    if file == "CHANGELOG.md"
+        || file == ".warden"
+        || file.starts_with(".warden/")
+        || file == ".git"
+        || file.starts_with(".git/")
+    {
+        return Err(Error::internal(format!(
+            "arquivo privado no índice: {file}"
+        )));
+    }
+    if is_control(file) {
+        return Err(Error::internal(format!(
+            "arquivo de controle repetido no índice: {file}"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Vec<u8>>> {
+    let control = read_control(reader)?;
+    let mut files = read_entries(reader, &control.parsed, |path| reader.find(path))?;
+    files.insert(PACK_FILE.to_owned(), control.manifest);
+    files.insert("index.toml".to_owned(), control.index);
     Ok(files)
+}
+
+/// Os mesmos arquivos de [`indexed_files`], com as mesmas recusas, só com o tamanho de cada um;
+/// junto, o índice.
+fn indexed_sizes(reader: &SourceReader) -> Result<(PackIndex, BTreeMap<String, u64>)> {
+    let control = read_control(reader)?;
+    let mut sizes = read_entries(reader, &control.parsed, |path| reader.size(path))?;
+    for (path, bytes) in [(PACK_FILE, control.manifest), ("index.toml", control.index)] {
+        sizes.insert(path.to_owned(), u64::try_from(bytes.len()).map_err(err)?);
+    }
+    Ok((control.parsed, sizes))
 }
 
 /// Os arquivos do pack que uma exportação leva (`pack.toml`, `index.toml` e os do índice), por
@@ -306,18 +358,15 @@ pub fn read_source(root: &Path, source: &ExportSource) -> Result<BTreeMap<String
 /// Lê a prévia sem escrever no pack nem no cache.
 pub fn preview(root: &Path, source: &ExportSource) -> Result<ExportPreview> {
     let reader = SourceReader::open(root, source)?;
-    let files = indexed_files(&reader)?;
-    let index = PackIndex::parse(std::str::from_utf8(&files["index.toml"]).map_err(err)?)
-        .map_err(err)?
-        .value;
+    let (index, files) = indexed_sizes(&reader)?;
     let (hygiene, unsaved_changes) = match source {
         ExportSource::Current => {
             let hygiene = hygiene::scan(root).map_err(err)?;
             // A mesma conta do cabeçalho do pack ("N alterações"): desde a última versão
             // salva, não desde o último ponto de segurança.
             let unsaved = PackRepo::open(root)
-                .and_then(|repo| repo.changes_since_last_version(&warden_versioning::FileNames))
-                .map_or(true, |changes| !changes.files.is_empty());
+                .and_then(|repo| repo.files_changed_since_last_version())
+                .map_or(true, |changes| !changes.is_empty());
             (hygiene, unsaved)
         }
         ExportSource::Saved { .. } => (Vec::new(), false),
@@ -326,8 +375,7 @@ pub fn preview(root: &Path, source: &ExportSource) -> Result<ExportPreview> {
     let mut references = 0;
     let mut rows = Vec::with_capacity(files.len());
     let mut folders = BTreeMap::<String, (usize, u64)>::new();
-    for (path, data) in &files {
-        let bytes = u64::try_from(data.len()).map_err(err)?;
+    for (path, &bytes) in &files {
         total = total.saturating_add(bytes);
         let reference = path.ends_with(".pw.toml");
         let local = !reference && !matches!(path.as_str(), PACK_FILE | "index.toml");
@@ -417,7 +465,7 @@ pub async fn exclude_from_pack(
         ));
     }
     let reader = SourceReader::open(root, &ExportSource::Current)?;
-    let files = indexed_files(&reader)?;
+    let (_, files) = indexed_sizes(&reader)?;
     let is_file = files.contains_key(relative);
     let is_folder = files
         .keys()
@@ -1065,5 +1113,40 @@ mod tests {
             );
             assert!(error.to_string().contains(file), "{error}");
         }
+    }
+
+    #[test]
+    fn previa_so_acusa_alteracoes_por_salvar_quando_ha() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fixture(root);
+        let identity = warden_versioning::Identity::for_pack("Autor", None);
+        let when = warden_versioning::Moment::now_utc();
+        let repo = PackRepo::init(
+            root,
+            warden_versioning::InitialPoint::Created,
+            &identity,
+            when,
+        )
+        .unwrap();
+        let unsaved = || {
+            preview(root, &ExportSource::Current)
+                .unwrap()
+                .preflight
+                .unsaved_changes
+        };
+        assert!(unsaved(), "nenhuma versão ainda");
+        fs::write(root.join("config/a.txt"), b"ajuste novo").unwrap();
+        repo.save_version(&warden_versioning::SaveVersion {
+            version: "1.0.0",
+            tag_message: "1.0.0",
+            identity: &identity,
+            when,
+            mark_final: false,
+        })
+        .unwrap();
+        assert!(!unsaved(), "logo depois de salvar");
+        fs::write(root.join("config/a.txt"), b"outro ajuste").unwrap();
+        assert!(unsaved(), "config mudada");
     }
 }
