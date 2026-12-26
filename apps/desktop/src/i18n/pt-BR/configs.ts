@@ -72,6 +72,7 @@ export const configs = {
       'O arquivo continua no teste local, mas deixa de voltar igual em todo teste. Para os jogadores receberem, traga para o pack depois.',
     desmarcarTextoGuardado:
       'A cópia guardada vai para o teste local, e o arquivo deixa de voltar igual em todo teste. Para os jogadores receberem, traga para o pack depois.',
+    desmarcarTextoPack: 'O arquivo volta a ser do pack: os jogadores o recebem na próxima versão.',
     desmarcarConfirmar: 'Deixar de ser pessoal',
     desmarcadoToast: '{{arquivo}} deixou de ser pessoal.',
   },
@@ -247,6 +248,8 @@ export const configs = {
     guardadaTitulo: '{{arquivo}} está guardado neste computador',
     guardadaTexto:
       'É uma preferência pessoal: os jogadores não recebem. O arquivo entra no teste local no próximo teste do pack; depois dele, dá para ver e editar aqui.',
+    guardadaTextoPack:
+      'É uma preferência pessoal: os jogadores não recebem. O Warden não mostra este arquivo aqui enquanto ele for pessoal.',
   },
   instancia: {
     etiqueta: 'Instância de teste',

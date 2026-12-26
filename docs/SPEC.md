@@ -584,7 +584,7 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 **Layout em três colunas** (ADR-0067; esboço aprovado `design/bug-01/configs.html`):
 - **Esquerda, "Configs":** o seletor **Do pack | Do teste local | Comparar**, uma busca só e a árvore. Colunas cortam nomes longos com reticências; o foco do teclado é uma linha fina por dentro do item.
 - **Meio, editor:** Formulário | Texto, com uma faixa colorida dizendo para onde o arquivo vai ("Vai para os jogadores", "Só neste teste", "Só neste computador").
-- **Direita, Detalhes:** formato, tamanho, se foi alterado, onde está, diferenças com o pack, avisos, **Tirar do pack…** (num arquivo que está no pack) e **Marcar como pessoal**. Recolhível pelo botão **Detalhes**.
+- **Direita, Detalhes:** formato, tamanho, se foi alterado, onde está, diferenças com o pack, avisos, **Tirar do pack…** (num arquivo que está no pack) e **Marcar como pessoal**, onde valem (tabela abaixo). Recolhível pelo botão **Detalhes**.
 
 **Origens e grupos:** a seção junta o pack e a instância de teste (as configs dos mods só nascem na instância quando o jogo abre). A árvore tem três grupos:
 - **No pack:** `config/`, `defaultconfigs/`, `kubejs/`, `scripts/` e demais arquivos de texto do pack. Vai para os jogadores.
@@ -597,12 +597,13 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 
 **Trazer para o pack e Voltar ao do pack:** quando a config do teste difere do pack, o editor mostra "no pack: X" e **Trazer para o pack** em cada chave; no modo Texto, as linhas diferentes do pack ficam marcadas. Trazer grava o arquivo inteiro ou só as chaves escolhidas, pela mesma transação das outras mudanças do pack, com atualização do índice (`packwiz refresh`). **Voltar ao do pack** grava o valor do pack na instância de teste.
 
-**Menu da árvore (ADR-0172; decisão D43):** cada linha tem o botão ⋯, que aparece com o mouse na linha, com o foco do teclado e na linha aberta. O clique direito e Shift+F10 (ou a tecla de menu) abrem o mesmo menu, e abrir o menu não muda o arquivo aberto. Ele só oferece o que vale para a linha:
+**Menu da árvore (ADR-0172; decisão D43):** cada linha com alguma ação tem o botão ⋯, que aparece com o mouse na linha, com o foco do teclado e na linha aberta. O clique direito e Shift+F10 (ou a tecla de menu) abrem o mesmo menu, e abrir o menu não muda o arquivo aberto. Ele só oferece o que vale para a linha:
 
 | Linha | Ações |
 |---|---|
 | Arquivo só no teste | **Trazer para o pack** (se o pack leva esse arquivo), **Marcar como pessoal** |
-| Arquivo no pack | **Tirar do pack…** (se for de uma pasta de configs), **Marcar como pessoal** |
+| Arquivo no pack, de uma pasta de configs ou de opções do jogo | **Tirar do pack…**, **Marcar como pessoal** |
+| Outro arquivo do pack (`servers.dat`, `icon.png`, `openloader/`…) | Nenhuma: a linha não tem o ⋯ |
 | Config pessoal | **Deixar de ser pessoal…** |
 | Pasta em "Só no teste" | **Trazer a pasta para o pack…** |
 | Pasta em "No pack" | **Tirar a pasta do pack…** (se for uma pasta de configs) |
@@ -612,7 +613,7 @@ Pasta e grupo agem nos arquivos que a árvore mostra: com um filtro ligado, só 
 
 **Tirar do pack** (árvore, faixa do editor ou Detalhes; ADR-0172): o arquivo sai do pack e do índice, os jogadores deixam de recebê-lo na próxima versão e ele continua no teste local, em "Só no teste". A cópia do teste não muda; se ela não existe, recebe a do pack antes. Sem teste local não há onde deixar a cópia: a confirmação avisa que o arquivo será apagado e se ele volta pelo **Histórico**; quando nenhuma versão salva o guarda como está, o botão é **Apagar do pack**. Com alterações não salvas no arquivo, a ação pede para salvar antes.
 
-**O que não sai por aqui:** a lista mostra do teste local só `config/`, `defaultconfigs/`, `kubejs/`, `scripts/` e os arquivos de opções do jogo na raiz (e as configs de mundo, que não vão para o pack). Os demais arquivos do pack (`servers.dat`, `icon.png`, `openloader/`…) sumiriam da tela ao sair e não teriam como voltar pelo app: neles e nas pastas deles, **Tirar do pack…** não aparece, e o comando os recusa.
+**O que não sai por aqui:** a lista mostra do teste local só `config/`, `defaultconfigs/`, `kubejs/`, `scripts/` e os arquivos de opções do jogo na raiz (e as configs de mundo, que não vão para o pack). Os demais arquivos do pack (`servers.dat`, `icon.png`, `openloader/`…) sumiriam da tela ao sair e não teriam como voltar pelo app: neles e nas pastas deles, **Tirar do pack…** e **Marcar como pessoal** não aparecem, e os comandos os recusam.
 
 Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (ex.: `servers.dat`) aparecem sem edição na v1.
 
@@ -623,8 +624,9 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 - **Onde ficam:** nos dados do Warden, por pack. A cópia **volta para a instância em todo teste** e é guardada de novo quando o jogo fecha. Editar um deles pela origem "teste" também atualiza a cópia.
 - **A mais nova vence:** se o arquivo da instância mudou desde a última vez que o Warden o copiou ou guardou (você colou o seu `options.txt` na pasta, ou o Warden caiu com o jogo aberto), ele fica, e é a cópia guardada que se atualiza. Um arquivo apagado, vazio ou estragado recebe a cópia de volta.
 - **Só com a cópia guardada:** uma config pessoal que não está no pack nem na instância (marcada antes do primeiro teste, ou depois de recriar a instância) continua na lista, no grupo **Só neste computador**. Ao abri-la, o Warden explica que ela entra no teste local no próximo teste e oferece **Deixar de ser pessoal…** (ADR-0171).
+- **O que a lista do teste não mostra** (`servers.dat`, `icon.png`, `openloader/`…) não vira pessoal. Um arquivo desses marcado numa versão anterior continua na lista, em **Só neste computador**, com ou sem a cópia no teste local. Ao abri-lo, o Warden explica que não o mostra ali enquanto ele for pessoal e oferece **Deixar de ser pessoal…**, que o devolve ao pack (ADR-0171).
 - **Nunca vão para o pack:** a sincronização do pack com a instância não escreve, não apaga e não pede revisão desses arquivos, e "O que mudou durante o teste" (T15) não os mostra. O teste como servidor (T27) os ignora.
-- **Marcar como pessoal** (Detalhes ou menu ⋯ da árvore): acrescenta o arquivo à lista. Se estava no pack, ele sai do pack depois de você confirmar; a cópia guardada é a da instância de teste, ou a do pack se a instância não tem o arquivo. **Deixar de ser pessoal…** tira da lista (inclusive um dos padrões) e apaga a cópia guardada; o arquivo continua na instância como "Só no teste" (se só havia a cópia guardada, ela vai para a instância antes de ser apagada) e, para ir aos jogadores, usa **Trazer para o pack**.
+- **Marcar como pessoal** (Detalhes ou menu ⋯ da árvore): acrescenta o arquivo à lista. Se estava no pack, ele sai do pack depois de você confirmar; a cópia guardada é a da instância de teste, ou a do pack se a instância não tem o arquivo. **Deixar de ser pessoal…** tira da lista (inclusive um dos padrões) e apaga a cópia guardada; o arquivo continua na instância como "Só no teste" (se só havia a cópia guardada, ela vai para a instância antes de ser apagada) e, para ir aos jogadores, usa **Trazer para o pack**. A exceção é o que a lista do teste não mostra: a confirmação avisa que os jogadores o recebem na próxima versão, e ele volta para o pack com o conteúdo mais novo (se já estiver lá, o do pack fica).
 - **Aviso ao abrir um pack que ainda leva uma config pessoal** (por exemplo o `options.txt` que versões antigas do Warden gravavam no pack): "O options.txt agora fica só neste computador." com **Tirar do pack e guardar aqui** (guarda a cópia, a da instância de teste se houver, senão a do pack, e tira o arquivo do pack, com atualização do índice), **Manter no pack** (o arquivo deixa de ser pessoal) e **Agora não** (pergunta de novo na próxima abertura). Nada sai do pack sem você ver. A seção Mods só aparece quando o Warden já sabe se este aviso entra: ao abrir o pack, os dois surgem juntos. Se a conferência falhar, a lista aparece sem o aviso.
 
 **Editor de texto (P0):** realce de sintaxe por extensão (TOML, JSON, JSON5, YAML, `.properties`, `.cfg`, JavaScript, texto), números de linha, buscar e substituir, desfazer. Arquivos acima de 2 MB abrem só para leitura com aviso.

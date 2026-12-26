@@ -69,8 +69,8 @@ import {
   filterFiles,
   friendlyKey,
   groupFiles,
+  hasNoEditor,
   initiallyOpen,
-  isStoredOnly,
   openPathTo,
   paneOf,
   paramOf,
@@ -182,9 +182,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       : null;
   const view = held?.view ?? viewOf(search.origem, testAvailable, search.arquivo !== undefined);
   const origin: ConfigOrigin = held?.origin ?? editorOrigin(view, placed);
-  // Só com a cópia guardada não há o que ler. O texto não salvo, se houver, continua na tela.
-  const storedOnly = held === null && isStoredOnly(placed);
-  const file = useConfigFile(packId, origin, storedOnly ? null : path);
+  // Sem de onde ler, a tela só explica. O texto não salvo, se houver, continua na tela.
+  const noEditor = held === null && hasNoEditor(placed);
+  const file = useConfigFile(packId, origin, noEditor ? null : path);
   const compareWanted = placed?.place === 'pack' && placed.inTest && placed.differs;
   const comparison = useConfigCompare(packId, path, compareWanted);
   // Desligada, a consulta ainda guarda as diferenças da última vez, que podem já não existir.
@@ -205,8 +205,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       go(inTest ? 'test' : view, inTest ? path : null);
     },
     onUnmarked: (file) => {
-      // O pack não tem o arquivo: ele agora é uma config comum do teste local.
-      if (view === 'pack' && !file.inPack) go('test');
+      // O pack não tem o arquivo: ele agora é uma config comum do teste local. O que só a lista do
+      // pack mostra voltou para ele, e a vista serve.
+      if (view === 'pack' && !file.inPack && !file.packOnly) go('test');
     },
   });
   const [searchText, setSearchText] = useState('');
@@ -499,13 +500,13 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
         }}
       />
     );
-  } else if (storedOnly && placed) {
+  } else if (noEditor && placed) {
     main = (
       <EmptyState
         compact
         glyph="box"
         title={t('vazio.guardadaTitulo', { arquivo: baseName(placed.path) })}
-        text={t('vazio.guardadaTexto')}
+        text={placed.packOnly ? t('vazio.guardadaTextoPack') : t('vazio.guardadaTexto')}
         actions={
           <Button
             size="sm"

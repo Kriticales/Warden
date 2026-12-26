@@ -21,7 +21,9 @@
 //!   comando do app (pela [`crate::transaction::PackTransaction`] no pack);
 //! - [`bring_files`]: o mesmo de [`bring_bytes`] para vários arquivos inteiros;
 //! - [`paths_in_pack`] e [`keep_in_test`]: "Tirar do pack" (ADR-0172) confere os caminhos e, antes
-//!   de o arquivo sair do pack, garante a cópia na instância de teste.
+//!   de o arquivo sair do pack, garante a cópia na instância de teste;
+//! - [`check_can_be_personal`] e [`is_pack_only`]: "Marcar como pessoal" só vale onde dá para
+//!   desfazer (ADR-0171).
 //!
 //! O caminho é o mesmo nas duas pastas (o índice do pack na raiz, como o editor já supõe).
 
@@ -86,6 +88,10 @@ pub struct PlacedConfig {
     /// O arquivo pode sair do pack ("Tirar do pack"): está nele e, fora dele, continua na lista
     /// como "Só no teste", com o caminho de volta.
     pub removable: bool,
+    /// Só a lista do pack mostra este arquivo (`servers.dat`, `icon.png`, `openloader/`…): o do
+    /// teste não aparece nem se abre no editor. Uma config pessoal assim só volta à vista voltando
+    /// ao pack.
+    pub pack_only: bool,
 }
 
 /// A lista juntada da seção Configs.
@@ -398,6 +404,7 @@ pub fn overview(
             by_key,
             bringable: !is_personal && fits(&pack_scope, path),
             removable: place == ConfigPlace::Pack && fits(&test_scope, path),
+            pack_only: pack_file.is_some() && lists_only_in_pack(&pack_scope, &test_scope, path),
         });
     }
     files.sort_by_cached_key(|file| file.path.to_lowercase());
@@ -641,6 +648,46 @@ pub fn paths_in_pack(pack_root: &Path, paths: &[String]) -> Result<Vec<String>> 
         found.insert(path);
     }
     Ok(found.into_iter().collect())
+}
+
+fn lists_only_in_pack(pack_scope: &Scope, test_scope: &Scope, path: &str) -> bool {
+    components(path)
+        .is_ok_and(|parts| pack_scope.is_listed(&parts) && !test_scope.is_listed(&parts))
+}
+
+/// Se só a lista do pack mostra `path` ([`PlacedConfig::pack_only`]), esteja ele no pack ou não.
+#[must_use]
+pub fn is_pack_only(pack_root: &Path, path: &str) -> bool {
+    lists_only_in_pack(
+        &Scope::new(pack_root, ConfigOrigin::Pack),
+        &Scope::new(pack_root, ConfigOrigin::Instance),
+        path,
+    )
+}
+
+/// Confere se `path` pode ser marcado como pessoal: depois disso, a lista do teste precisa
+/// mostrá-lo, e o que está no pack precisa ter a volta ([`PlacedConfig::removable`]). É a mesma
+/// pergunta que a tela faz para oferecer a ação.
+///
+/// Erros: `INVALID_INPUT` (caminho, ou o arquivo sumiria da lista).
+pub fn check_can_be_personal(pack_root: &Path, path: &str) -> Result<()> {
+    let parts = components(path)?;
+    let test_scope = Scope::new(pack_root, ConfigOrigin::Instance);
+    let in_pack = Scope::new(pack_root, ConfigOrigin::Pack).is_listed(&parts)
+        && is_plain_file(pack_root, &parts);
+    let allowed = if in_pack {
+        fits(&test_scope, path)
+    } else {
+        test_scope.is_listed(&parts)
+    };
+    if allowed {
+        return Ok(());
+    }
+    Err(Error::new(
+        Code::InvalidInput,
+        format!("{path} não teria como voltar se virasse pessoal"),
+    )
+    .param("field", "path"))
 }
 
 /// Copia do pack para a instância de teste (`game_dir`, criada se faltar) os arquivos de `paths`
@@ -1195,5 +1242,53 @@ mod tests {
         // Voltar a chave devolve os mesmos bytes.
         let back = copy_keys(path, pack.as_bytes(), &brought, &keys).unwrap();
         assert_eq!(String::from_utf8(back).unwrap(), pack);
+    }
+
+    /// pa-29: fora do pack, o arquivo precisa continuar na lista, e o que é do pack precisa ter
+    /// volta.
+    #[test]
+    fn pa_29_so_vira_pessoal_o_que_continua_na_lista_e_tem_volta() {
+        let p = places();
+        write(&p.pack, "servers.dat", "x");
+        write(&p.pack, "openloader/data/a.json", "{}");
+        write(&p.pack, "saves/Mundo/serverconfig/a.toml", "a = 1\n");
+        write(&p.pack, ".packwizignore", "config/fora.toml\n");
+        write(&p.pack, "config/fora.toml", "a = 1\n");
+        write(&p.game, "servers.dat", "x");
+        write(&p.game, "saves/Outro/serverconfig/b.toml", "b = 1\n");
+
+        let view = overview(&p.pack, &p.game, &BTreeSet::new()).unwrap();
+        for file in &view.files {
+            // A mesma pergunta da tela.
+            let offered = file.place == ConfigPlace::Test || file.removable;
+            let accepted = check_can_be_personal(&p.pack, &file.path);
+            assert_eq!(accepted.is_ok(), offered, "{}", file.path);
+            let pack_only = ["servers.dat", "openloader/data/a.json"].contains(&&*file.path);
+            assert_eq!(file.pack_only, pack_only, "{}", file.path);
+            assert_eq!(
+                is_pack_only(&p.pack, &file.path),
+                pack_only,
+                "{}",
+                file.path
+            );
+        }
+        // Os dois lados da regra passaram por aqui.
+        for (path, ok) in [
+            ("config/create-client.toml", true),
+            ("saves/Outro/serverconfig/b.toml", true),
+            ("saves/Mundo/serverconfig/a.toml", false),
+            ("servers.dat", false),
+        ] {
+            assert!(view.files.iter().any(|file| file.path == path), "{path}");
+            assert_eq!(check_can_be_personal(&p.pack, path).is_ok(), ok, "{path}");
+        }
+        for path in ["pack.toml", "mods/a.pw.toml", "../a.toml"] {
+            let error = check_can_be_personal(&p.pack, path).unwrap_err();
+            assert_eq!(error.code, Code::InvalidInput, "{path}");
+            assert!(!is_pack_only(&p.pack, path), "{path}");
+        }
+        // Os que o pack ignora: a lista do pack também não os mostra.
+        write(&p.pack, ".packwizignore", "servers.dat\n");
+        assert!(!is_pack_only(&p.pack, "servers.dat"));
     }
 }
