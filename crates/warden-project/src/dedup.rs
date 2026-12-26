@@ -3,11 +3,11 @@
 //! - **Na lista da busca:** dois resultados são o mesmo projeto quando o autor e o slug (ou o
 //!   nome) normalizados coincidem ([`same_project`]).
 //! - **Entre fontes, em qualquer lugar** (o pack, o plano de "Adicionar", a gravação, as revisões
-//!   de "Atualizar" e "Trocar de versão" e o diagnóstico): [`same_across`] é a peça única que diz se dois projetos de fontes
-//!   diferentes são o mesmo, pelo projeto equivalente achado pelo hash (o SHA-1 que a
-//!   CurseForge informa, conferido no Modrinth), pelo SHA-1 do arquivo e, em último caso, pelo
-//!   slug ou nome normalizado ([`CrossIdentity`]). O nome só vale entre projetos do mesmo tipo:
-//!   um mod e um shader com o mesmo nome não são o mesmo projeto.
+//!   de "Atualizar" e "Trocar de versão" e o diagnóstico): [`same_across`] é a peça única que
+//!   diz se dois projetos de fontes diferentes são o mesmo, pelo projeto equivalente achado pelo
+//!   hash (o SHA-1 que a CurseForge informa, conferido no Modrinth), pelo SHA-1 do arquivo e, em
+//!   último caso, pelo slug ou nome normalizado ([`CrossIdentity`]). O nome só vale entre
+//!   projetos do mesmo tipo: um mod e um shader com o mesmo nome não são o mesmo projeto.
 //! - **No pack:** um item que vai entrar por uma fonte e já está no pack por outra é achado
 //!   por essa mesma peça ([`PackItems::equivalent`]).
 //!
