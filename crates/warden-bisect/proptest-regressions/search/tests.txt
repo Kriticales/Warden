@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d63e5661724b7f03ef4b04c7af10401fa21a84899c002b177ec4a7f593707dfb # da CI: a biblioteca de todos (item 4) precisava do item 1 ou do 2, os dois procurados
+cc e872936cd1cba454c248119e66e16ab7610267ffa31a2335ffd970af5d72b971 # shrinks to (universe, culprit) = (Universe { items: [ItemSpec { path: "mods/m000.pw.toml", name: "mods/m000.pw.toml", library: false, player_tool: false }, ItemSpec { path: "mods/m001.pw.toml", name: "mods/m001.pw.toml", library: false, player_tool: false }, ItemSpec { path: "mods/m002.pw.toml", name: "mods/m002.pw.toml", library: true, player_tool: false }], roles: [Searched, Searched, AlwaysOn], groups: [[[2]], [[2]], [[0]]], units: [[0, 2], [1]], unit_of: [0, 1, 0], order: [1] }, 0)
