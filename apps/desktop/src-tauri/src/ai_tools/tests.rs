@@ -2500,3 +2500,47 @@ async fn id_do_crash_report_sem_o_nome_do_jogador() {
     assert!(id.starts_with(&format!("crash:{session}/")), "{id}");
     assert!(id.ends_with("#L1"), "{id}");
 }
+
+/// pa-16: o nome novo do jogador muda uma pergunta já respondida, e o raciocínio que veio depois
+/// dela não pode voltar para o Claude. Vale limpando ao rodar ou já ao abrir a conversa.
+#[tokio::test]
+async fn trocar_o_nome_do_jogador_tira_o_raciocinio_antigo_do_claude() {
+    let thinking = |body: &Value| -> usize {
+        let messages = body["messages"].as_array().unwrap();
+        messages
+            .iter()
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .filter(|block| block["type"] == "thinking")
+            .count()
+    };
+    for opened_before in [false, true] {
+        let setup = setup(Box::new(|_, _| unreachable!("nada vai ao Gemini"))).await;
+        let key = SecretString::from("sk-ant-api03-chave-de-teste-da-anthropic-0123");
+        let secrets = &setup.state.secrets;
+        secrets.set(SecretKind::Anthropic, &key).unwrap();
+        provider_set_impl(&setup.state, AiProvider::Anthropic).unwrap();
+        let bodies = mount_claude(&setup).await;
+        let id = answered(&setup, None).await;
+        let ask = async |text: &str| {
+            send_impl(&setup.state, setup.pack, &id, text, None).unwrap();
+            run_impl(&setup.state, setup.pack, &id, noop())
+                .await
+                .unwrap();
+            bodies.lock().unwrap().last().unwrap().clone()
+        };
+        ask("O jogador Steve_42 trava. Por quê?").await;
+        // Sem nada trocado no histórico, o raciocínio continua indo.
+        assert_eq!(thinking(&ask("E sem o Create?").await), 2);
+
+        set_player(&setup.state);
+        if opened_before {
+            get_impl(&setup.state, setup.pack, &id).await.unwrap();
+        }
+        let after = ask("E agora?").await;
+        assert!(!after.to_string().contains("Steve_42"), "{after}");
+        assert_eq!(thinking(&after), 0, "aberta antes: {opened_before}");
+        // O raciocínio de depois da troca vale.
+        assert_eq!(thinking(&ask("E depois?").await), 1);
+    }
+}
