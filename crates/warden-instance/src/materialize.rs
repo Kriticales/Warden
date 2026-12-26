@@ -1548,10 +1548,13 @@ impl Run<'_> {
     async fn copy(&mut self, to_write: &[usize], ready: &Ready) -> Result<()> {
         let total = to_write.len() as u64;
         let mut done = 0_u64;
-        let mut queue = to_write
+        // Com dados próprios: um iterador que empresta de `ready`, vivo durante as esperas, faz o
+        // futuro deixar de ser `Send` para quem o usa em `tokio::spawn` ou num comando do Tauri.
+        let queue: Vec<(usize, PathBuf)> = to_write
             .iter()
-            .filter_map(|&index| Some((index, ready.get(&index)?)))
-            .peekable();
+            .filter_map(|&index| Some((index, ready.get(&index)?.clone())))
+            .collect();
+        let mut queue = queue.into_iter().peekable();
         let mut tasks = JoinSet::new();
         // Destinos em gravação. Dois itens que só diferem nas maiúsculas são o mesmo arquivo no
         // Windows, com o mesmo temporário: um espera o outro.
@@ -1566,8 +1569,8 @@ impl Run<'_> {
                     stopped = Some(Error::Cancelled);
                     break;
                 }
-                let free = |&(index, _): &(usize, &PathBuf)| {
-                    !busy.contains(&self.items[index].dest.to_lowercase())
+                let free = |(index, _): &(usize, PathBuf)| {
+                    !busy.contains(&self.items[*index].dest.to_lowercase())
                 };
                 let Some((index, source)) = queue.next_if(free) else {
                     break;
@@ -1575,7 +1578,6 @@ impl Run<'_> {
                 let item = self.items[index].clone();
                 busy.insert(item.dest.to_lowercase());
                 let game_dir = self.dirs.game_dir.clone();
-                let source = source.clone();
                 let token = self.cancel.clone();
                 tasks.spawn(async move {
                     let copied =
