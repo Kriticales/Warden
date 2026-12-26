@@ -316,6 +316,16 @@ impl Search {
         &self.earlier
     }
 
+    /// Caminhos dos itens tirados por [`Search::continue_without`].
+    #[must_use]
+    pub fn excluded(&self) -> BTreeSet<&str> {
+        self.excluded
+            .iter()
+            .filter_map(|&item| self.universe.items().get(item))
+            .map(|item| item.path.as_str())
+            .collect()
+    }
+
     /// Como terminou, se terminou.
     #[must_use]
     pub fn outcome(&self) -> Option<&SearchOutcome> {

@@ -1977,6 +1977,7 @@ fn saved_state() -> BisectState {
         origin_crash: None,
         minecraft: "1.20.1".into(),
         loader: Some("fabric".into()),
+        pack: None,
         world: None,
         search: Search::new(Universe::new(vec![item], &[], &[])),
         rounds: Vec::new(),
@@ -2028,4 +2029,220 @@ async fn continuar_o_que_nao_da_e_recusado_sem_copiar_o_pack() {
     saved.save(&search.dirs.state_dir).unwrap();
     refused(RunMode::Resume, "bisect.NOT_RESUMABLE").await;
     refused(RunMode::ContinueWithout, "bisect.NOT_RESUMABLE").await;
+}
+
+/// Muda os arquivos do pack e do índice, como o app faz ao adicionar, atualizar e remover mods.
+struct PackEdit {
+    root: PathBuf,
+}
+
+impl PackEdit {
+    fn edit_index(&self, change: impl FnOnce(&mut PackIndex)) {
+        let file = self.root.join("index.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut index = PackIndex::parse(&text).unwrap().value;
+        change(&mut index);
+        std::fs::write(file, index.to_toml_string()).unwrap();
+    }
+
+    /// Grava um arquivo do pack, novo ou por cima do que existe.
+    fn put(&self, path: &str, bytes: &[u8]) {
+        std::fs::write(self.root.join(path), bytes).unwrap();
+        self.edit_index(|index| {
+            index.files.retain(|entry| entry.file != path);
+            let mut entry = IndexEntry::new(path, &sha256(bytes));
+            entry.metafile = path.ends_with(".pw.toml");
+            index.files.push(entry);
+        });
+    }
+
+    fn remove(&self, path: &str) {
+        std::fs::remove_file(self.root.join(path)).unwrap();
+        self.edit_index(|index| index.files.retain(|entry| entry.file != path));
+    }
+
+    /// Troca um texto do `pack.toml` (a versão do Minecraft ou a do loader).
+    fn versions(&self, from: &str, to: &str) {
+        let file = self.root.join("pack.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(file, text.replace(from, to)).unwrap();
+    }
+}
+
+impl Preparing {
+    fn edit(&self) -> PackEdit {
+        PackEdit {
+            root: self.state.packs.get(self.pack).unwrap().path,
+        }
+    }
+
+    /// Continua a busca e espera a recusa, sem que ela chegue a pedir o Java nem mexa na guardada.
+    async fn refused_as_changed(&self, mode: RunMode, what: &str) {
+        let (saved, asked) = (self.state_text(), self.gate.requests().len());
+        let (task, _) = spawn(&self.state, self.pack, mode);
+        wait_until("a recusa", || {
+            task.is_finished() || self.gate.requests().len() > asked
+        })
+        .await;
+        if !task.is_finished() {
+            self.stop_operation();
+            let _ = task.await;
+            panic!("continuou com o pack mudado: {what}");
+        }
+        let error = task.await.unwrap().unwrap_err();
+        assert_eq!(error.code.to_string(), "bisect.PACK_CHANGED", "{what}");
+        assert_eq!(self.state_text(), saved, "{what}: mexeu na busca guardada");
+    }
+
+    /// Continua a busca, que segue até pedir o Java, e a deixa pausada de novo.
+    async fn continues(&self, mode: RunMode) {
+        let task = self.until_java(mode).await;
+        self.stop_operation();
+        assert!(task.await.unwrap().unwrap_err().is_cancelled());
+        assert_eq!(self.status(), Some(BisectStatus::Paused));
+    }
+
+    /// Troca a busca guardada pela mesma, terminada com `culprit` e outro problema além dele.
+    fn found_another_problem(&self, culprit: &str) {
+        let mut found: serde_json::Value = serde_json::from_str(&self.state_text()).unwrap();
+        found["search"]["phase"] = serde_json::json!({
+            "phase": "done",
+            "outcome": {
+                "kind": "found",
+                "culprits": [culprit],
+                "confidence": "high",
+                "anotherProblem": true,
+            },
+        });
+        std::fs::write(
+            BisectState::path_in(&self.dirs.state_dir),
+            found.to_string(),
+        )
+        .unwrap();
+    }
+}
+
+/// Com os mods, o Minecraft ou o loader do pack mudados durante a pausa, as rodadas já feitas não
+/// valem: continuar é recusado, e a busca guardada fica como estava. De volta ao que era, segue.
+#[tokio::test(flavor = "multi_thread")]
+async fn continuar_com_o_pack_mudado_e_recusado() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let pack = search.edit();
+    search.pause().await;
+
+    pack.put("mods/golfe.jar", &fabric_jar("golfe", &[]));
+    search.refused_as_changed(RunMode::Resume, "mod novo").await;
+    pack.remove("mods/golfe.jar");
+
+    let echo = std::fs::read(pack.root.join("mods/echo.jar")).unwrap();
+    pack.remove("mods/echo.jar");
+    search
+        .refused_as_changed(RunMode::Resume, "mod removido")
+        .await;
+    pack.put("mods/echo.jar", &fabric_jar("echo", &["bravo"]));
+    search
+        .refused_as_changed(RunMode::Resume, "mod atualizado")
+        .await;
+    pack.put("mods/echo.jar", &echo);
+
+    pack.versions("1.20.1", "1.20.2");
+    search
+        .refused_as_changed(RunMode::Resume, "outro Minecraft")
+        .await;
+    pack.versions("1.20.2", "1.20.1");
+    pack.versions("0.16.10", "0.16.14");
+    search
+        .refused_as_changed(RunMode::Resume, "outra versão do loader")
+        .await;
+    pack.versions("0.16.14", "0.16.10");
+
+    // O índice foi reescrito noutra ordem; config e outro arquivo que não é mod podem mudar.
+    pack.put("config/jogo.toml", b"x = 2\n");
+    pack.put("mods/ajustes.txt", b"y = 1\n");
+    search.continues(RunMode::Resume).await;
+}
+
+/// Uma busca guardada por uma versão do Warden que ainda não anotava o pack continua como antes.
+#[tokio::test(flavor = "multi_thread")]
+async fn busca_guardada_sem_a_anotacao_do_pack_continua() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    search.pause().await;
+    let mut old: serde_json::Value = serde_json::from_str(&search.state_text()).unwrap();
+    old.as_object_mut().unwrap().remove("pack");
+    std::fs::write(
+        BisectState::path_in(&search.dirs.state_dir),
+        old.to_string(),
+    )
+    .unwrap();
+    search
+        .edit()
+        .put("mods/golfe.jar", &fabric_jar("golfe", &[]));
+    search.continues(RunMode::Resume).await;
+}
+
+/// "Continuar a busca sem" aceita que o culpado achado tenha saído do pack, com quem depende
+/// dele: são ações da mesma tela. Outra mudança é recusada, sem deixar a cópia do pack.
+#[tokio::test(flavor = "multi_thread")]
+async fn continuar_sem_aceita_so_a_saida_do_culpado() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let pack = search.edit();
+    search.pause().await;
+    // `delta` exige `alfa`.
+    search.found_another_problem("mods/alfa.jar");
+    pack.remove("mods/alfa.jar");
+    pack.remove("mods/delta.jar");
+    let echo = std::fs::read(pack.root.join("mods/echo.jar")).unwrap();
+    pack.remove("mods/echo.jar");
+    search
+        .refused_as_changed(RunMode::ContinueWithout, "outro mod removido")
+        .await;
+    assert!(
+        !search.dirs.base.game_dir.exists(),
+        "a cópia do pack de uma busca terminada ficou"
+    );
+    pack.put("mods/echo.jar", &echo);
+    search.continues(RunMode::ContinueWithout).await;
+    // Pausada depois disso, continua valendo.
+    search.continues(RunMode::Resume).await;
+}
+
+/// Com o servidor local, os mods só de servidor também são do pack que a busca abre.
+#[tokio::test(flavor = "multi_thread")]
+async fn mod_so_de_servidor_mudado_tambem_e_recusado() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let eula = Some("2026-10-18T12:00:00Z".into());
+    search.state.settings.set_eula_accepted_at(eula).unwrap();
+    let mode = RunMode::Start(BisectRequest {
+        symptom: Symptom::CrashOnWorld,
+        origin_crash: None,
+        suspects: Vec::new(),
+        server: true,
+    });
+    search.continues(mode).await;
+
+    let jar = fabric_jar("golfe", &[]);
+    let url = search.gate.url("/files/golfe.jar");
+    let meta = format!(
+        "name = \"Golfe\"\nfilename = \"golfe.jar\"\nside = \"server\"\n\n[download]\n\
+         url = \"{url}\"\nhash-format = \"sha256\"\nhash = \"{}\"\n",
+        sha256(&jar)
+    );
+    search
+        .gate
+        .answer("GET", "/files/golfe.jar", Answer::bytes(jar));
+    search.edit().put("mods/golfe.pw.toml", meta.as_bytes());
+    let (task, _) = spawn(&search.state, search.pack, RunMode::Resume);
+    let asked = |path: &str| search.gate.requests().iter().any(|sent| sent.path == path);
+    wait_until("o jar", || task.is_finished() || asked("/files/golfe.jar")).await;
+    let error = tokio::time::timeout(Duration::from_secs(60), task)
+        .await
+        .expect("continuou com o pack mudado")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code.to_string(), "bisect.PACK_CHANGED");
 }

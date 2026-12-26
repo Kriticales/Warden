@@ -35,6 +35,6 @@ pub use judge::{PackLookup, Symptom, Target};
 pub use search::{
     CulpritConfidence, RoundKind, RoundPlan, RoundRecord, Search, SearchOutcome, Verdict,
 };
-pub use state::{BisectState, RoundInfo};
+pub use state::{BisectState, PackPrint, RoundInfo};
 pub use universe::{ItemSpec, Requirement, Role, Universe};
 pub use watch::{Anchor, Decision, Failure, Goal, RoundWatcher, Stage, WatchConfig};

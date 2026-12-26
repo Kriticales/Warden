@@ -1945,7 +1945,12 @@ export type BisectErrorCode =
  */
 "TEST_WORLD_FAILED" | 
 /**  A versão do Minecraft só entra no mundo pelo servidor local (D-13). */
-"NEEDS_SERVER";
+"NEEDS_SERVER" | 
+/**
+ *  Os mods, o Minecraft ou o loader do pack mudaram depois das rodadas já feitas: a busca
+ *  guardada não vale para o pack de agora.
+ */
+"PACK_CHANGED";
 
 /**  Uma dependência inferida nesta busca. */
 export type BisectInferred = {

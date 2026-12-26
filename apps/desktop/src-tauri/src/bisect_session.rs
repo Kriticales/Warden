@@ -50,8 +50,8 @@ use tokio::sync::oneshot;
 use warden_bisect::graph::{from_graph, mod_ids, normalize_id};
 use warden_bisect::judge::{CleanExit, PackLookup, judge_failure};
 use warden_bisect::{
-    Anchor, BisectError, BisectState, Decision, Estimate, Failure, Goal, Role, RoundInfo,
-    RoundKind, RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict,
+    Anchor, BisectError, BisectState, Decision, Estimate, Failure, Goal, PackPrint, Role,
+    RoundInfo, RoundKind, RoundWatcher, Search, SearchOutcome, Symptom, Target, Universe, Verdict,
     WatchConfig,
 };
 use warden_core::{AppPaths, CancellationToken, PackId, Progress, ProgressSink as _};
@@ -629,6 +629,28 @@ fn base_jars(input: &GraphInput, base: &InstanceDirs) -> Vec<PackJar> {
         .collect()
 }
 
+/// Os mods de uma base: caminho do item e SHA-256 do arquivo copiado. O hash é o do conteúdo, e
+/// não o do `.pw.toml`: fixar um mod ou refazer o índice não muda o que o jogo abre.
+fn mods_of(manifest: &warden_instance::Manifest) -> BTreeMap<String, String> {
+    manifest
+        .files
+        .iter()
+        .filter(|(file, _)| is_mod_file(file))
+        .map(|(_, entry)| (entry.index_path.clone(), entry.sha256.clone()))
+        .collect()
+}
+
+/// Um arquivo que o loader carrega de `mods/`. O Forge antigo também lê `.zip` e `.litemod`; o
+/// resto da pasta são configs de packs antigos.
+fn is_mod_file(file: &str) -> bool {
+    file.starts_with("mods/")
+        && Path::new(file).extension().is_some_and(|extension| {
+            ["jar", "zip", "litemod"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
 /// O W do último teste do pack (tempo até entrar no mundo, senão até carregar), para a
 /// estimativa antes da rodada 0.
 fn last_world_ms(state_dir: &Path) -> Option<u64> {
@@ -1165,13 +1187,19 @@ impl Runner<'_> {
         let root = info.root.clone();
         let base_dir = &self.dirs.base.game_dir;
         let input = graph_input(self.state, self.pack_id, &root, base_dir, graph).await?;
+        let print = self.pack_print(&info.requirement, server).await?;
         let new_search = matches!(work, Work::New(_));
         let mut saved = match work {
             Work::New(request) => {
                 let facts = PackFacts::of(&info.requirement);
-                self.new_state(facts, &tools, &input, request)?
+                let mut saved = self.new_state(facts, &tools, &input, request)?;
+                saved.pack = print;
+                saved
             }
-            Work::Continued(saved) => *saved,
+            Work::Continued(saved) => {
+                self.ensure_same_pack(&saved, print.as_ref()).await?;
+                *saved
+            }
         };
         saved.paused = false;
         self.take_over(&saved, new_search).await?;
@@ -1240,6 +1268,71 @@ impl Runner<'_> {
                 .map_err(|error| domain(&error))
         })
         .await
+    }
+
+    /// O pack que a base copiou (com a do servidor local, quando a busca o usa). `None` com um
+    /// manifesto ilegível: nada a comparar, e a primeira rodada recusa a base.
+    async fn pack_print(
+        &self,
+        requirement: &GameRequirement,
+        server: bool,
+    ) -> Result<Option<PackPrint>, AppError> {
+        let requirement = requirement.clone();
+        let client = self.dirs.base.state_dir.clone();
+        let server = server.then(|| self.dirs.server.base.state_dir.clone());
+        blocking(move || {
+            let mods = |state_dir: &Path| {
+                warden_instance::Manifest::load_existing(state_dir)
+                    .map(|manifest| manifest.map(|manifest| mods_of(&manifest)))
+                    .map_err(|error| AppError::from_domain(&error))
+            };
+            let Some(client) = mods(&client)? else {
+                return Ok(None);
+            };
+            let server = match server {
+                Some(state_dir) => mods(&state_dir)?,
+                None => Some(BTreeMap::new()),
+            };
+            Ok(server.map(|server| PackPrint {
+                minecraft: requirement.minecraft,
+                loader: requirement
+                    .loader
+                    .map(|loader| format!("{} {}", loader.loader, loader.version)),
+                client,
+                server,
+            }))
+        })
+        .await
+    }
+
+    /// Recusa a busca guardada cujas rodadas foram feitas com outro pack, sem mexer nela. A
+    /// guardada sem a anotação (de uma versão anterior do Warden) passa.
+    ///
+    /// Erro: `bisect.PACK_CHANGED`.
+    async fn ensure_same_pack(
+        &self,
+        saved: &BisectState,
+        now: Option<&PackPrint>,
+    ) -> Result<(), AppError> {
+        let (Some(before), Some(now)) = (&saved.pack, now) else {
+            return Ok(());
+        };
+        if before.same_as(now, &saved.search.excluded()) {
+            return Ok(());
+        }
+        let dirs = Dirs::of(&self.state.paths, self.pack_id);
+        blocking(move || {
+            // Terminada no disco ("continuar sem"), a guardada não usa mais a cópia do pack.
+            let open = BisectState::load(&dirs.state_dir)
+                .map_err(|error| domain(&error))?
+                .is_some_and(|saved| saved.search.outcome().is_none());
+            if !open {
+                report_leftovers(dirs.remove_all());
+            }
+            Ok(())
+        })
+        .await?;
+        Err(domain(&BisectError::PackChanged))
     }
 
     /// O mundo de teste modelo (gerado agora, se ainda não existe para esta versão), com a
@@ -1378,6 +1471,7 @@ impl Runner<'_> {
             origin_crash: request.origin_crash,
             minecraft: facts.minecraft,
             loader: facts.loader,
+            pack: None,
             world: matches!(goal, Goal::World | Goal::Server).then(|| world::WORLD_NAME.to_owned()),
             search: Search::new(universe),
             rounds: Vec::new(),
