@@ -285,16 +285,18 @@ async fn subject_section(
     }
 }
 
-/// O retrato do pack agora: o resumo da árvore e o hash de cada item no índice.
+/// O retrato do pack agora: o resumo da árvore e o hash de cada item no índice. Lê só os dois
+/// arquivos: a conversa aberta pede um retrato a cada passo da IA.
 pub(crate) fn snapshot(root: &Path) -> PackSnapshot {
-    let Ok(pack) = warden_packwiz::read_pack(root) else {
+    let Ok(pack) = warden_packwiz::read_manifest(root) else {
         return PackSnapshot::default();
     };
-    let index_file = pack.pack.value.index.file.clone();
+    let index_file = pack.value.index.file;
     let tree_hash = crate::test_session::pack_tree_hash(root, &index_file).unwrap_or_default();
-    let items: BTreeMap<String, String> = pack
-        .index
-        .as_ref()
+    let items: BTreeMap<String, String> = warden_packwiz::check_relative_path(&index_file)
+        .ok()
+        .and_then(|()| std::fs::read_to_string(root.join(&index_file)).ok())
+        .and_then(|text| warden_packwiz::PackIndex::parse(&text).ok())
         .map(|index| {
             index
                 .value

@@ -2233,6 +2233,44 @@ fn comandos_que_leem_conversas_saem_das_threads_dos_comandos() {
     assert!(inline.is_empty(), "{inline:?}");
 }
 
+/// app-ia-6: o retrato usa só o `pack.toml` e o índice. O que ele não usa (os metafiles e o
+/// `.packwizignore`) pode faltar ou não se ler que ele sai igual.
+#[test]
+fn retrato_do_pack_le_so_o_manifesto_e_o_indice() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_pack(root, ["0.5.1", "1.6.4", "1.0.0"]);
+    let before = super::initial::snapshot(root);
+    assert!(before.tree_hash.starts_with("sha256:"));
+    let hash = sha256(metafile("create", "0.5.1").as_bytes());
+    assert_eq!(before.items["mods/create.pw.toml"], hash);
+    let items: Vec<&str> = before.items.keys().map(String::as_str).collect();
+    assert_eq!(
+        items,
+        [
+            "mods/create.pw.toml",
+            "mods/flywheel.pw.toml",
+            "mods/railways.pw.toml"
+        ]
+    );
+
+    fs::remove_file(root.join("mods/railways.pw.toml")).unwrap();
+    assert_eq!(super::initial::snapshot(root), before);
+    fs::create_dir(root.join(".packwizignore")).unwrap();
+    assert_eq!(super::initial::snapshot(root), before);
+
+    // Índice que não se lê: sem itens. `pack.toml` que não se lê: retrato vazio.
+    fs::write(root.join("index.toml"), "[[files]\n").unwrap();
+    let no_index = super::initial::snapshot(root);
+    assert!(no_index.items.is_empty());
+    assert_ne!(no_index.tree_hash, before.tree_hash);
+    fs::remove_file(root.join("pack.toml")).unwrap();
+    assert_eq!(
+        super::initial::snapshot(root),
+        warden_ai::conversation::PackSnapshot::default()
+    );
+}
+
 /// ai-7: a cada passo da IA a tela pede a lista de novo, e só a conversa que mudou é relida.
 #[tokio::test]
 async fn a_lista_so_rele_a_conversa_que_mudou() {
