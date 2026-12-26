@@ -26,7 +26,7 @@ use conformance_support::{
 };
 use serde_json::json;
 use tokio::sync::Notify;
-use warden_core::{CancellationToken, DomainError as _, NoProgress};
+use warden_core::{CancellationToken, DomainError as _, NoProgress, Progress, ProgressSink};
 use warden_http::{DownloadRequest, ExpectedHash, Url};
 use warden_instance::{
     CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, FileOrigin, InstanceDirs,
@@ -1827,4 +1827,117 @@ async fn cancelar_vale_enquanto_espera_o_download_de_outra_operacao() {
         ),
         "{result:?}"
     );
+}
+
+/// Pack só com `count` arquivos próprios, com o tamanho dado.
+fn files_pack(count: usize, size: usize) -> TestPack {
+    (0..count).fold(TestPack::default(), |pack, n| {
+        let contents = format!("{n:04}").repeat(size / 4);
+        pack.with_file(&format!("config/{n:03}.txt"), &contents)
+    })
+}
+
+/// instance-9: as cópias andam ao mesmo tempo. O primeiro arquivo do pack só termina de ser lido
+/// depois que o segundo foi copiado (os dois são canais nomeados, que esperam quem escreve).
+#[cfg(unix)]
+#[tokio::test]
+async fn arquivos_do_pack_sao_copiados_ao_mesmo_tempo() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    files_pack(2, 8).write_to(&pack_dir, "http://sem-rede.invalid");
+    let pipes = ["000", "001"].map(|name| pack_dir.join(format!("config/{name}.txt")));
+    for pipe in &pipes {
+        fs::remove_file(pipe).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(pipe).status();
+        assert!(made.unwrap().success());
+    }
+    let [first, second] = pipes;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let feed_second = std::thread::spawn(move || {
+        fs::write(second, "00010001").unwrap();
+        // Sem ninguém esperando, o prazo já passou, e o teste falha pela outra ponta.
+        let _ = sender.send(());
+    });
+    let feed_first = std::thread::spawn(move || {
+        // Uma cópia por vez nunca chega ao segundo: o limite só evita o teste preso.
+        let together = receiver.recv_timeout(Duration::from_secs(10)).is_ok();
+        fs::write(first, "00000000").unwrap();
+        together
+    });
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert!(report.is_complete() && report.written == 2, "{report:?}");
+    feed_second.join().unwrap();
+    assert!(feed_first.join().unwrap(), "uma cópia esperou a outra");
+}
+
+/// As cópias terminam fora de ordem, mas o relatório segue a ordem dos itens.
+#[tokio::test]
+async fn relatorio_da_copia_segue_a_ordem_dos_itens() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    files_pack(24, 4096).write_to(&pack_dir, "http://sem-rede.invalid");
+    let names: Vec<String> = (0..24).map(|n| format!("config/{n:03}.txt")).collect();
+    let (missing, edited) = names.split_at(12);
+    for name in missing {
+        fs::remove_file(pack_dir.join(name)).unwrap();
+    }
+    for name in edited {
+        fs::write(pack_dir.join(name), "editado").unwrap();
+    }
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    let failed: Vec<&str> = report
+        .failed
+        .iter()
+        .map(|item| item.path.as_str())
+        .collect();
+    assert_eq!(failed, missing);
+    assert_eq!(report.stale_index, edited);
+}
+
+/// Cancela quando a terceira cópia termina.
+struct CancelAtThird(CancellationToken);
+
+impl ProgressSink for CancelAtThird {
+    fn stage(&self, _stage: &str, _label_key: &str) {}
+
+    fn progress(&self, progress: Progress) {
+        if progress.current >= 3 {
+            self.0.cancel();
+        }
+    }
+}
+
+/// CA-T22-01 com várias cópias em andamento: ao cancelar, nenhuma continua depois da volta, e o
+/// manifesto tem exatamente o que chegou à instância.
+#[tokio::test]
+async fn cancelar_no_meio_da_copia_deixa_o_manifesto_igual_a_instancia() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    files_pack(40, 1024 * 1024).write_to(&pack_dir, "http://sem-rede.invalid");
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    let cancel = CancellationToken::new();
+    let progress = CancelAtThird(cancel.clone());
+    let result = materialize(&sources, &pack_dir, &instance, &options, &progress, &cancel).await;
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+
+    let files: Vec<String> = tree(&instance.game_dir)
+        .into_keys()
+        .filter(|path| !path.ends_with('/'))
+        .collect();
+    let manifest = Manifest::load(&instance.state_dir).unwrap();
+    let recorded: Vec<String> = manifest.files.into_keys().collect();
+    assert_eq!(files, recorded);
+    assert!((3..40).contains(&files.len()), "{files:?}");
+
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert_eq!(report.unchanged as usize, files.len(), "{report:?}");
+    assert!(report.is_complete());
 }
