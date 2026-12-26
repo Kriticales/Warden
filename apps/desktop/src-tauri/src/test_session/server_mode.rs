@@ -25,9 +25,10 @@
 //! Se o servidor travar antes do "Done" (ou seja, sair sozinho, com qualquer código), o jogo não
 //! abre e o resultado é "O servidor travou", com o mod apontado e o trecho do log do servidor.
 //!
-//! O dono do processo é o [`ServerGuard`](crate::server_session::ServerGuard) aberto no começo:
-//! se algo falhar com o servidor aberto (o jogo não abre, a linha de comando do jogo é recusada,
-//! um pânico), ele encerra a árvore do servidor e espera a saída antes de tirar o registro.
+//! O dono do processo é o [`ServerGuard`] aberto no começo (se outro servidor local estiver
+//! aberto, o teste espera ele fechar): se algo falhar com o servidor aberto (o jogo não abre, a
+//! linha de comando do jogo é recusada, um pânico), ele encerra a árvore do servidor e espera a
+//! saída antes de tirar o registro.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,8 +57,8 @@ use crate::error::AppError;
 use crate::events::{GamePhase, OperationEvent};
 use crate::pack_sync::{CopyTarget, Synced};
 use crate::server_session::{
-    READY_TIMEOUT, STAGE_SERVER, STAGE_SERVER_LABEL, ServerCrash, diagnose_crash, eula_accepted_at,
-    server_dirs,
+    READY_TIMEOUT, STAGE_SERVER, STAGE_SERVER_LABEL, ServerCrash, ServerGuard, diagnose_crash,
+    eula_accepted_at, server_dirs,
 };
 use crate::test_hooks::TestHooks;
 
@@ -153,7 +154,8 @@ struct PumpReport {
 }
 
 /// O servidor aberto durante o teste.
-pub(crate) struct ServerLink {
+pub(crate) struct ServerLink<'a> {
+    guard: &'a ServerGuard,
     port: u16,
     memory_mb: u32,
     only: bool,
@@ -218,7 +220,7 @@ async fn pump(
     }
 }
 
-impl ServerLink {
+impl ServerLink<'_> {
     /// A porta do servidor.
     pub(crate) fn port(&self) -> u16 {
         self.port
@@ -233,9 +235,7 @@ impl ServerLink {
                 forced: false,
             }
         } else {
-            runner
-                .state
-                .servers
+            self.guard
                 .update(|state| state.phase = ServerPhase::Stopping);
             runner.console(vec![ConsoleLine::warden(
                 "servidor:console.parando",
@@ -381,11 +381,11 @@ impl Runner<'_> {
                 &warden_server::Error::EulaNotAccepted,
             ));
         }
-        let server = self.state.servers.begin(self.pack_id);
+        let server = self.state.servers.begin(self.pack_id, self.handle).await?;
         let result = if self.request.server_only {
-            self.run_server_only().await
+            self.run_server_only(&server).await
         } else {
-            self.run_server_with_game(hooks, dirs).await
+            self.run_server_with_game(&server, hooks, dirs).await
         };
         // Em qualquer saída (erro entre o "Done" e o jogo fechar, inclusive), o servidor morre
         // antes de o registro sair.
@@ -396,6 +396,7 @@ impl Runner<'_> {
     /// O servidor e o jogo, com o registro do servidor já aberto.
     async fn run_server_with_game(
         &self,
+        guard: &ServerGuard,
         hooks: &[Arc<dyn TestHooks>],
         dirs: InstanceDirs,
     ) -> Result<TestSessionSummary, AppError> {
@@ -437,6 +438,7 @@ impl Runner<'_> {
         let log_dir = opened.session.path().join("server");
         let mut link = self
             .open_server(
+                guard,
                 server,
                 &prepared.pack_root,
                 &prepared.spec,
@@ -504,8 +506,9 @@ impl Runner<'_> {
     /// Passo 6: `eula.txt`, `server.properties`, o processo e a espera do "Done". Com o
     /// servidor travado antes, devolve o vínculo sem `ready_ms`.
     #[allow(clippy::too_many_arguments)] // as peças do teste que o servidor usa
-    async fn open_server(
+    async fn open_server<'a>(
         &self,
+        guard: &'a ServerGuard,
         server: PreparedServer,
         pack_root: &Path,
         spec: &GameSpec,
@@ -513,7 +516,7 @@ impl Runner<'_> {
         opened: &OpenedSession,
         log_dir: PathBuf,
         only: bool,
-    ) -> Result<ServerLink, AppError> {
+    ) -> Result<ServerLink<'a>, AppError> {
         let record = self
             .state
             .packs
@@ -529,7 +532,7 @@ impl Runner<'_> {
         }
         .build(&server.installed);
         let output_log = log_dir.join("output.log");
-        let (running, events) = self.state.servers.spawn(&command, output_log, port).await?;
+        let (running, events) = guard.spawn(&command, output_log, port).await?;
         let handle = running.handle();
         let started_ms = running.started_at().duration_since(UNIX_EPOCH).map_or_else(
             |_| now_ms(),
@@ -561,6 +564,7 @@ impl Runner<'_> {
             ready_tx,
         ));
         let link = ServerLink {
+            guard,
             port,
             memory_mb: server.memory_mb,
             only,
@@ -578,11 +582,11 @@ impl Runner<'_> {
     }
 
     /// Espera o "Done" (ou a saída, o tempo esgotado, o cancelamento).
-    async fn wait_server_ready(
+    async fn wait_server_ready<'a>(
         &self,
-        mut link: ServerLink,
+        mut link: ServerLink<'a>,
         opened: &OpenedSession,
-    ) -> Result<ServerLink, AppError> {
+    ) -> Result<ServerLink<'a>, AppError> {
         let port = link.port;
         let token = self.handle.token().clone();
         let mut ready_rx = link.readiness.clone();
@@ -611,7 +615,7 @@ impl Runner<'_> {
         match readiness {
             Some(Readiness::Ready { elapsed_ms }) => {
                 link.ready_ms = Some(elapsed_ms);
-                self.state.servers.update(|state| {
+                link.guard.update(|state| {
                     state.phase = ServerPhase::Ready;
                     state.ready_ms = Some(elapsed_ms);
                 });
@@ -638,7 +642,7 @@ impl Runner<'_> {
     }
 
     /// "Só o servidor": prepara, abre e acompanha até "Parar" (ou o servidor fechar).
-    async fn run_server_only(&self) -> Result<TestSessionSummary, AppError> {
+    async fn run_server_only(&self, guard: &ServerGuard) -> Result<TestSessionSummary, AppError> {
         let dirs = server_dirs(&self.state.paths, self.pack_id);
         let mut sync = self.pack_sync()?;
         let mut info = self.read_info().await?;
@@ -665,7 +669,9 @@ impl Runner<'_> {
         let opened = OpenedSession::create(client_dirs.state_dir.join("sessions"))?;
         let log_dir = opened.session.path().to_path_buf();
         let link = self
-            .open_server(server, &info.root, &spec, &java, &opened, log_dir, true)
+            .open_server(
+                guard, server, &info.root, &spec, &java, &opened, log_dir, true,
+            )
             .await?;
         if link.ready_ms.is_some() {
             // "Parar" (ou cancelar no painel Tarefas) com o servidor aberto: `stop`.
@@ -695,7 +701,7 @@ impl Runner<'_> {
     /// O servidor travou antes do "Done" num teste com o jogo: a sessão fica com o servidor.
     async fn finish_without_game(
         &self,
-        link: ServerLink,
+        link: ServerLink<'_>,
         spec: &GameSpec,
         java: &JavaRuntime,
         prepared: &super::Prepared,
@@ -714,7 +720,7 @@ impl Runner<'_> {
     /// Grava a sessão em que só o servidor abriu.
     async fn record_server_only(
         &self,
-        link: ServerLink,
+        link: ServerLink<'_>,
         spec: &GameSpec,
         java: &JavaRuntime,
         facts: SessionFacts,

@@ -297,7 +297,10 @@ pub(crate) async fn server_pack_run_validation() -> Result<(), Failure> {
     case.state.settings.set_eula_accepted_at(accepted).unwrap();
     let (registry, mut notices) = channel_registry();
     case.state.operations = registry;
-    let _open = case.state.servers.begin(PackId::new());
+    let kind = OperationKind::new("test.run");
+    let other = case.state.operations.start(kind, None, true);
+    let servers = &case.state.servers;
+    let _open = servers.begin(PackId::new(), &other).await.unwrap();
     let (held, command) = case.generate(ServerPackVariant::Embedded, true);
     let validating = async {
         while notices

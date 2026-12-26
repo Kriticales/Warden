@@ -43,7 +43,7 @@ use warden_versioning::github::GithubEndpoints;
 use super::inventory::{self, pack_root};
 use crate::error::AppError;
 use crate::operations::{OperationHandle, OperationKind};
-use crate::server_session::{ServerCrash, diagnose_crash, eula_accepted_at};
+use crate::server_session::{ServerCrash, ServerGuard, diagnose_crash, eula_accepted_at};
 use crate::state::AppState;
 
 const SERVER_PACK_RUN: OperationKind = OperationKind::new("export.serverPack");
@@ -553,13 +553,8 @@ async fn check_package(
     }
     operation.ensure_not_cancelled()?;
     operation.stage(STAGE_CHECK, STAGE_CHECK_LABEL);
-    // Um servidor por vez no Warden: espera o que estiver aberto.
-    while state.servers.current().is_some() {
-        operation.ensure_not_cancelled()?;
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
-    let guard = state.servers.begin(pack_id);
-    let outcome = check_inside(state, pack_id, result, spec, link, operation).await;
+    let guard = state.servers.begin(pack_id, operation).await?;
+    let outcome = check_inside(state, pack_id, &guard, result, spec, link, operation).await;
     guard.finish().await;
     match outcome {
         Ok(check) => Ok(check),
@@ -576,6 +571,7 @@ async fn check_package(
 async fn check_inside(
     state: &AppState,
     pack_id: PackId,
+    server: &ServerGuard,
     result: &ServerPackResult,
     spec: &GameSpec,
     link: Option<&Url>,
@@ -617,8 +613,7 @@ async fn check_inside(
     }
     .build(&installed);
     let log_dir = work.join("log");
-    let (running, mut events) = state
-        .servers
+    let (running, mut events) = server
         .spawn(&command, log_dir.join("output.log"), port)
         .await?;
     let handle = running.handle();
@@ -640,13 +635,11 @@ async fn check_inside(
     };
     let check = match ready {
         Ok(warden_server::ServerEvent::Ready { elapsed_ms, .. }) => {
-            state.servers.update(|server| {
-                server.phase = crate::commands::server::ServerPhase::Ready;
-                server.ready_ms = Some(elapsed_ms);
+            server.update(|state| {
+                state.phase = crate::commands::server::ServerPhase::Ready;
+                state.ready_ms = Some(elapsed_ms);
             });
-            state
-                .servers
-                .update(|server| server.phase = crate::commands::server::ServerPhase::Stopping);
+            server.update(|state| state.phase = crate::commands::server::ServerPhase::Stopping);
             handle.stop().await;
             let _ = running.wait().await;
             ServerPackCheck::Tested {

@@ -201,3 +201,92 @@ async fn sem_a_eula_aceita_a_validacao_nao_gera_nada_e_sem_validar_gera() {
     assert!(run.check.is_none());
     assert!(destination.is_file());
 }
+
+/// Um servidor por vez no Warden: "Testar como servidor", pedido enquanto a validação de um pacote
+/// tem o servidor dela aberto, espera ela terminar. Os dois registros nunca se misturam e a
+/// validação termina com o resultado dela.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn testar_como_servidor_espera_a_validacao_do_pacote() {
+    use crate::commands::server::ServerPhase;
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some((state, packwiz)) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let validated_root = dir.path().join("validado");
+    write_pack(&validated_root, &[("config/a.toml", b"x = 1")], "");
+    // O servidor da validação fica abrindo até o teste ter sido pedido.
+    std::fs::write(
+        validated_root.join(crate::server_session::FAKE_ARGS_FILE),
+        "lento 5000",
+    )
+    .unwrap();
+    let validated = register(&state, &validated_root);
+    let tested_root = dir.path().join("testado");
+    write_pack(&tested_root, &[("config/a.toml", b"x = 1")], "");
+    let tested = register(&state, &tested_root);
+    let states: Arc<std::sync::Mutex<Vec<(PackId, ServerPhase)>>> = Arc::default();
+    let log = Arc::clone(&states);
+    state.servers.connect(Arc::new(move |server| {
+        log.lock().unwrap().push((server.pack_id, server.phase));
+    }));
+    let phase_of = |pack: PackId| {
+        state
+            .servers
+            .current()
+            .filter(|server| server.pack_id == pack)
+            .map(|server| server.phase)
+    };
+
+    let destination = dir.path().join("vale-servidor.zip");
+    let validation = {
+        let (state, destination) = (Arc::clone(&state), destination.clone());
+        tokio::spawn(async move {
+            generate(&state, &packwiz, validated, &destination, &embedded(true)).await
+        })
+    };
+    wait_for("o servidor da validação abrindo", || {
+        phase_of(validated) == Some(ServerPhase::Starting)
+    })
+    .await;
+    let request = TestRequest {
+        mode: TestMode::Server,
+        server_only: true,
+        ..TestRequest::default()
+    };
+    let (test, _seen) = super::tests::spawn_test(&state, tested, request);
+
+    let run = validation.await.unwrap().unwrap();
+    assert!(
+        matches!(run.check, Some(ServerPackCheck::Tested { .. })),
+        "{:?}",
+        run.check
+    );
+    wait_for("o servidor do teste pronto", || {
+        phase_of(tested) == Some(ServerPhase::Ready)
+    })
+    .await;
+    state.tests.stop(tested).await.unwrap();
+    assert_eq!(test.await.unwrap().unwrap().outcome, Outcome::StoppedByUser);
+    let life = [
+        ServerPhase::Preparing,
+        ServerPhase::Starting,
+        ServerPhase::Ready,
+        ServerPhase::Stopping,
+        ServerPhase::Exited,
+    ];
+    let expected: Vec<_> = [validated, tested]
+        .into_iter()
+        .flat_map(|pack| life.map(|phase| (pack, phase)))
+        .collect();
+    assert_eq!(*states.lock().unwrap(), expected);
+}
+
+async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "esperando: {what}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}

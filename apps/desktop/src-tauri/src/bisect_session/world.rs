@@ -35,6 +35,7 @@ use super::blocking;
 use crate::commands::server::ServerPhase;
 use crate::error::AppError;
 use crate::operations::OperationHandle;
+use crate::server_session::ServerGuard;
 use crate::state::AppState;
 
 /// Semente fixa do mundo de teste: todas as buscas, de todos os packs, partem do mesmo terreno,
@@ -263,9 +264,8 @@ async fn generate(
         })
         .await?;
     }
-    let port = crate::server_session::configure(state, &server_dir, MOTD)?;
-    let guard = state.servers.begin(pack_id);
-    let result = run_server(state, &installed, java, port, handle, dirs).await;
+    let guard = state.servers.begin(pack_id, handle).await?;
+    let result = run_server(state, &guard, &installed, java, handle, dirs).await;
     // Em qualquer saída, o servidor morre antes de o registro sair.
     guard.finish().await;
     result?;
@@ -277,20 +277,20 @@ async fn generate(
 /// Abre o servidor, espera o "pronto" e o para com `stop` (o servidor salva o mundo).
 async fn run_server(
     state: &AppState,
+    guard: &ServerGuard,
     installed: &warden_server::InstalledServer,
     java: &JavaRuntime,
-    port: u16,
     handle: &OperationHandle,
     dirs: &WorldDirs,
 ) -> Result<(), AppError> {
+    let port = crate::server_session::configure(state, &dirs.server.game_dir, MOTD)?;
     let command = ServerCommand {
         java: java.clone(),
         memory_mb: warden_server::server_memory_mb(0),
         extra_jvm_args: Vec::new(),
     }
     .build(installed);
-    let (running, mut events) = state
-        .servers
+    let (running, mut events) = guard
         .spawn(&command, dirs.template.join(SERVER_LOG), port)
         .await?;
     let server = running.handle();
@@ -314,9 +314,7 @@ async fn run_server(
         let _ = running.wait().await;
         return Err(AppError::from_domain(&failure.error(ready_limit(state))));
     }
-    state
-        .servers
-        .update(|current| current.phase = ServerPhase::Stopping);
+    guard.update(|current| current.phase = ServerPhase::Stopping);
     let stopped = tokio::select! {
         stopped = server.stop() => stopped,
         () = handle.token().cancelled() => {

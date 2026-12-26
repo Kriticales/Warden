@@ -21,6 +21,7 @@ use warden_project::registry::PackRecord;
 
 use super::*;
 use crate::lock_rule_tests::gate::{Answer, NetGate};
+use crate::operations::OperationState;
 use crate::state::tests::test_state;
 use crate::test_session::TestSessions;
 
@@ -1392,4 +1393,67 @@ fn assinatura_do_mixin_so_conta_quando_ele_decidiu_a_rodada() {
     assert_eq!(failure.anchor, Anchor::Mixin);
     assert!(failure.signature.contains("quebrado.mixins.json"));
     assert_eq!(hash, None);
+}
+
+/// Uma busca assistida com o servidor local e o mundo de teste já gerado (com o servidor simulado
+/// no modo normal). O jogo simulado abre e não entra; daqui em diante o servidor usa `mode`.
+async fn assisted_with_world(state: &AppState, root: &Path, mode: Option<&str>) -> PackId {
+    write_pack(root, "");
+    std::fs::write(root.join(".warden-fake-game"), "filhos 1").unwrap();
+    fake_server_mode(root, None);
+    let pack = register(state, root);
+    let java = java().unwrap();
+    let runtime = warden_launcher::JavaRuntime {
+        java: java.clone(),
+        launcher: java,
+        major: 17,
+    };
+    let handle = state.operations.start(BISECT_RUN, Some(pack), true);
+    world::ensure(state, pack, root, "1.20.1", &runtime, &handle)
+        .await
+        .unwrap();
+    handle.finish(Ok(())).unwrap();
+    fake_server_mode(root, mode);
+    pack
+}
+
+/// A rodada espera o servidor local que já está aberto (a validação de um pacote, por exemplo).
+/// Cancelar nessa espera cancela a busca na hora, com as pastas dela apagadas.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rodada_espera_o_outro_servidor_e_da_para_cancelar() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let pack = assisted_with_world(&state, &dir.path().join("pack"), None).await;
+    let other = PackId::new();
+    let validation =
+        state
+            .operations
+            .start(OperationKind::new("export.serverPack"), Some(other), true);
+    let open = state.servers.begin(other, &validation).await.unwrap();
+    let (task, _seen) = spawn(&state, pack, start_assisted_on_server());
+    let round = Dirs::of(&state.paths, pack).server.round;
+    wait_until("a rodada esperando o outro servidor", || {
+        round.is_dir()
+            && state.operations.list().iter().any(|operation| {
+                operation.pack_id == Some(pack) && operation.state == OperationState::WaitingForLock
+            })
+    })
+    .await;
+    assert_eq!(state.servers.current().unwrap().pack_id, other);
+    cancel(&state.paths, pack).await.unwrap();
+    let view = tokio::time::timeout(Duration::from_secs(20), task)
+        .await
+        .expect("a busca continuou esperando")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        view.outcome,
+        Some(SearchOutcome::Cancelled { .. })
+    ));
+    assert!(view.rounds.is_empty());
+    assert!(!state.paths.instance_dir(pack).join("bisect-base").exists());
+    assert_eq!(state.servers.current().unwrap().pack_id, other);
+    open.finish().await;
 }

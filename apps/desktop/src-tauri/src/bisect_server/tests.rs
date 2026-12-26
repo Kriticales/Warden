@@ -26,6 +26,7 @@ use crate::bisect_session::tests::{
     fake_state, free_port, register, sha256, spawn, tree_hash, wait_until, write_user_world,
 };
 use crate::bisect_session::{self, BisectRequest, BisectStatus, RunMode};
+use crate::operations::OperationKind;
 
 /// O mundo de teste modelo do pack, gerado sem mods pela busca (D-12: `bisect_session::world`).
 fn world_model(state: &AppState, pack: PackId) -> PathBuf {
@@ -606,7 +607,12 @@ async fn servidor_forge_1_16_5_real() {
     let round = prepare_round(&base, &dirs, &spec).unwrap();
     let port = round.port();
     let sessions = Arc::new(ServerSessions::default());
-    let mut open = round.open(&sessions, PackId::new()).await.unwrap();
+    let registry = crate::operations::tests::recording_registry().0;
+    let operation = registry.start(OperationKind::new("bisect.run"), None, true);
+    let mut open = round
+        .open(&sessions, PackId::new(), &operation)
+        .await
+        .unwrap();
     let ready = tokio::time::timeout(Duration::from_secs(600), async {
         loop {
             match open.next().await {

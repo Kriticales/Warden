@@ -1713,7 +1713,8 @@ impl Runner<'_> {
 
     /// Abre o servidor local da rodada (D-13) e espera o "Done", com as linhas dele no
     /// acompanhamento. `None`: a rodada se decidiu antes (o servidor travou, saiu sozinho ou a
-    /// rodada foi interrompida), o jogo não abre e o servidor já fechou.
+    /// rodada foi interrompida, também na espera por outro servidor local), o jogo não abre e o
+    /// servidor já fechou.
     async fn open_server(
         &self,
         saved: &BisectState,
@@ -1721,7 +1722,17 @@ impl Runner<'_> {
         watched: &mut Watched,
         prepared: crate::bisect_server::PreparedRound,
     ) -> Result<Option<OpenServer>, AppError> {
-        let mut open = prepared.open(&self.state.servers, self.pack_id).await?;
+        let opened = prepared
+            .open(&self.state.servers, self.pack_id, self.handle)
+            .await;
+        let mut open = match opened {
+            Ok(open) => open,
+            Err(error) if error.is_cancelled() => {
+                watched.interrupted = true;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         watched.started_at = open.started_at();
         tracing::info!(
             round = plan.number,

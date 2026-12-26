@@ -980,7 +980,7 @@ impl Runner<'_> {
         prepared: Prepared,
         launch: Launch,
         opened: OpenedSession,
-        server: Option<server_mode::ServerLink>,
+        server: Option<server_mode::ServerLink<'_>>,
     ) -> Result<TestSessionSummary, AppError> {
         let OpenedSession {
             sessions_dir,

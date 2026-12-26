@@ -17,14 +17,17 @@
 //! 3. [`install`]: instala (idempotente, com cache) o servidor do loader do pack;
 //! 4. [`configure`]: grava o `eula.txt` (só com o aceite; senão `server.EULA_NOT_ACCEPTED`) e
 //!    o `server.properties` controlado, e devolve a porta livre;
-//! 5. [`ServerSessions::spawn`]: abre o processo (um por vez, `app.SERVER_ALREADY_RUNNING`
-//!    não existe: quem chama espera o anterior), registra a alça para `server_send_command`
-//!    e para o "Fechar o Warden", e avisa `server-state`; os eventos
+//! 5. [`ServerSessions::begin`]: ocupa a vaga do servidor. É um servidor por vez no Warden
+//!    inteiro: com outro aberto, espera ele fechar (`app.SERVER_ALREADY_RUNNING` não existe), e
+//!    o cancelamento da operação encerra a espera. Nunca com a trava do pack na mão, nem duas
+//!    vezes no mesmo fluxo;
+//! 6. [`ServerGuard::spawn`]: abre o processo, registra a alça para `server_send_command` e
+//!    para o "Fechar o Warden", e avisa `server-state`; os eventos
 //!    ([`warden_server::ServerEvent`]) vêm com cada linha, o "pronto" e os jogadores que
 //!    entraram. [`warden_server::wait_ready`] espera o "pronto" (até [`READY_TIMEOUT`]);
-//! 6. comandos pelo stdin com [`ServerSessions::send_command`] (a recarga de scripts da C-07
+//! 7. comandos pelo stdin com [`ServerSessions::send_command`] (a recarga de scripts da C-07
 //!    e o `spark profiler …` da L-12 entram por aqui);
-//! 7. parar com [`warden_server::ServerHandle::stop`] (`stop`; à força depois de 60 s) e
+//! 8. parar com [`warden_server::ServerHandle::stop`] (`stop`; à força depois de 60 s) e
 //!    esperar a saída; [`diagnose_crash`] dá o "Por que travou" do servidor (o mod apontado,
 //!    a classe do cliente e o trecho do log, já redigidos). O registro sai com
 //!    [`ServerGuard::finish`]: o guarda é o dono do servidor e, em qualquer saída (fim normal,
@@ -36,11 +39,12 @@
 //! [`FAKE_ARGS_FILE`] na pasta do pack; todo o resto é o de verdade.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use tokio::sync::OwnedMutexGuard;
 use warden_core::{AppPaths, PackId};
 use warden_instance::InstanceDirs;
 use warden_launcher::process::GameExit;
@@ -232,8 +236,6 @@ pub(crate) fn configure(state: &AppState, server_dir: &Path, motd: &str) -> Resu
 
 /// O servidor aberto no Warden.
 struct Active {
-    /// Qual [`ServerSessions::begin`] abriu este registro.
-    generation: u64,
     state: ServerState,
     handle: Option<ServerHandle>,
 }
@@ -241,21 +243,22 @@ struct Active {
 /// O servidor local do Warden (um por vez) e quem recebe o `server-state`.
 pub(crate) struct ServerSessions {
     active: Mutex<Option<Active>>,
+    /// A vaga do servidor, na ordem de chegada: só quem a tem ([`ServerGuard`]) escreve em
+    /// `active`.
+    slot: Arc<tokio::sync::Mutex<()>>,
     notify: OnceLock<ServerNotify>,
     /// Onde começa a busca da porta livre (25565; nos testes, uma porta dada pelo sistema, para
     /// testes em processos paralelos não disputarem a mesma).
     first_port: AtomicU16,
-    /// Contador dos registros abertos (o guarda só tira o seu).
-    generations: AtomicU64,
 }
 
 impl Default for ServerSessions {
     fn default() -> Self {
         Self {
             active: Mutex::default(),
+            slot: Arc::default(),
             notify: OnceLock::new(),
             first_port: AtomicU16::new(warden_server::properties::FIRST_PORT),
-            generations: AtomicU64::new(0),
         }
     }
 }
@@ -300,10 +303,29 @@ impl ServerSessions {
         self.lock().as_ref().map(|active| active.state.clone())
     }
 
-    /// Começa: o servidor do pack em preparação. Devolve o guarda, dono do servidor: o registro
-    /// sai com [`ServerGuard::finish`] (ou quando o guarda é solto), sempre depois de o processo
-    /// morrer.
-    pub(crate) fn begin(self: &Arc<Self>, pack_id: PackId) -> ServerGuard {
+    /// Começa: o servidor do pack em preparação. Com outro servidor aberto, espera ele fechar
+    /// (a operação aparece em Tarefas esperando outra; ARCHITECTURE §15). Devolve o guarda, dono
+    /// do servidor: o registro sai com [`ServerGuard::finish`] (ou quando o guarda é solto),
+    /// sempre depois de o processo morrer.
+    ///
+    /// Erros: `CANCELLED`, também se o cancelamento chegar durante a espera.
+    pub(crate) async fn begin(
+        self: &Arc<Self>,
+        pack_id: PackId,
+        operation: &OperationHandle,
+    ) -> Result<ServerGuard, AppError> {
+        operation.ensure_not_cancelled()?;
+        let slot = if let Ok(slot) = Arc::clone(&self.slot).try_lock_owned() {
+            slot
+        } else {
+            tracing::info!("esperando o outro servidor local fechar");
+            operation.set_waiting_for_lock(true);
+            let slot = operation
+                .run_cancellable(async { Ok(Arc::clone(&self.slot).lock_owned().await) })
+                .await;
+            operation.set_waiting_for_lock(false);
+            slot?
+        };
         let state = ServerState {
             pack_id,
             phase: ServerPhase::Preparing,
@@ -311,85 +333,32 @@ impl ServerSessions {
             started_at_ms: now_ms(),
             ready_ms: None,
         };
-        let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
         self.emit(&state);
         *self.lock() = Some(Active {
-            generation,
             state,
             handle: None,
         });
-        ServerGuard {
+        Ok(ServerGuard {
             sessions: Arc::clone(self),
-            generation,
-        }
+            slot: Some(slot),
+        })
     }
 
-    /// A alça do servidor do registro `generation`, se o processo ainda estiver vivo.
-    fn live_handle(&self, generation: u64) -> Option<ServerHandle> {
+    /// A alça do servidor aberto, se o processo ainda estiver vivo.
+    fn live_handle(&self) -> Option<ServerHandle> {
         self.lock()
             .as_ref()
-            .filter(|active| active.generation == generation)
             .and_then(|active| active.handle.clone())
             .filter(|handle| !handle.has_exited())
     }
 
-    /// Tira o registro `generation` (se ainda for o atual) e avisa `exited`.
-    fn end(&self, generation: u64) {
-        let finished = {
-            let mut guard = self.lock();
-            if guard
-                .as_ref()
-                .is_some_and(|active| active.generation == generation)
-            {
-                guard.take()
-            } else {
-                None
-            }
-        };
+    /// Tira o registro e avisa `exited`.
+    fn end(&self) {
+        let finished = self.lock().take();
         if let Some(mut active) = finished {
             active.state.phase = ServerPhase::Exited;
             self.emit(&active.state);
         }
-    }
-
-    /// Muda o estado e avisa.
-    pub(crate) fn update(&self, change: impl FnOnce(&mut ServerState)) {
-        let changed = {
-            let mut guard = self.lock();
-            let Some(active) = guard.as_mut() else {
-                return;
-            };
-            let before = active.state.clone();
-            change(&mut active.state);
-            (active.state != before).then(|| active.state.clone())
-        };
-        if let Some(state) = changed {
-            self.emit(&state);
-        }
-    }
-
-    /// Abre o servidor e guarda a alça (comandos e "Fechar o Warden").
-    ///
-    /// Erros: os da abertura do processo (`server.PROCESS_FAILED`).
-    pub(crate) async fn spawn(
-        &self,
-        command: &LaunchCommand,
-        output_log: PathBuf,
-        port: u16,
-    ) -> Result<(RunningServer, ServerEvents), AppError> {
-        let (running, events) = RunningServer::spawn(command, Some(output_log))
-            .await
-            .map_err(|error| AppError::from_domain(&error))?;
-        tracing::info!(pid = running.pid(), port, "servidor local aberto");
-        let handle = running.handle();
-        if let Some(active) = self.lock().as_mut() {
-            active.handle = Some(handle);
-        }
-        self.update(|state| {
-            state.phase = ServerPhase::Starting;
-            state.port = Some(port);
-        });
-        Ok((running, events))
     }
 
     /// Manda um comando ao servidor aberto do pack. Erros: `server.NOT_RUNNING`,
@@ -436,23 +405,63 @@ async fn kill_tree(handle: &ServerHandle) {
     }
 }
 
-/// O dono do servidor local de um uso: enquanto existe, o servidor fica no registro (e o
-/// "Fechar o Warden" o encontra). Em qualquer saída, o processo é encerrado antes de o
-/// registro sair e de o `server-state` dizer `exited`.
+/// O dono do servidor local de um uso: enquanto existe, a vaga é dele e o servidor fica no
+/// registro (e o "Fechar o Warden" o encontra). Em qualquer saída, o processo é encerrado antes
+/// de o registro sair, de o `server-state` dizer `exited` e de a vaga passar ao próximo.
 pub(crate) struct ServerGuard {
     sessions: Arc<ServerSessions>,
-    generation: u64,
+    /// `Some` até o `Drop`.
+    slot: Option<OwnedMutexGuard<()>>,
 }
 
 impl ServerGuard {
+    /// Muda o estado do servidor e avisa.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut ServerState)) {
+        let changed = {
+            let mut guard = self.sessions.lock();
+            let Some(active) = guard.as_mut() else {
+                return;
+            };
+            let before = active.state.clone();
+            change(&mut active.state);
+            (active.state != before).then(|| active.state.clone())
+        };
+        if let Some(state) = changed {
+            self.sessions.emit(&state);
+        }
+    }
+
+    /// Abre o servidor e guarda a alça (comandos e "Fechar o Warden").
+    ///
+    /// Erros: os da abertura do processo (`server.PROCESS_FAILED`).
+    pub(crate) async fn spawn(
+        &self,
+        command: &LaunchCommand,
+        output_log: PathBuf,
+        port: u16,
+    ) -> Result<(RunningServer, ServerEvents), AppError> {
+        let (running, events) = RunningServer::spawn(command, Some(output_log))
+            .await
+            .map_err(|error| AppError::from_domain(&error))?;
+        tracing::info!(pid = running.pid(), port, "servidor local aberto");
+        let handle = running.handle();
+        if let Some(active) = self.sessions.lock().as_mut() {
+            active.handle = Some(handle);
+        }
+        self.update(|state| {
+            state.phase = ServerPhase::Starting;
+            state.port = Some(port);
+        });
+        Ok((running, events))
+    }
+
     /// Termina o uso: encerra o servidor se ainda estiver aberto (quem chama já parou com
     /// `stop` no caminho normal; aqui sobram os erros), espera a saída e só então tira o
     /// registro.
     pub(crate) async fn finish(self) {
-        if let Some(handle) = self.sessions.live_handle(self.generation) {
+        if let Some(handle) = self.sessions.live_handle() {
             tracing::warn!("servidor local ainda aberto no fim do teste; encerrando");
-            self.sessions
-                .update(|state| state.phase = ServerPhase::Stopping);
+            self.update(|state| state.phase = ServerPhase::Stopping);
             kill_tree(&handle).await;
         }
         // O `Drop` tira o registro (o processo já saiu).
@@ -461,9 +470,9 @@ impl ServerGuard {
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
-        let generation = self.generation;
-        let Some(handle) = self.sessions.live_handle(generation) else {
-            self.sessions.end(generation);
+        let slot = self.slot.take();
+        let Some(handle) = self.sessions.live_handle() else {
+            self.sessions.end();
             return;
         };
         // Solto sem `finish` (pânico, tarefa abortada) com o processo vivo: o encerramento
@@ -473,11 +482,13 @@ impl Drop for ServerGuard {
             runtime.spawn(async move {
                 tracing::warn!("servidor local solto sem parar; encerrando");
                 kill_tree(&handle).await;
-                sessions.end(generation);
+                sessions.end();
+                drop(slot);
             });
         } else {
-            // Sem runtime não há como esperar: o registro fica, e o "Fechar o Warden" o
-            // encerra (`kill_all`).
+            // Sem runtime não há como esperar: o registro e a vaga ficam, e o "Fechar o Warden"
+            // encerra o servidor (`kill_all`).
+            std::mem::forget(slot);
             tracing::warn!("servidor local solto fora do runtime; fica para o fechar do app");
         }
     }
@@ -618,6 +629,8 @@ pub(crate) fn client_only_items(pack_root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operations::tests::recording_registry;
+    use crate::operations::{OperationKind, OperationRegistry};
 
     #[test]
     fn pastas_do_servidor_ficam_fora_da_instancia_de_teste() {
@@ -632,8 +645,12 @@ mod tests {
         assert!(!server.game_dir.starts_with(&client.game_dir));
     }
 
-    #[test]
-    fn registro_avisa_cada_mudanca_e_o_fim() {
+    fn operation(registry: &OperationRegistry) -> OperationHandle {
+        registry.start(OperationKind::new("test.run"), None, true)
+    }
+
+    #[tokio::test]
+    async fn registro_avisa_cada_mudanca_e_o_fim() {
         let sessions = Arc::new(ServerSessions::default());
         let seen: Arc<Mutex<Vec<ServerPhase>>> = Arc::default();
         let log = Arc::clone(&seen);
@@ -642,10 +659,11 @@ mod tests {
         }));
         let pack = PackId::new();
         {
-            let _guard = sessions.begin(pack);
+            let registry = recording_registry().0;
+            let guard = sessions.begin(pack, &operation(&registry)).await.unwrap();
             assert_eq!(sessions.current().unwrap().pack_id, pack);
-            sessions.update(|state| state.phase = ServerPhase::Ready);
-            sessions.update(|state| state.phase = ServerPhase::Ready);
+            guard.update(|state| state.phase = ServerPhase::Ready);
+            guard.update(|state| state.phase = ServerPhase::Ready);
         }
         assert!(sessions.current().is_none());
         assert_eq!(
@@ -656,5 +674,58 @@ mod tests {
                 ServerPhase::Exited
             ]
         );
+    }
+
+    /// Se `begin` ainda espera depois de tentar andar uma vez.
+    async fn still_waits(
+        begin: &mut (impl Future<Output = Result<ServerGuard, AppError>> + Unpin),
+    ) -> bool {
+        tokio::time::timeout(Duration::ZERO, begin).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn o_segundo_servidor_espera_o_primeiro_e_nao_mexe_no_registro_dele() {
+        let sessions = Arc::new(ServerSessions::default());
+        let registry = recording_registry().0;
+        let (a, b, c) = (PackId::new(), PackId::new(), PackId::new());
+        let operations = [(); 3].map(|()| operation(&registry));
+        let first = sessions.begin(a, &operations[0]).await.unwrap();
+        let mut second = Box::pin(sessions.begin(b, &operations[1]));
+        let mut third = Box::pin(sessions.begin(c, &operations[2]));
+        assert!(still_waits(&mut second).await);
+        assert!(still_waits(&mut third).await);
+        first.update(|state| state.phase = ServerPhase::Ready);
+        let current = sessions.current().unwrap();
+        assert_eq!((current.pack_id, current.phase), (a, ServerPhase::Ready));
+
+        // Na ordem de chegada; solto sem `finish`, o guarda também passa a vaga.
+        first.finish().await;
+        let second = second.await.unwrap();
+        assert!(still_waits(&mut third).await);
+        assert_eq!(sessions.current().unwrap().pack_id, b);
+        drop(second);
+        let third = third.await.unwrap();
+        assert_eq!(sessions.current().unwrap().pack_id, c);
+        third.finish().await;
+        assert!(sessions.current().is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelar_encerra_a_espera_pelo_outro_servidor() {
+        let sessions = Arc::new(ServerSessions::default());
+        let registry = recording_registry().0;
+        let (holder, waiting) = (operation(&registry), operation(&registry));
+        let pack = PackId::new();
+        let first = sessions.begin(pack, &holder).await.unwrap();
+        let mut second = Box::pin(sessions.begin(PackId::new(), &waiting));
+        assert!(still_waits(&mut second).await);
+        registry.cancel(waiting.id()).unwrap();
+        assert!(second.await.err().unwrap().is_cancelled());
+        assert_eq!(sessions.current().unwrap().pack_id, pack);
+        first.finish().await;
+        // A espera cancelada não fica com a vaga, e quem já foi cancelado não a ocupa.
+        let refused = sessions.begin(pack, &waiting).await;
+        assert!(refused.err().unwrap().is_cancelled());
+        sessions.begin(pack, &holder).await.unwrap().finish().await;
     }
 }

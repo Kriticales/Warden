@@ -342,7 +342,6 @@ pub(crate) struct OpenServer {
     events: ServerEvents,
     handle: ServerHandle,
     guard: ServerGuard,
-    sessions: Arc<ServerSessions>,
     port: u16,
     exit: Option<GameExit>,
     world: WorldCopy,
@@ -363,15 +362,17 @@ impl PreparedRound {
         self.port
     }
 
-    /// Abre o servidor pelo registro da L-09. Erros: `server.PROCESS_FAILED`.
+    /// Abre o servidor pelo registro da L-09, depois de outro servidor local que esteja aberto.
+    /// Erros: `server.PROCESS_FAILED` e cancelamento.
     pub(crate) async fn open(
         self,
         sessions: &Arc<ServerSessions>,
         pack_id: PackId,
+        operation: &OperationHandle,
     ) -> Result<OpenServer, AppError> {
-        let guard = sessions.begin(pack_id);
+        let guard = sessions.begin(pack_id, operation).await?;
         // Em erro, o guarda tira o registro e a cópia do mundo sai (os dois `Drop`).
-        let (running, events) = sessions
+        let (running, events) = guard
             .spawn(&self.command, self.log.clone(), self.port)
             .await?;
         let handle = running.handle();
@@ -380,7 +381,6 @@ impl PreparedRound {
             events,
             handle,
             guard,
-            sessions: Arc::clone(sessions),
             port: self.port,
             exit: None,
             world: self.world,
@@ -407,7 +407,7 @@ impl OpenServer {
                 match event {
                     ServerEvent::Line(line) => return ServerSignal::Line(line),
                     ServerEvent::Ready { elapsed_ms, .. } => {
-                        self.sessions.update(|state| {
+                        self.guard.update(|state| {
                             state.phase = ServerPhase::Ready;
                             state.ready_ms = Some(elapsed_ms);
                         });
@@ -433,13 +433,12 @@ impl OpenServer {
             mut events,
             handle,
             guard,
-            sessions,
             exit,
             world,
             ..
         } = self;
         if !handle.has_exited() {
-            sessions.update(|state| state.phase = ServerPhase::Stopping);
+            guard.update(|state| state.phase = ServerPhase::Stopping);
             if now {
                 handle.kill().await;
             } else {
