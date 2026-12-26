@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use warden_core::{DomainCode, DomainError};
+use warden_core::{CoreErrorCode, DomainCode, DomainError};
 
 /// Resultado do serviço de packs.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -85,6 +85,9 @@ impl Error {
 
     /// Acrescenta ao detalhe técnico o que a reversão não conseguiu devolver ao estado
     /// anterior. Vai na frente: a saída do packwiz pode ser longa e o fim do detalhe é cortado.
+    ///
+    /// Um cancelamento com sobras vira [`ProjectErrorCode::Internal`]: várias telas não mostram
+    /// cancelamentos, e o usuário não saberia do arquivo que não voltou.
     #[must_use]
     pub(crate) fn not_undone(mut self, items: &[String]) -> Self {
         if !items.is_empty() {
@@ -93,6 +96,9 @@ impl Error {
                 items.join(", "),
                 self.detail
             );
+            if self.code() == DomainCode::Core(CoreErrorCode::Cancelled) {
+                self.packwiz = None;
+            }
         }
         self
     }
