@@ -382,6 +382,9 @@ impl Runner<'_> {
             ));
         }
         let server = self.state.servers.begin(self.pack_id, self.handle).await?;
+        let leftovers = server_dirs(&self.state.paths, self.pack_id);
+        blocking(move || crate::commands::scripts::remove_leftover_server_scripts(&leftovers))
+            .await?;
         let result = if self.request.server_only {
             self.run_server_only(&server).await
         } else {

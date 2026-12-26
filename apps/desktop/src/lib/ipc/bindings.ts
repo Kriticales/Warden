@@ -977,8 +977,8 @@ export const commands = {
 	 *  não tinha o arquivo ou com `overwrite` (a pessoa escolheu substituir). Uma mudança feita
 	 *  direto na instância volta como [`InstanceCopy::InstanceChanged`], sem nada gravado.
 	 * 
-	 *  Com o servidor local aberto, o texto vai também para a pasta dele, que é descartável e
-	 *  sempre pode ser substituída (menos os scripts de cliente, que o servidor não carrega). Em
+	 *  Com o servidor local aberto, o texto vai também para a pasta dele, onde ninguém edita e o
+	 *  arquivo sempre pode ser substituído (menos os scripts de cliente, que o servidor não carrega). Em
 	 *  "Só o servidor", vai só para ela: a instância do jogo não faz parte do teste, e o próximo
 	 *  teste com o jogo a atualiza. [`InstanceCopy::NoInstance`] diz que nada do teste recebe o
 	 *  script.

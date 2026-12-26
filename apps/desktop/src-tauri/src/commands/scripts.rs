@@ -20,6 +20,8 @@
 //! daqui o devolve, e os erros levam só a rota e o status.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +32,7 @@ use tauri::State;
 use tokio::time::Instant;
 use warden_core::{AppPaths, PackId};
 use warden_http::ExpectedHash;
-use warden_instance::{DownloadCache, InstanceDirs};
+use warden_instance::{DownloadCache, InstanceDirs, Manifest};
 use warden_jarmeta::{Limits, read_jar_file};
 use warden_packwiz::{HashFormat, PackRead, read_pack};
 use warden_scripts::detect::{DetectedMod, KubejsScriptType, ScriptEnv, ScriptFile, detect};
@@ -610,45 +612,100 @@ const SERVER_SCRIPT_FOLDERS: [&str; 3] =
     ["kubejs/server_scripts", "kubejs/startup_scripts", "scripts"];
 
 /// Os scripts da pasta do jogo que o servidor carrega, relativos a ela (com `/`).
-fn server_scripts(game: &Path) -> Vec<String> {
-    let mut found = Vec::new();
+fn server_scripts(game: &Path) -> Result<BTreeSet<String>, AppError> {
+    let mut found = BTreeSet::new();
     let mut folders: Vec<String> = SERVER_SCRIPT_FOLDERS.map(ToOwned::to_owned).into();
     while let Some(folder) = folders.pop() {
-        // Pasta que não existe: o pack não tem scripts desse tipo.
-        let Ok(entries) = std::fs::read_dir(game.join(&folder)) else {
-            continue;
+        // Uma leitura que falha não pode passar por pasta vazia: quem chama apaga pela diferença.
+        let failed = |error: std::io::Error| script_io("ler", &folder, &error);
+        let entries = match std::fs::read_dir(game.join(&folder)) {
+            Ok(entries) => entries,
+            // O pack não tem scripts desse tipo.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(failed(error)),
         };
-        for entry in entries.flatten() {
-            let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
+        for entry in entries {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
+            let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
             let path = format!("{folder}/{name}");
             if kind.is_dir() {
                 folders.push(path);
             } else if kind.is_file() && runs_on_server(&path) {
-                found.push(path);
+                found.insert(path);
             }
         }
     }
-    found
+    Ok(found)
+}
+
+/// Falha de disco num script, só com o caminho relativo.
+fn script_io(action: &str, relative: &str, error: &std::io::Error) -> AppError {
+    AppError::internal(format!("{action} {relative}: {error}"))
+}
+
+/// Apaga o script `relative` da pasta do servidor. Já apagado não é erro.
+fn remove_server_script(server: &Path, relative: &str) -> Result<(), AppError> {
+    match warden_core::remove_file_with_retry(&server.join(relative)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(script_io("apagar", relative, &error))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Deixa na pasta do servidor os scripts como estão na instância do jogo: copia os dela e apaga
+/// os que ela não tem (senão, um script renomeado rodaria duas vezes). Fica o que o pack põe só
+/// no servidor (item com lado "Só servidor").
+fn mirror_server_scripts(client: &InstanceDirs, server: &InstanceDirs) -> Result<(), AppError> {
+    let manifest = |dirs: &InstanceDirs| {
+        Manifest::load(&dirs.state_dir).map_err(|error| AppError::from_domain(&error))
+    };
+    let (in_client, in_server) = (manifest(client)?, manifest(server)?);
+    let server_only =
+        |path: &str| in_server.files.contains_key(path) && !in_client.files.contains_key(path);
+    let wanted = server_scripts(&client.game_dir)?;
+    // Apaga antes de copiar: no Windows, `a.js` e `A.js` são o mesmo arquivo.
+    for path in server_scripts(&server.game_dir)?.difference(&wanted) {
+        if !server_only(path) {
+            remove_server_script(&server.game_dir, path)?;
+        }
+    }
+    for path in &wanted {
+        copy_to_instance(&client.game_dir, &server.game_dir, path, "", true).map_err(domain)?;
+    }
+    Ok(())
+}
+
+/// Apaga da pasta do servidor os scripts que não vieram do pack: os que só existiam na instância
+/// e uma recarga levou para lá (`mirror_server_scripts`). Roda no começo do teste com servidor,
+/// antes da cópia do pack: ela só tira o que está no manifesto, e devolve um script do pack que
+/// saia aqui.
+pub(crate) fn remove_leftover_server_scripts(server: &InstanceDirs) -> Result<(), AppError> {
+    let manifest =
+        Manifest::load(&server.state_dir).map_err(|error| AppError::from_domain(&error))?;
+    for path in server_scripts(&server.game_dir)? {
+        if !manifest.files.contains_key(&path) {
+            remove_server_script(&server.game_dir, &path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Leva ao servidor local os scripts como estão na instância do jogo aberto: salvar com o jogo
 /// aberto também grava direto nela (SPEC T26), o servidor lê os scripts da pasta dele e o
 /// comando recarrega todos, não só o arquivo aberto.
 async fn instance_scripts_to_server(state: &AppState, pack_id: PackId) -> Result<(), AppError> {
-    let Some(server) = open_server_dir(state, pack_id) else {
+    if open_server_dir(state, pack_id).is_none() {
         return Ok(());
-    };
-    let game = game_dir(&state.paths, pack_id);
-    tauri::async_runtime::spawn_blocking(move || {
-        for path in server_scripts(&game) {
-            copy_to_instance(&game, &server, &path, "", true).map_err(domain)?;
-        }
-        Ok(())
-    })
-    .await
-    .map_err(join_error)?
+    }
+    let client = InstanceDirs::for_pack(&state.paths, pack_id);
+    let server = server_dirs(&state.paths, pack_id);
+    tauri::async_runtime::spawn_blocking(move || mirror_server_scripts(&client, &server))
+        .await
+        .map_err(join_error)?
 }
 
 /// Depois de salvar o script `path` no pack com o jogo aberto, copia o texto para a instância
@@ -657,8 +714,8 @@ async fn instance_scripts_to_server(state: &AppState, pack_id: PackId) -> Result
 /// não tinha o arquivo ou com `overwrite` (a pessoa escolheu substituir). Uma mudança feita
 /// direto na instância volta como [`InstanceCopy::InstanceChanged`], sem nada gravado.
 ///
-/// Com o servidor local aberto, o texto vai também para a pasta dele, que é descartável e
-/// sempre pode ser substituída (menos os scripts de cliente, que o servidor não carrega). Em
+/// Com o servidor local aberto, o texto vai também para a pasta dele, onde ninguém edita e o
+/// arquivo sempre pode ser substituído (menos os scripts de cliente, que o servidor não carrega). Em
 /// "Só o servidor", vai só para ela: a instância do jogo não faz parte do teste, e o próximo
 /// teste com o jogo a atualiza. [`InstanceCopy::NoInstance`] diz que nada do teste recebe o
 /// script.
@@ -993,5 +1050,57 @@ mod tests {
         assert!(!game_dir(&state.paths, id).is_dir());
         let missing = PackId::new();
         assert!(state.packs.get(missing).is_err());
+    }
+
+    /// Um manifesto com os caminhos dados.
+    fn write_manifest(dirs: &InstanceDirs, paths: &[&str]) {
+        let mut manifest = Manifest::default();
+        for path in paths {
+            manifest.files.insert(
+                (*path).to_owned(),
+                warden_instance::ManifestEntry {
+                    sha256: String::new(),
+                    size: 0,
+                    modified_ns: 0,
+                    index_path: (*path).to_owned(),
+                    index_hash: String::new(),
+                    expected: String::new(),
+                    origin: warden_instance::EntryOrigin::Pack,
+                    pack_source: None,
+                },
+            );
+        }
+        manifest.save_if_changed(&dirs.state_dir).unwrap();
+    }
+
+    #[test]
+    fn o_espelho_dos_scripts_guarda_o_que_o_pack_poe_so_no_servidor() {
+        let dir = tempfile::tempdir().unwrap();
+        let [client, server] = ["minecraft", "server"].map(|name| InstanceDirs {
+            game_dir: dir.path().join(name),
+            state_dir: dir.path().join("state").join(name),
+        });
+        let [both, only_server, leftover, new] = [
+            "kubejs/server_scripts/dos-dois.js",
+            "kubejs/server_scripts/so-servidor.js",
+            "kubejs/startup_scripts/sub/sobra.js",
+            "scripts/novo.zs",
+        ];
+        for (dirs, path) in [
+            (&client, new),
+            (&server, both),
+            (&server, only_server),
+            (&server, leftover),
+        ] {
+            let file = dirs.game_dir.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, path).unwrap();
+        }
+        write_manifest(&client, &[both]);
+        write_manifest(&server, &[both, only_server]);
+
+        mirror_server_scripts(&client, &server).unwrap();
+        let left: Vec<String> = server_scripts(&server.game_dir).unwrap().into_iter().collect();
+        assert_eq!(left, [only_server, new]);
     }
 }
