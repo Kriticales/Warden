@@ -32,11 +32,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::deps;
 use crate::packwiz::{Layout, TARGETS, host_target};
-use crate::setup::installed;
+use crate::setup::ensure_tool;
 use crate::util::{Cmd, desktop_dir, find_program, workspace_root};
-
-/// Versão fixada do `cargo-about` (o binário só existe com a feature `cli`).
-pub const CARGO_ABOUT: (&str, &str) = ("cargo-about", "0.9.2");
 
 /// Versão do formato do JSON (a interface confere).
 pub const SCHEMA: u32 = 1;
@@ -239,30 +236,8 @@ pub fn about_config(accepted: &[String]) -> String {
     toml::to_string(&table).expect("tabela TOML simples")
 }
 
-fn ensure_cargo_about() -> Result<()> {
-    let (name, version) = CARGO_ABOUT;
-    let list = Cmd::cargo().args(["install", "--list"]).read()?;
-    if installed(&list)
-        .iter()
-        .any(|(n, v)| n == name && v == version)
-    {
-        return Ok(());
-    }
-    Cmd::cargo()
-        .args([
-            "install",
-            name,
-            "--version",
-            version,
-            "--locked",
-            "--features",
-            "cli",
-        ])
-        .run()
-}
-
 fn rust(builder: &mut Builder) -> Result<()> {
-    ensure_cargo_about()?;
+    ensure_tool("cargo-about")?;
     let root = workspace_root();
     let accepted = accepted_licenses(
         &fs::read_to_string(root.join("deny.toml")).context("falha ao ler o deny.toml")?,

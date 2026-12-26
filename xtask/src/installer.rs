@@ -140,32 +140,40 @@ fn reuse_or_clear_file(path: &Path, sha256: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// Garante `pinned` em `dir` com o hash certo e devolve o caminho.
-fn ensure_pinned(dir: &Path, pinned: &Pinned) -> Result<PathBuf> {
+/// Garante `pinned` em `dir` com o hash certo e devolve o caminho. Usado também pelo
+/// `cargo xtask setup`, para as ferramentas do cargo.
+pub fn ensure_pinned(dir: &Path, pinned: &Pinned) -> Result<PathBuf> {
     let path = dir.join(pinned.file_name);
     if reuse_or_clear_file(&path, pinned.sha256)? {
-        println!("installer: {} já está no cache.", pinned.file_name);
+        println!("{} já está no cache.", pinned.file_name);
         return Ok(path);
     }
     let partial = dir.join(format!("{}.part", pinned.file_name));
-    println!("installer: baixando {}", pinned.url);
+    println!("baixando {}", pinned.url);
     Cmd::new(find_program("curl")?)
         .args(curl_args(pinned.url, &partial))
+        // Uma queda passageira da rede não pode reprovar a CI.
+        .args(["--retry", "5", "--retry-all-errors"])
         .run()
-        .with_context(|| format!("installer: falha ao baixar {}", pinned.url))?;
-    let actual = sha256_file(&partial)?;
+        .with_context(|| format!("falha ao baixar {}", pinned.url))?;
+    accept_download(&partial, &path, pinned)?;
+    Ok(path)
+}
+
+/// Passa o download de `partial` para `path` só se o SHA-256 for o fixado; senão apaga o
+/// arquivo e falha.
+fn accept_download(partial: &Path, path: &Path, pinned: &Pinned) -> Result<()> {
+    let actual = sha256_file(partial)?;
     if actual != pinned.sha256 {
         // Não deixa o arquivo errado no cache.
-        let _ = fs::remove_file(&partial);
+        let _ = fs::remove_file(partial);
         bail!(
-            "installer: o SHA-256 de {} não confere (esperado {}, recebido {actual})",
+            "o SHA-256 de {} não confere (esperado {}, recebido {actual})",
             pinned.file_name,
             pinned.sha256
         );
     }
-    fs::rename(&partial, &path)
-        .with_context(|| format!("falha ao renomear para {}", path.display()))?;
-    Ok(path)
+    fs::rename(partial, path).with_context(|| format!("falha ao renomear para {}", path.display()))
 }
 
 /// Nome do executável do Java dentro do JRE.
@@ -397,6 +405,29 @@ mod tests {
         fs::write(&path, b"truncado")?;
         assert!(!reuse_or_clear_file(&path, &"0".repeat(64))?);
         assert!(!path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn download_com_hash_errado_e_erro_e_nao_fica_no_disco() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let partial = temp.path().join("a.part");
+        let path = temp.path().join("a");
+        // SHA-256 de "abc".
+        let pinned = Pinned {
+            url: "https://exemplo.invalid/a",
+            file_name: "a",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        };
+        fs::write(&partial, b"adulterado")?;
+        let error = accept_download(&partial, &path, &pinned).unwrap_err();
+        assert!(error.to_string().contains("não confere"), "{error}");
+        assert!(!partial.exists() && !path.exists());
+
+        fs::write(&partial, b"abc")?;
+        accept_download(&partial, &path, &pinned)?;
+        assert_eq!(fs::read(&path)?, b"abc");
+        assert!(!partial.exists());
         Ok(())
     }
 

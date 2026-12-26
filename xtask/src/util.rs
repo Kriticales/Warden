@@ -51,6 +51,8 @@ pub struct Cmd {
     program: OsString,
     args: Vec<OsString>,
     cwd: PathBuf,
+    /// Se o processo herda o ambiente de quem chamou o xtask.
+    inherit_env: bool,
     /// Mudanças no ambiente herdado, na ordem em que valem; `None` tira a variável.
     envs: Vec<(OsString, Option<OsString>)>,
 }
@@ -62,6 +64,7 @@ impl Cmd {
             program: program.as_ref().to_os_string(),
             args: Vec::new(),
             cwd: workspace_root(),
+            inherit_env: true,
             envs: Vec::new(),
         }
     }
@@ -115,6 +118,17 @@ impl Cmd {
         self
     }
 
+    /// Do ambiente herdado, passa só as variáveis de `names` que existirem.
+    pub fn env_only(mut self, names: &[&str]) -> Self {
+        self.inherit_env = false;
+        for name in names {
+            if let Some(value) = std::env::var_os(name) {
+                self = self.env(name, value);
+            }
+        }
+        self
+    }
+
     /// Texto do comando para o terminal: programa (só o nome) e argumentos.
     pub fn display(&self) -> String {
         let program = Path::new(&self.program)
@@ -133,6 +147,9 @@ impl Cmd {
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args).current_dir(&self.cwd);
+        if !self.inherit_env {
+            command.env_clear();
+        }
         for (key, value) in &self.envs {
             match value {
                 Some(value) => command.env(key, value),

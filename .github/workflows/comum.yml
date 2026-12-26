@@ -7,7 +7,7 @@
 #   1. dependências do sistema (só Linux: WebKitGTK do Tauri; Xvfb e WebKitWebDriver se `e2e`);
 #   2. Rust da versão fixada no `rust-toolchain.toml`, Node do `.nvmrc`, pnpm do
 #      `packageManager`, Go e, se `java`, o Java 21;
-#   3. caches: ferramentas do `cargo install` (versões do `xtask/src/setup.rs`), dependências
+#   3. caches: ferramentas do cargo (versões do `xtask/src/setup.rs`), dependências
 #      do cargo e pasta `target` (rust-cache), loja do pnpm, módulos do Go e o sidecar do
 #      packwiz, por commit do packwiz e SHA dos patches. O rust-cache só é gravado pela `main`;
 #      as outras branches e os pull requests o leem (ADR-0190);
@@ -194,12 +194,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache das ferramentas do cargo install
+      - name: Cache das ferramentas do cargo
         if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Só os executáveis do `cargo xtask setup` e os registros do cargo install; o resto
-          # de ~/.cargo/bin (rustup, cargo) vem da imagem da máquina.
+          # Só os executáveis do `cargo xtask setup` (baixados prontos, menos o `tauri-driver`,
+          # compilado; ADR-0191) e os registros do cargo install; o resto de ~/.cargo/bin
+          # (rustup, cargo) vem da imagem da máquina.
           path: |
             ~/.cargo/bin/cargo-nextest*
             ~/.cargo/bin/cargo-deny*
@@ -209,7 +210,8 @@ jobs:
             ~/.cargo/bin/cargo-about*
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          # O `cargo-about` é instalado pelo `cargo xtask notices` (versão em `notices.rs`).
+          # Todos os jobs instalam a mesma lista, com o `cargo-about` do `cargo xtask notices`:
+          # quem termina primeiro grava o cache completo.
           key: ferramentas-${{ runner.os }}-${{ hashFiles('xtask/src/setup.rs', 'xtask/src/notices.rs', 'rust-toolchain.toml') }}
 
       # Nunca num job que recebe chaves: o que ele deixa em `target` não vai para cache nenhum.
