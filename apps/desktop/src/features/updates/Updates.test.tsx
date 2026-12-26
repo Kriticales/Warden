@@ -307,6 +307,37 @@ describe('revisão e aplicação (T10)', () => {
     }
   });
 
+  it('Ver novidades aberto com a atualização em andamento não diz que está buscando; se ela falha, busca', async () => {
+    const applying = deferred<AppliedUpdates>();
+    const { backend, url } = backendWith(REPORT, {
+      updates_plan: () => plan,
+      updates_changelog: () => [makeNotes('1.1')],
+      updates_apply: () => applying.promise,
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Atualizar 2 itens' }));
+    await waitFor(() => {
+      expect(backend.callsOf('updates_apply')).toHaveLength(1);
+    });
+
+    const [alfa] = within(dialog).getAllByText('Ver novidades');
+    if (!alfa) throw new Error('a revisão não mostrou a linha do Alfa');
+    // O conteúdo da linha só é montado depois do evento `toggle`.
+    const toggled = new Promise((resolve) => {
+      alfa.closest('details')?.addEventListener('toggle', resolve);
+    });
+    await user.click(alfa);
+    await toggled;
+    expect(within(dialog).queryByText('Buscando as novidades…')).toBeNull();
+    expect(backend.callsOf('updates_changelog')).toHaveLength(0);
+
+    applying.fail(makeAppError({ domain: 'project', code: 'INVALID_INPUT' }));
+    expect(await within(dialog).findByText('Notas da 1.1')).toBeDefined();
+  });
+
   it('a barra de seleção só habilita Atualizar para quem tem atualização (fixado fica de fora)', async () => {
     const { url } = backendWith(REPORT, { updates_plan: () => plan });
     await openMods(url);

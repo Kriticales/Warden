@@ -1,9 +1,9 @@
 /**
  * Revisão antes de atualizar (SPEC T10; protótipo `updateDialog`): cada item com a versão de
- * agora e a nova, o canal, as novidades recolhidas (pedidas ao abrir) e uma caixa marcada; as dependências novas e
- * as incompatibilidades novas; e o ponto de segurança, quando são vários itens. Nada muda até
- * confirmar. Serve para um item (Atualizar) e para vários (Revisar e atualizar, Atualizar
- * selecionados).
+ * agora e a nova, o canal, as novidades recolhidas (pedidas ao abrir) e uma caixa marcada; as
+ * dependências novas e as incompatibilidades novas; e o ponto de segurança, quando são vários
+ * itens. Nada muda até confirmar. Serve para um item (Atualizar) e para vários (Revisar e
+ * atualizar, Atualizar selecionados).
  */
 import { CircleCheck } from 'lucide-react';
 import { useState } from 'react';
@@ -288,6 +288,8 @@ function ItemChangelog({
       />
     );
   }
+  // Aberta durante a gravação, a linha não pede nada: não há o que dizer que está buscando.
+  if (paused && !changelog.isFetching) return null;
   return <LoadingState inline label={t('revisao.novidadesCarregando')} />;
 }
 
