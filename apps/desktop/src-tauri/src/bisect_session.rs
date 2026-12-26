@@ -1812,6 +1812,12 @@ impl Runner<'_> {
                             return Ended::ServerReady;
                         }
                     }
+                    // O servidor só fecha no fim da rodada, depois daqui: quem o encerrou foi o
+                    // "Fechar o Warden", e isso não é falha do pack.
+                    ServerSignal::Exited(exit) if exit.stop_requested => {
+                        watched.interrupted = true;
+                        return Ended::Settled;
+                    }
                     ServerSignal::Exited(exit) if game_closed && only_closed(&exit) => {}
                     ServerSignal::Exited(exit) => {
                         watched.server_exit = Some(exit);

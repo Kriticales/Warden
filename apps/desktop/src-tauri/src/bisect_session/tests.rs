@@ -20,6 +20,7 @@ use warden_packwiz::{IndexEntry, PackIndex, PackManifest};
 use warden_project::registry::PackRecord;
 
 use super::*;
+use crate::commands::server::ServerPhase;
 use crate::lock_rule_tests::gate::{Answer, NetGate};
 use crate::operations::OperationState;
 use crate::state::tests::test_state;
@@ -994,7 +995,19 @@ async fn modo_assistido_com_servidor_responder_depois_de_fechar_o_jogo() {
     wait_until("a pergunta da segunda rodada", || seen.asking() == 2).await;
     close_game(&state, pack, "0");
     wait_until("o jogo fechado", || !state.tests.has_game()).await;
-    state.servers.kill_all().await;
+    // O servidor simulado só fecha com `stop`: o crash report é o que diz que ele caiu.
+    let reports = Dirs::of(&state.paths, pack)
+        .server
+        .round
+        .join("crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    std::fs::write(
+        reports.join("crash-teste-server.txt"),
+        "---- Minecraft Crash Report ----\nDescription: Exception in server tick loop\n\n\
+         java.lang.IllegalStateException: queda simulada\n\tat com.example.Queda.tick(Queda.java:7)\n",
+    )
+    .unwrap();
+    state.servers.send_command(pack, "stop").await.unwrap();
     wait_until("a rodada marcada sozinha", || seen.rounds_done() >= 2).await;
     cancel(&state.paths, pack).await.unwrap();
     let view = task.await.unwrap().unwrap();
@@ -1456,4 +1469,49 @@ async fn a_rodada_espera_o_outro_servidor_e_da_para_cancelar() {
     assert!(!state.paths.instance_dir(pack).join("bisect-base").exists());
     assert_eq!(state.servers.current().unwrap().pack_id, other);
     open.finish().await;
+}
+
+/// "Fechar o Warden" com o servidor da rodada aberto (o jogo já aberto, ou o servidor ainda
+/// abrindo) pausa a busca sem contar a rodada: quem encerrou o servidor foi o Warden, ele não
+/// travou.
+#[tokio::test(flavor = "multi_thread")]
+async fn fechar_o_app_com_o_servidor_da_rodada_aberto_pausa_sem_veredito() {
+    for (mode, phase) in [
+        (None, ServerPhase::Ready),
+        (Some("lento 60000"), ServerPhase::Starting),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(state) = fake_state(dir.path()) else {
+            return;
+        };
+        let pack = assisted_with_world(&state, &dir.path().join("pack"), mode).await;
+        let (task, seen) = spawn(&state, pack, start_assisted_on_server());
+        wait_until("o servidor da rodada aberto", || {
+            state
+                .servers
+                .current()
+                .is_some_and(|server| server.phase == phase && server.port.is_some())
+                && (state.tests.has_game() || phase == ServerPhase::Starting)
+        })
+        .await;
+        // As duas metades do "Fechar o Warden" (`test_quit_app`), com a saída do servidor lida
+        // pela rodada antes da segunda.
+        state.servers.kill_all().await;
+        wait_until("a rodada terminada", || {
+            task.is_finished() || seen.rounds_done() >= 1
+        })
+        .await;
+        assert!(
+            state.tests.stop_all(Duration::from_secs(10)).await,
+            "a busca não parou"
+        );
+        let view = task.await.unwrap().unwrap();
+        assert!(view.rounds.is_empty(), "{phase:?}: {:?}", view.rounds);
+        assert_eq!(view.status, BisectStatus::Paused);
+        let saved = BisectState::load(&Dirs::of(&state.paths, pack).state_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.target, Target::default());
+        assert!(state.servers.current().is_none());
+    }
 }
