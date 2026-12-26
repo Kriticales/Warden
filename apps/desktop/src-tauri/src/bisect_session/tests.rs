@@ -1587,3 +1587,88 @@ async fn cancelar_com_o_servidor_da_rodada_fechando_encerra_na_hora() {
     assert!(state.servers.current().is_none());
     assert!(warden_server::properties::port_is_free(port));
 }
+
+/// Uma pasta que não pode ser apagada enquanto este valor existe, como a que tem um arquivo aberto
+/// em outro programa.
+struct StuckDir {
+    #[cfg(unix)]
+    dir: PathBuf,
+    #[cfg(windows)]
+    _file: std::fs::File,
+}
+
+impl StuckDir {
+    fn new(dir: PathBuf) -> Self {
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("aberto.txt");
+        std::fs::write(&file, "aberto").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Self { dir }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(file)
+                .unwrap();
+            Self { _file: file }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StuckDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Uma pasta da busca que o sistema não deixa apagar não vira erro: o cancelamento e a pausa já
+/// estão gravados. A outra pasta sai assim mesmo.
+#[tokio::test(flavor = "multi_thread")]
+async fn pasta_presa_no_fim_nao_vira_erro() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "charlie");
+    let pack = register(&state, &root);
+    let dirs = Dirs::of(&state.paths, pack);
+    let _stuck = StuckDir::new(dirs.round_root.join("presa"));
+
+    // A busca que termina.
+    fake_server_mode(&root, Some("lento 60000"));
+    let (task, _) = spawn(&state, pack, start(Symptom::CrashOnWorld));
+    wait_until("o mundo de teste sendo criado", || {
+        control_of(pack).is_some_and(|control| control.creating_world.load(Ordering::SeqCst))
+    })
+    .await;
+    cancel(&state.paths, pack).await.unwrap();
+    let view = task.await.unwrap().unwrap();
+    assert!(matches!(
+        view.outcome,
+        Some(SearchOutcome::Cancelled { .. })
+    ));
+    assert!(dirs.round_root.exists());
+    assert!(!dirs.base.game_dir.exists(), "a base da busca ficou");
+
+    // A que pausa: o erro é o da pausa, e não o da pasta.
+    fake_server_mode(&root, Some("sair 3"));
+    let (task, _) = spawn(&state, pack, start(Symptom::CrashOnWorld));
+    let error = task.await.unwrap().unwrap_err();
+    assert_eq!(error.code.to_string(), "bisect.TEST_WORLD_FAILED");
+    assert!(dirs.base.game_dir.exists());
+
+    // E a pausada, cancelada.
+    cancel(&state.paths, pack).await.unwrap();
+    assert!(!dirs.base.game_dir.exists(), "a base da busca ficou");
+    let saved = get(&state.paths, pack).unwrap().unwrap();
+    assert_eq!(saved.status, BisectStatus::Finished);
+}

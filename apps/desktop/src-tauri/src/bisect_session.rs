@@ -426,16 +426,28 @@ impl Dirs {
             .join(format!("round-{number}"))
     }
 
-    /// Apaga as pastas da busca (fim ou cancelamento). A instância de teste fica.
+    /// Apaga as pastas da busca (fim ou cancelamento), cada uma mesmo que a outra não saia. A
+    /// instância de teste fica.
     fn remove_all(&self) -> Result<(), AppError> {
-        remove_dir(&self.round_root).map_err(|error| AppError::from_domain(&error))?;
         let base_root = self
             .base
             .game_dir
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_default();
-        remove_dir(&base_root).map_err(|error| AppError::from_domain(&error))
+        let round = remove_dir(&self.round_root);
+        let base = remove_dir(&base_root);
+        round
+            .and(base)
+            .map_err(|error| AppError::from_domain(&error))
+    }
+}
+
+/// O fim ou a pausa da busca já está gravado quando as pastas dela são apagadas: a que o sistema
+/// não deixar apagar fica no disco até a próxima busca, com um aviso só no registro do app.
+fn report_leftovers(removed: Result<(), AppError>) {
+    if let Err(error) = removed {
+        tracing::warn!(code = %error.code, "pasta da busca do culpado não apagada");
     }
 }
 
@@ -820,7 +832,8 @@ pub(crate) async fn cancel(paths: &AppPaths, pack_id: PackId) -> Result<(), AppE
         saved
             .save(&dirs.state_dir)
             .map_err(|error| domain(&error))?;
-        dirs.remove_all()
+        report_leftovers(dirs.remove_all());
+        Ok(())
     })
     .await
 }
@@ -1964,12 +1977,13 @@ impl Runner<'_> {
         let paths = self.state.paths.clone();
         let pack_id = self.pack_id;
         blocking(move || {
-            if remove_all {
+            report_leftovers(if remove_all {
                 Dirs::of(&paths, pack_id).remove_all()
             } else {
                 // Pausada: a base fica para continuar depressa; a rodada sai.
                 remove_dir(&dirs_round).map_err(|error| AppError::from_domain(&error))
-            }
+            });
+            Ok(())
         })
         .await?;
         let last = u32::try_from(saved.search.rounds().len()).unwrap_or_default();
