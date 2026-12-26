@@ -461,7 +461,7 @@ Toda mutação do pack segue o mesmo caminho (`warden-project::PackTransaction`)
 
 Quem adiciona um item (`add_apply`, `add_local_apply`, os mods iniciais e a proposta da IA) confere **antes** do item 4 se alguma regra do `.packwizignore` deixaria o arquivo novo fora do índice. Se deixaria, nada é gravado e o erro é `INVALID_INPUT` com `reason` `ignored`, o nome do item em `name` e a linha culpada em `rule`. A conferência não fica na transação porque há configs e arquivos de controle excluídos de propósito.
 
-Sobras `*.warden-tmp` (encerramento à força) são apagadas ao abrir o pack. A exceção é a pasta de preparação de uma restauração (`.warden-restore-*.warden-tmp`), que só sai na próxima restauração que der certo (§11).
+Sobras `*.warden-tmp` (encerramento à força) são apagadas em dois momentos: ao importar a pasta (nela toda, menos no `.git`) e antes de salvar uma config (só na pasta do arquivo). Abrir um pack que já está na lista não apaga nada. A exceção é a pasta de preparação de uma restauração (`.warden-restore-*.warden-tmp`), que só sai na próxima restauração que der certo (§11).
 
 A limpeza também nunca apaga um `.warden-delete-*.warden-tmp` (item 3): quando o arquivo grande não voltou ao lugar, ele é a única cópia. O nome não diz de onde o conteúdo veio, e a mesma sobra aparece quando a exclusão deu certo e só o descarte final falhou; por isso o Warden também não o devolve sozinho. Ele fica no disco, fora do índice, até o usuário decidir.
 

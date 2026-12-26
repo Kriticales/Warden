@@ -4,7 +4,7 @@
 //! força os dados para o disco (`fsync`) e só então renomeia por cima do destino. Quem lê o
 //! arquivo vê o conteúdo antigo ou o novo inteiro, nunca um pedaço. Se algo falhar antes da
 //! renomeação, o destino fica intacto e o temporário é apagado; se o processo morrer no meio,
-//! sobra um `.warden-tmp`, que [`remove_temp_files`] apaga na próxima abertura.
+//! sobra um `.warden-tmp`, que fica até alguém chamar [`remove_temp_files`] na pasta.
 //!
 //! No Windows, renomear por cima (ou apagar) um arquivo que outro programa mantém aberto sem
 //! `FILE_SHARE_DELETE` falha com "acesso negado" ou violação de compartilhamento
@@ -50,8 +50,8 @@ fn write_atomically(path: &Path, contents: &[u8], private: bool) -> Result<(), C
     let temp = temp_path_for(path)?;
     let result = write_temp_and_rename(&temp, path, contents, private);
     if result.is_err() {
-        // O temporário pode nem ter sido criado; se a remoção falhar, a limpeza da próxima
-        // abertura (`remove_temp_files`) apaga o que sobrou.
+        // O temporário pode nem ter sido criado; se a remoção falhar, a próxima limpeza da
+        // pasta (`remove_temp_files`) apaga o que sobrou.
         let _ = fs::remove_file(&temp);
     }
     result
