@@ -32,6 +32,13 @@ const SEARCH_LIMIT: usize = 40;
 const READ_LIMIT: i64 = 300;
 /// Linhas de um crash report ou de uma config.
 const FILE_LIMIT: usize = 400;
+/// Maior linha de log, crash report ou config mandada à IA, em caracteres.
+const LINE_LIMIT: usize = 2_000;
+/// Numa linha cortada em volta do trecho procurado, quanto do começo dela fica: a hora, o nível e
+/// o que marca uma mensagem de jogador.
+const LINE_HEAD: usize = 300;
+/// Quanto as linhas de um resultado somam no máximo, em bytes.
+const LINES_LIMIT: usize = 96 * 1024;
 /// Maior log lido (o fim dele; ARCHITECTURE §9.5: até 20 MB).
 pub(crate) const MAX_LOG_BYTES: u64 = 20 * 1024 * 1024;
 
@@ -246,10 +253,110 @@ pub(super) async fn call(
                 };
                 item.text = redacted.text;
             }
+            // Só depois da redação: cortar antes partiria ao meio uma chave ou um nome.
+            match name {
+                "search_log" | "search_configs" => {
+                    limit_lines(&mut output.items, name, Some(&arg("query")));
+                }
+                "read_log" | "read_config" | "get_crash_report" => {
+                    limit_lines(&mut output.items, name, None);
+                }
+                _ => {}
+            }
             Ok(output)
         }
         Err(message) => Err(tools.redactor.redact(&message).text),
     }
+}
+
+/// Quantos caracteres vêm antes de `query` em `line`, sem diferenciar maiúsculas.
+fn chars_before(line: &str, query: &str) -> Option<usize> {
+    let found = line.to_lowercase().find(&query.to_lowercase())?;
+    // Minúsculas podem ter outro tamanho: a posição é contada caractere a caractere.
+    let mut lowered = 0;
+    let before = line.chars().take_while(|c| {
+        lowered += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        lowered <= found
+    });
+    Some(before.count())
+}
+
+/// A linha com até [`LINE_LIMIT`] caracteres, com a marca de quanto saiu. Com `query`, o que fica
+/// é o começo dela e o que está em volta do trecho; se ele não está na linha, só o começo.
+pub(super) fn cut_line(line: &str, query: Option<&str>) -> Option<String> {
+    // Um caractere tem pelo menos um byte: a linha comum nem é contada.
+    if line.len() <= LINE_LIMIT {
+        return None;
+    }
+    let total = line.chars().count();
+    if total <= LINE_LIMIT {
+        return None;
+    }
+    let part = |from: usize, len: usize| line.chars().skip(from).take(len).collect::<String>();
+    let mark = |count: usize| format!(" [… {count} caracteres cortados pelo Warden …] ");
+    let query_len = query.map_or(0, |query| query.chars().count());
+    let far = query
+        .and_then(|query| chars_before(line, query))
+        .filter(|at| at + query_len > LINE_LIMIT);
+    let Some(at) = far else {
+        return Some(part(0, LINE_LIMIT) + mark(total - LINE_LIMIT).trim_end());
+    };
+    let window = LINE_LIMIT - LINE_HEAD;
+    let start = at
+        .saturating_sub(window.saturating_sub(query_len) / 2)
+        .clamp(LINE_HEAD, total - window);
+    let mut cut = part(0, LINE_HEAD);
+    if start > LINE_HEAD {
+        cut.push_str(&mark(start - LINE_HEAD));
+    }
+    cut.push_str(&part(start, window));
+    let after = total - start - window;
+    if after > 0 {
+        cut.push_str(mark(after).trim_end());
+    }
+    Some(cut)
+}
+
+/// Limita um resultado de linhas (uma por item): cada linha a [`LINE_LIMIT`] e a soma a
+/// [`LINES_LIMIT`], com um item no fim que diz onde parou. Os ids não mudam.
+fn limit_lines(items: &mut Vec<ToolItem>, tool: &str, query: Option<&str>) {
+    let mut total = 0;
+    let mut fits = items.len();
+    for (index, item) in items.iter_mut().enumerate() {
+        if let Some(cut) = cut_line(&item.text, query) {
+            item.text = cut;
+        }
+        total += item.id.len() + item.text.len();
+        if total > LINES_LIMIT {
+            fits = index;
+            break;
+        }
+    }
+    let Some((source, line)) = items
+        .get(fits)
+        .and_then(|item| item.id.rsplit_once("#L"))
+        .map(|(source, line)| (source.to_owned(), line.to_owned()))
+    else {
+        return;
+    };
+    let limit = LINES_LIMIT / 1024;
+    items.truncate(fits);
+    items.push(match tool {
+        "read_log" => ToolItem::new(
+            source,
+            format!("O trecho passou de {limit} KB: continue a partir da linha {line}."),
+        ),
+        "search_log" | "search_configs" => ToolItem::new(
+            if tool == "search_log" { source } else { "config:busca".to_owned() },
+            format!(
+                "Há mais linhas com o texto, mas o resultado passou de {limit} KB: procure um texto mais específico."
+            ),
+        ),
+        _ => ToolItem::new(
+            source,
+            format!("O arquivo continua, mas o resultado passou de {limit} KB e parou antes da linha {line}."),
+        ),
+    });
 }
 
 pub(super) fn failed(error: &AppError) -> String {

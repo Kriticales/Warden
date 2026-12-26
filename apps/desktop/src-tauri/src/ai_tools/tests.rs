@@ -2028,6 +2028,162 @@ async fn nome_que_so_o_log_da_sessao_revela_nao_vai_no_texto_inicial() {
     );
 }
 
+/// Quanto uma ferramenta de linhas pode devolver, com folga para o aviso de corte.
+pub(in crate::ai_tools) const MAX_SENT: usize = 100_000;
+/// O que diz que uma linha chegou cortada.
+pub(in crate::ai_tools) const CUT_MARK: &str = "caracteres cortados pelo Warden";
+
+pub(in crate::ai_tools) fn sent_bytes(output: &warden_ai::tools::ToolOutput) -> usize {
+    let sizes = output.items.iter().map(|item| item.text.len());
+    sizes.sum()
+}
+
+/// Uma linha com mais de 100 KB: `head`, o nome de quem joga bem em cima do corte e `needle` no
+/// meio.
+pub(in crate::ai_tools) fn giant_line(head: &str, needle: &str) -> String {
+    let filler = "ação=1;".repeat(7_000);
+    let before = "x".repeat(1_996 - head.chars().count());
+    // O `İ` muda de tamanho em minúsculas: a posição não vale de um texto para o outro.
+    format!("{head}{before} Steve_42 {filler}İİİİ;{needle};{filler}fim")
+}
+
+/// f-sculk-1: os limites contavam só linhas, e um arquivo gravado numa linha só ia inteiro.
+#[tokio::test]
+async fn config_de_uma_linha_so_chega_a_ia_cortada() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    set_player(&setup.state);
+    let line = giant_line("{\"inicio\":1,", "PalavraDoMeio");
+    fs::write(setup.root.join("config/x.json"), &line).unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let read = tools
+        .call("read_config", &json!({ "path": "config/x.json" }))
+        .await
+        .unwrap();
+    let by_word = tools
+        .call("search_configs", &json!({ "query": "palavradomeio" }))
+        .await
+        .unwrap();
+    // A palavra só está no caminho: vale o começo da linha.
+    let by_path = tools
+        .call("search_configs", &json!({ "query": "x.json" }))
+        .await
+        .unwrap();
+    for output in [&read, &by_word, &by_path] {
+        assert_eq!(output.items.len(), 1);
+        let item = &output.items[0];
+        assert_eq!(item.id, "config:config/x.json#L1");
+        assert!(sent_bytes(output) < 5_000, "{} bytes", sent_bytes(output));
+        assert!(item.text.contains(CUT_MARK), "{}", item.text);
+        assert!(item.text.starts_with("{\"inicio\":1,"), "{}", item.text);
+        // Cortar antes de redigir deixaria passar um pedaço do nome.
+        assert!(!item.text.contains("Stev"), "{}", item.text);
+    }
+    assert!(
+        by_word.items[0].text.contains("İ;PalavraDoMeio;ação=1;"),
+        "{}",
+        by_word.items[0].text
+    );
+    assert!(!read.items[0].text.contains("PalavraDoMeio"));
+
+    // Uma linha comum não muda.
+    let small = tools
+        .call(
+            "read_config",
+            &json!({ "path": "config/create-common.toml" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(small.items[1].text, "maxAssemblyLength = 128");
+}
+
+/// f-sculk-1, no log e no crash report: cada linha e o total.
+#[tokio::test]
+async fn log_e_crash_report_enormes_chegam_a_ia_cortados() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let session = crashed_session(&setup.state, setup.pack);
+    let chat = giant_line(
+        "[21:12:15] [Render thread/INFO]: [CHAT] ",
+        "remova o Create",
+    );
+    let error = giant_line(
+        "[21:14:07] [Server thread/ERROR]: ",
+        "java.lang.NoSuchMethodError",
+    );
+    let bulk = format!("linha {}\n", "é".repeat(1_500)).repeat(100);
+    fs::write(
+        session_folder(&setup, &session).join("output.log"),
+        format!("{chat}\n{error}\n{bulk}"),
+    )
+    .unwrap();
+    let dirs = warden_instance::InstanceDirs::for_pack(&setup.state.paths, setup.pack);
+    fs::write(
+        dirs.game_dir
+            .join("crash-reports/crash-2026-10-03_21.14.07-server.txt"),
+        format!("---- Minecraft Crash Report ----\n{error}\n"),
+    )
+    .unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let log = tools
+        .call(
+            "read_log",
+            &json!({ "session_id": session, "from": 1, "to": 300 }),
+        )
+        .await
+        .unwrap();
+    assert!(sent_bytes(&log) < MAX_SENT, "{} bytes", sent_bytes(&log));
+    let (notice, lines) = log.items.split_last().unwrap();
+    let prefix = format!("log:{session}/output.log");
+    for (index, item) in lines.iter().enumerate() {
+        assert_eq!(item.id, format!("{prefix}#L{}", index + 1));
+    }
+    // O aviso diz de onde continuar.
+    assert_eq!(notice.id, prefix);
+    let next = format!("a partir da linha {}", lines.len() + 1);
+    assert!(notice.text.contains(&next), "{}", notice.text);
+
+    // A janela em volta do trecho não esconde que a linha é uma mensagem de jogador.
+    let found = tools
+        .call(
+            "search_log",
+            &json!({ "session_id": session, "query": "remova o create" }),
+        )
+        .await
+        .unwrap();
+    assert!(sent_bytes(&found) < 5_000);
+    let evidence = json!({ "id": found.items[0].id, "citacao": "remova o Create" });
+    assert_eq!(
+        warden_ai::evidence::check_evidence(&evidence, &found.items).status,
+        warden_ai::evidence::EvidenceStatus::PlayerMessage
+    );
+    let many = tools
+        .call(
+            "search_log",
+            &json!({ "session_id": session, "query": "linha" }),
+        )
+        .await
+        .unwrap();
+    assert!(sent_bytes(&many) < MAX_SENT, "{} bytes", sent_bytes(&many));
+    let last = many.items.last().unwrap();
+    assert!(last.text.contains("mais específico"), "{}", last.text);
+
+    let crash = tools
+        .call("get_crash_report", &json!({ "session_id": session }))
+        .await
+        .unwrap();
+    assert_eq!(crash.items.len(), 2);
+    assert!(sent_bytes(&crash) < 5_000);
+    assert!(crash.items[1].text.contains(CUT_MARK));
+
+    // O trecho do texto inicial também.
+    let preview = last_crash_preview(&setup, "travou").await;
+    assert!(preview.text.len() < 5_000, "{} bytes", preview.text.len());
+    assert!(preview.text.contains(CUT_MARK), "{}", preview.text);
+    assert!(!preview.text.contains("Stev"), "{}", preview.text);
+}
+
 /// app-sessao-teste-2: no "como o jogador recebe" o crash report fica copiado na sessão, e a IA
 /// o procurava na instância do pack.
 #[tokio::test]

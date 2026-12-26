@@ -21,9 +21,10 @@ use super::{
     parse_link, registry,
 };
 use crate::ai_tools::tests::{
-    MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE,
-    PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, last_user_text, no_conclusion,
-    set_player, set_player_name, setup, two_sends_at_once,
+    CUT_MARK, MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG,
+    OTHER_PLAYER_NOTE, PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, giant_line,
+    last_user_text, no_conclusion, sent_bytes, set_player, set_player_name, setup,
+    two_sends_at_once,
 };
 use crate::commands::ai::{
     AiConversationState, AiPreviewRequest, AiSource, AiStandalonePreviewRequest,
@@ -819,4 +820,44 @@ async fn cota_diaria_troca_para_o_modelo_mais_leve_sem_pack() {
         view.turns[0].fallback_model.as_deref(),
         Some("gemini-9.1-flash-lite")
     );
+}
+
+/// f-sculk-1: numa conversa sem pack, o trecho e as ferramentas do log também cortam a linha
+/// gigante.
+#[tokio::test]
+async fn log_avulso_com_uma_linha_gigante_chega_cortado() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let line = giant_line(
+        "[21:14:07] [Server thread/ERROR]: ",
+        "java.lang.NoSuchMethodError",
+    );
+    let (text, _) = link_preview_and_note(&setup, &line, "travou").await;
+    assert!(text.len() < 6_000, "{} bytes", text.len());
+    assert!(text.contains(CUT_MARK), "{text}");
+    assert!(!text.contains("Stev"), "{text}");
+
+    let log = setup.dir.path().join("redigido.log");
+    std::fs::write(&log, &line).unwrap();
+    let tools = StandaloneTools::new(&setup.state, Some(log), CancellationToken::new());
+    let read = tools
+        .call(
+            "read_log",
+            &json!({ "session_id": "arquivo", "from": 1, "to": 1 }),
+        )
+        .await
+        .unwrap();
+    let found = tools
+        .call(
+            "search_log",
+            &json!({ "session_id": "arquivo", "query": "nosuchmethoderror" }),
+        )
+        .await
+        .unwrap();
+    for output in [&read, &found] {
+        assert_eq!(output.items[0].id, "log:arquivo/arquivo#L1");
+        assert!(sent_bytes(output) < 5_000, "{} bytes", sent_bytes(output));
+        assert!(output.items[0].text.contains(CUT_MARK));
+    }
+    assert!(found.items[0].text.contains("java.lang.NoSuchMethodError"));
 }

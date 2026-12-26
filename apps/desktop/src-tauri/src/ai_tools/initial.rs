@@ -15,7 +15,7 @@ use warden_ai::conversation::{AiSymptom, ConversationOrigin, PackSnapshot};
 use warden_diagnostics::Redactor;
 use warden_launcher::outcome::Outcome;
 
-use super::read::read_log_text;
+use super::read::{cut_line, read_log_text};
 use super::{LOCAL_FILE_SESSION, PackTools};
 use crate::error::AppError;
 use crate::test_session::TestSessionSummary;
@@ -77,7 +77,8 @@ fn is_error_line(line: &str) -> bool {
         .any(|word| lower.contains(word))
 }
 
-/// O trecho do log: as últimas linhas com erro, com o número da linha.
+/// O trecho do log: as últimas linhas com erro, com o número da linha e o tamanho limitado
+/// ([`cut_line`]). `text` já vem redigido.
 pub(super) fn excerpt(text: &str) -> String {
     let lines: Vec<(usize, &str)> = text
         .lines()
@@ -87,7 +88,8 @@ pub(super) fn excerpt(text: &str) -> String {
     let start = lines.len().saturating_sub(LOG_EXCERPT);
     let mut out = String::new();
     for (index, line) in &lines[start..] {
-        let _ = writeln!(out, "L{}: {line}", index + 1);
+        let cut = cut_line(line, None);
+        let _ = writeln!(out, "L{}: {}", index + 1, cut.as_deref().unwrap_or(line));
     }
     if out.is_empty() {
         out.push_str("(nenhuma linha com erro)\n");
