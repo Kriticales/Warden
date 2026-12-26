@@ -347,7 +347,10 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
             read_only_reason: inspection.read_only_reason,
         });
     }
-    cleanup_temp_files(path)?;
+    if let Err(error) = cleanup_temp_files(path) {
+        // São só sobras, que o `.packwizignore` tira do pack: não impedem de abrir a pasta.
+        tracing::warn!(%error, "temporários antigos do pack não apagados");
+    }
     let mut tx = PackTransaction::new(path.to_path_buf());
     if original_id != Some(id) {
         match with_project_id(old_project.as_deref(), id) {
