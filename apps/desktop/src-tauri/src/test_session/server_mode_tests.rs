@@ -15,6 +15,11 @@ use super::super::tests::{
     wait_manual_downloads, write_pack,
 };
 use super::*;
+use warden_core::PackId;
+use warden_scripts::reload::ReloadRoute;
+use warden_scripts::sync::InstanceCopy;
+
+use crate::commands::scripts;
 use crate::error::ErrorCode;
 use crate::lock_rule_tests::gate::NetGate;
 use crate::state::AppState;
@@ -761,4 +766,218 @@ async fn so_o_servidor_guarda_o_pack_que_rodou() {
         summary.server.unwrap().memory_mb,
         warden_server::server_memory_mb(mods)
     );
+}
+
+// "Recarregar no jogo" com o servidor local aberto (SPEC T26, CA-T26-04).
+
+const SCRIPT: &str = "kubejs/server_scripts/receitas.js";
+const CLIENT_SCRIPT: &str = "kubejs/client_scripts/dicas.js";
+const KUBEJS_6: &str = "mods/kubejs-forge-2001.6.5-build.26.jar";
+const KUBEJS_7: &str = "mods/kubejs-neoforge-2101.7.1-build.181.jar";
+
+/// Um pack com o KubeJS (pelo nome do arquivo) e dois scripts.
+fn write_script_pack(root: &Path, kubejs: &str, script: &str, fake_args: &str) {
+    write_pack(
+        root,
+        &[
+            (kubejs, b"jar do KubeJS"),
+            (SCRIPT, script.as_bytes()),
+            (CLIENT_SCRIPT, b"dicas"),
+        ],
+        fake_args,
+    );
+}
+
+/// Salva o script no pack e o leva ao teste aberto, como o editor.
+async fn save_script(
+    state: &AppState,
+    pack: PackId,
+    (path, before, after): (&str, &str, &str),
+    overwrite: bool,
+) -> InstanceCopy {
+    let root = &state.packs.get(pack).unwrap().path;
+    std::fs::write(root.join(path), after).unwrap();
+    let before = super::super::tests::sha256(before.as_bytes());
+    scripts::copy_impl(state, pack, path.into(), before, overwrite)
+        .await
+        .unwrap()
+}
+
+/// Recarrega o script e confere que foi pelo console do servidor, com a resposta dele.
+async fn assert_reloads_in_server(state: &AppState, pack: PackId, command: &str) {
+    let outcome = scripts::reload_impl(state, pack, SCRIPT.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.route,
+        ReloadRoute::ServerConsole {
+            command: command.into()
+        }
+    );
+    let answer = format!("Comando recebido: {command}");
+    assert!(outcome.response.contains(&answer), "{:?}", outcome.response);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t26_04_so_o_servidor_recarrega_o_script_salvo_pelo_console() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let root = dir.path().join("pack");
+    write_script_pack(&root, KUBEJS_6, "v1", "filhos 1");
+    let pack = register(&state, &root);
+    // Sobras de um teste antigo com o jogo: outro texto, um erro já resolvido e o servidor web.
+    let client = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    for (file, text) in [
+        (SCRIPT, "v0"),
+        (
+            "logs/kubejs/server.log",
+            "[05:43:00] [ERROR] ! receitas.js#1: erro do teste antigo\n",
+        ),
+        (
+            "kubejs/config/web_server.json",
+            r#"{"enabled":true,"port":61423,"auth":"token-de-teste"}"#,
+        ),
+    ] {
+        let file = client.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (task, seen) = spawn_test(&state, pack, server_request(true));
+    wait_console(&seen, "servidor:console.pronto").await;
+
+    // O texto salvo chega à pasta do servidor; a instância do jogo, fora deste teste, fica como
+    // está. O script de cliente não tem para onde ir.
+    let server = server_dirs(&state.paths, pack).game_dir;
+    let copied = save_script(&state, pack, (SCRIPT, "v1", "v2"), false).await;
+    assert_eq!(copied, InstanceCopy::Copied);
+    assert_eq!(std::fs::read_to_string(server.join(SCRIPT)).unwrap(), "v2");
+    assert_eq!(std::fs::read_to_string(client.join(SCRIPT)).unwrap(), "v0");
+    let copied = save_script(&state, pack, (CLIENT_SCRIPT, "dicas", "outras"), false).await;
+    assert_eq!(copied, InstanceCopy::NoInstance);
+
+    assert_reloads_in_server(&state, pack, "kubejs reload server_scripts").await;
+    // Só responde por essa pasta: o servidor da busca do culpado e o da validação do pacote
+    // abrem em outras e não recebem a recarga.
+    assert!(state.servers.phase_in(pack, &server).is_some());
+    assert_eq!(state.servers.phase_in(pack, &client), None);
+
+    // Os erros são os do servidor.
+    let logs = server.join("logs/kubejs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("server.log"),
+        "[05:43:00] [ERROR] ! receitas.js#2: erro no servidor\n",
+    )
+    .unwrap();
+    let problems = scripts::problems_impl(&state, pack).await.unwrap();
+    let messages: Vec<&str> = problems
+        .problems
+        .iter()
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(messages, ["erro no servidor"]);
+
+    // Com o KubeJS 7, sem o jogo aberto não há servidor web: também pelo console.
+    write_script_pack(&root, KUBEJS_7, "v2", "filhos 1");
+    assert_reloads_in_server(&state, pack, "reload").await;
+
+    state.tests.stop(pack).await.unwrap();
+    tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+    let outcome = scripts::reload_impl(&state, pack, SCRIPT.into())
+        .await
+        .unwrap();
+    assert_eq!(outcome.route, ReloadRoute::NoGame);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t26_04_com_o_jogo_e_o_servidor_o_script_vai_para_os_dois() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let root = dir.path().join("pack");
+    write_script_pack(&root, KUBEJS_6, "v1", "conectar");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn_test(&state, pack, server_request(false));
+    wait_console(&seen, "jogo conectado").await;
+    let client = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    let server = server_dirs(&state.paths, pack).game_dir;
+    let texts = || [&client, &server].map(|dir| std::fs::read_to_string(dir.join(SCRIPT)).unwrap());
+
+    let copied = save_script(&state, pack, (SCRIPT, "v1", "v2"), false).await;
+    assert_eq!(copied, InstanceCopy::Copied);
+    assert_eq!(texts(), ["v2", "v2"]);
+    assert_reloads_in_server(&state, pack, "kubejs reload server_scripts").await;
+
+    // Mudado direto na instância: nada é gravado até a pessoa escolher.
+    std::fs::write(client.join(SCRIPT), "da instância").unwrap();
+    let copied = save_script(&state, pack, (SCRIPT, "v2", "v3"), false).await;
+    assert_eq!(copied, InstanceCopy::InstanceChanged);
+    assert_eq!(texts(), ["da instância", "v2"]);
+    // Recarregar assim usa os scripts da instância, o que o teste aberto mostra: o arquivo
+    // aberto e os outros, que o comando também recarrega. O de cliente não vai.
+    let other = "kubejs/startup_scripts/sub/itens.js";
+    std::fs::create_dir_all(client.join(other).parent().unwrap()).unwrap();
+    std::fs::write(client.join(other), "outro").unwrap();
+    std::fs::write(client.join(CLIENT_SCRIPT), "só do jogo").unwrap();
+    assert_reloads_in_server(&state, pack, "kubejs reload server_scripts").await;
+    assert_eq!(texts(), ["da instância", "da instância"]);
+    assert!(server.join(other).is_file(), "o outro script não chegou");
+    let client_script = std::fs::read_to_string(server.join(CLIENT_SCRIPT)).unwrap();
+    assert_eq!(client_script, "dicas");
+    let copied = save_script(&state, pack, (SCRIPT, "v2", "v3"), true).await;
+    assert_eq!(copied, InstanceCopy::Copied);
+    assert_eq!(texts(), ["v3", "v3"]);
+
+    // Os erros juntam os dois lados, sem repetir; os de scripts de servidor são os do servidor.
+    let same = "[05:43:00] [ERROR] ! itens.js#1: nos dois\n";
+    for (dir, log, text) in [
+        (&client, "startup", same),
+        (&server, "startup", same),
+        (
+            &client,
+            "client",
+            "[05:43:00] [ERROR] ! dicas.js#1: no jogo\n",
+        ),
+        (
+            &client,
+            "server",
+            "[05:43:00] [ERROR] ! receitas.js#1: antigo\n",
+        ),
+        (
+            &server,
+            "server",
+            "[05:43:00] [ERROR] ! receitas.js#2: no servidor\n",
+        ),
+    ] {
+        let logs = dir.join("logs/kubejs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join(format!("{log}.log")), text).unwrap();
+    }
+    let problems = scripts::problems_impl(&state, pack).await.unwrap();
+    let mut messages: Vec<&str> = problems
+        .problems
+        .iter()
+        .map(|problem| problem.message.as_str())
+        .collect();
+    messages.sort_unstable();
+    assert_eq!(messages, ["no jogo", "no servidor", "nos dois"]);
+    assert_eq!(problems.logs.len(), 3, "{:?}", problems.logs);
+
+    state.tests.stop(pack).await.unwrap();
+    tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
 }

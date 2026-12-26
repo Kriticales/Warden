@@ -976,6 +976,12 @@ export const commands = {
 	 *  arquivo do pack antes de salvar: a instância só é substituída se ainda tinha esse texto, se
 	 *  não tinha o arquivo ou com `overwrite` (a pessoa escolheu substituir). Uma mudança feita
 	 *  direto na instância volta como [`InstanceCopy::InstanceChanged`], sem nada gravado.
+	 * 
+	 *  Com o servidor local aberto, o texto vai também para a pasta dele, que é descartável e
+	 *  sempre pode ser substituída (menos os scripts de cliente, que o servidor não carrega). Em
+	 *  "Só o servidor", vai só para ela: a instância do jogo não faz parte do teste, e o próximo
+	 *  teste com o jogo a atualiza. [`InstanceCopy::NoInstance`] diz que nada do teste recebe o
+	 *  script.
 	 */
 	scriptsCopyToInstance: (packId: PackId, path: string, previousHash: string, overwrite: boolean) => typedError<InstanceCopy, AppError>(__TAURI_INVOKE("scripts_copy_to_instance", { packId, path, previousHash, overwrite })),
 	/**

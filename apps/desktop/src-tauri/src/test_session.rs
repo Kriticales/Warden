@@ -322,6 +322,23 @@ impl TestSessions {
             .unwrap_or_default()
     }
 
+    /// O número da próxima linha do console do teste ativo do pack.
+    pub(crate) fn console_position(&self, pack_id: PackId) -> u64 {
+        self.lock()
+            .as_ref()
+            .filter(|active| active.state.pack_id == pack_id)
+            .map_or(0, |active| active.console.next_seq())
+    }
+
+    /// As linhas do console do teste ativo do pack a partir do número `seq`.
+    pub(crate) fn console_since(&self, pack_id: PackId, seq: u64) -> Vec<ConsoleLine> {
+        self.lock()
+            .as_ref()
+            .filter(|active| active.state.pack_id == pack_id)
+            .map(|active| active.console.since(seq))
+            .unwrap_or_default()
+    }
+
     /// Começa um teste (ou a busca do culpado, D-12, que conta como jogo). Erros:
     /// `app.GAME_ALREADY_RUNNING`, com o pack do jogo aberto.
     pub(crate) fn begin(
@@ -360,8 +377,7 @@ impl TestSessions {
         self.lock().as_ref().and_then(|active| active.game.clone())
     }
 
-    /// Se há um processo de jogo registrado (testes da busca do culpado).
-    #[cfg(test)]
+    /// Se há um processo de jogo registrado (em "Só o servidor", não há).
     pub(crate) fn has_game(&self) -> bool {
         self.lock()
             .as_ref()

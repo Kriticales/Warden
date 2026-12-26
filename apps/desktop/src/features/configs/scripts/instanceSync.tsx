@@ -4,6 +4,8 @@
  *
  * - depois de gravar no pack, o Warden copia o script para a instância de teste e oferece
  *   **Recarregar no jogo** (ou recarrega direto, em **Salvar e recarregar**);
+ * - com o servidor local aberto, a cópia vai também para a pasta dele ("Só o servidor": só para
+ *   ela), e o aviso fala do teste aberto;
  * - se o script da instância foi mudado direto nela, nada é apagado: o aviso explica e a pessoa
  *   escolhe **Substituir na instância** ou abrir o da instância.
  */
@@ -80,6 +82,8 @@ export interface InstanceSyncNoteProps {
   path: string;
   pending: boolean;
   reloading: boolean;
+  /** O servidor local do pack está aberto. */
+  withServer: boolean;
   /** A ferramenta não recarrega com o jogo aberto (CraftTweaker do 1.12.2): sem Recarregar. */
   restart: boolean;
   onReload: () => void;
@@ -93,6 +97,7 @@ export function InstanceSyncNote({
   path,
   pending,
   reloading,
+  withServer,
   restart,
   onReload,
   onOverwrite,
@@ -115,7 +120,7 @@ export function InstanceSyncNote({
           kind="ok"
           compact
           role="status"
-          title={t('copia.titulo')}
+          title={withServer ? t('copia.tituloServidor') : t('copia.titulo')}
           actions={
             restart ? (
               close
@@ -129,7 +134,11 @@ export function InstanceSyncNote({
             )
           }
         >
-          {restart ? t('copia.textoReiniciar') : t('copia.texto')}
+          {restart
+            ? t('copia.textoReiniciar')
+            : withServer
+              ? t('copia.textoServidor')
+              : t('copia.texto')}
         </Alert>
       </div>
     );

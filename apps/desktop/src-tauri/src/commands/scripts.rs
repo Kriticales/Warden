@@ -4,11 +4,12 @@
 //! - `scripts_info`: as ferramentas do pack ("KubeJS 6") e os trechos prontos da versão;
 //! - `scripts_ids`: os IDs de itens, blocos, tags e receitas dos jars do pack (cache por hash) e,
 //!   com o jogo aberto e o KubeJS 7, os do servidor web do KubeJS;
-//! - `scripts_problems`: os erros e avisos do último teste (logs da instância) ou, com o jogo
-//!   aberto e o KubeJS 7, ao vivo;
+//! - `scripts_problems`: os erros e avisos do último teste (logs da instância e, com o servidor
+//!   local aberto, os da pasta dele) ou, com o jogo aberto e o KubeJS 7, ao vivo;
 //! - `scripts_reload_route` e `scripts_reload`: o caminho de "Recarregar no jogo" e a recarga;
 //! - `scripts_copy_to_instance`: com o jogo aberto, copia para a instância de teste o script
-//!   que acabou de ser salvo no pack, sem apagar uma mudança feita direto na instância;
+//!   que acabou de ser salvo no pack, sem apagar uma mudança feita direto na instância; com o
+//!   servidor local aberto, também para a pasta dele;
 //! - `scripts_open_vscode`: abre a pasta do jogo da instância de teste no VS Code.
 //!
 //! Os jars vêm do cache de downloads (pelo hash do metafile, sem abrir o jogo), da pasta da
@@ -21,17 +22,20 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use serde::Serialize;
 use tauri::State;
+use tokio::time::Instant;
 use warden_core::{AppPaths, PackId};
 use warden_http::ExpectedHash;
 use warden_instance::{DownloadCache, InstanceDirs};
 use warden_jarmeta::{Limits, read_jar_file};
 use warden_packwiz::{HashFormat, PackRead, read_pack};
-use warden_scripts::detect::{DetectedMod, ScriptEnv, detect};
+use warden_scripts::detect::{DetectedMod, KubejsScriptType, ScriptEnv, ScriptFile, detect};
 use warden_scripts::ids::{IdCache, ScriptIds, ScriptJar, build_ids};
-use warden_scripts::problems::{ScriptProblems, read_problems};
+use warden_scripts::problems::{ScriptProblem, ScriptProblems, read_problems};
 use warden_scripts::reload::{
     ReloadContext, ReloadOutcome, ReloadRoute, ServerConsole, execute, plan_reload,
 };
@@ -41,10 +45,13 @@ use warden_scripts::web::{KubejsWeb, read_web_server_config};
 use warden_scripts::{vscode, web};
 
 use crate::commands::inventory::pack_root;
+use crate::commands::server::ServerPhase;
 use crate::error::{AppError, AppErrorCode};
 use crate::events::GamePhase;
 use crate::operations::OperationKind;
+use crate::server_session::{ServerSessions, server_dirs};
 use crate::state::AppState;
+use crate::test_session::{ConsoleOrigin, TestSessions};
 
 /// Copiar um script salvo no pack para a instância de teste.
 pub(crate) const SCRIPTS_COPY: OperationKind = OperationKind::new("scripts.copyToInstance");
@@ -236,21 +243,140 @@ fn read_env(paths: &AppPaths, root: &Path, pack_id: PackId) -> Result<PackEnv, A
     Ok(PackEnv { pack, jars, env })
 }
 
-/// O jogo do teste deste pack está aberto.
-fn game_running(state: &AppState, pack_id: PackId) -> bool {
+/// O teste deste pack está aberto: com o jogo ou "Só o servidor".
+fn test_running(state: &AppState, pack_id: PackId) -> bool {
     state
         .tests
         .current()
         .is_some_and(|game| game.pack_id == pack_id && game.state == GamePhase::Running)
 }
 
-/// **Ponto de extensão da L-09:** o console (stdin) do servidor local aberto para o pack.
-/// Enquanto o servidor local não existe, nunca há console e a recarga cai no comando para
-/// copiar. A L-09 devolve aqui o console do servidor aberto (um
-/// [`ServerConsole`](warden_scripts::reload::ServerConsole)), e `scripts_reload_route` e
-/// `scripts_reload` passam a mandar o comando por ele, sem outra mudança.
-fn server_console(_state: &AppState, _pack_id: PackId) -> Option<Arc<dyn ServerConsole>> {
-    None
+/// O teste aberto deste pack é "Só o servidor", sem o jogo.
+fn only_server(state: &AppState, pack_id: PackId) -> bool {
+    test_running(state, pack_id)
+        && !state.tests.has_game()
+        && state
+            .servers
+            .current()
+            .is_some_and(|server| server.pack_id == pack_id)
+}
+
+/// O jogo do teste deste pack está aberto.
+fn game_running(state: &AppState, pack_id: PackId) -> bool {
+    test_running(state, pack_id) && !only_server(state, pack_id)
+}
+
+/// A pasta do servidor local do "Testar como servidor" deste pack, com ele aberto.
+fn open_server_dir(state: &AppState, pack_id: PackId) -> Option<PathBuf> {
+    let dir = server_dirs(&state.paths, pack_id).game_dir;
+    state.servers.phase_in(pack_id, &dir).map(|_| dir)
+}
+
+/// De quanto em quanto tempo a resposta do servidor é procurada no console.
+const RESPONSE_POLL: Duration = Duration::from_millis(100);
+/// Quanto a primeira linha pode demorar: o KubeJS só responde depois de rodar os scripts.
+const RESPONSE_START: Duration = Duration::from_secs(10);
+/// Depois da primeira linha, o silêncio que termina a resposta.
+const RESPONSE_QUIET: Duration = Duration::from_millis(500);
+/// Quanto a resposta é lida depois da primeira linha, mesmo com o servidor ainda escrevendo.
+const RESPONSE_LIMIT: Duration = Duration::from_secs(2);
+
+/// O console do servidor local aberto pelo teste: manda o comando pelo stdin e lê a resposta
+/// nas linhas do servidor que chegam ao console do teste. O servidor não diz qual linha
+/// responde a qual comando: outras, escritas ao mesmo tempo, podem vir junto.
+struct TestServerConsole {
+    servers: Arc<ServerSessions>,
+    tests: Arc<TestSessions>,
+    pack_id: PackId,
+}
+
+#[async_trait]
+impl ServerConsole for TestServerConsole {
+    async fn send(&self, command: &str) -> Result<Vec<String>, String> {
+        let mut next = self.tests.console_position(self.pack_id);
+        self.servers
+            .send_command(self.pack_id, command)
+            .await
+            .map_err(|error| error.code.to_string())?;
+        let sent = Instant::now();
+        let mut response = Vec::new();
+        let mut first = None;
+        let mut last = sent;
+        loop {
+            tokio::time::sleep(RESPONSE_POLL).await;
+            let open = self.servers.current().is_some();
+            let before = response.len();
+            for line in self.tests.console_since(self.pack_id, next) {
+                next = line.seq + 1;
+                if line.origin == ConsoleOrigin::Server {
+                    response.push(line.text);
+                }
+            }
+            if response.len() > before {
+                last = Instant::now();
+            }
+            let done = match first {
+                None if response.is_empty() => sent.elapsed() >= RESPONSE_START,
+                None => {
+                    first = Some(last);
+                    false
+                }
+                Some(first) => {
+                    last.elapsed() >= RESPONSE_QUIET || first.elapsed() >= RESPONSE_LIMIT
+                }
+            };
+            if done || !open {
+                return Ok(response);
+            }
+        }
+    }
+}
+
+/// O console (stdin) do servidor local do teste deste pack, quando ele já aceita comandos.
+fn server_console(state: &AppState, pack_id: PackId) -> Option<Arc<dyn ServerConsole>> {
+    let dir = server_dirs(&state.paths, pack_id).game_dir;
+    if state.servers.phase_in(pack_id, &dir) != Some(ServerPhase::Ready) {
+        return None;
+    }
+    Some(Arc::new(TestServerConsole {
+        servers: Arc::clone(&state.servers),
+        tests: Arc::clone(&state.tests),
+        pack_id,
+    }))
+}
+
+/// O servidor carrega o script (os de cliente do KubeJS, só o jogo).
+fn runs_on_server(path: &str) -> bool {
+    ScriptFile::classify(path)
+        .is_some_and(|file| file != ScriptFile::Kubejs(KubejsScriptType::Client))
+}
+
+/// O log do KubeJS com os scripts de servidor.
+const KUBEJS_SERVER_LOG: &str = "logs/kubejs/server.log";
+
+/// Junta os erros do jogo e os do servidor do mesmo teste: um erro que os dois registraram
+/// aparece uma vez, e o log dos scripts de servidor é o do servidor (o do jogo é de outro
+/// teste).
+fn with_server_problems(mut game: ScriptProblems, server: ScriptProblems) -> ScriptProblems {
+    let from_server = |file: Option<&str>| file == Some(KUBEJS_SERVER_LOG);
+    game.problems
+        .retain(|problem| !from_server(problem.log_file.as_deref()));
+    game.logs.retain(|log| !from_server(Some(&log.file)));
+    let same = |a: &ScriptProblem, b: &ScriptProblem| {
+        (a.level, &a.file, a.line, &a.message) == (b.level, &b.file, b.line, &b.message)
+    };
+    for problem in server.problems {
+        if !game.problems.iter().any(|known| same(known, &problem)) {
+            game.problems.push(problem);
+        }
+    }
+    for log in server.logs {
+        match game.logs.iter_mut().find(|known| known.file == log.file) {
+            Some(known) => known.modified_ms = known.modified_ms.max(log.modified_ms),
+            None => game.logs.push(log),
+        }
+    }
+    game
 }
 
 /// O cliente do servidor web do KubeJS da instância, se ela tem a configuração.
@@ -361,16 +487,32 @@ pub(crate) async fn scripts_problems(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<ScriptProblems, AppError> {
-    let root = pack_root(&state, pack_id)?;
+    problems_impl(&state, pack_id).await
+}
+
+pub(crate) async fn problems_impl(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<ScriptProblems, AppError> {
+    let root = pack_root(state, pack_id)?;
     let paths = state.paths.clone();
-    let (env, mut from_logs) = tauri::async_runtime::spawn_blocking(move || {
+    let server_dir = open_server_dir(state, pack_id);
+    let without_game = only_server(state, pack_id);
+    let (env, mut from_logs, server) = tauri::async_runtime::spawn_blocking(move || {
         let PackEnv { env, .. } = read_env(&paths, &root, pack_id)?;
-        Ok::<_, AppError>((env, read_problems(&game_dir(&paths, pack_id))))
+        let server = server_dir.as_deref().map(read_problems);
+        // Em "Só o servidor", os logs da instância são de um teste mais antigo.
+        let from_logs = if without_game && server.is_some() {
+            ScriptProblems::default()
+        } else {
+            read_problems(&game_dir(&paths, pack_id))
+        };
+        Ok::<_, AppError>((env, from_logs, server))
     })
     .await
     .map_err(join_error)??;
     if has_kubejs_web(&env)
-        && game_running(&state, pack_id)
+        && game_running(state, pack_id)
         && let Some(web) = kubejs_web(&game_dir(&state.paths, pack_id))
     {
         match web.problems().await {
@@ -389,7 +531,10 @@ pub(crate) async fn scripts_problems(
             Err(error) => tracing::debug!(%error, "erros ao vivo indisponíveis; lendo os logs"),
         }
     }
-    Ok(from_logs)
+    Ok(match server {
+        Some(server) => with_server_problems(from_logs, server),
+        None => from_logs,
+    })
 }
 
 /// O caminho de recarga do script e o contexto usado.
@@ -439,7 +584,18 @@ pub(crate) async fn scripts_reload(
     pack_id: PackId,
     path: String,
 ) -> Result<ReloadOutcome, AppError> {
-    let (route, console) = route_for(&state, pack_id, path).await?;
+    reload_impl(&state, pack_id, path).await
+}
+
+pub(crate) async fn reload_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: String,
+) -> Result<ReloadOutcome, AppError> {
+    let (route, console) = route_for(state, pack_id, path).await?;
+    if matches!(route, ReloadRoute::ServerConsole { .. }) && game_running(state, pack_id) {
+        instance_scripts_to_server(state, pack_id).await?;
+    }
     let web = match &route {
         ReloadRoute::WebServer { .. } => kubejs_web(&game_dir(&state.paths, pack_id)),
         _ => None,
@@ -449,11 +605,63 @@ pub(crate) async fn scripts_reload(
         .map_err(domain)
 }
 
+/// As pastas com os scripts que o servidor carrega.
+const SERVER_SCRIPT_FOLDERS: [&str; 3] =
+    ["kubejs/server_scripts", "kubejs/startup_scripts", "scripts"];
+
+/// Os scripts da pasta do jogo que o servidor carrega, relativos a ela (com `/`).
+fn server_scripts(game: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders: Vec<String> = SERVER_SCRIPT_FOLDERS.map(ToOwned::to_owned).into();
+    while let Some(folder) = folders.pop() {
+        // Pasta que não existe: o pack não tem scripts desse tipo.
+        let Ok(entries) = std::fs::read_dir(game.join(&folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
+                continue;
+            };
+            let path = format!("{folder}/{name}");
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() && runs_on_server(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// Leva ao servidor local os scripts como estão na instância do jogo aberto: salvar com o jogo
+/// aberto também grava direto nela (SPEC T26), o servidor lê os scripts da pasta dele e o
+/// comando recarrega todos, não só o arquivo aberto.
+async fn instance_scripts_to_server(state: &AppState, pack_id: PackId) -> Result<(), AppError> {
+    let Some(server) = open_server_dir(state, pack_id) else {
+        return Ok(());
+    };
+    let game = game_dir(&state.paths, pack_id);
+    tauri::async_runtime::spawn_blocking(move || {
+        for path in server_scripts(&game) {
+            copy_to_instance(&game, &server, &path, "", true).map_err(domain)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(join_error)?
+}
+
 /// Depois de salvar o script `path` no pack com o jogo aberto, copia o texto para a instância
 /// de teste (SPEC T26: "salvar grava na instância de teste"). `previous_hash` é o `hash` do
 /// arquivo do pack antes de salvar: a instância só é substituída se ainda tinha esse texto, se
 /// não tinha o arquivo ou com `overwrite` (a pessoa escolheu substituir). Uma mudança feita
 /// direto na instância volta como [`InstanceCopy::InstanceChanged`], sem nada gravado.
+///
+/// Com o servidor local aberto, o texto vai também para a pasta dele, que é descartável e
+/// sempre pode ser substituída (menos os scripts de cliente, que o servidor não carrega). Em
+/// "Só o servidor", vai só para ela: a instância do jogo não faz parte do teste, e o próximo
+/// teste com o jogo a atualiza. [`InstanceCopy::NoInstance`] diz que nada do teste recebe o
+/// script.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn scripts_copy_to_instance(
@@ -463,13 +671,39 @@ pub(crate) async fn scripts_copy_to_instance(
     previous_hash: String,
     overwrite: bool,
 ) -> Result<InstanceCopy, AppError> {
+    copy_impl(&state, pack_id, path, previous_hash, overwrite).await
+}
+
+pub(crate) async fn copy_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: String,
+    previous_hash: String,
+    overwrite: bool,
+) -> Result<InstanceCopy, AppError> {
     let handle = state.operations.start(SCRIPTS_COPY, Some(pack_id), false);
     let result = async {
         let _lock = state.locks.write_for(pack_id, &handle).await;
-        let root = pack_root(&state, pack_id)?;
+        let root = pack_root(state, pack_id)?;
         let game = game_dir(&state.paths, pack_id);
+        let server = open_server_dir(state, pack_id).filter(|_| runs_on_server(&path));
+        let without_game = only_server(state, pack_id);
         tauri::async_runtime::spawn_blocking(move || {
-            copy_to_instance(&root, &game, &path, &previous_hash, overwrite).map_err(domain)
+            let in_game = if without_game {
+                InstanceCopy::NoInstance
+            } else {
+                copy_to_instance(&root, &game, &path, &previous_hash, overwrite).map_err(domain)?
+            };
+            let Some(server) = server.filter(|_| in_game != InstanceCopy::InstanceChanged) else {
+                return Ok(in_game);
+            };
+            let in_server =
+                copy_to_instance(&root, &server, &path, &previous_hash, true).map_err(domain)?;
+            Ok(if in_game == InstanceCopy::Copied {
+                in_game
+            } else {
+                in_server
+            })
         })
         .await
         .map_err(join_error)?

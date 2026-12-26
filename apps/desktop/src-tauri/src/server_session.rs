@@ -238,6 +238,8 @@ pub(crate) fn configure(state: &AppState, server_dir: &Path, motd: &str) -> Resu
 struct Active {
     state: ServerState,
     handle: Option<ServerHandle>,
+    /// A pasta em que o processo roda (vazia antes de ele abrir).
+    dir: PathBuf,
 }
 
 /// O servidor local do Warden (um por vez) e quem recebe o `server-state`.
@@ -337,11 +339,28 @@ impl ServerSessions {
         *self.lock() = Some(Active {
             state,
             handle: None,
+            dir: PathBuf::new(),
         });
         Ok(ServerGuard {
             sessions: Arc::clone(self),
             slot: Some(slot),
         })
+    }
+
+    /// A fase do servidor do pack com o processo aberto na pasta `dir`. A busca do culpado e a
+    /// validação do pacote para servidor abrem o servidor em outras pastas: com a de
+    /// [`server_dirs`], só o do "Testar como servidor" responde.
+    pub(crate) fn phase_in(&self, pack_id: PackId, dir: &Path) -> Option<ServerPhase> {
+        self.lock()
+            .as_ref()
+            .filter(|active| active.state.pack_id == pack_id && active.dir == dir)
+            .filter(|active| {
+                active
+                    .handle
+                    .as_ref()
+                    .is_some_and(|handle| !handle.has_exited())
+            })
+            .map(|active| active.state.phase)
     }
 
     /// A alça do servidor aberto, se o processo ainda estiver vivo.
@@ -447,6 +466,7 @@ impl ServerGuard {
         let handle = running.handle();
         if let Some(active) = self.sessions.lock().as_mut() {
             active.handle = Some(handle);
+            active.dir.clone_from(&command.cwd);
         }
         self.update(|state| {
             state.phase = ServerPhase::Starting;
