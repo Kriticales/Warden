@@ -179,7 +179,7 @@ Antes de integrar uma branch:
 - [ ] Segredos e privacidade: nenhuma chave/token em código, fixture, log, mensagem de erro ou commit (rodar `gitleaks detect` na branch); nada de PII enviado a terceiros sem consentimento.
 - [ ] Textos: pt-BR correto, acentuação, glossário (§8), sem português europeu.
 - [ ] Interface: estados vazio/carregando/erro presentes; nenhum botão morto; acessível por teclado.
-- [ ] Concorrência: comandos recebem `PackId`; mutações pegam a trava; operações longas canceláveis.
+- [ ] Concorrência: comandos recebem `PackId`; mutações pegam a trava; a rede nunca com a trava na mão (ADR-0078), com a linha do comando na tabela de `lock_rule_tests`; operações longas canceláveis.
 - [ ] Dependências novas justificadas, com licença registrada e `cargo deny` verde.
 - [ ] Commits pequenos, mensagens no padrão (§7), com a linha `Co-Authored-By`.
 - [ ] Relatório honesto: diferenças entre o pedido e o entregue estão declaradas.

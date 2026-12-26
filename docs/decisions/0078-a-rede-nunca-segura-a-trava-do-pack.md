@@ -12,7 +12,7 @@ A ARCHITECTURE §15 já proibia isso, mas nada percebia quem desobedecia.
 
 **Com a trava do pack na mão, de leitura ou de escrita, o Warden não usa a internet nem espera uma pessoa.**
 
-Os comandos passam para a regra um assunto por vez. Os itens abaixo são a decisão inteira; a [ARCHITECTURE §15](../ARCHITECTURE.md#15-concorrência-travas-e-cancelamento) diz, assunto por assunto, o que o código já cumpre.
+Todos os comandos cumprem a regra. Os itens abaixo são a decisão inteira; a [ARCHITECTURE §15](../ARCHITECTURE.md#15-concorrência-travas-e-cancelamento) diz, assunto por assunto, como.
 
 ### 1. Três etapas
 
@@ -47,8 +47,10 @@ O hash que a transação confere (ARCHITECTURE §6.5) passa a ser o da **releitu
 `warden_core::lock_watch` acusa quem espera a rede com a trava na mão. Só funciona com `debug_assertions` (desenvolvimento e testes); na versão final as funções não fazem nada.
 
 - **Dono da trava:** a tarefa do Tokio (`tokio::task::try_id`) ou, fora de tarefas, a thread. A guarda largada por outra tarefa sai do registro de quem a pegou.
-- **Reação:** uma linha de erro no log, com o código fixo `LOCK_HELD_WHILE_WAITING`, o pack, o acesso e a linha do comando que pegou a trava, e a lista de `violations_of`, para os testes. Nunca entra em pânico nem muda o resultado. Não registra URL, caminho do usuário nem segredo. Uma violação igual a outra aparece uma vez por execução do app.
+- **Reação:** uma linha de erro no log, com o código fixo `LOCK_HELD_WHILE_WAITING`, o pack, o acesso e a linha do comando que pegou a trava, e a lista de `violations_of`, para os testes. O detector nunca entra em pânico nem muda o resultado. Não registra URL, caminho do usuário nem segredo. Uma violação igual a outra aparece uma vez por execução do app.
 - **Reentrada:** pedir a mesma trava com ela na mão é acusado antes da espera, que poderia não terminar.
+- **Nos testes do app, a rede reprova:** `PackLocks::new` instala, só em `cfg(test)`, um repórter que entra em pânico quando alguém usa a rede (ou espera uma pessoa) com a trava na mão, em qualquer teste, seja qual for o assunto dele. O pânico dentro de uma tarefa filha pode se perder, então os casos da regra também conferem `violations_of`. A reentrada fica só no registro: há testes que seguram duas leituras de propósito. O teste que quebra a regra para provar o detector avisa antes, com `locks::tests::break_the_rule_on_purpose`.
+- **Nos E2E, o log reprova:** no fim da rodada, o `wdio.conf.ts` procura `LOCK_HELD_WHILE_WAITING` em todos os logs do app antes de apagar a pasta de dados; achou, ou não há log, a rodada falha.
 
 O aviso (`waiting`) quer dizer **"vou esperar a rede"** e sai:
 
@@ -62,7 +64,7 @@ O aviso (`waiting`) quer dizer **"vou esperar a rede"** e sai:
 
 **O que o detector não vê:** uma tarefa nova que usa a rede sem avisar antes do `spawn`; HTTP fora da `warden-http` (motor do jogo, packwiz-installer); rede ou espera dentro de `spawn_blocking`, que tem outro dono (o `RangeReader`, que chama `Handle::block_on`, e o cofre do sistema); guarda movida para outra tarefa. A renovação dos projetos vencidos do Modrinth ([ADR-0130](0130-projetos-vencidos-do-modrinth.md)) é uma tarefa filha conhecida: corre sozinha e não deve ser acusada; quem a começa já avisou em `projects`.
 
-O teste geral desta regra mede a trava, e não o detector: prende a rede de cada comando e exige que o pack continue livre. Ele pega esses casos onde houver um caso escrito.
+O teste geral desta regra mede a trava, e não o detector: prende a rede de cada comando e exige que o pack continue livre. Ele pega esses casos onde houver um caso escrito. A tabela dele (`lock_rule_tests`) tem uma linha para cada comando, ferramenta da IA, tipo de proposta, modo do Testar e objetivo da busca do culpado, e não aceita pendência: sem linha, ou com um caso sem teste que rode, a suíte reprova. Onde o teste não alcança o comando ou a rede do motor do jogo, a linha diz o que foi lido no código.
 
 ### 6. Quem lê o pack sem trava
 
@@ -85,7 +87,7 @@ O teste geral desta regra mede a trava, e não o detector: prende a rede de cada
 | 13 | `server_plan`, com `client_only_items` | contagem de mods e itens só de cliente, para o diálogo |
 | 14 | `pack_sides`, em `diagnose_crash` | o lado do mod apontado, texto de apoio de "Por que travou" |
 | 15 | `default_name` em `prism_run`; `default_name` e `publication` em `server_pack_run`, antes do diálogo | só o nome sugerido do arquivo |
-| 16 | `pack_text` (`report/mod.rs`) | nome, Minecraft e loader no relatório de problema, que a pessoa lê antes de enviar |
+| 16 | *(vago)* | `pack_text` (`report/mod.rs`), do relatório de problema, saiu da lista: `problem_report_preview` pede a leitura |
 | 17 | `get_impl` com `initial::snapshot` (`ai.rs`) | hash e itens, para avisar que o pack mudou desde a conversa |
 | 18 | `history` e `load_findings` (`ai_tools/read.rs`), `saved_trees` (`ai_tools/perf.rs`) | versões salvas do git e avisos ignorados, para o texto da IA; uma proposta passa pela gravação com trava |
 | 19 | "Como o jogador recebe" (`as_player.rs`): `pack.toml` em `receive`, `read_pack_info` e `supply_blocked` | jogo a instalar, número de mods e hash de mods bloqueados, para uma instância descartável; a sessão não grava a árvore testada |
@@ -99,7 +101,7 @@ Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia d
 
 **Não cumpriam a condição e passaram a pedir a trava:** `setup_impl` do `github_setup` (a descrição vai para o GitHub); a ponta da linha publicada, que a prévia de publicar lia depois da rede.
 
-**Para refazer a lista:** em `apps/desktop/src-tauri/src`, fora dos testes, listar as funções que recebem ou calculam a pasta do pack e as que pedem a trava; procurar as leituras (`read_pack`, `read_meta`, `PackRepo::open`, `inventory`, `read_ignored`, `excluded_paths`, `read_jars`, `list_files`, `fs::read`…); subir até **todos** os chamadores, inclusive o que roda depois de a guarda acabar no mesmo comando; e descer nas funções das crates que recebem a pasta. Leitor novo entra com motivo ou passa a pedir a trava. Refeita em 25/12/2026, só por leitura do código.
+**Para refazer a lista:** em `apps/desktop/src-tauri/src`, fora dos testes, listar as funções que recebem ou calculam a pasta do pack e as que pedem a trava; procurar as leituras (`read_pack`, `read_meta`, `PackRepo::open`, `inventory`, `read_ignored`, `excluded_paths`, `read_jars`, `list_files`, `fs::read`…); subir até **todos** os chamadores, inclusive o que roda depois de a guarda acabar no mesmo comando; e descer nas funções das crates que recebem a pasta. Leitor novo entra com motivo ou passa a pedir a trava. Refeita em 26/12/2026, com todos os comandos já na regra, só por leitura do código.
 
 ### 7. Esperas aceitas com a trava na mão
 
@@ -131,14 +133,14 @@ pub fn read_cancellable(&self, pack: PackId, operation: &OperationHandle) -> imp
 Não são `async fn` porque o `#[track_caller]`, que dá ao detector a linha do comando, não funciona nelas. O futuro empresta `&self` e `&OperationHandle` até o `.await` terminar; a guarda não empresta nada e pode ser guardada numa struct ou movida. Para quem chama, nada muda:
 
 ```rust
-let base = { let _lock = state.locks.read_for(pack_id, &operation).await; read_xxx(&pack_root(state, pack_id)?)? };
+let base = { let _lock = state.locks.read_for(pack_id, &operation).await; /* ou read_cancellable(...).await? */ read_xxx(&pack_root(state, pack_id)?)? };
 let ready = fetch_xxx(&base, &sources, operation.token()).await?; // sem trava
 let _lock = state.locks.write_for(pack_id, &operation).await; // e então write_xxx, que relê o pack
 ```
 
 Todo `?` fica dentro do bloco `async` que termina em `operation.finish`.
 
-**Espera cancelável:** numa operação que pode ser cancelada, a etapa de leitura usa `read_cancellable` no lugar de `read_for`: `let _lock = state.locks.read_cancellable(pack_id, &operation).await?;`. Se a operação for cancelada na espera, o pedido sai da fila na hora e a função devolve `CANCELLED`. Com a trava livre ela é entregue sem olhar o cancelamento; conferi-lo entre as etapas continua com o comando. Os comandos trocam `read_for` por ela um assunto por vez. `read_for` e `write_for` **não** viram `Result`: toda operação que grava é criada sem cancelamento.
+**Espera cancelável:** numa operação que pode ser cancelada, a etapa de leitura usa `read_cancellable` no lugar de `read_for`: `let _lock = state.locks.read_cancellable(pack_id, &operation).await?;`. Se a operação for cancelada na espera, o pedido sai da fila na hora e a função devolve `CANCELLED`. Com a trava livre ela é entregue sem olhar o cancelamento; conferi-lo entre as etapas continua com o comando. `read_for` e `write_for` **não** viram `Result`: toda operação que grava é criada sem cancelamento. `read_for` fica para a primeira etapa dessas operações (adicionar, mods iniciais, atualizar, trocar versão e publicar) e para a conferência do pack (`read_snapshot`), que no Testar já para com a etapa e não pode se perder na análise de um travamento.
 
 ### 10. Dependência e estado global
 
@@ -175,7 +177,7 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - **Refazer tudo sob uma trava "inteligente":** o pack continua preso enquanto a rede demora.
 - **Lint do clippy (`await-holding-invalid-type`):** exige trocar cerca de 55 chamadas e reprova testes que seguram a guarda de propósito.
 - **`task_local!` para o dono da trava:** obriga a embrulhar cada comando; quem esquecer fica invisível.
-- **Pânico na violação:** derrubaria o app de desenvolvimento e reprovaria os testes antes de cada comando ser consertado.
+- **Pânico dentro do detector:** derrubaria o app de desenvolvimento no meio do uso. O pânico fica só nos testes (item 5).
 - **Avisar só no funil do HTTP:** com cache cheio ou tarefas filhas, a violação passaria.
 - **Comparar o hash do índice ou o HEAD do git na gravação:** o hash recusa por mudança sem relação; o HEAD não vê edição ainda não salva.
 - **Trocar o texto de `PACK_CHANGED_EXTERNALLY`:** a frase diz "mudou fora do Warden", e aqui quem mudou pode ter sido o próprio Warden.
@@ -184,5 +186,6 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 ## Consequências
 
 - Todo `spawn` ou `JoinSet` novo que use a rede chama `warden_core::lock_watch::waiting` antes de criar a tarefa.
-- Enquanto houver comando fora da regra, o log de desenvolvimento mostra `LOCK_HELD_WHILE_WAITING`. É o aviso funcionando.
+- `LOCK_HELD_WHILE_WAITING` no log de desenvolvimento é defeito, não ruído: nenhum comando deveria mais causá-lo.
+- Comando novo entra na tabela de `lock_rule_tests` com a prova dele.
 - Mexer no mesmo mod durante uma consulta pode recusar a gravação. Comparar só o que foi usado mantém isso raro.
