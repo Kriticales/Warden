@@ -640,7 +640,11 @@ async fn check_inside(
                 state.ready_ms = Some(elapsed_ms);
             });
             server.update(|state| state.phase = crate::commands::server::ServerPhase::Stopping);
-            handle.stop().await;
+            // O pacote já passou: cancelar aqui só encurta a espera (a pasta é descartável).
+            tokio::select! {
+                _ = handle.stop() => {}
+                () = token.cancelled() => handle.kill().await,
+            }
             let _ = running.wait().await;
             ServerPackCheck::Tested {
                 ready_ms: elapsed_ms,

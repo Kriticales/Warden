@@ -283,6 +283,63 @@ async fn testar_como_servidor_espera_a_validacao_do_pacote() {
     assert_eq!(*states.lock().unwrap(), expected);
 }
 
+/// Cancelar enquanto o servidor da validação fecha não espera os 60 s do `stop`: ele é encerrado na
+/// hora. O pacote já tinha passado no teste, e o resultado continua valendo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelar_com_o_servidor_da_validacao_fechando_encerra_na_hora() {
+    use crate::commands::server::ServerPhase;
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some((state, packwiz)) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let root = dir.path().join("pack");
+    write_pack(&root, &[("config/a.toml", b"x = 1")], "");
+    std::fs::write(
+        root.join(crate::server_session::FAKE_ARGS_FILE),
+        "ignorar-stop",
+    )
+    .unwrap();
+    let pack = register(&state, &root);
+    let destination = dir.path().join("vale-servidor.zip");
+    let validation = {
+        let (state, destination) = (Arc::clone(&state), destination.clone());
+        tokio::spawn(async move {
+            generate(&state, &packwiz, pack, &destination, &embedded(true)).await
+        })
+    };
+    wait_for("o servidor da validação fechando", || {
+        state
+            .servers
+            .current()
+            .is_some_and(|server| server.phase == ServerPhase::Stopping)
+    })
+    .await;
+    let port = state.servers.current().unwrap().port.unwrap();
+    let operation = state
+        .operations
+        .list()
+        .into_iter()
+        .find(|operation| operation.pack_id == Some(pack))
+        .unwrap();
+    state.operations.cancel(operation.id).unwrap();
+    // Bem menos que os 60 s do `stop`, com folga para uma máquina lenta.
+    let run = tokio::time::timeout(Duration::from_secs(20), validation)
+        .await
+        .expect("a validação esperou o servidor fechar sozinho")
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(run.check, Some(ServerPackCheck::Tested { .. })),
+        "{:?}",
+        run.check
+    );
+    assert!(destination.is_file());
+    assert!(state.servers.current().is_none());
+    assert!(warden_server::properties::port_is_free(port));
+}
+
 async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !ready() {
