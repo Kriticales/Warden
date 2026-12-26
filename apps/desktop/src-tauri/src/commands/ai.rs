@@ -32,7 +32,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ use tauri::{AppHandle, Manager as _, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_specta::Event;
 use warden_ai::conversation::{
-    Conversation, ConversationStore, ConversationOrigin, PackChanges, PackSnapshot, AiSymptom, ConversationTurn,
+    Conversation, ConversationStore, ConversationOrigin, ConversationSummary, TurnSummary, PackChanges, PackSnapshot, AiSymptom, ConversationTurn,
     new_conversation, new_id,
 };
 use warden_ai::engine::{Engine, Limits, LiveStatus, NoObserver, Observer, now_ms, pending, push_question};
@@ -60,6 +60,7 @@ use crate::ai_tools::{PackTools, registry};
 use crate::commands::inventory::pack_root;
 use crate::commands::secrets::SecretTester;
 use crate::error::AppError;
+use crate::file_cache::FileCache;
 use crate::state::AppState;
 
 /// Prévias guardadas ao mesmo tempo (a mais velha sai).
@@ -79,7 +80,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Roda o trabalho de disco de um comando fora da thread da janela, onde o Tauri executa os
-/// comandos síncronos (gravar uma conversa espera o disco confirmar).
+/// comandos síncronos, e das threads que atendem os outros comandos (gravar uma conversa espera
+/// o disco confirmar; a lista lê todas as do pack).
 pub(super) async fn off_window_thread<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
@@ -87,7 +89,7 @@ pub(super) async fn off_window_thread<T: Send + 'static>(
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>()))
         .await
-        .map_err(|error| AppError::internal(format!("gravar a conversa: {error}")))?
+        .map_err(|error| AppError::internal(format!("ler ou gravar a conversa: {error}")))?
 }
 
 /// `ai-conversation-updated`: uma conversa mudou (pergunta, consulta, resposta, erro, espera).
@@ -1307,7 +1309,7 @@ pub(crate) struct AiConversationSummary {
     pub(crate) applied_proposals: u32,
 }
 
-fn title_of(conversation: &Conversation) -> Option<String> {
+fn title_of(conversation: &ConversationSummary) -> Option<String> {
     let answer = conversation
         .turns
         .iter()
@@ -1329,22 +1331,22 @@ fn title_of(conversation: &Conversation) -> Option<String> {
     })
 }
 
-fn state_of(hub: &AiHub, conversation: &Conversation) -> AiConversationState {
+fn state_of(hub: &AiHub, conversation: &ConversationSummary) -> AiConversationState {
     if hub.live(&conversation.id).is_some() {
         return AiConversationState::Running;
     }
     match conversation.turns.last() {
-        Some(ConversationTurn {
+        Some(TurnSummary {
             answer: Some(_), ..
         }) => AiConversationState::Answered,
-        Some(ConversationTurn {
+        Some(TurnSummary {
             failure: Some(_), ..
         }) => AiConversationState::Failed,
         _ => AiConversationState::Interrupted,
     }
 }
 
-fn summary_of(hub: &AiHub, conversation: &Conversation) -> AiConversationSummary {
+fn summary_of(hub: &AiHub, conversation: &ConversationSummary) -> AiConversationSummary {
     AiConversationSummary {
         id: conversation.id.clone(),
         title: title_of(conversation),
@@ -1374,27 +1376,51 @@ fn summary_of(hub: &AiHub, conversation: &Conversation) -> AiConversationSummary
     }
 }
 
+/// Resumos de conversas em memória, de todos os packs.
+const SUMMARIES_IN_MEMORY: usize = 1_000;
+
+fn summary_cache() -> &'static FileCache<ConversationSummary> {
+    static CACHE: OnceLock<FileCache<ConversationSummary>> = OnceLock::new();
+    CACHE.get_or_init(|| FileCache::new(SUMMARIES_IN_MEMORY))
+}
+
+/// A lista das conversas de `store`, da mais nova para a mais antiga, e quantos arquivos foram
+/// abertos. A tela a pede a cada passo da IA: só é lida de novo a conversa que mudou, e a
+/// situação (que depende do que está rodando) é calculada a cada vez.
+pub(crate) fn list_with(
+    cache: &FileCache<ConversationSummary>,
+    hub: &AiHub,
+    store: &ConversationStore,
+) -> Result<(Vec<AiConversationSummary>, usize), AppError> {
+    let mut opened = 0;
+    let list = store
+        .list_with(|paths| {
+            let reads = cache.read(paths, ConversationSummary::read);
+            opened = reads.opened;
+            reads.values.into_iter().flatten().collect()
+        })
+        .map_err(|error| domain(&error))?;
+    let list = list.iter().map(|conversation| summary_of(hub, conversation)).collect();
+    Ok((list, opened))
+}
+
 pub(crate) fn list_impl(
     state: &AppState,
     pack_id: PackId,
 ) -> Result<Vec<AiConversationSummary>, AppError> {
     pack_root(state, pack_id)?;
-    Ok(store(state, pack_id)
-        .list()
-        .map_err(|error| domain(&error))?
-        .iter()
-        .map(|conversation| summary_of(&state.ai, conversation))
-        .collect())
+    let (list, _) = list_with(summary_cache(), &state.ai, &store(state, pack_id))?;
+    Ok(list)
 }
 
 /// As conversas do pack, da mais nova para a mais antiga.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn ai_conversations_list(
-    state: State<'_, AppState>,
+    app: AppHandle,
     pack_id: PackId,
 ) -> Result<Vec<AiConversationSummary>, AppError> {
-    list_impl(&state, pack_id)
+    off_window_thread(&app, move |state| list_impl(state, pack_id)).await
 }
 
 /// Uma conversa aberta.
@@ -1432,14 +1458,17 @@ pub(crate) async fn get_impl(
     id: &str,
 ) -> Result<AiConversationView, AppError> {
     let root = pack_root(state, pack_id)?;
-    let conversation = store(state, pack_id)
-        .load(id)
-        .map_err(|error| domain(&error))?;
-    let now = tauri::async_runtime::spawn_blocking(move || initial::snapshot(&root))
-        .await
-        .unwrap_or_default();
+    let store = store(state, pack_id);
+    let wanted = id.to_owned();
+    let (conversation, now) = tauri::async_runtime::spawn_blocking(move || {
+        let conversation = store.load(&wanted)?;
+        Ok((conversation, initial::snapshot(&root)))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("abrir a conversa: {error}")))?
+    .map_err(|error: warden_ai::Error| domain(&error))?;
     Ok(AiConversationView {
-        summary: summary_of(&state.ai, &conversation),
+        summary: summary_of(&state.ai, &ConversationSummary::from(&conversation)),
         provider: conversation.provider,
         model: conversation.model.clone(),
         permissions: conversation.permissions,
@@ -1896,21 +1925,18 @@ pub(crate) async fn ai_standalone_send(
 }
 
 pub(crate) fn standalone_list_impl(state: &AppState) -> Result<Vec<AiConversationSummary>, AppError> {
-    Ok(crate::ai_tools::standalone::store(state)
-        .list()
-        .map_err(|error| domain(&error))?
-        .iter()
-        .map(|conversation| summary_of(&state.ai, conversation))
-        .collect())
+    let store = crate::ai_tools::standalone::store(state);
+    let (list, _) = list_with(summary_cache(), &state.ai, &store)?;
+    Ok(list)
 }
 
 /// As conversas sem pack, da mais nova para a mais antiga.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn ai_standalone_list(
-    state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<Vec<AiConversationSummary>, AppError> {
-    standalone_list_impl(&state)
+    off_window_thread(&app, standalone_list_impl).await
 }
 
 pub(crate) fn standalone_get_impl(state: &AppState, id: &str) -> Result<AiConversationView, AppError> {
@@ -1918,7 +1944,7 @@ pub(crate) fn standalone_get_impl(state: &AppState, id: &str) -> Result<AiConver
         .load(id)
         .map_err(|error| domain(&error))?;
     Ok(AiConversationView {
-        summary: summary_of(&state.ai, &conversation),
+        summary: summary_of(&state.ai, &ConversationSummary::from(&conversation)),
         provider: conversation.provider,
         model: conversation.model.clone(),
         permissions: conversation.permissions,
@@ -1937,10 +1963,10 @@ pub(crate) fn standalone_get_impl(state: &AppState, id: &str) -> Result<AiConver
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn ai_standalone_get(
-    state: State<'_, AppState>,
+    app: AppHandle,
     conversation_id: String,
 ) -> Result<AiConversationView, AppError> {
-    standalone_get_impl(&state, &conversation_id)
+    off_window_thread(&app, move |state| standalone_get_impl(state, &conversation_id)).await
 }
 
 pub(crate) fn standalone_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {

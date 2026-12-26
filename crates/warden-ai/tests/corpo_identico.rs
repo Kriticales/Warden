@@ -20,7 +20,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use support::{Gemini, ValeSombrio, conversation, external_tools, fixture};
-use warden_ai::conversation::{Conversation, ConversationStore, ConversationTurn, SCHEMA_VERSION};
+use warden_ai::conversation::{
+    Conversation, ConversationStore, ConversationSummary, ConversationTurn, SCHEMA_VERSION,
+};
 use warden_ai::engine::{Engine, Limits, NoObserver, push_question};
 use warden_ai::providers::{AiProvider, Role};
 use warden_ai::tools::{AiPermissions, ToolRegistry};
@@ -225,4 +227,19 @@ async fn ca_t14_22_conversa_do_formato_1_continua_com_o_gemini_e_o_mesmo_corpo()
         golden()["continuacao"].as_str().unwrap(),
         "o primeiro corpo da pergunta nova é o que a D-04 mandaria"
     );
+}
+
+/// ai-7: a lista lê o resumo direto dos bytes, sem converter o formato 1.
+#[test]
+fn conversa_do_formato_1_aparece_igual_na_lista() {
+    let (_dir, store, id, raw) = v1_store();
+    assert_eq!(raw["schemaVersion"], 1);
+    let whole = store.load(&id).unwrap();
+    let list = store.list().unwrap();
+    assert_eq!(
+        list,
+        [std::sync::Arc::new(ConversationSummary::from(&whole))]
+    );
+    assert_eq!(list[0].turns.len(), 2);
+    assert!(list[0].turns[0].answer.is_some());
 }

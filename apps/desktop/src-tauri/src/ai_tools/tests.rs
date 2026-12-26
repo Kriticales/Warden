@@ -30,8 +30,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 use super::PackTools;
 use crate::commands::ai::{
     AiConversationState, AiPreview, AiPreviewRequest, AiSource, GeminiKeyTester, delete_impl,
-    get_impl, list_impl, preview_impl, provider_set_impl, remember_pick, run_impl, send_impl,
-    settings_view, start_impl,
+    get_impl, list_impl, list_with, preview_impl, provider_set_impl, remember_pick, run_impl,
+    send_impl, settings_view, start_impl,
 };
 use crate::commands::secrets::SecretTester as _;
 use crate::state::AppState;
@@ -2211,4 +2211,74 @@ async fn crash_report_do_teste_como_o_jogador_recebe_vem_da_sessao() {
         crash.items[1].text,
         "Description: Rodou na instância à parte"
     );
+}
+
+/// ai-7: a lista e a conversa aberta são relidas a cada passo da IA. A leitura do disco não
+/// ocupa as threads que atendem os comandos.
+#[test]
+fn comandos_que_leem_conversas_saem_das_threads_dos_comandos() {
+    let source = include_str!("../commands/ai.rs");
+    let inline: Vec<&str> = [
+        "ai_conversations_list",
+        "ai_standalone_list",
+        "ai_standalone_get",
+    ]
+    .into_iter()
+    .filter(|name| {
+        let (_, rest) = source.split_once(&format!("async fn {name}(")).unwrap();
+        let (body, _) = rest.split_once("\n}").unwrap();
+        !body.contains("off_window_thread(")
+    })
+    .collect();
+    assert!(inline.is_empty(), "{inline:?}");
+}
+
+/// ai-7: a cada passo da IA a tela pede a lista de novo, e só a conversa que mudou é relida.
+#[tokio::test]
+async fn a_lista_so_rele_a_conversa_que_mudou() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let hour = Duration::from_secs(3600);
+    let save = |conversation: &warden_ai::conversation::Conversation, age: Duration| {
+        store.save(conversation).unwrap();
+        let path = store.dir().join(format!("{}.json", conversation.id));
+        crate::file_cache::age(&path, age);
+    };
+    let mut saved = Vec::new();
+    for at in 1..=3 {
+        let conversation = warden_ai::conversation::new_conversation(
+            warden_ai::conversation::new_id(),
+            at,
+            AiProvider::Gemini,
+            "modelo".into(),
+            AiPermissions::default(),
+            AiSymptom::Other,
+            ConversationOrigin::PackOnly,
+            None,
+            warden_ai::conversation::PackSnapshot::default(),
+        );
+        save(&conversation, hour);
+        saved.push(conversation);
+    }
+    let cache = crate::file_cache::FileCache::new(10);
+    let list = || list_with(&cache, &setup.state.ai, &store).unwrap();
+    let (first, opened) = list();
+    assert_eq!(opened, 3);
+    let newest_first: Vec<&str> = saved.iter().rev().map(|c| c.id.as_str()).collect();
+    let ids: Vec<&str> = first.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, newest_first);
+    assert_eq!(list(), (first.clone(), 0));
+
+    push_question(&mut saved[1], "E agora?".into());
+    save(&saved[1], hour / 2);
+    let (changed, opened) = list();
+    assert_eq!(opened, 1);
+    assert_eq!(changed[1].questions, 1);
+    assert_eq!((&changed[0], &changed[2]), (&first[0], &first[2]));
+
+    // A conversa apagada sai da lista.
+    store.delete(&saved[2].id).unwrap();
+    let (left, opened) = list();
+    assert_eq!(opened, 0);
+    assert_eq!(left, changed[1..]);
 }

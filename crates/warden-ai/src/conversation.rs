@@ -14,13 +14,15 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use warden_core::atomic_write_private;
 
 use crate::error::{Error, Result};
-use crate::evidence::CheckedAnswer;
+use crate::evidence::{CheckedAnswer, CheckedClaim, ClaimStatus};
+use crate::proposals::ProposalState;
 use crate::providers::{AiProvider, Message, Role, SearchMode, gemini};
 use crate::tools::{AiPermissions, ToolItem};
 
@@ -439,6 +441,126 @@ impl Conversation {
     }
 }
 
+/// O que a lista de conversas mostra de cada arquivo ([`ConversationStore::list`]).
+///
+/// É lido direto dos bytes e só com estes campos: o histórico, os corpos enviados e as consultas
+/// são quase todo o arquivo e a lista não os usa. Por isso não há aqui um campo para o que não
+/// se conhece, como o [`Conversation::unknown`]. Os dois formatos têm estes campos iguais.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationSummary {
+    /// ULID.
+    pub id: String,
+    /// Quando começou.
+    pub created_at_ms: u64,
+    /// Última mudança.
+    pub updated_at_ms: u64,
+    /// O sintoma.
+    pub symptom: AiSymptom,
+    /// O que foi analisado.
+    pub origin: ConversationOrigin,
+    /// As perguntas.
+    pub turns: Vec<TurnSummary>,
+    /// Tokens somados.
+    pub usage: TokenUsage,
+    /// As propostas da IA.
+    #[serde(default)]
+    pub proposals: Vec<ProposalStatus>,
+}
+
+/// O desfecho de uma pergunta.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TurnSummary {
+    /// A resposta final.
+    pub answer: Option<AnswerSummary>,
+    /// O erro que interrompeu.
+    pub failure: Option<TurnFailure>,
+}
+
+/// O que dá título à conversa numa resposta.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AnswerSummary {
+    /// A resposta conferida.
+    pub checked: CheckedSummary,
+}
+
+/// O resumo e as afirmações de uma resposta conferida.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CheckedSummary {
+    /// O resumo da IA.
+    pub summary: String,
+    /// As afirmações.
+    pub claims: Vec<ClaimSummary>,
+}
+
+/// Uma afirmação, sem as evidências.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ClaimSummary {
+    /// O texto da afirmação.
+    pub statement: String,
+    /// A situação.
+    pub status: ClaimStatus,
+}
+
+/// A decisão sobre uma proposta.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProposalStatus {
+    /// A decisão.
+    pub state: ProposalState,
+}
+
+impl ConversationSummary {
+    /// Lê do arquivo de uma conversa só o que a lista mostra (`None`: ilegível, com aviso no
+    /// registro).
+    #[must_use]
+    pub fn read(path: &Path) -> Option<Self> {
+        let summary = read_file(path).and_then(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|error| unreadable(path, &error))
+        });
+        summary
+            .map_err(|error| tracing::warn!(%error, "conversa ilegível ignorada"))
+            .ok()
+    }
+}
+
+impl From<&Conversation> for ConversationSummary {
+    fn from(conversation: &Conversation) -> Self {
+        let claim = |claim: &CheckedClaim| ClaimSummary {
+            statement: claim.statement.clone(),
+            status: claim.status,
+        };
+        let answer = |answer: &FinalAnswer| AnswerSummary {
+            checked: CheckedSummary {
+                summary: answer.checked.summary.clone(),
+                claims: answer.checked.claims.iter().map(claim).collect(),
+            },
+        };
+        Self {
+            id: conversation.id.clone(),
+            created_at_ms: conversation.created_at_ms,
+            updated_at_ms: conversation.updated_at_ms,
+            symptom: conversation.symptom,
+            origin: conversation.origin.clone(),
+            turns: conversation
+                .turns
+                .iter()
+                .map(|turn| TurnSummary {
+                    answer: turn.answer.as_ref().map(answer),
+                    failure: turn.failure.clone(),
+                })
+                .collect(),
+            usage: conversation.usage,
+            proposals: conversation
+                .proposals
+                .iter()
+                .map(|proposal| ProposalStatus {
+                    state: proposal.state.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// Converte uma conversa do formato 1 (D-04: só Gemini, `contents`) para o formato 2, no JSON
 /// lido do disco. As outras versões passam sem mudar.
 fn upgrade(value: &mut Value) {
@@ -484,6 +606,21 @@ fn core_error(error: warden_core::CoreError) -> Error {
             source,
         },
         other => Error::Core(other),
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|source| Error::Io {
+        action: "ler",
+        path: shown(path),
+        source,
+    })
+}
+
+fn unreadable(path: &Path, error: &serde_json::Error) -> Error {
+    Error::ConversationUnreadable {
+        path: shown(path),
+        reason: error.to_string(),
     }
 }
 
@@ -557,31 +694,36 @@ impl ConversationStore {
     /// Lê uma conversa.
     pub fn load(&self, id: &str) -> Result<Conversation> {
         let path = self.file(id)?;
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let bytes = match read_file(&path) {
+            Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
                 return Err(Error::ConversationNotFound { id: id.to_owned() });
             }
-            Err(source) => {
-                return Err(Error::Io {
-                    action: "ler",
-                    path: shown(&path),
-                    source,
-                });
-            }
+            read => read?,
         };
-        let unreadable = |error: serde_json::Error| Error::ConversationUnreadable {
-            path: shown(&path),
-            reason: error.to_string(),
-        };
-        let mut value: Value = serde_json::from_slice(&bytes).map_err(unreadable)?;
+        let mut value: Value =
+            serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, &error))?;
         upgrade(&mut value);
-        serde_json::from_value(value).map_err(unreadable)
+        serde_json::from_value(value).map_err(|error| unreadable(&path, &error))
     }
 
-    /// Todas as conversas legíveis, da mais nova para a mais antiga (as ilegíveis ficam de
-    /// fora, com aviso no registro).
-    pub fn list(&self) -> Result<Vec<Conversation>> {
+    /// O resumo de todas as conversas legíveis, da mais nova para a mais antiga (as ilegíveis
+    /// ficam de fora, com aviso no registro).
+    pub fn list(&self) -> Result<Vec<Arc<ConversationSummary>>> {
+        self.list_with(|paths| {
+            paths
+                .iter()
+                .filter_map(|path| ConversationSummary::read(path))
+                .map(Arc::new)
+                .collect()
+        })
+    }
+
+    /// [`Self::list`] com a leitura dos arquivos por conta de `read`, que pode guardar os resumos
+    /// do que não mudou e abrir vários ao mesmo tempo ([`ConversationSummary::read`] lê um).
+    pub fn list_with(
+        &self,
+        read: impl FnOnce(&[PathBuf]) -> Vec<Arc<ConversationSummary>>,
+    ) -> Result<Vec<Arc<ConversationSummary>>> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -593,7 +735,7 @@ impl ConversationStore {
                 });
             }
         };
-        let mut all = Vec::new();
+        let mut paths = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
@@ -602,11 +744,9 @@ impl ConversationStore {
             if !valid_id(id) {
                 continue;
             }
-            match self.load(id) {
-                Ok(conversation) => all.push(conversation),
-                Err(error) => tracing::warn!(%error, "conversa ilegível ignorada"),
-            }
+            paths.push(entry.path());
         }
+        let mut all = read(&paths);
         all.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms).then(b.id.cmp(&a.id)));
         Ok(all)
     }
@@ -700,7 +840,7 @@ mod tests {
         store.save(&conversation(&a, 1)).unwrap();
         store.save(&conversation(&b, 2)).unwrap();
         std::fs::write(store.dir().join("lixo.json"), b"{").unwrap();
-        let ids: Vec<String> = store.list().unwrap().into_iter().map(|c| c.id).collect();
+        let ids: Vec<String> = store.list().unwrap().iter().map(|c| c.id.clone()).collect();
         assert_eq!(ids, [b.clone(), a.clone()]);
         std::fs::write(store.local_log(&a).unwrap(), b"log").unwrap();
         store.delete(&a).unwrap();
@@ -830,5 +970,67 @@ mod tests {
         configs_only.tree_hash = "c".into();
         assert!(before.changes(&configs_only).other);
         assert!(!before.changes(&before).any());
+    }
+
+    #[test]
+    fn a_lista_nao_interpreta_o_que_nao_mostra() {
+        // ai-7: o histórico, os corpos enviados e as consultas são quase todo o arquivo. Aqui
+        // eles têm um formato que só quem os interpreta recusa.
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConversationStore::new(dir.path().to_path_buf());
+        let id = ulid::Ulid::generate().to_string();
+        let mut json = serde_json::to_value(conversation(&id, 1)).unwrap();
+        json["turns"] = serde_json::json!([{
+            "question": "Está lento", "askedAtMs": 1, "steps": 7, "answer": null, "failure": null
+        }]);
+        for field in ["messages", "rounds", "sent"] {
+            json[field] = serde_json::json!(7);
+        }
+        std::fs::write(store.dir().join(format!("{id}.json")), json.to_string()).unwrap();
+        assert!(store.load(&id).is_err());
+        let ids: Vec<String> = store.list().unwrap().iter().map(|c| c.id.clone()).collect();
+        assert_eq!(ids, [id]);
+    }
+
+    #[test]
+    fn o_resumo_da_lista_e_o_da_conversa_inteira() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConversationStore::new(dir.path().to_path_buf());
+        let id = ulid::Ulid::generate().to_string();
+        let mut json = serde_json::to_value(conversation(&id, 5)).unwrap();
+        let claim = |statement: &str, status: &str| {
+            serde_json::json!({ "statement": statement, "status": status, "mods": [],
+                "unknownMods": [], "evidence": [] })
+        };
+        json["turns"] = serde_json::json!([
+            { "question": "Está lento", "askedAtMs": 1, "steps": [], "failure": null,
+              "answer": { "via": "respond", "roundLimit": false, "raw": "{}", "atMs": 2,
+                "checked": { "summary": "Parece o Create.", "noConclusion": false,
+                    "claims": [claim("Talvez", "unverified"), claim("É o Create", "verified")],
+                    "proposals": [], "confidence": "low", "mods": [] } } },
+            { "question": "E agora?", "askedAtMs": 3, "steps": [], "answer": null,
+              "failure": { "domain": "ai", "code": "QUOTA_EXCEEDED", "params": {},
+                "detail": null, "retryable": true } }
+        ]);
+        json["usage"] = serde_json::json!({ "prompt": 7, "cached": 1, "output": 2, "thoughts": 3 });
+        let proposal = |id: &str, state: Value| {
+            serde_json::json!({ "id": id, "turn": 0, "change": { "kind": "runTest" },
+                "reason": "", "evidence": [], "createdAtMs": 2,
+                "summary": { "target": null, "from": null, "to": null }, "state": state })
+        };
+        json["proposals"] = serde_json::json!([
+            proposal("p1", serde_json::json!({ "state": "pending" })),
+            proposal(
+                "p2",
+                serde_json::json!({ "state": "applied", "atMs": 3, "safetyPoint": null })
+            ),
+        ]);
+        std::fs::write(store.dir().join(format!("{id}.json")), json.to_string()).unwrap();
+        let whole = store.load(&id).unwrap();
+        let list = store.list().unwrap();
+        assert_eq!(list, [Arc::new(ConversationSummary::from(&whole))]);
+        assert_eq!(list[0].turns.len(), 2);
+        assert_eq!(list[0].usage.total(), 12);
+        assert_eq!(list[0].proposals.len(), 2);
     }
 }
