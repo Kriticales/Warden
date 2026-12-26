@@ -326,8 +326,9 @@ fn live_problem(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::io::Write as _;
+    use std::io::{ErrorKind, Write as _};
     use std::net::TcpListener as StdListener;
+    use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -341,6 +342,10 @@ mod tests {
     const TOKEN: &str = "c2VncmVkby1kby1rdWJlanMtcGFyYS10ZXN0ZXM_";
     /// Página inicial de quem não é o KubeJS.
     const OTHER_PROGRAM: &str = "outro programa";
+    /// Começo das portas dinâmicas (IANA), a faixa de onde o Windows tira a porta 0.
+    const FIRST_DYNAMIC_PORT: u16 = 49_152;
+    /// Limite da busca de portas: o tamanho da faixa dinâmica, para sondá-la uma vez.
+    const MAX_PORT_PROBES: usize = 16_384;
 
     fn port_of(server: &MockServer) -> u16 {
         server.address().port()
@@ -380,24 +385,45 @@ mod tests {
 
     /// Ouvintes nas [`PORT_ATTEMPTS`] portas seguidas que o cliente sonda.
     fn consecutive_listeners() -> (u16, Vec<StdListener>) {
-        for _ in 0..200 {
-            let first = StdListener::bind(("127.0.0.1", 0)).unwrap();
-            let port = first.local_addr().unwrap().port();
-            let mut listeners = vec![first];
-            for offset in 1..PORT_ATTEMPTS {
-                let Some(next) = port.checked_add(offset) else {
-                    break;
-                };
-                let Ok(listener) = StdListener::bind(("127.0.0.1", next)) else {
-                    break;
-                };
-                listeners.push(listener);
+        consecutive_ports(|port| {
+            let listener = StdListener::bind(("127.0.0.1", port))?;
+            Ok((listener.local_addr()?.port(), listener))
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"))
+    }
+
+    /// A primeira de [`PORT_ATTEMPTS`] portas seguidas que `open` abriu, e as aberturas. Só a porta
+    /// inicial vem do sistema (porta 0). Dela a busca anda para a frente pelo número e, no fim da
+    /// faixa, volta ao começo das portas dinâmicas: pedir outra porta 0 cairia na mesma vizinhança.
+    /// Uma porta ocupada solta as que a busca segurava.
+    fn consecutive_ports<T>(
+        mut open: impl FnMut(u16) -> std::io::Result<(u16, T)>,
+    ) -> Result<(u16, Vec<T>), String> {
+        let (start, opened) =
+            open(0).map_err(|error| format!("o sistema não deu nenhuma porta: {error}"))?;
+        let mut port = start;
+        let mut held = vec![opened];
+        let mut last_error = None;
+        for _ in 1..MAX_PORT_PROBES {
+            port = port.checked_add(1).unwrap_or_else(|| {
+                held.clear();
+                FIRST_DYNAMIC_PORT
+            });
+            match open(port) {
+                Ok((_, opened)) => held.push(opened),
+                Err(error) => {
+                    held.clear();
+                    last_error = Some(error.kind());
+                }
             }
-            if listeners.len() == usize::from(PORT_ATTEMPTS) {
-                return (port, listeners);
+            if held.len() == usize::from(PORT_ATTEMPTS) {
+                return Ok((port - (PORT_ATTEMPTS - 1), held));
             }
         }
-        panic!("sem {PORT_ATTEMPTS} portas seguidas livres");
+        Err(format!(
+            "sem {PORT_ATTEMPTS} portas seguidas livres: {MAX_PORT_PROBES} portas sondadas, da \
+             {start} à {port}; último erro: {last_error:?}"
+        ))
     }
 
     fn into_async(listener: StdListener) -> TcpListener {
@@ -743,5 +769,86 @@ mod tests {
         stream.read_to_string(&mut response).await.unwrap();
         let (_, body) = response.split_once("\r\n\r\n").unwrap();
         body.to_owned()
+    }
+
+    /// Portas de mentira. Como no Windows, a porta 0 entrega a próxima livre depois da última
+    /// entregue. Conta as sondas e quantas portas a busca segura ao mesmo tempo.
+    struct FakePorts<F> {
+        is_free: F,
+        next: u16,
+        probes: usize,
+        held: Rc<()>,
+        most_held: usize,
+    }
+
+    impl<F: Fn(u16) -> bool> FakePorts<F> {
+        fn new(next: u16, is_free: F) -> Self {
+            Self {
+                is_free,
+                next,
+                probes: 0,
+                held: Rc::new(()),
+                most_held: 0,
+            }
+        }
+
+        fn open(&mut self, port: u16) -> std::io::Result<(u16, Rc<()>)> {
+            self.probes += 1;
+            let port = if port == 0 {
+                let free = (self.next..=u16::MAX)
+                    .chain(FIRST_DYNAMIC_PORT..self.next)
+                    .find(|port| (self.is_free)(*port))
+                    .ok_or(ErrorKind::AddrNotAvailable)?;
+                self.next = free.checked_add(1).unwrap_or(FIRST_DYNAMIC_PORT);
+                free
+            } else {
+                port
+            };
+            if !(self.is_free)(port) {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            let guard = Rc::clone(&self.held);
+            self.most_held = self.most_held.max(Rc::strong_count(&self.held) - 1);
+            Ok((port, guard))
+        }
+    }
+
+    /// Perto da porta que o sistema entrega só há ilhas curtas entre blocos de 100 ocupadas, como
+    /// as faixas que o Windows reserva: a busca passa por elas até o trecho livre.
+    #[test]
+    fn a_busca_de_portas_atravessa_as_faixas_ocupadas() {
+        const OPEN_FROM: u16 = 53_370;
+        let mut ports = FakePorts::new(50_000, |port| {
+            port >= OPEN_FROM || port.checked_sub(50_000).is_some_and(|n| n % 109 >= 100)
+        });
+        let (first, held) = consecutive_ports(|port| ports.open(port)).unwrap();
+        assert_eq!(first, OPEN_FROM);
+        assert_eq!(held.len(), usize::from(PORT_ATTEMPTS));
+        assert_eq!(ports.most_held, usize::from(PORT_ATTEMPTS));
+    }
+
+    /// As dez portas não atravessam o fim da faixa: a busca volta ao começo das portas dinâmicas.
+    #[test]
+    fn a_busca_de_portas_recomeca_no_fim_da_faixa() {
+        let mut ports = FakePorts::new(u16::MAX - 5, |port| {
+            port >= u16::MAX - 5 || (50_000..50_010).contains(&port)
+        });
+        let (first, held) = consecutive_ports(|port| ports.open(port)).unwrap();
+        assert_eq!(first, 50_000);
+        assert_eq!(held.len(), usize::from(PORT_ATTEMPTS));
+    }
+
+    /// Sem trecho livre a busca para no limite, não segura porta nenhuma e diz o que tentou.
+    #[test]
+    fn a_busca_de_portas_desiste_no_limite_e_explica() {
+        let mut ports = FakePorts::new(60_000, |port| port % 10 != 9);
+        let failure = consecutive_ports(|port| ports.open(port)).unwrap_err();
+        assert_eq!(ports.probes, MAX_PORT_PROBES);
+        assert_eq!(Rc::strong_count(&ports.held), 1);
+        assert_eq!(
+            failure,
+            "sem 10 portas seguidas livres: 16384 portas sondadas, da 60000 à 59999; último erro: \
+             Some(PermissionDenied)"
+        );
     }
 }
