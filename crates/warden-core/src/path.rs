@@ -44,6 +44,15 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, CoreError>
     Ok(resolved)
 }
 
+/// Confere só o texto de `relative`, pelas mesmas regras de [`resolve_inside`], sem tocar no
+/// disco: para recusar cedo um caminho que ainda não tem raiz. Não substitui
+/// [`resolve_inside`], que também confere os links na hora de usar o caminho.
+///
+/// Erros: [`CoreError::PathOutsideRoot`] com o motivo.
+pub fn check_relative(relative: &str) -> Result<(), CoreError> {
+    lexical_components(relative).map(|_| ())
+}
+
 fn reject(relative: &str, reason: &'static str) -> CoreError {
     CoreError::PathOutsideRoot {
         path: relative.chars().take(260).collect(),
@@ -468,6 +477,16 @@ mod tests {
             if dangerous {
                 prop_assert!(resolve_inside(Path::new("raiz"), &relative).is_err(), "{relative:?}");
             }
+        }
+
+        /// Sem raiz no disco não há link a seguir: a conferência do texto decide igual.
+        #[test]
+        fn conferir_o_texto_decide_como_resolver(relative in relative_path()) {
+            prop_assert_eq!(
+                check_relative(&relative).is_ok(),
+                resolve_inside(Path::new("raiz-inexistente-do-teste"), &relative).is_ok(),
+                "{:?}", relative
+            );
         }
 
         /// Texto arbitrário nunca entra em pânico.

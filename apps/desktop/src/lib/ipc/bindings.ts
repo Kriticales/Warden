@@ -4836,7 +4836,9 @@ export type ImportExcludedReason =
 /**  Item desconhecido na raiz (pode entrar, se a pessoa marcar). */
 "unknownRoot" | 
 /**  Link simbólico ou junção. */
-"symlink";
+"symlink" | 
+/**  Nome que o Windows não aceita (`aux.json`, `notas?.txt`, ponto ou espaço no fim). */
+"invalidName";
 
 /**  Formato reconhecido pelo conteúdo (ARCHITECTURE §12.2). */
 export type ImportFormat = 

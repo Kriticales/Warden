@@ -146,6 +146,23 @@ fn covers(item: &str, is_dir: bool, path: &str) -> bool {
             && path.as_bytes()[item.len()] == b'/')
 }
 
+/// O trecho de `path` que o Windows não aceita (até a primeira pasta de nome inválido, ou o
+/// caminho inteiro) e se é uma pasta; `None` se o caminho pode ser gravado. As regras são as da
+/// gravação ([`warden_core::resolve_inside`]); a barra invertida, que um nome do Linux pode ter,
+/// é separador no Windows.
+fn invalid_name(path: &str) -> Option<(&str, bool)> {
+    let accepted = |path: &str| !path.contains('\\') && warden_core::check_relative(path).is_ok();
+    if accepted(path) {
+        return None;
+    }
+    Some(
+        path.match_indices('/')
+            .map(|(end, _)| &path[..end])
+            .find(|dir| !accepted(dir))
+            .map_or((path, false), |dir| (dir, true)),
+    )
+}
+
 /// Higiene: separa o que não entra. Devolve os itens excluídos e, para os que a pessoa pode
 /// marcar, os arquivos que eles cobrem.
 /// Arquivos cobertos por cada item que a pessoa pode marcar para entrar.
@@ -161,7 +178,8 @@ struct Hygiene {
 
 /// Higiene sobre os arquivos e sobre o destino das referências (um `.mrpack` real lista em
 /// `files[]` um jar de `mods/.connector/temp/`). Referência só sai por lixo de verdade; item
-/// desconhecido na raiz não a tira.
+/// desconhecido na raiz não a tira. O que sobra com um nome que o Windows não aceita também não
+/// entra, nem marcado: gravá-lo falharia.
 #[allow(clippy::too_many_lines)]
 fn hygiene(raw: &mut Vec<RawFile>, refs: &[String]) -> Hygiene {
     let mut entries: Vec<FsEntry> = Vec::new();
@@ -269,11 +287,21 @@ fn hygiene(raw: &mut Vec<RawFile>, refs: &[String]) -> Hygiene {
     }
     let mut includable: BTreeMap<String, Vec<(String, Content)>> = BTreeMap::new();
     let mut kept = Vec::with_capacity(raw.len());
+    let mut invalid: BTreeMap<String, (bool, u32)> = BTreeMap::new();
+    let mut exclude_invalid = |(path, is_dir): (&str, bool)| {
+        invalid.entry(path.to_owned()).or_insert((is_dir, 0)).1 += 1;
+    };
     for file in raw.drain(..) {
-        match items
+        let item = items
             .iter_mut()
-            .find(|item| covers(&item.path, item.is_dir, &file.path))
+            .find(|item| covers(&item.path, item.is_dir, &file.path));
+        if item.as_ref().is_none_or(|item| item.can_include)
+            && let Some(name) = invalid_name(&file.path)
         {
+            exclude_invalid(name);
+            continue;
+        }
+        match item {
             Some(item) => {
                 item.files += 1;
                 if item.can_include && file.kind == EntryKind::File {
@@ -295,9 +323,23 @@ fn hygiene(raw: &mut Vec<RawFile>, refs: &[String]) -> Hygiene {
         {
             item.files += 1;
             dropped_refs.insert(position);
+        } else if let Some(name) = invalid_name(path) {
+            exclude_invalid(name);
+            dropped_refs.insert(position);
         }
     }
     items.retain(|item| item.files > 0);
+    items.extend(
+        invalid
+            .into_iter()
+            .map(|(path, (is_dir, files))| ImportExcludedItem {
+                path,
+                is_dir,
+                files,
+                reason: ImportExcludedReason::InvalidName,
+                can_include: false,
+            }),
+    );
     items.sort_by(|a, b| a.path.cmp(&b.path));
     Hygiene {
         excluded: items,
@@ -489,13 +531,19 @@ pub(crate) async fn finish(
                 slug
             }
         };
+        // Um slug como `aux` ou `con` daria um nome de arquivo que o Windows não aceita.
+        let valid = |stem: &str| invalid_name(&format!("{stem}.pw.toml")).is_none();
         let slug = if slug.is_empty() {
             "item".to_owned()
-        } else {
+        } else if valid(&slug) {
             slug
+        } else {
+            format!("item-{slug}")
         };
         let stem = match &item.stem {
-            Some(stem) if !taken.iter().any(|t| t.eq_ignore_ascii_case(stem)) => stem.clone(),
+            Some(stem) if valid(stem) && !taken.iter().any(|t| t.eq_ignore_ascii_case(stem)) => {
+                stem.clone()
+            }
             _ => unique_metafile_stem(&slug, source, taken.iter().map(String::as_str)),
         };
         taken.push(stem.clone());

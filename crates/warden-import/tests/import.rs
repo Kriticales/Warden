@@ -2445,3 +2445,178 @@ async fn neoforge_1_20_1_do_app_fica_sem_o_prefixo_do_minecraft() {
         );
     }
 }
+
+/// Achado import-6 da revisão de 12/2026: um nome que o Windows não aceita fica de fora, com o
+/// motivo, em vez de derrubar a importação na hora de gravar.
+#[tokio::test]
+async fn nome_que_o_windows_nao_aceita_fica_de_fora_e_o_resto_entra() {
+    let temp = tempfile::tempdir().unwrap();
+    let url_file = |path: &str| {
+        json!({
+            "path": path, "fileSize": 3,
+            "hashes": {"sha1": sha1(path.as_bytes()), "sha512": sha512(path.as_bytes())},
+            "downloads": ["https://example.com/arquivo.jar"]
+        })
+    };
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Do Linux",
+        "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.5"},
+        // O nome do metafile vem do arquivo: `aux.pw.toml` também é proibido.
+        "files": [url_file("mods/bom.jar"), url_file("mods/ruim?.jar"), url_file("mods/aux-.jar")]
+    });
+    let text = |name: &str| (name.to_owned(), b"x".to_vec());
+    let origin = temp.path().join("linux.mrpack");
+    zip_file(
+        &origin,
+        &[
+            (
+                "modrinth.index.json".to_owned(),
+                serde_json::to_vec(&index).unwrap(),
+            ),
+            text("overrides/config/ok.toml"),
+            text("overrides/config/aux.json"),
+            text("overrides/config/con/a.toml"),
+            text("overrides/config/con/b.toml"),
+            text("overrides/kubejs/notas?.txt"),
+            text("overrides/kubejs/fim."),
+            // Pasta desconhecida na raiz: a pessoa pode levar, menos o nome proibido.
+            text("overrides/extras/bom.txt"),
+            text("overrides/extras/nul.txt"),
+            text("overrides/lpt1"),
+            // Dentro do que já não entra, só a contagem da pasta muda.
+            text("overrides/logs/12:30.log"),
+            text("overrides/logs/latest.log"),
+        ],
+    );
+    let server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&server);
+    let binary = sidecar();
+    let cli = binary.as_deref().map(|binary| packwiz(binary, temp.path()));
+    let fake = Packwiz::new(
+        PathBuf::from("x"),
+        temp.path().join("c"),
+        temp.path().join("c.toml"),
+    );
+    let tools = CurseforgeTools {
+        packwiz: cli.as_ref().unwrap_or(&fake),
+        key: None,
+        staging_parent: &temp.path().join("staging"),
+    };
+    let plan = analyze(
+        &origin,
+        &services(&modrinth, tools),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    // Como a tela recebe.
+    let excluded: Vec<Value> = plan
+        .summary
+        .excluded
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .collect();
+    let item = |path: &str, is_dir: bool, files: u32, reason: &str, can_include: bool| {
+        json!({
+            "path": path, "isDir": is_dir, "files": files, "reason": reason,
+            "canInclude": can_include
+        })
+    };
+    assert_eq!(
+        excluded,
+        [
+            item("config/aux.json", false, 1, "invalidName", false),
+            item("config/con", true, 2, "invalidName", false),
+            item("extras", true, 1, "unknownRoot", true),
+            item("extras/nul.txt", false, 1, "invalidName", false),
+            item("kubejs/fim.", false, 1, "invalidName", false),
+            item("kubejs/notas?.txt", false, 1, "invalidName", false),
+            item("logs", true, 2, "runtime", false),
+            item("lpt1", false, 1, "invalidName", false),
+            item("mods/ruim?.jar", false, 1, "invalidName", false),
+        ]
+    );
+    let references: Vec<&str> = plan
+        .summary
+        .references
+        .iter()
+        .map(|item| item.path.as_str())
+        .collect();
+    assert_eq!(references, ["mods/bom.pw.toml", "mods/item-aux.pw.toml"]);
+
+    let Some(cli) = cli else { return };
+    let registry = Registry::open(temp.path().join("dados/packs.json")).unwrap();
+    let mut request = request(temp.path(), "Do Linux");
+    request.include = vec!["extras".to_owned()];
+    let created = apply(
+        &plan,
+        &request,
+        &registry,
+        &cli,
+        &NoProgress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let files: Vec<String> = snapshot(&created.path)
+        .into_keys()
+        .filter(|path| path.contains('/') && !path.starts_with(".warden/"))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "config/ok.toml",
+            "extras/bom.txt",
+            "mods/bom.pw.toml",
+            "mods/item-aux.pw.toml",
+        ]
+    );
+}
+
+/// O Prism dá nome ao metafile: um que o Windows não aceita é trocado, e o mod entra.
+#[tokio::test]
+async fn metadado_do_prism_com_nome_proibido_ganha_outro_nome() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("instance.cfg".to_owned(), b"name=Do Linux\n".to_vec()),
+        (
+            "mmc-pack.json".to_owned(),
+            br#"{"components": [{"uid": "net.minecraft", "version": "1.21.1"}]}"#.to_vec(),
+        ),
+    ];
+    for (stem, name, project) in [("aux", "Auxiliar", "AUXILIAR"), ("bom", "Bom", "BOMBOMBO")] {
+        entries.push((
+            format!(".minecraft/mods/.index/{stem}.pw.toml"),
+            prism_index(name, project, &format!("{name}.jar")).into_bytes(),
+        ));
+    }
+    let origin = temp.path().join("instancia.zip");
+    zip_file(&origin, &entries);
+    let server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&server);
+    let fake = Packwiz::new(
+        PathBuf::from("x"),
+        temp.path().join("c"),
+        temp.path().join("c.toml"),
+    );
+    let tools = CurseforgeTools {
+        packwiz: &fake,
+        key: None,
+        staging_parent: &temp.path().join("staging"),
+    };
+    let plan = analyze(
+        &origin,
+        &services(&modrinth, tools),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let references: BTreeMap<&str, &str> = plan
+        .summary
+        .references
+        .iter()
+        .map(|item| (item.name.as_str(), item.path.as_str()))
+        .collect();
+    assert_eq!(references["Bom"], "mods/bom.pw.toml");
+    assert_eq!(references["Auxiliar"], "mods/item-aux.pw.toml");
+}

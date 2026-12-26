@@ -116,6 +116,7 @@ export const importar = {
       otherLauncher: 'arquivo de outro launcher',
       unknownRoot: 'pasta ou arquivo desconhecido na raiz',
       symlink: 'link simbólico',
+      invalidName: 'nome que o Windows não aceita',
     },
   },
   perfil: {

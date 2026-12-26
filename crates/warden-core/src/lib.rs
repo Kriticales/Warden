@@ -36,7 +36,7 @@ pub use fs::{
     remove_file_with_retry, remove_temp_files, rename_with_retry, retry_on_sharing_error,
 };
 pub use ids::{InvalidId, OperationId, PackId};
-pub use path::resolve_inside;
+pub use path::{check_relative, resolve_inside};
 pub use paths::{AppPaths, DATA_ROOT_ENV, SystemDirs};
 pub use progress::{NoProgress, Progress, ProgressSink, ProgressUnit, StageId};
 pub use tokio_util::sync::CancellationToken;

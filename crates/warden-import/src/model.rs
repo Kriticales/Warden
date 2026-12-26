@@ -133,6 +133,8 @@ pub enum ImportExcludedReason {
     UnknownRoot,
     /// Link simbólico ou junção.
     Symlink,
+    /// Nome que o Windows não aceita (`aux.json`, `notas?.txt`, ponto ou espaço no fim).
+    InvalidName,
 }
 
 /// Algo que não entra no pack.
