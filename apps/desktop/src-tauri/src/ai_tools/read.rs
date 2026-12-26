@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use warden_ai::tools::{KnownMod, KnownMods, ToolItem, ToolOutput};
 use warden_instance::InstanceDirs;
 use warden_jarmeta::JarMetadata;
-use warden_project::configs::ConfigOrigin;
+use warden_project::configs::{ConfigOrigin, ConfigText, read_texts};
 use warden_project::inventory::{
     InventoryItem, ItemKind, ItemState, enrich_inventory, read_inventory,
 };
@@ -807,25 +807,12 @@ fn read_log(tools: &PackTools<'_>, id: &str, from: i64, to: i64) -> Result<ToolO
 }
 
 /// As configs do pack, como texto (as binárias e as grandes demais ficam de fora).
-async fn config_files(tools: &PackTools<'_>) -> Result<Vec<(String, String)>, String> {
+async fn config_files(tools: &PackTools<'_>) -> Result<Vec<ConfigText>, String> {
     let root = tools.root.clone();
     let _lock = tools.state.locks.read(tools.pack_id).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        let list = warden_project::configs::list_files(&root, ConfigOrigin::Pack)
-            .map_err(|error| error.to_string())?;
-        Ok(list
-            .files
-            .iter()
-            .filter(|file| !file.binary)
-            .filter_map(|file| {
-                warden_project::configs::read_file(&root, ConfigOrigin::Pack, &file.path)
-                    .ok()
-                    .and_then(|content| content.text.map(|text| (content.path, text)))
-            })
-            .collect())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || read_texts(&root, ConfigOrigin::Pack))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput, String> {
@@ -836,7 +823,7 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
     let files = config_files(tools).await?;
     let found: Vec<ToolItem> = files
         .iter()
-        .flat_map(|(path, text)| {
+        .flat_map(|ConfigText { path, text }| {
             text.lines()
                 .enumerate()
                 .map(move |(index, line)| (path, index, line))

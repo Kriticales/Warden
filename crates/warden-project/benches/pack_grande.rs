@@ -14,6 +14,9 @@
 //! - **Lista da seção Configs** (sem meta própria na SPEC; referência: a de abrir o pack, < 1 s):
 //!   o `config_places::overview` que o comando `config_overview` chama, com 1.000 configs no pack
 //!   e na instância de teste, metade diferente. É relida a cada config gravada.
+//! - **Ler o texto das configs** (sem meta própria na SPEC; referência: < 1 s): o `read_texts` que
+//!   a busca da IA nas configs usa, com 1.000 configs, ao lado de um `read_file` por arquivo, que
+//!   monta as regras do pack a cada um.
 //! - **Atualizar índice** (300 mods + 500 configs, < 5 s): `packwiz refresh` pelo sidecar, com
 //!   uma config alterada antes de cada vez. Sem o sidecar compilado (`cargo xtask setup`), essa
 //!   medida é pulada com aviso.
@@ -50,6 +53,7 @@ use warden_http::{HttpClient, HttpConfig};
 use warden_modrinth::{MetadataCache, ModrinthClient, Project, Version};
 use warden_packwiz_cli::{Packwiz, RunContext, Staging};
 use warden_project::add::local::{FileFacts, PackContents};
+use warden_project::configs::{ConfigOrigin, list_files, read_file, read_texts};
 use warden_project::registry::{PackRecord, Registry};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 
@@ -342,6 +346,49 @@ fn lista_de_configs(c: &mut Criterion) {
     grupo.finish();
 }
 
+fn texto_das_configs(c: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let opcoes = pack_grande::Opcoes {
+        mods: 0,
+        configs: CONFIGS_COMPARADAS,
+        ..pack_grande::Opcoes::default()
+    };
+    let pack = pack_grande::gerar(&dir.path().join("pack"), &opcoes);
+    fs::write(
+        pack.raiz.join(".packwizignore"),
+        warden_packwiz::hygiene::packwizignore_template(),
+    )
+    .unwrap();
+    let em_lote = || read_texts(&pack.raiz, ConfigOrigin::Pack).len();
+    let um_a_um = || {
+        let lista = list_files(&pack.raiz, ConfigOrigin::Pack).unwrap();
+        let textos = lista.files.iter().filter(|file| !file.binary);
+        textos
+            .filter_map(|file| {
+                read_file(&pack.raiz, ConfigOrigin::Pack, &file.path)
+                    .unwrap()
+                    .text
+            })
+            .count()
+    };
+    assert_eq!(em_lote(), CONFIGS_COMPARADAS);
+    assert_eq!(um_a_um(), CONFIGS_COMPARADAS);
+
+    let mut grupo = c.benchmark_group("texto-das-configs");
+    grupo.sample_size(10);
+    for (medida, operacao) in [
+        (
+            "texto de 1.000 configs, em lote",
+            &em_lote as &dyn Fn() -> usize,
+        ),
+        ("texto de 1.000 configs, um read_file por arquivo", &um_a_um),
+    ] {
+        medida::resumir(medida, Duration::from_secs(1), || (), |()| operacao());
+        grupo.bench_function(medida, |b| b.iter(operacao));
+    }
+    grupo.finish();
+}
+
 /// O sidecar do packwiz, como os testes da crate o procuram.
 fn sidecar() -> Option<PathBuf> {
     let name = if cfg!(windows) {
@@ -502,6 +549,7 @@ criterion_group!(
     meus_packs_com_commit_por_fora,
     abrir_pack,
     lista_de_configs,
+    texto_das_configs,
     atualizar_indice,
     copiar_para_o_link,
     arrastar_jars

@@ -23,7 +23,7 @@
 
 use std::fs;
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -147,6 +147,15 @@ pub struct ConfigContent {
     pub modified_at_ms: Option<f64>,
 }
 
+/// O texto de um arquivo, sem o que só o editor usa ([`read_texts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigText {
+    /// Caminho relativo à origem, com `/`.
+    pub path: String,
+    /// Texto sem o BOM.
+    pub text: String,
+}
+
 /// Resultado de uma gravação.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -238,6 +247,12 @@ fn is_hidden(parts: &[&str]) -> bool {
             || lower.starts_with("tmp"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Quantas vezes as regras da origem foram montadas nesta thread.
+    static SCOPES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// O que decide quais arquivos de uma origem o editor mostra.
 pub(crate) struct Scope {
     /// Só no pack: as regras de quem joga (`None` na instância).
@@ -257,6 +272,8 @@ impl Scope {
     /// As regras da origem. No pack, lê o `.packwizignore` e o `pack.toml` da `root`; se um
     /// deles falta ou não se lê, valem os padrões do packwiz e o `index.toml`.
     pub(crate) fn new(root: &Path, origin: ConfigOrigin) -> Self {
+        #[cfg(test)]
+        SCOPES_BUILT.with(|built| built.set(built.get() + 1));
         let pack = (origin == ConfigOrigin::Pack).then(|| {
             let packwizignore = read_ignore_file(&root.join(PACKWIZIGNORE_FILE))
                 .ok()
@@ -362,9 +379,14 @@ pub(crate) fn resolve(
     root: &Path,
     origin: ConfigOrigin,
     relative: &str,
-) -> Result<(std::path::PathBuf, String)> {
+) -> Result<(PathBuf, String)> {
+    resolve_in(&Scope::new(root, origin), root, relative)
+}
+
+/// [`resolve`] com as regras da origem já montadas.
+fn resolve_in(scope: &Scope, root: &Path, relative: &str) -> Result<(PathBuf, String)> {
     let parts = components(relative)?;
-    if !Scope::new(root, origin).is_listed(&parts) {
+    if !scope.is_listed(&parts) {
         return Err(invalid_path(relative));
     }
     let normalized = parts.join("/");
@@ -416,7 +438,35 @@ pub fn list_files(root: &Path, origin: ConfigOrigin) -> Result<ConfigFileList> {
             truncated: false,
         });
     }
-    let scope = Scope::new(root, origin);
+    let (found, truncated) = walk(root, &Scope::new(root, origin));
+    let files = found
+        .into_iter()
+        .map(|file| ConfigFile {
+            binary: looks_binary(&file.disk),
+            path: file.path,
+            size: size_u32(file.metadata.len()),
+            modified_at_ms: modified_ms(&file.metadata),
+        })
+        .collect();
+    Ok(ConfigFileList {
+        available: true,
+        files,
+        truncated,
+    })
+}
+
+/// Um arquivo achado na varredura.
+struct Found {
+    /// Caminho relativo à origem, com `/`.
+    path: String,
+    /// Caminho no disco.
+    disk: PathBuf,
+    metadata: fs::Metadata,
+}
+
+/// Os arquivos da origem em ordem de caminho, sem abrir nenhum, e se a lista foi cortada em
+/// [`MAX_LISTED_FILES`].
+fn walk(root: &Path, scope: &Scope) -> (Vec<Found>, bool) {
     let mut files = Vec::new();
     let mut truncated = false;
     let mut pending: Vec<Vec<String>> = vec![Vec::new()];
@@ -452,21 +502,16 @@ pub fn list_files(root: &Path, origin: ConfigOrigin) -> Result<ConfigFileList> {
                     truncated = true;
                     break 'walk;
                 }
-                files.push(ConfigFile {
+                files.push(Found {
                     path: parts.join("/"),
-                    size: size_u32(metadata.len()),
-                    modified_at_ms: modified_ms(&metadata),
-                    binary: looks_binary(&entry.path()),
+                    disk: entry.path(),
+                    metadata,
                 });
             }
         }
     }
     files.sort_by_cached_key(|file| file.path.to_lowercase());
-    Ok(ConfigFileList {
-        available: true,
-        files,
-        truncated,
-    })
+    (files, truncated)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -562,12 +607,26 @@ fn load(path: &Path, relative: &str) -> Result<OnDisk> {
     })
 }
 
+/// Se o começo do arquivo parece binário.
+fn starts_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0)
+}
+
+/// O texto dos bytes: sem o BOM e com o que não é UTF-8 trocado.
+fn decode(bytes: &[u8]) -> String {
+    let decoded = String::from_utf8_lossy(bytes);
+    decoded
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&decoded)
+        .to_owned()
+}
+
 /// O motivo de abrir só para leitura, olhando os bytes (`None` = editável).
 fn read_only_reason(bytes: &[u8]) -> Option<ReadOnlyReason> {
     if bytes.len() as u64 > MAX_EDIT_BYTES {
         return Some(ReadOnlyReason::TooLarge);
     }
-    if bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
+    if starts_binary(bytes) {
         return Some(ReadOnlyReason::Binary);
     }
     if std::str::from_utf8(bytes).is_err() {
@@ -594,17 +653,7 @@ pub fn read_file(root: &Path, origin: ConfigOrigin, relative: &str) -> Result<Co
         });
     };
     let reason = read_only_reason(&bytes);
-    let text = if reason == Some(ReadOnlyReason::Binary) {
-        None
-    } else {
-        let decoded = String::from_utf8_lossy(&bytes);
-        Some(
-            decoded
-                .strip_prefix('\u{feff}')
-                .unwrap_or(&decoded)
-                .to_owned(),
-        )
-    };
+    let text = (reason != Some(ReadOnlyReason::Binary)).then(|| decode(&bytes));
     let line_ending = text.as_deref().map_or(LineEnding::Lf, line_ending_of);
     Ok(ConfigContent {
         path: normalized,
@@ -615,6 +664,28 @@ pub fn read_file(root: &Path, origin: ConfigOrigin, relative: &str) -> Result<Co
         read_only: reason,
         modified_at_ms: disk.modified_at_ms,
     })
+}
+
+/// O texto de todos os arquivos da origem, em ordem de caminho: o mesmo que [`list_files`] sem os
+/// binários e, em cada um, [`read_file`], mas com as regras do pack montadas uma vez só, cada
+/// arquivo aberto uma vez e sem o hash. Ficam de fora os que não abrem e os acima de
+/// [`MAX_VIEW_BYTES`]. Uma `root` que não existe não tem textos.
+#[must_use]
+pub fn read_texts(root: &Path, origin: ConfigOrigin) -> Vec<ConfigText> {
+    let scope = Scope::new(root, origin);
+    let (found, _) = walk(root, &scope);
+    found
+        .into_iter()
+        .filter(|file| file.metadata.len() <= MAX_VIEW_BYTES)
+        .filter_map(|file| {
+            let (disk, path) = resolve_in(&scope, root, &file.path).ok()?;
+            let bytes = fs::read(disk).ok()?;
+            (!starts_binary(&bytes)).then(|| ConfigText {
+                path,
+                text: decode(&bytes),
+            })
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1174,5 +1245,70 @@ mod tests {
         write(root, "config/a.toml", b"x");
         let list = list_files(root, ConfigOrigin::Pack).unwrap();
         assert_eq!(names(&list), ["config/a.toml"]);
+    }
+
+    /// app-ia-2: a busca da IA nas configs montava as regras do pack de novo a cada arquivo.
+    #[test]
+    fn ler_todos_os_textos_monta_as_regras_uma_vez_e_devolve_o_mesmo_de_read_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".packwizignore", b"/config/fora.toml\n");
+        write(root, "pack.toml", b"name = \"P\"\n");
+        write(root, "mods/a.pw.toml", b"x");
+        write(root, "config/fora.toml", b"x");
+        write(root, "kubejs/config/web_server.json", b"{\"token\":\"x\"}");
+        write(root, "config/B.toml", b"b = 1\r\n");
+        write(root, "config/bom.toml", "\u{feff}a = \"é\"\n".as_bytes());
+        write(root, "config/latin1.cfg", b"nome=Jos\xe9\n");
+        write(root, "config/vazio.txt", b"");
+        write(root, "config/servers.dat", &[10, 0, 11]);
+        let mut binary = vec![b'a'; usize::try_from(MAX_EDIT_BYTES).unwrap() + 1];
+        write(root, "config/grande.txt", &binary);
+        binary[3] = 0;
+        write(root, "config/grande.dat", &binary);
+        // Um zero depois do começo do arquivo não faz dele um binário.
+        let mut late = vec![b'a'; SNIFF_BYTES + 1];
+        late[SNIFF_BYTES] = 0;
+        write(root, "config/zero-no-fim.txt", &late);
+        let huge = vec![b'a'; usize::try_from(MAX_VIEW_BYTES).unwrap() + 1];
+        write(root, "config/enorme.txt", &huge);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("config/B.toml"), root.join("config/link.toml"))
+            .unwrap();
+
+        for origin in [ConfigOrigin::Pack, ConfigOrigin::Instance] {
+            let one_by_one: Vec<ConfigText> = list_files(root, origin)
+                .unwrap()
+                .files
+                .into_iter()
+                .filter(|file| !file.binary)
+                .filter_map(|file| {
+                    let content = read_file(root, origin, &file.path).unwrap();
+                    content.text.map(|text| ConfigText {
+                        path: file.path,
+                        text,
+                    })
+                })
+                .collect();
+            let before = SCOPES_BUILT.with(std::cell::Cell::get);
+            let texts = read_texts(root, origin);
+            let built = SCOPES_BUILT.with(std::cell::Cell::get) - before;
+            assert!(texts == one_by_one, "{origin:?}");
+            assert_eq!(built, 1, "{origin:?}: regras montadas");
+        }
+        let texts = read_texts(root, ConfigOrigin::Pack);
+        let paths: Vec<&str> = texts.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "config/B.toml",
+                "config/bom.toml",
+                "config/grande.txt",
+                "config/latin1.cfg",
+                "config/vazio.txt",
+                "config/zero-no-fim.txt",
+            ]
+        );
+        assert!(read_texts(&root.join("sem-pasta"), ConfigOrigin::Instance).is_empty());
     }
 }
