@@ -1014,3 +1014,53 @@ async fn ca_t19_07_pelo_link_mods_de_server_overrides_pedem_confirmacao() {
         .unwrap_err();
     assert_eq!(code(&error), ExportErrorCode::ServerPackInvalidOutput);
 }
+
+/// Cancela quando a montagem do zip começa.
+struct CancelAtZip(CancellationToken);
+
+impl warden_core::ProgressSink for CancelAtZip {
+    fn stage(&self, stage: &str, _label_key: &str) {
+        if stage == warden_export::STAGE_SERVER_ZIP {
+            self.0.cancel();
+        }
+    }
+
+    fn progress(&self, _progress: warden_core::Progress) {}
+}
+
+/// export-4: o zip é montado num temporário ao lado do destino. Pronto ou cancelado, só fica lá o
+/// que devia, e a pasta dos mods some.
+#[tokio::test]
+async fn a_montagem_nao_deixa_temporarios() {
+    let Some(w) = world().await else { return };
+    embedded_zip(&w, &ExportSource::Current).await;
+    let staging = w.temp.join("staging");
+    let folder = w.temp.join("saida");
+    fs::create_dir(&folder).unwrap();
+    let names = |dir: &Path| -> Vec<_> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect()
+    };
+    let options = options(ServerPackVariant::Embedded, true);
+    let loader = fabric_download();
+    let destination = folder.join("servidor.zip");
+    let request = embedded_request(&w, &destination, &options, &loader, &staging, None);
+
+    let cancel = CancellationToken::new();
+    export_server_pack(&request, &CancelAtZip(cancel.clone()), &cancel)
+        .await
+        .unwrap_err();
+    assert!(names(&folder).is_empty(), "{:?}", names(&folder));
+    assert!(names(&staging).is_empty(), "{:?}", names(&staging));
+
+    let result = export_server_pack(&request, &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(names(&folder), ["servidor.zip"]);
+    assert!(names(&staging).is_empty(), "{:?}", names(&staging));
+    let bytes = fs::read(&destination).unwrap();
+    assert_eq!(result.bytes, bytes.len() as u64);
+    assert_eq!(result.sha256, hex_of::<Sha256>(&bytes));
+}
