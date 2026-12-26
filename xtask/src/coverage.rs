@@ -255,6 +255,9 @@ fn rust() -> Result<()> {
 }
 
 /// Cobertura da interface, com os mínimos do `vitest.config.ts`.
+///
+/// O job `testes-interface` do `ci.yml` chama o mesmo script direto pelo pnpm, para não preparar o
+/// Rust só para isto: o que mudar aqui (script, argumentos, variáveis) muda lá também.
 fn frontend() -> Result<()> {
     Cmd::pnpm()?
         .cwd(desktop_dir())
