@@ -803,12 +803,14 @@ mod tests {
     use std::sync::Arc;
 
     use warden_instance::{
-        DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources,
+        DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources, capture_after_exit,
+        take_baseline,
     };
     use warden_project::ProjectErrorCode;
     use warden_versioning::{Identity, InitialPoint, Moment, SaveVersion};
 
     use super::*;
+    use crate::commands::capture::discard_impl;
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
     use crate::error::ErrorCode;
     use crate::state::tests::test_state;
@@ -1849,5 +1851,63 @@ mod tests {
             personal.stored(FOO).unwrap().as_deref(),
             Some(&b"a = 9\n"[..])
         );
+    }
+
+    /// Marcar e desmarcar com o arquivo mudado no teste no meio do caminho: fica o conteúdo novo.
+    #[tokio::test]
+    async fn pb_23_o_que_mudou_entre_marcar_e_desmarcar_fica_no_teste() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        mark_personal(&state, &cli, id, FOO).await.unwrap();
+        let in_test = game_dir(&state, id).join(FOO);
+        fs::write(&in_test, "a = 77\n").unwrap();
+        assert!(unmark_personal(&state, id, FOO).await.unwrap());
+
+        copy_to_test(&state, id, &root).await;
+        assert_eq!(
+            fs::read_to_string(&in_test).ok().as_deref(),
+            Some("a = 77\n")
+        );
+        assert!(!root.join(FOO).exists());
+    }
+
+    /// O mesmo com "O que mudou durante o teste" à espera: "Descartar" devolve ao pack só o que ainda
+    /// é dele.
+    #[tokio::test]
+    async fn pb_23_descartar_depois_de_marcar_e_desmarcar_deixa_o_arquivo_no_teste() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        take_baseline(&dirs, &root).unwrap();
+        fs::write(dirs.game_dir.join(FOO), "a = 77\n").unwrap();
+        fs::write(dirs.game_dir.join(BAR), "b = 77\n").unwrap();
+        let captured = capture_after_exit(&dirs, &root, "sessao").unwrap().unwrap();
+        assert_eq!(captured.capture.files.len(), 2);
+
+        // A do teste é a guardada, e a do pack, que nenhuma versão tem, vai para a Lixeira.
+        let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        let trash = fake_trash(&dir.path().join("lixeira"));
+        let marked = mark_personal_impl(&state, id, FOO, &handle, trash).await;
+        assert_eq!(handle.finish(marked).unwrap(), 1);
+        assert!(unmark_personal(&state, id, FOO).await.unwrap());
+        let restored = discard_impl(&state, id, "sessao".to_owned()).await.unwrap();
+        assert_eq!(restored, 1, "só a que continua no pack volta à versão dele");
+
+        copy_to_test(&state, id, &root).await;
+        let in_test = |path: &str| fs::read_to_string(dirs.game_dir.join(path)).ok();
+        assert_eq!(in_test(FOO).as_deref(), Some("a = 77\n"));
+        assert_eq!(in_test(BAR).as_deref(), Some("b = 1\n"));
     }
 }
