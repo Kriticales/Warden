@@ -635,3 +635,224 @@ mod tests {
         assert!(published(&root(&state, pack))[0].release_pending);
     }
 }
+
+/// Diagnóstico temporário: falha de propósito, com o relatório da Lixeira no Windows.
+mod diagnostico {
+    use std::fmt::Write as _;
+    use std::fs::OpenOptions;
+    use std::io;
+    use std::path::Path;
+    use std::time::Instant;
+
+    use warden_project::hygiene::system_trash;
+
+    use super::*;
+
+    /// Tudo o que há na árvore, com a própria raiz.
+    fn tree(root: &Path) -> Vec<PathBuf> {
+        let mut found = vec![root.to_path_buf()];
+        let mut next = 0;
+        while next < found.len() {
+            if found[next].is_dir() {
+                let inside: Vec<PathBuf> = std::fs::read_dir(&found[next])
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .collect();
+                found.extend(inside);
+            }
+            next += 1;
+        }
+        found
+    }
+
+    #[cfg(windows)]
+    fn open_alone(path: &Path) -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS: sem ela não se abre pasta.
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(0x0200_0000)
+            .open(path)
+            .map(drop)
+    }
+
+    #[cfg(not(windows))]
+    fn open_alone(path: &Path) -> io::Result<()> {
+        OpenOptions::new().read(true).open(path).map(drop)
+    }
+
+    #[cfg(windows)]
+    fn attributes(path: &Path) -> String {
+        use std::os::windows::fs::MetadataExt;
+        let attributes = std::fs::symlink_metadata(path).unwrap().file_attributes();
+        format!("{attributes:#x}")
+    }
+
+    #[cfg(not(windows))]
+    fn attributes(path: &Path) -> String {
+        format!("{:?}", std::fs::symlink_metadata(path).unwrap().file_type())
+    }
+
+    fn busy(report: &mut String, label: &str, root: &Path) {
+        let all = tree(root);
+        writeln!(report, "[{label}] em uso, de {} itens:", all.len()).unwrap();
+        for path in &all {
+            if let Err(error) = open_alone(path) {
+                let code = error.raw_os_error();
+                writeln!(report, "  {} -> {code:?} {error}", path.display()).unwrap();
+            }
+        }
+    }
+
+    fn rename(report: &mut String, label: &str, folder: &Path) {
+        let aside = folder.with_file_name("pack-ao-lado");
+        let there = std::fs::rename(folder, &aside);
+        writeln!(report, "[{label}] rename: {there:?}").unwrap();
+        if there.is_ok() {
+            let back = std::fs::rename(&aside, folder);
+            writeln!(report, "[{label}] rename de volta: {back:?}").unwrap();
+        }
+    }
+
+    fn send(report: &mut String, label: &str, path: &Path) -> bool {
+        let started = Instant::now();
+        let result = system_trash(path);
+        writeln!(
+            report,
+            "[{label}] Lixeira: {result:?} em {} ms; ainda existe: {}",
+            started.elapsed().as_millis(),
+            path.exists()
+        )
+        .unwrap();
+        result.is_ok()
+    }
+
+    /// Cópia sem nada aberto, com `.git` ou sem, e com os atributos de só leitura ou sem.
+    fn copy(from: &Path, to: &Path, git: bool, keep_read_only: bool) {
+        for path in tree(from) {
+            let relative = path.strip_prefix(from).unwrap();
+            if !git && relative.starts_with(".git") {
+                continue;
+            }
+            let target = to.join(relative);
+            if path.is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+            } else if keep_read_only {
+                std::fs::copy(&path, &target).unwrap();
+            } else {
+                std::fs::write(&target, std::fs::read(&path).unwrap()).unwrap();
+            }
+        }
+    }
+
+    fn simple(folder: &Path) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "a").unwrap();
+    }
+
+    fn contents(report: &mut String, folder: &Path) {
+        let all = tree(folder);
+        let longest = all.iter().max_by_key(|path| path.as_os_str().len());
+        let longest = longest.unwrap();
+        writeln!(
+            report,
+            "[conteúdo] {} itens; maior caminho ({}): {}",
+            all.len(),
+            longest.as_os_str().len(),
+            longest.display()
+        )
+        .unwrap();
+        for path in &all {
+            let name = path.strip_prefix(folder).unwrap().display();
+            writeln!(report, "  {} {name}", attributes(path)).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn diagnostico_da_lixeira() {
+        let mut report = String::from("\n");
+        let out = &mut report;
+
+        // 1. A pasta original logo depois do preparo e o comando de verdade, até 5 s.
+        let (dir, _gate, state, pack) = setup().await;
+        let folder = root(&state, pack);
+        writeln!(
+            out,
+            "temp {} pack {}",
+            dir.path().display(),
+            folder.display()
+        )
+        .unwrap();
+        busy(out, "logo", &folder);
+        rename(out, "logo", &folder);
+        let started = Instant::now();
+        for attempt in 1..=6 {
+            let result = trash_impl(&state, pack, "Vale").await;
+            let elapsed = started.elapsed().as_millis();
+            writeln!(out, "[comando {attempt}] {result:?} aos {elapsed} ms").unwrap();
+            if result.is_ok() {
+                break;
+            }
+            if attempt == 1 {
+                writeln!(out, "  sobrou: {} itens", tree(&folder).len()).unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        if folder.exists() {
+            busy(out, "depois", &folder);
+            rename(out, "depois", &folder);
+        }
+
+        // 2. Pastas simples e cópias, com o app aberto mas sem nada dele dentro.
+        let (dir, gate, state, pack) = setup().await;
+        let folder = root(&state, pack);
+        contents(out, &folder);
+        let file = dir.path().join("solto.txt");
+        std::fs::write(&file, "a").unwrap();
+        send(out, "arquivo solto", &file);
+        let plain = dir.path().join("simples");
+        simple(&plain);
+        send(out, "pasta simples", &plain);
+        let plain = dir.path().join("simples-outra-thread");
+        simple(&plain);
+        let mut text = String::new();
+        let text = std::thread::spawn(move || {
+            send(&mut text, "pasta simples, outra thread", &plain);
+            text
+        })
+        .join()
+        .unwrap();
+        out.push_str(&text);
+        let here = std::env::current_dir().unwrap().join("lixeira-diagnostico");
+        simple(&here);
+        writeln!(out, "disco do projeto: {}", here.display()).unwrap();
+        if !send(out, "pasta simples no disco do projeto", &here) {
+            std::fs::remove_dir_all(&here).unwrap();
+        }
+        for (name, git, keep) in [
+            ("copia-fiel", true, true),
+            ("copia-sem-so-leitura", true, false),
+            ("copia-sem-git", false, true),
+        ] {
+            let target = dir.path().join(name);
+            copy(&folder, &target, git, keep);
+            send(out, name, &target);
+        }
+
+        // 3. A original com o app fechado: separa o que o app segura do que está no conteúdo.
+        drop(state);
+        drop(gate);
+        busy(out, "app fechado", &folder);
+        rename(out, "app fechado", &folder);
+        if !send(out, "original, app fechado", &folder) {
+            for path in tree(&folder).iter().skip(1) {
+                if path.exists() {
+                    let label = format!("parte {}", path.display());
+                    send(out, &label, path);
+                }
+            }
+        }
+        panic!("{report}");
+    }
+}
