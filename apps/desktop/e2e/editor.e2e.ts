@@ -177,13 +177,32 @@ async function drawerMetrics(): Promise<DrawerMetrics> {
 }
 
 /**
+ * Espera o painel aparecer desenhado, com a animação de entrada no fim. No WebKitGTK, a roda que
+ * chega antes do primeiro quadro com o painel se perde, com o alvo certo e sem ninguém cancelar
+ * (medido: antes do quadro, sempre; depois dele, nunca). A pessoa ainda nem vê o painel nessa
+ * hora; o driver é rápido o bastante para chegar antes. São dois quadros porque o aviso do
+ * primeiro vem antes de ele ser desenhado.
+ */
+async function drawerPainted(): Promise<void> {
+  await browser.execute(async () => {
+    const entering = document.querySelector('.drawer')?.getAnimations() ?? [];
+    await Promise.allSettled(entering.map((animation) => animation.finished));
+    for (let frame = 0; frame < 2; frame += 1) {
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+  });
+}
+
+/**
  * O painel inteiro cabe na janela e, se o conteúdo não cabe no corpo, o corpo rola: pela roda do
- * mouse (rolar só por script não provaria que a pessoa consegue) e até o último bloco.
+ * mouse (rolar só por script não provaria que a pessoa consegue) e até o último bloco. É uma roda
+ * só: painel que ignora a roda, ou que volta sozinho para o topo, reprova.
  */
 async function expectDrawerScrollsInside(): Promise<void> {
   await browser.execute(() => {
     document.querySelector('.drawer__body')?.scrollTo({ top: 0 });
   });
+  await drawerPainted();
   const before = await drawerMetrics();
   expect(before.drawerBottom).toBeLessThanOrEqual(before.windowHeight + 1);
   expect(before.footerBottom).toBeLessThanOrEqual(before.windowHeight + 1);
@@ -198,6 +217,8 @@ async function expectDrawerScrollsInside(): Promise<void> {
       timeout: 10_000,
       timeoutMsg: 'a roda do mouse não rolou o painel de detalhes',
     });
+    await drawerPainted();
+    expect((await drawerMetrics()).scrollTop).toBeGreaterThan(0);
     await browser.execute(() => {
       const body = document.querySelector('.drawer__body');
       body?.scrollTo({ top: body.scrollHeight });
