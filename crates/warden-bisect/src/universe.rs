@@ -201,11 +201,36 @@ impl Universe {
         if self.roles[to] == Role::Disabled {
             self.roles[to] = Role::Searched;
         }
-        let (units, unit_of) = components(self.items.len(), &self.groups);
-        self.units = units;
-        self.unit_of = unit_of;
-        self.order = self.topological_order();
+        self.rebuild();
         true
+    }
+
+    /// Tira itens da busca de vez ("continuar sem"): ficam desligados e deixam de contar como
+    /// fornecedores, e as unidades e a ordem são refeitas. Quem só tinha estes fornecedores
+    /// ([`Universe::dependents`]) precisa vir junto.
+    pub fn exclude(&mut self, items: &[usize]) {
+        let gone: BTreeSet<usize> = items.iter().copied().collect();
+        for &item in &gone {
+            if let Some(role) = self.roles.get_mut(item) {
+                *role = Role::Disabled;
+            }
+        }
+        for (from, groups) in self.groups.iter_mut().enumerate() {
+            if gone.contains(&from) {
+                groups.clear();
+            }
+            for group in groups.iter_mut() {
+                group.retain(|to| !gone.contains(to));
+            }
+            groups.retain(|group| !group.is_empty());
+        }
+        self.rebuild();
+    }
+
+    /// Refaz as unidades e a ordem depois de uma mudança nas exigências ou nos papéis.
+    fn rebuild(&mut self) {
+        (self.units, self.unit_of) = components(self.items.len(), &self.groups);
+        self.order = self.topological_order();
     }
 
     /// Ordem topológica estável das unidades procuradas: uma unidade fica pronta quando cada

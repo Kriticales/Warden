@@ -546,3 +546,102 @@ proptest! {
         prop_assert!(search.rounds().len() <= 2 + 2 * 6 + 3 + 6);
     }
 }
+
+fn item(path: &str, library: bool) -> ItemSpec {
+    ItemSpec {
+        path: path.into(),
+        name: path.into(),
+        library,
+        player_tool: false,
+    }
+}
+
+fn needs(from: &str, any_of: &[&str]) -> Requirement {
+    Requirement {
+        from: from.into(),
+        any_of: any_of.iter().map(|&path| path.to_owned()).collect(),
+    }
+}
+
+/// O culpado já achado também fornece uma biblioteca de que outro mod precisa (`b` exige `a` ou
+/// `w`): "continuar sem" não pode religá-lo, senão a culpa do segundo problema cai no `b`.
+#[test]
+fn continuar_sem_nao_religa_o_culpado_ja_achado() {
+    let items = ["a", "b", "w", "x"].map(|path| item(path, false));
+    let universe = Universe::new(items.to_vec(), &[needs("b", &["a", "w"])], &[]);
+    let game = FakeGame {
+        culprits: vec![vec!["a".into()], vec!["x".into()]],
+    };
+    let mut search = run(universe, &game);
+    assert_eq!(
+        search.outcome(),
+        Some(&SearchOutcome::Found {
+            culprits: vec!["a".into()],
+            confidence: CulpritConfidence::High,
+            another_problem: true,
+        })
+    );
+    assert!(search.continue_without());
+    // Pausar e continuar outro dia não traz o culpado de volta.
+    let saved = serde_json::to_string(&search).unwrap();
+    let search = run_with(serde_json::from_str(&saved).unwrap(), |plan| {
+        assert!(!plan.enabled.contains(&"a".to_owned()), "{plan:?}");
+        game.run(&plan.enabled)
+    });
+    assert_eq!(
+        search.outcome(),
+        Some(&SearchOutcome::Found {
+            culprits: vec!["x".into()],
+            confidence: CulpritConfidence::High,
+            another_problem: false,
+        })
+    );
+}
+
+/// Uma dependência descoberta depois não religa o que "continuar sem" tirou: a rodada fica sem
+/// conclusão.
+#[test]
+fn dependencia_inferida_nao_religa_o_que_saiu_da_busca() {
+    let items = ["a", "b", "w", "x"].map(|path| item(path, false));
+    let game = FakeGame {
+        culprits: vec![vec!["a".into()], vec!["x".into()]],
+    };
+    let mut search = run(Universe::new(items.to_vec(), &[], &[]), &game);
+    assert!(search.continue_without());
+    search.record(Verdict::Inferred {
+        from: "b".into(),
+        to: "a".into(),
+    });
+    assert!(search.inferred().is_empty());
+    let search = run_with(search, |plan| {
+        assert!(!plan.enabled.contains(&"a".to_owned()), "{plan:?}");
+        game.run(&plan.enabled)
+    });
+    assert!(
+        matches!(search.outcome(), Some(SearchOutcome::Found { culprits, .. }) if culprits == &["x"])
+    );
+}
+
+proptest! {
+    /// Com dois problemas separados, "continuar sem" o primeiro nunca religa o que saiu e acha
+    /// o segundo.
+    #[test]
+    fn continuar_sem_acha_o_segundo_problema((universe, one, other) in arbitrary_universe()) {
+        prop_assume!(one != other);
+        let paths = [mod_path(one), mod_path(other)];
+        prop_assume!(paths.iter().all(|path| universe.role(universe.index_of(path).unwrap()) == Role::Searched));
+        let game = FakeGame { culprits: paths.iter().map(|path| vec![path.clone()]).collect() };
+        let mut search = run(universe, &game);
+        prop_assume!(search.continue_without());
+        let first = search.earlier()[0].clone();
+        let search = run_with(search, |plan| {
+            assert!(first.iter().all(|path| !plan.enabled.contains(path)), "{first:?} em {plan:?}");
+            game.run(&plan.enabled)
+        });
+        let second: Vec<String> = paths.iter().filter(|path| !first.contains(path)).cloned().collect();
+        prop_assert_eq!(
+            search.outcome(),
+            Some(&SearchOutcome::Found { culprits: second, confidence: CulpritConfidence::High, another_problem: false })
+        );
+    }
+}
