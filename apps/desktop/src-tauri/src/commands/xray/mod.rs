@@ -271,4 +271,4 @@ fn read_capped(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

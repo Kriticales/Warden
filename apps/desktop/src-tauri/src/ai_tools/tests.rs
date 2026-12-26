@@ -2322,15 +2322,15 @@ async fn a_lista_so_rele_a_conversa_que_mudou() {
 }
 
 /// Acrescenta ao pack um arquivo que não é metafile (jar local, config), com a entrada no índice.
-pub(in crate::ai_tools) fn add_file(root: &Path, file: &str, content: &str) {
+pub(in crate::ai_tools) fn add_file(root: &Path, file: &str, content: impl AsRef<[u8]>) {
     let path = root.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, content).unwrap();
+    fs::write(&path, &content).unwrap();
     let text = fs::read_to_string(root.join("index.toml")).unwrap();
     let mut index = warden_packwiz::PackIndex::parse(&text).unwrap().value;
     index.files.push(warden_packwiz::IndexEntry::new(
         file,
-        &sha256(content.as_bytes()),
+        &sha256(content.as_ref()),
     ));
     fs::write(root.join("index.toml"), index.to_toml_string()).unwrap();
 }
@@ -2425,6 +2425,36 @@ async fn ids_sem_o_nome_do_jogador_acham_o_mesmo_item_na_pergunta_seguinte() {
     }
 }
 
+/// app-ia-11: o raio-x monta o id com o que a IA citou. O apelido acha o mod e volta igual, e o
+/// nome de verdade sai como apelido, também no id de cada sobreposição.
+#[tokio::test]
+async fn raio_x_pelo_apelido_sem_o_nome_do_jogador() {
+    use crate::commands::xray::tests::mixin_jar;
+
+    const REAL: &str = "raio-Steve_42-1.0";
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let file = format!("mods/{REAL}.jar");
+    add_file(&setup.root, &file, mixin_jar("aaa", true));
+    add_file(&setup.root, "mods/bbb.jar", mixin_jar("bbb", true));
+    set_player(&setup.state);
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let mods = tools.call("list_mods", &json!({})).await.unwrap();
+    let mod_id = hidden_id(&mods, "mod:raio");
+    let slug = mod_id.strip_prefix("mod:").unwrap();
+
+    for cited in [slug, REAL] {
+        let report = tools
+            .call("get_mixin_report", &json!({ "mod_id": cited }))
+            .await
+            .unwrap();
+        let ids: Vec<&str> = report.items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, [format!("mixin:{slug}"), format!("mixin:{slug}#1")]);
+        for item in &report.items {
+            assert!(!item.text.contains("Steve_42"), "{}", item.text);
+        }
+    }
+}
+
 /// app-ia-11: dois arquivos com o mesmo nome depois da redação têm ids diferentes, e cada id abre
 /// o seu.
 #[tokio::test]
@@ -2432,7 +2462,7 @@ async fn configs_iguais_depois_da_redacao_nao_se_confundem() {
     let setup = setup(Box::new(|_, _| unreachable!())).await;
     for host in ["192.168.0.10", "192.168.0.11"] {
         let file = format!("config/servidores/{host}.toml");
-        add_file(&setup.root, &file, &format!("apelido = \"casa {host}\"\n"));
+        add_file(&setup.root, &file, format!("apelido = \"casa {host}\"\n"));
     }
     let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
     let found = tools

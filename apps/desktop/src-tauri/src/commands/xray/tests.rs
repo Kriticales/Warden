@@ -41,7 +41,7 @@ const CALL: &str = "Lnet/minecraft/class_2;method_3()V";
 
 /// Um mod Fabric com uma classe de mixin que faz `@Redirect` (ou `@Inject` no começo) no mesmo
 /// método do jogo.
-fn mixin_jar(id: &str, redirect: bool) -> Vec<u8> {
+pub(crate) fn mixin_jar(id: &str, redirect: bool) -> Vec<u8> {
     let annotation = if redirect {
         injector("Redirect", "method_9", at("INVOKE", CALL))
     } else {
