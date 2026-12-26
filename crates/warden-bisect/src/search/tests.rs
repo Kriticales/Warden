@@ -672,3 +672,139 @@ proptest! {
         );
     }
 }
+
+/// Um pack em que todos os mods pedem a `lib`, que fica sempre ligada.
+fn universe_with_common_library(requirements: &[Requirement]) -> Universe {
+    let items = vec![
+        item("a", false),
+        item("b", false),
+        item("p", true),
+        item("lib", true),
+        item("base", true),
+    ];
+    let common = ["a", "b"]
+        .into_iter()
+        .flat_map(|path| [needs(path, &["lib"]), needs(path, &["base"])]);
+    let requirements: Vec<Requirement> = common.chain(requirements.iter().cloned()).collect();
+    let universe = Universe::new(items, &requirements, &[]);
+    assert_eq!(universe.with_role(Role::AlwaysOn), [3, 4]);
+    universe
+}
+
+/// Culpado `p` achado sozinho, com os 2 testes de controle.
+fn assert_found_p(search: &Search) {
+    assert_eq!(
+        search.outcome(),
+        Some(&SearchOutcome::Found {
+            culprits: vec!["p".into()],
+            confidence: CulpritConfidence::High,
+            another_problem: false,
+        })
+    );
+}
+
+/// A `lib` sempre ligada usa o culpado `p` sem declarar. Descoberto na rodada de controle, ele
+/// não vira "mesmo sem mods o jogo trava"; descoberto na busca, o resultado não
+/// inventa um segundo problema.
+#[test]
+fn dependencia_inferida_de_uma_sempre_ligada_nao_esconde_o_culpado() {
+    let game = FakeGame {
+        culprits: vec![vec!["p".into()]],
+    };
+    for only_with_mods in [false, true] {
+        let search = run_with(Search::new(universe_with_common_library(&[])), |plan| {
+            let on: BTreeSet<&str> = plan.enabled.iter().map(String::as_str).collect();
+            let used = !only_with_mods || on.contains("a");
+            if on.contains("lib") && !on.contains("p") && used {
+                return Verdict::Inferred {
+                    from: "lib".into(),
+                    to: "p".into(),
+                };
+            }
+            game.run(&plan.enabled)
+        });
+        assert_eq!(search.inferred().len(), 1);
+        assert_found_p(&search);
+    }
+}
+
+/// A `lib` aceita a `base` (sempre ligada) ou o `p`, e o `p` precisa da `lib`: ele continua na
+/// busca e é achado.
+#[test]
+fn alternativa_ja_atendida_nao_esconde_o_culpado() {
+    let universe =
+        universe_with_common_library(&[needs("lib", &["base", "p"]), needs("p", &["lib"])]);
+    let game = FakeGame {
+        culprits: vec![vec!["p".into()]],
+    };
+    assert_found_p(&run(universe, &game));
+}
+
+/// Como [`arbitrary_universe`], mas as exigências vão nos dois sentidos (há ciclos), todos os
+/// mods pedem a última biblioteca e algumas exigências só aparecem depois.
+fn arbitrary_universe_with_cycles() -> impl Strategy<Value = (Universe, usize)> {
+    (3usize..16)
+        .prop_flat_map(|len| {
+            let edges = proptest::collection::vec((0..len, 0..len, 0..len, any::<bool>()), 0..len);
+            let libs = proptest::collection::vec(any::<bool>(), len);
+            let inferred = proptest::collection::vec((0..len, 0..len), 0..4);
+            (Just(len), edges, libs, inferred, 0..len)
+        })
+        .prop_map(|(len, edges, libs, inferred, culprit)| {
+            let last = len - 1;
+            let items: Vec<ItemSpec> = (0..len)
+                .map(|index| item(&mod_path(index), libs[index] || index == last))
+                .collect();
+            let common = (0..last)
+                .filter(|&index| !libs[index])
+                .map(|index| needs(&mod_path(index), &[&mod_path(last)]));
+            let requirements: Vec<Requirement> = edges
+                .into_iter()
+                .map(|(from, to, other, two)| {
+                    let other = if two { other } else { to };
+                    needs(&mod_path(from), &[&mod_path(to), &mod_path(other)])
+                })
+                .chain(common)
+                .collect();
+            let mut universe = Universe::new(items, &requirements, &[]);
+            for (from, to) in inferred {
+                universe.add_requirement(&mod_path(from), &mod_path(to));
+            }
+            (universe, culprit)
+        })
+}
+
+proptest! {
+    /// Com ciclos e dependências descobertas depois, a rodada de controle só liga os sempre
+    /// ligados, todo item procurado está na ordem uma vez, todo prefixo é fechado e o culpado é
+    /// achado.
+    #[test]
+    fn controle_so_com_os_sempre_ligados_e_ninguem_fora_da_ordem((universe, culprit) in arbitrary_universe_with_cycles()) {
+        let always = universe.with_role(Role::AlwaysOn);
+        prop_assert_eq!(universe.closure(&[]), always.clone());
+        let mut in_order: Vec<usize> = universe
+            .order()
+            .iter()
+            .flat_map(|&unit| universe.unit_items(unit).to_vec())
+            .collect();
+        in_order.sort_unstable();
+        prop_assert_eq!(in_order, universe.with_role(Role::Searched));
+        let mut on: BTreeSet<usize> = always.into_iter().collect();
+        for &unit in universe.order() {
+            on.extend(universe.unit_items(unit));
+            for &item in &on {
+                for group in universe.groups_of(item) {
+                    prop_assert!(group.iter().any(|provider| on.contains(provider)));
+                }
+            }
+        }
+        prop_assume!(universe.role(culprit) == Role::Searched);
+        let game = FakeGame { culprits: vec![vec![mod_path(culprit)]] };
+        let expected = universe.unit_paths(&[universe.unit_of(culprit).unwrap()]);
+        let search = run(universe, &game);
+        prop_assert_eq!(
+            search.outcome(),
+            Some(&SearchOutcome::Found { culprits: expected, confidence: CulpritConfidence::High, another_problem: false })
+        );
+    }
+}
