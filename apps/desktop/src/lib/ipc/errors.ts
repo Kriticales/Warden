@@ -13,7 +13,7 @@
 import i18n from '../../i18n';
 import { errorMessage } from '../../i18n/errors';
 import { describeError } from '../log';
-import type { AppError, ErrorCode } from './bindings';
+import type { AppError, ErrorCode, SecretKind } from './bindings';
 import { notePhrase } from './last-error';
 import { CommandError } from './result';
 
@@ -65,6 +65,15 @@ function countParam(params: AppError['params']): number | undefined {
   return text !== undefined && /^\d+$/.test(text) ? Number(text) : undefined;
 }
 
+/** O valor de um parâmetro na frase. `secret` (`gemini`) vira o nome da chave em Configurações. */
+function paramText(params: AppError['params'], name: string): string {
+  const value = params[name];
+  if (value === undefined) return i18n.t('erro.parametroAusente');
+  return name === 'secret'
+    ? i18n.t(`chaves.rotulos.${value as SecretKind}`, { ns: 'configuracoes', defaultValue: value })
+    : value;
+}
+
 /** `domínio.CÓDIGO`, como aparece em "Detalhes técnicos". */
 export function errorCodeText(code: ErrorCode): string {
   return `${code.domain}.${code.code}`;
@@ -75,10 +84,9 @@ export function errorCodeText(code: ErrorCode): string {
  * A frase fica anotada com o código, para o "Relatar problema" reconhecer o erro mostrado.
  */
 export function appErrorMessage(error: AppError): string {
-  const missing = i18n.t('erro.parametroAusente');
   const message = errorMessage(error.code, countParam(error.params)).replace(
     PLACEHOLDER,
-    (_, name: string) => error.params[name] ?? missing,
+    (_, name: string) => paramText(error.params, name),
   );
   notePhrase(errorCodeText(error.code), message);
   return message;
