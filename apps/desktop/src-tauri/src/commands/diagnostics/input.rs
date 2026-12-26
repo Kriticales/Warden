@@ -44,6 +44,8 @@ pub(crate) struct PackSnapshot {
     pub(crate) loader: Option<Loader>,
     /// Versão do loader.
     pub(crate) loader_version: Option<String>,
+    /// Outras versões do Minecraft que o pack aceita (`acceptable-game-versions`).
+    acceptable_game_versions: Vec<String>,
     /// Itens do inventário (todos, inclusive os inválidos, para os nomes).
     pub(crate) items: Vec<InventoryItem>,
     /// O que o diagnóstico usa de cada metafile válido, pelo caminho do item.
@@ -227,6 +229,13 @@ fn snapshot_of(root: PathBuf, items: Vec<InventoryItem>) -> Result<PackSnapshot,
         minecraft: meta.minecraft,
         loader: meta.loader.as_deref().and_then(diagnostics_loader),
         loader_version: meta.loader_version,
+        acceptable_game_versions: read
+            .pack
+            .value
+            .acceptable_game_versions()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         items,
         metafiles,
     })
@@ -372,7 +381,7 @@ pub(crate) async fn build_input(
                 java_major,
                 minimum_java_major,
                 resource_pack_format: None,
-                acceptable_game_versions: Vec::new(),
+                acceptable_game_versions: snapshot.acceptable_game_versions.clone(),
             },
             items,
             pass,

@@ -1436,3 +1436,48 @@ async fn jar_do_computador_pode_ser_a_dependencia() {
         assert_eq!(found, Vec::from_iter(expected), "{local:?}");
     }
 }
+
+/// O Modrinth simulado em que a versão gravada do Sodium só é marcada para a 1.21.
+async fn sodium_only_for_1_21(state: &mut AppState) -> MockServer {
+    let server = modrinth(state).await;
+    let mut version = fixture("2026-10-04-version-SMxNOGZ6.json");
+    version["game_versions"] = serde_json::json!(["1.21"]);
+    Mock::given(method("GET"))
+        .and(path("/versions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([version])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// diag-pretest-grafo-12: o mod marcado só para uma versão do `acceptable-game-versions` do pack
+/// é um aviso, que não barra o teste; sem a opção, é erro.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn versao_que_o_pack_tambem_aceita_nao_barra_o_teste() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _server = sodium_only_for_1_21(&mut state).await;
+    let meta = sodium_metafile("client");
+    let files: [(&str, &[u8]); 1] = [("mods/sodium.pw.toml", meta.as_bytes())];
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &files).await;
+    let severity = |report: &DiagnosticsReport| {
+        let mut wrong = report
+            .findings
+            .iter()
+            .filter(|entry| entry.finding.rule().as_str() == "E_MCVERSION")
+            .map(|entry| entry.finding.severity());
+        (wrong.next(), wrong.next())
+    };
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert_eq!(severity(&report), (Some(Severity::Error), None));
+    assert_eq!(report.blocking_errors(), 1);
+
+    let mut manifest = fs::read_to_string(root.join("pack.toml")).unwrap();
+    manifest.push_str("\n[options]\nacceptable-game-versions = [\"1.21\"]\n");
+    fs::write(root.join("pack.toml"), manifest).unwrap();
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert_eq!(severity(&report), (Some(Severity::Warning), None));
+    assert_eq!(report.blocking_errors(), 0);
+}
