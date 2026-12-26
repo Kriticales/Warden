@@ -159,20 +159,28 @@ pub(crate) async fn problem_report_preview(
     state: State<'_, AppState>,
     input: ProblemReportInput,
 ) -> Result<ProblemReportPreview, AppError> {
+    preview_impl(&state, input).await
+}
+
+async fn preview_impl(
+    state: &AppState,
+    input: ProblemReportInput,
+) -> Result<ProblemReportPreview, AppError> {
     let pack = match input.pack_id {
         Some(pack_id) => {
             let _lock = state.locks.read(pack_id).await;
-            Some(pack_text(&state, pack_id))
+            Some(pack_text(state, pack_id))
         }
         None => None,
     };
+    let root = input.pack_id.and_then(|pack_id| pack_root(state, pack_id).ok());
     let player = state.settings.get().player_name;
     let secrets = Arc::clone(&state.secrets);
     let logs_dir = state.paths.logs_dir();
     let info = app_info()?;
     // O cofre do sistema e o disco ficam fora da thread do IPC.
     tauri::async_runtime::spawn_blocking(move || {
-        let redactor = redactor(&player, &secrets);
+        let redactor = with_pack_versions(redactor(&player, &secrets), root.as_deref());
         let log = input
             .include_log
             .then(|| read_log_tail(&logs_dir, LOG_LINES));
@@ -275,6 +283,22 @@ pub(crate) fn redactor(player: &str, secrets: &Secrets) -> Redactor {
         }
     }
     Redactor::new(profile)
+}
+
+/// `redactor` com a versão do pack em `root` e a do loader dele, para o que sai do computador (a
+/// IA e o relato). Só lê o `pack.toml`, sem a trava. Sem pack, ou com um que não abre, nenhuma
+/// versão é conhecida: na dúvida, quatro números depois do nome do loader são um endereço.
+pub(crate) fn with_pack_versions(redactor: Redactor, root: Option<&Path>) -> Redactor {
+    match root.map(warden_project::meta::read_meta) {
+        Some(Ok(meta)) => {
+            redactor.with_known_versions(&meta.version, meta.loader_version.as_deref())
+        }
+        Some(Err(error)) => {
+            tracing::warn!(%error, "redação sem as versões do pack");
+            redactor.with_known_versions("", None)
+        }
+        None => redactor.with_known_versions("", None),
+    }
 }
 
 /// O que o Warden coletou sozinho, ainda sem redação.
@@ -954,5 +978,50 @@ mod tests {
         ] {
             assert_eq!(serde_json::from_value::<ReportCategory>(text.into()).unwrap(), category);
         }
+    }
+
+    /// pa-14 e pa-15: o relato vai para uma página do GitHub. O endereço depois de "Forge" some, e
+    /// a versão do loader e a do pack ficam.
+    #[tokio::test]
+    async fn relato_esconde_o_endereco_depois_do_loader_e_guarda_as_versoes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::state::tests::test_state(dir.path());
+        let root = dir.path().join("pack");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut manifest = warden_packwiz::PackManifest::new("Vale Sereno", "26.2");
+        manifest.version = "1.2.0.5".into();
+        manifest
+            .versions
+            .get_or_insert_with(Default::default)
+            .insert("neoforge".into(), "26.2.0.88".into());
+        std::fs::write(root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+        let record = warden_project::registry::PackRecord {
+            id: PackId::new(),
+            name: "Vale Sereno".into(),
+            path: root,
+            last_test: None,
+            extra: std::collections::BTreeMap::new(),
+        };
+        let id = record.id;
+        state.packs.insert(record).unwrap();
+        let mut report = input();
+        report.include_log = false;
+        report.description =
+            "Na versão 1.2.0.5, entrei no servidor Forge 203.0.113.7 e travou".into();
+        report.pack_id = Some(id);
+
+        let with_pack = preview_impl(&state, report.clone()).await.unwrap();
+        for text in [&with_pack.body, &with_pack.full_body] {
+            assert!(!text.contains("203.0.113.7"), "{text}");
+            assert!(
+                text.contains("Na versão 1.2.0.5, entrei no servidor Forge <ip> e travou"),
+                "{text}"
+            );
+            assert!(text.contains("NeoForge 26.2.0.88"), "{text}");
+        }
+
+        report.pack_id = None;
+        let without_pack = preview_impl(&state, report).await.unwrap();
+        assert!(!without_pack.body.contains("203.0.113.7"), "{}", without_pack.body);
     }
 }

@@ -32,7 +32,9 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "ai_conversation_send",
-        Rule::NoLock("grava só a conversa, nos dados do Warden"),
+        Rule::NoLock(
+            "grava só a conversa, nos dados do Warden; do pack, só lê o pack.toml, para a redação",
+        ),
     ),
     (
         "ai_conversation_start",

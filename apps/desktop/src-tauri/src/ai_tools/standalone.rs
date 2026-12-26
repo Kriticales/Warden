@@ -407,8 +407,14 @@ impl<'a> StandaloneTools<'a> {
         cancel: CancellationToken,
     ) -> Self {
         Self {
-            inner: PackTools::new(state, PackId::new(), PathBuf::new(), local_log)
-                .with_cancel(cancel),
+            inner: PackTools::with_redactor(
+                state,
+                PackId::new(),
+                PathBuf::new(),
+                local_log,
+                super::redactor_of(state, None),
+            )
+            .with_cancel(cancel),
         }
     }
 

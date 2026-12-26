@@ -2642,3 +2642,151 @@ async fn abrir_a_conversa_funciona_sem_poder_gravar() {
     mode(0o700);
     assert_eq!(view.unwrap().turns[1].question, "O <jogador> trava");
 }
+
+/// O endereço do servidor de alguém, escrito depois do nome do loader.
+pub(in crate::ai_tools) const SERVER_IP: &str = "203.0.113.7";
+/// O que a pessoa escreve com ele, e como sai.
+pub(in crate::ai_tools) const LOADER_QUESTION: &str = "Entro no servidor Forge 203.0.113.7 e trava";
+pub(in crate::ai_tools) const LOADER_CLEAN: &str = "Entro no servidor Forge <ip> e trava";
+
+/// Troca o pack de `setup` por um do NeoForge 26.2.0.88, na versão 1.2.0.5.
+fn write_neoforge_pack(setup: &Setup) {
+    let mut manifest = warden_packwiz::PackManifest::new("Vale D04", "26.2");
+    manifest.version = "1.2.0.5".into();
+    manifest
+        .versions
+        .get_or_insert_with(BTreeMap::new)
+        .insert("neoforge".into(), "26.2.0.88".into());
+    fs::write(setup.root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+}
+
+/// Os textos de todos os itens, um por linha.
+async fn tool_lines(tools: &PackTools<'_>, name: &str, args: Value) -> String {
+    let output = tools.call(name, &args).await.unwrap();
+    let lines: Vec<&str> = output.items.iter().map(|item| item.text.as_str()).collect();
+    lines.join("\n")
+}
+
+/// pa-14: a config, o log e o crash report que o Sculk lê também trazem o endereço de um servidor
+/// depois de "Forge". As versões do NeoForge continuam inteiras, também num log de outra linha.
+#[tokio::test]
+async fn endereco_depois_do_loader_some_do_que_as_ferramentas_leem() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_neoforge_pack(&setup);
+    let config = "motd = \"Servidor Forge 203.0.113.7\"\nnota = \"feito no NeoForge 26.2.0.88\"\n";
+    add_file(&setup.root, "config/servidor.toml", config);
+    let session = crashed_session(&setup.state, setup.pack);
+    let dirs = warden_instance::InstanceDirs::for_pack(&setup.state.paths, setup.pack);
+    let log = "Carregando neoforge-26.1.0.5-universal.jar\n\
+               Usando NeoForge 26.1.0.5\n\
+               Mod X requires neoforge 26.2.0.95 or above\n\
+               Conectado: servidor Forge 203.0.113.7\n";
+    let log_file = dirs.state_dir.join("sessions").join(&session);
+    fs::write(log_file.join("output.log"), log).unwrap();
+    let crash = dirs.game_dir.join("crash-reports");
+    fs::write(crash.join("crash-2026-10-03_21.14.07-server.txt"), log).unwrap();
+    let clean = log.replace(SERVER_IP, "<ip>");
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let read = tool_lines(
+        &tools,
+        "read_config",
+        json!({ "path": "config/servidor.toml" }),
+    )
+    .await;
+    assert_eq!(read, config.replace(SERVER_IP, "<ip>").trim_end());
+    let searched = tool_lines(&tools, "search_configs", json!({ "query": "motd" })).await;
+    assert_eq!(searched, "motd = \"Servidor Forge <ip>\"");
+    let range = json!({ "session_id": session, "from": 1, "to": 4 });
+    let id = json!({ "session_id": session });
+    assert_eq!(
+        tool_lines(&tools, "read_log", range).await,
+        clean.trim_end()
+    );
+    let search = json!({ "session_id": session, "query": "forge" });
+    assert_eq!(
+        tool_lines(&tools, "search_log", search).await,
+        clean.trim_end()
+    );
+    assert_eq!(
+        tool_lines(&tools, "get_crash_report", id).await,
+        clean.trim_end()
+    );
+}
+
+/// pa-14 e pa-15: a nota, o texto do consentimento, as perguntas e os pedidos à IA saem sem o
+/// endereço e com as versões do pack.
+#[tokio::test]
+async fn endereco_depois_do_loader_some_do_que_a_pessoa_escreve() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    write_neoforge_pack(&setup);
+    let request = AiPreviewRequest {
+        symptom: AiSymptom::Other,
+        source: AiSource::PackOnly,
+        note: Some(LOADER_QUESTION.to_owned()),
+        mode: None,
+    };
+    let preview = preview_impl(&setup.state, setup.pack, request)
+        .await
+        .unwrap();
+    for kept in [
+        LOADER_CLEAN,
+        "versão 1.2.0.5",
+        "Minecraft 26.2, neoforge 26.2.0.88",
+    ] {
+        assert!(preview.text.contains(kept), "{kept}: {}", preview.text);
+    }
+    assert_eq!(stored_note(&setup, &preview).await, LOADER_CLEAN);
+
+    let id = answered(&setup, None).await;
+    let question = format!("{LOADER_QUESTION}. Na 1.2.0.5 o neoforge 26.2.0.95 serve?");
+    let clean = question.replace(SERVER_IP, "<ip>");
+    send_impl(&setup.state, setup.pack, &id, &question, None).unwrap();
+    assert!(!saved(&setup, &id).contains(SERVER_IP));
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(last_user_text(sent.last().unwrap()), clean);
+    assert!(!sent.concat().contains(SERVER_IP));
+
+    // Uma pergunta guardada pela versão anterior fica limpa ao abrir.
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    push_question(&mut old, question);
+    old.turns[2].answer = old.turns[1].answer.clone();
+    store.save(&old).unwrap();
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.turns[1].question, clean);
+    assert_eq!(view.turns[2].question, clean);
+    assert!(!saved(&setup, &id).contains(SERVER_IP));
+}
+
+/// pa-14: o caminho da config também tem o endereço. A proposta com o apelido que a ferramenta
+/// mostrou acha o arquivo de verdade: as duas usam a mesma redação.
+#[tokio::test]
+async fn proposta_acha_a_config_com_o_endereco_depois_do_loader_no_caminho() {
+    use warden_ai::proposals::ProposalKind;
+
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_neoforge_pack(&setup);
+    let file = "config/Forge 203.0.113.7/hud.toml";
+    add_file(&setup.root, file, "escala = 2\n");
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let found = tools
+        .call("search_configs", &json!({ "query": "escala" }))
+        .await
+        .unwrap();
+    let id = found.items[0].id.as_str();
+    assert!(!id.contains(SERVER_IP), "{id}");
+    let change = ProposalKind::EditConfig {
+        path: id
+            .trim_start_matches("config:")
+            .trim_end_matches("#L1")
+            .to_owned(),
+        key: vec!["escala".into()],
+        value: "3".into(),
+    };
+    let summary = tools.check_proposal(&change).await.unwrap();
+    assert_eq!(summary.to.as_deref(), Some("3"));
+}
