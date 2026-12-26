@@ -192,9 +192,15 @@ pub(crate) async fn pack_create(
 /// Verifica uma pasta packwiz sem escrever nela.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn pack_import_preview(path: PathBuf) -> Result<ImportPreview, AppError> {
-    ensure_directory(&path)?;
-    warden_project::open::preview(&path).map_err(domain)
+pub(crate) async fn pack_import_preview(path: PathBuf) -> Result<ImportPreview, AppError> {
+    // A pasta pode ser também uma instância, com mundos e bibliotecas: a varredura dela não pode
+    // segurar a thread da interface.
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_directory(&path)?;
+        warden_project::open::preview(&path).map_err(domain)
+    })
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?
 }
 
 /// Abre e registra uma pasta packwiz. `add_controls` aceita os arquivos de controle padrão.
@@ -239,11 +245,16 @@ pub(crate) fn pack_forget(state: State<'_, AppState>, pack_id: PackId) -> Result
 /// Itens que não devem entrar no pack distribuído.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn pack_hygiene_scan(
+pub(crate) async fn pack_hygiene_scan(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<Vec<HygieneFinding>, AppError> {
-    warden_project::hygiene::scan(&registered_path(&state, pack_id)?).map_err(domain)
+    let root = registered_path(&state, pack_id)?;
+    // O cabeçalho pede isto a cada pack aberto, e a varredura passa por todos os arquivos dele.
+    tauri::async_runtime::spawn_blocking(move || warden_project::hygiene::scan(&root))
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?
+        .map_err(domain)
 }
 
 /// Remove os itens escolhidos após criar ponto de segurança.
@@ -701,5 +712,22 @@ mod tests {
             warden_project::open::project_id(&moved).unwrap(),
             Some(id)
         );
+    }
+
+    /// app-pack-6: um comando síncrono do Tauri roda na thread da interface, e estes leem a pasta
+    /// inteira do pack.
+    #[test]
+    fn comandos_pesados_nao_rodam_na_thread_da_interface() {
+        let packs = include_str!("packs.rs");
+        let on_window_thread: Vec<&str> = [
+            (packs, "pack_hygiene_scan"),
+            (packs, "pack_import_preview"),
+            (packs, "pack_relocate"),
+        ]
+        .into_iter()
+        .filter(|(source, name)| !source.contains(&format!("\npub(crate) async fn {name}(")))
+        .map(|(_, name)| name)
+        .collect();
+        assert!(on_window_thread.is_empty(), "{on_window_thread:?}");
     }
 }
