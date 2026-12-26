@@ -1002,9 +1002,37 @@ fn managed_changes(
         .collect())
 }
 
-/// "Descartar": as configs do pack que mudaram na instância voltam à versão do pack no próximo
-/// teste; o resto (arquivos criados pelos mods, mundos) fica como está. Devolve os arquivos
-/// devolvidos ao pack; um arquivo preso por outro programa fica de fora, sem erro.
+/// Arquivos que o jogo criou (ou mudou, sem terem vindo do pack) e que o pack também tem agora, com
+/// outro conteúdo. Os que não vão para o pack ficam com a versão dele ("Manter a do pack"), como
+/// as configs do pack: na instância são desconhecidos, e a próxima cópia do pack perguntaria de
+/// novo o que a pessoa já decidiu.
+fn superseded_by_pack(pack_root: &Path, capture: &Capture, layout: &PackLayout) -> Vec<String> {
+    capture
+        .files
+        .iter()
+        .filter(|file| {
+            file.group == CaptureGroup::Generated
+                && file.pack_path.as_ref() == Some(&file.path)
+                && !layout.preserved.contains(&file.path)
+        })
+        .filter(|file| match read_pack_file(pack_root, &file.path) {
+            Ok(pack) => pack.is_some_and(|pack| Some(sha256_hex(&pack)) != file.after_sha256),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "arquivo do pack não pôde ser comparado com o que o jogo criou"
+                );
+                false
+            }
+        })
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+/// "Descartar": as configs do pack que mudaram na instância (e o arquivo criado pelo jogo que o
+/// pack também tem) voltam à versão do pack no próximo teste; o resto (arquivos criados pelos
+/// mods, mundos) fica como está. Devolve os arquivos devolvidos ao pack; um arquivo preso por
+/// outro programa fica de fora, sem erro.
 ///
 /// Erros: [`CaptureError::NotFound`], [`CaptureError::AlreadyResolved`], disco.
 pub fn discard(
@@ -1013,7 +1041,9 @@ pub fn discard(
     session_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let mut capture = pending_capture(dirs, session_id)?;
-    let changed = managed_changes(dirs, &capture, &pack_layout(pack_root))?;
+    let layout = pack_layout(pack_root);
+    let mut changed = managed_changes(dirs, &capture, &layout)?;
+    changed.extend(superseded_by_pack(pack_root, &capture, &layout));
     let restored = restore_instance(dirs, &changed)?;
     capture.status = CaptureStatus::Discarded;
     save_capture(&dirs.state_dir, &capture)?;
@@ -1233,9 +1263,10 @@ fn instance_bytes(
 }
 
 /// Depois de gravar no pack: marca a captura como resolvida e devolve à versão do pack o que
-/// ficou diferente dele na instância (configs do pack não trazidas e arquivos que passaram a
-/// ser do pack com outro conteúdo), para a próxima cópia não parar pedindo revisão. Devolve os
-/// arquivos devolvidos; um arquivo preso por outro programa fica de fora, sem erro.
+/// ficou diferente dele na instância (configs do pack não trazidas, arquivos que passaram a
+/// ser do pack com outro conteúdo e os criados pelo jogo em que ficou a versão do pack), para a
+/// próxima cópia não parar pedindo revisão. Devolve os arquivos devolvidos; um arquivo preso por
+/// outro programa fica de fora, sem erro.
 ///
 /// Erros: [`CaptureError::NotFound`], [`CaptureError::AlreadyResolved`], disco.
 pub fn finish_apply(
@@ -1249,6 +1280,7 @@ pub fn finish_apply(
     let mut candidates: BTreeSet<String> = managed_changes(dirs, &capture, &layout)?
         .into_iter()
         .collect();
+    candidates.extend(superseded_by_pack(pack_root, &capture, &layout));
     candidates.extend(
         plan.writes
             .keys()
