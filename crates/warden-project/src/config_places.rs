@@ -85,7 +85,8 @@ pub struct PlacedConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigOverview {
-    /// A instância de teste existe (só depois do primeiro teste).
+    /// A pasta da instância de teste existe. Não quer dizer que já houve um teste: "Deixar de ser
+    /// pessoal" pode criá-la antes (ADR-0171).
     pub test_available: bool,
     /// As configs, em ordem de caminho.
     pub files: Vec<PlacedConfig>,

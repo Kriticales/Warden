@@ -391,7 +391,8 @@ export const commands = {
 	configMarkPersonal: (packId: PackId, path: string) => typedError<number, AppError>(__TAURI_INVOKE("config_mark_personal", { packId, path })),
 	/**
 	 *  "Deixar de ser pessoal": `path` volta a ser uma config comum (fica na instância de teste;
-	 *  para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada.
+	 *  para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada; se era o único
+	 *  exemplar, vai antes para a instância (ADR-0171).
 	 */
 	configUnmarkPersonal: (packId: PackId, path: string) => typedError<boolean, AppError>(__TAURI_INVOKE("config_unmark_personal", { packId, path })),
 	/**
@@ -2652,7 +2653,10 @@ export type ConfigOrigin =
 
 /**  A lista juntada da seção Configs. */
 export type ConfigOverview = {
-	/**  A instância de teste existe (só depois do primeiro teste). */
+	/**
+	 *  A pasta da instância de teste existe. Não quer dizer que já houve um teste: "Deixar de ser
+	 *  pessoal" pode criá-la antes (ADR-0171).
+	 */
 	testAvailable: boolean,
 	/**  As configs, em ordem de caminho. */
 	files: PlacedConfig[],
