@@ -221,16 +221,19 @@ fn detect_tools(jars: &[PackJarFile], missing: &[String]) -> ScriptEnv {
     detect(&mods)
 }
 
+/// O pack lido: os jars que estão neste computador e as ferramentas detectadas neles.
+struct PackEnv {
+    pack: PackRead,
+    jars: Vec<PackJarFile>,
+    env: ScriptEnv,
+}
+
 /// Lê o pack e detecta as ferramentas (bloqueante: rodar fora do laço assíncrono).
-fn read_env(
-    paths: &AppPaths,
-    root: &Path,
-    pack_id: PackId,
-) -> Result<(PackRead, ScriptEnv), AppError> {
+fn read_env(paths: &AppPaths, root: &Path, pack_id: PackId) -> Result<PackEnv, AppError> {
     let pack = read_pack(root).map_err(|error| AppError::from_domain(&error))?;
     let jars = pack_jars(paths, root, &pack, pack_id);
     let env = detect_tools(&jars, &missing_mod_jars(&pack, &jars));
-    Ok((pack, env))
+    Ok(PackEnv { pack, jars, env })
 }
 
 /// O jogo do teste deste pack está aberto.
@@ -275,7 +278,7 @@ pub(crate) async fn scripts_info(
     let root = pack_root(&state, pack_id)?;
     let paths = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (_, env) = read_env(&paths, &root, pack_id)?;
+        let PackEnv { env, .. } = read_env(&paths, &root, pack_id)?;
         Ok(ScriptsInfo {
             kubejs_snippets: env.kubejs.as_ref().map(snippets_for).unwrap_or_default(),
             crafttweaker_snippets: env
@@ -306,7 +309,11 @@ pub(crate) async fn ids_impl(state: &AppState, pack_id: PackId) -> Result<Script
     let root = pack_root(state, pack_id)?;
     let paths = state.paths.clone();
     let (mut ids, env) = tauri::async_runtime::spawn_blocking(move || {
-        let (pack, env) = read_env(&paths, &root, pack_id)?;
+        let PackEnv {
+            pack,
+            jars: pack_jars,
+            env,
+        } = read_env(&paths, &root, pack_id)?;
         let mut jars = Vec::new();
         if let Some(path) = minecraft_jar(&paths, &pack) {
             jars.push(ScriptJar {
@@ -315,21 +322,18 @@ pub(crate) async fn ids_impl(state: &AppState, pack_id: PackId) -> Result<Script
                 sha256: None,
             });
         }
-        jars.extend(
-            pack_jars(&paths, &root, &pack, pack_id)
-                .into_iter()
-                .map(|jar| ScriptJar {
-                    source: jar.name,
-                    path: jar.path,
-                    sha256: jar.sha256,
-                }),
-        );
+        jars.extend(pack_jars.into_iter().map(|jar| ScriptJar {
+            source: jar.name,
+            path: jar.path,
+            sha256: jar.sha256,
+        }));
         let cache = IdCache::in_cache_dir(&paths.cache_dir());
         let build = build_ids(&jars, Some(&cache), &Limits::default());
         tracing::debug!(
             jars = build.stats.jars,
             do_cache = build.stats.cache_hits,
             abertos = build.stats.jars_opened,
+            hashes = build.stats.hashes_computed,
             "IDs dos scripts"
         );
         Ok::<_, AppError>((build.ids, env))
@@ -360,7 +364,7 @@ pub(crate) async fn scripts_problems(
     let root = pack_root(&state, pack_id)?;
     let paths = state.paths.clone();
     let (env, mut from_logs) = tauri::async_runtime::spawn_blocking(move || {
-        let (_, env) = read_env(&paths, &root, pack_id)?;
+        let PackEnv { env, .. } = read_env(&paths, &root, pack_id)?;
         Ok::<_, AppError>((env, read_problems(&game_dir(&paths, pack_id))))
     })
     .await
@@ -400,7 +404,7 @@ async fn route_for(
     let has_console = console.is_some();
     let running = game_running(state, pack_id);
     let route = tauri::async_runtime::spawn_blocking(move || {
-        let (_, env) = read_env(&paths, &root, pack_id)?;
+        let PackEnv { env, .. } = read_env(&paths, &root, pack_id)?;
         let game = game_dir(&paths, pack_id);
         let context = ReloadContext {
             game_running: running,
@@ -588,7 +592,7 @@ mod tests {
         )
         .unwrap();
 
-        let (pack, env) = read_env(&state.paths, &root, id).unwrap();
+        let PackEnv { pack, jars, env } = read_env(&state.paths, &root, id).unwrap();
         let kubejs = env.kubejs.clone().unwrap();
         assert_eq!(kubejs.tool, ScriptTool::Kubejs);
         assert_eq!(kubejs.major, Some(6));
@@ -596,7 +600,6 @@ mod tests {
         let snippets = snippets_for(&kubejs);
         assert!(snippets.iter().any(|s| s.body.starts_with("ServerEvents.recipes")));
 
-        let jars = pack_jars(&state.paths, &root, &pack, id);
         assert_eq!(jars.len(), 2);
         let mut script_jars = vec![ScriptJar {
             source: "Minecraft".into(),
@@ -648,7 +651,7 @@ mod tests {
     fn versao_do_kubejs_pelo_nome_do_arquivo_quando_o_descritor_nao_diz() {
         let dir = tempfile::tempdir().unwrap();
         let (state, id, root) = pack_with_local_jars(dir.path(), "${file.jarVersion}");
-        let (_, env) = read_env(&state.paths, &root, id).unwrap();
+        let PackEnv { env, .. } = read_env(&state.paths, &root, id).unwrap();
         assert_eq!(env.kubejs.unwrap().major, Some(6));
     }
 
@@ -707,8 +710,8 @@ mod tests {
                 format!("hash-format = \"sha256\"\n{index}"),
             )
             .unwrap();
-            let (pack, env) = read_env(&state.paths, &root, id).unwrap();
-            assert_eq!(pack_jars(&state.paths, &root, &pack, id).len(), 5);
+            let PackEnv { jars, env, .. } = read_env(&state.paths, &root, id).unwrap();
+            assert_eq!(jars.len(), 5);
             let kubejs = env.kubejs.unwrap();
             assert_eq!(kubejs.major, Some(6), "ordem invertida: {reverse}");
             assert_eq!(kubejs.version.as_deref(), Some("2001.6.5-build.26"));
@@ -741,8 +744,8 @@ mod tests {
             index.push_str(".pw.toml\"\nhash = \"\"\nmetafile = true\n");
         }
         fs::write(root.join("index.toml"), index).unwrap();
-        let (pack, env) = read_env(&state.paths, &root, id).unwrap();
-        assert!(pack_jars(&state.paths, &root, &pack, id).is_empty());
+        let PackEnv { jars, env, .. } = read_env(&state.paths, &root, id).unwrap();
+        assert!(jars.is_empty());
         let kubejs = env.kubejs.unwrap();
         assert_eq!(kubejs.major, Some(6));
         assert_eq!(kubejs.version.as_deref(), Some("2001.6.5-build.26"));
