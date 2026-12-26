@@ -3750,7 +3750,7 @@ export type ExportFormat =
 /**  Arquivo ZIP com a mesma árvore. */
 "zip";
 
-/**  Prévia lida dos mesmos bytes que a exportação vai considerar. */
+/**  Prévia dos mesmos arquivos que a exportação vai considerar. */
 export type ExportPreview = {
 	/**  Arquivos exatos da saída (inclusive manifesto e índice). */
 	files: PreviewFile[],
