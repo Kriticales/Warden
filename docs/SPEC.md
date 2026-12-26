@@ -675,7 +675,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 - **Ver último teste** (resultado, console e o que mudou).
 - **Outros testes:** **Testar como o jogador recebe** (P1); **Testar como servidor…** (P1, T27); **Testar com perfil de desempenho** (P1); **Encontrar o mod culpado…** (P1, T25).
 - **Perfil do teste** (P1): os perfis, com o atual marcado, e **Ajustes do teste neste computador…** (T11).
-- **Instância de teste:** **Abrir pasta da instância de teste**; **Apagar mundos de teste…** (decisão D6); **Recriar instância de teste…**.
+- **Instância de teste:** **Abrir pasta da instância de teste**; **Apagar mundos de teste…** (decisão D6), que lista e apaga os do jogo e o do teste com servidor; **Recriar instância de teste…**.
 
 **Fluxo ao clicar em Testar** (indicador de etapas sempre visível):
 1. **Verificar o pack (rápido):** roda a passagem rápida do diagnóstico pré-teste (T14), que usa o pack e os dados das APIs. Com erros: diálogo listando os erros, com **Corrigir** (quando houver correção automática), **Testar mesmo assim** e **Cancelar**. Só avisos: segue, com os avisos visíveis na aba Diagnóstico.

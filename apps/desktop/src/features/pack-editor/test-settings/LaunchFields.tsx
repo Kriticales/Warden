@@ -66,7 +66,10 @@ export function OnLaunchField({
     : quickPlay === 'tooOld' && minecraft
       ? t('abrir.antigo', { minecraft })
       : t('abrir.desconhecido');
-  const names = worlds.data ?? [];
+  // O mundo do teste com servidor fica fora de `saves/`: o jogo não o acharia.
+  const names = (worlds.data ?? [])
+    .filter((found) => found.origin === 'game')
+    .map((found) => found.name);
   const chosen = value.mode === 'world' ? (value.world ?? LAST_WORLD) : LAST_WORLD;
 
   return (

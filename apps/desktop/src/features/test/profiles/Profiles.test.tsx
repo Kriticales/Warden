@@ -17,7 +17,7 @@ import { renderApp } from '../../../test/render';
 import { makeTestSettingsView } from '../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../pack-editor/testing';
 import { useTestStore } from '../store';
-import { makeGame } from '../test.fixtures';
+import { makeGame, makeTestWorld } from '../test.fixtures';
 import { makeProfile, makeProfilesView, profilesHandlers } from './profiles.fixtures';
 
 afterEach(() => {
@@ -339,7 +339,7 @@ describe('Ao abrir o jogo (CA-T11-05)', () => {
   });
 
   it('pack 1.20.1: escolher o mundo de teste e salvar; sem mundo ainda, diz que abre no menu; axe', async () => {
-    let worlds = ['Mundo de teste', 'Outro'];
+    let worlds = [makeTestWorld('Mundo de teste'), makeTestWorld('Outro')];
     const { backend, user } = await openPack({
       handlers: { instance_worlds_list: () => worlds },
     });
@@ -461,5 +461,26 @@ describe('"Este teste" na tela do teste', () => {
       );
     });
     expect(within(panel).getByText('Memória').nextElementSibling?.textContent).toBe('4 GB');
+  });
+});
+
+describe('"Entrar direto no mundo de teste" e o mundo do teste com servidor', () => {
+  it('oferece só os mundos do jogo: o do servidor não está na pasta que o jogo lê', async () => {
+    const { user } = await openPack({
+      handlers: {
+        instance_worlds_list: () => [
+          makeTestWorld('Mundo do jogo'),
+          makeTestWorld('Mundo do servidor', 'server'),
+        ],
+      },
+    });
+    const dialog = await openSettings(user);
+    await user.click(
+      within(dialog).getByRole('radio', { name: /Entrar direto no mundo de teste/ }),
+    );
+    const select = await within(dialog).findByRole('combobox', { name: 'Mundo de teste' });
+    await within(select).findByRole('option', { name: 'Mundo do jogo' });
+    const options = within(select).getAllByRole<HTMLOptionElement>('option');
+    expect(options.map((option) => option.value)).toEqual(['', 'Mundo do jogo']);
   });
 });

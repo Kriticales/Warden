@@ -1095,11 +1095,15 @@ export const commands = {
 	testArtifactOpen: (packId: PackId, sessionId: string, path: string) => typedError<null, AppError>(__TAURI_INVOKE("test_artifact_open", { packId, sessionId, path })),
 	/**  "Abrir pasta da instância de teste". Erros: `app.TEST_INSTANCE_MISSING`. */
 	instanceRevealFolder: (packId: PackId) => typedError<null, AppError>(__TAURI_INVOKE("instance_reveal_folder", { packId })),
-	/**  Os mundos de teste da instância (pastas de `saves/`), em ordem alfabética. */
-	instanceWorldsList: (packId: PackId) => typedError<string[], AppError>(__TAURI_INVOKE("instance_worlds_list", { packId })),
 	/**
-	 *  "Apagar mundos de teste…" (decisão D6): apaga as pastas de `saves/`. Recusado com o jogo
-	 *  do pack aberto (`app.GAME_ALREADY_RUNNING`). Devolve quantos mundos apagou.
+	 *  Os mundos de teste da instância: os do jogo e depois o do teste com servidor, cada grupo em
+	 *  ordem alfabética.
+	 */
+	instanceWorldsList: (packId: PackId) => typedError<TestWorld[], AppError>(__TAURI_INVOKE("instance_worlds_list", { packId })),
+	/**
+	 *  "Apagar mundos de teste…" (decisão D6): apaga os mundos que o `instance_worlds_list` mostra.
+	 *  Recusado com o jogo ou o servidor local do pack aberto (`app.GAME_ALREADY_RUNNING`). Devolve
+	 *  quantos mundos apagou.
 	 */
 	instanceDeleteWorlds: (packId: PackId) => typedError<number, AppError>(__TAURI_INVOKE("instance_delete_worlds", { packId })),
 	/**
@@ -9673,6 +9677,21 @@ width: number;
 height: number } | 
 /**  Tela cheia (`--fullscreen`). */
 { mode: "fullscreen" };
+
+/**  Um mundo da instância de teste. */
+export type TestWorld = {
+	/**  O nome da pasta; no servidor, pode ser um caminho (`mundos/um`). */
+	name: string,
+	/**  De onde ele veio. */
+	origin: TestWorldOrigin,
+};
+
+/**  De onde veio um mundo de teste. */
+export type TestWorldOrigin = 
+/**  Criado no jogo: uma pasta de `minecraft/saves/`. */
+"game" | 
+/**  Criado no teste com servidor: uma pasta com `level.dat` em `server/`. */
+"server";
 
 /**  Por que o arquivo abre só no editor de texto. */
 export type TextOnlyReason = 

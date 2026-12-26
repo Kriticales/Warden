@@ -202,6 +202,7 @@ export const teste = {
       'Os mundos ficam só na instância de teste deste computador e nunca vão para o pack. Apagar não tem volta.',
     nenhum: 'A instância de teste não tem mundos.',
     lendo: 'Lendo os mundos…',
+    doServidor: '(do teste com servidor)',
     confirmar_one: 'Apagar {{count}} mundo',
     confirmar_other: 'Apagar {{count}} mundos',
     apagando: 'Apagando…',

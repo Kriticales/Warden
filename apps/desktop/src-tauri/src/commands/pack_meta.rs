@@ -295,11 +295,11 @@ fn remove_any(path: &Path) -> io::Result<()> {
     }
 }
 
-fn saves_dir(instance: &Path) -> PathBuf {
+pub(crate) fn saves_dir(instance: &Path) -> PathBuf {
     instance.join("minecraft").join("saves")
 }
 
-fn server_dir(instance: &Path) -> PathBuf {
+pub(crate) fn server_dir(instance: &Path) -> PathBuf {
     instance.join("server")
 }
 
@@ -316,7 +316,7 @@ fn has_test_worlds(instance: &Path) -> bool {
 /// Os mundos na pasta do servidor local: as pastas com `level.dat`, nela ou um nível abaixo (o
 /// `level-name` aceita `mundos/um`). O nome não vem do `server.properties`: ele some ao recriar,
 /// e o pack pode ter trocado o `level-name` depois de o mundo existir.
-fn server_worlds(instance: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn server_worlds(instance: &Path) -> io::Result<Vec<PathBuf>> {
     let is_world = |dir: &PathBuf| dir.join("level.dat").is_file();
     let mut worlds = Vec::new();
     for dir in subdirs(&server_dir(instance))? {
@@ -330,7 +330,7 @@ fn server_worlds(instance: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// As pastas dentro de `dir` (nenhuma se ela não existe), sem seguir links.
-fn subdirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn subdirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
