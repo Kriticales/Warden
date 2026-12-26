@@ -534,7 +534,7 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 
 ### T10 — Atualizações (P0 individual; P1 "Atualizar todos")
 
-**Verificar:** botão na seção Mods e verificação automática ao abrir o pack se a última tiver mais de 24 h (configurável). A verificação automática que falha por causa da rede não vale como feita: reabrir o pack ou voltar à seção Mods tenta de novo depois de 5 minutos e, se nenhuma fonte respondeu, o resultado anterior continua na lista, com a data dele. Modrinth: uma única consulta em lote para o pack inteiro. CurseForge: consulta em lote por projeto. Um único "produtor" calcula o estado de cada item (R4 §2.4); a lista e os contadores leem desse mesmo resultado.
+**Verificar:** botão na seção Mods e verificação automática ao abrir o pack se a última tiver mais de 24 h (configurável). A verificação automática que falha por causa da rede não vale como feita: reabrir o pack ou voltar à seção Mods tenta de novo depois de 5 minutos e, se nenhuma fonte respondeu, o resultado anterior continua na lista, com a data dele. Modrinth: uma única consulta em lote para o pack inteiro. CurseForge: consulta em lote por projeto. As versões do Minecraft que o pack também aceita (`acceptable-game-versions`) valem quando o item não tem versão para a principal. Um único "produtor" calcula o estado de cada item (R4 §2.4); a lista e os contadores leem desse mesmo resultado.
 
 **Estados por item:** Em dia; Atualização disponível (mostra a versão nova); Não verificado (nunca checado); Não foi possível verificar (erro, com motivo); Não se aplica (arquivo local, link direto). Itens fixados (P1) mostram "Fixado" e não entram em "Atualizar todos".
 

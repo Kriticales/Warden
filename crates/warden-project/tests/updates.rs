@@ -25,7 +25,8 @@ use warden_project::ProjectErrorCode as Code;
 use warden_project::create::{CreatePack, create};
 use warden_project::registry::Registry;
 use warden_project::updates::{
-    UpdateChannel, UpdateContext, UpdateReason, UpdateSelection, UpdateStatus, apply, check, plan,
+    ModUpdateReport, UpdateChannel, UpdateContext, UpdateReason, UpdateSelection, UpdateStatus,
+    apply, check, plan,
 };
 use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1437,4 +1438,112 @@ async fn revisao_reconhece_pelo_hash_e_nao_mostra_incompativel_que_o_pack_nao_te
             assert_eq!(by_hash, 0);
         }
     }
+}
+
+/// A `manual_pack` para o Minecraft 1.21.1 que também aceita a 1.21.
+fn pack_accepting_1_21(root: &Path, files: &[(String, String)]) {
+    manual_pack(root, files);
+    let mut manifest = PackManifest::new("Manual", "1.21.1");
+    manifest.set_loader_version(warden_packwiz::Loader::Fabric, "0.16.14");
+    let text = format!(
+        "{}\n[options]\nacceptable-game-versions = [\"1.21\"]\n",
+        manifest.to_toml_string()
+    );
+    write(root, "pack.toml", &text);
+}
+
+#[tokio::test]
+async fn curseforge_versao_aceita_pelo_pack_vale_e_a_principal_vem_antes() {
+    let temp = tempfile::tempdir().unwrap();
+    let files: Vec<(String, String)> = [("a", 100), ("b", 200)]
+        .iter()
+        .map(|(name, project)| {
+            let text = curseforge_metafile(*project, 500).to_toml_string();
+            (format!("mods/{name}.pw.toml"), text)
+        })
+        .collect();
+    pack_accepting_1_21(temp.path(), &files);
+    let index = |minecraft: &str, file: u32| {
+        json!({"gameVersion": minecraft, "fileId": file, "filename": "x.jar", "releaseType": 1,
+               "gameVersionTypeId": 1, "modLoader": 4})
+    };
+    let server = MockServer::start().await;
+    // a: só sai para a 1.21; b: a da 1.21 é mais nova que a da 1.21.1.
+    Mock::given(method("POST"))
+        .and(path("/v1/mods"))
+        .respond_with(json_response(&json!({ "data": [
+            cf_mod(100, &json!([index("1.21", 600)])),
+            cf_mod(200, &json!([index("1.21", 900), index("1.21.1", 700)]))
+        ]})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/mods/files"))
+        .respond_with(json_response(&json!({ "data": [
+            cf_file(600, 100, "a-600.jar", 1, &json!([])),
+            cf_file(700, 200, "b-700.jar", 1, &json!([])),
+            cf_file(900, 200, "b-900.jar", 1, &json!([]))
+        ]})))
+        .mount(&server)
+        .await;
+    let cf = curseforge(&server, Some("chave"));
+    let mr = modrinth(&MockServer::start().await);
+    let report = check(temp.path(), &ctx(&mr, Some(&cf), false), None)
+        .await
+        .unwrap();
+    assert_eq!(offered(&report, "mods/a.pw.toml"), Some("600"));
+    assert_eq!(offered(&report, "mods/b.pw.toml"), Some("700"));
+}
+
+fn offered<'a>(report: &'a ModUpdateReport, path: &str) -> Option<&'a str> {
+    let new = report.item(path)?.new_version.as_ref()?;
+    Some(&new.id)
+}
+
+#[tokio::test]
+async fn modrinth_versao_aceita_pelo_pack_so_e_pedida_para_quem_nao_tem_da_principal() {
+    let temp = tempfile::tempdir().unwrap();
+    pack_accepting_1_21(temp.path(), &modrinth_files(2));
+    let server = MockServer::start().await;
+    let version = |id: &str, n: usize, date: &str| {
+        let project = format!("proj{n:04}");
+        version_json(id, &project, id, "release", date, &hash_of(n + 20_000))
+    };
+    // O mod 0 tem versão para a 1.21.1; o mod 1, só para a 1.21.
+    for (minecraft, body) in [
+        (
+            "1.21.1",
+            json!({ hash_of(0): version("main0000", 0, "2026-02-01T00:00:00Z") }),
+        ),
+        (
+            "1.21",
+            json!({
+                hash_of(0): version("other000", 0, "2026-03-01T00:00:00Z"),
+                hash_of(1): version("other001", 1, "2026-03-01T00:00:00Z")
+            }),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files/update"))
+            .and(body_partial_json(json!({ "game_versions": [minecraft] })))
+            .respond_with(json_response(&body))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    mock_modrinth(&server, 2, |_| false, "release").await;
+    let client = modrinth(&server);
+    let report = check(temp.path(), &ctx(&client, None, false), None)
+        .await
+        .unwrap();
+    assert_eq!(offered(&report, "mods/mod000.pw.toml"), Some("main0000"));
+    assert_eq!(offered(&report, "mods/mod001.pw.toml"), Some("other001"));
+    let requests = server.received_requests().await.unwrap();
+    let hashes: Vec<Value> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/v2/version_files/update")
+        .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap()["hashes"].clone())
+        .collect();
+    assert_eq!(hashes.len(), 2);
+    assert_eq!(hashes[1], json!([hash_of(1)]));
 }

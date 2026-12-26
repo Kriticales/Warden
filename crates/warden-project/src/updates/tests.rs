@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use warden_http::{HttpClient, HttpConfig};
-use warden_packwiz::{IndexEntry, ModOption, PackIndex, PackManifest};
+use warden_packwiz::{IndexEntry, Loader, ModOption, PackIndex, PackManifest};
 use warden_packwiz_cli::RunContext;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};

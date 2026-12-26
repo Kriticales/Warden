@@ -29,7 +29,7 @@ use warden_curseforge::{CurseforgeClient, File as CfFile, HashAlgo, ModLoaderTyp
 use warden_modrinth::{
     HashAlgorithm, ModrinthClient, UpdateFilter, Version, VersionFilter, VersionType,
 };
-use warden_packwiz::{CurseForgeFile, HashFormat, Loader, Metafile, ModrinthFile, Side, read_pack};
+use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, ModrinthFile, Side};
 use warden_packwiz_cli::Packwiz;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
@@ -41,7 +41,7 @@ use crate::inventory::{
     InventoryItem, ItemKind, ItemSource, ItemState, Scan, modrinth_projects, readable_file_version,
     scan,
 };
-use crate::search::SourceId;
+use crate::search::{PackTarget, ProjectKind, SourceId};
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
 
@@ -227,51 +227,6 @@ impl UpdateContext<'_> {
     }
 }
 
-/// Minecraft e loaders do pack, para filtrar as versões (`strict_loaders`, ADR-0061: uma
-/// atualização nunca troca o loader do pack por outro, como NeoForge por Forge na 1.21.1).
-///
-/// Um relatório só vale para o alvo em que foi feito: compare com o do pack de agora.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckTarget {
-    minecraft: String,
-    loaders: Vec<Loader>,
-}
-
-impl CheckTarget {
-    /// Lê o alvo do `pack.toml`. Erro [`Code::InvalidPack`] sem a versão do Minecraft.
-    pub fn read(root: &Path) -> Result<Self> {
-        let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
-        let manifest = &pack.pack.value;
-        let minecraft = manifest
-            .minecraft_version()
-            .ok_or_else(|| {
-                Error::new(
-                    Code::InvalidPack,
-                    "o pack.toml não tem [versions] minecraft",
-                )
-            })?
-            .to_owned();
-        Ok(Self {
-            minecraft,
-            loaders: manifest.strict_loaders(),
-        })
-    }
-
-    fn modrinth_loaders(&self) -> Vec<String> {
-        self.loaders
-            .iter()
-            .map(|loader| loader.key().to_owned())
-            .collect()
-    }
-
-    fn curseforge_loaders(&self) -> Vec<ModLoaderType> {
-        self.loaders
-            .iter()
-            .filter_map(|loader| ModLoaderType::from_loader_name(loader.key()))
-            .collect()
-    }
-}
-
 fn channel_of_modrinth(kind: VersionType) -> UpdateChannel {
     match kind {
         VersionType::Release => UpdateChannel::Release,
@@ -348,7 +303,7 @@ pub async fn check(
 /// O que a verificação precisa do pack, já lido: os itens como estão, sem a resposta das fontes.
 #[derive(Debug)]
 pub struct CheckBase {
-    target: CheckTarget,
+    target: PackTarget,
     items: Vec<UpdateItem>,
     modrinth: Vec<ModrinthJob>,
     curseforge: Vec<CurseforgeJob>,
@@ -357,7 +312,7 @@ pub struct CheckBase {
 impl CheckBase {
     /// O Minecraft e os loaders lidos.
     #[must_use]
-    pub fn target(&self) -> &CheckTarget {
+    pub fn target(&self) -> &PackTarget {
         &self.target
     }
 }
@@ -365,7 +320,7 @@ impl CheckBase {
 /// A leitura de [`check`]: só disco.
 pub fn read_check(root: &Path) -> Result<CheckBase> {
     let scan = readable_scan(root)?;
-    let target = CheckTarget::read(root)?;
+    let target = PackTarget::read(root)?;
     let mut items: Vec<UpdateItem> = Vec::new();
     let mut modrinth_jobs: Vec<ModrinthJob> = Vec::new();
     let mut curseforge_jobs: Vec<CurseforgeJob> = Vec::new();
@@ -445,7 +400,7 @@ pub async fn run_check(
 /// novo ou em outra versão aproveita o relatório `previous`, se ele for da versão de agora (o que
 /// acabou de ser atualizado), e senão fica "Não verificado".
 ///
-/// `report` e `previous` precisam ser do mesmo [`CheckTarget`] que `now`.
+/// `report` e `previous` precisam ser do mesmo [`PackTarget`] que `now`.
 #[must_use]
 pub fn reconcile(
     report: ModUpdateReport,
@@ -557,32 +512,36 @@ fn content_loaders(kind: ItemKind, installed: &[String]) -> Option<Vec<String>> 
         .find(|loaders| !loaders.is_empty())
 }
 
-/// Os filtros do `version_files/update` para os loaders do pack: um por loader, na ordem de
-/// preferência do pack (ADR-0061). Com mais de um (NeoForge 1.20.1 aceita Forge), a mais nova
-/// do loader do pack vence e o outro só vale para os arquivos sem nenhuma versão dele. Com um
-/// loader, um filtro.
-/// Itens que não são mods levam um filtro só, com os seus [`content_loaders`].
+/// Os filtros do `version_files/update`, do preferido para o último. Primeiro os da versão do
+/// Minecraft do pack, um por loader, na ordem de preferência do pack (ADR-0061); depois, os mesmos
+/// para cada outra versão que o pack aceita (`acceptable-game-versions`). O filtro de antes vence:
+/// no NeoForge 1.20.1, que aceita Forge, o Forge só vale para os arquivos sem nenhuma versão
+/// NeoForge. Com um loader e uma versão, um filtro.
+/// Itens que não são mods levam um filtro por versão, com os seus [`content_loaders`].
 fn modrinth_filters(
     ctx: &UpdateContext<'_>,
-    target: &CheckTarget,
+    target: &PackTarget,
     content: Option<&[String]>,
 ) -> Vec<UpdateFilter> {
     let groups: Vec<Vec<String>> = if let Some(loaders) = content {
         vec![loaders.to_vec()]
     } else {
-        let loaders = target.modrinth_loaders();
+        let loaders = target.loader_names(ProjectKind::Mod);
         if loaders.len() > 1 {
             loaders.into_iter().map(|loader| vec![loader]).collect()
         } else {
             vec![loaders]
         }
     };
-    groups
-        .into_iter()
-        .map(|loaders| UpdateFilter {
-            loaders,
-            game_versions: vec![target.minecraft.clone()],
-            version_types: ctx.modrinth_types(),
+    target
+        .game_versions
+        .iter()
+        .flat_map(|minecraft| {
+            groups.iter().map(|loaders| UpdateFilter {
+                loaders: loaders.clone(),
+                game_versions: vec![minecraft.clone()],
+                version_types: ctx.modrinth_types(),
+            })
         })
         .collect()
 }
@@ -619,7 +578,7 @@ async fn newest_by_loader(
 
 async fn check_modrinth(
     ctx: &UpdateContext<'_>,
-    target: &CheckTarget,
+    target: &PackTarget,
     jobs: &[ModrinthJob],
     items: &mut [UpdateItem],
     cancel: Option<&CancellationToken>,
@@ -733,11 +692,12 @@ struct CurseforgeJob {
 }
 
 /// O arquivo mais novo de um projeto da CurseForge para o Minecraft e o loader do pack: o loader
-/// do pack antes dos outros aceitos (NeoForge antes de Forge na 1.20.1, ADR-0061) e, no mesmo
-/// loader, o mais novo.
+/// do pack antes dos outros aceitos (NeoForge antes de Forge na 1.20.1, ADR-0061); no mesmo
+/// loader, a versão do Minecraft do pack antes das outras que ele aceita; e, entre iguais, o mais
+/// novo.
 fn best_curseforge_file(
     ctx: &UpdateContext<'_>,
-    target: &CheckTarget,
+    target: &PackTarget,
     loaders: &[ModLoaderType],
     project: &warden_curseforge::Mod,
 ) -> Option<u64> {
@@ -746,10 +706,16 @@ fn best_curseforge_file(
             .and_then(|loader| loaders.iter().position(|known| *known == loader))
             .unwrap_or(loaders.len())
     };
+    let minecraft_rank = |version: &str| {
+        target
+            .game_versions
+            .iter()
+            .position(|known| known == version)
+    };
     project
         .latest_files_indexes
         .iter()
-        .filter(|index| index.game_version == target.minecraft)
+        .filter(|index| target.game_versions.contains(&index.game_version))
         .filter(|index| {
             index
                 .mod_loader
@@ -759,6 +725,7 @@ fn best_curseforge_file(
         .min_by(|a, b| {
             rank(a.mod_loader)
                 .cmp(&rank(b.mod_loader))
+                .then_with(|| minecraft_rank(&a.game_version).cmp(&minecraft_rank(&b.game_version)))
                 .then_with(|| b.file_id.cmp(&a.file_id))
         })
         .map(|index| index.file_id)
@@ -766,7 +733,7 @@ fn best_curseforge_file(
 
 async fn check_curseforge(
     ctx: &UpdateContext<'_>,
-    target: &CheckTarget,
+    target: &PackTarget,
     jobs: &[CurseforgeJob],
     items: &mut [UpdateItem],
     cancel: Option<&CancellationToken>,
@@ -800,7 +767,7 @@ async fn check_curseforge(
         .into_iter()
         .map(|project| (project.id, project))
         .collect();
-    let loaders = target.curseforge_loaders();
+    let loaders = curseforge_add::loader_types(target, ProjectKind::Mod);
     // Candidato de cada item: o arquivo mais novo para o Minecraft e o loader do pack.
     let mut wanted: Vec<(usize, u64)> = Vec::new();
     for job in jobs {
@@ -1019,7 +986,7 @@ pub async fn plan(
 /// O que a revisão precisa do pack, já lido.
 #[derive(Debug)]
 pub struct PlanBase {
-    target: CheckTarget,
+    target: PackTarget,
     chosen: Vec<Chosen>,
     /// Projetos do pack em cada fonte: ID → nome do item.
     in_pack_modrinth: HashMap<String, String>,
@@ -1031,7 +998,7 @@ pub struct PlanBase {
 /// A leitura de [`plan`], com os erros dela: só disco.
 pub fn read_plan(root: &Path, report: &ModUpdateReport, paths: &[String]) -> Result<PlanBase> {
     let scan = scan(root)?;
-    let target = CheckTarget::read(root)?;
+    let target = PackTarget::read(root)?;
     let chosen = selected(report, &scan.inventory.items, paths)?;
     let in_pack = |source: ItemSource| -> HashMap<String, String> {
         scan.inventory
@@ -1245,7 +1212,7 @@ async fn modrinth_changelog(
     entry: &InventoryItem,
     new_version: &NewVersion,
     version: Option<&Version>,
-    target: &CheckTarget,
+    target: &PackTarget,
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
 ) -> Vec<ChangelogEntry> {
@@ -1273,8 +1240,8 @@ async fn modrinth_changelog(
     let filter = VersionFilter {
         loaders: version
             .and_then(|version| content_loaders(entry.kind, &version.loaders))
-            .unwrap_or_else(|| target.modrinth_loaders()),
-        game_versions: vec![target.minecraft.clone()],
+            .unwrap_or_else(|| target.loader_names(ProjectKind::Mod)),
+        game_versions: target.game_versions.clone(),
         include_changelog: true,
         ..VersionFilter::default()
     };
@@ -1357,7 +1324,7 @@ pub async fn apply(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<AppliedUpdates> {
-    let target = CheckTarget::read(root)?;
+    let target = PackTarget::read(root)?;
     let base = read_updates(root, report, &target, selections)?;
     let ready = fetch_updates(base, ctx, cancel).await?;
     write_updates(root, &ready, safety_author, packwiz, cancel).await
@@ -1366,7 +1333,7 @@ pub async fn apply(
 /// O que o Atualizar leu do pack antes das consultas.
 #[derive(Debug)]
 pub struct UpdatesBase {
-    target: CheckTarget,
+    target: PackTarget,
     chosen: Vec<Chosen>,
 }
 
@@ -1375,14 +1342,14 @@ pub struct UpdatesBase {
 pub fn read_updates(
     root: &Path,
     report: &ModUpdateReport,
-    target: &CheckTarget,
+    target: &PackTarget,
     selections: &[UpdateSelection],
 ) -> Result<UpdatesBase> {
     let scan = readable_scan(root)?;
     let paths: Vec<String> = selections.iter().map(|s| s.path.clone()).collect();
     let chosen = selected(report, &scan.inventory.items, &paths)?;
     check_versions(&chosen, selections)?;
-    if CheckTarget::read(root)? != *target {
+    if PackTarget::read(root)? != *target {
         return Err(Error::new(
             Code::PackChangedExternally,
             "o Minecraft ou o loader do pack mudou depois da verificação",
@@ -1428,7 +1395,7 @@ pub async fn write_updates(
     cancel: &CancellationToken,
 ) -> Result<AppliedUpdates> {
     let scan = readable_scan(root)?;
-    if CheckTarget::read(root)? != ready.base.target {
+    if PackTarget::read(root)? != ready.base.target {
         return Err(changed_meanwhile(
             "o Minecraft ou o loader do pack mudou durante a consulta",
         ));

@@ -23,10 +23,11 @@ use serde::Deserialize;
 use tauri::{AppHandle, State};
 use warden_core::{CancellationToken, PackId};
 use warden_project::ProjectErrorCode;
+use warden_project::search::PackTarget;
 use warden_project::updates::{
-    AppliedUpdates, CheckBase, CheckTarget, ModUpdateReport, UpdateContext, UpdatePlan,
-    UpdateReason, UpdateSelection, UpdateStatus, fetch_updates, read_check, read_plan,
-    read_updates, reconcile, run_check, run_plan, write_updates,
+    AppliedUpdates, CheckBase, ModUpdateReport, UpdateContext, UpdatePlan, UpdateReason,
+    UpdateSelection, UpdateStatus, fetch_updates, read_check, read_plan, read_updates, reconcile,
+    run_check, run_plan, write_updates,
 };
 
 use super::inventory::{curseforge, notify_changed, pack_root, packwiz};
@@ -45,7 +46,7 @@ pub(crate) const APPLY: OperationKind = OperationKind::new("updates.apply");
 struct Cached {
     report: ModUpdateReport,
     /// O Minecraft e os loaders da consulta: o relatório só vale para eles.
-    target: CheckTarget,
+    target: PackTarget,
     /// A última verificação, mesmo a que falhou e deixou aqui o relatório anterior.
     last: LastCheck,
 }
@@ -76,7 +77,7 @@ impl UpdateReports {
     }
 
     /// O último relatório e o alvo com que foi feito.
-    fn checked(&self, pack: PackId) -> Option<(ModUpdateReport, CheckTarget)> {
+    fn checked(&self, pack: PackId) -> Option<(ModUpdateReport, PackTarget)> {
         let reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
         reports
             .get(&pack)
@@ -125,7 +126,7 @@ impl UpdateReports {
     }
 
     /// Esquece o relatório se ele não é do Minecraft e dos loaders de agora (`now`).
-    fn discard_outdated(&self, pack: PackId, now: &CheckTarget) {
+    fn discard_outdated(&self, pack: PackId, now: &PackTarget) {
         let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
         if reports
             .get(&pack)
@@ -413,7 +414,7 @@ pub(crate) async fn apply_impl(
 /// Esquece o relatório guardado se o pack já é de outro Minecraft ou loader. Quem chama segura a
 /// trava do pack. Um `pack.toml` ilegível não diz nada sobre o relatório: ele fica.
 fn discard_outdated(state: &AppState, pack_id: PackId, root: &Path) {
-    if let Ok(now) = CheckTarget::read(root) {
+    if let Ok(now) = PackTarget::read(root) {
         state.update_reports.discard_outdated(pack_id, &now);
     }
 }
@@ -421,7 +422,7 @@ fn discard_outdated(state: &AppState, pack_id: PackId, root: &Path) {
 fn report_for(
     state: &AppState,
     pack_id: PackId,
-) -> Result<(ModUpdateReport, CheckTarget), AppError> {
+) -> Result<(ModUpdateReport, PackTarget), AppError> {
     state.update_reports.checked(pack_id).ok_or_else(|| {
         // Sem verificação feita, não há o que revisar: a interface verifica primeiro.
         AppError::new(ProjectErrorCode::InvalidInput).with_param("field", "report")
