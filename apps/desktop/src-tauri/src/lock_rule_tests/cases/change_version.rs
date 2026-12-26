@@ -18,6 +18,7 @@ use crate::commands::versions_change::{
     change_impl, check_loader_impl, options_impl, plan_impl, set_loader_impl,
 };
 use crate::lock_rule_tests::gate::{Answer, NetGate};
+use crate::lock_rule_tests::support::packwiz;
 use crate::lock_rule_tests::templates::{Failure, no_network, to_the_end, uses_network};
 use crate::state::AppState;
 
@@ -115,6 +116,7 @@ pub(crate) async fn item_version_plan() -> Result<(), Failure> {
 
 pub(crate) async fn item_version_change() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     let command = {
         let state = Arc::clone(&state);
         async move { change_impl(&state, pack, MOD, Some("VERS0000"), "VNOVO000").await }
@@ -124,6 +126,7 @@ pub(crate) async fn item_version_change() -> Result<(), Failure> {
 
 pub(crate) async fn item_version_change_versions() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer(&gate, PROJECTS, &json!([project()]));
     let command = {
         let state = Arc::clone(&state);
@@ -142,6 +145,7 @@ fn saved(state: &AppState, pack: PackId) -> Metafile {
 /// Até o disco, sem nenhum pedido com a escrita na mão.
 pub(crate) async fn item_version_change_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer_all(&gate, || {});
     let command = {
         let state = Arc::clone(&state);
@@ -237,6 +241,7 @@ fn init_history(state: &AppState, pack: PackId) -> PackRepo {
 /// A proposta, da conferência até o disco, com o ponto de segurança.
 pub(crate) async fn apply_change_version_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer_all(&gate, || {});
     save_proposal(&state, pack, change_version());
     let history = init_history(&state, pack);
@@ -312,7 +317,6 @@ mod tests {
     use super::*;
     use crate::commands::inventory::set_side_impl;
     use crate::error::AppError;
-    use crate::lock_rule_tests::support::packwiz;
 
     /// Só para o teste não ficar preso com o defeito.
     const LIMIT: Duration = Duration::from_secs(20);

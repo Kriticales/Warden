@@ -54,15 +54,6 @@ enum Proof {
 
 enum Phase {
     Proven(Case),
-    /// Ainda fora da regra, ou sem o caso que a prova.
-    Pending {
-        phase: &'static str,
-        /// O pacote da onda que resolve: um de [`rules::PACKAGES`].
-        package: &'static str,
-        /// O caso que hoje reprova com a trava presa. `None` só se um teste ainda não consegue
-        /// chamar o comando ou preparar a fase, ou se ela já cumpre a regra e falta o caso.
-        failing: Option<Case>,
-    },
     /// Fase que não dá para apontar para o portão (a rede do motor do jogo). O que foi lido para
     /// saber que a trava está solta.
     ReadOnly(&'static str),
@@ -70,21 +61,18 @@ enum Phase {
 
 type CaseFuture = Pin<Box<dyn Future<Output = Result<(), Failure>> + Send>>;
 
-/// Uma função de [`cases`], com o caminho dela (`graph::xray_mod`).
+/// Uma função de [`cases`], pelo caminho dela (`graph::xray_mod`). Quem a roda é o teste dela.
 #[derive(Clone, Copy)]
-struct Case {
-    name: &'static str,
-    run: fn() -> CaseFuture,
-}
+struct Case(&'static str);
 
-/// `case!(graph::xray_mod)`: o [`Case`] da função `cases::graph::xray_mod`.
+/// `case!(graph::xray_mod)`: o [`Case`] da função `cases::graph::xray_mod`. Não compila se ela
+/// não existe ou não é um caso.
 macro_rules! case {
-    ($file:ident :: $function:ident) => {
-        $crate::lock_rule_tests::Case {
-            name: concat!(stringify!($file), "::", stringify!($function)),
-            run: || Box::pin($crate::lock_rule_tests::cases::$file::$function()),
-        }
-    };
+    ($file:ident :: $function:ident) => {{
+        const _: fn() -> $crate::lock_rule_tests::CaseFuture =
+            || Box::pin($crate::lock_rule_tests::cases::$file::$function());
+        $crate::lock_rule_tests::Case(concat!(stringify!($file), "::", stringify!($function)))
+    }};
 }
 use case;
 
@@ -92,20 +80,18 @@ use case;
 /// comando, `tool:`, `proposal:`, `test_mode:` ou `bisect_goal:` e o nome.
 type Row = (&'static str, Rule);
 
-/// Os casos citados por uma regra, com a situação: `true`, tem de passar; `false`, tem de
-/// reprovar.
-fn cases_of(rule: &Rule) -> Vec<(Case, bool)> {
+/// Os casos citados por uma regra.
+fn cases_of(rule: &Rule) -> Vec<Case> {
     match rule {
         Rule::NoLock(_) => Vec::new(),
         Rule::NoNetwork { proof, .. } => match proof {
-            Proof::Case(case) => vec![(*case, true)],
+            Proof::Case(case) => vec![*case],
             Proof::Reading(_) => Vec::new(),
         },
         Rule::Phases(phases) => phases
             .iter()
             .filter_map(|phase| match phase {
-                Phase::Proven(case) => Some((*case, true)),
-                Phase::Pending { failing, .. } => failing.map(|case| (case, false)),
+                Phase::Proven(case) => Some(*case),
                 Phase::ReadOnly(_) => None,
             })
             .collect(),
@@ -224,25 +210,37 @@ mod tests {
             Rule::Phases(phases) => phases.iter().find_map(|phase| match phase {
                 Phase::Proven(_) => None,
                 Phase::ReadOnly(path) => blank(path, "o caminho lido"),
-                Phase::Pending { phase, package, .. } => {
-                    blank(phase, "o nome da fase").or_else(|| {
-                        (!rules::PACKAGES.contains(package))
-                            .then(|| format!("pendência de um pacote desconhecido, {package:?}"))
-                    })
-                }
             }),
         }
     }
 
-    /// Os casos da tabela com esta situação ([`cases_of`]), uma vez cada um.
-    fn table_cases(passes: bool) -> BTreeMap<&'static str, Case> {
+    /// Os casos da tabela, sem repetir.
+    fn table_cases() -> BTreeSet<&'static str> {
         rules::FILES
             .iter()
             .flat_map(|(_, table)| *table)
             .flat_map(|(_, rule)| cases_of(rule))
-            .filter(|(_, expected)| *expected == passes)
-            .map(|(case, _)| (case.name, case))
+            .map(|case| case.0)
             .collect()
+    }
+
+    /// O arquivo de casos tem um teste que roda esta função e exige que ela passe: a chamada é a
+    /// primeira linha de uma função com `#[tokio::test]`, sem outro atributo que a desligue.
+    fn has_test(source: &str, function: &str) -> bool {
+        let call = format!("super::{function}().await.unwrap();");
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        lines.windows(2).enumerate().any(|(at, pair)| {
+            let attributes: Vec<&str> = lines[..at]
+                .iter()
+                .rev()
+                .take_while(|line| line.starts_with("#[") || line.starts_with("///"))
+                .filter(|line| line.starts_with("#["))
+                .copied()
+                .collect();
+            pair[0].starts_with("async fn ")
+                && pair[1] == call
+                && matches!(attributes[..], [only] if only.starts_with("#[tokio::test"))
+        })
     }
 
     #[test]
@@ -255,64 +253,49 @@ mod tests {
     #[test]
     fn todo_caso_que_prova_tem_o_seu_teste() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lock_rule_tests/cases");
-        let without_test: BTreeSet<&str> = table_cases(true)
-            .into_keys()
+        let without_test: BTreeSet<&str> = table_cases()
+            .into_iter()
             .filter(|name| {
                 let (file, function) = name.split_once("::").unwrap();
                 let source = std::fs::read_to_string(dir.join(format!("{file}.rs"))).unwrap();
-                !source.contains(&format!("super::{function}().await.unwrap();"))
+                !has_test(&source, function)
             })
             .collect();
         assert!(without_test.is_empty(), "sem teste: {without_test:?}");
     }
 
-    /// A catraca: o caso de uma pendência tem de reprovar, e por causa da trava. Quando ele passa
-    /// a pendência acabou, e a linha dela na tabela tem de mudar.
-    ///
-    /// Os casos rodam juntos, porque cada um espera a trava até o limite: num teste só, a espera
-    /// não se soma.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn toda_pendencia_com_caso_ainda_reprova_pela_trava() {
-        let running: Vec<_> = table_cases(false)
-            .into_values()
-            .map(|case| (case.name, tokio::spawn((case.run)())))
-            .collect();
-        let mut wrong = Vec::new();
-        for (name, case) in running {
-            match case.await {
-                Ok(outcome) => wrong.extend(not_pending(name, &outcome)),
-                Err(panic) => wrong.push(format!("{name}: o caso quebrou: {panic}")),
-            }
-        }
-        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
-    }
+    /// Teste desligado, comentado ou que não é teste não prova nada.
+    #[test]
+    fn so_um_teste_que_roda_conta_como_prova() {
+        let source = |attributes: &str, call: &str| {
+            format!("{attributes}\n    async fn caso() {{\n        {call}\n    }}\n")
+        };
+        let call = "super::caso().await.unwrap();";
+        assert!(has_test(&source("    #[tokio::test]", call), "caso"));
+        let threads = "    /// Doc.\n    #[tokio::test(flavor = \"multi_thread\")]";
+        assert!(has_test(&source(threads, call), "caso"));
 
-    /// Por que este resultado não serve para uma pendência.
-    fn not_pending(name: &str, outcome: &Result<(), Failure>) -> Option<String> {
-        match outcome {
-            Err(Failure::LockHeld(_) | Failure::Violation(_)) => None,
-            Ok(()) => Some(format!(
-                "{name}: já passa. Troque a pendência por Phase::Proven e escreva o teste do caso"
-            )),
-            Err(other) => Some(format!(
-                "{name}: reprova por outro motivo, o caso está errado: {other}"
-            )),
+        assert!(!has_test(&source("    #[tokio::test]", call), "outro"));
+        assert!(!has_test(&source("", call), "caso"), "sem o atributo");
+        let comment = format!("// {call}");
+        assert!(!has_test(&source("    #[tokio::test]", &comment), "caso"));
+        for off in ["#[ignore]", "#[ignore = \"lento\"]", "#[cfg(windows)]"] {
+            let attributes = format!("    #[tokio::test]\n    {off}");
+            assert!(!has_test(&source(&attributes, call), "caso"), "{off}");
         }
+        let commented = "    // #[tokio::test]";
+        assert!(!has_test(&source(commented, call), "caso"));
     }
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|&name| name.to_owned()).collect()
     }
 
-    const PENDING: Rule = Rule::Phases(&[Phase::Pending {
-        phase: "consultar",
-        package: "atualizacoes",
-        failing: None,
-    }]);
+    const PHASES: Rule = Rule::Phases(&[Phase::ReadOnly("a trava já foi solta")]);
 
     #[test]
     fn a_tabela_confere_os_dois_sentidos() {
-        let table: &[Row] = &[("a", PENDING), ("inventado", PENDING)];
+        let table: &[Row] = &[("a", PHASES), ("inventado", PHASES)];
         assert_eq!(
             problems(&names(&["a", "b"]), &[("um", table)]),
             [
@@ -324,14 +307,14 @@ mod tests {
 
     #[test]
     fn so_as_fases_se_dividem_entre_arquivos() {
-        let phases: &[Row] = &[("a", PENDING)];
+        let phases: &[Row] = &[("a", PHASES)];
         let no_lock: &[Row] = &[("a", Rule::NoLock("não recebe pack"))];
         assert!(problems(&names(&["a"]), &[("um", phases), ("dois", phases)]).is_empty());
         assert_eq!(
             problems(&names(&["a"]), &[("um", phases), ("dois", no_lock)]),
             ["a: regras que se contradizem em um, dois"]
         );
-        let twice: &[Row] = &[("a", PENDING), ("a", PENDING)];
+        let twice: &[Row] = &[("a", PHASES), ("a", PHASES)];
         assert_eq!(
             problems(&names(&["a"]), &[("um", twice)]),
             ["rules/um.rs: a repetido ou fora da ordem alfabética, depois de a"]
@@ -347,22 +330,7 @@ mod tests {
         assert_eq!(incomplete(&unread).unwrap(), "sem o caminho lido");
         assert_eq!(incomplete(&Rule::NoLock("")).unwrap(), "sem motivo");
         assert_eq!(incomplete(&Rule::Phases(&[])).unwrap(), "sem fases");
-        let unknown = Rule::Phases(&[Phase::Pending {
-            phase: "consultar",
-            package: "outro-pacote",
-            failing: None,
-        }]);
-        let problem = incomplete(&unknown).unwrap();
-        assert!(problem.contains("\"outro-pacote\""), "{problem}");
-    }
-
-    #[test]
-    fn a_catraca_so_aceita_a_reprovacao_pela_trava() {
-        assert!(not_pending("x", &Err(Failure::LockHeld("w".into()))).is_none());
-        assert!(not_pending("x", &Err(Failure::Violation("w".into()))).is_none());
-        let passed = not_pending("x", &Ok(())).unwrap();
-        assert!(passed.contains("já passa"), "{passed}");
-        let other = not_pending("x", &Err(Failure::NotReached("w".into()))).unwrap();
-        assert!(other.contains("outro motivo"), "{other}");
+        let unread = Rule::Phases(&[Phase::ReadOnly("")]);
+        assert_eq!(incomplete(&unread).unwrap(), "sem o caminho lido");
     }
 }

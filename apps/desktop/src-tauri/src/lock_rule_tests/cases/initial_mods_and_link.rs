@@ -17,7 +17,7 @@ use crate::commands::initial_mods::apply_impl;
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::{Answer, NetGate};
-use crate::lock_rule_tests::support::save_curseforge_key;
+use crate::lock_rule_tests::support::{packwiz, save_curseforge_key};
 use crate::lock_rule_tests::templates::{Failure, to_the_end, uses_network};
 use crate::state::AppState;
 
@@ -110,6 +110,7 @@ fn request() -> InitialModsRequest {
 /// O último pedido do plano: a trava solta só no primeiro não basta.
 pub(crate) async fn plan() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = new_pack().await;
+    packwiz(&state);
     answer(&gate, PROJECTS, &projects());
     let command = {
         let state = Arc::clone(&state);
@@ -120,6 +121,7 @@ pub(crate) async fn plan() -> Result<(), Failure> {
 
 pub(crate) async fn versions_to_write() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = new_pack().await;
+    packwiz(&state);
     answer(&gate, PROJECTS, &projects());
     answer(&gate, PROJECT_VERSIONS, &versions());
     let command = {
@@ -132,6 +134,7 @@ pub(crate) async fn versions_to_write() -> Result<(), Failure> {
 /// As duas gravações até o disco, sem nenhum pedido com a escrita na mão.
 pub(crate) async fn apply_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = new_pack().await;
+    packwiz(&state);
     answer_all(&gate, || {});
     let command = {
         let state = Arc::clone(&state);
@@ -173,12 +176,14 @@ pub(crate) async fn resolve_project_link() -> Result<(), Failure> {
 
 pub(crate) async fn resolve_file_link() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = with_key().await;
+    packwiz(&state);
     let command = resolve(&state, pack, format!("{PROJECT_LINK}/files/4712345"));
     uses_network(&state.locks, &gate, pack, SEARCH, command).await
 }
 
 pub(crate) async fn import_link() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = with_key().await;
+    packwiz(&state);
     uses_network(&state.locks, &gate, pack, CF_PROJECT, import(&state, pack)).await
 }
 

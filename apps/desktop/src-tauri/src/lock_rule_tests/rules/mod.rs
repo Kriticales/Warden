@@ -33,19 +33,3 @@ pub(super) const FILES: &[(&str, &[Row])] = &[
     ("test_session", test_session::ROWS),
     ("updates", updates::ROWS),
 ];
-
-/// Os pacotes que ainda têm pendências a resolver.
-pub(super) const PACKAGES: &[&str] = &[
-    "adicionar-mods",
-    "atualizacoes",
-    "casos-do-que-ja-cumpre",
-    "conferir-comandos-sem-rede",
-    "exportacoes-e-prism",
-    "leituras-da-ia",
-    "lista-e-detalhes",
-    "mods-iniciais-e-link",
-    "pacote-de-servidor",
-    "publicacao",
-    "testar-sem-segurar-o-pack",
-    "trocar-versao-e-ia",
-];

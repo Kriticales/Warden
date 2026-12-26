@@ -13,7 +13,7 @@ use crate::commands::updates::tests::{
 };
 use crate::commands::updates::{CheckTrigger, apply_impl, check_impl, plan_impl};
 use crate::lock_rule_tests::gate::Answer;
-use crate::lock_rule_tests::support::save_curseforge_key;
+use crate::lock_rule_tests::support::{packwiz, save_curseforge_key};
 use crate::lock_rule_tests::templates::{Failure, to_the_end, uses_network};
 
 /// O segundo pedido ao Modrinth: a trava solta só no primeiro não basta.
@@ -104,6 +104,7 @@ pub(crate) async fn plan_names() -> Result<(), Failure> {
 
 pub(crate) async fn apply_versions() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     save_report(&state, pack);
     let command = {
         let state = Arc::clone(&state);
@@ -115,6 +116,7 @@ pub(crate) async fn apply_versions() -> Result<(), Failure> {
 /// Até o disco: a versão nova e o que a pessoa mudou no item durante a consulta.
 pub(crate) async fn apply_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     save_report(&state, pack);
     let file = pack_root(&state, pack).unwrap().join(MOD);
     let edited = file.clone();

@@ -1,12 +1,14 @@
 //! Os casos da regra, um arquivo por assunto. Um caso é uma função que devolve
 //! `Result<(), Failure>`; o teste dela só confere o resultado.
 //!
-//! Um caso que ainda reprova não tem teste próprio: a pendência dele na tabela ([`super::rules`])
-//! o roda e exige a reprovação. Quando ele passa a valer, a linha da tabela muda para
-//! `Phase::Proven` e o teste entra no `mod tests` do arquivo.
+//! O teste fica no `mod tests` do arquivo, um `#[tokio::test]` só com esta linha:
+//! `super::funcao().await.unwrap();`. O teste da tabela ([`super::rules`]) confere que ele existe
+//! e não está desligado.
 //!
-//! Os casos das pendências rodam juntos, no mesmo processo: um caso não pode depender de ser o
-//! único. Só existe uma busca do culpado por processo, então uma pendência só pode iniciá-la.
+//! O caso cujo comando usa o packwiz começa por `support::packwiz(&state)`: sem o binário, falha
+//! dizendo como preparar, e não com "não chegou à rede".
+//!
+//! Só existe uma busca do culpado por processo: um teste só pode iniciar uma.
 
 pub(super) mod add_mods;
 pub(super) mod ai_reads;

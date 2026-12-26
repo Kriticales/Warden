@@ -19,6 +19,7 @@ use crate::ai_tools::proposals::{apply, review};
 use crate::commands::add::{apply_impl, plan_impl};
 use crate::commands::inventory::pack_root;
 use crate::lock_rule_tests::gate::{Answer, NetGate};
+use crate::lock_rule_tests::support::packwiz;
 use crate::lock_rule_tests::templates::{Failure, to_the_end, uses_network};
 use crate::state::AppState;
 
@@ -115,6 +116,7 @@ pub(crate) async fn add_plan() -> Result<(), Failure> {
 
 pub(crate) async fn add_apply() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     let command = {
         let state = Arc::clone(&state);
         async move { apply_impl(&state, pack, &request()).await }
@@ -124,6 +126,7 @@ pub(crate) async fn add_apply() -> Result<(), Failure> {
 
 pub(crate) async fn add_apply_versions() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer(&gate, PROJECTS, &projects());
     let command = {
         let state = Arc::clone(&state);
@@ -143,6 +146,7 @@ fn assert_written(state: &AppState, pack: PackId) {
 /// Até o disco, sem nenhum pedido com a escrita na mão.
 pub(crate) async fn add_apply_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer_all(&gate, || {});
     let command = {
         let state = Arc::clone(&state);
@@ -169,6 +173,7 @@ fn init_history(root: &Path) -> PackRepo {
 /// A proposta, da conferência até o disco, com o ponto de segurança.
 pub(crate) async fn apply_add_mod_to_the_end() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
+    packwiz(&state);
     answer_all(&gate, || {});
     save_proposal(&state, pack, add_mod());
     let history = init_history(&pack_root(&state, pack).unwrap());
