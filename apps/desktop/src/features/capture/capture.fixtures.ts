@@ -59,6 +59,7 @@ export function makeCapture(overrides: Partial<CaptureView> = {}): CaptureView {
     status: { kind: 'pending' },
     needsReview: true,
     reformatted: 2,
+    unreadable: [],
     files: [
       fileView(),
       OPTIONS,

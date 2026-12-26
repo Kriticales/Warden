@@ -14,6 +14,12 @@ export const captura = {
     '{{count}} arquivo só foi reformatado pelo jogo (mesmos valores) e não aparece.',
   reformatados_other:
     '{{count}} arquivos só foram reformatados pelo jogo (mesmos valores) e não aparecem.',
+  ilegiveis_one:
+    '{{count}} arquivo pode ter mudado, mas não pôde ser lido quando o jogo fechou: {{arquivos}}. Um antivírus ou outro programa podia estar usando o arquivo. O Warden não mexeu nele: confira-o na pasta da instância de teste.',
+  ilegiveis_other:
+    '{{count}} arquivos podem ter mudado, mas não puderam ser lidos quando o jogo fechou: {{arquivos}}. Um antivírus ou outro programa podia estar usando os arquivos. O Warden não mexeu neles: confira-os na pasta da instância de teste.',
+  ilegiveisMais_one: ' e mais {{count}}',
+  ilegiveisMais_other: ' e mais {{count}}',
   trazidas_one: 'Mudanças deste teste revisadas: {{count}} mudança foi trazida para o pack.',
   trazidas_other: 'Mudanças deste teste revisadas: {{count}} mudanças foram trazidas para o pack.',
   descartadas:

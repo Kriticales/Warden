@@ -278,6 +278,8 @@ export const commands = {
 	needsReview: boolean,
 	/**  Quantos arquivos o jogo só reformatou. */
 	reformatted: number,
+	/**  Arquivos que não puderam ser lidos quando o jogo fechou e ficaram fora de `files`. */
+	unreadable: string[],
 	/**  As mudanças. */
 	files: CaptureFileView[],
 } | null, AppError>(__TAURI_INVOKE("capture_get", { packId })),
@@ -2272,6 +2274,8 @@ export type CaptureView = {
 	needsReview: boolean,
 	/**  Quantos arquivos o jogo só reformatou. */
 	reformatted: number,
+	/**  Arquivos que não puderam ser lidos quando o jogo fechou e ficaram fora de `files`. */
+	unreadable: string[],
 	/**  As mudanças. */
 	files: CaptureFileView[],
 };

@@ -10,7 +10,8 @@
 //! 3. Cada mudança cai num grupo ([`CaptureGroup`]): configs do pack, `options.txt` por chave
 //!    (sem as voláteis, [`VOLATILE_OPTIONS`]; só quando não é pessoal, ADR-0067), arquivos
 //!    criados pelos mods, configs de mundo, mods colocados à mão, resource packs e shaders,
-//!    datapacks. As configs pessoais nunca aparecem ([`capture_after_exit_with`]).
+//!    datapacks. As configs pessoais nunca aparecem ([`capture_after_exit_with`]). O arquivo que
+//!    não pôde ser lido fica de fora, com o caminho em [`Capture::unreadable`].
 //! 4. Uma config do pack que o jogo só reformatou (ou um `options.txt` do pack em que só
 //!    mudaram chaves voláteis) volta à versão do pack na hora: a próxima cópia do pack não
 //!    para pedindo revisão por causa disso.
@@ -26,10 +27,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use warden_configs::{SemanticChange, compare};
-use warden_core::{atomic_write, remove_file_with_retry, resolve_inside};
+use warden_core::{atomic_write, is_windows_sharing_error, remove_file_with_retry, resolve_inside};
 use warden_packwiz::clean_path;
 
 use crate::baseline::{
@@ -66,6 +68,23 @@ pub const VOLATILE_OPTIONS: [&str; 12] = [
 
 /// O `options.txt` da raiz.
 pub(crate) const OPTIONS_FILE: &str = "options.txt";
+
+/// Esperas entre as releituras dos arquivos presos por outro programa quando o jogo fecha. Cada
+/// espera serve a todos os presos juntos, não a um só. No máximo [`READ_RETRY_LIMIT`] ao todo.
+const READ_RETRY_DELAYS: [Duration; 7] = [
+    Duration::from_millis(20),
+    Duration::from_millis(40),
+    Duration::from_millis(80),
+    Duration::from_millis(160),
+    Duration::from_millis(300),
+    Duration::from_millis(600),
+    Duration::from_millis(600),
+];
+
+/// Quanto as releituras (esperas e leituras) podem durar ao todo, para todos os arquivos juntos.
+/// Elas rodam com a trava de leitura do pack, e "Fechar o Warden" espera o fim do teste por
+/// poucos segundos.
+const READ_RETRY_LIMIT: Duration = Duration::from_secs(2);
 
 /// Grupo de uma mudança (SPEC T15, "Grupos").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -188,6 +207,12 @@ pub struct Capture {
     pub files: Vec<CapturedFile>,
     /// Quantos arquivos o jogo só reformatou (não aparecem).
     pub reformatted: u32,
+    /// Arquivos com tamanho ou data diferentes que não puderam ser lidos (presos por outro
+    /// programa, sem permissão), em ordem de caminho. Ficam fora de `files`: ninguém sabe o que
+    /// mudou neles, e "Trazer" e "Descartar" não mexem neles. As capturas gravadas até a 1.1.3 não
+    /// têm o campo.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
     /// Situação.
     pub status: CaptureStatus,
 }
@@ -304,40 +329,144 @@ struct Now {
     stored: bool,
 }
 
+/// O resultado de uma leitura.
+enum Reading {
+    /// Lido.
+    Read(Now),
+    /// Sumiu depois da varredura.
+    Gone,
+    /// Outro programa o segura (Windows): pode soltar daqui a pouco.
+    Busy(io::Error),
+    /// Não dá para ler (sem permissão, erro do disco).
+    Unreadable(io::Error),
+}
+
+impl Reading {
+    fn failed(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::NotFound {
+            Self::Gone
+        } else if is_windows_sharing_error(&error) {
+            Self::Busy(error)
+        } else {
+            Self::Unreadable(error)
+        }
+    }
+}
+
+/// Os arquivos com tamanho ou data diferentes, depois de lidos (os que sumiram não aparecem).
+#[derive(Default)]
+struct Readings {
+    read: BTreeMap<String, Now>,
+    /// Em ordem de caminho.
+    unreadable: BTreeSet<String>,
+}
+
+impl Readings {
+    fn give_up(&mut self, path: String, error: &io::Error) {
+        tracing::warn!(
+            %error,
+            arquivo = %instance_path(&path),
+            "arquivo não pôde ser lido no fim do teste; fica fora da lista do que mudou"
+        );
+        self.unreadable.insert(path);
+    }
+}
+
+/// Lê cada arquivo (caminho → tamanho) uma vez e relê só os presos, em rodadas
+/// ([`READ_RETRY_DELAYS`]), até [`READ_RETRY_LIMIT`]. O relógio (`elapsed`) e a espera são
+/// trocáveis, para os testes.
+///
+/// Erros: os de `read` (gravar no depósito de conteúdos). Não conseguir ler não é erro.
+fn read_with_retry(
+    files: BTreeMap<String, u64>,
+    mut read: impl FnMut(&str, u64) -> Result<Reading, Error>,
+    elapsed: impl Fn() -> Duration,
+    mut sleep: impl FnMut(Duration),
+) -> Result<Readings, Error> {
+    let mut readings = Readings::default();
+    let mut busy = Vec::new();
+    for (path, size) in files {
+        match read(&path, size)? {
+            Reading::Read(now) => {
+                readings.read.insert(path, now);
+            }
+            Reading::Gone => {}
+            Reading::Busy(error) => busy.push((path, size, error)),
+            Reading::Unreadable(error) => readings.give_up(path, &error),
+        }
+    }
+    let started = elapsed();
+    let spent = || elapsed().saturating_sub(started);
+    for delay in READ_RETRY_DELAYS {
+        if busy.is_empty() || spent() + delay > READ_RETRY_LIMIT {
+            break;
+        }
+        sleep(delay);
+        for (path, size, error) in std::mem::take(&mut busy) {
+            if spent() > READ_RETRY_LIMIT {
+                busy.push((path, size, error));
+                continue;
+            }
+            match read(&path, size)? {
+                Reading::Read(now) => {
+                    readings.read.insert(path, now);
+                }
+                Reading::Gone => {}
+                Reading::Busy(error) => busy.push((path, size, error)),
+                Reading::Unreadable(error) => readings.give_up(path, &error),
+            }
+        }
+    }
+    for (path, _, error) in busy {
+        readings.give_up(path, &error);
+    }
+    Ok(readings)
+}
+
 /// O que mudou: caminho → estado no início (`None`: novo) e agora (`None`: sumiu).
 type Changed<'a> = BTreeMap<String, (Option<&'a FileState>, Option<Now>)>;
 
 /// Os arquivos que mudaram desde a linha de base: tamanho e data diferentes, confirmados pelo
-/// SHA-256; mais os que sumiram.
+/// SHA-256; mais os que sumiram. À parte, os que não puderam ser lidos. As configs pessoais
+/// (`personal`) nem são lidas.
 fn changed_files<'a>(
     dirs: &InstanceDirs,
     baseline: &'a Baseline,
     blobs: &BlobStore,
-) -> Result<Changed<'a>, Error> {
+    personal: &BTreeSet<String>,
+) -> Result<(Changed<'a>, Vec<String>), Error> {
     let seen = scan(&dirs.game_dir, CaptureIgnore::builtin())?;
+    let suspects = seen
+        .iter()
+        .filter(|(path, now)| {
+            !personal.contains(*path)
+                && baseline.files.get(*path).is_none_or(|before| {
+                    before.size != now.size || before.modified_ns != now.modified_ns
+                })
+        })
+        .map(|(path, now)| (path.clone(), now.size))
+        .collect();
+    let clock = Instant::now();
+    let Readings { read, unreadable } = read_with_retry(
+        suspects,
+        |path, size| read_now(dirs, blobs, path, size),
+        || clock.elapsed(),
+        std::thread::sleep,
+    )?;
     let mut changed = Changed::new();
-    for (path, now) in &seen {
-        let before = baseline.files.get(path);
-        if let Some(before) = before
-            && before.size == now.size
-            && before.modified_ns == now.modified_ns
-        {
-            continue;
-        }
-        let Some(current) = read_now(dirs, blobs, path, now.size)? else {
-            continue;
-        };
+    for (path, current) in read {
+        let before = baseline.files.get(&path);
         if before.is_some_and(|before| before.sha256 == current.sha256) {
             continue;
         }
-        changed.insert(path.clone(), (before, Some(current)));
+        changed.insert(path, (before, Some(current)));
     }
     for (path, before) in &baseline.files {
         if !seen.contains_key(path) {
             changed.insert(path.clone(), (Some(before), None));
         }
     }
-    Ok(changed)
+    Ok((changed, unreadable.into_iter().collect()))
 }
 
 /// Monta a lista da captura, arquivo por arquivo.
@@ -527,7 +656,8 @@ impl Collector<'_> {
 
 /// Compara a instância com a linha de base depois que o jogo fechou, grava a captura e devolve
 /// à versão do pack as configs do pack que só foram reformatadas. Sem linha de base (o jogo não
-/// chegou a abrir), `None`.
+/// chegou a abrir), `None`. O arquivo que não pôde ser lido fica em [`Capture::unreadable`], sem
+/// erro.
 ///
 /// Erros: disco.
 pub fn capture_after_exit(
@@ -550,7 +680,7 @@ pub fn capture_after_exit_with(
         return Ok(None);
     };
     let blobs = BlobStore::of(&dirs.state_dir);
-    let changed = changed_files(dirs, &baseline, &blobs)?;
+    let (changed, unreadable) = changed_files(dirs, &baseline, &blobs, personal)?;
     let mut collector = Collector {
         baseline: &baseline,
         manifest: Manifest::load(&dirs.state_dir)?,
@@ -582,6 +712,7 @@ pub fn capture_after_exit_with(
         finished_at_ms: now_ms(),
         files,
         reformatted,
+        unreadable,
         status: CaptureStatus::Pending,
     };
     // A lista do que mudou vem antes: devolver as reformatadas é só uma limpeza.
@@ -590,35 +721,35 @@ pub fn capture_after_exit_with(
     Ok(Some(CaptureOutcome { capture, restored }))
 }
 
-/// Lê o arquivo agora: SHA-256 e, se for texto de config, o conteúdo no depósito. `None` se
-/// sumiu no meio.
+/// Lê o arquivo agora: SHA-256 e, se for texto de config, o conteúdo no depósito.
+///
+/// Erros: gravar no depósito.
 fn read_now(
     dirs: &InstanceDirs,
     blobs: &BlobStore,
     path: &str,
     size: u64,
-) -> Result<Option<Now>, Error> {
+) -> Result<Reading, Error> {
     let full = dirs.game_dir.join(path);
     if keeps_text(path) && size <= MAX_TEXT_BYTES {
         let bytes = match fs::read(&full) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(Error::io("ler", instance_path(path), error)),
+            Err(error) => return Ok(Reading::failed(error)),
         };
         let sha256 = blobs.put(&bytes)?;
-        return Ok(Some(Now {
+        return Ok(Reading::Read(Now {
             size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
             sha256,
             stored: true,
         }));
     }
     match hash_file(&full, path) {
-        Ok(sha256) => Ok(Some(Now {
+        Ok(sha256) => Ok(Reading::Read(Now {
             size,
             sha256,
             stored: false,
         })),
-        Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(Error::Io { source, .. }) => Ok(Reading::failed(source)),
         Err(error) => Err(error),
     }
 }
@@ -1122,6 +1253,8 @@ pub fn finish_apply(
         plan.writes
             .keys()
             .filter(|path| !layout.preserved.contains(*path))
+            // Ninguém viu o que mudou neles: a próxima cópia do pack pergunta.
+            .filter(|path| !capture.unreadable.contains(*path))
             .cloned(),
     );
     // O pack já foi gravado: daqui em diante, um arquivo que não dá para ler ou apagar fica como
@@ -1160,6 +1293,8 @@ pub fn finish_apply(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     #[test]
@@ -1254,5 +1389,85 @@ mod tests {
         let folder = folder_item("resourcepacks/Faithful/pack.mcmeta").unwrap();
         assert_eq!(folder.path, "resourcepacks/Faithful");
         assert!(folder_item("config/a.toml").is_none());
+    }
+
+    fn in_use() -> Reading {
+        Reading::Busy(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    fn read_ok(size: u64) -> Reading {
+        Reading::Read(Now {
+            size,
+            sha256: "aa".into(),
+            stored: false,
+        })
+    }
+
+    fn many(count: u64) -> BTreeMap<String, u64> {
+        (0..count)
+            .map(|n| (format!("config/{n:02}.toml"), n))
+            .collect()
+    }
+
+    /// pa-25: 50 arquivos presos esperam juntos, não um depois do outro: as releituras seguram a
+    /// trava do pack e atrasam o fim do teste.
+    #[test]
+    fn muitos_arquivos_presos_nao_passam_do_limite_das_releituras() {
+        // Leitura que falha na hora, e que demora a falhar (um antivírus que segura a abertura).
+        for cost in [Duration::ZERO, Duration::from_millis(30)] {
+            let clock = Cell::new(Duration::ZERO);
+            let mut reads = BTreeMap::<String, u32>::new();
+            let readings = read_with_retry(
+                many(50),
+                |path, _| {
+                    clock.set(clock.get() + cost);
+                    *reads.entry(path.to_owned()).or_default() += 1;
+                    Ok(in_use())
+                },
+                || clock.get(),
+                |delay| clock.set(clock.get() + delay),
+            )
+            .unwrap();
+            assert_eq!(readings.unreadable.len(), 50);
+            assert!(readings.read.is_empty());
+            // A primeira leitura de cada um não conta; depois do limite, só termina a que começou.
+            let retried = clock.get().checked_sub(cost * 50).unwrap();
+            assert!(retried <= READ_RETRY_LIMIT + cost, "{retried:?}");
+            assert!(retried <= Duration::from_secs(3), "{retried:?}");
+            assert!(reads.values().all(|&reads| reads >= 1));
+        }
+    }
+
+    /// pa-25: o preso por instantes entra na lista; o que não é caso de esperar não é relido.
+    #[test]
+    fn so_o_arquivo_preso_e_relido() {
+        let clock = Cell::new(Duration::ZERO);
+        let mut reads = Vec::new();
+        let readings = read_with_retry(
+            many(4),
+            |path, size| {
+                reads.push(size);
+                let again = reads.iter().filter(|&&read| read == size).count() > 1;
+                Ok(match path {
+                    "config/01.toml" if !again => in_use(),
+                    "config/00.toml" | "config/01.toml" => read_ok(size),
+                    "config/02.toml" => Reading::Gone,
+                    _ => Reading::Unreadable(io::Error::from(io::ErrorKind::PermissionDenied)),
+                })
+            },
+            || clock.get(),
+            |delay| clock.set(clock.get() + delay),
+        )
+        .unwrap();
+        assert_eq!(reads, [0, 1, 2, 3, 1]);
+        assert_eq!(
+            readings.read.keys().collect::<Vec<_>>(),
+            ["config/00.toml", "config/01.toml"]
+        );
+        assert_eq!(
+            readings.unreadable,
+            BTreeSet::from(["config/03.toml".into()])
+        );
+        assert_eq!(clock.get(), READ_RETRY_DELAYS[0]);
     }
 }
