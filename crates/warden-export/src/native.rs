@@ -445,7 +445,9 @@ pub(crate) async fn prepare_stage(
     verify_refresh(&original, &refreshed)?;
     let before = snapshot(stage.path(), |_| true).map_err(err)?;
     packwiz
-        .refresh(stage.path(), false, RunContext::new(cancel))
+        // Com `--build` de novo: sem ele, um pack com `no-internal-hashes` perderia os hashes que
+        // a primeira passada preencheu.
+        .refresh(stage.path(), true, RunContext::new(cancel))
         .await
         .map_err(err)?;
     let after = snapshot(stage.path(), |_| true).map_err(err)?;
