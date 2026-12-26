@@ -14,7 +14,7 @@ export const exportErrors: Record<ExportErrorCode, string> = {
   LINK_IN_PACK:
     'O pack tem um atalho de pasta ou arquivo (link simbólico ou junção) em {{path}}, que o Warden não segue. Troque o atalho pelos arquivos de verdade, ou tire-o do pack, e tente de novo. Nada foi gravado.',
   PACK_OUT_OF_DATE:
-    'O índice do pack não confere com os arquivos da pasta: algo mudou fora do Warden. Em Mods, confira os arquivos fora do índice (Incluir no pack) e exporte de novo. Nada foi gravado.',
+    'O índice do pack não confere com os arquivos da pasta: algo mudou fora do Warden. Se um arquivo sumiu, os detalhes técnicos dizem qual: devolva-o à pasta ou faça qualquer alteração no pack pelo Warden, que atualiza o índice. Se há arquivos novos, confira em Mods os que estão fora do índice (Incluir no pack). Depois, exporte de novo. Nada foi gravado.',
   EXCLUDE_NEEDS_MANUAL_RULE:
     'Este nome tem colchetes, que o .packwizignore lê como padrão. Para excluir este arquivo, acrescente a regra à mão no .packwizignore do pack.',
   VERSION_REQUIRED:

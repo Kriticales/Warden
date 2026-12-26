@@ -970,6 +970,8 @@ O GitHub distribui o pack: os jogadores apontam o packwiz-installer-bootstrap pa
 
 Link simbólico ou junção num arquivo do índice ou em `server-overrides/` não é seguido nem ignorado: a prévia, a análise e a exportação param com `LINK_IN_PACK` e o caminho do link em `path`.
 
+Arquivo do índice que não existe mais na pasta do pack (apagado fora do Warden) para a prévia, a análise e a exportação do estado atual com `PACK_OUT_OF_DATE` e o caminho em `file`; é o mesmo código, sem `file`, de quando o passo 3 acha diferença.
+
 Na instância do Prism, no `.mrpack` e no zip da CurseForge, só a cópia do passo 2 e o `refresh` do passo 3 precisam da trava do pack (`stage_prism` e `stage_format`; nas análises, `read_source`). As consultas às lojas, os downloads e a gravação no destino (`finish_*`, `analyze_*_files`) usam só o que foi lido: editar o pack nesse meio-tempo não muda o arquivo (§15).
 
 O validador de `.mrpack` (E-02) aceita `env: "unknown"` e outros valores fora da especificação **na leitura** (a importação, §12.2, os encontra em arquivos reais) e **nunca** os gera.

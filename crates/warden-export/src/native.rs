@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -154,39 +154,82 @@ impl SourceReader {
     }
 
     pub(crate) fn read(&self, relative: &str) -> Result<Vec<u8>> {
+        self.find(relative)?
+            .ok_or_else(|| Error::internal(format!("arquivo ausente: {relative}")))
+    }
+
+    /// Como [`Self::read`]; `None` se o arquivo não existe na origem.
+    fn find(&self, relative: &str) -> Result<Option<Vec<u8>>> {
         check_relative_path(relative).map_err(err)?;
         match self {
-            Self::Current(root) => {
-                // Antes do `resolve_inside`, que já recusa o link quebrado ou que sai do pack, mas
-                // sem dizer que é um link.
-                let mut component = String::with_capacity(relative.len());
-                for segment in relative.split('/') {
-                    if !component.is_empty() {
-                        component.push('/');
-                    }
-                    component.push_str(segment);
-                    if fs::symlink_metadata(root.join(&component))
-                        .map_err(err)?
-                        .file_type()
-                        .is_symlink()
-                    {
-                        return Err(link_in_pack(&component));
-                    }
-                }
-                let path = resolve_inside(root, relative).map_err(err)?;
-                let metadata = fs::symlink_metadata(&path).map_err(err)?;
-                if !metadata.is_file() || metadata.file_type().is_symlink() {
-                    return Err(Error::internal(format!(
-                        "arquivo não é regular: {relative}"
-                    )));
-                }
-                fs::read(path).map_err(err)
-            }
-            Self::Saved { repo, snapshot } => repo
-                .read_file_at(snapshot, relative)
-                .map_err(err)?
-                .ok_or_else(|| Error::internal(format!("arquivo ausente na versão: {relative}"))),
+            Self::Current(root) => match regular_file(root, relative)? {
+                Some((path, _)) => if_present(fs::read(path), relative),
+                None => Ok(None),
+            },
+            Self::Saved { repo, snapshot } => repo.read_file_at(snapshot, relative).map_err(err),
         }
+    }
+
+    /// Recusa do arquivo do índice que não existe na origem. Na pasta do pack, ele foi apagado
+    /// fora do Warden, e a pessoa resolve; numa versão salva, não deveria acontecer.
+    fn missing_from_index(&self, relative: &str) -> Error {
+        match self {
+            Self::Current(_) => Error::new(
+                ExportErrorCode::PackOutOfDate,
+                format!("arquivo do índice ausente na pasta: {relative}"),
+            )
+            .with_param("file", relative),
+            Self::Saved { .. } => Error::internal(format!("arquivo ausente na versão: {relative}")),
+        }
+    }
+}
+
+/// O caminho completo e os metadados de um arquivo comum da pasta do pack; `None` se ele não
+/// existe. Link simbólico no caminho é recusado.
+fn regular_file(root: &Path, relative: &str) -> Result<Option<(PathBuf, fs::Metadata)>> {
+    // Antes do `resolve_inside`, que já recusa o link quebrado ou que sai do pack, mas sem dizer
+    // que é um link.
+    let mut component = String::with_capacity(relative.len());
+    for segment in relative.split('/') {
+        if !component.is_empty() {
+            component.push('/');
+        }
+        component.push_str(segment);
+        let metadata = if_present(fs::symlink_metadata(root.join(&component)), &component)?;
+        match metadata {
+            Some(metadata) if metadata.file_type().is_symlink() => {
+                return Err(link_in_pack(&component));
+            }
+            Some(_) => {}
+            None => return Ok(None),
+        }
+    }
+    let path = resolve_inside(root, relative).map_err(err)?;
+    let Some(metadata) = if_present(fs::symlink_metadata(&path), relative)? else {
+        return Ok(None);
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(Error::internal(format!(
+            "arquivo não é regular: {relative}"
+        )));
+    }
+    Ok(Some((path, metadata)))
+}
+
+/// O resultado de uma leitura do disco, com `None` no lugar de "não existe" (inclusive quando uma
+/// pasta do caminho virou arquivo) e com o caminho nos outros erros.
+fn if_present<T>(read: io::Result<T>, relative: &str) -> Result<Option<T>> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(Error::internal(format!("ler {relative}: {error}"))),
     }
 }
 
@@ -245,9 +288,10 @@ pub(crate) fn indexed_files(reader: &SourceReader) -> Result<BTreeMap<String, Ve
                 entry.file
             )));
         }
-        files
-            .entry(entry.file.clone())
-            .or_insert(reader.read(&entry.file)?);
+        let bytes = reader
+            .find(&entry.file)?
+            .ok_or_else(|| reader.missing_from_index(&entry.file))?;
+        files.insert(entry.file, bytes);
     }
     Ok(files)
 }
@@ -946,5 +990,51 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Apagar pelo Explorador um arquivo do índice é "índice desatualizado", com o nome dele.
+    #[test]
+    fn arquivo_do_indice_apagado_fora_do_warden_diz_qual_sumiu() {
+        use warden_core::DomainError as _;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fixture(root);
+        let check = |case: &str| {
+            let error = preview(root, &ExportSource::Current).unwrap_err();
+            assert!(
+                error.is_code(ExportErrorCode::PackOutOfDate),
+                "{case}: {error:?}"
+            );
+            assert_eq!(error.params()["file"], "config/a.txt", "{case}");
+            assert!(error.to_string().contains("config/a.txt"), "{case}");
+            let error = read_source(root, &ExportSource::Current).unwrap_err();
+            assert!(
+                error.is_code(ExportErrorCode::PackOutOfDate),
+                "{case}: {error:?}"
+            );
+        };
+        fs::remove_file(root.join("config/a.txt")).unwrap();
+        check("só o arquivo");
+        fs::remove_dir(root.join("config")).unwrap();
+        check("a pasta inteira");
+        fs::write(root.join("config"), b"virou arquivo").unwrap();
+        check("a pasta virou arquivo");
+    }
+
+    /// Sem o `pack.toml` ou o índice, mexer no pack pelo Warden não resolve: não é "índice
+    /// desatualizado", mas o detalhe técnico diz qual falta.
+    #[test]
+    fn arquivo_de_controle_ausente_continua_erro_interno_com_o_nome() {
+        for file in ["index.toml", "pack.toml"] {
+            let temp = tempfile::tempdir().unwrap();
+            fixture(temp.path());
+            fs::remove_file(temp.path().join(file)).unwrap();
+            let error = preview(temp.path(), &ExportSource::Current).unwrap_err();
+            assert!(
+                error.is_code(ExportErrorCode::Internal),
+                "{file}: {error:?}"
+            );
+            assert!(error.to_string().contains(file), "{error}");
+        }
     }
 }
