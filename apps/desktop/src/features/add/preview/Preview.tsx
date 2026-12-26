@@ -12,6 +12,7 @@ import { type Ref, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { SafeHtml } from '../../../components/common/SafeHtml';
 import { SafeMarkdown } from '../../../components/common/SafeMarkdown';
@@ -33,7 +34,6 @@ import type {
 import { scrollWithin } from '../../../lib/scroll-within';
 import { useProjectDetails, useProjectVersions } from '../common/api';
 import { formatCount } from '../common/model';
-import { ProjectIcon } from '../common/ProjectIcon';
 import { type PackTarget, SourceMark, useAgoText, useTargetText } from '../common/text';
 import { ManualDownloadNotice } from '../curseforge/ManualDownloadNotice';
 import { SourceCheck } from '../curseforge/SourceCheck';
@@ -92,12 +92,7 @@ export function Preview({ packId, result, inPack, kind, target, onAdd, titleRef 
       aria-label={t('previa.rotulo', { name: result.title })}
     >
       <div className="row row--gap-3 row--top">
-        <ProjectIcon
-          url={preview?.iconUrl ?? result.iconUrl}
-          name={result.title}
-          className="preview__icon"
-          size="xl"
-        />
+        <ItemIcon url={preview?.iconUrl ?? result.iconUrl} name={result.title} size="xl" />
         <div className="grow">
           <h2 className="t-display-lg" ref={titleRef} tabIndex={-1}>
             {result.title}

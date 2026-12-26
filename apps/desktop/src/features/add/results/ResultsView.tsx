@@ -15,13 +15,13 @@ import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, CircleMinus, Plus } 
 import { memo, type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { cn } from '../../../lib/cn';
 import type { SearchResult, SearchSort } from '../../../lib/ipc/bindings';
 import { formatInteger } from '../../../lib/format';
 import { formatCount, isInPack } from '../common/model';
-import { ProjectIcon } from '../common/ProjectIcon';
 import { InPackTag, SourceDots, useAgoText } from '../common/text';
 import { ManualDownloadTag } from '../curseforge/ManualDownloadNotice';
 import { joinNames } from '../dependencies/model';
@@ -301,7 +301,7 @@ const TableRow = memo(function TableRow({
         )}
       </span>
       <span role="cell" className="tname">
-        <ProjectIcon url={result.iconUrl} name={result.title} className="tname__icon" size="sm" />
+        <ItemIcon url={result.iconUrl} name={result.title} size="sm" />
         <button
           type="button"
           className="tname__n"
@@ -473,7 +473,7 @@ const Card = memo(function Card({
   const agoText = useAgoText();
   return (
     <li className={cn('mcard', selected && 'is-sel', current && 'is-open', inPack && 'is-in')}>
-      <ProjectIcon url={result.iconUrl} name={result.title} className="mcard__icon" size="lg" />
+      <ItemIcon url={result.iconUrl} name={result.title} size="lg" />
       <div className="mcard__top">
         <button
           type="button"

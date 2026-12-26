@@ -283,9 +283,6 @@
   width: 18px;
   color: var(--color-ok-text);
 }
-.dtree__icon {
-  object-fit: cover;
-}
 .dtree__name {
   min-width: 0;
   padding: 0;

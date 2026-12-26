@@ -29,6 +29,7 @@ import { type CSSProperties, Fragment, type ReactNode, useMemo, useState } from 
 import { Trans, useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
@@ -47,7 +48,6 @@ import type {
 import { toAppError } from '../../../lib/ipc/errors';
 import { usePack } from '../../packs/api';
 import { useAddApply, useAddPlan } from '../common/api';
-import { ProjectIcon } from '../common/ProjectIcon';
 import { type PackTarget, SourceDots, SourceLegend, useTargetShort } from '../common/text';
 import { fileErrorReason } from '../local/model';
 import {
@@ -597,12 +597,7 @@ function Row({
             />
           </label>
         )}
-        <ProjectIcon
-          url={item.kind === 'node' ? item.node.iconUrl : null}
-          name={title}
-          className="dtree__icon"
-          size="sm"
-        />
+        <ItemIcon url={item.kind === 'node' ? item.node.iconUrl : null} name={title} size="sm" />
         <button
           type="button"
           className="dtree__name"
@@ -807,7 +802,7 @@ function Detail({ plan, itemKey, alvo, included, choices, onChange }: DetailProp
   const title = titlesOf(plan, [itemKey])[0] ?? itemKey;
   const head = (role: ReactNode) => (
     <div className="d2__head">
-      <ProjectIcon url={node?.iconUrl ?? null} name={title} className="d2__icon" size="lg" />
+      <ItemIcon url={node?.iconUrl ?? null} name={title} size="lg" />
       <h3>{title}</h3>
       <p className="d2__role">{role}</p>
     </div>

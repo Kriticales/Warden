@@ -1,8 +1,9 @@
 /**
- * Ícone de um item do pack: a imagem do projeto na fonte, com o desenho gerado do nome como
- * reserva. O desenho fica à vista até a imagem terminar de carregar, e volta se ela falhar (sem
- * internet, imagem quebrada): uma imagem que só demora não dispara erro nenhum, e sem isso o
- * quadrado ficaria vazio. A caixa é a mesma nos dois casos, para nada em volta mudar de lugar.
+ * Ícone de um item do pack ou de um projeto das lojas (telas de Adicionar): a imagem do projeto
+ * na fonte, com o desenho gerado do nome como reserva. O desenho fica à vista até a imagem
+ * terminar de carregar, e volta se ela falhar (sem internet, imagem quebrada): uma imagem que só
+ * demora não dispara erro nenhum, e sem isso o quadrado ficaria vazio. A caixa é a mesma nos dois
+ * casos, para nada em volta mudar de lugar.
  */
 import { useCallback, useState } from 'react';
 

@@ -19,6 +19,7 @@ import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
@@ -35,7 +36,6 @@ import type {
 } from '../../../lib/ipc/bindings';
 import { loaderName } from '../../packs/lib/pack-list';
 import { formatCount } from '../common/model';
-import { ProjectIcon } from '../common/ProjectIcon';
 import { InPackTag, type PackTarget, SourceMark, useTargetText } from '../common/text';
 import { usePanelFocus } from '../common/usePanelFocus';
 import { preferredRef } from '../modrinth/source';
@@ -100,12 +100,7 @@ export function ModpackPanel(props: ModpackPanelProps) {
       aria-label={t('painel.rotulo', { name: props.result.title })}
     >
       <div className="row row--gap-3 row--top">
-        <ProjectIcon
-          url={props.result.iconUrl}
-          name={props.result.title}
-          className="preview__icon"
-          size="xl"
-        />
+        <ItemIcon url={props.result.iconUrl} name={props.result.title} size="xl" />
         <div className="grow">
           <h2 className="t-display-lg" ref={heading} tabIndex={-1}>
             {props.result.title}

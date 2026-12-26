@@ -6,11 +6,11 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import type { SearchResult } from '../../../lib/ipc/bindings';
 import { formatCount } from '../common/model';
-import { ProjectIcon } from '../common/ProjectIcon';
 import { SourceMark, useAgoText } from '../common/text';
 
 export interface ModpackRowProps {
@@ -26,7 +26,7 @@ export const ModpackRow = memo(function ModpackRow({ result, current, onOpen }: 
   const updated = agoText(result.updated);
   return (
     <li className={cn('drow', 'drow--nobox', current && 'is-current')}>
-      <ProjectIcon url={result.iconUrl} name={result.title} className="drow__icon" size="lg" />
+      <ItemIcon url={result.iconUrl} name={result.title} size="lg" />
       <span className="drow__main">
         <span className="drow__line">
           <button
