@@ -20,6 +20,7 @@ use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use portablemc::download::EntryErrorKind;
 use portablemc::{base, fabric, forge, moj};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
@@ -429,6 +430,11 @@ struct RawInstall {
 #[derive(Debug)]
 enum RawError {
     Cancelled,
+    /// Um arquivo local que não pôde ser lido ou gravado.
+    Disk {
+        path: PathBuf,
+        source: io::Error,
+    },
     Engine(EngineFailure),
 }
 
@@ -452,7 +458,12 @@ struct EngineFailure {
     missing: Vec<PathBuf>,
 }
 
+/// O erro do motor na categoria dada, salvo quando a causa é o disco: aí é ela que vale, mesmo
+/// que outros arquivos do lote tenham falhado pela rede.
 fn failure(kind: FailureKind, error: &(dyn std::error::Error + 'static)) -> RawError {
+    if let Some(disk) = find_disk_error(error) {
+        return disk;
+    }
     let mut chain = error_chain(error);
     let mut missing = Vec::new();
     if let Some(batch) = find_batch(error) {
@@ -469,6 +480,82 @@ fn failure(kind: FailureKind, error: &(dyn std::error::Error + 'static)) -> RawE
         chain,
         missing,
     })
+}
+
+/// A falha de disco por baixo do erro do motor. Só olha o que o motor guardou direto como erro de
+/// arquivo: o `reqwest` também leva um [`io::Error`] por dentro, mas o dele é da rede.
+fn find_disk_error(error: &(dyn std::error::Error + 'static)) -> Option<RawError> {
+    let mut current = Some(error);
+    while let Some(item) = current {
+        match item.downcast_ref::<base::Error>() {
+            Some(base::Error::Internal { error, origin }) => {
+                // Não conseguir abrir o Java não é problema dos arquivos do jogo.
+                if origin.starts_with("spawn: ") {
+                    return None;
+                }
+                return disk_error(error.as_ref(), origin_path(origin));
+            }
+            Some(base::Error::Download { batch }) => {
+                return batch.iter_errors().find_map(|entry| match entry.kind() {
+                    EntryErrorKind::Internal(error) => disk_error(error.as_ref(), entry.file()),
+                    _ => None,
+                });
+            }
+            _ => current = item.source(),
+        }
+    }
+    None
+}
+
+/// O erro no arquivo dado, se for um erro de disco.
+fn disk_error(
+    error: &(dyn std::error::Error + Send + Sync + 'static),
+    path: &Path,
+) -> Option<RawError> {
+    let error = match error.downcast_ref::<ZipError>() {
+        Some(ZipError::Io(error)) => error,
+        _ => error.downcast_ref::<io::Error>()?,
+    };
+    // `io::Error` não se copia: o código do sistema refaz o mesmo erro.
+    is_disk(error).then(|| RawError::Disk {
+        path: path.to_path_buf(),
+        source: error.raw_os_error().map_or_else(
+            || io::Error::new(error.kind(), error.to_string()),
+            io::Error::from_raw_os_error,
+        ),
+    })
+}
+
+/// Se o erro é do disco: sem espaço, arquivo em uso, sem permissão, ou um arquivo no lugar de uma
+/// pasta (e o contrário).
+fn is_disk(error: &io::Error) -> bool {
+    use io::ErrorKind as K;
+    matches!(
+        error.kind(),
+        K::StorageFull
+            | K::QuotaExceeded
+            | K::ReadOnlyFilesystem
+            | K::PermissionDenied
+            | K::ResourceBusy
+            | K::NotADirectory
+            | K::IsADirectory
+            | K::AlreadyExists
+    )
+    // Arquivo em uso (32 e 33) e disco cheio (39 e 112). No Linux os números são outros.
+    || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33 | 39 | 112))
+}
+
+/// O arquivo de que fala a origem de um erro do motor: o caminho sozinho ou depois do que ele
+/// fazia (`create dir: <caminho>`, `extract: <nome>, from: <caminho>, to: <caminho>`).
+fn origin_path(origin: &str) -> &Path {
+    if Path::new(origin).is_absolute() {
+        return Path::new(origin);
+    }
+    let path = [", to: ", ", from: ", ": "]
+        .iter()
+        .find_map(|mark| origin.split_once(mark))
+        .map_or(origin, |(_, path)| path);
+    Path::new(path)
 }
 
 /// O lote de downloads com erro, quando a falha é dele.
@@ -508,6 +595,18 @@ fn mojang_kind(error: &moj::Error) -> FailureKind {
 
 fn is_cancel(error: &base::Error) -> bool {
     matches!(error, base::Error::DownloadResourcesCancelled { .. })
+}
+
+/// O erro da instalação do Forge ou do NeoForge.
+fn forge_failure(error: &forge::Error) -> RawError {
+    match error {
+        forge::Error::Mojang(moj::Error::Base(base)) if is_cancel(base) => RawError::Cancelled,
+        forge::Error::Mojang(inner) => failure(mojang_kind(inner), error),
+        forge::Error::InstallerNotFound { .. } | forge::Error::LatestVersionNotFound { .. } => {
+            failure(FailureKind::LoaderVersionNotFound, error)
+        }
+        _ => failure(FailureKind::LoaderInstall, error),
+    }
 }
 
 /// O nome da versão do loader em `versions/`, como o motor a chama. `None` no vanilla.
@@ -560,7 +659,10 @@ fn prepare(job: &Job) -> std::result::Result<(), RawError> {
         &job.dirs.natives,
         &job.dirs.jvm,
     ] {
-        fs::create_dir_all(dir).map_err(|error| failure(FailureKind::Files, &error))?;
+        fs::create_dir_all(dir).map_err(|source| RawError::Disk {
+            path: dir.clone(),
+            source,
+        })?;
     }
     if let Some(id) = loader_version_id(job) {
         remove_broken_version_json(&job.dirs.versions, &id);
@@ -623,17 +725,7 @@ fn run_install(job: &Job, bridge: &mut Bridge) -> std::result::Result<base::Game
             configure(installer.mojang_mut(), job);
             installer
                 .install(&mut *bridge)
-                .map_err(|error| match &error {
-                    forge::Error::Mojang(moj::Error::Base(base)) if is_cancel(base) => {
-                        RawError::Cancelled
-                    }
-                    forge::Error::Mojang(inner) => failure(mojang_kind(inner), &error),
-                    forge::Error::InstallerNotFound { .. }
-                    | forge::Error::LatestVersionNotFound { .. } => {
-                        failure(FailureKind::LoaderVersionNotFound, &error)
-                    }
-                    _ => failure(FailureKind::LoaderInstall, &error),
-                })
+                .map_err(|error| forge_failure(&error))
         }
     }
 }
@@ -659,14 +751,17 @@ fn looks_like_network(chain: &str) -> bool {
 
 /// Traduz o erro da thread.
 fn translate(error: RawError, spec: &GameSpec, java: &Path) -> Error {
-    let RawError::Engine(failure) = error else {
-        return Error::Cancelled;
-    };
     let EngineFailure {
         kind,
         chain,
         missing,
-    } = failure;
+    } = match error {
+        RawError::Cancelled => return Error::Cancelled,
+        RawError::Disk { path, source } => {
+            return Error::io("ler ou gravar o arquivo do jogo", path, source);
+        }
+        RawError::Engine(failure) => failure,
+    };
     let loader = spec.loader.label().to_owned();
     let minecraft = spec.minecraft.as_str().to_owned();
     match kind {
@@ -845,6 +940,8 @@ impl LauncherEngine for PortableMcEngine {
 
 #[cfg(test)]
 mod tests {
+    use warden_core::{CoreErrorCode, DomainCode, DomainError as _};
+
     use super::*;
 
     #[test]
@@ -1308,5 +1405,191 @@ mod tests {
             "1.7.10-10.13.4.1614-1.7.10"
         );
         assert_eq!(resolver.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// O que a tela recebe quando a instalação do Forge de teste falha assim.
+    fn translated(error: RawError) -> Error {
+        let forge = LoaderSpec::Forge {
+            version: "47.4.10".into(),
+        };
+        let spec = GameSpec::new("1.20.1", forge).unwrap();
+        translate(error, &spec, Path::new("java"))
+    }
+
+    /// Que é o erro comum de disco, no caminho dado, sem lista de arquivos por baixar.
+    #[track_caller]
+    fn assert_disk(error: &Error, path: &Path) {
+        assert_eq!(
+            error.code(),
+            DomainCode::Core(CoreErrorCode::Io),
+            "{error:?}"
+        );
+        assert_eq!(error.params()["path"], path.display().to_string());
+        assert!(error.missing_files().is_empty());
+    }
+
+    /// Um erro interno do motor, como ele o monta.
+    fn engine_error(
+        error: impl std::error::Error + Send + Sync + 'static,
+        origin: &str,
+    ) -> RawError {
+        let error = base::Error::Internal {
+            error: Box::new(error),
+            origin: origin.into(),
+        };
+        forge_failure(&forge::Error::from(error))
+    }
+
+    #[test]
+    fn erro_de_disco_do_motor_vira_erro_de_disco_no_caminho_certo() {
+        let file = std::env::temp_dir().join("jogo: teste").join("lib.dll");
+        let shown = file.display();
+        // Os textos com que o motor diz onde foi.
+        for origin in [
+            format!("{shown}"),
+            format!("create dir: {shown}"),
+            format!("extract: lib.dll, from: /x/nativas.jar, to: {shown}"),
+            format!("extract: maven/lib.jar, from: {shown}"),
+        ] {
+            for kind in [
+                io::ErrorKind::StorageFull,
+                io::ErrorKind::PermissionDenied,
+                io::ErrorKind::NotADirectory,
+            ] {
+                assert_disk(
+                    &translated(engine_error(io::Error::from(kind), &origin)),
+                    &file,
+                );
+            }
+        }
+        let zip = ZipError::Io(io::ErrorKind::PermissionDenied.into());
+        assert_disk(&translated(engine_error(zip, &shown.to_string())), &file);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn arquivo_em_uso_e_disco_cheio_do_windows_sao_erro_de_disco() {
+        let file = std::env::temp_dir().join("lib.dll");
+        for code in [32, 33, 39, 112] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_disk(
+                &translated(engine_error(error, &file.display().to_string())),
+                &file,
+            );
+        }
+    }
+
+    #[test]
+    fn erro_que_nao_e_de_disco_continua_como_era() {
+        // O Java que não abre não é um arquivo que o Warden não conseguiu gravar.
+        let java = engine_error(
+            io::Error::from(io::ErrorKind::PermissionDenied),
+            "spawn: /java/bin/java",
+        );
+        // O motor dá este erro aos arquivos que nem pediu a uma rede calada.
+        let network = engine_error(io::Error::new(io::ErrorKind::TimedOut, "timed out"), "x");
+        let broken = engine_error(ZipError::FileNotFound, "x");
+        assert!(matches!(translated(java), Error::Internal { .. }));
+        assert!(matches!(
+            translated(network),
+            Error::NetworkUnavailable { .. }
+        ));
+        assert!(matches!(translated(broken), Error::Internal { .. }));
+    }
+
+    #[test]
+    fn pasta_do_armazenamento_que_nao_pode_ser_criada_e_erro_de_disco() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        fs::write(&shared, "um arquivo no lugar da pasta").unwrap();
+        let job = Job {
+            dirs: EngineDirs::under(&shared),
+            spec: GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap(),
+            loader_name: String::new(),
+            java: "java".into(),
+        };
+        let error = translated(prepare(&job).unwrap_err());
+        assert_disk(&error, &job.dirs.placeholder_game_dir);
+    }
+
+    /// Um servidor local que responde "biblioteca" a tudo.
+    fn serve_library() -> String {
+        use std::io::{BufRead as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let head = BufReader::new(stream.try_clone().unwrap()).lines();
+                for line in head.map_while(io::Result::ok) {
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nbiblioteca",
+                );
+            }
+        });
+        url
+    }
+
+    /// Instala, com o motor de verdade, uma versão com as bibliotecas dadas (nome e endereço).
+    fn install_libraries(dir: &Path, libraries: &[(&str, &str)]) -> Error {
+        let version = dir.join("versions/teste");
+        fs::create_dir_all(&version).unwrap();
+        let libraries: Vec<_> = libraries
+            .iter()
+            .map(|(name, url)| serde_json::json!({ "name": name, "url": url }))
+            .collect();
+        let metadata = serde_json::json!({
+            "id": "teste",
+            "mainClass": "warden.Falsa",
+            "libraries": libraries,
+        });
+        fs::write(version.join("teste.json"), metadata.to_string()).unwrap();
+        fs::write(version.join("teste.jar"), b"").unwrap();
+        let mut installer = base::Installer::new("teste");
+        installer
+            .set_main_dir(dir)
+            .set_jvm_policy(base::JvmPolicy::Static(dir.join("java-ausente")));
+        let error = installer.install(()).unwrap_err();
+        translated(failure(base_kind(&error), &error))
+    }
+
+    #[test]
+    fn arquivo_no_lugar_da_pasta_da_biblioteca_e_erro_de_disco() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("libraries")).unwrap();
+        fs::write(dir.path().join("libraries/warden"), "um arquivo").unwrap();
+        let error = install_libraries(dir.path(), &[("warden:baixada:1", &serve_library())]);
+        assert_disk(
+            &error,
+            &dir.path()
+                .join("libraries")
+                .join(library("warden:baixada:1", None).name.file()),
+        );
+    }
+
+    #[test]
+    fn lote_com_falha_de_disco_e_de_rede_aponta_o_disco() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir
+            .path()
+            .join("libraries")
+            .join(library("warden:baixada:1", None).name.file());
+        // Uma pasta no lugar do arquivo que o motor grava.
+        let mut part = file.clone().into_os_string();
+        part.push(".part");
+        fs::create_dir_all(part).unwrap();
+        let error = install_libraries(
+            dir.path(),
+            &[
+                ("warden:recusada:1", "http://127.0.0.1:1/"),
+                ("warden:baixada:1", &serve_library()),
+            ],
+        );
+        assert_disk(&error, &file);
     }
 }
