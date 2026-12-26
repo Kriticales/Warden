@@ -622,6 +622,33 @@ fn dependencia_inferida_nao_religa_o_que_saiu_da_busca() {
     );
 }
 
+/// Uma biblioteca de todos com dois fornecedores possíveis não fica sempre ligada: ela traria um
+/// deles para a rodada de controle, e o culpado ali viraria "mesmo sem mods o jogo trava".
+#[test]
+fn biblioteca_de_todos_com_alternativas_nao_esconde_o_culpado() {
+    let items = vec![
+        item("a", false),
+        item("b", false),
+        item("lib", true),
+        item("p", true),
+        item("q", true),
+    ];
+    let requirements = [
+        needs("a", &["lib"]),
+        needs("b", &["lib"]),
+        needs("lib", &["p", "q"]),
+    ];
+    let game = FakeGame {
+        culprits: vec![vec!["p".into()]],
+    };
+    let search = run(Universe::new(items, &requirements, &[]), &game);
+    assert!(
+        matches!(search.outcome(), Some(SearchOutcome::Found { culprits, .. }) if culprits == &["p"]),
+        "{:?}",
+        search.outcome()
+    );
+}
+
 proptest! {
     /// Com dois problemas separados, "continuar sem" o primeiro nunca religa o que saiu e acha
     /// o segundo.
