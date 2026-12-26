@@ -2027,3 +2027,32 @@ async fn nome_que_so_o_log_da_sessao_revela_nao_vai_no_texto_inicial() {
         preview.text
     );
 }
+
+/// app-sessao-teste-2: no "como o jogador recebe" o crash report fica copiado na sessão, e a IA
+/// o procurava na instância do pack.
+#[tokio::test]
+async fn crash_report_do_teste_como_o_jogador_recebe_vem_da_sessao() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let session = crashed_session(&setup.state, setup.pack);
+    let folder = session_folder(&setup, &session);
+    let dir = warden_launcher::session::SessionDir::open(folder.clone());
+    let mut record = dir.read_record().unwrap();
+    record.extra.insert("mode".into(), json!("asPlayer"));
+    dir.write_record(&record).unwrap();
+    let kept = folder.join(warden_instance::KEPT_DIR).join("crash-reports");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(
+        kept.join("crash-2026-10-03_21.14.07-server.txt"),
+        "---- Minecraft Crash Report ----\nDescription: Rodou na instância à parte\n",
+    )
+    .unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let crash = tools
+        .call("get_crash_report", &json!({ "session_id": session }))
+        .await
+        .unwrap();
+    assert_eq!(
+        crash.items[1].text,
+        "Description: Rodou na instância à parte"
+    );
+}

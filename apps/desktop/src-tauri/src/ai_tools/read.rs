@@ -24,7 +24,7 @@ use warden_versioning::Snapshot;
 use super::{LINK_SESSION, LOCAL_FILE_SESSION, PackTools};
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
-use crate::test_session::TestSessionSummary;
+use crate::test_session::{TestSessionSummary, session_game_dir};
 
 /// Linhas por busca no log ou nas configs.
 const SEARCH_LIMIT: usize = 40;
@@ -584,7 +584,10 @@ fn crash_report(tools: &PackTools<'_>, id: &str) -> Result<ToolOutput, String> {
     let Some(relative) = summary.crash_reports.first() else {
         return Err(format!("A sessão '{id}' não deixou crash report."));
     };
-    let game_dir = InstanceDirs::for_pack(&tools.state.paths, tools.pack_id).game_dir;
+    let paths = &tools.state.paths;
+    let dir = crate::test_session::session_dir(paths, tools.pack_id, id)
+        .map_err(|error| failed(&error))?;
+    let game_dir = session_game_dir(paths, tools.pack_id, &dir, summary.mode);
     let path = warden_core::resolve_inside(&game_dir, relative)
         .map_err(|_| "Caminho do crash report inválido.".to_owned())?;
     let bytes = std::fs::read(&path).map_err(|_| {
