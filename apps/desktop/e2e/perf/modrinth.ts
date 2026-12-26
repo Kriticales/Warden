@@ -5,7 +5,9 @@
  * gravadas. Assim a primeira abertura do pack enche o cache de metadados do app, como no uso
  * de verdade, e as aberturas seguintes medem a meta "com cache" da SPEC §8.
  *
- * Os itens não têm ícone: nenhum pedido sai para fora do servidor de fixtures.
+ * Todo item tem o endereço de uma imagem que falha na hora (`perfIconUrl`): a CA-T06-05 mede as
+ * linhas com o `<img>` montado e a volta ao desenho gerado, não a pintura de uma imagem de
+ * verdade. Nenhum pedido sai para fora do servidor de fixtures.
  */
 /** Versão do Minecraft do pack grande. */
 export const MINECRAFT = '1.20.1';
@@ -27,6 +29,15 @@ export function perfProjectId(folder: PerfFolder, n: number): string {
 /** O ID inventado da versão do item `n` da pasta. */
 export function perfVersionId(folder: PerfFolder, n: number): string {
   return `V${KINDS[folder].letter}${String(n).padStart(6, '0')}`;
+}
+
+/**
+ * O endereço da imagem do projeto inventado. A porta 9 está na lista das que o navegador recusa
+ * sem abrir conexão (padrão Fetch, "bad port"): a imagem falha igual em qualquer máquina, sem
+ * internet e sem esperar a rede.
+ */
+function perfIconUrl(projectId: string): string {
+  return `https://127.0.0.1:9/${projectId}.png`;
 }
 
 const ID = /^([WV])([mrs])(\d{6})$/;
@@ -64,7 +75,7 @@ export function perfModrinthItems(endpoint: string, wanted: readonly string[]): 
         client_side: 'required',
         server_side: kind.projectType === 'mod' ? 'required' : 'unsupported',
         versions: [`V${kind.letter}${digits}`],
-        icon_url: null,
+        icon_url: perfIconUrl(id),
       });
     } else {
       items.push({
