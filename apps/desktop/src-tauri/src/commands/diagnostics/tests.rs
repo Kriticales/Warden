@@ -1798,3 +1798,141 @@ fn soma_da_rapida_ao_relatorio_completo() {
         ]
     );
 }
+
+/// O mesmo que `diagnostics_ignore` grava, sem a janela do app.
+fn ignore(state: &AppState, pack: PackId, root: &Path, id: &str, ignored: bool) {
+    let report = load_report(state.paths.data_dir(), pack);
+    let entry = ignored_entry(report.as_ref(), id);
+    assert!(write_ignored(root, &entry, ignored).unwrap());
+}
+
+/// pa-20: ignorar "pode estar faltando" (aviso) não esconde "está faltando" (erro): quando a falta
+/// se confirma, o erro aparece, barra o teste e tira pontos, até a pessoa ignorar o próprio erro.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aviso_ignorado_que_vira_erro_volta_a_aparecer_e_a_barrar_o_teste() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
+    let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+    let jar = meu_mod_jar();
+    // Um jar do computador que pode ser a biblioteca: a falta não se confirma.
+    let maybe = "mods/mezzconfig-1.21.1-4.2.jar";
+    let files: [(&str, &[u8]); 2] = [("mods/jei.pw.toml", jei.as_bytes()), (maybe, &jar)];
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &files).await;
+    let missing = |report: &DiagnosticsReport| {
+        let mut found = report
+            .findings
+            .iter()
+            .filter(|entry| entry.finding.rule().as_str() == "E_MISSING_DEP");
+        let entry = found.next().expect("falta a biblioteca").clone();
+        assert!(found.next().is_none(), "{report:#?}");
+        (entry.id, entry.finding.severity(), entry.ignored)
+    };
+    let score = || {
+        let health = crate::commands::health::refresh(&state, pack).unwrap();
+        health.expect("há relatório").score
+    };
+
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    let (id, severity, _) = missing(&report);
+    assert_eq!(severity, Severity::Warning);
+    let before = score();
+    ignore(&state, pack, &root, &id, true);
+    let shown = last_report(&state, pack).unwrap().unwrap();
+    assert_eq!(missing(&shown), (id.clone(), Severity::Warning, true));
+    let warning_ignored = score();
+    assert!(warning_ignored > before);
+
+    // Sem o jar, a loja confirma a falta: o mesmo achado, agora erro.
+    fs::remove_file(root.join(maybe)).unwrap();
+    PackTransaction::new(root.clone())
+        .commit(&cli, &warden_core::CancellationToken::new())
+        .await
+        .unwrap();
+    let report = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert_eq!(missing(&report), (id.clone(), Severity::Error, false));
+    assert_eq!(report.blocking_errors(), 1);
+    let with_error = score();
+    assert!(with_error < before, "{with_error} < {before}");
+
+    // O erro continua podendo ser ignorado, e desfazer volta a contar tudo.
+    ignore(&state, pack, &root, &id, true);
+    let shown = last_report(&state, pack).unwrap().unwrap();
+    assert_eq!(missing(&shown), (id.clone(), Severity::Error, true));
+    assert_eq!(shown.blocking_errors(), 0);
+    ignore(&state, pack, &root, &id, false);
+    let shown = last_report(&state, pack).unwrap().unwrap();
+    assert_eq!(missing(&shown), (id, Severity::Error, false));
+    assert!(read_ignored(&root).is_empty());
+}
+
+/// pa-20: o que "Ignorar" grava. Só a regra que pode virar erro, e enquanto não é erro, leva a
+/// marca "só aviso"; o id puro, de uma versão anterior, vale para tudo; desfazer tira as duas
+/// formas.
+#[test]
+fn ignorar_grava_so_aviso_quando_o_achado_pode_virar_erro() {
+    let item = ItemRef::Metafile {
+        path: "mods/a.pw.toml".into(),
+    };
+    let warning = entry_of(&finding("E_MCVERSION", &[item]));
+    let error = entry_of(&missing("b"));
+    let side = entry_of(&finding("W_SIDE", &[]));
+    let (id, marked) = (warning.id.as_str(), "E_MCVERSION|mods/a.pw.toml|~aviso");
+    let report = DiagnosticsReport {
+        pass: CheckPass::Quick,
+        checked_at_ms: 0,
+        item_count: 1,
+        checked_mods: true,
+        findings: vec![warning.clone(), error.clone(), side.clone()],
+        pack_hash: None,
+        stale: false,
+    };
+    assert_eq!(ignored_entry(Some(&report), id), marked);
+    for id in [&error.id, &side.id, "H_NO_NEW_VERSION|mods/a.pw.toml"] {
+        assert_eq!(ignored_entry(Some(&report), id), id);
+    }
+    assert_eq!(ignored_entry(None, id), id);
+
+    let severe = with_severity(&warning, Severity::Error);
+    let ignored = |list: &str| {
+        let mut findings = [warning.clone(), severe.clone()];
+        apply_ignored(&mut findings, &[list.to_owned()].into());
+        findings.map(|entry| entry.ignored)
+    };
+    assert_eq!(ignored(marked), [true, false]);
+    assert_eq!(ignored(id), [true, true]);
+
+    let list = |text: &str| Vec::from_iter(parse_ignored(text).unwrap());
+    let only_warning = with_ignored("", marked, true).unwrap();
+    assert_eq!(list(&only_warning), [marked]);
+    // Ignorado também o erro, o id puro basta; e o que já valia para tudo não encolhe.
+    let everything = with_ignored(&only_warning, id, true).unwrap();
+    assert_eq!(list(&everything), [id]);
+    assert_eq!(with_ignored(&everything, marked, true).unwrap(), everything);
+    for (text, entry) in [
+        (&only_warning, id),
+        (&only_warning, marked),
+        (&everything, id),
+        (&everything, marked),
+    ] {
+        assert!(list(&with_ignored(text, entry, false).unwrap()).is_empty());
+    }
+}
+
+/// O mesmo achado com outra gravidade.
+fn with_severity(
+    entry: &super::report::ReportFinding,
+    severity: Severity,
+) -> super::report::ReportFinding {
+    let finding = Finding::new(
+        entry.finding.rule().clone(),
+        severity,
+        entry.finding.title_key(),
+        entry.finding.primary_evidence().clone(),
+    );
+    super::report::ReportFinding {
+        finding,
+        ..entry.clone()
+    }
+}

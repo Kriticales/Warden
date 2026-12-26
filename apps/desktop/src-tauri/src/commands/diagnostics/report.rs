@@ -5,7 +5,8 @@
 //!   pack ([`DiagnosticsReport::pack_hash`]) e os ajustes do teste conferido ([`CheckSetup`])
 //!   para a interface saber que ele ficou velho.
 //! - "Ignorar este aviso neste pack" grava o [`ReportFinding::id`] em `.warden/project.toml`,
-//!   tabela `[diagnostics]`, chave `ignored` (lista de textos). O resto do arquivo não muda.
+//!   tabela `[diagnostics]`, chave `ignored` (lista de textos), com a marca [`WARNING_ONLY`]
+//!   quando o achado ainda pode virar erro. O resto do arquivo não muda.
 //! - Tudo o que vai para a tela passa pela redação (`warden_diagnostics::Redactor`): trechos de
 //!   log e parâmetros nunca mostram o nome do usuário do computador, do jogador, IPs ou chaves.
 
@@ -30,6 +31,8 @@ pub(crate) const PROJECT_FILE: &str = ".warden/project.toml";
 const TABLE: &str = "diagnostics";
 /// Chave com os achados ignorados.
 const IGNORED_KEY: &str = "ignored";
+/// Fim do item da lista que só vale enquanto o achado não é erro. O id puro vale para tudo.
+const WARNING_ONLY: &str = "|~aviso";
 /// Regra da dependência que falta: um achado por dependência.
 const MISSING_DEP: &str = "E_MISSING_DEP";
 
@@ -396,10 +399,12 @@ pub(crate) fn with_quick(
     }
 }
 
-/// Marca os achados ignorados.
+/// Marca os achados ignorados. O ignorado só como aviso volta a valer quando vira erro.
 pub(crate) fn apply_ignored(findings: &mut [ReportFinding], ignored: &BTreeSet<String>) {
     for entry in findings {
-        entry.ignored = ignored.contains(&entry.id);
+        entry.ignored = ignored.contains(&entry.id)
+            || (entry.finding.severity() != Severity::Error
+                && ignored.contains(&warning_only(&entry.id)));
     }
 }
 
@@ -449,17 +454,43 @@ pub(crate) fn parse_ignored(text: &str) -> Result<BTreeSet<String>, AppError> {
         .unwrap_or_default())
 }
 
-/// O texto de `.warden/project.toml` com o achado acrescentado (ou tirado) da lista de
-/// ignorados. O resto do arquivo (outras tabelas, comentários, ordem) não muda.
-pub(crate) fn with_ignored(text: &str, id: &str, ignored: bool) -> Result<String, AppError> {
+fn warning_only(id: &str) -> String {
+    format!("{id}{WARNING_ONLY}")
+}
+
+/// O item que "Ignorar" grava para um achado do último relatório. A mesma regra `E_` sai como
+/// aviso ou como erro ("pode estar faltando", "está faltando") com o mesmo id: ignorada antes de
+/// ser erro, leva a marca [`WARNING_ONLY`]. O resto (e o que não está no relatório) vai pelo id.
+pub(crate) fn ignored_entry(report: Option<&DiagnosticsReport>, id: &str) -> String {
+    let mut severities = report
+        .into_iter()
+        .flat_map(|report| &report.findings)
+        .filter(|entry| entry.id == id && entry.finding.rule().as_str().starts_with("E_"))
+        .map(|entry| entry.finding.severity())
+        .peekable();
+    if severities.peek().is_some() && severities.all(|severity| severity != Severity::Error) {
+        warning_only(id)
+    } else {
+        id.to_owned()
+    }
+}
+
+/// O texto de `.warden/project.toml` com o item ([`ignored_entry`]) acrescentado à lista de
+/// ignorados, ou com o achado dele tirado, nas duas formas. O resto do arquivo (outras tabelas,
+/// comentários, ordem) não muda.
+pub(crate) fn with_ignored(text: &str, entry: &str, ignored: bool) -> Result<String, AppError> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|error| project_error(format!("{PROJECT_FILE}: {error}")))?;
     let mut current = parse_ignored(text)?;
-    if ignored {
-        current.insert(id.to_owned());
-    } else {
+    let id = entry.strip_suffix(WARNING_ONLY).unwrap_or(entry);
+    if !ignored {
         current.remove(id);
+        current.remove(&warning_only(id));
+    } else if !current.contains(id) {
+        // O id puro já inclui o aviso: as duas formas nunca ficam juntas.
+        current.remove(&warning_only(id));
+        current.insert(entry.to_owned());
     }
     if !doc.contains_key(TABLE) {
         doc.insert(TABLE, toml_edit::Item::Table(toml_edit::Table::new()));
@@ -476,15 +507,15 @@ pub(crate) fn with_ignored(text: &str, id: &str, ignored: bool) -> Result<String
     Ok(doc.to_string())
 }
 
-/// Grava o achado como ignorado (ou não) no pack. Devolve se o arquivo mudou.
-pub(crate) fn write_ignored(root: &Path, id: &str, ignored: bool) -> Result<bool, AppError> {
+/// Grava o item ([`ignored_entry`]) como ignorado (ou não) no pack. Devolve se o arquivo mudou.
+pub(crate) fn write_ignored(root: &Path, entry: &str, ignored: bool) -> Result<bool, AppError> {
     let path = root.join(PROJECT_FILE);
     let before = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(project_error(format!("ler {PROJECT_FILE}: {error}"))),
     };
-    let after = with_ignored(&before, id, ignored)?;
+    let after = with_ignored(&before, entry, ignored)?;
     if after == before {
         return Ok(false);
     }
