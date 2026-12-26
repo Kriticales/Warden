@@ -6822,6 +6822,7 @@ name = "warden-export"
 version = "1.1.3"
 dependencies = [
  "criterion",
+ "futures-util",
  "git2",
  "hex",
  "secrecy",

@@ -16,6 +16,7 @@ warden-packwiz.workspace = true
 warden-packwiz-cli.workspace = true
 warden-project.workspace = true
 warden-versioning.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true

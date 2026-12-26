@@ -11,12 +11,14 @@ use std::fmt::Display;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::NamedTempFile;
 use url::Url;
-use warden_core::{CancellationToken, Progress, ProgressSink, retry_on_sharing_error};
+use warden_core::{CancellationToken, NoProgress, Progress, ProgressSink, retry_on_sharing_error};
 use warden_curseforge::{CurseforgeClient, Distribution, FileRef};
 use warden_http::{DownloadRequest, HttpClient};
 use warden_instance::{DownloadCache, FileOrigin};
@@ -42,6 +44,10 @@ pub const STAGE_RESOLVE_LABEL: &str = "export.prism.resolve";
 
 /// Endereço público da CDN da CurseForge, o que vai gravado no arquivo.
 const CURSEFORGE_CDN: &str = "https://edge.forgecdn.net";
+
+/// Quantos arquivos fora do cache baixam ao mesmo tempo: o mesmo que o Testar
+/// (`MaterializeOptions::max_parallel_downloads`).
+const PARALLEL_DOWNLOADS: usize = 6;
 
 /// Servidores que a geração consulta.
 pub struct PrismServices {
@@ -300,10 +306,11 @@ struct Resolved {
     size: u64,
 }
 
+/// Acha o arquivo no cache ou o baixa. O andamento em bytes não sai daqui: com vários downloads
+/// juntos, quem chama conta os itens prontos.
 async fn resolve(
     services: &PrismServices,
     item: &RefItem,
-    progress: &dyn ProgressSink,
     cancel: &CancellationToken,
 ) -> Result<Resolved> {
     let from_cache = |cached: warden_instance::CachedFile| Resolved {
@@ -345,7 +352,7 @@ async fn resolve(
     request.headers = headers;
     let fetched = services
         .cache
-        .download(&services.http, request, &origin, progress, Some(cancel))
+        .download(&services.http, request, &origin, &NoProgress, Some(cancel))
         .await
         .map_err(|error| {
             if cancel.is_cancelled() {
@@ -426,7 +433,9 @@ fn env_for(side: &Side, optional: bool) -> IndexEnv {
     IndexEnv { client, server }
 }
 
-/// Uma linha de `files[]` por mod, resource pack ou shader de referência.
+/// Uma linha de `files[]` por mod, resource pack ou shader de referência, na ordem do pack. O que
+/// falta no cache baixa até [`PARALLEL_DOWNLOADS`] por vez, na mesma tarefa: a primeira falha (a
+/// do item que vem antes no pack) ou o cancelamento interrompe os outros downloads.
 async fn build_entries(
     services: &PrismServices,
     plan: &PackPlan,
@@ -436,51 +445,73 @@ async fn build_entries(
 ) -> Result<Vec<IndexFile>> {
     progress.stage(STAGE_RESOLVE, STAGE_RESOLVE_LABEL);
     let total = plan.refs.len() as u64;
-    let mut files = Vec::with_capacity(plan.refs.len());
-    for (position, item) in plan.refs.iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Err(cancelled());
-        }
-        progress.progress(Progress::items(position as u64, Some(total)));
-        let folder = item.dest.rsplit_once('/').map_or("", |(dir, _)| dir);
-        let (path, download, resolved) = if let Some(target) = swapped.get(&position) {
-            let path = if folder.is_empty() {
-                target.filename.clone()
-            } else {
-                format!("{folder}/{}", target.filename)
-            };
-            (
-                path,
-                target.url.clone(),
-                Resolved {
-                    sha1: target.sha1.clone(),
-                    sha512: target.sha512.clone(),
-                    size: target.size,
-                },
-            )
-        } else {
-            let resolved = resolve(services, item, progress, cancel).await?;
-            let download = match &item.source {
-                RefSource::Modrinth { url } | RefSource::Link { url } => url.clone(),
-                RefSource::Curseforge { file, .. } => {
-                    curseforge_cdn_url(&cdn_base(None)?, *file, &item.filename)?.into()
-                }
-            };
-            (item.dest.clone(), download, resolved)
-        };
-        files.push(IndexFile {
-            path,
-            hashes: IndexHashes {
-                sha1: resolved.sha1,
-                sha512: resolved.sha512,
-            },
-            env: env_for(&item.side, item.optional),
-            downloads: vec![download],
-            file_size: resolved.size,
-        });
+    progress.progress(Progress::items(0, Some(total)));
+    let done = &AtomicU64::new(0);
+    let entries: Vec<_> = plan
+        .refs
+        .iter()
+        .enumerate()
+        .map(|(position, item)| async move {
+            let target = swapped.get(&position).copied();
+            let entry = index_file(services, item, target, cancel).await?;
+            let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+            progress.progress(Progress::items(finished, Some(total)));
+            Ok(entry)
+        })
+        .collect();
+    stream::iter(entries)
+        .buffered(PARALLEL_DOWNLOADS)
+        .try_collect()
+        .await
+}
+
+/// A linha de `files[]` de um item: do arquivo de `target` (mod trocado pelo Modrinth) ou do
+/// próprio item, com os hashes do cache de downloads.
+async fn index_file(
+    services: &PrismServices,
+    item: &RefItem,
+    target: Option<&SwapTarget>,
+    cancel: &CancellationToken,
+) -> Result<IndexFile> {
+    if cancel.is_cancelled() {
+        return Err(cancelled());
     }
-    progress.progress(Progress::items(total, Some(total)));
-    Ok(files)
+    let (path, download, resolved) = if let Some(target) = target {
+        let folder = item.dest.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let path = if folder.is_empty() {
+            target.filename.clone()
+        } else {
+            format!("{folder}/{}", target.filename)
+        };
+        (
+            path,
+            target.url.clone(),
+            Resolved {
+                sha1: target.sha1.clone(),
+                sha512: target.sha512.clone(),
+                size: target.size,
+            },
+        )
+    } else {
+        let resolved = resolve(services, item, cancel).await?;
+        let download = match &item.source {
+            RefSource::Modrinth { url } | RefSource::Link { url } => url.clone(),
+            RefSource::Curseforge { file, .. } => {
+                curseforge_cdn_url(&cdn_base(None)?, *file, &item.filename)?.into()
+            }
+        };
+        (item.dest.clone(), download, resolved)
+    };
+    Ok(IndexFile {
+        path,
+        hashes: IndexHashes {
+            sha1: resolved.sha1,
+            sha512: resolved.sha512,
+        },
+        env: env_for(&item.side, item.optional),
+        downloads: vec![download],
+        file_size: resolved.size,
+    })
 }
 
 /// Gera a instância pronta para o Prism em `destination` (arquivo novo, fora do pack), a partir
@@ -715,8 +746,14 @@ fn persist_error(error: &std::io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
+    use std::io::Read as _;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Condvar, Mutex};
     use std::time::Duration;
+
+    use sha1::Sha1;
+    use warden_http::HttpConfig;
+    use warden_packwiz::{CurseForgeFile, Metafile, PACK_FILE, PackManifest};
 
     use super::*;
 
@@ -816,5 +853,222 @@ mod tests {
         let overrides = BTreeMap::from([("config/a.toml".to_owned(), b"a = 1".to_vec())]);
         let error = build_zip(b"{}", &overrides, &cancel).unwrap_err();
         assert_eq!(error.to_string(), cancelled().to_string());
+    }
+
+    /// Quantos mods os testes de download têm.
+    const MODS: u32 = 12;
+    /// Limite para as requisições chegarem juntas; só é gasto inteiro quando o teste falha.
+    const GATHER: Duration = Duration::from_secs(30);
+
+    fn jar(number: u32) -> Vec<u8> {
+        format!("JAR-{number}").into_bytes()
+    }
+
+    #[derive(Default)]
+    struct Traffic {
+        in_flight: usize,
+        most: usize,
+        received: usize,
+        answered: usize,
+        open: bool,
+    }
+
+    /// O que a CDN faz quando [`PARALLEL_DOWNLOADS`] requisições estão esperando resposta.
+    #[derive(Clone)]
+    enum WhenFull {
+        Answer,
+        Cancel(CancellationToken),
+    }
+
+    /// CDN simulada que segura as respostas até [`PARALLEL_DOWNLOADS`] requisições chegarem.
+    struct Cdn {
+        url: Url,
+        traffic: Arc<(Mutex<Traffic>, Condvar)>,
+    }
+
+    impl Cdn {
+        /// `missing`: os mods que respondem 404. O primeiro deles é o último a ser respondido
+        /// entre os que chegaram juntos.
+        fn start(when_full: &WhenFull, missing: &'static [u32]) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let traffic = Arc::<(Mutex<Traffic>, Condvar)>::default();
+            let (shared, when_full) = (Arc::clone(&traffic), when_full.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let (shared, when_full) = (Arc::clone(&shared), when_full.clone());
+                    std::thread::spawn(move || {
+                        serve(stream.unwrap(), &shared, &when_full, missing);
+                    });
+                }
+            });
+            Self {
+                url: Url::parse(&url).unwrap(),
+                traffic,
+            }
+        }
+    }
+
+    fn serve(
+        mut stream: TcpStream,
+        (traffic, changed): &(Mutex<Traffic>, Condvar),
+        when_full: &WhenFull,
+        missing: &[u32],
+    ) {
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            if stream.read(&mut byte).unwrap() == 0 {
+                return;
+            }
+            request.push(byte[0]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        let number: u32 = request
+            .split_once("/mod-")
+            .and_then(|(_, rest)| rest.split_once(".jar"))
+            .unwrap()
+            .0
+            .parse()
+            .unwrap();
+
+        let mut now = traffic.lock().unwrap();
+        now.in_flight += 1;
+        now.received += 1;
+        now.most = now.most.max(now.in_flight);
+        if now.in_flight == PARALLEL_DOWNLOADS {
+            match when_full {
+                WhenFull::Answer => now.open = true,
+                WhenFull::Cancel(cancel) => cancel.cancel(),
+            }
+            changed.notify_all();
+        }
+        now = changed
+            .wait_timeout_while(now, GATHER, |now| !now.open)
+            .unwrap()
+            .0;
+        // Uma espera que venceu solta as outras: o teste falha pela contagem, sem demorar mais.
+        now.open = true;
+        changed.notify_all();
+        if missing.first() == Some(&number) {
+            now = changed
+                .wait_timeout_while(now, GATHER, |now| now.answered + 1 < PARALLEL_DOWNLOADS)
+                .unwrap()
+                .0;
+        }
+        now.in_flight -= 1;
+        drop(now);
+
+        let (status, body) = if missing.contains(&number) {
+            ("404 Not Found", Vec::new())
+        } else {
+            ("200 OK", jar(number))
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        // Quem pediu pode ter desistido (cancelamento).
+        let _ = stream.write_all(&[head.as_bytes(), &body].concat());
+        traffic.lock().unwrap().answered += 1;
+        changed.notify_all();
+    }
+
+    /// Só o andamento contado em itens; o de bytes de um download não pode aparecer.
+    #[derive(Default)]
+    struct Steps(Mutex<Vec<Progress>>);
+
+    impl ProgressSink for Steps {
+        fn stage(&self, _stage: &str, _label_key: &str) {}
+
+        fn progress(&self, progress: Progress) {
+            self.0.lock().unwrap().push(progress);
+        }
+    }
+
+    /// Um pack com [`MODS`] mods da CurseForge fora do cache, resolvidos com `cdn`.
+    async fn entries(
+        cdn: &Cdn,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<IndexFile>> {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = PackManifest::new("Teste", "1.21.1").to_toml_string();
+        let mut files = BTreeMap::from([(PACK_FILE.to_owned(), manifest.into_bytes())]);
+        for number in 1..=MODS {
+            let meta = Metafile::curseforge(
+                &CurseForgeFile {
+                    name: format!("Mod {number}"),
+                    project_id: number,
+                    file_id: number,
+                    filename: format!("mod-{number}.jar"),
+                    hash_format: HashFormat::Sha1,
+                    hash: hex::encode(Sha1::digest(jar(number))),
+                },
+                Side::Both,
+            );
+            files.insert(
+                format!("mods/{number:02}.pw.toml"),
+                meta.to_toml_string().into_bytes(),
+            );
+        }
+        let plan = PackPlan::read(&files, false).unwrap();
+        let http = HttpClient::new(HttpConfig::for_version("1")).unwrap();
+        let modrinth = ModrinthClient::with_base_url(http.clone(), cdn.url.as_str(), None).unwrap();
+        let cache = Arc::new(DownloadCache::open(&temp.path().join("downloads")).unwrap());
+        let mut services = PrismServices::new(http, None, modrinth, cache);
+        services.cdn_download_base = Some(cdn.url.clone());
+        build_entries(&services, &plan, &BTreeMap::new(), progress, cancel).await
+    }
+
+    /// export-7: os mods que faltam baixam juntos, como no Testar, e saem na ordem do pack.
+    #[tokio::test]
+    async fn mods_fora_do_cache_baixam_ao_mesmo_tempo_e_na_ordem() {
+        let cdn = Cdn::start(&WhenFull::Answer, &[]);
+        let steps = Steps::default();
+        let files = entries(&cdn, &steps, &CancellationToken::new())
+            .await
+            .unwrap();
+
+        let most = cdn.traffic.0.lock().unwrap().most;
+        assert_eq!(most, PARALLEL_DOWNLOADS, "requisições ao mesmo tempo");
+        let found: Vec<_> = files
+            .iter()
+            .map(|f| (f.path.clone(), f.hashes.sha1.clone()))
+            .collect();
+        let expected: Vec<_> = (1..=MODS)
+            .map(|n| {
+                (
+                    format!("mods/mod-{n}.jar"),
+                    hex::encode(Sha1::digest(jar(n))),
+                )
+            })
+            .collect();
+        assert_eq!(found, expected);
+        let total = Some(u64::from(MODS));
+        let counted: Vec<_> = (0..=u64::from(MODS))
+            .map(|done| Progress::items(done, total))
+            .collect();
+        assert_eq!(*steps.0.lock().unwrap(), counted);
+    }
+
+    #[tokio::test]
+    async fn com_varias_falhas_o_erro_e_o_do_primeiro_mod() {
+        let cdn = Cdn::start(&WhenFull::Answer, &[3, 5]);
+        let error = entries(&cdn, &NoProgress, &CancellationToken::new())
+            .await
+            .err()
+            .unwrap();
+        assert!(error.is_code(ExportErrorCode::PrismDownloadFailed));
+        assert!(error.to_string().contains("mods/03.pw.toml"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn cancelar_interrompe_os_downloads_e_nao_comeca_outros() {
+        let cancel = CancellationToken::new();
+        let cdn = Cdn::start(&WhenFull::Cancel(cancel.clone()), &[]);
+        let error = entries(&cdn, &NoProgress, &cancel).await.err().unwrap();
+        assert_eq!(error.to_string(), cancelled().to_string());
+        assert_eq!(cdn.traffic.0.lock().unwrap().received, PARALLEL_DOWNLOADS);
     }
 }
