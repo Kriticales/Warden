@@ -32,7 +32,7 @@ use warden_instance::{
     CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, FileOrigin, InstanceDirs,
     MANIFEST_FILE, Manifest, MaterializeOptions, MissingFiles, ModifiedAction, OnModified,
     OptionalChoices, OriginSource, Outcome, Report, Sources, accept_manual_file, fetch_missing,
-    materialize,
+    materialize, materialize_cached,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::hash_bytes;
@@ -1871,6 +1871,91 @@ async fn arquivos_do_pack_sao_copiados_ao_mesmo_tempo() {
     assert!(report.is_complete() && report.written == 2, "{report:?}");
     feed_second.join().unwrap();
     assert!(feed_first.join().unwrap(), "uma cópia esperou a outra");
+}
+
+/// Dois arquivos que só diferem nas maiúsculas são o mesmo no Windows, com o mesmo temporário: a
+/// cópia do segundo só começa depois da do primeiro. O primeiro é um canal nomeado, que segura a
+/// cópia enquanto o teste conta as tarefas.
+#[cfg(unix)]
+#[tokio::test]
+async fn arquivos_que_so_diferem_nas_maiusculas_nao_sao_copiados_juntos() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    TestPack::default()
+        .with_file("config/A.txt", "um")
+        .with_file("config/a.txt", "dois")
+        .write_to(&pack_dir, "http://sem-rede.invalid");
+    let pipe = pack_dir.join("config/A.txt");
+    fs::remove_file(&pipe).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let reading = Arc::new(Notify::new());
+    let opened = Arc::clone(&reading);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let feed = std::thread::spawn(move || {
+        // Só abre quando a cópia já está lendo do outro lado.
+        let mut file = fs::OpenOptions::new().write(true).open(pipe).unwrap();
+        opened.notify_one();
+        let _ = released.recv();
+        std::io::Write::write_all(&mut file, b"um").unwrap();
+    });
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let options = MaterializeOptions::default();
+    // As cópias são as únicas tarefas do executor, que roda numa thread só: esta contagem vem
+    // depois de todas as que podiam começar.
+    let (report, copying) = tokio::join!(
+        materialize_ok(&sources, &pack_dir, &instance, &options),
+        async {
+            reading.notified().await;
+            let copying = tokio::runtime::Handle::current()
+                .metrics()
+                .num_alive_tasks();
+            release.send(()).unwrap();
+            copying
+        }
+    );
+    feed.join().unwrap();
+    assert_eq!(copying, 1, "o segundo arquivo não esperou o primeiro");
+    assert!(report.is_complete() && report.written == 2, "{report:?}");
+}
+
+/// O app materializa dentro de tarefas que mudam de thread (`tokio::spawn`, comandos do Tauri): o
+/// futuro das duas entradas precisa ser `Send`. O defeito aparece ao compilar.
+#[tokio::test]
+async fn materializar_funciona_dentro_de_uma_tarefa() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    files_pack(2, 8).write_to(&pack_dir, "http://sem-rede.invalid");
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let task = tokio::spawn(async move {
+        let options = MaterializeOptions::default();
+        let cancel = CancellationToken::new();
+        let progress: &dyn ProgressSink = &NoProgress;
+        let first =
+            materialize(&sources, &pack_dir, &instance, &options, progress, &cancel).await?;
+        let second = materialize_cached(
+            &sources.cache,
+            &pack_dir,
+            &instance,
+            &options,
+            &FetchedFiles::default(),
+            progress,
+            &cancel,
+        )
+        .await?;
+        Ok::<_, Error>((first, second))
+    });
+    let (first, second) = task.await.unwrap().unwrap();
+    assert!(
+        matches!(&first, Outcome::Done(report) if report.written == 2),
+        "{first:?}"
+    );
+    assert!(
+        matches!(&second, CopyOutcome::Done(report) if report.unchanged == 2),
+        "{second:?}"
+    );
 }
 
 /// As cópias terminam fora de ordem, mas o relatório segue a ordem dos itens.
