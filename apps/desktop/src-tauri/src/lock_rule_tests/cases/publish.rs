@@ -4,7 +4,7 @@
 //! (`pkt-line`): um repositório vazio ou com uma `main`, e o envio aceito.
 
 use std::fmt::Debug;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -373,15 +373,20 @@ pub(crate) async fn set_final() -> Result<(), Failure> {
     Ok(())
 }
 
+/// A Lixeira simulada move a pasta de uma vez: no Windows, um arquivo aberto lá dentro recusa.
 pub(crate) async fn trash() -> Result<(), Failure> {
-    let (_dir, gate, state, pack) = setup().await;
+    let (dir, gate, state, pack) = setup().await;
     let folder = root(&state, pack);
+    let trashed = dir.path().join("lixeira");
     let command = {
-        let state = Arc::clone(&state);
-        async move { trash_impl(&state, pack, "Vale").await }
+        let (state, trashed) = (Arc::clone(&state), trashed.clone());
+        async move { trash_impl(&state, pack, "Vale", move_to(trashed)).await }
     };
     no_network(&gate, pack, command).await?.unwrap();
     assert!(!folder.exists());
+    assert!(trashed.join("pack.toml").is_file());
+    let versions = PackRepo::open(&trashed).unwrap().versions().unwrap();
+    assert_eq!(versions.len(), 1);
     assert!(state.packs.get(pack).is_err());
     Ok(())
 }
@@ -431,7 +436,7 @@ async fn plan_leaves_the_publication_free(answered: Route, held: Route) {
     .expect("marcar a versão final esperou a prévia")
     .unwrap();
     // O nome errado basta: a recusa vem depois das travas.
-    let refused = timeout(FREE_LIMIT, trash_impl(&state, pack, "Outro"))
+    let refused = timeout(FREE_LIMIT, trash_impl(&state, pack, "Outro", never_trash))
         .await
         .expect("a Lixeira esperou a prévia")
         .unwrap_err();
@@ -553,7 +558,7 @@ mod tests {
     async fn lixeira_espera_a_publicacao() {
         let setup = setup().await;
         let (state, pack) = (Arc::clone(&setup.2), setup.3);
-        let command = async move { trash_impl(&state, pack, "Outro").await };
+        let command = async move { trash_impl(&state, pack, "Outro", never_trash).await };
         let error = after_the_publication(&setup, command).await.unwrap_err();
         assert_eq!(code(&error), "TRASH_CONFIRMATION");
     }
@@ -634,4 +639,14 @@ mod tests {
         assert_eq!(code(&error), "GITHUB_PERMISSION_MISSING");
         assert!(published(&root(&state, pack))[0].release_pending);
     }
+}
+
+/// Lixeira simulada: a pasta passa a ser `target`. Uma tentativa só, para acusar quem a segura.
+fn move_to(target: PathBuf) -> impl Fn(&Path) -> Result<(), String> + Send {
+    move |folder| std::fs::rename(folder, &target).map_err(|error| error.to_string())
+}
+
+/// Para o nome errado: a recusa vem antes da Lixeira.
+fn never_trash(_: &Path) -> Result<(), String> {
+    panic!("chegou à Lixeira");
 }
