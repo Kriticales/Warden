@@ -7,9 +7,10 @@
 #   1. dependências do sistema (só Linux: WebKitGTK do Tauri; Xvfb e WebKitWebDriver se `e2e`);
 #   2. Rust da versão fixada no `rust-toolchain.toml`, Node do `.nvmrc`, pnpm do
 #      `packageManager`, Go e, se `java`, o Java 21;
-#   3. caches: ferramentas do `cargo install` (versões do `xtask/src/setup.rs`), dependências
+#   3. caches: ferramentas do cargo (versões do `xtask/src/setup.rs`), dependências
 #      do cargo e pasta `target` (rust-cache), loja do pnpm, módulos do Go e o sidecar do
-#      packwiz, por commit do packwiz e SHA dos patches;
+#      packwiz, por commit do packwiz e SHA dos patches. O rust-cache só é gravado pela `main`;
+#      as outras branches e os pull requests o leem (ADR-0190);
 #   4. `cargo xtask build-packwiz` com novas tentativas (o GitHub e o proxy do Go às vezes não
 #      respondem), `cargo xtask setup` e, quando pedido, `cargo xtask installer`.
 #
@@ -48,6 +49,12 @@ on:
         description: Comandos (bash, para em qualquer erro) rodados depois da preparação.
         type: string
         required: true
+      save-cache:
+        description: >-
+          Grava o cache da pasta `target` quando roda na `main`. `false` nos jobs só manuais, que
+          ocupariam o limite de 10 GB sem ajudar a CI (ADR-0190).
+        type: boolean
+        default: true
       timeout-minutes:
         description: Tempo-limite do job.
         type: number
@@ -141,10 +148,17 @@ jobs:
             echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$java")")")" >> "$GITHUB_ENV"
           fi
 
+      # O espelho da nuvem (Azure, às vezes AWS) às vezes entrega a 50 kB/s e o passo levava até
+      # 28 min. Por isso o download tem prazo (segundos): se estourar, a segunda tentativa usa só os
+      # servidores do Ubuntu e aproveita o que já chegou. A última volta à lista original e não tem
+      # prazo: rede lenta demora, mas não reprova o job. A instalação nunca tem prazo, para não
+      # interromper o dpkg.
       - name: Dependências do sistema (Linux)
         if: runner.os == 'Linux'
         env:
           E2E: ${{ inputs.e2e }}
+          PRAZO_LISTAS: "120"
+          PRAZO_PACOTES: "150"
         run: |
           pacotes=(build-essential file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev)
           if [ "$E2E" = "true" ]; then
@@ -154,8 +168,33 @@ jobs:
             echo "Todos os pacotes já estão instalados."
             exit 0
           fi
+          instalar=(apt-get install -q -y --no-install-recommends)
+          # O `timeout` vai dentro do `sudo`: de fora, ele não pode encerrar um processo do root.
+          baixar_com_prazo() {
+            sudo timeout --kill-after=10 "$PRAZO_LISTAS" apt-get update -q &&
+              sudo timeout --kill-after=10 "$PRAZO_PACOTES" "${instalar[@]}" --download-only "${pacotes[@]}"
+          }
+          # Só a imagem do GitHub tem esta lista; a máquina própria segue sem trocar de espelho.
+          espelhos=/etc/apt/apt-mirrors.txt
+          for tentativa in 1 2; do
+            if baixar_com_prazo; then
+              # Já está tudo baixado: aqui só instala.
+              sudo "${instalar[@]}" "${pacotes[@]}"
+              exit 0
+            fi
+            # O apt interrompido para no meio da linha, e o aviso só vale no começo de uma.
+            echo
+            echo "::warning::O download dos pacotes falhou ou passou do prazo (tentativa $tentativa de 3)."
+            if [ "$tentativa" = 1 ] && [ -f "$espelhos" ]; then
+              sudo sed -i.original -E '\#^https?://[^/]+\.archive\.ubuntu\.com/#d' "$espelhos"
+              cat "$espelhos"
+            fi
+          done
+          if [ -f "$espelhos.original" ]; then
+            sudo mv "$espelhos.original" "$espelhos"
+          fi
           sudo apt-get update -q
-          sudo apt-get install -q -y --no-install-recommends "${pacotes[@]}"
+          sudo "${instalar[@]}" "${pacotes[@]}"
 
       - name: Rust (versão do rust-toolchain.toml)
         run: |
@@ -187,12 +226,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache das ferramentas do cargo install
+      - name: Cache das ferramentas do cargo
         if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Só os executáveis do `cargo xtask setup` e os registros do cargo install; o resto
-          # de ~/.cargo/bin (rustup, cargo) vem da imagem da máquina.
+          # Só os executáveis do `cargo xtask setup` (baixados prontos, menos o `tauri-driver`,
+          # compilado; ADR-0191) e os registros do cargo install; o resto de ~/.cargo/bin
+          # (rustup, cargo) vem da imagem da máquina.
           path: |
             ~/.cargo/bin/cargo-nextest*
             ~/.cargo/bin/cargo-deny*
@@ -202,15 +242,30 @@ jobs:
             ~/.cargo/bin/cargo-about*
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          # O `cargo-about` é instalado pelo `cargo xtask notices` (versão em `notices.rs`).
+          # Todos os jobs instalam a mesma lista, com o `cargo-about` do `cargo xtask notices`:
+          # quem termina primeiro grava o cache completo.
           key: ferramentas-${{ runner.os }}-${{ hashFiles('xtask/src/setup.rs', 'xtask/src/notices.rs', 'rust-toolchain.toml') }}
 
       # Nunca num job que recebe chaves: o que ele deixa em `target` não vai para cache nenhum.
+      #
+      # Só a `main` grava (ADR-0190): o cache dela é o único que todas as branches leem, e o que
+      # cada branch gravava enchia os 10 GB do repositório até o GitHub apagar o da `main`.
+      # Não ligue o `cache-on-failure`: guardaria uma pasta pela metade numa chave que não é
+      # regravada.
       - name: Cache do cargo e da pasta target
         if: ${{ !inputs.env-file && runner.environment == 'github-hosted' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # Ponto único para renovar todos estes caches. O rust-cache não regrava uma chave que já
+          # existe, e a chave só muda com o Rust, os `Cargo.toml`, o `Cargo.lock`, o
+          # `.cargo/config.toml` e as variáveis `CARGO*`, `RUST*` e do compilador C do workflow.
+          # Mudou o que os comandos compilam (opções, etapas, o xtask) sem mudar nada disso? Suba o
+          # número (v1, v2...). Se foi num job só, basta trocar o `cache-key` dele.
+          # v1: o xtask deixou de passar as variáveis do `cargo run` ao cargo que ele chama, e
+          # os caches v0 foram gravados com elas.
+          prefix-key: v1-rust
           shared-key: ${{ inputs.cache-key }}
+          save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache }}
           # As ferramentas têm cache próprio, com chave pelas versões fixadas.
           cache-bin: "false"
 

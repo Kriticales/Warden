@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 
+use crate::env_file::{EnvVars, secret_names};
+
 /// Limite do caminho da pasta `target` (QUALITY §13.3).
 pub const TARGET_PATH_LIMIT: usize = 100;
 
@@ -31,6 +33,14 @@ pub fn cargo_program() -> OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"))
 }
 
+/// Variável em que o `cargo run` descreve o pacote que está rodando: `CARGO_MANIFEST_DIR`,
+/// `CARGO_PKG_NAME`... e o `OUT_DIR`, que o xtask recebe por ter `build.rs`.
+fn is_package_var(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| {
+        name == "OUT_DIR" || name.starts_with("CARGO_MANIFEST_") || name.starts_with("CARGO_PKG_")
+    })
+}
+
 /// Resolve um programa pelo `PATH`, inclusive `.cmd` no Windows (o `pnpm` é `pnpm.cmd`).
 pub fn find_program(name: &str) -> Result<PathBuf> {
     which::which(name).with_context(|| {
@@ -43,6 +53,8 @@ pub struct Cmd {
     program: OsString,
     args: Vec<OsString>,
     cwd: PathBuf,
+    /// Se o processo herda o ambiente de quem chamou o xtask.
+    inherit_env: bool,
     /// Mudanças no ambiente herdado, na ordem em que valem; `None` tira a variável.
     envs: Vec<(OsString, Option<OsString>)>,
 }
@@ -54,13 +66,21 @@ impl Cmd {
             program: program.as_ref().to_os_string(),
             args: Vec::new(),
             cwd: workspace_root(),
+            inherit_env: true,
             envs: Vec::new(),
         }
     }
 
-    /// `cargo` da toolchain fixada.
+    /// `cargo` da toolchain fixada, sem as variáveis que descrevem o pacote do xtask.
+    ///
+    /// O `cargo xtask` é um `cargo run`, que as põe no ambiente. A `ring` recompila quando elas
+    /// mudam: com elas aqui e sem elas num cargo chamado direto, cada troca refazia a `ring` e
+    /// tudo o que depende dela.
     pub fn cargo() -> Self {
-        Self::new(cargo_program())
+        std::env::vars_os()
+            .map(|(name, _)| name)
+            .filter(|name| is_package_var(name))
+            .fold(Self::new(cargo_program()), Self::env_remove)
     }
 
     /// `pnpm`, resolvido pelo `PATH`.
@@ -100,6 +120,26 @@ impl Cmd {
         self
     }
 
+    /// Do ambiente herdado, passa só as variáveis de `names` que existirem.
+    pub fn env_only(mut self, names: &[&str]) -> Self {
+        self.inherit_env = false;
+        for name in names {
+            if let Some(value) = std::env::var_os(name) {
+                self = self.env(name, value);
+            }
+        }
+        self
+    }
+
+    /// Tira do ambiente herdado as variáveis com nome de segredo ([`secret_names`]) e deixa o
+    /// resto, para o programa que precisa de proxy, certificados ou da pasta do usuário.
+    pub fn env_without_secrets(self) -> Self {
+        let inherited = std::env::vars_os().map(|(name, _)| name);
+        secret_names(&EnvVars::default(), inherited)
+            .iter()
+            .fold(self, Self::env_remove)
+    }
+
     /// Texto do comando para o terminal: programa (só o nome) e argumentos.
     pub fn display(&self) -> String {
         let program = Path::new(&self.program)
@@ -118,6 +158,9 @@ impl Cmd {
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args).current_dir(&self.cwd);
+        if !self.inherit_env {
+            command.env_clear();
+        }
         for (key, value) in &self.envs {
             match value {
                 Some(value) => command.env(key, value),
@@ -253,6 +296,49 @@ mod tests {
             .env("SEGREDO", "valor");
         assert_eq!(cmd.display(), "pnpm install --frozen-lockfile");
     }
+
+    /// O teste roda por `cargo test` ou `cargo nextest`, que põem as mesmas variáveis do
+    /// `cargo run`.
+    #[test]
+    fn cargo_nao_herda_as_variaveis_do_pacote_do_xtask() {
+        let command = Cmd::cargo().command();
+        let removed: Vec<_> = command
+            .get_envs()
+            .map(|(name, value)| {
+                assert_eq!(value, None, "{name:?} só podia sair do ambiente");
+                name.to_str().unwrap()
+            })
+            .collect();
+        for name in ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME", "OUT_DIR"] {
+            assert!(std::env::var_os(name).is_some(), "{name} faltou no teste");
+            assert!(removed.contains(&name), "{name} continua no ambiente");
+        }
+    }
+
+    #[test]
+    fn so_as_variaveis_do_pacote_saem() {
+        for name in [
+            "CARGO_MANIFEST_DIR",
+            "CARGO_MANIFEST_PATH",
+            "CARGO_MANIFEST_LINKS",
+            "CARGO_PKG_VERSION_MAJOR",
+            "OUT_DIR",
+        ] {
+            assert!(is_package_var(OsStr::new(name)), "{name}");
+        }
+        for name in [
+            "CARGO",
+            "CARGO_HOME",
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "CARGO_TERM_COLOR",
+            "RUSTFLAGS",
+            "PATH",
+        ] {
+            assert!(!is_package_var(OsStr::new(name)), "{name}");
+        }
+    }
+
     #[test]
     fn env_remove_vale_sobre_o_definido_antes_e_nao_sobre_o_definido_depois() {
         let cmd = Cmd::new("x")

@@ -82,7 +82,9 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `webview2-com` | 0.39.1 | MIT | `warden-app` (Windows) | O app se comporta como app, não como página (B1-C, ADR-0063): desliga os atalhos de navegador e o preenchimento automático do WebView2 e filtra o menu de contexto do Edge. A mesma versão que o `wry` do Tauri já usa. |
 | `futures-util` | 0.3.34 | MIT OR Apache-2.0 | `warden-project`, `warden-export` | Consultas simultâneas e em ordem às fontes ao montar o plano de "Adicionar" e downloads simultâneos da instância do Prism (`StreamExt::buffered`), na mesma tarefa. Sem os recursos padrão (só `std`). Mesma versão que o Tauri e o `reqwest` já usam. |
 
-## Ferramentas instaladas por `cargo xtask setup` (crates.io, `cargo install --locked`)
+## Ferramentas instaladas por `cargo xtask setup`
+
+Executáveis publicados por cada projeto no GitHub, com o endereço e o SHA-256 de cada arquivo fixados em `xtask/src/setup.rs` (ADR-0191). O `tauri-driver`, que não tem executável publicado, e qualquer ferramenta numa máquina sem pacote pronto são compilados do crates.io (`cargo install --locked`).
 
 | Ferramenta | Versão | Licença | Para quê |
 |---|---|---|---|
@@ -91,7 +93,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `cargo-llvm-cov` | 0.9.1 | Apache-2.0 OR MIT | Cobertura (QUALITY §4.2). |
 | `tauri-cli` | 2.12.1 | Apache-2.0 OR MIT | `cargo tauri dev` e `cargo tauri build`. |
 | `tauri-driver` | 2.1.0 | Apache-2.0 OR MIT | E2E com WebdriverIO (F0-06). |
-| `cargo-about` | 0.9.2 | MIT OR Apache-2.0 | Avisos de terceiros das crates Rust em "Sobre o Warden" (A-02). Instalado pelo próprio `cargo xtask notices`, com `--features cli`. |
+| `cargo-about` | 0.9.2 | MIT OR Apache-2.0 | Avisos de terceiros das crates Rust em "Sobre o Warden" (A-02). O `cargo xtask notices` também o instala, se faltar. |
 
 ## Pacotes npm (`apps/desktop`)
 

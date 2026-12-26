@@ -67,10 +67,16 @@ fn build_tauri() {
 
 /// Lê o commit atual com `git` e pede nova execução do build quando o `HEAD` ou a ponta da
 /// branch mudarem (vale também para worktrees, em que `.git` é um arquivo).
+///
+/// O cargo recompila a cada comando quando um arquivo vigiado não existe, e o `packed-refs` falta
+/// num clone novo, como o da CI: por isso ele só é vigiado se existir. A ponta da branch é vigiada
+/// sempre. Se o git a empacotar depois, o arquivo dela some e o build roda de novo.
 fn commit_from_git() -> Option<String> {
     for path in ["HEAD", "packed-refs"] {
-        if let Some(file) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={}", absolute(&file).display());
+        if let Some(file) = git(&["rev-parse", "--git-path", path]).map(|file| absolute(&file))
+            && file.exists()
+        {
+            println!("cargo:rerun-if-changed={}", file.display());
         }
     }
     if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"])

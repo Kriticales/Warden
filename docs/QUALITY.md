@@ -138,7 +138,7 @@ Regras:
 
 ### 4.2 Cobertura mínima (linhas)
 
-Medida com `cargo llvm-cov nextest` e `vitest --coverage` (v8), aplicada por `cargo xtask coverage` na CI Linux.
+Medida com `cargo llvm-cov nextest` e `vitest --coverage` (v8), aplicada por `cargo xtask coverage`. Na CI Linux, a da interface roda pelo mesmo script do pnpm que o `xtask` chama (§12).
 
 | Alvo | Mínimo |
 |---|---|
@@ -336,19 +336,21 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 | Comando | O que faz |
 |---|---|
-| `cargo xtask setup` | Instala dependências locais do projeto (pnpm install, compila o sidecar do packwiz, baixa o bootstrap do packwiz-installer para o cache). |
+| `cargo xtask setup` | Instala as ferramentas do cargo (executáveis prontos, com versão e SHA-256 fixados; ADR-0191) e as dependências locais do projeto (pnpm install, compila o sidecar do packwiz). Quem baixa para o cache o packwiz-installer, o bootstrap dele e o JRE dos testes de conformidade é o `cargo xtask installer`. |
 | `cargo xtask build-packwiz` | Compila o sidecar do packwiz (pula se nada mudou). Desde a F0-03, **todo worktree novo e a CI rodam `setup` ou `build-packwiz` antes do `check`**: sem o sidecar, os testes que usam o packwiz real falham. O primeiro build precisa de rede (packwiz e módulos Go). |
 | `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |
-| `cargo xtask coverage` | Cobertura com os mínimos do §4.2. `--only rust` ou `--only frontend` faz só uma parte (é como a CI do Linux roda, ADR-0076). |
+| `cargo xtask coverage` | Cobertura com os mínimos do §4.2. `--only rust` ou `--only frontend` faz só uma parte (ADR-0076). A CI do Linux roda `--only rust` e, na interface, o script que o `--only frontend` chama: `pnpm -C apps/desktop run test:coverage`. |
 | `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). Compila sem as chaves e só depois roda os testes com elas, sem compilar. |
 | `cargo xtask testes-longos` | Decisões do workflow "Testes longos": `codigo-novo` (o commit já foi testado?), `conferir-completo` (a Release pode sair?) e `sequencia-gemini`. |
-| `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real. |
+| `pnpm -C apps/desktop e2e` | Testes ponta a ponta com o app real: prepara o driver, compila o app em debug e roda os testes. `e2e:run` só roda os testes, sobre o app já compilado (é o que a CI do Linux usa, depois de compilar). `e2e:run --shard 2/3` roda só a segunda das 3 fatias da CI. |
 | `cargo xtask bindings` | Regenera `apps/desktop/src/lib/ipc/bindings.ts`. |
 
 Os comandos são os mesmos no PowerShell do Windows (onde os agentes trabalham) e no Linux da CI (§13.7).
 
-A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` e a `cargo xtask coverage` em Linux em todo push de branch, divididos em três jobs: o check sem testes (`--skip-tests`), que pode rodar na VPS do dono quando o repositório é privado; os testes do Rust e os da interface, já com a cobertura, no GitHub (ADR-0076); Windows (check, cofre real e instalador) na `main` e em PRs marcados; E2E Linux em todo push. Os **testes longos** (`.github/workflows/testes-longos.yml`; D9 da SPEC, ADR-0075) rodam por necessidade: toda semana, os testes de rede e o `cargo deny check`; à noite, só com código novo na `main`, o E2E e a conformidade no Windows; à mão, antes de publicar uma versão, o completo (E2E, conformidade, desempenho em release, memória da JVM e rede), que o `release.yml` exige verde. O smoke do jogo é manual.
+A CI (`.github/workflows/ci.yml`) executa o equivalente a `cargo xtask check` e a `cargo xtask coverage` em Linux em todo push de branch, divididos em três jobs: o check sem testes (`--skip-tests`), que pode rodar na VPS do dono quando o repositório é privado; os testes do Rust e os da interface, já com a cobertura, no GitHub (ADR-0076), com o da interface preparando só o Node e o pnpm; Windows (check, cofre real e instalador) na `main` e em PRs marcados; E2E Linux em todo push, dividido em 3 máquinas (ADR-0198). Os **testes longos** (`.github/workflows/testes-longos.yml`; D9 da SPEC, ADR-0075) rodam por necessidade: toda semana, os testes de rede e o `cargo deny check`; à noite, só com código novo na `main`, o E2E e a conformidade no Windows; à mão, antes de publicar uma versão, o completo (E2E, conformidade, desempenho em release, memória da JVM e rede), que o `release.yml` exige verde. O smoke do jogo é manual.
+
+**Cache de compilação da CI** (ADR-0190): só a `main` grava o cache da pasta `target`; as outras branches e os pull requests só o leem. Mudou o que um job compila (opções, etapas, o que o xtask passa ao cargo) sem mudar o `Cargo.lock`, um `Cargo.toml` ou a versão do Rust? Renove o cache no mesmo pull request, porque ele não é regravado sozinho: troque o `cache-key` do job ou, se a mudança vale para vários, suba o número do `prefix-key` no `comum.yml` (hoje `v1-rust`).
 
 ## 13. Desenvolvimento no Windows
 
@@ -357,7 +359,7 @@ O Warden é desenvolvido direto no Windows nativo; o Linux só roda na CI (ADR-0
 ### 13.1 Pré-requisitos
 
 - Já instalados nesta máquina (conferidos em 03/10/2026 e, o Go e o `gh`, na D6): Visual Studio Build Tools 2022 com o componente C++ (MSVC 14.44), WebView2 (154), Rust stable `x86_64-pc-windows-msvc` pelo `rustup` (o `rust-toolchain.toml` fixa a versão), `cargo-tauri`, Node 24, pnpm 12, Go, git com `core.autocrlf=false` e GitHub CLI (`gh`). Java não é pré-requisito: o motor do launcher baixa o Java do Minecraft.
-- **Instalar programa no Windows só com autorização do dono.** O que fica no espaço do usuário e é refeito por comando não conta como instalação: `cargo install` feito pelo `cargo xtask setup`, pacotes do pnpm, ferramentas baixadas pelo `xtask` para o cache (como o `msedgedriver`) e as que o próprio `tauri build` baixa para `%LOCALAPPDATA%\tauri\` (NSIS).
+- **Instalar programa no Windows só com autorização do dono.** O que fica no espaço do usuário e é refeito por comando não conta como instalação: as ferramentas do cargo que o `cargo xtask setup` baixa ou compila (ADR-0191), pacotes do pnpm, ferramentas baixadas pelo `xtask` para o cache (como o `msedgedriver`) e as que o próprio `tauri build` baixa para `%LOCALAPPDATA%\tauri\` (NSIS).
 - Instalar o próprio Warden para teste é a F0-04; só o dono ou o orquestrador fazem isso.
 
 ### 13.2 Fim de linha

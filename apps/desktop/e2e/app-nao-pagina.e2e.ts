@@ -6,6 +6,9 @@
  *   esses atalhos, então ali o teste só confirma que nada mudou;
  * - o clique direito em área vazia não abre menu (a página cancela o `contextmenu`), e num
  *   campo de texto abre (recortar, copiar, colar).
+ *
+ * Não grava as próprias configurações: usa a tela em que os arquivos anteriores (ordem alfabética)
+ * deixam o app. Na CI, fica na primeira fatia, com os mesmos arquivos antes dele (ADR-0198).
  */
 import { $, browser, expect } from '@wdio/globals';
 import { Key } from 'webdriverio';

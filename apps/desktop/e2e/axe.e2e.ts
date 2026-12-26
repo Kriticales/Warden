@@ -8,6 +8,9 @@
  * dispara `animationstart`) posta na tela logo antes de o axe começar e terminada logo depois que
  * ele acaba, como acontece com os avisos no WebKitGTK: o axe mede o título com opacidade 0,3
  * (contraste ~2,5:1) e nada sobra em `document.getAnimations()`.
+ *
+ * Não grava as próprias configurações: usa a tela em que os arquivos anteriores (ordem alfabética)
+ * deixam o app. Na CI, fica na primeira fatia, com os mesmos arquivos antes dele (ADR-0198).
  */
 import { $, browser, expect } from '@wdio/globals';
 
