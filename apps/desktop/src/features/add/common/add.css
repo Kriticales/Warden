@@ -765,19 +765,26 @@
 .add-page--modpack .drow__main {
   overflow-wrap: anywhere;
 }
-/* O Resumo sai da tabela e as colunas ficam mais juntas. */
-@container add (max-width: 860px) {
+/* Janela de 1366 px com os filtros: as colunas ficam mais juntas e o autor cede a vez, para o nome
+   do mod caber inteiro ao lado do Resumo. */
+@container add (max-width: 1000px) {
   .tbl {
-    --tcols: 18px minmax(0, 1fr) 72px 88px 40px 128px;
-  }
-  .tbl .tsum {
-    display: none;
+    --tcols: 18px minmax(250px, 1.6fr) minmax(0, 1.4fr) 72px 88px 40px 128px;
   }
   .trow {
     column-gap: var(--space-2);
   }
   .tname__a {
     min-width: 0;
+  }
+}
+/* O Resumo sai da tabela. */
+@container add (max-width: 860px) {
+  .tbl {
+    --tcols: 18px minmax(0, 1fr) 72px 88px 40px 128px;
+  }
+  .tbl .tsum {
+    display: none;
   }
 }
 /* O Tipo vira lista suspensa, para o campo de busca não encolher. */
@@ -789,10 +796,10 @@
     display: block;
   }
 }
-/* Coluna estreita (janela de 1024 px): nada some. A linha da tabela fica em dois andares, com o
+/* Coluna estreita (janela de 1024 px, ou até uns 1220 px com o detalhe aberto): nada some. A linha da tabela fica em dois andares, com o
    nome em cima e downloads, atualização e fonte embaixo; o cabeçalho, a busca e a barra dos
    marcados descem para uma segunda linha o que não cabe na primeira. */
-@container add (max-width: 640px) {
+@container add (max-width: 680px) {
   .addhead {
     flex-wrap: wrap;
     row-gap: var(--space-2);
