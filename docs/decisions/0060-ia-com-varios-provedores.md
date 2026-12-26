@@ -63,3 +63,10 @@ O ✦ Diagnóstico com IA da v1 (D-04 e D-14) fala só com o Gemini: o laço mon
 - **O que não muda:** o arquivo da conversa continua com a resposta como veio; sem mudança das instruções ou das ferramentas, o corpo sai igual, byte a byte; o Gemini e a OpenAI não usam a posição.
 - **Custo aceito:** na primeira pergunta depois da atualização, o Claude perde o raciocínio das respostas anteriores (não o que ele respondeu nem o que consultou).
 - **Alternativas recusadas:** guardar na conversa as instruções e as ferramentas antigas e continuar com elas (o Warden novo precisaria executar ferramentas que podem não existir mais); o cabeçalho beta `thinking-binding-controls-2026-08-01` com `drop_block` (depende de um recurso beta e precisaria ir em todos os pedidos seguintes).
+
+## Complemento de 26/12/2026: pergunta antiga que muda com o nome de jogador
+
+- **Origem:** pendências da 1.1.3 (achado pa-16).
+- **Problema:** as perguntas de seguimento já gravadas passam de novo pela redação antes de cada pedido. Se a pessoa troca o nome de jogador nas Configurações por um que uma pergunta já respondida cita, essa pergunta vira `<jogador>`, e o raciocínio do Claude que veio depois dela nasceu com o texto anterior. Pela mesma regra do complemento acima, a API pode recusar a conversa a cada pergunta. É inferência pela documentação; não houve chamada real.
+- **Decisão:** quando a redação muda uma pergunta que já tem resposta, `prefixFrom` vai para o fim do histórico, como numa atualização do Warden, e o raciocínio anterior deixa de ser reenviado. O texto, as chamadas e os resultados continuam. Se só a pergunta ainda sem resposta muda, o raciocínio anterior a ela continua valendo.
+- **Custo aceito:** o mesmo do complemento acima, uma vez por troca que mude alguma pergunta.

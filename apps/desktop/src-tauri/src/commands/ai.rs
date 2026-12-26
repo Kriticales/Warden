@@ -47,7 +47,7 @@ use warden_ai::conversation::{
 use warden_ai::engine::{Engine, Limits, LiveStatus, NoObserver, Observer, now_ms, pending, push_question};
 use warden_ai::evidence::ClaimStatus;
 use warden_ai::proposals::{Proposal, ProposalState};
-use warden_ai::providers::{self, AiProvider, Message, ModelChoices, SearchMode, Provider};
+use warden_ai::providers::{self, AiProvider, Message, ModelChoices, Role, SearchMode, Provider};
 use warden_ai::tools::AiPermissions;
 use warden_core::{CancellationToken, PackId, atomic_write_private};
 use warden_diagnostics::Redactor;
@@ -1200,18 +1200,30 @@ fn redactor(state: &AppState) -> Redactor {
 /// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
 /// juntas: a tela mostra o que é enviado. A primeira fica como está (é o texto do
 /// consentimento, já redigido).
+///
+/// O raciocínio do Claude só vale com o histórico igual ao de quando nasceu: se já havia resposta
+/// depois de uma pergunta que mudou, ele deixa de ser reenviado.
 fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) {
+    let last_answer = conversation
+        .messages
+        .iter()
+        .rposition(|message| message.role == Role::Assistant);
+    let mut outdated = false;
     for turn in conversation.turns.iter_mut().skip(1) {
         let clean = redactor.redact_again(&turn.question);
         if clean == turn.question {
             continue;
         }
-        for message in &mut conversation.messages {
+        for (position, message) in conversation.messages.iter_mut().enumerate() {
             if message.user_text() == Some(turn.question.as_str()) {
                 message.text.clone_from(&clean);
+                outdated |= last_answer.is_some_and(|last| position < last);
             }
         }
         turn.question = clean;
+    }
+    if outdated {
+        conversation.forget_reasoning();
     }
 }
 

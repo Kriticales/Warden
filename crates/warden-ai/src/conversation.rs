@@ -390,8 +390,9 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_hash: Option<String>,
     /// A posição em [`Self::messages`] a partir da qual [`Self::prefix_hash`] vale. O raciocínio
-    /// das mensagens anteriores é de outra versão e não volta para a Anthropic; o gravado não muda
-    /// (ADR-0060, complemento de 26/12/2026).
+    /// das mensagens anteriores é de outra versão, ou de antes de uma pergunta mudar
+    /// ([`Self::forget_reasoning`]), e não volta para a Anthropic; o gravado não muda (ADR-0060,
+    /// complementos de 26/12/2026).
     #[serde(default)]
     pub prefix_from: usize,
     /// O corpo exato de cada requisição respondida (repetições iguais seguidas ficam uma vez).
@@ -432,12 +433,19 @@ impl Conversation {
         if self.prefix_hash.as_ref() == Some(&hash) {
             return;
         }
+        self.forget_reasoning();
+        self.prefix_hash = Some(hash);
+    }
+
+    /// O raciocínio que já está no histórico deixa de valer e não volta para a Anthropic: o que
+    /// vinha antes dele mudou. O gravado não muda. Sem resposta no histórico, não há o que
+    /// esquecer.
+    pub fn forget_reasoning(&mut self) {
         let answered = self
             .messages
             .iter()
             .any(|message| message.role == Role::Assistant);
         self.prefix_from = if answered { self.messages.len() } else { 0 };
-        self.prefix_hash = Some(hash);
     }
 }
 
@@ -1032,5 +1040,20 @@ mod tests {
         assert_eq!(list[0].turns.len(), 2);
         assert_eq!(list[0].usage.total(), 12);
         assert_eq!(list[0].proposals.len(), 2);
+    }
+
+    /// pa-16: o que já está no histórico deixa de valer; uma resposta que ainda vem, não.
+    #[test]
+    fn esquecer_o_raciocinio_vale_para_o_que_ja_foi_respondido() {
+        let mut conversation = conversation(&new_id(), 1);
+        conversation.messages.push(Message::user("1"));
+        conversation.forget_reasoning();
+        assert_eq!(conversation.prefix_from, 0);
+        let mut answer = Message::user("resposta");
+        answer.role = Role::Assistant;
+        conversation.messages.push(answer);
+        conversation.messages.push(Message::user("2"));
+        conversation.forget_reasoning();
+        assert_eq!(conversation.prefix_from, 3);
     }
 }
