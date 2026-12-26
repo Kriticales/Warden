@@ -129,9 +129,9 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
 - 1.0.0 e 1.0.1 (19/10/2026), 1.1.0 (25/10/2026) e 1.1.1 (23/12/2026, commit `d451c6d8`). A v1 (marcos M1 a M5) está pronta; a 1.1 é o lote do relatório de bugs nº 1 (ADR-0071).
 - **1.1.2** (25/12/2026, commit `1fad1163`): conserto, com os primeiros 110 pacotes da revisão completa (`docs/versoes/1.1.2.md`).
-- **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com o resto da revisão e os pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
+- **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com mais 72 pacotes da revisão, entre eles os 8 pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
 
-**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.3. Ela leu o código inteiro, consertou os 2 defeitos críticos e os 34 altos da primeira leitura e boa parte dos médios e leves. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
+**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.3. Ela leu o código inteiro, consertou os 2 defeitos críticos e os 34 altos da primeira leitura e boa parte dos médios e leves: entraram 182 dos 195 pacotes de conserto, e 13 ficaram de fora. **Três deles estão prontos e revisados, em branches no GitHub**, faltando juntar à `main` com a CI verde (§4.1 a §4.3 do registro). O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
 **Parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que vai passá-la a outro agente depois da revisão. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 700 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
 
@@ -162,7 +162,7 @@ O que se aprendeu na 1.1.2 e na 1.1.3:
    - nome da tela que a entrada **Loja de mods** abre: continua "Adicionar ao pack";
    - o que o **Ignorar** do cartão Saúde cobre: avisos e "sem versão nova"; não cobre erros nem o resultado de testes e travamentos.
 5. **Telas no Windows:** ninguém as conferiu uma por uma. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
-6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*` (mais de cem). Ele autorizou apagar só as temporárias já juntadas; as demais precisam do sim dele. As `ci/win-*` são dos pedidos do item 3: não apague.
+6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*` (mais de cem). Ele autorizou apagar só as temporárias já juntadas; as demais precisam do sim dele. As `ci/win-*` são dos pedidos do item 3: não apague. Também não apague, até juntar, as três com conserto pronto: `fix/rev12-p-instance-copia-e-cache-r3`, `fix/rev12-p-export-copia-e-indice-r3` e `fix/rev12-p-ia-ids-sem-nomes`.
 
 **Histórico de tarefas:**
 
