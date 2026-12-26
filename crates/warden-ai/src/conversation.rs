@@ -344,7 +344,8 @@ pub enum FallbackReason {
 pub struct SentRound {
     /// Quando foi enviada.
     pub at_ms: u64,
-    /// O corpo, byte a byte (JSON).
+    /// O corpo, byte a byte (JSON). Se a redação esconde depois um nome numa pergunta antiga, ela
+    /// sai daqui também.
     pub body: String,
 }
 

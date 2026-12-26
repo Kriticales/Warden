@@ -2544,3 +2544,101 @@ async fn trocar_o_nome_do_jogador_tira_o_raciocinio_antigo_do_claude() {
         assert_eq!(thinking(&ask("E depois?").await), 1);
     }
 }
+
+/// Grava a conversa em JSON compacto, que o Warden não escreve: se os bytes continuam iguais,
+/// ninguém regravou o arquivo.
+pub(in crate::ai_tools) fn save_compact(
+    store: &ConversationStore,
+    conversation: &warden_ai::conversation::Conversation,
+) -> Vec<u8> {
+    let bytes = serde_json::to_vec(conversation).unwrap();
+    fs::write(
+        store.dir().join(format!("{}.json", conversation.id)),
+        &bytes,
+    )
+    .unwrap();
+    bytes
+}
+
+/// pa-17: a pergunta foi feita, respondida e guardada antes de a redação conhecer o nome. Abrir a
+/// conversa tira o nome do arquivo inteiro, inclusive dos corpos enviados que ele guarda.
+#[tokio::test]
+async fn abrir_a_conversa_tira_os_nomes_das_perguntas_guardadas() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let id = answered(&setup, None).await;
+    let question = "O \"Steve_42\" trava.\nPor quê?";
+    send_impl(&setup.state, setup.pack, &id, question, None).unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let before = store.load(&id).unwrap();
+    assert!(before.rounds[1].body.contains("Steve_42"));
+
+    set_player(&setup.state);
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    let clean = "O \"<jogador>\" trava.\nPor quê?";
+    assert_eq!(view.turns[1].question, clean);
+    assert_ne!(view.summary.state, AiConversationState::Running);
+    assert!(!saved(&setup, &id).contains("Steve_42"));
+    let after = store.load(&id).unwrap();
+    assert_eq!(after.turns, view.turns);
+    assert_eq!(last_user_text(&after.rounds[1].body), clean);
+    assert_eq!(after.rounds[0], before.rounds[0]);
+    assert_eq!(after.updated_at_ms, before.updated_at_ms);
+}
+
+/// pa-17: abrir só grava quando há o que esconder e ninguém está usando a conversa.
+#[tokio::test]
+async fn abrir_a_conversa_nao_grava_sem_precisar_nem_por_cima_de_quem_a_usa() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let id = answered(&setup, None).await;
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    push_question(&mut old, "O Steve_42 trava".to_owned());
+    old.turns[1].answer = old.turns[0].answer.clone();
+    let open = async || get_impl(&setup.state, setup.pack, &id).await.unwrap();
+
+    // Nada a esconder.
+    let bytes = save_compact(&store, &old);
+    open().await;
+    assert_eq!(saved(&setup, &id).into_bytes(), bytes);
+
+    // Ocupada: abre já limpa, e a marca de quem está usando continua.
+    set_player(&setup.state);
+    let busy = crate::commands::ai::Busy::begin(&setup.state, &id).unwrap();
+    let view = open().await;
+    assert_eq!(view.turns[1].question, "O <jogador> trava");
+    assert_eq!(view.summary.state, AiConversationState::Running);
+    assert_eq!(saved(&setup, &id).into_bytes(), bytes);
+    assert!(send_impl(&setup.state, setup.pack, &id, "E agora?", None).is_err());
+    drop(busy);
+
+    // Com a pergunta esperando a resposta, quem grava é a execução dela.
+    let mut waiting = old.clone();
+    waiting.turns[1].answer = None;
+    let bytes = save_compact(&store, &waiting);
+    assert_eq!(open().await.turns[1].question, "O <jogador> trava");
+    assert_eq!(saved(&setup, &id).into_bytes(), bytes);
+}
+
+/// pa-17: não conseguir gravar não impede de abrir.
+#[cfg(unix)]
+#[tokio::test]
+async fn abrir_a_conversa_funciona_sem_poder_gravar() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let id = answered(&setup, None).await;
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    push_question(&mut old, "O Steve_42 trava".to_owned());
+    old.turns[1].answer = old.turns[0].answer.clone();
+    store.save(&old).unwrap();
+    set_player(&setup.state);
+
+    let mode = |mode| fs::set_permissions(store.dir(), fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let view = get_impl(&setup.state, setup.pack, &id).await;
+    mode(0o700);
+    assert_eq!(view.unwrap().turns[1].question, "O <jogador> trava");
+}

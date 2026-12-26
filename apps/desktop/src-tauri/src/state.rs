@@ -61,7 +61,7 @@ pub struct AppState {
     pub(crate) servers: Arc<crate::server_session::ServerSessions>,
     /// ✦ Diagnóstico com IA: prévias do consentimento, conversas respondendo e modelos (D-04;
     /// só memória).
-    pub(crate) ai: crate::commands::ai::AiHub,
+    pub(crate) ai: Arc<crate::commands::ai::AiHub>,
     /// O último **Testar** de cada chave (T5; ADR-0069 e ADR-0070).
     pub(crate) key_checks: crate::key_checks::KeyChecks,
     /// O que a migração do `.env` antigo para o cofre fez nesta abertura (ADR-0069; só
@@ -162,7 +162,7 @@ impl AppState {
                 config_search: Arc::default(),
                 console_groups: crate::commands::console::ConsoleGroups::default(),
                 servers: Arc::default(),
-                ai: crate::commands::ai::AiHub::default(),
+                ai: Arc::default(),
                 key_checks,
                 env_migration: std::sync::Mutex::new(env_migration),
                 java_updates,
