@@ -297,7 +297,7 @@ pub(crate) async fn server_pack_run_validation() -> Result<(), Failure> {
     case.state.settings.set_eula_accepted_at(accepted).unwrap();
     let (registry, mut notices) = channel_registry();
     case.state.operations = registry;
-    let kind = OperationKind::new("test.run");
+    let kind = OperationKind::new("teste.servidor");
     let other = case.state.operations.start(kind, None, true);
     let servers = &case.state.servers;
     let _open = servers.begin(PackId::new(), &other).await.unwrap();

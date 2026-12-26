@@ -646,7 +646,7 @@ mod tests {
     }
 
     fn operation(registry: &OperationRegistry) -> OperationHandle {
-        registry.start(OperationKind::new("test.run"), None, true)
+        registry.start(OperationKind::new("teste.servidor"), None, true)
     }
 
     #[tokio::test]
