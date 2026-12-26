@@ -1043,7 +1043,7 @@ cache/downloads/                      jars e arquivos baixados, por sha256 (+ in
 cache/packwiz/                        cache do sidecar (--cache)
 cache/metadata.sqlite                 cache do Modrinth e do catálogo
 cache/metadata.sqlite.corrompido      marcador: uma consulta achou o banco danificado; a próxima abertura o recria e apaga o marcador
-cache/staging/<operação>/             cópias temporárias do pack (apagadas ao fim; limpeza ao iniciar)
+cache/staging/<operação>/             cópias temporárias do pack (apagadas ao fim; as que sobram saem ao iniciar, em segundo plano)
 cache/tmp/                            temporários diversos
 EBWebView/                            perfil do WebView2 (cache e armazenamento da interface), pelo `AppPaths::webview_dir`
 packwiz/packwiz.toml                  config vazia passada ao sidecar (--config)
@@ -1063,6 +1063,7 @@ cache/security/<sha256>.json          (1.2) resultado da leitura de segurança d
 Ao abrir o app, nada do que sobrou ou se estragou impede a janela de aparecer:
 
 - `packs.json` com conteúdo inválido: o original é copiado para `packs.json.corrompido-<segundos>` (sem substituir outra cópia), os registros que deu para ler continuam e a lista é gravada de novo; Meus packs avisa e mostra onde está a cópia (`packs_list_recovery`). Sem conseguir copiar, ou se o arquivo não pôde ser lido (permissão, disco), é falha ao abrir (§16).
+- `startup_cleanup`: apaga `cache/staging/` e, na pasta padrão dos packs, as `.warden-creating-<id>` com mais de um dia cujo id não está na lista. Não segue links, não toca em pasta de pack da lista e não roda quando a lista foi recuperada nessa abertura.
 
 Dentro de cada pack:
 

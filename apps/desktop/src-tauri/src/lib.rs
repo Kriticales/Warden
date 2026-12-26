@@ -32,6 +32,7 @@ pub mod operations;
 mod pack_sync;
 mod server_session;
 pub mod settings;
+mod startup_cleanup;
 mod startup_failure;
 pub mod state;
 mod test_hooks;
@@ -160,6 +161,8 @@ fn setup(
     let webview_dir = paths.webview_dir();
     let (state, outcome) = AppState::open(paths, keyring_override, notifier, logging.clone())?;
     tracing::info!(?outcome, "configurações lidas");
+    // Antes de o app receber qualquer comando; a thread segue sozinha.
+    startup_cleanup::start(&state);
     // Downloads manuais da CurseForge (L-06): o evento e a pasta Downloads observada.
     commands::cf_blocked::connect(
         &state.manual_downloads,

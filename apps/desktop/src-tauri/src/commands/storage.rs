@@ -138,7 +138,7 @@ fn ensure_idle(game: Option<&GameState>, running_operations: usize) -> Result<()
 
 /// Pastas que a limpeza nunca apaga, mesmo que estejam (por escolha estranha do usuário)
 /// dentro do cache: a de cada pack registrado e a pasta padrão dos packs.
-fn protected_paths(state: &AppState) -> Vec<PathBuf> {
+pub(crate) fn protected_paths(state: &AppState) -> Vec<PathBuf> {
     // Os registros bastam: `list()` leria o `pack.toml` e o git de cada pack.
     let mut paths: Vec<PathBuf> = state
         .packs
@@ -302,7 +302,7 @@ fn clear_cache(cache: &Path, protected: &[PathBuf]) -> Result<CacheCleared, AppE
 
 /// Se `inner` é `outer` ou fica dentro dele, comparando os caminhos como estão e resolvidos
 /// (links, `..`, maiúsculas no Windows).
-fn contains(outer: &Path, inner: &Path) -> bool {
+pub(crate) fn contains(outer: &Path, inner: &Path) -> bool {
     if inner.starts_with(outer) {
         return true;
     }
