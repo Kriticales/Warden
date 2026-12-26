@@ -1907,3 +1907,34 @@ fn dependencias_que_nao_deram_para_ler_ficam_como_estavam() {
     let edges = InferredStore::load(&path).unwrap().edges;
     assert_eq!(edges, [edge("mods/a.pw.toml")]);
 }
+
+/// Uma busca nova apaga os registros das buscas de antes, que a tela já não alcança. Os
+/// resultados ficam (Travamentos os usa), e continuar uma busca não apaga nada.
+#[tokio::test(flavor = "multi_thread")]
+async fn busca_nova_apaga_os_registros_das_anteriores() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let logs = search.dirs.state_dir.join(LOGS_DIR);
+    let result = warden_bisect::state::result_path(&search.dirs.state_dir, "antiga");
+    let log = |id: &str| {
+        let round = search.dirs.log_dir(id, 0);
+        std::fs::create_dir_all(&round).unwrap();
+        std::fs::write(round.join("output.log"), "linha").unwrap();
+    };
+    log("antiga");
+    std::fs::create_dir_all(result.parent().unwrap()).unwrap();
+    std::fs::write(&result, "{}").unwrap();
+
+    search.pause().await;
+    assert!(!logs.join("antiga").exists(), "o registro antigo ficou");
+    assert!(result.is_file());
+
+    let id = get(&search.state.paths, search.pack).unwrap().unwrap().id;
+    log(&id);
+    log("outra");
+    let task = search.until_java(RunMode::Resume).await;
+    search.stop_operation();
+    task.await.unwrap().unwrap_err();
+    assert!(logs.join(&id).is_dir());
+    assert!(logs.join("outra").is_dir());
+}
