@@ -407,17 +407,23 @@ pub(crate) fn hash_file(path: &Path, shown: &str) -> Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// O que a captura precisa saber do pack: a pasta do índice e os arquivos com `preserve`.
+/// O que a captura precisa saber do pack: a pasta do índice, os arquivos que ele copia e os que têm
+/// `preserve`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PackLayout {
     /// A pasta do índice dentro do pack (`""` ou `"pasta/"`).
     pub(crate) index_dir: String,
+    /// Arquivos do pack que a materialização copia: destino (caminho na instância) → caminho no
+    /// pack (outro, se o índice tem `alias`). O que está na pasta do pack e fora do índice não
+    /// entra, nem o que vem de um metafile.
+    pub(crate) files: BTreeMap<String, String>,
     /// Destinos (caminho na instância) marcados com `preserve = true`: a materialização não
     /// os devolve à versão do pack, então a captura também não.
     pub(crate) preserved: BTreeSet<String>,
 }
 
-/// Lê o `pack.toml` e o índice. Pack ilegível: sem pasta de índice e sem `preserve`.
+/// Lê o `pack.toml` e o índice. Pack ilegível: sem pasta de índice, arquivos nem
+/// `preserve`.
 pub(crate) fn pack_layout(pack_root: &Path) -> PackLayout {
     let Ok(text) = fs::read_to_string(pack_root.join(PACK_FILE)) else {
         return PackLayout::default();
@@ -430,29 +436,30 @@ pub(crate) fn pack_layout(pack_root: &Path) -> PackLayout {
         Some((dir, _)) => format!("{dir}/"),
         None => String::new(),
     };
-    let preserved = warden_packwiz::check_relative_path(&index_file)
+    // As entradas como a materialização as lê: no mesmo destino, vale a última.
+    let entries = warden_packwiz::check_relative_path(&index_file)
         .ok()
         .and_then(|()| fs::read_to_string(pack_root.join(&index_file)).ok())
         .and_then(|text| PackIndex::parse(&text).ok())
-        .map(|index| {
-            index
-                .value
-                .files
-                .iter()
-                .filter(|entry| entry.preserve && !entry.metafile)
-                .map(|entry| {
-                    let file = if entry.alias.is_empty() {
-                        &entry.file
-                    } else {
-                        &entry.alias
-                    };
-                    clean_path(&format!("{index_dir}{file}"))
-                })
-                .collect()
-        })
+        .map(|index| index.value.normalized_entries())
         .unwrap_or_default();
+    let mut files = BTreeMap::new();
+    let mut preserved = BTreeSet::new();
+    for entry in entries.iter().filter(|entry| !entry.metafile) {
+        let source = clean_path(&format!("{index_dir}{}", entry.file));
+        let dest = if entry.alias.is_empty() {
+            source.clone()
+        } else {
+            clean_path(&format!("{index_dir}{}", entry.alias))
+        };
+        if entry.preserve {
+            preserved.insert(dest.clone());
+        }
+        files.insert(dest, source);
+    }
     PackLayout {
         index_dir,
+        files,
         preserved,
     }
 }

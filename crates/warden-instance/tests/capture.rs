@@ -60,7 +60,14 @@ impl Lab {
     /// O pack gravado, com `alias = dest` no item `file` do índice, e a instância materializada.
     async fn with_alias(pack: &TestPack, file: &str, dest: &str) -> Self {
         let lab = Self::unprepared(pack);
-        let index = lab.pack.join("index.toml");
+        lab.set_alias(file, dest);
+        lab.materialize().await;
+        lab
+    }
+
+    /// Põe `alias = dest` no item `file` do índice do pack.
+    fn set_alias(&self, file: &str, dest: &str) {
+        let index = self.pack.join("index.toml");
         let line = format!("file = \"{file}\"\n");
         let text = fs::read_to_string(&index).unwrap();
         assert!(text.contains(&line));
@@ -69,8 +76,6 @@ impl Lab {
             text.replace(&line, &format!("{line}alias = \"{dest}\"\n")),
         )
         .unwrap();
-        lab.materialize().await;
-        lab
     }
 
     fn unprepared(pack: &TestPack) -> Self {
@@ -1627,4 +1632,60 @@ async fn descartar_fica_com_a_do_pack_no_arquivo_criado_pelo_jogo() {
     restored.sort();
     assert_eq!(restored, [CREATED, "kubejs/server_scripts/receitas.js"]);
     assert_pack_version_kept(&lab).await;
+}
+
+/// pa-26: o arquivo está na pasta do pack, mas fora do índice (como o "Excluir do pack" deixa): a
+/// cópia do pack não o traria de volta, então o da instância não é apagado.
+#[tokio::test]
+async fn arquivo_do_pack_fora_do_indice_nao_apaga_o_criado_pelo_jogo() {
+    for take_another in [false, true] {
+        let pack = base_pack();
+        let lab = Lab::new(&pack).await;
+        lab.baseline();
+        lab.play_write(CREATED, b"a = 2\n");
+        lab.play_write("kubejs/server_scripts/receitas.js", b"// mudou\n");
+        lab.capture();
+        let out_of_index = || fs::write(lab.pack.join(CREATED), "a = 5\n").unwrap();
+        out_of_index();
+        let restored = if take_another {
+            let request = take_all(&lab, &["kubejs/server_scripts/receitas.js"]);
+            let plan = plan_apply(&lab.instance, &lab.pack, &request).unwrap();
+            lab.write_plan(&pack, &plan);
+            out_of_index();
+            finish_apply(&lab.instance, &lab.pack, "sessao-1", &plan).unwrap()
+        } else {
+            discard(&lab.instance, &lab.pack, "sessao-1").unwrap()
+        };
+        assert!(!restored.contains(&CREATED.to_owned()), "{restored:?}");
+        assert!(!lab.materialize_needs_review().await);
+        assert_eq!(fs::read(lab.game(CREATED)).unwrap(), b"a = 2\n");
+    }
+}
+
+/// pa-26: com o índice ilegível não dá para saber se o arquivo voltaria: ele fica.
+#[tokio::test]
+async fn indice_ilegivel_nao_apaga_o_arquivo_criado_pelo_jogo() {
+    let (lab, _) = created_on_both_sides().await;
+    fs::write(lab.pack.join("index.toml"), "isto não é um índice").unwrap();
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert!(!restored.contains(&CREATED.to_owned()), "{restored:?}");
+    assert_eq!(fs::read(lab.game(CREATED)).unwrap(), b"a = 2\n");
+}
+
+/// pa-26: com `alias`, o arquivo do pack tem outro nome; é ele que vale no destino.
+#[tokio::test]
+async fn descartar_fica_com_a_do_pack_no_destino_de_um_alias() {
+    const SOURCE: &str = "modelos/x.toml";
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(CREATED, b"a = 2\n");
+    base_pack()
+        .with_file(SOURCE, "a = 5\n")
+        .write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.set_alias(SOURCE, CREATED);
+    lab.capture();
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert_eq!(restored, [CREATED]);
+    assert!(!lab.materialize_needs_review().await);
+    assert_eq!(fs::read(lab.game(CREATED)).unwrap(), b"a = 5\n");
 }

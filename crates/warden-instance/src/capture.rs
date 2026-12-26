@@ -1005,7 +1005,8 @@ fn managed_changes(
 /// Arquivos que o jogo criou (ou mudou, sem terem vindo do pack) e que o pack também tem agora, com
 /// outro conteúdo. Os que não vão para o pack ficam com a versão dele ("Manter a do pack"), como
 /// as configs do pack: na instância são desconhecidos, e a próxima cópia do pack perguntaria de
-/// novo o que a pessoa já decidiu.
+/// novo o que a pessoa já decidiu. Só conta o que está no índice: o que ficou na pasta do pack fora
+/// dele ("Excluir do pack") não volta com a cópia, e apagar o da instância perderia o arquivo.
 fn superseded_by_pack(pack_root: &Path, capture: &Capture, layout: &PackLayout) -> Vec<String> {
     capture
         .files
@@ -1015,7 +1016,8 @@ fn superseded_by_pack(pack_root: &Path, capture: &Capture, layout: &PackLayout) 
                 && file.pack_path.as_ref() == Some(&file.path)
                 && !layout.preserved.contains(&file.path)
         })
-        .filter(|file| match read_pack_file(pack_root, &file.path) {
+        .filter_map(|file| Some((file, layout.files.get(&file.path)?)))
+        .filter(|(file, source)| match read_pack_file(pack_root, source) {
             Ok(pack) => pack.is_some_and(|pack| Some(sha256_hex(&pack)) != file.after_sha256),
             Err(error) => {
                 tracing::warn!(
@@ -1025,7 +1027,7 @@ fn superseded_by_pack(pack_root: &Path, capture: &Capture, layout: &PackLayout) 
                 false
             }
         })
-        .map(|file| file.path.clone())
+        .map(|(file, _)| file.path.clone())
         .collect()
 }
 
