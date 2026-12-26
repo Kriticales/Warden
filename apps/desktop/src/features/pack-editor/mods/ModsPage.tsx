@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { PageHead } from '../../../app/layout/PageHead';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { ErrorPanel } from '../../../components/common/ErrorPanel';
-import { Skeleton } from '../../../components/common/LoadingState';
+import { LoadingState, Skeleton } from '../../../components/common/LoadingState';
 import { Alert } from '../../../components/ui/alert';
 import { Button, buttonVariants } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
@@ -29,6 +29,7 @@ import type {
   PackId,
   SideChoice,
 } from '../../../lib/ipc/bindings';
+import { usePersonalNoticeReady } from '../../configs/places/personal-notice';
 import { usePack } from '../../packs/api';
 import { useDropToAdd } from '../../add/local/dropped';
 import { useAutoCheckUpdates, useUpdatesReport } from '../../updates/api';
@@ -82,10 +83,15 @@ export function ModsPage({
 }: ModsPageProps) {
   const { t } = useTranslation('editor');
   const inventory = useInventory(packId);
+  const noticeReady = usePersonalNoticeReady(packId);
   useAutoCheckUpdates(packId);
   // Arquivos `.jar`/`.zip` soltos na lista abrem "Adicionar arquivo local" (T08; P1-11).
   useDropToAdd(packId);
 
+  // Sem título nem botões: a faixa do options.txt, que entra acima da página, os empurraria.
+  if (!noticeReady) {
+    return <LoadingState label={t('mods.carregando')} />;
+  }
   if (inventory.isPending) {
     return (
       <>

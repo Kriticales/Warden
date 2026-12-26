@@ -10,7 +10,6 @@
  * - **Agora não**: pergunta de novo na próxima vez que o pack abrir.
  */
 import { useLocation } from '@tanstack/react-router';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert } from '../../../components/ui/alert';
@@ -19,9 +18,7 @@ import { showToast } from '../../../components/ui/toast';
 import type { PackId } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { useKeepPersonalOut, usePersonalInPack, useUnmarkPersonal } from './api';
-
-/** Packs em que a pessoa escolheu "Agora não" nesta abertura do app. */
-const postponed = new Set<PackId>();
+import { postponePersonalNotice, usePersonalNoticePostponed } from './personal-notice';
 
 /** Só na abertura do pack (Mods) e em Configs: nas outras seções a faixa tiraria espaço. */
 function shownHere(pathname: string): boolean {
@@ -33,7 +30,7 @@ export function PersonalMigration({ packId }: { packId: PackId }) {
   const here = useLocation({ select: (location) => shownHere(location.pathname) });
   const keepOut = useKeepPersonalOut(packId);
   const unmark = useUnmarkPersonal(packId);
-  const [later, setLater] = useState(() => postponed.has(packId));
+  const later = usePersonalNoticePostponed(packId);
   // Só a consulta pequena, e só onde a faixa aparece: comparar todas as configs a cada pack aberto
   // atrasaria a lista de Mods.
   const inPack = usePersonalInPack(packId, here && !later);
@@ -42,8 +39,7 @@ export function PersonalMigration({ packId }: { packId: PackId }) {
   const busy = keepOut.isPending || unmark.isPending;
 
   const postpone = () => {
-    postponed.add(packId);
-    setLater(true);
+    postponePersonalNotice(packId);
   };
 
   if (!open) return null;

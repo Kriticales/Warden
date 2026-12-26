@@ -1,14 +1,18 @@
 /**
  * Lista de Mods (SPEC T06; CA-T06-05): o que é redesenhado a cada clique e as linhas dos grupos
- * virtualizados quando algo acima deles muda de altura. No app inteiro, com o backend simulado.
+ * virtualizados quando algo acima deles muda de altura; e a espera pela conferência do aviso das
+ * configs pessoais (CA-T12-15). No app inteiro, com o backend simulado.
  */
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MAIN_ID } from '../../../app/layout/focus';
 import type * as PixelArt from '../../../components/common/PixelArt';
+import { deferred, type Deferred } from '../../../test/backend';
+import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
+import { makeHistory } from '../../versioning/versioning.fixtures';
 import { makeInventory, makeItem } from '../editor.fixtures';
 import { editorBackend } from '../testing';
 import { ROW_HEIGHT } from './ItemGroupTable';
@@ -89,5 +93,117 @@ describe('lista de Mods', () => {
     expect(rows()).toBeGreaterThan(screenRows);
     await user.click(toggle);
     expect(rows()).toBeLessThan(screenRows);
+  });
+});
+
+describe('CA-T12-15 (acab-68): Mods espera a conferência do aviso do options.txt', () => {
+  const BANNER = 'O options.txt agora fica só neste computador';
+  const banner = () => screen.queryByRole('region', { name: BANNER });
+  const search = () => screen.queryByRole('searchbox', { name: 'Buscar no pack' });
+  const loading = () => screen.queryByText('Lendo o índice do pack…');
+  const menu = () => screen.findByRole('navigation', { name: 'Seções do pack' });
+
+  /** Um pack com a conferência na mão do teste; `answer` troca a resposta das próximas leituras. */
+  function packWithCheck(first: Promise<string[]> | string[], id?: string) {
+    let answer = first;
+    const setup = editorBackend({
+      ...(id ? { pack: { id } } : {}),
+      handlers: {
+        config_personal_in_pack: () => answer,
+        history_get: () => makeHistory({ lastVersion: '1.4.2' }),
+      },
+    });
+    return {
+      ...setup,
+      answer: (next: Promise<string[]> | string[]) => {
+        answer = next;
+      },
+    };
+  }
+
+  /** Abre Mods com a conferência presa e espera a lista já ter chegado (o contador do menu). */
+  async function openWaiting(): Promise<Deferred<string[]>> {
+    const check = deferred<string[]>();
+    renderApp(packWithCheck(check.promise).url);
+    await within(await menu()).findByLabelText('4 itens');
+    return check;
+  }
+
+  it('sem resposta, só o carregamento; com ela, a lista e o aviso surgem juntos', async () => {
+    const check = await openWaiting();
+    expect(search()).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Mods' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Adicionar' })).toBeNull();
+    expect(loading()?.closest('[role="status"]')).not.toBeNull();
+    expect(banner()).toBeNull();
+
+    check.resolve(['options.txt']);
+    await screen.findByRole('link', { name: 'Adicionar' });
+    // Na mesma hora, sem esperar de novo: nada chega depois para empurrar os botões.
+    expect(banner()).not.toBeNull();
+    expect(search()).not.toBeNull();
+    expect(loading()).toBeNull();
+  });
+
+  it('sem config pessoal no pack, a lista aparece sem o aviso', async () => {
+    const check = await openWaiting();
+    check.resolve([]);
+    await screen.findByRole('searchbox', { name: 'Buscar no pack' });
+    expect(banner()).toBeNull();
+  });
+
+  it('se a conferência falha, a lista aparece sem o aviso e não some quando ela é refeita', async () => {
+    const check = deferred<string[]>();
+    const { backend, row, url, answer } = packWithCheck(check.promise);
+    renderApp(url);
+    await within(await menu()).findByLabelText('4 itens');
+    check.fail(makeAppError({ domain: 'app', code: 'INTERNAL' }));
+    await screen.findByRole('searchbox', { name: 'Buscar no pack' });
+    expect(banner()).toBeNull();
+
+    const asked = () => backend.callsOf('config_personal_in_pack').length;
+    const before = asked();
+    answer(deferred<string[]>().promise);
+    await act(() =>
+      backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: true }),
+    );
+    await waitFor(() => {
+      expect(asked()).toBeGreaterThan(before);
+    });
+    expect(search()).not.toBeNull();
+    expect(loading()).toBeNull();
+  });
+
+  it('ao voltar para Mods com a resposta já lida, a lista aparece sem carregar de novo', async () => {
+    const user = userEvent.setup();
+    const { url, answer } = packWithCheck([]);
+    await openMods(url);
+    await user.click(within(await menu()).getByRole('link', { name: /Histórico/ }));
+    await screen.findByRole('heading', { level: 1, name: 'Histórico' });
+
+    answer(deferred<string[]>().promise);
+    await user.click(within(await menu()).getByRole('link', { name: /Mods/ }));
+    await screen.findByRole('searchbox', { name: 'Buscar no pack' });
+    expect(loading()).toBeNull();
+  });
+
+  it('depois de "Agora não", a lista não espera a conferência nem a repete', async () => {
+    const user = userEvent.setup();
+    // Pack próprio: "Agora não" vale até o app fechar.
+    const { backend, url, answer } = packWithCheck(
+      ['options.txt'],
+      '3c5b7f04-2f0e-4d0b-8a57-51f3a0c9d268',
+    );
+    const { unmount } = renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Agora não' }, { timeout: 10_000 }));
+    expect(banner()).toBeNull();
+    expect(search()).not.toBeNull();
+    unmount();
+
+    const asked = backend.callsOf('config_personal_in_pack').length;
+    answer(deferred<string[]>().promise);
+    await openMods(url);
+    expect(banner()).toBeNull();
+    expect(backend.callsOf('config_personal_in_pack')).toHaveLength(asked);
   });
 });
