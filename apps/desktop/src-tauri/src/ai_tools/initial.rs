@@ -142,7 +142,7 @@ pub(super) fn redact_whole(
 pub(crate) async fn build(
     tools: &PackTools<'_>,
     symptom: AiSymptom,
-    subject: Subject,
+    mut subject: Subject,
     note: Option<&str>,
 ) -> Result<Initial, AppError> {
     let mut text = String::new();
@@ -175,13 +175,9 @@ pub(crate) async fn build(
     }
 
     // Um nome que só o log cru revela some também do resto do texto e do que a pessoa contou.
-    let learned = match &subject {
-        Subject::LocalFile { raw, .. } => Some(tools.redactor.learning_from(raw)),
-        Subject::Session { .. } | Subject::PackOnly => None,
-    };
-    let redactor = learned.as_ref().unwrap_or(&tools.redactor);
-    let (origin, local_log) = subject_section(tools, redactor, subject, &mut text).await?;
-    let (text, note) = redact_whole(redactor, &text, note);
+    let (redactor, log) = redacted_log(tools, &mut subject).await?;
+    let (origin, local_log) = subject_section(tools, subject, log, &mut text).await;
+    let (text, note) = redact_whole(&redactor, &text, note);
     Ok(Initial {
         text,
         note,
@@ -190,14 +186,42 @@ pub(crate) async fn build(
     })
 }
 
-/// A parte "Analisar: …" do texto, a origem gravada e o log do computador redigido.
+/// O log a analisar, redigido inteiro (antes de qualquer recorte: uma linha comum revela nomes
+/// que as linhas com erro repetem), e a redação que também conhece esses nomes. Sem log, um texto
+/// vazio. O texto do log do computador sai de `subject`.
+async fn redacted_log(
+    tools: &PackTools<'_>,
+    subject: &mut Subject,
+) -> Result<(Redactor, String), AppError> {
+    let redactor = tools.redactor.clone();
+    let (output_log, raw) = match subject {
+        Subject::Session { summary, .. } => {
+            let dir =
+                crate::test_session::session_dir(&tools.state.paths, tools.pack_id, &summary.id)?;
+            (Some(dir.output_log()), String::new())
+        }
+        Subject::LocalFile { raw, .. } => (None, std::mem::take(raw)),
+        Subject::PackOnly => return Ok((redactor, String::new())),
+    };
+    tokio::task::spawn_blocking(move || {
+        let raw = output_log.map_or(raw, |path| read_log_text(&path).unwrap_or_default());
+        let redactor = redactor.learning_from(&raw);
+        let redacted = redactor.redact(&raw).text;
+        (redactor, redacted)
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("ler o log a analisar: {error}")))
+}
+
+/// A parte "Analisar: …" do texto, a origem gravada e o log do computador (o próprio
+/// `log`, já redigido, quando a origem é ele).
 async fn subject_section(
     tools: &PackTools<'_>,
-    redactor: &Redactor,
     subject: Subject,
+    log: String,
     text: &mut String,
-) -> Result<(ConversationOrigin, Option<String>), AppError> {
-    Ok(match subject {
+) -> (ConversationOrigin, Option<String>) {
+    match subject {
         Subject::Session {
             summary,
             last_crash,
@@ -216,9 +240,6 @@ async fn subject_section(
             )
             .await;
             let _ = writeln!(text, "\nAnalisar: {what} (sessão {}).\n{line}", summary.id);
-            let dir =
-                crate::test_session::session_dir(&tools.state.paths, tools.pack_id, &summary.id)?;
-            let log = read_log_text(&dir.output_log()).unwrap_or_default();
             let _ = write!(
                 text,
                 "\nÚltimas linhas com erro do log da sessão (sem dados pessoais):\n{}",
@@ -238,9 +259,8 @@ async fn subject_section(
                 None,
             )
         }
-        Subject::LocalFile { file_name, raw } => {
-            let redacted = redactor.redact(&raw).text;
-            let lines = redacted.lines().count();
+        Subject::LocalFile { file_name, .. } => {
+            let lines = log.lines().count();
             let _ = writeln!(
                 text,
                 "\nAnalisar: um log ou crash report escolhido no computador (\"{file_name}\", {lines} linhas)."
@@ -248,19 +268,19 @@ async fn subject_section(
             let _ = write!(
                 text,
                 "\nÚltimas linhas com erro do arquivo (sem dados pessoais):\n{}",
-                excerpt(&redacted)
+                excerpt(&log)
             );
             let _ = writeln!(
                 text,
                 "\nUse search_log e read_log com session_id \"{LOCAL_FILE_SESSION}\" para ler o arquivo."
             );
-            (ConversationOrigin::LocalFile { file_name }, Some(redacted))
+            (ConversationOrigin::LocalFile { file_name }, Some(log))
         }
         Subject::PackOnly => {
             let _ = writeln!(text, "\nAnalisar: só o pack, sem log.");
             (ConversationOrigin::PackOnly, None)
         }
-    })
+    }
 }
 
 /// O retrato do pack agora: o resumo da árvore e o hash de cada item no índice.

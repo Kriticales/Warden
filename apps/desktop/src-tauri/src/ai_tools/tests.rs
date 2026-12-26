@@ -1977,3 +1977,53 @@ async fn gemini_ignora_o_modo_pedido_na_pergunta() {
     assert!(view.turns.iter().all(|turn| turn.mode.is_none()));
     assert_eq!(preview.mode, None);
 }
+
+// ---------- Leituras com tamanho limitado e sem nomes (revisão de 12/2026) ----------
+
+/// A pasta da sessão de teste `session`.
+fn session_folder(setup: &Setup, session: &str) -> PathBuf {
+    let dirs = warden_instance::InstanceDirs::for_pack(&setup.state.paths, setup.pack);
+    dirs.state_dir.join("sessions").join(session)
+}
+
+/// O consentimento de "Por que travou" sobre o último travamento.
+async fn last_crash_preview(setup: &Setup, note: &str) -> AiPreview {
+    let request = AiPreviewRequest {
+        symptom: AiSymptom::CrashInWorld,
+        source: AiSource::LastCrash,
+        note: Some(note.to_owned()),
+        mode: None,
+    };
+    preview_impl(&setup.state, setup.pack, request)
+        .await
+        .unwrap()
+}
+
+/// app-ia-3: o trecho saía do log cru, sem a linha comum que revela o nome de quem entrou.
+#[tokio::test]
+async fn nome_que_so_o_log_da_sessao_revela_nao_vai_no_texto_inicial() {
+    let setup = setup(Box::new(|_, _| unreachable!("nada pode ir à IA"))).await;
+    set_player(&setup.state);
+    let session = crashed_session(&setup.state, setup.pack);
+    fs::write(
+        session_folder(&setup, &session).join("output.log"),
+        "[21:10:02] [Server thread/INFO]: Outro_Nome joined the game\n\
+         [21:12:00] [Server thread/INFO]: Preparing spawn area\n\
+         [21:14:07] [Server thread/ERROR]: Failed to tick player Outro_Nome\n",
+    )
+    .unwrap();
+    let preview = last_crash_preview(&setup, OTHER_PLAYER_NOTE).await;
+    assert!(!preview.text.contains("Outro_Nome"), "{}", preview.text);
+    assert!(
+        preview
+            .text
+            .contains("L3: [21:14:07] [Server thread/ERROR]: Failed to tick player <jogador>\n"),
+        "{}",
+        preview.text
+    );
+    assert!(
+        preview.text.contains(OTHER_PLAYER_CLEAN),
+        "{}",
+        preview.text
+    );
+}
