@@ -9,12 +9,17 @@ use std::panic::AssertUnwindSafe;
 use cafebabe::attributes::{Annotation, AnnotationElementValue, AttributeData, AttributeInfo};
 use cafebabe::constant_pool::{ConstantPoolItem, LiteralConstant};
 use cafebabe::descriptors::FieldType;
-use cafebabe::{ParseOptions, parse_class_with_options};
+use cafebabe::{ClassFile, ParseOptions, parse_class_with_options};
 
+use crate::depth::too_deep;
 use crate::model::{At, Change, ChangeKind, IssueKind, MixinClass};
 use crate::refmap::{Refmap, method_name};
 
 const MIXIN: &str = "org/spongepowered/asm/mixin/Mixin";
+
+/// Quantas alterações (alvos × métodos × `@At`) uma classe pode ter. Um pack inteiro de 500 mods
+/// fica perto de 10 mil; sem teto, uma classe pequena feita de propósito pediria gigabytes.
+const MAX_CHANGES: usize = 50_000;
 
 /// O que a config diz sobre as classes dela.
 pub(crate) struct ConfigDefaults<'a> {
@@ -25,7 +30,8 @@ pub(crate) struct ConfigDefaults<'a> {
     pub(crate) refmap: &'a Refmap,
 }
 
-/// Lê a classe `internal` (nome interno). Erro: classe ilegível ou sem `@Mixin`.
+/// Lê a classe `internal` (nome interno). Erro: classe ilegível, sem `@Mixin` ou com alterações
+/// demais.
 pub(crate) fn parse_mixin_class(
     bytes: &[u8],
     internal: &str,
@@ -45,10 +51,15 @@ pub(crate) fn parse_mixin_class(
     Ok(parsed)
 }
 
-fn options() -> ParseOptions {
+/// Abre a classe, sem decodificar o bytecode. É a única porta para o `cafebabe`: a conferência de
+/// aninhamento vem antes, porque estouro de pilha encerra o app e o `catch_unwind` não o segura.
+fn open_class(bytes: &[u8]) -> Result<ClassFile<'_>, IssueKind> {
+    if too_deep(bytes) {
+        return Err(IssueKind::UnreadableClass);
+    }
     let mut options = ParseOptions::default();
     options.parse_bytecode(false);
-    options
+    parse_class_with_options(bytes, &options).map_err(|_| IssueKind::UnreadableClass)
 }
 
 #[allow(clippy::too_many_lines)] // uma passagem pela classe, na ordem do formato
@@ -58,8 +69,7 @@ fn read_class(
     config: &ConfigDefaults<'_>,
     counts: &mut BTreeMap<String, u32>,
 ) -> Result<MixinClass, IssueKind> {
-    let class =
-        parse_class_with_options(bytes, &options()).map_err(|_| IssueKind::UnreadableClass)?;
+    let class = open_class(bytes)?;
     let refmap = config.refmap;
 
     let mut targets = Vec::new();
@@ -179,6 +189,13 @@ fn read_class(
                     target,
                 });
             }
+            let added = targets
+                .len()
+                .saturating_mul(methods.len())
+                .saturating_mul(ats.len());
+            if changes.len().saturating_add(added) > MAX_CHANGES {
+                return Err(IssueKind::TooLarge);
+            }
             for target_class in &targets {
                 for (runtime, named) in &methods {
                     for at in &ats {
@@ -212,7 +229,7 @@ fn read_class(
 /// Os textos (`CONSTANT_String`) de uma classe qualquer (plugin, config, compat).
 pub(crate) fn string_constants(bytes: &[u8], out: &mut BTreeSet<String>) {
     let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        if let Ok(class) = parse_class_with_options(bytes, &options()) {
+        if let Ok(class) = open_class(bytes) {
             for item in class.constantpool_iter() {
                 if let ConstantPoolItem::LiteralConstant(LiteralConstant::String(text)) = item
                     && text.len() <= 200

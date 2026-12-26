@@ -15,7 +15,8 @@
 //! Implementação própria a partir do protótipo do spike S-R5-1 (sem o intermed, ADR-0056).
 //! Nada aqui bloqueia o teste: a interface diz "alteram o mesmo ponto do jogo", nunca "são
 //! incompatíveis". Entrada não confiável: jar malformado ou ofuscado vira um problema de
-//! leitura daquele jar, nunca um erro do pack inteiro nem um pânico.
+//! leitura daquele jar, nunca um erro do pack inteiro nem um pânico. O leitor de classes desce por
+//! recursão, então `depth` confere o aninhamento antes.
 //!
 //! ```no_run
 //! use std::path::PathBuf;
@@ -33,6 +34,7 @@
 
 pub mod cache;
 mod class;
+mod depth;
 mod error;
 pub mod model;
 pub mod options;

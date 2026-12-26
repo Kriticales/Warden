@@ -5,7 +5,10 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{JarBuilder, MixinClass, at, corpus, fabric_mod_json, injector, mixin_config};
+use common::{
+    Ann, JarBuilder, MixinClass, Part, Place, SPONGE, at, corpus, fabric_mod_json, injector,
+    mixin_config, strs,
+};
 use warden_jarmeta::{Limits, Loader};
 use warden_mixin::cache::XrayCache;
 use warden_mixin::model::{ChangeKind, IssueKind};
@@ -497,4 +500,217 @@ fn classes_do_descritor_com_l_maiusculo_no_nome() {
         assert!(refs.iter().any(|r| r == expected), "{expected}: {refs:?}");
     }
     assert!(refs.iter().all(|r| r.contains('/')), "{refs:?}");
+}
+
+/// Uma anotação cujo valor são `levels` listas, uma dentro da outra (3 bytes por nível).
+fn nested_lists(levels: usize) -> Vec<Part> {
+    vec![
+        Part::Utf8("La/B;"),
+        Part::Bytes(vec![0, 1]),
+        Part::Utf8("value"),
+        Part::Bytes([b'[', 0, 1].repeat(levels)),
+        Part::Bytes(vec![b's']),
+        Part::Utf8("fim"),
+    ]
+}
+
+/// `levels` anotações, uma como valor da outra.
+fn nested_annotations(levels: usize) -> Vec<Part> {
+    let mut out = Vec::new();
+    for _ in 0..levels {
+        out.extend([
+            Part::Utf8("La/B;"),
+            Part::Bytes(vec![0, 1]),
+            Part::Utf8("value"),
+            Part::Bytes(vec![b'@']),
+        ]);
+    }
+    out.extend([Part::Utf8("La/B;"), Part::Bytes(vec![0, 0])]);
+    out
+}
+
+fn with_prefix(prefix: &[u8], annotation: Vec<Part>) -> Vec<Part> {
+    let mut out = vec![Part::Bytes(prefix.to_vec())];
+    out.extend(annotation);
+    out
+}
+
+/// Cabeçalho do atributo de dentro: nome e tamanho do corpo.
+fn inner_header(name: &'static str, length: usize) -> [Part; 2] {
+    [Part::Utf8(name), Part::length(length)]
+}
+
+/// Corpo de um `Code` com `levels` atributos `Code`, um dentro do outro.
+fn nested_code(levels: usize) -> Vec<Part> {
+    // Pilha, variáveis, tamanho do código (1), o código, exceções e quantos atributos.
+    let code = |attributes: u8| vec![0, 1, 0, 1, 0, 0, 0, 1, 0xB1, 0, 0, 0, attributes];
+    let mut out = Vec::new();
+    for level in (0..levels).rev() {
+        out.push(Part::Bytes(code(1)));
+        out.extend(inner_header("Code", 13 + level * 19));
+    }
+    out.push(Part::Bytes(code(0)));
+    out
+}
+
+/// Corpo de um `Record` cujo componente tem outro `Record`, `levels` vezes.
+fn nested_records(levels: usize) -> Vec<Part> {
+    let mut out = Vec::new();
+    for level in (0..levels).rev() {
+        out.extend([
+            Part::Bytes(vec![0, 1]),
+            Part::Utf8("componente"),
+            Part::Utf8("I"),
+            Part::Bytes(vec![0, 1]),
+        ]);
+        out.extend(inner_header("Record", 2 + level * 14));
+    }
+    out.push(Part::Bytes(vec![0, 0]));
+    out
+}
+
+/// Cada jeito de aninhar que o leitor de classes segue por recursão, com `levels` níveis.
+fn nested_attributes(levels: usize) -> Vec<(&'static str, Vec<Part>)> {
+    // Só o valor (sem tipo, número de elementos e nome), como no `AnnotationDefault`.
+    let value_only = nested_lists(levels).split_off(3);
+    // Alvo numa variável local (uma faixa) com um passo de caminho; depois, a anotação.
+    let type_target = [0, 1, 0x40, 0, 1, 0, 0, 0, 1, 0, 2, 1, 0, 0];
+    vec![
+        (
+            "RuntimeVisibleAnnotations",
+            with_prefix(&[0, 1], nested_lists(levels)),
+        ),
+        (
+            "RuntimeInvisibleAnnotations",
+            with_prefix(&[0, 1], nested_annotations(levels)),
+        ),
+        (
+            "RuntimeVisibleParameterAnnotations",
+            with_prefix(&[2, 0, 0, 0, 1], nested_lists(levels)),
+        ),
+        (
+            "RuntimeInvisibleParameterAnnotations",
+            with_prefix(&[1, 0, 1], nested_annotations(levels)),
+        ),
+        (
+            "RuntimeVisibleTypeAnnotations",
+            with_prefix(&type_target, nested_lists(levels)),
+        ),
+        (
+            "RuntimeInvisibleTypeAnnotations",
+            with_prefix(&[0, 1, 0x13, 0], nested_annotations(levels)),
+        ),
+        ("AnnotationDefault", value_only),
+        ("Code", nested_code(levels)),
+        ("Record", nested_records(levels)),
+    ]
+}
+
+/// Lê um jar com a classe boa `x/a/Boa` e a classe `x/a/Funda`, com o atributo dado; devolve se
+/// a `Funda` foi lida.
+fn reads_nested(place: Place, name: &str, body: Vec<Part>) -> bool {
+    let deep = class("x/a/Funda").raw_attribute(place, name, body);
+    let jar = jar_with_config(
+        mixin_config("x.a", &["Funda", "Boa"], None),
+        &[deep, class("x/a/Boa")],
+    );
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    let read = |name: &str| module.classes.iter().any(|c| c.name == name);
+    assert!(read("x/a/Boa"), "a classe boa continua lida ({name})");
+    if read("x/a/Funda") {
+        assert!(module.issues.is_empty(), "{:?}", module.issues);
+        return true;
+    }
+    assert_eq!(module.issues.len(), 1);
+    assert_eq!(module.issues[0].kind, IssueKind::UnreadableClass);
+    assert_eq!(module.issues[0].file, "x/a/Funda.class");
+    false
+}
+
+#[test]
+fn aninhamento_hostil_nao_estoura_a_pilha() {
+    for (name, body) in nested_attributes(100_000) {
+        for place in [Place::Class, Place::Field, Place::Method] {
+            assert!(!reads_nested(place, name, body.clone()), "{name} {place:?}");
+        }
+    }
+}
+
+#[test]
+fn aninhamento_normal_e_lido_e_o_limite_cabe_na_pilha() {
+    // Cada teste roda numa thread de 2 MiB, a mesma pilha das threads do raio-x: a classe mais
+    // funda que ainda passa pela conferência tem de caber nela.
+    for place in [Place::Class, Place::Field, Place::Method] {
+        let mut refused = std::collections::BTreeSet::new();
+        for levels in 0..40 {
+            for (name, body) in nested_attributes(levels) {
+                let read = reads_nested(place, name, body);
+                assert!(read || levels > 8, "{name} com {levels} níveis");
+                assert!(!read || !refused.contains(name), "{name}: {levels} níveis");
+                if !read {
+                    refused.insert(name);
+                }
+            }
+        }
+        assert_eq!(refused.len(), 9, "todos têm limite: {refused:?}");
+    }
+}
+
+#[test]
+fn textos_de_classe_aninhada_demais_ficam_de_fora() {
+    // Os plugins e as classes `*Config*` passam pelo outro caminho de leitura (só os textos).
+    let config = |name: &str, text: &str, levels: usize| {
+        MixinClass::plain(name).string(text).raw_attribute(
+            Place::Class,
+            "RuntimeVisibleAnnotations",
+            with_prefix(&[0, 1], nested_lists(levels)),
+        )
+    };
+    let jar = jar_with_config(
+        mixin_config("x.a", &["A"], None),
+        &[
+            class("x/a/A"),
+            config("x/BoaConfig", "texto bom", 2),
+            config("x/RuimConfig", "texto ruim", 100_000),
+        ],
+    );
+    let scanned = scan(&jar, Loader::Fabric);
+    let strings = &scanned.mods[0].plugin_strings;
+    assert!(strings.iter().any(|s| s == "texto bom"), "{strings:?}");
+    assert!(!strings.iter().any(|s| s == "texto ruim"), "{strings:?}");
+}
+
+#[test]
+fn alteracoes_demais_numa_classe_viram_too_large() {
+    // Cada injetor vale por alvos × métodos × `@At`: poucos KB de classe virariam gigabytes.
+    let names = |prefix: &str, count: usize| -> Vec<String> {
+        (0..count).map(|i| format!("{prefix}{i}")).collect()
+    };
+    let mixin = |targets: usize, methods: usize, injectors: usize| {
+        let methods = names("m", methods);
+        let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
+        let mut class = MixinClass::new("x/a/A", TARGET);
+        class.targets = names("a/T", targets);
+        for i in 0..injectors {
+            let inject = Ann::new(&format!("{SPONGE}injection/Inject"))
+                .with("method", strs(&methods))
+                .with("at", at("HEAD", ""));
+            class = class.method(&format!("h{i}"), "()V", inject);
+        }
+        let jar = jar_with_config(mixin_config("x.a", &["A"], None), &[class]);
+        scan(&jar, Loader::Fabric).mods.remove(0)
+    };
+    // Exatamente no teto (50 mil).
+    let full = mixin(100, 100, 5);
+    assert!(full.issues.is_empty(), "{:?}", full.issues);
+    assert_eq!(full.classes[0].changes.len(), 50_000);
+    // Um injetor só, e vários que só juntos passam do teto.
+    for (targets, methods, injectors) in [(1000, 1000, 1), (100, 100, 6)] {
+        let over = mixin(targets, methods, injectors);
+        assert!(over.classes.is_empty());
+        assert_eq!(over.issues.len(), 1);
+        assert_eq!(over.issues[0].kind, IssueKind::TooLarge);
+        assert!(over.other_annotations.is_empty(), "nada pela metade");
+    }
 }

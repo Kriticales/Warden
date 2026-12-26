@@ -79,6 +79,38 @@ pub struct Method {
     pub annotations: Vec<Ann>,
 }
 
+/// Pedaço do corpo de um atributo escrito à mão.
+#[derive(Clone, Debug)]
+pub enum Part {
+    Bytes(Vec<u8>),
+    /// Índice (2 bytes) deste texto no constant pool.
+    Utf8(&'static str),
+}
+
+impl Part {
+    /// Tamanho do corpo de um atributo (4 bytes).
+    pub fn length(length: usize) -> Self {
+        let length = u32::try_from(length).expect("tamanho");
+        Self::Bytes(length.to_be_bytes().to_vec())
+    }
+}
+
+/// Onde vai um atributo escrito à mão: na classe ou num campo ou método só dele.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Class,
+    Field,
+    Method,
+}
+
+/// Atributo escrito à mão (para as classes que nenhum compilador gera).
+#[derive(Clone, Debug)]
+pub struct RawAttribute {
+    pub place: Place,
+    pub name: String,
+    pub body: Vec<Part>,
+}
+
 /// Classe de mixin sintética.
 #[derive(Clone, Debug, Default)]
 pub struct MixinClass {
@@ -93,6 +125,7 @@ pub struct MixinClass {
     pub strings: Vec<String>,
     /// Sem `@Mixin` (classe comum, como um plugin).
     pub plain: bool,
+    pub raw: Vec<RawAttribute>,
 }
 
 impl MixinClass {
@@ -139,6 +172,52 @@ impl MixinClass {
     pub fn string(mut self, text: &str) -> Self {
         self.strings.push(text.to_owned());
         self
+    }
+
+    /// Um atributo escrito à mão, com o corpo dado.
+    pub fn raw_attribute(mut self, place: Place, name: &str, body: Vec<Part>) -> Self {
+        self.raw.push(RawAttribute {
+            place,
+            name: name.to_owned(),
+            body,
+        });
+        self
+    }
+
+    /// Campo ou método com os atributos escritos à mão daquele lugar.
+    fn raw_member(&self, pool: &mut Pool, place: Place, descriptor: &str) -> Option<Vec<u8>> {
+        let attributes = self.raw_attributes(pool, place);
+        if attributes.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        out.extend(0x0001u16.to_be_bytes());
+        out.extend(pool.utf8("raw").to_be_bytes());
+        out.extend(pool.utf8(descriptor).to_be_bytes());
+        out.extend(
+            u16::try_from(attributes.len())
+                .expect("atributos")
+                .to_be_bytes(),
+        );
+        out.extend(attributes.concat());
+        Some(out)
+    }
+
+    fn raw_attributes(&self, pool: &mut Pool, place: Place) -> Vec<Vec<u8>> {
+        self.raw
+            .iter()
+            .filter(|raw| raw.place == place)
+            .map(|raw| {
+                let mut body = Vec::new();
+                for part in &raw.body {
+                    match part {
+                        Part::Bytes(bytes) => body.extend(bytes),
+                        Part::Utf8(text) => body.extend(pool.utf8(text).to_be_bytes()),
+                    }
+                }
+                attribute(pool, &raw.name, &body)
+            })
+            .collect()
     }
 
     /// Os bytes do `.class`.
@@ -189,6 +268,9 @@ impl MixinClass {
             out.extend(attr);
             methods.push(out);
         }
+        methods.extend(self.raw_member(&mut pool, Place::Method, "()V"));
+        let field = self.raw_member(&mut pool, Place::Field, "I");
+        class_attrs.extend(self.raw_attributes(&mut pool, Place::Class));
 
         let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 61];
         out.extend(pool.bytes());
@@ -196,7 +278,8 @@ impl MixinClass {
         out.extend(this_class.to_be_bytes());
         out.extend(super_class.to_be_bytes());
         out.extend(0u16.to_be_bytes()); // interfaces
-        out.extend(0u16.to_be_bytes()); // fields
+        out.extend(u16::from(field.is_some()).to_be_bytes());
+        out.extend(field.unwrap_or_default());
         out.extend(u16::try_from(methods.len()).expect("métodos").to_be_bytes());
         for m in methods {
             out.extend(m);
@@ -278,14 +361,17 @@ impl Pool {
 }
 
 fn annotations_attr(pool: &mut Pool, name: &str, list: &[Ann]) -> Vec<u8> {
-    let attr_name = pool.utf8(name);
     let mut body = Vec::new();
     body.extend(u16::try_from(list.len()).expect("anotações").to_be_bytes());
     for a in list {
         annotation(pool, a, &mut body);
     }
+    attribute(pool, name, &body)
+}
+
+fn attribute(pool: &mut Pool, name: &str, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend(attr_name.to_be_bytes());
+    out.extend(pool.utf8(name).to_be_bytes());
     out.extend(u32::try_from(body.len()).expect("atributo").to_be_bytes());
     out.extend(body);
     out
