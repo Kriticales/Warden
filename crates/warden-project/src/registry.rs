@@ -181,12 +181,11 @@ impl Registry {
             Err(error) => error,
         };
         let backup = back_up_damaged(&path, &bytes, unix_seconds())?;
-        let salvaged = salvage(json);
+        let data = salvage(json).unwrap_or_else(empty_list);
         let recovery = ListRecovery {
             backup,
-            partial: salvaged.is_some(),
+            partial: !data.packs.is_empty(),
         };
-        let data = salvaged.unwrap_or_else(empty_list);
         tracing::warn!(
             %error,
             backup = %recovery.backup.display(),
@@ -789,6 +788,8 @@ mod tests {
             b"\0\0\0\0",
             b"[]",
             br#"{"packs":7}"#,
+            // O formato se reconhece, mas nenhum registro se salva.
+            br#"{"packs":[{"path":null}]}"#,
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("packs.json");
