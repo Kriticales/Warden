@@ -705,33 +705,34 @@ fn is_word_char(character: char) -> bool {
 /// redige muitos textos que revelam nomes diferentes.
 const MAX_FINDERS: usize = 64;
 
-/// As expressões que procuram os nomes, já compiladas: redigir linha por linha não as refaz. A
+/// As expressões que procuram os nomes, já compiladas: redigir linha por linha não as refaz. Quem
+/// procura usa a mesma expressão, não uma cópia, que recomeçaria com a memória de busca vazia. A
 /// chave é a alternância com os nomes, que são dados pessoais: sem `Debug` de propósito.
 #[derive(Default)]
 struct NameFinders {
-    compiled: Mutex<HashMap<String, Regex>>,
+    compiled: Mutex<HashMap<String, Arc<Regex>>>,
     #[cfg(test)]
     compilations: AtomicUsize,
 }
 
 impl NameFinders {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Regex>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<Regex>>> {
         self.compiled.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A busca, sem diferenciar maiúsculas, por qualquer texto da `alternation`.
-    fn get(&self, alternation: String) -> std::result::Result<Regex, regex::Error> {
+    fn get(&self, alternation: String) -> std::result::Result<Arc<Regex>, regex::Error> {
         if let Some(regex) = self.lock().get(&alternation) {
-            return Ok(regex.clone());
+            return Ok(Arc::clone(regex));
         }
         #[cfg(test)]
         self.compilations.fetch_add(1, Ordering::Relaxed);
-        let regex = Regex::new(&format!("(?i)(?:{alternation})"))?;
+        let regex = Arc::new(Regex::new(&format!("(?i)(?:{alternation})"))?);
         let mut compiled = self.lock();
         if compiled.len() >= MAX_FINDERS {
             compiled.clear();
         }
-        compiled.insert(alternation, regex.clone());
+        compiled.insert(alternation, Arc::clone(&regex));
         Ok(regex)
     }
 }
@@ -1872,6 +1873,9 @@ mod tests {
             expected
         );
         assert_eq!(compilations(), first);
+        let shared = |name: &str| redactor.finders.get(name.to_owned()).unwrap();
+        assert!(Arc::ptr_eq(&shared("maria"), &shared("maria")));
+        let first = compilations();
         // Um nome novo no texto compila a busca dele e não perde os outros.
         assert_eq!(
             redactor
