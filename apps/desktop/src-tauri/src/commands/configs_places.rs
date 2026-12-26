@@ -390,7 +390,21 @@ pub(crate) async fn take_out_impl(
         })
         .await,
     )??;
-    let removed = delete_from_pack(root, &paths, cli, &CancellationToken::new()).await;
+    let cancel = CancellationToken::new();
+    delete_or_restore(root, &dirs, &paths, manifest, cli, &cancel).await
+}
+
+/// Apaga `paths` do pack, já esquecidos no manifesto da instância ([`forget_in_manifest`]). Se
+/// não saem, devolve o `manifest` de antes.
+async fn delete_or_restore(
+    root: PathBuf,
+    dirs: &InstanceDirs,
+    paths: &[String],
+    manifest: Option<Manifest>,
+    cli: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<u32, AppError> {
+    let removed = delete_from_pack(root, paths, cli, cancel).await;
     if removed.is_err()
         && let Some(manifest) = manifest
         && let Err(error) = manifest.save_if_changed(&dirs.state_dir)
@@ -415,6 +429,26 @@ fn forget_in_manifest(dirs: &InstanceDirs, paths: &[String]) -> Result<Option<Ma
     }
     let changed = after.save_if_changed(&dirs.state_dir).map_err(instance)?;
     Ok(changed.then_some(before))
+}
+
+/// Se o pack ainda entrega `path`: tem o arquivo, ou o item de onde o manifesto da instância diz
+/// que ele veio (um `.pw.toml`, por exemplo, tem outro nome).
+fn still_in_pack(root: &Path, dirs: &InstanceDirs, path: &str) -> Result<bool, AppError> {
+    // Sem conseguir olhar, vale que está: esquecer o que é do pack o deixaria sem atualização.
+    let there = |file: PathBuf| file.try_exists().unwrap_or(true);
+    if there(root.join(path)) {
+        return Ok(true);
+    }
+    let manifest = Manifest::load(&dirs.state_dir).map_err(instance)?;
+    let Some(entry) = manifest.files.get(path) else {
+        return Ok(false);
+    };
+    // O caminho do item é relativo à pasta do índice, que quase sempre é a raiz do pack.
+    let index = warden_packwiz::read_manifest(root)
+        .map(|pack| pack.value.index.file)
+        .unwrap_or_default();
+    let index_dir = Path::new(&index).parent().unwrap_or(Path::new(""));
+    Ok(there(root.join(index_dir).join(&entry.index_path)))
 }
 
 /// Apaga `paths` do pack numa transação só, com a atualização do índice. Devolve quantos.
@@ -473,7 +507,9 @@ pub(crate) async fn config_revert(
 }
 
 /// Guarda a cópia pessoal de cada caminho (a da instância; sem ela, a do pack, se ainda não
-/// há cópia guardada) e tira do pack os que estão nele, numa transação só.
+/// há cópia guardada) e tira do pack os que estão nele, numa transação só. Os que saem deixam de
+/// constar no manifesto da instância: se deixarem de ser pessoais antes do próximo teste, ele não
+/// os apaga (ADR-0172).
 async fn take_out_of_pack(
     state: &AppState,
     pack_id: PackId,
@@ -499,7 +535,11 @@ async fn take_out_of_pack(
             leaving.push(path.clone());
         }
     }
-    delete_from_pack(root, &leaving, cli, handle.token()).await
+    if leaving.is_empty() {
+        return Ok(0);
+    }
+    let manifest = forget_in_manifest(&dirs, &leaving)?;
+    delete_or_restore(root, &dirs, &leaving, manifest, cli, handle.token()).await
 }
 
 /// "Marcar como pessoal": `path` passa a ficar só neste computador. Se estava no pack, sai
@@ -557,7 +597,14 @@ async fn unmark_personal(state: &AppState, pack_id: PackId, path: &str) -> Resul
     let known = slashed.trim_start_matches("./");
     if personal.contains(known) {
         let root = pack_root(state, pack_id)?;
-        rescue_only_copy(&personal, &root, &game_dir(state, pack_id), known)?;
+        let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
+        rescue_only_copy(&personal, &root, &dirs.game_dir, known)?;
+        // Quem marcou numa versão anterior ainda tem o caminho no manifesto, e o próximo teste
+        // apagaria o arquivo. Se o `unmark` falhar, o manifesto não precisa voltar: enquanto o
+        // arquivo é pessoal, a próxima cópia do pack o esqueceria do mesmo jeito.
+        if !still_in_pack(&root, &dirs, known)? {
+            forget_in_manifest(&dirs, &[known.to_owned()])?;
+        }
     }
     personal.unmark(path).map_err(instance)
 }
@@ -1136,5 +1183,166 @@ mod tests {
         .unwrap();
         fs::write(root.join(BAR), "b = 3\n").unwrap();
         assert_eq!(both().await.unwrap(), [FOO]);
+    }
+
+    /// "Marcar como pessoal" (o corpo do comando), num pack que já tem o índice em dia.
+    async fn mark_personal(
+        state: &AppState,
+        cli: &Packwiz,
+        id: PackId,
+        path: &str,
+    ) -> Result<u32, AppError> {
+        let mut personal = personal_of(state, id)?;
+        personal.mark(path).unwrap();
+        let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        let result = take_out_of_pack(state, id, &personal, &owned(&[path]), cli, &handle).await;
+        handle.finish(result)
+    }
+
+    fn manifest(state: &AppState, id: PackId) -> Manifest {
+        Manifest::load(&InstanceDirs::for_pack(&state.paths, id).state_dir).unwrap()
+    }
+
+    /// Marcar e desmarcar sem um teste no meio: o arquivo já não está no pack nem na cópia
+    /// guardada, e a da instância é o último exemplar.
+    #[tokio::test]
+    async fn lib113b_pessoal_1_marcar_e_desmarcar_sem_teste_no_meio_nao_apaga_o_arquivo() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        assert!(manifest(&state, id).files.contains_key(FOO));
+
+        assert_eq!(mark_personal(&state, &cli, id, FOO).await.unwrap(), 1);
+        assert!(!root.join(FOO).exists());
+        assert!(!manifest(&state, id).files.contains_key(FOO));
+        assert!(unmark_personal(&state, id, FOO).await.unwrap());
+        assert_eq!(personal_of(&state, id).unwrap().stored(FOO).unwrap(), None);
+
+        copy_to_test(&state, id, &root).await;
+        assert_eq!(
+            fs::read_to_string(game_dir(&state, id).join(FOO)).ok(),
+            Some("a = 1\n".to_owned()),
+            "o próximo teste apagou o último exemplar da config"
+        );
+        // O que continua no pack continua no manifesto.
+        assert!(manifest(&state, id).files.contains_key(BAR));
+    }
+
+    /// Quem marcou numa versão anterior, que não tirava o caminho do manifesto, e ainda não testou.
+    #[tokio::test]
+    async fn lib113b_pessoal_1_desmarcar_o_que_uma_versao_anterior_marcou_nao_apaga_o_arquivo() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let before = manifest(&state, id);
+        mark_personal(&state, &cli, id, FOO).await.unwrap();
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        before.save_if_changed(&dirs.state_dir).unwrap();
+        assert!(manifest(&state, id).files.contains_key(FOO));
+
+        assert!(unmark_personal(&state, id, FOO).await.unwrap());
+        copy_to_test(&state, id, &root).await;
+        assert_eq!(
+            fs::read_to_string(dirs.game_dir.join(FOO)).ok(),
+            Some("a = 1\n".to_owned()),
+            "o próximo teste apagou o último exemplar da config"
+        );
+    }
+
+    #[tokio::test]
+    async fn lib113b_pessoal_1_marcar_e_testar_deixa_o_arquivo_e_ele_segue_pessoal() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        mark_personal(&state, &cli, id, FOO).await.unwrap();
+
+        copy_to_test(&state, id, &root).await;
+        let in_test = game_dir(&state, id).join(FOO);
+        assert_eq!(fs::read_to_string(&in_test).unwrap(), "a = 1\n");
+        let personal = personal_of(&state, id).unwrap();
+        assert!(personal.contains(FOO));
+        assert_eq!(
+            personal.stored(FOO).unwrap().as_deref(),
+            Some(&b"a = 1\n"[..])
+        );
+
+        // E desmarcar depois desse teste também não o perde.
+        unmark_personal(&state, id, FOO).await.unwrap();
+        copy_to_test(&state, id, &root).await;
+        assert_eq!(fs::read_to_string(&in_test).unwrap(), "a = 1\n");
+    }
+
+    #[tokio::test]
+    async fn lib113b_pessoal_1_se_nao_sai_do_pack_o_manifesto_volta() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let before = (index(&root), manifest(&state, id));
+
+        let broken = test_packwiz(&state, dir.path().join("nao-existe"));
+        mark_personal(&state, &broken, id, FOO).await.unwrap_err();
+        assert!(root.join(FOO).exists());
+        assert_eq!((index(&root), manifest(&state, id)), before);
+    }
+
+    /// "Manter no pack": o que o pack ainda leva, como arquivo dele ou por um `.pw.toml`, não sai do
+    /// manifesto ao desmarcar.
+    #[tokio::test]
+    async fn lib113b_pessoal_1_desmarcar_o_que_esta_no_pack_nao_mexe_no_manifesto() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        let mark_and_unmark = async || {
+            personal_of(&state, id).unwrap().mark(FOO).unwrap();
+            assert!(unmark_personal(&state, id, FOO).await.unwrap());
+        };
+
+        let before = manifest(&state, id);
+        mark_and_unmark().await;
+        assert_eq!(manifest(&state, id), before);
+
+        let mut by_metafile = before;
+        let entry = by_metafile.files.get_mut(FOO).unwrap();
+        entry.index_path = "config/foo.pw.toml".to_owned();
+        let dirs = InstanceDirs::for_pack(&state.paths, id);
+        by_metafile.save_if_changed(&dirs.state_dir).unwrap();
+        fs::rename(root.join(FOO), root.join("config/foo.pw.toml")).unwrap();
+        mark_and_unmark().await;
+        assert_eq!(manifest(&state, id), by_metafile);
+
+        // O índice numa subpasta: o caminho do item é relativo a ela.
+        let pack_toml = fs::read_to_string(root.join("pack.toml")).unwrap();
+        let moved = pack_toml.replace("\"index.toml\"", "\"config/index.toml\"");
+        assert_ne!(moved, pack_toml);
+        fs::write(root.join("pack.toml"), moved).unwrap();
+        by_metafile.files.get_mut(FOO).unwrap().index_path = "foo.pw.toml".to_owned();
+        by_metafile.save_if_changed(&dirs.state_dir).unwrap();
+        mark_and_unmark().await;
+        assert_eq!(manifest(&state, id), by_metafile);
     }
 }

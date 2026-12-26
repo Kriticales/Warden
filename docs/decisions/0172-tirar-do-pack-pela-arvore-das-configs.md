@@ -34,4 +34,5 @@ Dois mecanismos que já existiam tornavam "tirar do pack" perigoso para a cópia
 ## Consequências
 
 - O registro do que veio do pack deixa de descrever o último teste ao pé da letra: ele perde os arquivos que saíram do pack de propósito.
+- A mesma regra do registro vale para **Marcar como pessoal** (e a migração do `options.txt`): o que sai do pack sai do registro antes. **Deixar de ser pessoal** também tira dele o que o pack já não entrega, para quem marcou numa versão anterior. Sem isso, marcar e desmarcar entre dois testes fazia o seguinte apagar o último exemplar.
 - Trazer de volta um arquivo tirado é o "Trazer para o pack" de sempre: ele volta com a versão que o teste tiver nesse momento.
