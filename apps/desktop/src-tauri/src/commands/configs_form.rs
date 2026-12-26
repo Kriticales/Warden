@@ -79,12 +79,15 @@ pub(crate) async fn config_form(
 /// mudam; se a conferência falhar, nada volta (`EDIT_NOT_CONFIRMED`) e a interface abre o texto.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn config_form_apply(
+pub(crate) async fn config_form_apply(
     path: String,
     text: String,
     edits: Vec<FormEdit>,
 ) -> Result<String, AppError> {
-    apply_form_edits(&path, &text, &edits).map_err(|error| AppError::from_domain(&error))
+    joined(
+        tauri::async_runtime::spawn_blocking(move || apply_form_edits(&path, &text, &edits)).await,
+    )?
+    .map_err(|error| AppError::from_domain(&error))
 }
 
 /// Se a config do pack está no índice e com "Não substituir se o jogador já tiver".
@@ -382,6 +385,7 @@ mod tests {
                 value: FormValue::Bool(false),
             }],
         )
+        .await
         .unwrap();
         assert_eq!(text, "{\"enableTrinkets\": false}");
         let error = config_form_apply(
@@ -392,6 +396,7 @@ mod tests {
                 value: FormValue::Integer("2".into()),
             }],
         )
+        .await
         .unwrap_err();
         assert_eq!(
             error.code,

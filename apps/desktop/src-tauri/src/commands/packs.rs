@@ -719,10 +719,14 @@ mod tests {
     #[test]
     fn comandos_pesados_nao_rodam_na_thread_da_interface() {
         let packs = include_str!("packs.rs");
+        let configs_form = include_str!("configs_form.rs");
+        let configs_defaults = include_str!("configs_defaults.rs");
         let on_window_thread: Vec<&str> = [
             (packs, "pack_hygiene_scan"),
             (packs, "pack_import_preview"),
             (packs, "pack_relocate"),
+            (configs_form, "config_form_apply"),
+            (configs_defaults, "config_restore_default"),
         ]
         .into_iter()
         .filter(|(source, name)| !source.contains(&format!("\npub(crate) async fn {name}(")))
