@@ -10,6 +10,7 @@ import type {
   ScriptProblem,
   Snippet,
   ScriptsInfo,
+  ServerState,
   ToolVersion,
 } from '../../../lib/ipc/bindings';
 import { loaderName } from '../../packs/lib/pack-list';
@@ -27,6 +28,26 @@ export function scriptToolOf(path: string): ScriptToolKind | null {
     return 'crafttweaker';
   }
   return null;
+}
+
+/** Script de cliente do KubeJS: o servidor não o carrega. */
+export function isClientScript(path: string): boolean {
+  return /^(\.\/)?kubejs\/client_scripts\//i.test(path);
+}
+
+/** De quanto em quanto tempo os erros são relidos com o teste aberto. */
+export const LIVE_PROBLEMS_INTERVAL_MS = 5000;
+
+/**
+ * O intervalo de releitura dos erros: com o KubeJS 7 no jogo aberto eles vêm ao vivo, e o
+ * servidor local pode registrar os de uma recarga depois de a resposta do console terminar.
+ */
+export function problemsInterval(
+  live: boolean,
+  game: string,
+  server: ServerState['phase'] | null,
+): number | false {
+  return game === 'running' && (live || server === 'ready') ? LIVE_PROBLEMS_INTERVAL_MS : false;
 }
 
 /** A ferramenta do pack para o arquivo, se o pack a tem. */

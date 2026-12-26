@@ -7,8 +7,8 @@
  *   minuto.
  * - `scripts_problems` e `scripts_reload_route` dependem do teste: a chave leva a situação do
  *   jogo e a do servidor local deste pack, e cada mudança (abriu, ficou pronto, fechou) os relê.
- *   Com o KubeJS 7 e o jogo aberto, os erros vêm ao vivo e são relidos a cada poucos segundos.
- *   Voltar para a janela também relê os erros.
+ *   Com o KubeJS 7 e o jogo aberto (os erros vêm ao vivo) ou com o servidor local pronto, os
+ *   erros são relidos a cada poucos segundos. Voltar para a janela também relê os erros.
  * - Recarregar relê os erros (o jogo acabou de rodar os scripts de novo).
  * - Copiar um script salvo no pack para a instância de teste relê tudo o que mostra a instância:
  *   a lista e os arquivos de Configs (origem Instância) e "O que mudou durante o teste".
@@ -23,9 +23,7 @@ import { captureKeys } from '../../capture/api';
 import { useServerState } from '../../test/server/api';
 import { useGame } from '../../test/store';
 import { configsKeys } from '../api';
-
-/** De quanto em quanto tempo os erros ao vivo são relidos. */
-export const LIVE_PROBLEMS_INTERVAL_MS = 5000;
+import { problemsInterval } from './model';
 
 export const scriptsKeys = {
   info: (packId: PackId) =>
@@ -45,10 +43,10 @@ export function useGameKey(packId: PackId): string {
   return game?.packId === packId ? game.state : 'none';
 }
 
-/** A fase do servidor local deste pack, ou `null` sem servidor. */
-export function useServerPhase(packId: PackId): ServerState['phase'] | null {
+/** O servidor local deste pack, ou `null` sem servidor. */
+export function usePackServer(packId: PackId): ServerState | null {
   const server = useServerState();
-  return server?.packId === packId ? server.phase : null;
+  return server?.packId === packId ? server : null;
 }
 
 /** O jogo e o servidor local, como parte das chaves. */
@@ -89,7 +87,7 @@ export function useScriptProblems(
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     meta: READ_ON_WINDOW_FOCUS,
-    refetchInterval: live && game === 'running' ? LIVE_PROBLEMS_INTERVAL_MS : false,
+    refetchInterval: problemsInterval(live, game, server),
   });
 }
 

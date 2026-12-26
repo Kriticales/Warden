@@ -322,6 +322,7 @@ describe('tela da busca com o servidor local', () => {
       port: 25_566,
       startedAtMs: Date.now() - 20_000,
       readyMs: 14_000,
+      serverOnly: false,
     };
     const { row, url } = setup({
       handlers: {

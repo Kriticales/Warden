@@ -381,7 +381,11 @@ impl Runner<'_> {
                 &warden_server::Error::EulaNotAccepted,
             ));
         }
-        let server = self.state.servers.begin(self.pack_id, self.handle).await?;
+        let server = self
+            .state
+            .servers
+            .begin_test(self.pack_id, self.handle, self.request.server_only)
+            .await?;
         let leftovers = server_dirs(&self.state.paths, self.pack_id);
         blocking(move || crate::commands::scripts::remove_leftover_server_scripts(&leftovers))
             .await?;

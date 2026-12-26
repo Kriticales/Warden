@@ -14,6 +14,8 @@ export const scripts = {
     vscode: 'Abrir no VS Code',
     vscodeSemInstancia: 'Teste o pack uma vez para criar a instância de teste.',
     semJogo: 'Abra o jogo pelo Testar para recarregar os scripts sem reiniciar.',
+    instanciaForaDoServidor:
+      'O servidor aberto usa os scripts do pack. Para recarregar, edite este script em "Do pack".',
   },
   trechos: {
     'receita-com-forma': 'Receita com forma',
@@ -49,6 +51,16 @@ export const scripts = {
     textoServidor:
       'Salvar grava no pack e copia o script para o teste aberto; depois é só recarregar. Uma mudança feita direto na instância não é apagada sem perguntar.',
     acao: 'Editar na instância de teste',
+  },
+  soServidor: {
+    titulo: 'O teste deste pack está aberto só com o servidor local.',
+    texto:
+      'Salvar grava no pack e copia o script para a pasta do servidor; depois é só recarregar.',
+    textoCliente:
+      'O servidor não carrega scripts de cliente. Salvar grava só no pack; para ver a mudança, teste com o jogo.',
+    tituloInstancia: 'O servidor aberto usa os scripts do pack, não os do teste local.',
+    textoInstancia:
+      'Salvar aqui não muda o servidor. Para ver a mudança neste teste, edite o script em "Do pack".',
   },
   copia: {
     titulo: 'Salvo no pack e copiado para a instância de teste.',

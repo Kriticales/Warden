@@ -849,6 +849,9 @@ async fn ca_t26_04_so_o_servidor_recarrega_o_script_salvo_pelo_console() {
     let (task, seen) = spawn_test(&state, pack, server_request(true));
     wait_console(&seen, "servidor:console.pronto").await;
 
+    // A interface sabe por aqui que a instância do jogo não faz parte do teste.
+    assert!(state.servers.current().unwrap().server_only);
+
     // O texto salvo chega à pasta do servidor; a instância do jogo, fora deste teste, fica como
     // está. O script de cliente não tem para onde ir.
     let server = server_dirs(&state.paths, pack).game_dir;
@@ -912,6 +915,7 @@ async fn ca_t26_04_com_o_jogo_e_o_servidor_o_script_vai_para_os_dois() {
     wait_console(&seen, "jogo conectado").await;
     let client = InstanceDirs::for_pack(&state.paths, pack).game_dir;
     let server = server_dirs(&state.paths, pack).game_dir;
+    assert!(!state.servers.current().unwrap().server_only);
     let texts = || [&client, &server].map(|dir| std::fs::read_to_string(dir.join(SCRIPT)).unwrap());
 
     let copied = save_script(&state, pack, (SCRIPT, "v1", "v2"), false).await;
