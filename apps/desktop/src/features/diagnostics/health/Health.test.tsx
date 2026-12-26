@@ -521,10 +521,12 @@ describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
   /**
    * Backend que soma como o Rust (teto e linha dos ignorados), com os motivos dados por categoria.
    * O relatório só tem o aviso do lado errado: "sem versão nova" não é achado e não o muda.
+   * `beforeHealth` segura a resposta da nota, como a espera do IPC real.
    */
   function cardBackend(
     categories: [HealthLine['category'], HealthReason[], cap: number][],
     handlers: Record<string, Handler> = {},
+    beforeHealth: () => Promise<void> = () => Promise.resolve(),
   ) {
     const ignored = new Set<string>();
     const report = () =>
@@ -540,7 +542,8 @@ describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
         else ignored.delete(id);
         return report();
       },
-      health_get: () => {
+      health_get: async () => {
+        await beforeHealth();
         const lines = categories.flatMap(([category, reasons, cap]) => {
           const out: HealthLine[] = [];
           const counted = reasons.filter((reason) => !ignored.has(idOf(reason)));
@@ -675,6 +678,46 @@ describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
     await meter(block, 93);
     expect(document.activeElement).toBe(ignoreButton(block, SIDE_TEXT));
     expect(await axePage(block)).toHaveNoViolations();
+  });
+
+  it('ao voltar um achado, a tela espera a nota relida: nunca mostra uma nota velha do cache', async () => {
+    let wait = Promise.resolve();
+    const { url } = cardBackend(
+      [
+        ['problems', [side], 40],
+        ['maintenance', [spark], 10],
+      ],
+      {},
+      () => wait,
+    );
+    const block = await openHealth(url);
+    // Esta nota, com os dois avisos contando, é a que não pode voltar.
+    await meter(block, 95);
+    const user = userEvent.setup();
+    await user.click(ignoreButton(block, SIDE_TEXT));
+    await meter(block, 98);
+    await user.click(ignoreButton(block, SPARK_TEXT));
+    await meter(block, 100);
+    const title = ignoredTitle(block);
+    if (!title) throw new Error('grupo dos ignorados');
+    await user.click(title);
+
+    const reading = deferred<undefined>();
+    wait = reading.promise;
+    const back = (text: string) =>
+      within(block).getByRole('button', { name: `Voltar a contar: ${text}` });
+    await user.click(back(SIDE_TEXT));
+    // O relatório novo já está na tela; a nota dele ainda não chegou.
+    await screen.findByRole('article', { name: SIDE_TEXT });
+    expect(within(block).getByRole('group', { name: /: 100 de 100/ })).toBeDefined();
+    expect(ignoredTitle(block)?.textContent).toBe('Ignorados por você (2)');
+    expect(title.closest('details')?.open).toBe(true);
+
+    reading.resolve(undefined);
+    await meter(block, 97);
+    expect(document.activeElement).toBe(back(SPARK_TEXT));
+    expect(ignoredTitle(block)).toBe(title);
+    expect(title.closest('details')?.open).toBe(true);
   });
 
   it('categoria no limite: o aviso rápido diz por que a nota não mudou', async () => {

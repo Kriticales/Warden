@@ -118,6 +118,9 @@ export function useIgnoreReason(packId: PackId) {
       const next = query(report);
       // Uma leitura já em andamento pode ter começado antes da gravação.
       await queryClient.cancelQueries({ queryKey: next.queryKey, exact: true });
+      // As notas guardadas de outras chaves são de antes desta gravação, e a chave não diz o que
+      // está ignorado fora do relatório: sem isto, o relatório novo poderia trazer uma nota velha.
+      queryClient.removeQueries({ queryKey: healthKeys.pack(packId), type: 'inactive' });
       queryClient.setQueryData<DiagnosticsReport | null>(reportKey, report);
       // A gravação já deu certo: se a releitura falhar, o erro aparece no cartão, com "Tentar de
       // novo", e o aviso rápido sai sem as notas.
