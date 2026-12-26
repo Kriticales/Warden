@@ -732,7 +732,7 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoNetwork {
             reason: "só disco",
             proof: Proof::Reading(
-                "commands/scripts.rs, scripts_copy_to_instance: warden_scripts::copy_to_instance copia um arquivo do pack para a instância",
+                "commands/scripts.rs, scripts_copy_to_instance: warden_scripts::copy_to_instance copia um arquivo do pack para a instância e para a pasta do servidor local aberto",
             ),
         },
     ),
@@ -755,7 +755,9 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "scripts_reload",
-        Rule::NoLock("lê o pack sem a trava (ADR-0078, item 6) e chama o KubeJS do jogo aberto"),
+        Rule::NoLock(
+            "lê o pack sem a trava (ADR-0078, item 6), chama o KubeJS do jogo aberto e, com o servidor local, leva a ele os scripts da instância",
+        ),
     ),
     (
         "scripts_reload_route",

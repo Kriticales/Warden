@@ -175,6 +175,17 @@ impl ConsoleBuffer {
         numbered
     }
 
+    /// O número da próxima linha.
+    pub(crate) fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Cópia das linhas guardadas a partir do número `seq`.
+    pub(crate) fn since(&self, seq: u64) -> Vec<ConsoleLine> {
+        let start = self.lines.partition_point(|line| line.seq < seq);
+        self.lines.range(start..).cloned().collect()
+    }
+
     /// Cópia das linhas guardadas.
     pub(crate) fn snapshot(&self) -> Vec<ConsoleLine> {
         self.lines.iter().cloned().collect()
@@ -268,6 +279,9 @@ mod tests {
         assert_eq!(lines.len(), MAX_LINES);
         assert_eq!(lines[0].text, "0", "as duas primeiras saíram");
         assert_eq!(lines.last().unwrap().seq, MAX_LINES as u64 + 1);
+        assert_eq!(buffer.since(0).len(), MAX_LINES);
+        assert_eq!(buffer.since(buffer.next_seq() - 2), lines[MAX_LINES - 2..]);
+        assert!(buffer.since(buffer.next_seq()).is_empty());
     }
 
     #[test]

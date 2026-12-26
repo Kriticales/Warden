@@ -33,6 +33,7 @@ import type {
   ScriptProblem,
   ScriptProblems,
   ScriptsInfo,
+  ServerState,
 } from '../../../lib/ipc/bindings';
 import { axeComponent, axePage } from '../../../test/axe';
 import { ipcError } from '../../../test/backend';
@@ -127,9 +128,11 @@ interface Options {
   files?: Record<string, string>;
   instanceFiles?: Record<string, string> | null;
   problems?: ScriptProblems;
-  route?: ReloadRoute;
+  route?: ReloadRoute | (() => ReloadRoute);
   outcome?: (path: string) => ReloadOutcome;
   game?: GameState['state'] | null;
+  /** O servidor local deste pack. */
+  server?: ServerState['phase'];
   loader?: string;
   /** `scripts_open_vscode` falha sem o VS Code. */
   noVsCode?: boolean;
@@ -153,6 +156,7 @@ function openScript(search: string, options: Options = {}) {
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: false }),
       test_game_state: () => (options.game ? makeGame(packId, options.game) : null),
+      server_current: () => (options.server ? makeServer(packId, options.server) : null),
       config_tree: (args) => {
         const disk = disks[args.origin as 'pack' | 'instance'];
         return {
@@ -233,10 +237,10 @@ function openScript(search: string, options: Options = {}) {
           live: false,
         },
       scripts_reload_route: () =>
-        options.route ?? (options.game === 'running' ? copy() : { kind: 'noGame' }),
+        routeOf(options) ?? (options.game === 'running' ? copy() : { kind: 'noGame' }),
       scripts_reload: (args) =>
         options.outcome?.(args.path as string) ?? {
-          route: options.route ?? { kind: 'noGame' },
+          route: routeOf(options) ?? { kind: 'noGame' },
           response: [],
         },
       scripts_open_vscode: () =>
@@ -259,6 +263,14 @@ function openScript(search: string, options: Options = {}) {
     );
   };
   return { backend, disks, row, atCopy, editOutside };
+}
+
+function routeOf({ route }: Options): ReloadRoute | undefined {
+  return typeof route === 'function' ? route() : route;
+}
+
+function makeServer(packId: PackId, phase: ServerState['phase']): ServerState {
+  return { packId, phase, port: 25_565, startedAtMs: 1, readyMs: phase === 'ready' ? 2 : null };
 }
 
 function copy(): ReloadRoute {
@@ -795,5 +807,70 @@ describe('editor de scripts (T26)', () => {
       .getAllByRole('option')
       .map((option) => option.querySelector('.cm-completionLabel')?.textContent);
     expect(labels).toEqual(['minecraft:copper_block', 'minecraft:copper_ingot']);
+  });
+
+  it('CA-T26-04: o servidor local que fica pronto libera Recarregar e relê os erros', async () => {
+    let ready = false;
+    const { backend, row } = openScript(`?arquivo=${RECEITAS}`, {
+      game: 'running',
+      server: 'starting',
+      route: () =>
+        ready
+          ? { kind: 'serverConsole', command: 'kubejs reload server_scripts' }
+          : { kind: 'noGame' },
+    });
+    await view();
+    const reload = await screen.findByRole('button', { name: 'Recarregar no jogo' });
+    await waitFor(() => {
+      expect(backend.callsOf('scripts_reload_route').length).toBeGreaterThan(0);
+      expect(backend.callsOf('server_current').length).toBeGreaterThan(0);
+    });
+    expect(reload.getAttribute('aria-disabled')).toBe('true');
+    const problems = backend.callsOf('scripts_problems').length;
+
+    ready = true;
+    await act(() => backend.emit('server-state', makeServer(row.id, 'ready')));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Recarregar no jogo' }).getAttribute('aria-disabled'),
+      ).toBeNull();
+    });
+    expect(backend.callsOf('scripts_problems').length).toBeGreaterThan(problems);
+  });
+
+  it('com o servidor local aberto, os avisos falam do teste, e não só do jogo', async () => {
+    const user = userEvent.setup();
+    openScript(`?arquivo=${RECEITAS}`, {
+      game: 'running',
+      server: 'ready',
+      instanceFiles: { [RECEITAS]: RECEITAS_TEXT },
+      route: { kind: 'serverConsole', command: 'kubejs reload server_scripts' },
+    });
+    const editor = await view();
+    await screen.findByText('O teste deste pack está aberto com o servidor local.');
+    expect(screen.queryByText('O jogo está aberto com a instância de teste.')).toBeNull();
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: '// topo\n' } });
+    });
+    await user.keyboard('{Control>}s{/Control}');
+    await screen.findByText('Salvo no pack e copiado para o teste aberto.');
+  });
+
+  it('em "Só o servidor", não oferece editar na instância de teste do jogo', async () => {
+    const { row } = openScript(`?arquivo=${RECEITAS}`, { game: 'running', server: 'ready' });
+    await view();
+    await screen.findByRole('button', { name: 'Editar na instância de teste' });
+    act(() => {
+      const { adoptLiveConsole } = useTestStore.getState();
+      adoptLiveConsole(row.id, []);
+      useTestStore.setState(({ runs }) => {
+        const run = runs[row.id];
+        if (!run) throw new Error('teste aberto não encontrado');
+        const request = { ...run.request, mode: 'server' as const, serverOnly: true };
+        return { runs: { ...runs, [row.id]: { ...run, request } } };
+      });
+    });
+    expect(screen.queryByRole('button', { name: 'Editar na instância de teste' })).toBeNull();
+    expect(screen.getByText('O teste deste pack está aberto com o servidor local.')).toBeDefined();
   });
 });

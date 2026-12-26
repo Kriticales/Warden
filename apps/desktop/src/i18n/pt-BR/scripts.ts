@@ -45,11 +45,16 @@ export const scripts = {
     titulo: 'O jogo está aberto com a instância de teste.',
     texto:
       'Salvar grava no pack e copia o script para a instância de teste; depois é só recarregar no jogo. Uma mudança feita direto na instância não é apagada sem perguntar.',
+    tituloServidor: 'O teste deste pack está aberto com o servidor local.',
+    textoServidor:
+      'Salvar grava no pack e copia o script para o teste aberto; depois é só recarregar. Uma mudança feita direto na instância não é apagada sem perguntar.',
     acao: 'Editar na instância de teste',
   },
   copia: {
     titulo: 'Salvo no pack e copiado para a instância de teste.',
     texto: 'Recarregue para o jogo aberto usar o script novo.',
+    tituloServidor: 'Salvo no pack e copiado para o teste aberto.',
+    textoServidor: 'Recarregue para o teste usar o script novo.',
     textoReiniciar:
       'O CraftTweaker do Minecraft 1.12.2 não recarrega: feche o jogo e teste de novo para ver a mudança.',
   },

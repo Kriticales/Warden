@@ -5,8 +5,8 @@
  * recarga e o painel "Erros dos scripts". Pack sem a ferramenta (ou arquivo que não é script):
  * `null`, e o arquivo abre como texto comum.
  *
- * Com o jogo aberto, salvar um script do pack o copia para a instância de teste (`onSaved`) e
- * oferece recarregar; veja `instanceSync.tsx`.
+ * Com o jogo aberto, salvar um script do pack o copia para a instância de teste (e para a pasta
+ * do servidor local, se ele está aberto; `onSaved`) e oferece recarregar; veja `instanceSync.tsx`.
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,8 +14,16 @@ import { useTranslation } from 'react-i18next';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import type { ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
+import { useTestStore } from '../../test/store';
 import type { AddonSaved, EditorAddon, EditorAddonApi } from '../components/ConfigEditor';
-import { useGameKey, useReloadRoute, useScriptIds, useScriptProblems, useScriptsInfo } from './api';
+import {
+  useGameKey,
+  useReloadRoute,
+  useScriptIds,
+  useScriptProblems,
+  useScriptsInfo,
+  useServerPhase,
+} from './api';
 import { scriptExtensions, setErrorLines, setIds } from './extensions';
 import { InstanceSyncNote, useInstanceSync } from './instanceSync';
 import {
@@ -87,8 +95,14 @@ export function useScriptAddon({
   const active = kind !== null && tool !== null;
   const ids = useScriptIds(packId, active);
   const web = kind === 'kubejs' && (tool?.major ?? 0) >= 7;
-  const problems = useScriptProblems(packId, active, web);
-  const route = useReloadRoute(packId, active ? path : null);
+  const server = useServerPhase(packId);
+  const withServer = server !== null;
+  // "Só o servidor": a instância de teste do jogo não faz parte do teste aberto.
+  const serverOnly = useTestStore(
+    (store) => withServer && store.runs[packId]?.request.serverOnly === true,
+  );
+  const problems = useScriptProblems(packId, active, web, server);
+  const route = useReloadRoute(packId, active ? path : null, server);
   const game = useGameKey(packId);
   const reload = useReloadAction(packId);
   const sync = useInstanceSync(packId);
@@ -166,19 +180,21 @@ export function useScriptAddon({
               <Alert
                 kind="info"
                 compact
-                title={t('jogoAberto.titulo')}
+                title={withServer ? t('jogoAberto.tituloServidor') : t('jogoAberto.titulo')}
                 actions={
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      onOpenInInstance(path);
-                    }}
-                  >
-                    {t('jogoAberto.acao')}
-                  </Button>
+                  serverOnly ? undefined : (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        onOpenInInstance(path);
+                      }}
+                    >
+                      {t('jogoAberto.acao')}
+                    </Button>
+                  )
                 }
               >
-                {t('jogoAberto.texto')}
+                {withServer ? t('jogoAberto.textoServidor') : t('jogoAberto.texto')}
               </Alert>
             </div>
           ) : null}
@@ -187,6 +203,7 @@ export function useScriptAddon({
             path={path}
             pending={sync.pending}
             reloading={reload.pending}
+            withServer={withServer}
             restart={route.data?.kind === 'restartGame'}
             onReload={() => {
               sync.closeNote();
@@ -238,6 +255,8 @@ export function useScriptAddon({
     copy,
     onSaved,
     running,
+    withServer,
+    serverOnly,
     origin,
     packId,
     loader,

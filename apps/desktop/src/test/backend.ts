@@ -65,6 +65,8 @@ const DEFAULTS: Record<string, Handler> = {
   test_game_state: () => null,
   test_sessions_list: () => [],
   test_live_console: () => [],
+  // Servidor local (L-09): nenhum aberto.
+  server_current: () => null,
   // Diagnóstico (D-03): o pack nunca foi verificado.
   diagnostics_report_get: () => null,
   // Saúde do pack (D-08): nenhuma nota calculada.
