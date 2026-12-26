@@ -21,10 +21,10 @@ use super::{
     parse_link, registry,
 };
 use crate::ai_tools::tests::{
-    CUT_MARK, MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG,
-    OTHER_PLAYER_NOTE, PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, giant_line,
-    last_user_text, no_conclusion, save_compact, sent_bytes, set_player, set_player_name, setup,
-    two_sends_at_once,
+    CUT_MARK, LOADER_CLEAN, LOADER_QUESTION, MARKER_CLEAN, MARKER_LOG, MARKER_NOTE,
+    OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE, PERSONAL_QUESTION, SERVER_IP, Setup,
+    assert_clean, assert_markers, calls, giant_line, last_user_text, no_conclusion, save_compact,
+    sent_bytes, set_player, set_player_name, setup, two_sends_at_once,
 };
 use crate::commands::ai::{
     AiConversationState, AiPreviewRequest, AiSource, AiStandalonePreviewRequest,
@@ -894,4 +894,38 @@ async fn abrir_a_conversa_sem_pack_tira_os_nomes_das_perguntas_guardadas() {
     assert!(!std::fs::read_to_string(&file).unwrap().contains("Steve_42"));
     let after = store.load(&id).unwrap();
     assert_eq!(after.prefix_from, after.messages.len());
+}
+
+/// pa-14: sem pack não há versão conhecida, só a que o log escreve colada ao nome do loader.
+#[tokio::test]
+async fn endereco_depois_do_loader_some_da_conversa_sem_pack() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let log = "[main/INFO]: neoforge-26.1.0.5-universal.jar\n\
+               [main/ERROR]: NeoForge 26.1.0.5 caiu\n\
+               [main/ERROR]: servidor Forge 203.0.113.7 caiu\n";
+    let (text, note) = link_preview_and_note(&setup, log, LOADER_QUESTION).await;
+    assert_eq!(note, LOADER_CLEAN);
+    assert!(!text.contains(SERVER_IP), "{text}");
+    assert!(text.contains("NeoForge 26.1.0.5 caiu"), "{text}");
+
+    let id = standalone_list_impl(&setup.state).unwrap()[0].id.clone();
+    let store = super::store(&setup.state);
+    let run = || standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}));
+    run().await.unwrap();
+    standalone_send_impl(&setup.state, &id, LOADER_QUESTION, None).unwrap();
+    run().await.unwrap();
+    assert!(!generated(&setup).concat().contains(SERVER_IP));
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    assert_eq!(view.turns[1].question, LOADER_CLEAN);
+
+    // As ferramentas leem o log guardado; o de uma conversa antiga tem o endereço à vista.
+    let file = setup.dir.path().join("log-antigo.txt");
+    std::fs::write(&file, log).unwrap();
+    for path in [store.local_log(&id).unwrap(), file] {
+        let tools = StandaloneTools::new(&setup.state, Some(path), CancellationToken::new());
+        let args = json!({ "session_id": "link", "from": 1, "to": 3 });
+        let read = tools.call("read_log", &args).await.unwrap();
+        assert_eq!(read.items[1].text, "[main/ERROR]: NeoForge 26.1.0.5 caiu");
+        assert_eq!(read.items[2].text, "[main/ERROR]: servidor Forge <ip> caiu");
+    }
 }

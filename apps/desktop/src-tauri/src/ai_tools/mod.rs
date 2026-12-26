@@ -29,7 +29,7 @@ use read::failed;
 pub(crate) use read::{MAX_LOG_BYTES, read_log_text};
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -63,9 +63,12 @@ fn text_arg(args: &Value, key: &str) -> String {
         .to_owned()
 }
 
-/// A redação com o que o app sabe agora: o ambiente, o nome do jogador e as chaves.
-fn redactor_of(state: &AppState) -> Redactor {
-    crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets)
+/// A redação com o que o app sabe agora: o ambiente, o nome do jogador, as chaves e as versões do
+/// pack em `root` (`None` numa conversa sem pack).
+pub(crate) fn redactor_of(state: &AppState, root: Option<&Path>) -> Redactor {
+    let redactor =
+        crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets);
+    crate::commands::report::with_pack_versions(redactor, root)
 }
 
 /// Id de sessão das ferramentas de log para o arquivo escolhido no computador.
@@ -85,6 +88,8 @@ pub(crate) struct PackTools<'a> {
     pub(crate) cancel: CancellationToken,
     /// Logs já lidos e redigidos nesta rodada, por sessão.
     logs: Mutex<HashMap<String, Arc<Vec<String>>>>,
+    /// `redactor` com as versões do loader que esses logs escrevem: as linhas saem uma por uma.
+    log_redactor: Mutex<Redactor>,
     /// Os mods do pack (com os ids dos jars), lidos uma vez.
     mods: tokio::sync::OnceCell<read::PackMods>,
 }
@@ -96,11 +101,23 @@ impl<'a> PackTools<'a> {
         root: PathBuf,
         local_log: Option<PathBuf>,
     ) -> Self {
+        let redactor = redactor_of(state, Some(&root));
+        Self::with_redactor(state, pack_id, root, local_log, redactor)
+    }
+
+    fn with_redactor(
+        state: &'a AppState,
+        pack_id: PackId,
+        root: PathBuf,
+        local_log: Option<PathBuf>,
+        redactor: Redactor,
+    ) -> Self {
         Self {
             state,
             pack_id,
             root,
-            redactor: redactor_of(state),
+            log_redactor: Mutex::new(redactor.clone()),
+            redactor,
             local_log,
             cancel: CancellationToken::new(),
             logs: Mutex::new(HashMap::new()),
@@ -124,11 +141,22 @@ impl<'a> PackTools<'a> {
         output: Result<ToolOutput, String>,
     ) -> Result<ToolOutput, String> {
         let mut output = output.map_err(|message| self.redactor.redact(&message).text)?;
+        let redactor = match name {
+            "search_log" | "read_log" => self
+                .log_redactor
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            "get_crash_report" => self
+                .redactor
+                .learning_versions_from(output.items.iter().map(|item| item.text.as_str())),
+            _ => self.redactor.clone(),
+        };
         for item in &mut output.items {
             let redacted = if read::brings_versions(name, &item.id) {
-                self.redactor.redact_keeping_versions(&item.text)
+                redactor.redact_keeping_versions(&item.text)
             } else {
-                self.redactor.redact(&item.text)
+                redactor.redact(&item.text)
             };
             item.text = redacted.text;
         }
@@ -152,6 +180,12 @@ impl<'a> PackTools<'a> {
 
     fn store_log(&self, session: &str, lines: Vec<String>) -> Arc<Vec<String>> {
         let lines = Arc::new(lines);
+        let mut redactor = self
+            .log_redactor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *redactor = redactor.learning_versions_from(lines.iter().map(String::as_str));
+        drop(redactor);
         self.logs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -268,7 +268,7 @@ async fn prepare(
         ProposalKind::SetSide { path, side } => set_side(state, pack_id, &root, path, *side).await,
         ProposalKind::EditConfig { path, key, value } => {
             // Lê as chaves do cofre: antes da trava.
-            let redactor = super::redactor_of(state);
+            let redactor = super::redactor_of(state, Some(&root));
             let content = {
                 let _lock = state.locks.read(pack_id).await;
                 let root = root.clone();

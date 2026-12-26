@@ -59,7 +59,7 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoNetwork {
             reason: "só disco e o cofre do sistema",
             proof: Proof::Reading(
-                "commands/report/mod.rs, problem_report_preview: a guarda acaba depois de pack_text, que lê o pack.toml; o registro do Warden e o cofre vêm depois, sem ela",
+                "commands/report/mod.rs, problem_report_preview: a guarda acaba depois de pack_text, que lê o pack.toml; o registro do Warden, o cofre e as versões do pack.toml para a redação vêm depois, sem ela",
             ),
         },
     ),

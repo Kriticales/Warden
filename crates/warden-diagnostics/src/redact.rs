@@ -10,7 +10,7 @@
 //! | Nome do jogador (do perfil e do próprio log: `Setting user:`, `--username`, `logged in with entity id`…) | `<jogador>` |
 //! | UUID do jogador (informado, `--uuid`, `UUID of player`, e o UUID offline calculado do nome) | `<uuid>` |
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
-//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`) | `<ip>` |
+//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`); depois do nome do loader e um espaço, só a versão conhecida quando quem redige a informa ([`Redactor::with_known_versions`]) | `<ip>` |
 //! | E-mails | `<email>` |
 //! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha; sem aspas e com espaço, até o fim da linha que a chave abre, menos o comentário; e o que segue nas linhas de baixo dela) e os valores reais das chaves do cofre | `<segredo>` |
 //!
@@ -30,7 +30,7 @@
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
 #[cfg(test)]
@@ -175,6 +175,8 @@ pub struct RedactionProfile {
     computers: Vec<String>,
     secrets: Vec<SecretString>,
     rules: Vec<ExtraRule>,
+    /// `None`: quem redige não informou versões.
+    versions: Option<KnownVersions>,
 }
 
 impl fmt::Debug for RedactionProfile {
@@ -187,8 +189,57 @@ impl fmt::Debug for RedactionProfile {
             .field("computers", &self.computers.len())
             .field("secrets", &self.secrets.len())
             .field("rules", &self.rules.len())
+            .field("versions", &self.versions.is_some())
             .finish()
     }
+}
+
+/// Versões que se escrevem como um endereço IP (`26.2.0.88`). As de outra forma (`47.3.0`,
+/// `10.13.4.1614`) ficam de fora: elas nunca passam por endereço.
+#[derive(Clone, Default)]
+struct KnownVersions {
+    /// A versão do pack.
+    pack: Option<Ipv4Addr>,
+    /// Os dois primeiros números das versões do loader: `26.2.0.88` e `26.2.0.95` são da mesma
+    /// linha.
+    loader_lines: BTreeSet<[u8; 2]>,
+}
+
+impl KnownVersions {
+    fn add_loader(&mut self, version: Ipv4Addr) {
+        let [major, minor, ..] = version.octets();
+        self.loader_lines.insert([major, minor]);
+    }
+
+    fn is_loader_line(&self, version: Ipv4Addr) -> bool {
+        let [major, minor, ..] = version.octets();
+        self.loader_lines.contains(&[major, minor])
+    }
+
+    /// Aprende as versões que `text` escreve coladas ao nome do loader (`neoforge-26.2.0.88`).
+    fn learn(&mut self, text: &str) {
+        for captures in LOADER_RELEASE.captures_iter(text) {
+            let Some(found) = captures.name("version") else {
+                continue;
+            };
+            let (_, after, after2) = neighbors(text, found.start(), found.end());
+            let continues = after == Some('.') && after2.is_some_and(|c| c.is_ascii_digit());
+            if !continues
+                && !is_address_by_context(text, found.start(), found.end())
+                && let Ok(version) = found.as_str().parse()
+            {
+                self.add_loader(version);
+            }
+        }
+    }
+}
+
+/// Os quatro números de uma versão, com ou sem sufixo (`26.2.0.88-beta`).
+fn four_numbers_of(version: &str) -> Option<Ipv4Addr> {
+    version
+        .trim()
+        .split(['-', '+'])
+        .find_map(|part| part.parse().ok())
 }
 
 impl RedactionProfile {
@@ -516,6 +567,14 @@ static LAUNCH_SECRETS: LazyLock<Regex> = LazyLock::new(|| {
 
 static IPV4: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b"));
+
+/// O loader com a versão colada, como no nome do arquivo dele (`neoforge-26.2.0.88-universal.jar`).
+/// Com algo colado antes (`jei-1.18.2-forge-10.2.0.7.jar`), o número é a versão de um mod.
+static LOADER_RELEASE: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(
+        r"(?i)(?:^|[^\w.+-])(?:neoforge|forge|fabric|quilt)[-_+](?P<version>\d{1,3}(?:\.\d{1,3}){3})\b",
+    )
+});
 
 static IPV6: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(r"(?i)[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:\.\d{1,3}){0,3}(?:%[0-9a-z]+)?")
@@ -1163,9 +1222,15 @@ fn is_range_bound(text: &str, start: usize, end: usize) -> bool {
     }
 }
 
-/// Quatro números que os vizinhos mostram ser uma versão. As exceções são estreitas de
-/// propósito: na dúvida (`host-10.0.0.5`), é um endereço.
-fn is_version_by_context(text: &str, start: usize, end: usize) -> bool {
+/// Quatro números que os vizinhos, ou as versões conhecidas, mostram ser uma versão. As exceções
+/// são estreitas de propósito: na dúvida (`host-10.0.0.5`), é um endereço.
+fn is_version_by_context(
+    text: &str,
+    start: usize,
+    end: usize,
+    address: Ipv4Addr,
+    known: Option<&KnownVersions>,
+) -> bool {
     let (before, after) = (&text[..start], &text[end..]);
     let compared = before.strip_suffix('=').is_some_and(|before| {
         before.ends_with('<') || (before.ends_with('>') && !ends_with_marker(before))
@@ -1197,8 +1262,15 @@ fn is_version_by_context(text: &str, start: usize, end: usize) -> bool {
             return true;
         }
     }
-    // O loader também vem separado por espaço (`neoforge 26.2.0.88`), como o Warden escreve.
-    let spaced = before.ends_with(' ') && !is_address_by_context(text, start, end);
+    let bare = !is_address_by_context(text, start, end);
+    if bare && known.is_some_and(|known| known.pack == Some(address)) {
+        return true;
+    }
+    // O loader também vem separado por espaço (`neoforge 26.2.0.88`), como o Warden escreve. Quem
+    // escreve o endereço de um servidor também põe "Forge" antes: com as versões informadas, só
+    // fica o que é da linha de uma delas.
+    let spaced =
+        before.ends_with(' ') && bare && known.is_none_or(|known| known.is_loader_line(address));
     let Some(before) = before
         .strip_suffix(['-', '_', '+'])
         .or_else(|| before.strip_suffix(' ').filter(|_| spaced))
@@ -1218,7 +1290,12 @@ fn is_address_by_context(text: &str, start: usize, end: usize) -> bool {
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn ip_spans(text: &str, four_numbers: FourNumbers, out: &mut Vec<Span>) {
+fn ip_spans(
+    text: &str,
+    four_numbers: FourNumbers,
+    known: Option<&KnownVersions>,
+    out: &mut Vec<Span>,
+) {
     for found in IPV4.find_iter(text) {
         let (before, after, after2) = neighbors(text, found.start(), found.end());
         // "1.2.3.4.5" e "v1.2.3.4" são versões, não endereços.
@@ -1231,7 +1308,9 @@ fn ip_spans(text: &str, four_numbers: FourNumbers, out: &mut Vec<Span>) {
             && !address.is_loopback()
             && !address.is_unspecified()
             && match four_numbers {
-                FourNumbers::Address => !is_version_by_context(text, found.start(), found.end()),
+                FourNumbers::Address => {
+                    !is_version_by_context(text, found.start(), found.end(), address, known)
+                }
                 FourNumbers::Version => is_address_by_context(text, found.start(), found.end()),
             }
         {
@@ -1322,7 +1401,41 @@ impl Redactor {
         }
     }
 
-    /// Nomes e UUIDs que o próprio texto revela (caminhos, `Setting user:`, `--uuid`…).
+    /// Redator que conhece a versão do pack e a do loader dele (vazias ou `None` quando não há ou
+    /// não foi possível ler). Use em tudo o que sai do computador: depois do nome do loader e um
+    /// espaço (`Forge 203.0.113.7`), quatro números passam a ser um endereço, a não ser que sejam
+    /// da mesma linha da versão do loader (os dois primeiros números iguais) ou de uma que o texto
+    /// escreve colada ao nome dele (`neoforge-26.2.0.88.jar`). A versão do pack fica em qualquer
+    /// lugar. Com porta, barra ou arroba é sempre um endereço.
+    #[must_use]
+    pub fn with_known_versions(mut self, pack: &str, loader: Option<&str>) -> Self {
+        let mut known = KnownVersions {
+            pack: four_numbers_of(pack),
+            ..KnownVersions::default()
+        };
+        if let Some(version) = loader.and_then(four_numbers_of) {
+            known.add_loader(version);
+        }
+        self.profile.versions = Some(known);
+        self
+    }
+
+    /// Redator que também conhece as versões do loader que `texts` escrevem (nenhum nome é
+    /// aprendido). Serve para redigir linha por linha um texto lido inteiro. Sem versões
+    /// informadas ([`Redactor::with_known_versions`]), nada muda.
+    #[must_use]
+    pub fn learning_versions_from<'a>(&self, texts: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut learned = self.clone();
+        if let Some(known) = &mut learned.profile.versions {
+            for text in texts {
+                known.learn(text);
+            }
+        }
+        learned
+    }
+
+    /// Nomes e UUIDs que o próprio texto revela (caminhos, `Setting user:`, `--uuid`…), e as
+    /// versões do loader, quando quem redige informou as do pack.
     fn discover(&self, text: &str) -> RedactionProfile {
         let mut found = self.profile.clone();
         for captures in USER_PATH.captures_iter(text) {
@@ -1361,6 +1474,9 @@ impl Redactor {
             if let Some(name) = captures.name("name") {
                 found = found.with_computer_name(name.as_str());
             }
+        }
+        if let Some(known) = &mut found.versions {
+            known.learn(text);
         }
         found
     }
@@ -1421,7 +1537,7 @@ impl Redactor {
 
         // E-mails e endereços.
         match_spans(&EMAIL, text, &Placeholder::Email, &mut spans);
-        ip_spans(text, four_numbers, &mut spans);
+        ip_spans(text, four_numbers, profile.versions.as_ref(), &mut spans);
 
         // Usuário do sistema.
         user_path_spans(text, &mut spans);
@@ -2275,5 +2391,94 @@ mod tests {
             clean("password=abc\\\\\nx=1", &profile()),
             "password=<segredo>\nx=1"
         );
+    }
+
+    /// pa-14: "servidor Forge 203.0.113.7" saía com o endereço à vista.
+    #[test]
+    fn endereco_depois_do_nome_do_loader_some_com_as_versoes_informadas() {
+        let known = |loader| Redactor::new(profile()).with_known_versions("1.4.0", Some(loader));
+        let neoforge = known("26.2.0.88-beta");
+        for (text, expected) in [
+            (
+                "entro no servidor Forge 203.0.113.7 e trava",
+                "entro no servidor Forge <ip> e trava",
+            ),
+            ("NeoForge 26.3.0.1", "NeoForge <ip>"),
+            // Endereço é endereço, mesmo igual à versão conhecida.
+            ("neoforge 26.2.0.88:25565", "neoforge <ip>:25565"),
+            ("neoforge /26.2.0.88", "neoforge /<ip>"),
+            ("neoforge ana@26.2.0.88", "neoforge ana@<ip>"),
+            // A versão do loader só fica depois do nome dele.
+            ("conectar 26.2.0.88", "conectar <ip>"),
+        ] {
+            assert_eq!(neoforge.redact(text).text, expected);
+            assert_eq!(neoforge.redact_again(text), expected);
+        }
+        for same in [
+            "Minecraft 26.2, neoforge 26.2.0.88",
+            "Mod X requires neoforge 26.2.0.95 or above",
+            // O traço, a faixa e o arquivo continuam como antes, de qualquer linha.
+            "neoforge-26.1.0.5",
+            "jei-1.20.1-forge-15.20.0.106.jar",
+            "[19.21.0.247,)",
+        ] {
+            assert_eq!(neoforge.redact(same).text, same);
+            assert_eq!(neoforge.redact_again(same), same);
+        }
+        // `10.13.4.1614` (1.7.10) não passa por endereço e não libera a rede 10.13 de ninguém.
+        let forge = known("10.13.4.1614");
+        assert_eq!(
+            forge.redact("Forge 10.13.4.1614").text,
+            "Forge 10.13.4.1614"
+        );
+        assert_eq!(forge.redact("Forge 10.13.0.5").text, "Forge <ip>");
+        // Sem loader (ou sem pack), a lista vazia também esconde.
+        let none = Redactor::new(profile()).with_known_versions("", None);
+        assert_eq!(none.redact("Quilt 203.0.113.7").text, "Quilt <ip>");
+    }
+
+    /// pa-14: a versão que o texto escreve colada ao nome do loader vale nele inteiro.
+    #[test]
+    fn versao_do_loader_escrita_no_proprio_texto_fica() {
+        let redactor = Redactor::new(profile()).with_known_versions("", None);
+        let log = "libraries/neoforge-26.1.0.5-universal.jar\nusando NeoForge 26.1.0.5";
+        assert_eq!(redactor.redact(log).text, log);
+        let second = log.lines().nth(1).unwrap();
+        assert_eq!(redactor.redact(second).text, "usando NeoForge <ip>");
+        for learned in [
+            redactor.learning_from(log),
+            redactor.learning_versions_from(log.lines()),
+        ] {
+            assert_eq!(learned.redact(second).text, second);
+        }
+        // A versão de um mod não é a do loader, e um endereço não ensina nada.
+        for (text, expected) in [
+            (
+                "jei-1.18.2-forge-10.2.0.7.jar\nservidor Forge 10.2.0.9",
+                "jei-1.18.2-forge-10.2.0.7.jar\nservidor Forge <ip>",
+            ),
+            (
+                "forge-203.0.113.7:25565\nservidor Forge 203.0.113.7",
+                "forge-203.0.113.7:25565\nservidor Forge <ip>",
+            ),
+        ] {
+            assert_eq!(redactor.redact(text).text, expected);
+        }
+    }
+
+    /// pa-15: o Sculk lia "versão <ip>".
+    #[test]
+    fn versao_do_pack_com_quatro_numeros_fica() {
+        let redactor = Redactor::new(profile()).with_known_versions("1.2.0.5", None);
+        for (text, expected) in [
+            ("Pack: Vale, versão 1.2.0.5", "Pack: Vale, versão 1.2.0.5"),
+            ("versão 1.2.0.6", "versão <ip>"),
+            ("1.2.0.5:25565", "<ip>:25565"),
+            ("/1.2.0.5:25565", "/<ip>:25565"),
+            ("ana@1.2.0.5", "ana@<ip>"),
+        ] {
+            assert_eq!(redactor.redact(text).text, expected);
+            assert_eq!(redactor.redact_again(text), expected);
+        }
     }
 }

@@ -56,7 +56,7 @@ use warden_launcher::outcome::Outcome;
 use warden_secrets::{SecretKind, SecretString};
 
 use crate::ai_tools::initial::{self, Subject};
-use crate::ai_tools::{PackTools, registry};
+use crate::ai_tools::{PackTools, redactor_of, registry};
 use crate::commands::inventory::pack_root;
 use crate::commands::secrets::SecretTester;
 use crate::error::AppError;
@@ -1195,11 +1195,6 @@ pub(crate) async fn ai_conversation_run(
     run_impl(&state, pack_id, &conversation_id, app_notify(app)).await
 }
 
-/// A redação das perguntas: a mesma do texto inicial e das ferramentas.
-fn redactor(state: &AppState) -> Redactor {
-    crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets)
-}
-
 /// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
 /// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
 /// juntas: a tela mostra o que é enviado. Ela muda também nos corpos dos pedidos antigos, que
@@ -1288,7 +1283,7 @@ pub(crate) fn send_impl(
     text: &str,
     mode: Option<SearchMode>,
 ) -> Result<(), AppError> {
-    pack_root(state, pack_id)?;
+    let root = pack_root(state, pack_id)?;
     let text = text.trim();
     if text.is_empty() || text.chars().count() > MAX_QUESTION_CHARS {
         return Err(AppError::new(warden_project::ProjectErrorCode::InvalidInput)
@@ -1301,7 +1296,8 @@ pub(crate) fn send_impl(
     if pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
-    push_question(&mut conversation, redactor(state).redact(text).text);
+    let question = redactor_of(state, Some(&root)).redact(text).text;
+    push_question(&mut conversation, question);
     let mode = mode_for(conversation.provider, mode);
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
@@ -1530,7 +1526,10 @@ pub(crate) async fn get_impl(
     let player = state.settings.get().player_name;
     let secrets = Arc::clone(&state.secrets);
     let (conversation, now) = tauri::async_runtime::spawn_blocking(move || {
-        let redactor = || crate::commands::report::redactor(&player, &secrets);
+        let redactor = || {
+            let redactor = crate::commands::report::redactor(&player, &secrets);
+            crate::commands::report::with_pack_versions(redactor, Some(&root))
+        };
         let conversation = open_conversation(&hub, &store, redactor, &wanted)?;
         Ok::<_, AppError>((conversation, initial::snapshot(&root)))
     })
@@ -1969,7 +1968,7 @@ pub(crate) fn standalone_send_impl(
     if pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
-    push_question(&mut conversation, redactor(state).redact(text).text);
+    push_question(&mut conversation, redactor_of(state, None).redact(text).text);
     let mode = mode_for(conversation.provider, mode);
     if let Some(turn) = conversation.turns.last_mut() {
         turn.mode = mode;
@@ -2010,7 +2009,7 @@ pub(crate) async fn ai_standalone_list(
 
 pub(crate) fn standalone_get_impl(state: &AppState, id: &str) -> Result<AiConversationView, AppError> {
     let store = crate::ai_tools::standalone::store(state);
-    let conversation = open_conversation(&state.ai, &store, || redactor(state), id)?;
+    let conversation = open_conversation(&state.ai, &store, || redactor_of(state, None), id)?;
     Ok(AiConversationView {
         summary: summary_of(&state.ai, &ConversationSummary::from(&conversation)),
         provider: conversation.provider,
