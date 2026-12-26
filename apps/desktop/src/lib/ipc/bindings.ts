@@ -8199,7 +8199,10 @@ command: string };
 export type RemoteStatus = {
 	/**  Commit da `main` do GitHub (`None`: repositório vazio). */
 	remoteMain: string | null,
-	/**  A `main` do GitHub é a última publicação daqui (ou os dois estão vazios). */
+	/**
+	 *  A `main` do GitHub é a última publicação daqui (ou os dois estão vazios), ou um envio
+	 *  anterior desta mesma versão que chegou sem que a resposta voltasse ([`already_sent`]).
+	 */
 	inSync: boolean,
 };
 
