@@ -139,7 +139,13 @@ fn ensure_idle(game: Option<&GameState>, running_operations: usize) -> Result<()
 /// Pastas que a limpeza nunca apaga, mesmo que estejam (por escolha estranha do usuário)
 /// dentro do cache: a de cada pack registrado e a pasta padrão dos packs.
 fn protected_paths(state: &AppState) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = state.packs.list().into_iter().map(|pack| pack.path).collect();
+    // Os registros bastam: `list()` leria o `pack.toml` e o git de cada pack.
+    let mut paths: Vec<PathBuf> = state
+        .packs
+        .records()
+        .into_iter()
+        .map(|record| record.path)
+        .collect();
     paths.push(
         state
             .settings
@@ -669,5 +675,32 @@ mod tests {
         assert_eq!(std::fs::read(dirs.game_dir.join("mods/a.jar")).unwrap(), jar_a);
         assert_eq!(std::fs::read(dirs.game_dir.join("mods/b.jar")).unwrap(), jar_b);
         assert_eq!(std::fs::read(&world).unwrap().len(), 128, "o mundo continua");
+    }
+
+    #[tokio::test]
+    async fn pasta_de_pack_sumida_continua_protegida() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        // A pasta do pack sumiu (disco desligado, renomeada por fora), mas a que a continha está
+        // no cache com outras coisas: ela fica.
+        let parent = state.paths.cache_dir().join("meus-packs");
+        file(&parent.join("anotacoes.txt"), 30);
+        let missing = parent.join("Sumiu");
+        state
+            .packs
+            .insert(PackRecord {
+                id: PackId::new(),
+                name: "Sumiu".into(),
+                path: missing.clone(),
+                last_test: None,
+                extra: BTreeMap::new(),
+            })
+            .unwrap();
+        file(&state.paths.downloads_cache_dir().join("ab/abcd"), 1_000);
+
+        assert!(protected_paths(&state).contains(&missing));
+        let cleared = clear_impl(&state).await.unwrap();
+        assert_eq!((cleared.skipped, cleared.freed), (1, 1_000));
+        assert!(parent.join("anotacoes.txt").is_file());
     }
 }
