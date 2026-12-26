@@ -255,8 +255,11 @@ impl Secrets {
         self.get(kind)?.ok_or(SecretsError::NotConfigured { kind })
     }
 
-    /// Valores atuais de todos os segredos (para a varredura antes de publicar e a redação,
-    /// ARCHITECTURE §14). Inclui o recuo pelo ambiente em debug.
+    /// Valores atuais de todos os segredos, para a varredura antes de publicar (ARCHITECTURE
+    /// §11.1 e §14). Inclui o recuo pelo ambiente em debug.
+    ///
+    /// Erro se um deles não puder ser lido: a varredura sem ele passaria por completa. A redação
+    /// do relato de problema não usa esta função: ela segue com as chaves que conseguiu ler.
     pub fn current_values(&self) -> Result<Vec<SecretString>, SecretsError> {
         let mut values = Vec::new();
         for kind in SecretKind::ALL {
@@ -800,6 +803,22 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), core(CoreErrorCode::Io));
         assert!(!error.to_string().contains(GEMINI));
+    }
+
+    /// Uma chave ilegível é erro, e não uma lista sem ela.
+    #[test]
+    fn valores_atuais_param_na_chave_que_nao_pode_ser_lida() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Secrets::open(config(dir.path()));
+        secrets.set(SecretKind::Github, &secret(GITHUB)).unwrap();
+        assert_eq!(secrets.current_values().unwrap().len(), 1);
+        std::fs::write(dir.path().join("cofre-de-teste/gemini-api-key"), [0xff]).unwrap();
+        let error = secrets.current_values().unwrap_err();
+        assert_eq!(
+            error.code(),
+            DomainCode::Domain(SecretsErrorCode::VaultFailed)
+        );
+        assert_eq!(error.params()["secret"], "gemini");
     }
 
     #[test]

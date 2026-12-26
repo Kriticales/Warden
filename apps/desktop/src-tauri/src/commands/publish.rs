@@ -35,7 +35,7 @@ use warden_project::meta::{PackMeta, read_meta};
 use warden_project::search::modrinth::{hit_compatible, modrinth_query};
 use warden_project::search::{PackTarget, ProjectKind, SearchSort, SourceQuery};
 use warden_project::side::SideChoice;
-use warden_secrets::{SecretKind, SecretString};
+use warden_secrets::SecretString;
 use warden_versioning::publish::{
     self, PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest,
     PublishTree, Published, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
@@ -789,12 +789,11 @@ impl PublishCheck for UntestedCheck {
     }
 }
 
-/// Valores do cofre que a varredura procura (CurseForge, Gemini e GitHub).
-fn stored_secrets(state: &AppState) -> Vec<SecretString> {
-    SecretKind::ALL
-        .into_iter()
-        .filter_map(|kind| state.secrets.get(kind).ok().flatten())
-        .collect()
+/// As chaves guardadas, que a varredura procura no pack. O erro do cofre interrompe a publicação,
+/// mesmo numa chave sem relação com o GitHub: sem o valor dela, não dá para saber se ela está no
+/// pack, e o que foi publicado não volta.
+fn stored_secrets(state: &AppState) -> Result<Vec<SecretString>, AppError> {
+    Ok(state.secrets.current_values()?)
 }
 
 /// As conferências da v1, na ordem do diálogo. Registro acréscimo-apenas (gancho 1.2): a W-03
@@ -807,7 +806,7 @@ fn checks(
 ) -> Result<PublishChecks<PublishFinding>, AppError> {
     Ok(vec![
         Arc::new(SecretsCheck {
-            stored: stored_secrets(state),
+            stored: stored_secrets(state)?,
         }),
         Arc::new(HygieneCheck { findings: hygiene }),
         Arc::new(CurseforgeCheck {
@@ -961,9 +960,9 @@ pub(crate) async fn plan_impl(
 
 /// Publica a versão final: confere de novo o que bloqueia, envia e cria a Release.
 ///
-/// Erros: `versioning.PUBLISH_SECRET_FOUND` / `PUBLISH_BLOCKED` (nada enviado),
-/// `GITHUB_NOT_LINKED`, `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e
-/// os do GitHub.
+/// Erros: `versioning.PUBLISH_SECRET_FOUND` / `PUBLISH_BLOCKED` e os do cofre
+/// (`secrets.VAULT_UNAVAILABLE` / `VAULT_FAILED`), com nada enviado; `GITHUB_NOT_LINKED`,
+/// `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e os do GitHub.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn publish_run(
@@ -1001,7 +1000,7 @@ async fn read_version(
     check_publishable(&root, version).await?;
     let packwiz = inventory::packwiz(state)?;
     let tree = version_tree(state, &packwiz, &root, version, operation.token()).await?;
-    if let Some(found) = scan_secrets(&tree.files, &stored_secrets(state)).first() {
+    if let Some(found) = scan_secrets(&tree.files, &stored_secrets(state)?).first() {
         return Err(domain(warden_versioning::Error::PublishSecretFound {
             path: found.path.clone(),
             line: found.line,
@@ -1177,6 +1176,7 @@ mod tests {
     use warden_launcher::{GameSpec, LoaderSpec};
     use warden_packwiz::{CurseForgeFile, HashFormat, Side};
     use warden_project::transaction::PackTransaction;
+    use warden_secrets::SecretKind;
     use warden_versioning::{InitialPoint, SaveVersion};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1834,5 +1834,25 @@ mod tests {
             1,
             "a vencida sai da memória"
         );
+    }
+
+    /// Sem o valor de uma chave guardada, a busca por segredos não vale: as conferências param em
+    /// vez de seguir sem ela.
+    #[test]
+    fn chave_que_o_cofre_nao_le_para_as_conferencias() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let token = SecretString::from(GHP.to_owned());
+        state.secrets.set(SecretKind::Github, &token).unwrap();
+        // O cofre de teste recusa o que não é texto.
+        fs::write(dir.path().join("cofre-de-teste/gemini-api-key"), [0xff]).unwrap();
+        let error = checks(&state, PackId::new(), Vec::new(), None)
+            .err()
+            .expect("as conferências seguiram sem a chave do Gemini");
+        assert_eq!(
+            serde_json::to_value(error.code).unwrap(),
+            json!({ "domain": "secrets", "code": "VAULT_FAILED" })
+        );
+        assert_eq!(error.params["secret"], "gemini");
     }
 }

@@ -58,6 +58,15 @@ describe('appErrorMessage', () => {
     expect(message).not.toContain('{{');
   });
 
+  it('erro do cofre diz qual chave, com o nome de Configurações', () => {
+    const vault = (code: 'VAULT_FAILED' | 'VAULT_UNAVAILABLE', params: Record<string, string>) =>
+      appErrorMessage(makeAppError({ domain: 'secrets', code }, { params }));
+    expect(vault('VAULT_FAILED', { secret: 'gemini' })).toContain('“Chave do Gemini”');
+    expect(vault('VAULT_UNAVAILABLE', { secret: 'github' })).toContain('“Token do GitHub”');
+    expect(vault('VAULT_FAILED', { secret: 'outra' })).toContain('“outra”');
+    expect(vault('VAULT_FAILED', {})).toContain('“valor desconhecido”');
+  });
+
   it('concorda com o count: "Falta 1 arquivo", "Faltam 2 arquivos" (_one/_other)', () => {
     const missing = (params: Record<string, string>) =>
       appErrorMessage(makeAppError({ domain: 'app', code: 'TEST_GAME_FILES_MISSING' }, { params }));
