@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warden_core::PackId;
+use warden_diagnostics::redact::VERSION_PARAMS;
 use warden_diagnostics::{Evidence, Finding, ItemRef, Redactor, Severity, SuggestedFix};
 use warden_java::RuntimeId;
 use warden_project::inventory::InventoryItem;
@@ -223,10 +224,6 @@ pub(crate) fn finding_id(finding: &Finding, items: &[ReportItem]) -> String {
     }
     id
 }
-
-/// Parâmetros que trazem uma versão ou uma faixa de versões (do padrão do log). Neles, os quatro
-/// números de `15.20.0.106` não são um endereço.
-const VERSION_PARAMS: [&str; 5] = ["range", "actual", "needed", "found", "mod_version"];
 
 /// O achado com trechos e parâmetros redigidos.
 pub(crate) fn redact_finding(finding: &Finding, redactor: &Redactor) -> Finding {

@@ -10,7 +10,7 @@
 //! | Nome do jogador (do perfil e do próprio log: `Setting user:`, `--username`, `logged in with entity id`…) | `<jogador>` |
 //! | UUID do jogador (informado, `--uuid`, `UUID of player`, e o UUID offline calculado do nome) | `<uuid>` |
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
-//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `[15.20.0.106,)`) | `<ip>` |
+//! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`) | `<ip>` |
 //! | E-mails | `<email>` |
 //! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha) e os valores reais das chaves do cofre | `<segredo>` |
 //!
@@ -924,10 +924,29 @@ enum FourNumbers {
     Version,
 }
 
-/// Palavras que vêm antes do hífen de uma versão (`neoforge-26.2.0.88`) ou depois dela
+/// Palavras que vêm antes de uma versão (`neoforge-26.2.0.88`, `neoforge 26.2.0.88`) ou depois dela
 /// (`26.2.0.88-beta`).
 const LOADER_WORDS: [&str; 4] = ["forge", "neoforge", "fabric", "quilt"];
 const RELEASE_WORDS: [&str; 6] = ["alpha", "beta", "rc", "snapshot", "installer", "universal"];
+
+/// Parâmetros de um achado que trazem uma versão ou uma faixa de versões (do padrão do log).
+/// Neles, os quatro números de `15.20.0.106` não são um endereço.
+pub const VERSION_PARAMS: [&str; 5] = ["range", "actual", "needed", "found", "mod_version"];
+
+/// O texto depois de `start` está no valor de um dos [`VERSION_PARAMS`], no JSON de um achado
+/// (`"params":{"actual":"15.20.0.106"}`, sem espaços, como o `serde_json` escreve). Fora de
+/// `params`, um `"found":"10.0.0.5"` qualquer é um endereço.
+fn in_version_param(text: &str, start: usize) -> bool {
+    text[..start]
+        .rsplit_once('"')
+        .and_then(|(head, _)| head.strip_suffix("\":")?.rsplit_once('"'))
+        .is_some_and(|(object, key)| {
+            VERSION_PARAMS.contains(&key)
+                && object
+                    .rfind(['{', '}'])
+                    .is_some_and(|brace| object[..=brace].ends_with("\"params\":{"))
+        })
+}
 
 /// `1.20.1`, `mc1.21` ou `26.2`: versão do Minecraft (um endereço tem quatro partes).
 fn is_minecraft_version(word: &str) -> bool {
@@ -961,8 +980,14 @@ fn is_range_bound(text: &str, start: usize, end: usize) -> bool {
 /// propósito: na dúvida (`host-10.0.0.5`), é um endereço.
 fn is_version_by_context(text: &str, start: usize, end: usize) -> bool {
     let (before, after) = (&text[..start], &text[end..]);
-    if before.ends_with(">=") || before.ends_with("<=") || is_range_bound(text, start, end) {
+    let compared = before.strip_suffix('=').is_some_and(|before| {
+        before.ends_with('<') || (before.ends_with('>') && !ends_with_marker(before))
+    });
+    if compared || is_range_bound(text, start, end) {
         return true;
+    }
+    if in_version_param(text, start) {
+        return !is_address_by_context(text, start, end);
     }
     if [".jar", ".zip"].iter().any(|extension| {
         after
@@ -985,12 +1010,17 @@ fn is_version_by_context(text: &str, start: usize, end: usize) -> bool {
             return true;
         }
     }
-    let Some(before) = before.strip_suffix(['-', '_', '+']) else {
+    // O loader também vem separado por espaço (`neoforge 26.2.0.88`), como o Warden escreve.
+    let spaced = before.ends_with(' ') && !is_address_by_context(text, start, end);
+    let Some(before) = before
+        .strip_suffix(['-', '_', '+'])
+        .or_else(|| before.strip_suffix(' ').filter(|_| spaced))
+    else {
         return false;
     };
-    let start = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '.');
-    let word = before[start.len()..].to_ascii_lowercase();
-    LOADER_WORDS.contains(&word.as_str()) || is_minecraft_version(&word)
+    let rest = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '.');
+    let word = before[rest.len()..].to_ascii_lowercase();
+    LOADER_WORDS.contains(&word.as_str()) || (!spaced && is_minecraft_version(&word))
 }
 
 /// `/10.0.0.5`, `ana@10.0.0.5` e `10.0.0.5:25565` são endereços até onde se esperam versões.
@@ -1656,8 +1686,14 @@ mod tests {
             "(,19.21.0.247]",
             "[15.20.0.106,16)",
             ">=15.20.0.106",
+            "Minecraft 26.2, neoforge 26.2.0.88",
+            "NeoForge 26.2.0.88, Java 25",
+            // Os parâmetros de versão de um achado, em JSON.
+            r#"{"rule":"X","params":{"actual":"15.20.0.106","found":"1.2.3.4 (jei)"},"items":[]}"#,
+            r#"{"params":{"file":"<usuário>","range":"15.20.0.110 or above"}}"#,
         ] {
             assert_eq!(clean(same, &profile()), same);
+            assert_eq!(Redactor::new(profile()).redact_again(same), same);
         }
         // Na dúvida, é endereço.
         for (text, expected) in [
@@ -1671,8 +1707,23 @@ mod tests {
             ("[10.0.0.5,10.0.0.6]", "[<ip>,<ip>]"),
             ("(10.0.0.5,10.0.0.6)", "(<ip>,<ip>)"),
             ("<host>10.0.0.5</host>", "<host><ip></host>"),
+            ("<usuário>=10.0.0.5", "<usuário>=<ip>"),
+            ("neoforge 10.0.0.5:25565", "neoforge <ip>:25565"),
+            ("minhaforge 10.0.0.5", "minhaforge <ip>"),
+            ("1.20.1 10.0.0.5", "1.20.1 <ip>"),
+            (
+                r#"{"params":{"actual":"/10.0.0.5:25565","line":"10.0.0.5"}}"#,
+                r#"{"params":{"actual":"/<ip>:25565","line":"<ip>"}}"#,
+            ),
+            // As mesmas chaves fora dos parâmetros de um achado.
+            (r#"{"found":"10.0.0.5"}"#, r#"{"found":"<ip>"}"#),
+            (
+                r#"{"params":{"x":"y"},"found":"10.0.0.5"}"#,
+                r#"{"params":{"x":"y"},"found":"<ip>"}"#,
+            ),
         ] {
             assert_eq!(clean(text, &profile()), expected);
+            assert_eq!(Redactor::new(profile()).redact_again(text), expected);
         }
     }
 

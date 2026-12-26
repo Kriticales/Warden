@@ -1301,6 +1301,113 @@ fn crashed_session(state: &AppState, pack: PackId) -> String {
     id
 }
 
+/// O relatório do pré-teste e o "Por que travou" da sessão com o mesmo achado, já redigido como o
+/// Warden grava: versões do JEI nos parâmetros, um caminho e um IP no trecho.
+fn store_version_finding(setup: &Setup, session: &str) {
+    use crate::commands::diagnostics::report::{
+        CheckPass, DiagnosticsReport, ReportFinding, redact_finding, store_report,
+    };
+    use warden_diagnostics::{Evidence, Finding, RedactionProfile, Redactor, RuleCode, Severity};
+    let finding = Finding::new(
+        RuleCode::parse("E_CRASH_REPORT").unwrap(),
+        Severity::Error,
+        "diagnostico.achados.crashReport",
+        Evidence::log(
+            "logs/latest.log",
+            12,
+            r"C:\Users\Maria\AppData\Roaming\x.jar em 10.0.0.5",
+        ),
+    )
+    .with_param("range", "[15.20.0.110,)")
+    .with_param("actual", "15.20.0.106");
+    let finding = ReportFinding {
+        id: "E_CRASH_REPORT".into(),
+        finding: redact_finding(&finding, &Redactor::new(RedactionProfile::new())),
+        items: Vec::new(),
+        pattern: None,
+        labels: BTreeMap::new(),
+        ignored: false,
+    };
+    let dirs = warden_instance::InstanceDirs::for_pack(&setup.state.paths, setup.pack);
+    let dir =
+        warden_launcher::session::SessionDir::open(dirs.state_dir.join("sessions").join(session));
+    let mut record = dir.read_record().unwrap();
+    record.game = warden_launcher::GameSpec::new(
+        "26.2",
+        warden_launcher::LoaderSpec::NeoForge {
+            version: "26.2.0.88".into(),
+        },
+    )
+    .unwrap();
+    record.extra.insert(
+        crate::commands::diagnostics::crash::SESSION_FIELD.into(),
+        json!({ "sessionId": session, "foundCause": true, "findings": [&finding], "sources": [] }),
+    );
+    dir.write_record(&record).unwrap();
+    let report = DiagnosticsReport {
+        pass: CheckPass::Quick,
+        checked_at_ms: 0,
+        item_count: 3,
+        checked_mods: true,
+        findings: vec![finding],
+        pack_hash: None,
+        stale: false,
+    };
+    store_report(setup.state.paths.data_dir(), setup.pack, &report, None);
+}
+
+/// diag-saude-console-redacao-2 e -5: o que já saiu redigido passa de novo pela redação no caminho
+/// até a IA, e ali as versões viravam `<ip>` e as pastas, `<computador>`.
+#[tokio::test]
+async fn versoes_e_pastas_chegam_inteiras_no_texto_inicial_e_nos_achados() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let mut manifest = warden_packwiz::PackManifest::new("Vale D04", "26.2");
+    manifest
+        .versions
+        .get_or_insert_with(BTreeMap::new)
+        .insert("neoforge".into(), "26.2.0.88".into());
+    fs::write(setup.root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    let preview = async |source| {
+        let request = AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source,
+            note: Some("o servidor é 10.0.0.5".into()),
+            mode: None,
+        };
+        preview_impl(&setup.state, setup.pack, request)
+            .await
+            .unwrap()
+            .text
+    };
+    let text = preview(AiSource::PackOnly).await;
+    assert!(
+        text.contains("Minecraft 26.2, neoforge 26.2.0.88"),
+        "{text}"
+    );
+    assert!(text.contains("o servidor é <ip>"), "{text}");
+
+    let session = crashed_session(&setup.state, setup.pack);
+    store_version_finding(&setup, &session);
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let sessions = tools.call("list_sessions", &json!({})).await.unwrap();
+    let line = &sessions.items[0].text;
+    assert!(line.to_lowercase().contains("neoforge 26.2.0.88"), "{line}");
+    let findings = tools.call("get_findings", &json!({})).await.unwrap();
+    let details = tools
+        .call("get_session", &json!({ "session_id": session }))
+        .await
+        .unwrap();
+    let text = preview(AiSource::LastCrash).await;
+    for text in [&findings.items[0].text, &details.items[2].text, &text] {
+        assert!(text.contains(r#""actual":"15.20.0.106""#), "{text}");
+        assert!(text.contains(r#""range":"[15.20.0.110,)""#), "{text}");
+        assert!(
+            text.contains(r"C:\\Users\\<usuário>\\AppData\\Roaming\\x.jar em <ip>"),
+            "{text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn ultimo_travamento_crash_report_log_e_mensagem_de_jogador() {
     let setup = setup(Box::new(|n, request| match n {
