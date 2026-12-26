@@ -12,7 +12,7 @@
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
 //! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`) | `<ip>` |
 //! | E-mails | `<email>` |
-//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha; sem aspas e com espaço, até o fim da linha que a chave abre, menos o comentário) e os valores reais das chaves do cofre | `<segredo>` |
+//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha; sem aspas e com espaço, até o fim da linha que a chave abre, menos o comentário; e o que segue nas linhas de baixo dela) e os valores reais das chaves do cofre | `<segredo>` |
 //!
 //! Como funciona: todas as regras procuram no texto **original** e marcam trechos; trechos que
 //! se sobrepõem viram um só (com a substituição mais forte), e o texto de saída é montado uma
@@ -467,18 +467,31 @@ static SECRET_VALUES: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// Linha de config que uma chave de segredo abre. Antes do nome só há o recuo, o `- ` de um item
-/// de lista YAML, o tipo do Forge (`S:`) e o começo do próprio nome (`rcon.password`,
-/// `"Bot Token"`).
+/// Linha de config que uma chave de segredo abre. Antes do nome só há a margem (o recuo e o `- `
+/// de um item de lista YAML), o tipo do Forge (`S:`) e o começo do próprio nome (`rcon.password`,
+/// `"Bot Token"`). O grupo `list` é o `<` que abre uma lista do Forge.
 static SECRET_LINE: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(&format!(
         concat!(
-            r#"(?im)^[^\S\r\n]*(?:-[^\S\r\n]+)*(?:[a-z]:)?"#,
-            r#"(?:"[^"\r\n:=]*|'[^'\r\n:=]*|[\w.\-]*){keys}{separator}(?P<quoted>{quoted})?"#,
+            r#"(?im)^(?P<margin>[^\S\r\n]*(?:-[^\S\r\n]+)*)(?:[a-z]:)?"#,
+            r#"(?:"[^"\r\n:=]*|'[^'\r\n:=]*|[\w.\-]*){keys}"#,
+            r#"(?:{separator}(?P<quoted>{quoted})?|["']?[^\S\r\n]*(?P<list><)[^\S\r\n]*\r?$)"#,
         ),
         keys = SECRET_KEYS,
         separator = KEY_SEPARATOR,
         quoted = QUOTED_VALUE,
+    ))
+});
+
+/// Bloco de texto do YAML (`senha: |`, `senha: >-`): o valor são as linhas mais recuadas.
+static YAML_BLOCK: LazyLock<Regex> = LazyLock::new(|| fixed_regex(r"^[|>][0-9+\-]*$"));
+
+/// Linha que tem a própria chave: `nome: valor`, `nome = valor` ou `nome=valor` (grupo `tight`).
+/// Um `=` no fim é de um valor em base64.
+static CONFIG_ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r#"^(?:-\s+)*(?:"[^"]*"|'[^']*'|[\w.\-]+)"#,
+        r"(?:\s*:(?:\s|$)|\s+=\s|(?P<tight>\s*=[^=]))",
     ))
 });
 
@@ -865,29 +878,138 @@ fn before_comment(value: &str, after_space: bool) -> &str {
     value
 }
 
-/// Valor sem aspas e com espaço numa linha de config ([`SECRET_LINE`]): some até o fim da linha,
-/// menos o comentário. Sem espaço, vale o trecho de [`SECRET_VALUES`].
-fn secret_line_spans(text: &str, out: &mut Vec<Span>) {
-    for captures in SECRET_LINE.captures_iter(text) {
-        let Some(key) = captures.get(0) else {
-            continue;
-        };
-        if captures.name("quoted").is_some() {
-            continue;
+/// As linhas de `text` a partir de `start`, com a posição de cada uma e sem a quebra.
+fn lines_from(text: &str, start: usize) -> impl Iterator<Item = (usize, &str)> {
+    let mut next = start;
+    text[start..].split_inclusive('\n').map(move |line| {
+        let position = next;
+        next += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        (position, line.strip_suffix('\r').unwrap_or(line))
+    })
+}
+
+/// O recuo de uma linha, em caracteres.
+fn indentation(line: &str) -> usize {
+    line.chars().take_while(|c| c.is_whitespace()).count()
+}
+
+/// A linha termina numa barra invertida que não é o par de outra: no `.properties`, o valor segue
+/// na linha de baixo.
+fn continues_below(line: &str) -> bool {
+    (line.len() - line.trim_end_matches('\\').len()) % 2 == 1
+}
+
+/// Como o valor de uma chave segue nas linhas de baixo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueBelow {
+    /// Barra invertida no fim: a linha seguinte, qualquer que seja o recuo.
+    Continued,
+    /// Bloco do YAML ou lista do Forge: tudo o que está mais recuado que a chave.
+    Block,
+    /// Chave sem valor: as linhas mais recuadas que não têm a própria chave. Depois de `:`
+    /// (`yaml`), também os itens de lista na coluna da chave.
+    Nested { yaml: bool },
+}
+
+/// As linhas depois da chave que são o valor dela, uma a uma (a quebra de linha fica). `column` é
+/// a coluna da chave. Devolve onde parou de olhar.
+fn value_below_spans<'a>(
+    lines: impl Iterator<Item = (usize, &'a str)>,
+    column: usize,
+    below: ValueBelow,
+    out: &mut Vec<Span>,
+) -> usize {
+    let mut seen = 0;
+    for (position, line) in lines {
+        let mut value = line.trim();
+        if below != ValueBelow::Continued {
+            if value.is_empty() {
+                continue;
+            }
+            let yaml = below == ValueBelow::Nested { yaml: true };
+            let item = value.strip_prefix("- ").filter(|_| yaml);
+            let indent = indentation(line);
+            let own_key = || {
+                below != ValueBelow::Block
+                    && CONFIG_ENTRY
+                        .captures(value)
+                        .is_some_and(|entry| !yaml || entry.name("tight").is_none())
+            };
+            if indent < column
+                || (indent == column && item.is_none())
+                || (below == ValueBelow::Block && value == ">")
+                || own_key()
+            {
+                break;
+            }
+            value = item.map_or(value, str::trim_start);
         }
-        let line = text[key.end()..].lines().next().unwrap_or_default();
-        let value = before_comment(line, key.as_str().ends_with(char::is_whitespace)).trim_end();
-        // A aspa que não fecha fica.
-        let secret = value.strip_prefix('\\').unwrap_or(value);
-        let secret = secret.strip_prefix(['"', '\'']).unwrap_or(value);
-        if secret.contains(char::is_whitespace) {
-            let end = key.end() + value.len();
+        seen = position + line.len();
+        if !value.is_empty() {
+            let end = position + line.trim_end().len();
             out.push(Span {
-                start: end - secret.len(),
+                start: end - value.len(),
                 end,
                 placeholder: Placeholder::Secret,
             });
         }
+        if below == ValueBelow::Continued && !continues_below(line) {
+            break;
+        }
+    }
+    seen
+}
+
+/// Valor de uma linha de config ([`SECRET_LINE`]). Sem aspas e com espaço, some até o fim da
+/// linha, menos o comentário (sem espaço, vale o trecho de [`SECRET_VALUES`]). Some também o que
+/// está nas linhas de baixo ([`ValueBelow`]).
+fn secret_line_spans(text: &str, out: &mut Vec<Span>) {
+    // Até onde as linhas já sumiram: uma chave no meio delas não as percorre de novo.
+    let mut hidden = 0;
+    for captures in SECRET_LINE.captures_iter(text) {
+        let Some(key) = captures.get(0) else {
+            continue;
+        };
+        let quoted = captures.name("quoted");
+        let start = quoted.map_or(key.end(), |quoted| quoted.start());
+        let mut lines = lines_from(text, start);
+        let Some((_, line)) = lines.next() else {
+            continue;
+        };
+        let name = &text[key.start()..start];
+        let value = before_comment(line, name.ends_with(char::is_whitespace)).trim_end();
+        if quoted.is_none() {
+            // A aspa que não fecha fica.
+            let secret = value.strip_prefix('\\').unwrap_or(value);
+            let secret = secret.strip_prefix(['"', '\'']).unwrap_or(value);
+            if secret.contains(char::is_whitespace) {
+                let end = start + value.len();
+                out.push(Span {
+                    start: end - secret.len(),
+                    end,
+                    placeholder: Placeholder::Secret,
+                });
+            }
+        }
+        if start < hidden {
+            continue;
+        }
+        let below = if captures.name("list").is_some() || YAML_BLOCK.is_match(value) {
+            ValueBelow::Block
+        } else if continues_below(line) {
+            ValueBelow::Continued
+        } else if value.is_empty() {
+            ValueBelow::Nested {
+                yaml: name.trim_end().ends_with(':'),
+            }
+        } else {
+            continue;
+        };
+        let column = captures
+            .name("margin")
+            .map_or(0, |margin| margin.as_str().chars().count());
+        hidden = hidden.max(value_below_spans(lines, column, below, out));
     }
 }
 
@@ -2077,5 +2199,81 @@ mod tests {
         ] {
             assert_eq!(clean(text, &profile()), expected);
         }
+    }
+
+    /// pa-13: a chave terminava a linha e a senha, na de baixo, ficava à vista.
+    #[test]
+    fn senha_na_linha_de_baixo_some() {
+        for (text, expected) in [
+            (
+                "password:\n  minhasenha\nporta: 1",
+                "password:\n  <segredo>\nporta: 1",
+            ),
+            (
+                "rcon.password=\r\n\r\n\tminha senha\r\nx=1",
+                "rcon.password=\r\n\r\n\t<segredo>\r\nx=1",
+            ),
+            (
+                "bot:\n  token: # do Discord\n    # nota\n    \"a: b\"\n  porta: 1",
+                "bot:\n  token: <segredo> do Discord\n    <segredo>\n    <segredo>\n  porta: 1",
+            ),
+            // Parece `nome = valor`, mas é o fim de um texto em base64.
+            ("token:\n  YWJjZA==\nx: 1", "token:\n  <segredo>\nx: 1"),
+            ("token:\n  ab=cd:ef\nx: 1", "token:\n  <segredo>\nx: 1"),
+            // Lista YAML, com e sem recuo.
+            (
+                "password:\n- minhasenha\n- \"a b\"\nporta: 1",
+                "password:\n- <segredo>\n- <segredo>\nporta: 1",
+            ),
+            (
+                "- senha:\n  - a b\n- nome: x",
+                "- senha:\n  - <segredo>\n- nome: x",
+            ),
+            // Bloco YAML: tudo o que está mais recuado é o valor.
+            (
+                "secret: >-\n  a: b\n\n  c\nx: 1",
+                "secret: >-\n  <segredo>\n\n  <segredo>\nx: 1",
+            ),
+            // Lista do Forge.
+            (
+                "    S:password <\n        minhasenha\n        a=b\n     >\n    S:x=1",
+                "    S:password <\n        <segredo>\n        <segredo>\n     >\n    S:x=1",
+            ),
+            (
+                "S:\"Bot Token\" <\r\n    a b\r\n >\r\n",
+                "S:\"Bot Token\" <\r\n    <segredo>\r\n >\r\n",
+            ),
+            // Barra invertida no fim, do .properties: a linha seguinte é do valor.
+            (
+                "password=\\\n  minhasenha\nx=1",
+                "password=<segredo>\n  <segredo>\nx=1",
+            ),
+            (
+                "password=abc\\\r\ndef\\\r\nx=1\r\nporta=1",
+                "password=<segredo>\r\n<segredo>\r\n<segredo>\r\nporta=1",
+            ),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+        }
+        for same in [
+            "rcon.password=\nrcon.port=25575",
+            "password:\nminhaporta",
+            "password=\n- item",
+            "token:\n- nome: valor\n  x: 1",
+            "token:\n  nome: valor\n  outro",
+            "password =\n    porta = 1",
+            "password=\n    porta=1",
+            "password:",
+            "S:password <\n >\nS:x=1",
+            // Texto corrido: a chave não abre a linha.
+            "[main/INFO]: sem token:\n    at x.Y.z(Y.java:1)",
+        ] {
+            assert_eq!(clean(same, &profile()), same);
+        }
+        // Duas barras são uma barra do valor, não a continuação.
+        assert_eq!(
+            clean("password=abc\\\\\nx=1", &profile()),
+            "password=<segredo>\nx=1"
+        );
     }
 }
