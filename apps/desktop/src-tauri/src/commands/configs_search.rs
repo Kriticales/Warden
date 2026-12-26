@@ -4,7 +4,8 @@
 //!   chamada para uma origem, o índice começa a ser lido em segundo plano e a resposta já traz
 //!   a situação ([`IndexStatus`]) e o que foi lido até ali. Busca vazia só prepara o índice (a
 //!   tela chama ao abrir, para o índice estar pronto quando a pessoa digitar). Cada busca
-//!   cancela a anterior da mesma origem (`cancelled = true` na resposta da cancelada).
+//!   digitada cancela a digitada anterior da mesma origem (`cancelled = true` na resposta da
+//!   cancelada); a lista do filtro "Mudou do padrão", sem texto, só é cancelada por outra igual.
 //! - `config-index-changed`: o índice terminou a primeira leitura ou mudou porque um arquivo
 //!   mudou. Mudança de arquivo também vira `pack-changed` (o pack todo, ou só as configs na
 //!   instância), para a árvore, o arquivo aberto e as alterações não salvas serem relidos sem
@@ -89,12 +90,21 @@ struct Slot {
     index: Arc<LiveIndex>,
 }
 
-/// Os índices abertos e a busca em andamento de cada origem (só memória).
+/// As duas buscas que a tela mantém ao mesmo tempo na mesma origem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum SearchKind {
+    /// O filtro "Mudou do padrão" sem texto: a seção o consulta o tempo todo.
+    Changed,
+    /// O texto digitado.
+    Typed,
+}
+
+/// Os índices abertos e as buscas em andamento de cada origem (só memória).
 #[derive(Default)]
 pub(crate) struct ConfigSearchHub {
     /// Do mais usado para o menos.
     slots: Mutex<Vec<Slot>>,
-    searches: Mutex<HashMap<(PackId, ConfigOrigin), CancellationToken>>,
+    searches: Mutex<HashMap<(PackId, ConfigOrigin, SearchKind), CancellationToken>>,
 }
 
 impl std::fmt::Debug for ConfigSearchHub {
@@ -144,10 +154,16 @@ impl ConfigSearchHub {
         index
     }
 
-    /// Começa uma busca na origem: cancela a anterior, que ainda pode estar rodando.
-    pub(crate) fn begin_search(&self, pack_id: PackId, origin: ConfigOrigin) -> CancellationToken {
+    /// Começa uma busca na origem: cancela a anterior do mesmo tipo, que ainda pode estar
+    /// rodando.
+    pub(crate) fn begin_search(
+        &self,
+        pack_id: PackId,
+        origin: ConfigOrigin,
+        kind: SearchKind,
+    ) -> CancellationToken {
         let token = CancellationToken::new();
-        if let Some(previous) = lock(&self.searches).insert((pack_id, origin), token.clone()) {
+        if let Some(previous) = lock(&self.searches).insert((pack_id, origin, kind), token.clone()) {
             previous.cancel();
         }
         token
@@ -304,7 +320,12 @@ async fn search_impl(
             cancelled: false,
         });
     }
-    let token = hub.begin_search(pack_id, origin);
+    let kind = if text.is_empty() {
+        SearchKind::Changed
+    } else {
+        SearchKind::Typed
+    };
+    let token = hub.begin_search(pack_id, origin, kind);
     let search = SearchQuery::new(text)
         .with_mod(filters.mod_id.filter(|id| !id.is_empty()))
         .only_changed(filters.only_changed);
@@ -480,9 +501,9 @@ mod tests {
     fn busca_nova_cancela_a_anterior_da_mesma_origem() {
         let hub = ConfigSearchHub::default();
         let pack = PackId::new();
-        let first = hub.begin_search(pack, ConfigOrigin::Pack);
-        let other = hub.begin_search(pack, ConfigOrigin::Instance);
-        let second = hub.begin_search(pack, ConfigOrigin::Pack);
+        let first = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Typed);
+        let other = hub.begin_search(pack, ConfigOrigin::Instance, SearchKind::Typed);
+        let second = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Typed);
         assert!(first.is_cancelled());
         assert!(!other.is_cancelled() && !second.is_cancelled());
     }
@@ -531,5 +552,20 @@ mod tests {
         assert!(!instance("logs/latest.log"));
         assert!(!instance("mods/a.jar"));
         assert!(!is_relevant(ConfigOrigin::Pack, &[]));
+    }
+
+    #[test]
+    fn a_lista_do_que_mudou_do_padrao_e_a_busca_digitada_nao_se_cancelam() {
+        let hub = ConfigSearchHub::default();
+        let pack = PackId::new();
+        let changed = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Changed);
+        let typed = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Typed);
+        assert!(!changed.is_cancelled());
+        let typed_again = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Typed);
+        assert!(typed.is_cancelled());
+        assert!(!changed.is_cancelled() && !typed_again.is_cancelled());
+        let changed_again = hub.begin_search(pack, ConfigOrigin::Pack, SearchKind::Changed);
+        assert!(changed.is_cancelled());
+        assert!(!typed_again.is_cancelled() && !changed_again.is_cancelled());
     }
 }
