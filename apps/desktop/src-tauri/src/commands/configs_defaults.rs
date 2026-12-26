@@ -15,26 +15,32 @@ use crate::error::AppError;
 /// padrão conhecido ou já no padrão; os da edição pelo formulário.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn config_restore_default(
+pub(crate) async fn config_restore_default(
     path: String,
     text: String,
     keys: Option<Vec<String>>,
 ) -> Result<RestoredDefaults, AppError> {
-    restore_defaults(&path, &text, keys.as_deref()).map_err(|error| AppError::from_domain(&error))
+    // Cada chave relê o arquivo inteiro: muitas chaves num arquivo grande não podem segurar a
+    // thread da interface.
+    tauri::async_runtime::spawn_blocking(move || restore_defaults(&path, &text, keys.as_deref()))
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?
+        .map_err(|error| AppError::from_domain(&error))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn restaura_uma_chave_e_recusa_a_sem_padrao() {
+    #[tokio::test]
+    async fn restaura_uma_chave_e_recusa_a_sem_padrao() {
         let text = "# Default: 64\n# Range: 1 ~ 512\nmaxChunks = 900\nfree = 3\n";
         let restored = config_restore_default(
             "config/x-server.toml".into(),
             text.into(),
             Some(vec!["maxChunks".into()]),
         )
+        .await
         .unwrap();
         assert_eq!(restored.keys, ["maxChunks"]);
         assert!(restored.text.contains("maxChunks = 64\n"));
@@ -43,9 +49,12 @@ mod tests {
             text.into(),
             Some(vec!["free".into()]),
         )
+        .await
         .unwrap_err();
         assert_eq!(error.code.domain(), "configs");
-        let all = config_restore_default("config/x-server.toml".into(), text.into(), None).unwrap();
+        let all = config_restore_default("config/x-server.toml".into(), text.into(), None)
+            .await
+            .unwrap();
         assert_eq!(all.text, restored.text);
     }
 }
