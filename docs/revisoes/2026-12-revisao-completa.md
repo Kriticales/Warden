@@ -281,6 +281,8 @@ Falham às vezes sem defeito no app. A CI não repete testes sozinha (`retries =
 
 ## 7. A conferência automática do GitHub
 
+> **Nota de 26/12/2026:** por ordem do dono, os oito pedidos abaixo foram juntados à `main` num conjunto só, depois de uma revisão do conjunto e de uma CI completa. As decisões estão nas ADRs [0190](../decisions/0190-cache-de-compilacao-so-da-main.md), [0191](../decisions/0191-ferramentas-do-cargo-prontas.md) e [0198](../decisions/0198-e2e-do-linux-em-fatias.md). O resto desta seção é o registro de antes da junção.
+
 Há oito pedidos de mudança abertos para deixá-la mais rápida, um ganho em cada. **O dono disse em 25/12 que ele mesmo olha e junta: nenhum agente junta.**
 
 | Pedido | O que faz | Branch |

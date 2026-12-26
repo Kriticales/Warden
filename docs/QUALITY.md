@@ -336,7 +336,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 | Comando | O que faz |
 |---|---|
-| `cargo xtask setup` | Instala as ferramentas do cargo (executáveis prontos, com versão e SHA-256 fixados; ADR-0191) e as dependências locais do projeto (pnpm install, compila o sidecar do packwiz, baixa o bootstrap do packwiz-installer para o cache). |
+| `cargo xtask setup` | Instala as ferramentas do cargo (executáveis prontos, com versão e SHA-256 fixados; ADR-0191) e as dependências locais do projeto (pnpm install, compila o sidecar do packwiz). Quem baixa para o cache o packwiz-installer, o bootstrap dele e o JRE dos testes de conformidade é o `cargo xtask installer`. |
 | `cargo xtask build-packwiz` | Compila o sidecar do packwiz (pula se nada mudou). Desde a F0-03, **todo worktree novo e a CI rodam `setup` ou `build-packwiz` antes do `check`**: sem o sidecar, os testes que usam o packwiz real falham. O primeiro build precisa de rede (packwiz e módulos Go). |
 | `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |

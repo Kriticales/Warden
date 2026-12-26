@@ -32,4 +32,4 @@ As fatias mudam de lugar quando entram arquivos. Ao mudar o número de fatias ou
 ## Consequências
 
 - O E2E termina mais cedo, mas gasta mais minutos de máquina: a preparação e a compilação se repetem em cada fatia.
-- Um push de branch passa de 7 para 8 jobs, e os pesados, de 4 para 6. A conta tem limite de 20 ao mesmo tempo: em dia de muitas branches, a fila cresce.
+- Um push de branch passa de 7 para 8 jobs, e os pesados, de 4 para 5: entram duas fatias do E2E, e o job da interface, que no mesmo conjunto de mudanças deixou de preparar o Rust, sai da conta. A conta tem limite de 20 ao mesmo tempo: em dia de muitas branches, a fila cresce.
