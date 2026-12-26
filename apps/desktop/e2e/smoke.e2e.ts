@@ -6,6 +6,9 @@
  * WebView real (aqui o contraste é medido de verdade). No Windows, a barra de título própria
  * (UI-01) aparece com os três botões e o maximizar alterna com Restaurar.
  *
+ * Conta com o app já configurado pelo `settings.e2e.ts`, que roda antes (ordem alfabética dos
+ * arquivos). Na CI, os dois precisam ficar na mesma fatia (ADR-0198).
+ *
  * Com `WARDEN_E2E_SCREENSHOTS=<pasta>`, grava capturas da janela nessa pasta.
  */
 import { mkdirSync, readFileSync } from 'node:fs';

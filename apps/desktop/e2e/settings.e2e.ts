@@ -16,7 +16,8 @@
  * falaria com a CurseForge de verdade. O diálogo nativo de pasta também não é aberto (ele
  * pararia o WebDriver); a validação da pasta tem testes no Rust.
  *
- * Roda antes da fumaça (ordem alfabética dos arquivos) e deixa o app configurado.
+ * Roda antes da fumaça (ordem alfabética dos arquivos) e deixa o app configurado. Na CI, os dois
+ * precisam ficar na mesma fatia (ADR-0198).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
