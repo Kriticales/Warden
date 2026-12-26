@@ -12,8 +12,8 @@
  */
 import { useQuery } from '@tanstack/react-query';
 
-import { commands, type OperationId, type PackId, type SourceId } from '../../../lib/ipc/bindings';
-import { operationChannel } from '../../../lib/ipc/channel';
+import { commands, type PackId, type SourceId } from '../../../lib/ipc/bindings';
+import { cancellable } from '../../../lib/ipc/channel';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { unwrap } from '../../../lib/ipc/result';
 
@@ -24,31 +24,6 @@ export const modpackKeys = {
   contents: (packId: PackId, source: SourceId, projectId: string) =>
     [...queryKeys.packArea(packId, 'inventory'), 'modpack', source, projectId] as const,
 };
-
-/**
- * Roda um comando que manda o ID da operação pelo canal (`started`) e o cancela no backend
- * quando `signal` aborta, antes ou depois de o ID chegar.
- */
-async function cancellable<T>(
-  signal: AbortSignal,
-  run: (channel: ReturnType<typeof operationChannel>) => Promise<T>,
-): Promise<T> {
-  let operation: OperationId | null = null;
-  const cancel = () => {
-    if (operation !== null) void commands.operationCancel(operation);
-  };
-  const channel = operationChannel((event) => {
-    if (event.type !== 'started') return;
-    operation = event.operationId;
-    if (signal.aborted) cancel();
-  });
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    return await run(channel);
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
-}
 
 export function useModpackContents(packId: PackId, source: SourceId, projectId: string) {
   return useQuery({

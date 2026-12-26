@@ -56,7 +56,8 @@ pub struct ImportServices<'a> {
 /// pack), [`ImportErrorCode::Unreadable`], [`ImportErrorCode::UnsafePath`],
 /// [`ImportErrorCode::TooLarge`], [`ImportErrorCode::UnsupportedLoader`],
 /// [`ImportErrorCode::MinecraftMissing`], [`ImportErrorCode::CurseforgeKeyMissing`],
-/// [`ImportErrorCode::CurseforgeImportFailed`].
+/// [`ImportErrorCode::CurseforgeImportFailed`]. Com `cancel` acionado até o fim da leitura, o
+/// resultado é sempre erro, e a cópia de staging já saiu do disco.
 pub async fn analyze(
     path: &Path,
     services: &ImportServices<'_>,
@@ -90,5 +91,11 @@ pub async fn analyze(
     {
         let _ = std::fs::remove_dir_all(staging);
     }
-    plan
+    let plan = plan?;
+    // As consultas às lojas tratam o cancelamento como loja fora do ar e seguem: sem esta
+    // conferência, a leitura abandonada devolveria um plano. Soltá-lo apaga a cópia de staging.
+    if cancel.is_cancelled() {
+        return Err(Error::internal("cancelado"));
+    }
+    Ok(plan)
 }

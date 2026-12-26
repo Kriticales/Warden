@@ -4,7 +4,8 @@
  * Ao abrir, lê o modpack escolhido (`import_analyze`, com progresso e Cancelar). Nada é gravado
  * até "Importar como pack novo": a revisão mostra o que foi reconhecido, a licença do modpack,
  * nome e pasta do pack novo (as mesmas regras do T03), o que acontece com cada arquivo e o que
- * não entra. Sair da página (Cancelar, "← Meus packs") descarta o plano guardado no Rust.
+ * não entra. Sair da página (Cancelar, "← Meus packs") cancela a leitura e descarta o plano
+ * guardado no Rust.
  * Depois de importar, abre o pack em Mods.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -26,13 +27,7 @@ import { createCheckQuery, useChooseFolder } from '../api';
 import { checkProblem, checkProblemText } from '../components/create/draft';
 import { useOpenOrImport } from '../hooks/useOpenOrImport';
 import { loaderName } from '../lib/pack-list';
-import {
-  cancelOperation,
-  discardPlan,
-  useImportAnalysis,
-  useImportApply,
-  useRunningAnalysis,
-} from './api';
+import { discardPlan, useImportAnalysis, useImportApply, useRunningAnalysis } from './api';
 import { ExcludedPanel, SummaryPanel } from './ImportSummaryPanels';
 import '../packs.css';
 import './import.css';
@@ -69,8 +64,8 @@ export function ImportPage({ origin }: ImportPageProps) {
     };
   }, [token]);
 
+  // Sair com a leitura em andamento já a cancela (`useImportAnalysis`).
   const leave = () => {
-    if (running !== null) cancelOperation(running);
     void navigate({ to: '/packs' });
   };
 

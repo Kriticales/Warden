@@ -9,7 +9,8 @@
 //!   no cache, apagada ao esquecer o plano). A chave da CurseForge nunca passa pela interface.
 //! - `import_apply`: grava o pack novo pela rotina do T03, registra e cria o perfil do teste
 //!   com a memória e os argumentos do modpack (L-08).
-//! - `import_discard`: esquece o plano (Cancelar, sair da página).
+//! - `import_discard`: esquece o plano (Cancelar, sair da página). Sair no meio da leitura a
+//!   cancela, pelo ID que chega no canal de `import_analyze`: leitura cancelada não deixa plano.
 //! - `import_review` / `import_review_done`: os itens que a importação marcou para revisar, no
 //!   bloco "N itens para revisar" de Problemas (SPEC T24), e o "Já revisei", que esconde o
 //!   bloco. A marca fica em `packs.json` (dado deste computador, como os ajustes do teste) e
@@ -22,6 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use warden_core::{OperationId, PackId};
@@ -35,6 +37,7 @@ use crate::commands::add_curseforge::link_packwiz;
 use crate::commands::inventory::{self, pack_root};
 use crate::commands::packs::{create_defaults, new_pack_destination};
 use crate::error::AppError;
+use crate::events::OperationEvent;
 use crate::operations::OperationKind;
 use crate::settings::TestMemory;
 use crate::state::AppState;
@@ -192,22 +195,39 @@ pub(crate) async fn import_choose_file(
         .map_err(|error| AppError::internal(format!("diálogo de arquivo interrompido: {error}")))
 }
 
-/// Lê o modpack e devolve a revisão. Nada é gravado no destino.
+/// Lê o modpack e devolve a revisão. Nada é gravado no destino. Cancelável pelo ID que chega no
+/// canal.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn import_analyze(
     state: State<'_, AppState>,
     path: PathBuf,
+    on_event: Channel<OperationEvent>,
 ) -> Result<ImportAnalysis, AppError> {
-    ensure_absolute(&path)?;
-    let curseforge = inventory::curseforge(&state)?;
+    analyze_operation(&state, &path, move |event| {
+        // A página pode ter fechado; a leitura para pelo cancelamento.
+        let _ = on_event.send(event);
+    })
+    .await
+}
+
+async fn analyze_operation(
+    state: &AppState,
+    path: &Path,
+    forward: impl Fn(OperationEvent) + Send + Sync + 'static,
+) -> Result<ImportAnalysis, AppError> {
+    ensure_absolute(path)?;
+    let curseforge = inventory::curseforge(state)?;
     let key = state
         .secrets
         .get(SecretKind::Curseforge)
         .map_err(|error| AppError::from_domain(&error))?;
-    let packwiz = link_packwiz(&state)?;
+    let packwiz = link_packwiz(state)?;
     let staging = state.paths.cache_dir().join("staging");
-    let operation = state.operations.start(ANALYZE, None, true);
+    let operation = state
+        .operations
+        .start(ANALYZE, None, true)
+        .with_events(forward);
     let token = operation.token().clone();
     let services = ImportServices {
         stores: Stores {
@@ -220,7 +240,7 @@ pub(crate) async fn import_analyze(
             staging_parent: &staging,
         },
     };
-    let result = warden_import::analyze(&path, &services, &token)
+    let result = warden_import::analyze(path, &services, &token)
         .await
         .map(|plan| {
             let summary = plan.summary.clone();
@@ -522,6 +542,38 @@ mod tests {
         assert_eq!(copies(), 1, "a importação em andamento ainda lê a cópia");
         drop(in_use);
         assert_eq!(copies(), 0);
+    }
+
+    /// O "Cancelar" chega com a leitura já começada: não sobra plano que nenhuma tela conhece.
+    #[tokio::test]
+    async fn leitura_cancelada_pelo_id_do_canal_nao_guarda_plano() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_state(temp.path());
+        let instance = temp.path().join("Vale Cancelado");
+        std::fs::create_dir_all(&instance).unwrap();
+        std::fs::write(instance.join("instance.cfg"), "name=Vale Cancelado\n").unwrap();
+        std::fs::write(
+            instance.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
+        )
+        .unwrap();
+        let operations = state.operations.clone();
+        let result = analyze_operation(&state, &instance, move |event| {
+            if let OperationEvent::Started { operation_id, .. } = event {
+                operations.cancel(operation_id).unwrap();
+            }
+        })
+        .await;
+        assert!(result.unwrap_err().is_cancelled());
+        assert_eq!(
+            state.operations.list()[0].state,
+            crate::operations::OperationState::Cancelled
+        );
+        assert!(
+            !plans()
+                .values()
+                .any(|stored| stored.plan.summary.name == "Vale Cancelado")
+        );
     }
 
     #[test]

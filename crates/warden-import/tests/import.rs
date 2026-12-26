@@ -1416,6 +1416,102 @@ async fn ca_t24_03_zip_da_curseforge_pelo_packwiz_com_o_lado_do_modrinth() {
     assert_eq!(fs::read(&origin).unwrap(), before);
 }
 
+// ---------- Desistir durante a leitura ----------
+
+/// O Modrinth simulado que recebe o "Cancelar" no meio da procura do jar solto `jar` pelo hash,
+/// a última consulta da leitura.
+async fn modrinth_cancelled_in_lookup(cancel: &CancellationToken, jar: &[u8]) -> MockServer {
+    let server = MockServer::start().await;
+    let cancel = cancel.clone();
+    let wanted = json!(sha512(jar));
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(move |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body["hashes"].as_array().unwrap().contains(&wanted) {
+                cancel.cancel();
+            }
+            json_ok(json!({}))
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn cancelar_na_consulta_as_lojas_nao_devolve_plano() {
+    let temp = tempfile::tempdir().unwrap();
+    let cancel = CancellationToken::new();
+    let server = modrinth_cancelled_in_lookup(&cancel, b"solto").await;
+    let modrinth = modrinth_client(&server);
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Desistido",
+        "dependencies": {"minecraft": "1.21.1"}, "files": []
+    });
+    let origin = temp.path().join("desistido.mrpack");
+    zip_file(
+        &origin,
+        &[
+            (
+                "modrinth.index.json".to_owned(),
+                serde_json::to_vec(&index).unwrap(),
+            ),
+            ("overrides/mods/solto.jar".to_owned(), b"solto".to_vec()),
+        ],
+    );
+    let fake = Packwiz::new(
+        PathBuf::from("x"),
+        temp.path().join("c"),
+        temp.path().join("c.toml"),
+    );
+    let tools = CurseforgeTools {
+        packwiz: &fake,
+        key: None,
+        staging_parent: &temp.path().join("staging"),
+    };
+    let result = analyze(&origin, &services(&modrinth, tools), &cancel).await;
+    assert!(cancel.is_cancelled(), "o Modrinth foi consultado");
+    assert!(
+        result.is_err(),
+        "cancelar não é loja fora do ar: não há plano"
+    );
+}
+
+#[tokio::test]
+async fn cancelar_a_leitura_do_zip_da_curseforge_apaga_a_copia_de_staging() {
+    let Some(binary) = sidecar() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let origin = curseforge_zip(temp.path());
+    let cancel = CancellationToken::new();
+    let modrinth_server = modrinth_cancelled_in_lookup(&cancel, b"jar extra do modpack").await;
+    let modrinth = modrinth_client(&modrinth_server);
+    let cf_server = curseforge_mock().await;
+    let base = format!("{}/v1", cf_server.uri());
+    let key = SecretString::from(KEY.to_owned());
+    let curseforge = CurseforgeClient::with_base_url(http(), &base, Some(key.clone())).unwrap();
+    let cli = packwiz(&binary, temp.path()).with_curseforge_api(base);
+    let staging = temp.path().join("dados/cache/staging");
+    let services = ImportServices {
+        stores: Stores {
+            modrinth: Some(&modrinth),
+            curseforge: Some(&curseforge),
+        },
+        curseforge: CurseforgeTools {
+            packwiz: &cli,
+            key: Some(&key),
+            staging_parent: &staging,
+        },
+    };
+    let result = analyze(&origin, &services, &cancel).await;
+    assert!(cancel.is_cancelled(), "o Modrinth foi consultado");
+    assert!(result.is_err(), "leitura cancelada não devolve plano");
+    assert_eq!(
+        staging.read_dir().unwrap().count(),
+        0,
+        "a cópia de staging sai com o cancelamento"
+    );
+}
+
 // ---------- Instância do app da CurseForge ----------
 
 #[tokio::test]

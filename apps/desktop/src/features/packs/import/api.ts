@@ -14,12 +14,15 @@ import { useQuery } from '@tanstack/react-query';
 import { useOperations } from '../../../app/tasks/useOperations';
 import {
   commands,
+  type ImportAnalysis,
   type ImportApply,
   type OperationSnapshot,
   type PackId,
 } from '../../../lib/ipc/bindings';
+import { cancellable } from '../../../lib/ipc/channel';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import { unwrap } from '../../../lib/ipc/result';
 import { packsKeys } from '../api';
 
 /** Tipo da operação de `import_analyze` (`OperationKind` no Rust). */
@@ -33,12 +36,26 @@ export const importKeys = {
 };
 
 /**
+ * Lê o modpack. Quando `signal` aborta (a página fechou), a leitura é cancelada no Rust; se ela
+ * já tinha terminado, o plano que chega não é de nenhuma tela e é descartado aqui.
+ */
+async function readModpack(origin: string, signal: AbortSignal): Promise<ImportAnalysis> {
+  const analysis = unwrap(
+    await cancellable(signal, (channel) => commands.importAnalyze(origin, channel)),
+  );
+  if (signal.aborted) discardPlan(analysis.token);
+  return analysis;
+}
+
+/**
  * A leitura do modpack. Cada leitura guarda um plano novo no Rust: não relê sozinha (foco da
- * janela, remontagem) e some do cache ao sair da página (quem usa descarta o token).
+ * janela, remontagem) e some do cache ao sair da página (quem usa descarta o token). Sair no
+ * meio da leitura a cancela.
  */
 export function useImportAnalysis(origin: string) {
   return useQuery({
-    ...commandQuery(importKeys.analysis(origin), () => commands.importAnalyze(origin)),
+    queryKey: importKeys.analysis(origin),
+    queryFn: ({ signal }) => readModpack(origin, signal),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -60,7 +77,7 @@ export function useImportApply() {
   );
 }
 
-/** A leitura em andamento, vista pela gaveta de Tarefas (para o Cancelar). */
+/** A leitura em andamento, vista pela gaveta de Tarefas (para o progresso). */
 export function useRunningAnalysis(): OperationSnapshot | null {
   const operations = useOperations();
   return (
@@ -68,10 +85,6 @@ export function useRunningAnalysis(): OperationSnapshot | null {
       (operation) => operation.kind === ANALYZE_OPERATION && operation.finishedAtMs === null,
     ) ?? null
   );
-}
-
-export function cancelOperation(operation: OperationSnapshot) {
-  void commands.operationCancel(operation.id);
 }
 
 /** Os itens que a importação marcou para revisar (`null`: nada a revisar). */

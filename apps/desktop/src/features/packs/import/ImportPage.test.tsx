@@ -1,15 +1,23 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import { App, createQueryClient } from '../../../app/App';
 import type { ImportAnalysis, ImportSummary, PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { axeComponent, axePage } from '../../../test/axe';
-import { deferred, ipcError, mockBackend, type Handler } from '../../../test/backend';
+import {
+  deferred,
+  ipcError,
+  mockBackend,
+  type Handler,
+  type MockBackend,
+} from '../../../test/backend';
 import { makeAppError, makePackRow } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
+import { sendOnChannel } from '../../test/test.fixtures';
 import { packsKeys } from '../api';
 
 const ORIGIN = 'C:/Users/ana/Downloads/Create+ 6.0.0.mrpack';
@@ -70,6 +78,35 @@ function importBackend(extra: Record<string, Handler> = {}) {
   });
 }
 
+function runningAnalysis(id: string) {
+  return {
+    id,
+    kind: 'import.analyze',
+    packId: null,
+    state: 'running',
+    stage: null,
+    progress: { current: 3, total: 10, unit: 'items' },
+    cancellable: true,
+    startedAtMs: 1,
+    finishedAtMs: null,
+    error: null,
+    revision: 1,
+  };
+}
+
+/** A leitura de número `read` manda o ID da operação pelo canal, como o Rust. */
+function startOperation(backend: MockBackend, read: number, operationId: string) {
+  act(() => {
+    sendOnChannel(backend.callsOf('import_analyze')[read]?.args.onEvent, [
+      { type: 'started', operationId, kind: 'import.analyze' },
+    ]);
+  });
+}
+
+function cancelled(backend: MockBackend) {
+  return backend.callsOf('operation_cancel').map((call) => call.args.operationId);
+}
+
 function route(origin = ORIGIN) {
   return `/packs/importar?origem=${encodeURIComponent(origin)}`;
 }
@@ -114,7 +151,7 @@ describe('Importar modpack (T24)', () => {
       within(lixo).getByRole('checkbox', { name: 'Levar configureddefaults/ para o pack' }),
     ).toBeDefined();
     expect(within(lixo).queryByRole('checkbox', { name: /xmcl/ })).toBeNull();
-    expect(backend.callsOf('import_analyze')[0]?.args).toEqual({ path: ORIGIN });
+    expect(backend.callsOf('import_analyze')[0]?.args.path).toBe(ORIGIN);
     expect(backend.callsOf('import_apply')).toHaveLength(0);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Importar como pack novo' })).toHaveProperty(
@@ -322,35 +359,88 @@ describe('Importar modpack (T24)', () => {
     });
   });
 
-  it('Cancelar durante a leitura cancela a operação e volta para Meus packs', async () => {
+  it.each([
+    ['Cancelar', 'button'],
+    ['Meus packs', 'link'],
+  ])(
+    '%s durante a leitura cancela esta leitura e descarta o plano que chegar',
+    async (name, role) => {
+      const user = userEvent.setup();
+      const reading = deferred<ImportAnalysis>();
+      const backend = importBackend({
+        import_analyze: () => reading.promise,
+        // Outra leitura ainda parando vem antes na lista: não é a desta página.
+        operations_list: () => [runningAnalysis('op-de-outra-leitura')],
+        operation_cancel: () => null,
+      });
+      renderApp(route());
+      await screen.findByText('Lendo Create+ 6.0.0.mrpack');
+      startOperation(backend, 0, 'op-1');
+      await user.click(screen.getByRole(role, { name }));
+      expect(
+        await screen.findByRole('heading', { name: 'Você ainda não tem packs' }),
+      ).toBeDefined();
+      await waitFor(() => {
+        expect(cancelled(backend)).toEqual(['op-1']);
+      });
+
+      // A leitura já tinha terminado quando o cancelamento chegou.
+      reading.resolve(analysis());
+      await waitFor(() => {
+        expect(backend.callsOf('import_discard').map((call) => call.args)).toEqual([
+          { token: 'plano-1' },
+        ]);
+      });
+    },
+  );
+
+  it('sair antes de a leitura dizer o seu ID: cancela assim que ele chega', async () => {
     const user = userEvent.setup();
-    const reading = deferred<ImportAnalysis>();
     const backend = importBackend({
-      import_analyze: () => reading.promise,
-      operations_list: () => [
-        {
-          id: 'op-1',
-          kind: 'import.analyze',
-          packId: null,
-          state: 'running',
-          stage: null,
-          progress: { current: 3, total: 10, unit: 'items' },
-          cancellable: true,
-          startedAtMs: 1,
-          finishedAtMs: null,
-          error: null,
-        },
-      ],
+      import_analyze: () => new Promise(() => undefined),
       operation_cancel: () => null,
     });
     renderApp(route());
     await screen.findByText('Lendo Create+ 6.0.0.mrpack');
-    await waitFor(() => {
-      expect(backend.callsOf('operations_list').length).toBeGreaterThan(0);
-    });
     await user.click(screen.getByRole('button', { name: 'Cancelar' }));
-    expect(await screen.findByRole('heading', { name: 'Você ainda não tem packs' })).toBeDefined();
-    expect(backend.callsOf('operation_cancel')[0]?.args).toEqual({ operationId: 'op-1' });
+    await screen.findByRole('heading', { name: 'Você ainda não tem packs' });
+    expect(cancelled(backend)).toEqual([]);
+    startOperation(backend, 0, 'op-1');
+    await waitFor(() => {
+      expect(cancelled(backend)).toEqual(['op-1']);
+    });
+  });
+
+  it('página montada duas vezes (StrictMode): só a leitura abandonada é cancelada', async () => {
+    const readings = [deferred<ImportAnalysis>(), deferred<ImportAnalysis>()];
+    let reads = 0;
+    const backend = importBackend({
+      import_analyze: () => readings[reads++]?.promise,
+      operation_cancel: () => null,
+    });
+    render(
+      <StrictMode>
+        <App
+          history={createMemoryHistory({ initialEntries: [route()] })}
+          queryClient={createQueryClient()}
+        />
+      </StrictMode>,
+    );
+    await waitFor(() => {
+      expect(backend.callsOf('import_analyze')).toHaveLength(2);
+    });
+    startOperation(backend, 0, 'op-1');
+    startOperation(backend, 1, 'op-2');
+    await waitFor(() => {
+      expect(cancelled(backend)).toEqual(['op-1']);
+    });
+    readings[0]?.fail(makeAppError({ domain: 'core', code: 'CANCELLED' }));
+    readings[1]?.resolve({ ...analysis(), token: 'plano-2' });
+    expect(
+      await screen.findByRole('region', { name: 'O que acontece com cada arquivo' }),
+    ).toBeDefined();
+    expect(cancelled(backend)).toEqual(['op-1']);
+    expect(backend.callsOf('import_discard')).toHaveLength(0);
   });
 
   it('lojas fora do ar: avisa e oferece ler de novo', async () => {
@@ -516,7 +606,7 @@ describe('Entrada da importação em Meus packs: um botão só (protótipo `pack
       await screen.findByRole('heading', { name: 'Importar modpack', level: 1 }),
     ).toBeDefined();
     await waitFor(() => {
-      expect(backend.callsOf('import_analyze')[0]?.args).toEqual({ path: ORIGIN });
+      expect(backend.callsOf('import_analyze')[0]?.args.path).toBe(ORIGIN);
     });
     expect(backend.callsOf('pack_choose_folder')).toHaveLength(0);
   });

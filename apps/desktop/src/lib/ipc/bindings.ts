@@ -599,8 +599,11 @@ export const commands = {
 	importDetect: (path: string) => typedError<ImportFormat, AppError>(__TAURI_INVOKE("import_detect", { path })),
 	/**  Abre o diálogo nativo de arquivo (`.mrpack` ou `.zip`). `null` = a pessoa desistiu. */
 	importChooseFile: () => typedError<string | null, AppError>(__TAURI_INVOKE("import_choose_file")),
-	/**  Lê o modpack e devolve a revisão. Nada é gravado no destino. */
-	importAnalyze: (path: string) => typedError<ImportAnalysis, AppError>(__TAURI_INVOKE("import_analyze", { path })),
+	/**
+	 *  Lê o modpack e devolve a revisão. Nada é gravado no destino. Cancelável pelo ID que chega no
+	 *  canal.
+	 */
+	importAnalyze: (path: string, onEvent: Channel<OperationEvent>) => typedError<ImportAnalysis, AppError>(__TAURI_INVOKE("import_analyze", { path, onEvent })),
 	/**  Grava o pack novo, registra e cria o perfil do teste do modpack. */
 	importApply: (token: string, request: ImportApply) => typedError<ImportResult, AppError>(__TAURI_INVOKE("import_apply", { token, request })),
 	/**  Esquece o plano (e apaga a cópia de staging do zip da CurseForge, quando ninguém a lê mais). */
