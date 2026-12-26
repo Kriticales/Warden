@@ -258,6 +258,21 @@ impl PersonalConfigs {
         DEFAULT_PERSONAL.contains(&path)
     }
 
+    /// Se `path` pode ter sido pessoal e deixado de ser na versão 1.1.2, que não o tirava do
+    /// manifesto da instância. O que ela deixou para trás: o `personal.json`, que só existe se
+    /// alguém marcou ou desmarcou um arquivo, e a pasta onde ficava a cópia guardada. A pasta
+    /// serve a todas as configs dela: a resposta pode ser `true` para uma que nunca foi pessoal.
+    #[must_use]
+    pub fn left_traces_of(&self, path: &str) -> bool {
+        // Sem conseguir olhar, vale que há rastro: o engano só deixa um arquivo a mais no teste.
+        let there = |place: &Path| place.try_exists().unwrap_or(true);
+        !self.contains(path)
+            && there(&self.dir.join(PERSONAL_FILE))
+            && self
+                .copy_path(path)
+                .is_ok_and(|copy| copy.parent().is_some_and(there))
+    }
+
     fn save_choices(&self) -> Result<(), Error> {
         let mut choices = self.choices.clone();
         choices.schema_version = PERSONAL_SCHEMA;
@@ -446,6 +461,27 @@ mod tests {
         assert!(again.mark("options.txt").unwrap());
         assert_eq!(again.choices.added.len(), 1);
         assert!(again.choices.removed.is_empty());
+    }
+
+    /// pa-28: o rastro é o `personal.json` com a pasta da cópia guardada, e só para o que não é
+    /// pessoal agora.
+    #[test]
+    fn rastro_de_config_que_deixou_de_ser_pessoal() {
+        let dir = temp_dir();
+        let mut personal = PersonalConfigs::load(dir.path()).unwrap();
+        // Uma pessoal padrão guardada cria a pasta sem ninguém ter marcado nada.
+        personal
+            .store("config/xaerominimap.txt", b"zoom:2\n")
+            .unwrap();
+        assert!(!personal.left_traces_of("config/create.toml"));
+
+        personal.mark("kubejs/client_scripts/a.js").unwrap();
+        personal.store("kubejs/client_scripts/a.js", b"1").unwrap();
+        assert!(!personal.left_traces_of("kubejs/client_scripts/a.js"));
+        personal.unmark("kubejs/client_scripts/a.js").unwrap();
+        assert!(personal.left_traces_of("kubejs/client_scripts/a.js"));
+        assert!(!personal.left_traces_of("kubejs/server_scripts/a.js"));
+        assert!(!personal.left_traces_of("../fora.txt"));
     }
 
     #[test]

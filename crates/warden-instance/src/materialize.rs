@@ -23,7 +23,8 @@
 //!    tentativa seguinte o baixa outra vez. Quatro arquivos são copiados ao mesmo tempo.
 //! 7. Some da instância o que estava no manifesto e saiu do pack (só o que o Warden instalou).
 //!    O que não pôde ser apagado (um jar em uso) é uma falha ([`FailureReason::NotRemoved`]): a
-//!    instância não é a do pack.
+//!    instância não é a do pack. Uma vez por instância, as configs desmarcadas como pessoais na
+//!    versão 1.1.2 ficam ([`MaterializeOptions::unmarked`]).
 //! 8. Antes de sobrescrever ou apagar um arquivo gerenciado que mudou na instância (ou um
 //!    arquivo desconhecido no lugar de um item do pack), com [`OnModified::Pause`] nada é
 //!    feito e o resultado é [`Outcome::NeedsReview`] (T15).
@@ -79,6 +80,7 @@ use crate::downloads::{
 use crate::error::{Error, FailedItem, FailureReason, Result};
 use crate::manifest::{EntryOrigin, Manifest, ManifestEntry, ModrinthIds, PackSource, modified_ns};
 use crate::optional_choices::OptionalChoices;
+use crate::personal::PersonalConfigs;
 use crate::player_tools::{PlayerToolsMode, excluded_paths};
 
 /// Identificador da etapa no progresso.
@@ -179,6 +181,11 @@ pub struct MaterializeOptions {
     /// Configs pessoais (ADR-0067; [`crate::PersonalConfigs`]): mesmo no pack, nunca são
     /// gravadas, apagadas nem revisadas na instância, e saem do manifesto.
     pub personal: BTreeSet<String>,
+    /// As configs pessoais do pack, para a conferência única das que deixaram de ser pessoais na
+    /// versão 1.1.2 (ADR-0172): o arquivo com rastro ([`PersonalConfigs::left_traces_of`]) sai do
+    /// manifesto e fica na instância, em vez de ser apagado como o que saiu do pack. `None`: a
+    /// conferência não é feita e continua pendente.
+    pub unmarked: Option<PersonalConfigs>,
 }
 
 impl Default for MaterializeOptions {
@@ -190,6 +197,7 @@ impl Default for MaterializeOptions {
             player_tools: PlayerToolsMode::Normal,
             max_parallel_downloads: 6,
             personal: BTreeSet::new(),
+            unmarked: None,
         }
     }
 }
@@ -239,6 +247,9 @@ pub struct Report {
     pub downloaded: u32,
     /// Arquivos apagados da instância.
     pub removed: u32,
+    /// Configs desmarcadas como pessoais na versão 1.1.2 que ficaram na instância, fora do
+    /// manifesto ([`MaterializeOptions::unmarked`]).
+    pub kept_unmarked: Vec<String>,
     /// Itens que já estavam certos.
     pub unchanged: u32,
     /// Itens do outro lado (`side`).
@@ -1058,6 +1069,19 @@ async fn prepare<'a>(
     manifest
         .files
         .retain(|path, _| !options.personal.contains(path));
+    let kept_unmarked = match &options.unmarked {
+        Some(personal) if !manifest.unmarked_checked => {
+            manifest.unmarked_checked = true;
+            release_unmarked(
+                &mut manifest,
+                &dirs.game_dir,
+                &plan.items,
+                personal,
+                cfg!(windows),
+            )
+        }
+        _ => Vec::new(),
+    };
 
     // Situação de cada item e do que saiu do pack.
     let game_dir = dirs.game_dir.clone();
@@ -1083,10 +1107,49 @@ async fn prepare<'a>(
             skipped_side: plan.skipped_side,
             skipped_disabled: plan.skipped_disabled,
             skipped_player_tools: plan.skipped_player_tools,
+            kept_unmarked,
             ..Report::default()
         },
         failed: plan.failed,
     })))
+}
+
+/// Tira do manifesto, sem apagar da instância, as configs que saíram do pack ao serem marcadas
+/// como pessoais e desmarcadas na versão 1.1.2 ([`MaterializeOptions::unmarked`]): o arquivo da
+/// instância pode ser o último exemplar. Devolve os caminhos. `ignore_case`: como em
+/// [`check_disk`]; o que só mudou de maiúsculas ainda é do pack.
+fn release_unmarked(
+    manifest: &mut Manifest,
+    game_dir: &Path,
+    items: &[Item],
+    personal: &PersonalConfigs,
+    ignore_case: bool,
+) -> Vec<String> {
+    let spelled = |path: &str| {
+        if ignore_case {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        }
+    };
+    let wanted: BTreeSet<String> = items.iter().map(|item| spelled(&item.dest)).collect();
+    let released: Vec<String> = manifest
+        .files
+        .iter()
+        .filter(|(path, entry)| {
+            entry.origin == EntryOrigin::Pack
+                && !wanted.contains(&spelled(path))
+                && personal.left_traces_of(path)
+                // Sem conseguir olhar, vale que está: o que fica fora do manifesto não é apagado.
+                && resolve_inside(game_dir, path)
+                    .is_ok_and(|full| full.try_exists().unwrap_or(true))
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in &released {
+        manifest.files.remove(path);
+    }
+    released
 }
 
 /// Resultado da conferência do disco.
@@ -1358,6 +1421,12 @@ impl Run<'_> {
     /// fecha o relatório.
     fn finish(mut self, result: Result<()>) -> Result<Report> {
         self.report.manifest_written = self.manifest.save_if_changed(&self.dirs.state_dir)?;
+        if !self.report.kept_unmarked.is_empty() {
+            tracing::warn!(
+                arquivos = ?self.report.kept_unmarked,
+                "configs fora do pack, desmarcadas como pessoais numa versão anterior, ficam só no teste"
+            );
+        }
         result?;
         self.report.failed = self.failed;
         Ok(self.report)
@@ -2057,6 +2126,27 @@ mod tests {
 
     /// Onde maiúsculas diferenciam arquivos (Linux), o nome antigo sai como qualquer outro; e um
     /// destino que continua no pack nunca vira renomeação.
+    /// pa-28: no Windows, a config que só mudou de maiúsculas no pack ainda é dele.
+    #[test]
+    fn config_desmarcada_compara_as_maiusculas_como_o_sistema() {
+        let dir = crate::test_support::temp_dir();
+        let (game_dir, manifest) = respelled_instance(dir.path());
+        let item = pack_item(dir.path(), "config/jei.toml", "a = 1\n");
+        let old: Vec<String> = manifest.files.keys().cloned().collect();
+        let mut personal = PersonalConfigs::load(&dir.path().join("personal")).unwrap();
+        personal.mark(&old[0]).unwrap();
+        personal.store(&old[0], b"a = 1").unwrap();
+        personal.unmark(&old[0]).unwrap();
+        for (ignore_case, expected) in [(true, Vec::new()), (false, old)] {
+            let mut manifest = manifest.clone();
+            let items = std::slice::from_ref(&item);
+            let released =
+                release_unmarked(&mut manifest, &game_dir, items, &personal, ignore_case);
+            assert_eq!(released, expected);
+            assert_eq!(manifest.files.is_empty(), !ignore_case);
+        }
+    }
+
     #[test]
     fn nomes_diferentes_continuam_diferentes() {
         let root = crate::test_support::temp_dir();

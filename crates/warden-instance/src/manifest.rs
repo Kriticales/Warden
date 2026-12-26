@@ -110,6 +110,11 @@ pub struct Manifest {
     pub schema_version: u32,
     /// Lado instalado (`client` ou `server`).
     pub side: String,
+    /// Se a conferência das configs desmarcadas como pessoais na versão 1.1.2 já foi feita nesta
+    /// instância ([`crate::MaterializeOptions::unmarked`]): é uma vez só. Falta nos manifestos
+    /// gravados antes de o campo existir.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmarked_checked: bool,
     /// Arquivos, pelo caminho relativo à pasta do jogo (com `/`).
     pub files: BTreeMap<String, ManifestEntry>,
 }
@@ -119,6 +124,7 @@ impl Default for Manifest {
         Self {
             schema_version: MANIFEST_SCHEMA,
             side: "client".to_owned(),
+            unmarked_checked: false,
             files: BTreeMap::new(),
         }
     }

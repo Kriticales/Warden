@@ -67,6 +67,7 @@ use self::fake::FakeGame;
 use self::launch_plan::JAVA8_WARN_ABOVE_MB;
 use self::records::{PackTree, ProfileSignature, SessionExtras};
 use self::system::MachineFingerprint;
+use crate::commands::configs_places::{personal_of, personal_paths};
 use crate::error::{AppError, AppErrorCode};
 use crate::events::{GamePhase, GameState, OperationEvent};
 use crate::operations::{OperationHandle, OperationKind};
@@ -847,7 +848,9 @@ impl Runner<'_> {
             },
             optionals: self.optionals(),
             // Configs pessoais (ADR-0067): a cópia do pack não toca nelas.
-            personal: crate::commands::configs_places::personal_paths(self.state, self.pack_id),
+            personal: personal_paths(self.state, self.pack_id),
+            // Ilegíveis: a linha de cima já avisou, e a conferência fica para o próximo teste.
+            unmarked: personal_of(self.state, self.pack_id).ok(),
             ..MaterializeOptions::default()
         };
         CopyTarget {
