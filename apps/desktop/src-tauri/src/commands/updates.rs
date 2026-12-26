@@ -2,7 +2,8 @@
 //!
 //! - `updates_report`: o último relatório do pack (só memória, sem rede).
 //! - `updates_check`: verifica as atualizações do pack inteiro. `auto` respeita o intervalo
-//!   das Configurações (e "só quando eu pedir"); `manual` sempre consulta e aparece em Tarefas.
+//!   das Configurações (e "só quando eu pedir") e, sem rede, não perde o relatório anterior e
+//!   tenta de novo logo; `manual` sempre consulta e aparece em Tarefas.
 //! - `updates_plan`: a revisão (versões, novidades, dependências novas, incompatibilidades).
 //! - `updates_apply`: grava as novas referências numa transação; com mais de um item, cria
 //!   antes um ponto de segurança.
@@ -24,8 +25,8 @@ use warden_core::{CancellationToken, PackId};
 use warden_project::ProjectErrorCode;
 use warden_project::updates::{
     AppliedUpdates, CheckBase, CheckTarget, ModUpdateReport, UpdateContext, UpdatePlan,
-    UpdateSelection, fetch_updates, read_check, read_plan, read_updates, reconcile, run_check,
-    run_plan, write_updates,
+    UpdateReason, UpdateSelection, UpdateStatus, fetch_updates, read_check, read_plan,
+    read_updates, reconcile, run_check, run_plan, write_updates,
 };
 
 use super::inventory::{curseforge, notify_changed, pack_root, packwiz};
@@ -45,7 +46,15 @@ struct Cached {
     report: ModUpdateReport,
     /// O Minecraft e os loaders da consulta: o relatório só vale para eles.
     target: CheckTarget,
+    /// A última verificação, mesmo a que falhou e deixou aqui o relatório anterior.
+    last: LastCheck,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LastCheck {
     at: Instant,
+    /// Algum item ficou sem resposta por causa da rede ou do serviço ([`network_failed`]).
+    failed: bool,
 }
 
 /// Último relatório de cada pack, só em memória.
@@ -61,9 +70,9 @@ impl UpdateReports {
         reports.get(&pack).map(|cached| cached.report.clone())
     }
 
-    fn age(&self, pack: PackId) -> Option<Duration> {
+    fn last_check(&self, pack: PackId) -> Option<LastCheck> {
         let reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
-        reports.get(&pack).map(|cached| cached.at.elapsed())
+        reports.get(&pack).map(|cached| cached.last)
     }
 
     /// O último relatório e o alvo com que foi feito.
@@ -75,21 +84,41 @@ impl UpdateReports {
     }
 
     /// Guarda o relatório de uma verificação, acertado com o pack de agora ([`reconcile`]), e o
-    /// devolve. Quem chama segura a trava do pack desde a leitura de `now`: uma gravação entre as
-    /// duas deixaria aqui um relatório velho.
-    fn put(&self, pack: PackId, report: ModUpdateReport, now: &CheckBase) -> ModUpdateReport {
+    /// devolve. A automática em que nenhuma fonte respondeu não substitui um relatório com
+    /// respostas: ele continua, com a data dele. Quem chama segura a trava do pack desde a leitura
+    /// de `now`: uma gravação entre as duas deixaria aqui um relatório velho.
+    fn put(
+        &self,
+        pack: PackId,
+        report: ModUpdateReport,
+        now: &CheckBase,
+        trigger: CheckTrigger,
+    ) -> ModUpdateReport {
         let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
         let previous = reports
             .get(&pack)
             .filter(|cached| cached.target == *now.target())
             .map(|cached| &cached.report);
-        let report = reconcile(report, now, previous);
+        let last = LastCheck {
+            at: Instant::now(),
+            failed: network_failed(&report),
+        };
+        let kept = previous.filter(|previous| {
+            trigger == CheckTrigger::Auto
+                && last.failed
+                && !has_answers(&report)
+                && has_answers(previous)
+        });
+        let report = match kept {
+            Some(kept) => reconcile(kept.clone(), now, Some(&report)),
+            None => reconcile(report, now, previous),
+        };
         reports.insert(
             pack,
             Cached {
                 report: report.clone(),
                 target: now.target().clone(),
-                at: Instant::now(),
+                last,
             },
         );
         report
@@ -124,11 +153,47 @@ pub(crate) enum CheckTrigger {
     Manual,
 }
 
+/// Quanto a verificação automática espera para tentar de novo depois de uma falha de rede: o
+/// bastante para voltar à tela não repetir a consulta com o serviço fora do ar.
+const RETRY_WAIT: Duration = Duration::from_mins(5);
+
 /// Se a verificação automática deve consultar agora: intervalo 0 = só quando o usuário pedir;
-/// senão, quando não há relatório ou ele é mais velho que o intervalo.
-fn auto_check_due(interval_hours: u32, age: Option<Duration>) -> bool {
+/// senão, quando nunca houve verificação ou a última já passou do intervalo ([`RETRY_WAIT`], se
+/// ela falhou por causa da rede).
+fn auto_check_due(interval_hours: u32, last: Option<LastCheck>, now: Instant) -> bool {
+    let wait = |last: LastCheck| {
+        if last.failed {
+            RETRY_WAIT
+        } else {
+            Duration::from_secs(u64::from(interval_hours) * 3600)
+        }
+    };
     interval_hours != 0
-        && age.is_none_or(|age| age >= Duration::from_secs(u64::from(interval_hours) * 3600))
+        && last.is_none_or(|last| now.saturating_duration_since(last.at) >= wait(last))
+}
+
+/// Se algum item ficou sem resposta por causa da rede ou do serviço. Chave, arquivo desconhecido
+/// e projeto removido não contam: tentar de novo logo daria o mesmo resultado.
+fn network_failed(report: &ModUpdateReport) -> bool {
+    report.items.iter().any(|item| {
+        item.status == UpdateStatus::Failed
+            && matches!(
+                item.reason,
+                Some(UpdateReason::Offline | UpdateReason::Service)
+            )
+    })
+}
+
+/// Se alguma fonte respondeu sobre algum item. O hash que a consulta não aceita nem chega à rede.
+fn has_answers(report: &ModUpdateReport) -> bool {
+    report.items.iter().any(|item| match item.status {
+        UpdateStatus::UpToDate | UpdateStatus::Available => true,
+        UpdateStatus::Failed => matches!(
+            item.reason,
+            Some(UpdateReason::FileUnknown | UpdateReason::Removed | UpdateReason::KeyInvalid)
+        ),
+        UpdateStatus::NotChecked | UpdateStatus::NotApplicable | UpdateStatus::Pinned => false,
+    })
 }
 
 fn domain(error: warden_project::Error) -> AppError {
@@ -164,11 +229,22 @@ pub(crate) async fn check_impl(
     pack_id: PackId,
     trigger: CheckTrigger,
 ) -> Result<Option<ModUpdateReport>, AppError> {
+    check_at(state, pack_id, trigger, Instant::now()).await
+}
+
+/// `now` decide se a verificação automática já deve consultar.
+async fn check_at(
+    state: &AppState,
+    pack_id: PackId,
+    trigger: CheckTrigger,
+    now: Instant,
+) -> Result<Option<ModUpdateReport>, AppError> {
     let settings = state.settings.get();
     if trigger == CheckTrigger::Auto
         && !auto_check_due(
             settings.update_check_interval_hours,
-            state.update_reports.age(pack_id),
+            state.update_reports.last_check(pack_id),
+            now,
         )
     {
         return Ok(state.update_reports.get(pack_id));
@@ -181,7 +257,7 @@ pub(crate) async fn check_impl(
         curseforge: Some(&curseforge),
         prereleases: settings.show_prerelease_versions,
     };
-    let result = check_pack(state, pack_id, &context, handle.as_ref()).await;
+    let result = check_pack(state, pack_id, trigger, &context, handle.as_ref()).await;
     let report = match handle {
         Some(handle) => handle.finish(result),
         None => result,
@@ -198,6 +274,7 @@ const CHECK_ROUNDS: usize = 2;
 async fn check_pack(
     state: &AppState,
     pack_id: PackId,
+    trigger: CheckTrigger,
     context: &UpdateContext<'_>,
     handle: Option<&OperationHandle>,
 ) -> Result<ModUpdateReport, AppError> {
@@ -215,7 +292,7 @@ async fn check_pack(
         let _lock = read_lock(state, pack_id, handle).await?;
         let now = read_check(&pack_root(state, pack_id)?).map_err(domain)?;
         if now.target() == base.target() {
-            return Ok(state.update_reports.put(pack_id, report, &now));
+            return Ok(state.update_reports.put(pack_id, report, &now, trigger));
         }
         base = now;
     }
@@ -354,9 +431,11 @@ pub(crate) mod tests {
 
     use serde_json::{Value, json};
     use tempfile::TempDir;
+    use warden_http::{HttpClient, HttpConfig};
+    use warden_modrinth::ModrinthClient;
     use warden_packwiz::{Loader, PackManifest};
     use warden_project::inventory::ItemSource;
-    use warden_project::updates::{NewVersion, UpdateChannel, UpdateItem, UpdateStatus};
+    use warden_project::updates::{NewVersion, UpdateChannel, UpdateItem};
 
     use super::*;
     use crate::lock_rule_tests::gate::{Answer, NetGate};
@@ -401,16 +480,15 @@ pub(crate) mod tests {
         gate.answer(method, path, Answer::json(body));
     }
 
-    /// Guarda o relatório de uma verificação que achou a `VNEW0000`, sem passar pela rede (e sem
-    /// deixar a versão no cache).
-    pub(crate) fn save_report(state: &AppState, pack: PackId) {
-        let item = UpdateItem {
-            key: "modrinth:PROJ0000".into(),
-            path: MOD.into(),
-            name: "Mod 0".into(),
+    /// O mod número `index` de [`pack_with_mods`], com a `VNEW0000` disponível.
+    fn available(index: usize) -> UpdateItem {
+        UpdateItem {
+            key: format!("modrinth:PROJ{index:04}"),
+            path: format!("mods/mod-{index}.pw.toml"),
+            name: format!("Mod {index}"),
             source: ItemSource::Modrinth,
             status: UpdateStatus::Available,
-            current_id: Some("VERS0000".into()),
+            current_id: Some(format!("VERS{index:04}")),
             current: Some("1.0.0".into()),
             current_published: None,
             new_version: Some(NewVersion {
@@ -421,14 +499,29 @@ pub(crate) mod tests {
             }),
             reason: None,
             detail: None,
-        };
-        let report = ModUpdateReport {
+        }
+    }
+
+    fn report_with(items: Vec<UpdateItem>) -> ModUpdateReport {
+        let available = items
+            .iter()
+            .filter(|item| item.status == UpdateStatus::Available)
+            .count();
+        ModUpdateReport {
             checked_at: "2026-10-06T17:01:00Z".into(),
-            items: vec![item],
-            available: 1,
-        };
+            available: u32::try_from(available).unwrap(),
+            items,
+        }
+    }
+
+    /// Guarda o relatório de uma verificação que achou a `VNEW0000`, sem passar pela rede (e sem
+    /// deixar a versão no cache).
+    pub(crate) fn save_report(state: &AppState, pack: PackId) {
+        let report = report_with(vec![available(0)]);
         let now = read_check(&pack_root(state, pack).unwrap()).unwrap();
-        state.update_reports.put(pack, report, &now);
+        state
+            .update_reports
+            .put(pack, report, &now, CheckTrigger::Manual);
     }
 
     pub(crate) fn selection() -> Vec<UpdateSelection> {
@@ -558,7 +651,10 @@ pub(crate) mod tests {
             if ok {
                 assert_eq!(result.unwrap().unwrap().available, 1);
             } else {
-                assert_eq!(result.unwrap_err().code, ProjectErrorCode::PackChangedMeanwhile.into());
+                assert_eq!(
+                    result.unwrap_err().code,
+                    ProjectErrorCode::PackChangedMeanwhile.into()
+                );
                 assert!(state.update_reports.get(pack).is_none());
             }
         }
@@ -577,7 +673,9 @@ pub(crate) mod tests {
             reached(&gate, VERSIONS).await;
             set_minecraft(&pack_root(&state, pack).unwrap(), "1.21.1");
             let fresh = if check_again {
-                end(check(&state, pack, CheckTrigger::Manual)).await.unwrap()
+                end(check(&state, pack, CheckTrigger::Manual))
+                    .await
+                    .unwrap()
             } else {
                 None
             };
@@ -602,28 +700,190 @@ pub(crate) mod tests {
         assert!(state.update_reports.get(pack).is_none());
     }
 
-    fn report() -> ModUpdateReport {
-        ModUpdateReport {
-            checked_at: "2026-10-06T17:01:00Z".into(),
-            items: Vec::new(),
-            available: 0,
+    /// O pack com um mod e o Modrinth fora do ar. O cliente não repete o pedido que falhou: cada
+    /// verificação chega à rede uma vez.
+    async fn offline_setup() -> (TempDir, NetGate, AppState, PackId) {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        let mut state = case_state(dir.path(), &gate);
+        let config = HttpConfig {
+            max_retries: 0,
+            ..HttpConfig::for_version("teste")
+        };
+        state.modrinth = ModrinthClient::with_base_url(
+            HttpClient::new(config).unwrap(),
+            &gate.url("/v2/"),
+            None,
+        )
+        .unwrap();
+        let pack = pack_with_mods(&state, dir.path(), 1);
+        go_offline(&gate);
+        (dir, gate, state, pack)
+    }
+
+    fn go_offline(gate: &NetGate) {
+        let down = Answer::json(&json!({})).with_status(503);
+        gate.answer(INSTALLED.0, INSTALLED.1, down);
+    }
+
+    fn go_online(gate: &NetGate) {
+        answer(gate, INSTALLED, &installed());
+        answer(gate, NEWEST, &newest());
+    }
+
+    /// Verifica como se já tivesse passado `later` desde agora.
+    async fn check_later(
+        state: &AppState,
+        pack: PackId,
+        trigger: CheckTrigger,
+        later: Duration,
+    ) -> ModUpdateReport {
+        let running = check_at(state, pack, trigger, Instant::now() + later);
+        tokio::time::timeout(LIMIT, running)
+            .await
+            .expect("a verificação ficou presa")
+            .unwrap()
+            .unwrap()
+    }
+
+    fn status(report: &ModUpdateReport) -> UpdateStatus {
+        report.item(MOD).unwrap().status
+    }
+
+    const MINUTE: Duration = Duration::from_mins(1);
+    const DAY: Duration = Duration::from_hours(24);
+
+    /// Pack aberto antes de a internet conectar: a falha não vale como verificação do dia.
+    #[tokio::test]
+    async fn verificacao_automatica_sem_rede_tenta_de_novo_depois_da_espera_curta() {
+        let (_dir, gate, state, pack) = offline_setup().await;
+        let failed = check_later(&state, pack, CheckTrigger::Auto, Duration::ZERO).await;
+        assert_eq!(status(&failed), UpdateStatus::Failed);
+
+        go_online(&gate);
+        let soon = check_later(&state, pack, CheckTrigger::Auto, MINUTE).await;
+        assert_eq!(soon, failed);
+        assert_eq!(gate.requests().len(), 1, "{}", gate.summary());
+
+        let report = check_later(&state, pack, CheckTrigger::Auto, MINUTE * 6).await;
+        assert_eq!(status(&report), UpdateStatus::Available);
+        // Verificado de verdade: volta a valer o intervalo das Configurações.
+        let asked = gate.requests().len();
+        assert_eq!(
+            check_later(&state, pack, CheckTrigger::Auto, MINUTE * 6).await,
+            report
+        );
+        assert_eq!(gate.requests().len(), asked, "{}", gate.summary());
+    }
+
+    /// A verificação do dia caiu num momento sem rede: o que já se sabia continua na lista.
+    #[tokio::test]
+    async fn verificacao_automatica_sem_rede_mantem_o_relatorio_anterior() {
+        let (_dir, gate, state, pack) = offline_setup().await;
+        save_report(&state, pack);
+        let good = state.update_reports.get(pack).unwrap();
+
+        assert_eq!(
+            check_later(&state, pack, CheckTrigger::Auto, DAY).await,
+            good
+        );
+        assert_eq!(state.update_reports.get(pack), Some(good.clone()));
+        assert_eq!(gate.requests().len(), 1, "{}", gate.summary());
+        // Voltar à tela logo depois não consulta de novo; passada a espera curta, consulta.
+        for (later, asked) in [(MINUTE, 1), (MINUTE * 6, 2)] {
+            assert_eq!(
+                check_later(&state, pack, CheckTrigger::Auto, later).await,
+                good
+            );
+            assert_eq!(gate.requests().len(), asked, "{}", gate.summary());
         }
+
+        // Quem pede vê a falha (CA-T10-04).
+        let asked = check_later(&state, pack, CheckTrigger::Manual, Duration::ZERO).await;
+        assert_eq!(status(&asked), UpdateStatus::Failed);
+        assert_eq!(state.update_reports.get(pack), Some(asked));
     }
 
     #[test]
     fn verificacao_automatica_respeita_o_intervalo_das_configuracoes() {
         let hour = Duration::from_secs(3600);
+        let at = Instant::now();
+        let due = |interval, age: Option<Duration>, failed| {
+            let last = age.map(|_| LastCheck { at, failed });
+            auto_check_due(interval, last, at + age.unwrap_or_default())
+        };
         // Nunca verificado: consulta, a não ser que o usuário tenha desligado.
-        assert!(auto_check_due(24, None));
-        assert!(!auto_check_due(0, None));
+        assert!(due(24, None, false));
+        assert!(!due(0, None, false));
         // Relatório novo: não consulta de novo.
-        assert!(!auto_check_due(24, Some(hour)));
-        assert!(!auto_check_due(24, Some(hour * 23)));
+        assert!(!due(24, Some(hour), false));
+        assert!(!due(24, Some(hour * 23), false));
         // Passou do intervalo.
-        assert!(auto_check_due(24, Some(hour * 24)));
-        assert!(auto_check_due(1, Some(hour * 2)));
-        // Desligada: nem velho consulta.
-        assert!(!auto_check_due(0, Some(hour * 1000)));
+        assert!(due(24, Some(hour * 24), false));
+        assert!(due(1, Some(hour * 2), false));
+        // Falhou por causa da rede: a espera é curta.
+        assert!(!due(24, Some(RETRY_WAIT / 2), true));
+        assert!(due(24, Some(RETRY_WAIT), true));
+        // Desligada: nem velho nem com falha consulta.
+        assert!(!due(0, Some(hour * 1000), false));
+        assert!(!due(0, Some(hour * 1000), true));
+    }
+
+    /// Só a rede e o serviço contam como falha; só o que veio de uma fonte conta como resposta.
+    #[test]
+    fn falha_de_rede_e_resposta_de_cada_estado() {
+        use UpdateReason as Reason;
+        use UpdateStatus as Status;
+        for (status, reason, failed, answered) in [
+            (Status::UpToDate, None, false, true),
+            (Status::Available, None, false, true),
+            (Status::Failed, Some(Reason::Offline), true, false),
+            (Status::Failed, Some(Reason::Service), true, false),
+            (Status::Failed, Some(Reason::FileUnknown), false, true),
+            (Status::Failed, Some(Reason::Removed), false, true),
+            (Status::Failed, Some(Reason::KeyInvalid), false, true),
+            (Status::Failed, Some(Reason::HashUnsupported), false, false),
+            (Status::NotChecked, Some(Reason::KeyMissing), false, false),
+            (Status::NotApplicable, None, false, false),
+            (Status::Pinned, None, false, false),
+        ] {
+            let report = report_with(vec![UpdateItem {
+                status,
+                reason,
+                ..available(0)
+            }]);
+            let found = (network_failed(&report), has_answers(&report));
+            assert_eq!(found, (failed, answered), "{status:?} {reason:?}");
+        }
+    }
+
+    /// Uma fonte respondeu e a outra não: vale o relatório novo, e a próxima tentativa é logo.
+    #[tokio::test]
+    async fn falha_parcial_guarda_o_novo_e_tenta_de_novo_logo() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        let state = case_state(dir.path(), &gate);
+        let pack = pack_with_mods(&state, dir.path(), 2);
+        let now = read_check(&pack_root(&state, pack).unwrap()).unwrap();
+        let reports = UpdateReports::default();
+        let auto = CheckTrigger::Auto;
+        reports.put(
+            pack,
+            report_with(vec![available(0), available(1)]),
+            &now,
+            auto,
+        );
+        assert!(!reports.last_check(pack).unwrap().failed);
+
+        let offline = UpdateItem {
+            status: UpdateStatus::Failed,
+            reason: Some(UpdateReason::Offline),
+            new_version: None,
+            ..available(1)
+        };
+        let partial = report_with(vec![available(0), offline]);
+        assert_eq!(reports.put(pack, partial.clone(), &now, auto), partial);
+        assert!(reports.last_check(pack).unwrap().failed);
     }
 
     #[test]
@@ -636,15 +896,11 @@ pub(crate) mod tests {
         let reports = UpdateReports::default();
         let (a, b) = (PackId::new(), PackId::new());
         assert!(reports.get(a).is_none());
-        assert!(reports.age(a).is_none());
-        reports.put(a, report(), &now);
+        assert!(reports.last_check(a).is_none());
+        reports.put(a, report_with(Vec::new()), &now, CheckTrigger::Auto);
         assert!(reports.get(a).is_some());
         assert!(reports.get(b).is_none());
-        assert!(
-            reports
-                .age(a)
-                .is_some_and(|age| age < Duration::from_secs(5))
-        );
+        assert!(reports.last_check(a).is_some());
         reports.update(a, |report| report.available = 3);
         assert_eq!(reports.get(a).map(|r| r.available), Some(3));
         // Ajustar um pack sem relatório não cria nada.
