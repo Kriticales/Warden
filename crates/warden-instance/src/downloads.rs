@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, ErrorCode, params};
@@ -195,16 +195,64 @@ pub struct Fetched {
 pub struct DownloadCache {
     root: PathBuf,
     connection: Mutex<Connection>,
-    /// Uma trava por download em andamento (pelo `.part`): duas materializações que querem o
-    /// mesmo arquivo ao mesmo tempo não gravam no mesmo `.part`; a segunda espera e acha o
-    /// arquivo no cache.
-    in_flight: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// Uma trava por download em andamento (pelo caminho em `incoming/`): duas operações que querem
+/// o mesmo arquivo ao mesmo tempo não gravam no mesmo `.part`; a segunda espera e acha o arquivo
+/// no cache.
+///
+/// É do processo, e não de cada [`DownloadCache`], porque cada operação do app (testar, pacote
+/// para servidor, Prism) abre o seu na mesma pasta. Exceção à regra de não ter estado global
+/// (QUALITY §11): protege arquivos do disco, que também são do processo inteiro, e fica vazia
+/// quando nada está sendo baixado.
+static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+/// A vez num download em andamento. Ao sair (também se a tarefa for abortada), tira a trava de
+/// [`IN_FLIGHT`] se ninguém mais a usa.
+struct InFlight {
+    destination: PathBuf,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl InFlight {
+    fn enter(destination: PathBuf) -> Self {
+        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock = Arc::clone(in_flight.entry(destination.clone()).or_default());
+        Self { destination, lock }
+    }
+
+    /// Espera a vez; o cancelamento interrompe a espera.
+    async fn wait(
+        &self,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        let Some(cancel) = cancel else {
+            return Ok(self.lock.lock().await);
+        };
+        tokio::select! {
+            guard = self.lock.lock() => Ok(guard),
+            () = cancel.cancelled() => Err(Error::Cancelled),
+        }
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        // As duas referências são a do mapa e a desta vez; novas só nascem com o mapa travado.
+        if Arc::strong_count(&self.lock) <= 2 {
+            in_flight.remove(&self.destination);
+        }
+    }
 }
 
 impl DownloadCache {
     /// Abre (ou cria) o cache na pasta dada (`AppPaths::downloads_cache_dir`). Um índice
     /// corrompido é apagado e recriado.
     pub fn open(root: &Path) -> Result<Self> {
+        // O mesmo caminho para todos os caches da pasta: é a chave de `IN_FLIGHT`.
+        let root = &std::path::absolute(root).map_err(|e| Error::io("localizar", root, e))?;
         fs::create_dir_all(root).map_err(|e| Error::io("criar a pasta", root, e))?;
         let path = root.join(INDEX_FILE);
         let connection = match open_connection(&path) {
@@ -224,9 +272,8 @@ impl DownloadCache {
             Err(error) => return Err(Error::cache("abrir")(error)),
         };
         Ok(Self {
-            root: root.to_path_buf(),
+            root: root.clone(),
             connection: Mutex::new(connection),
-            in_flight: Mutex::new(HashMap::new()),
         })
     }
 
@@ -423,44 +470,27 @@ impl DownloadCache {
             ));
         };
         request.destination = self.incoming_path(&expected);
-        let lock = {
-            let mut in_flight = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(in_flight.entry(request.destination.clone()).or_default())
-        };
-        let result = async {
-            let _guard = lock.lock().await;
-            // Outro download do mesmo arquivo pode ter terminado enquanto este esperava.
-            if let Some(cached) = self.find(&expected)? {
-                self.record(cached.size, &cached.hashes, origin)?;
-                return Ok(Fetched {
-                    file: cached,
-                    from_network: false,
-                });
-            }
-            let downloaded = http.download(&request, progress, cancel).await?;
-            let file = self.adopt(
-                &downloaded.path,
-                downloaded.size,
-                &downloaded.hashes,
-                origin,
-            )?;
-            Ok(Fetched {
-                file,
-                from_network: true,
-            })
+        let in_flight = InFlight::enter(request.destination.clone());
+        let _guard = in_flight.wait(cancel).await?;
+        // Outro download do mesmo arquivo pode ter terminado enquanto este esperava.
+        if let Some(cached) = self.find(&expected)? {
+            self.record(cached.size, &cached.hashes, origin)?;
+            return Ok(Fetched {
+                file: cached,
+                from_network: false,
+            });
         }
-        .await;
-        let mut in_flight = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if Arc::strong_count(&lock) <= 2 {
-            in_flight.remove(&request.destination);
-        }
-        result
+        let downloaded = http.download(&request, progress, cancel).await?;
+        let file = self.adopt(
+            &downloaded.path,
+            downloaded.size,
+            &downloaded.hashes,
+            origin,
+        )?;
+        Ok(Fetched {
+            file,
+            from_network: true,
+        })
     }
 
     /// Copia para o cache um arquivo escolhido pelo usuário, se conferir com `expected`
@@ -939,6 +969,37 @@ mod tests {
         let (_dir, cache) = cache();
         let path = cache.incoming_path(&ExpectedHash::new(HashFormat::Sha1, "AB/../cd"));
         assert_eq!(path, cache.root().join(INCOMING_DIR).join("sha1-abcd"));
+    }
+
+    /// instance-8: a trava é uma só para a pasta, e o mapa não guarda downloads que acabaram,
+    /// nem os abandonados no meio da espera.
+    #[tokio::test]
+    async fn trava_do_download_sai_do_mapa_no_fim() {
+        let (_dir, cache) = cache();
+        let other = DownloadCache::open(cache.root()).unwrap();
+        let expected = ExpectedHash::new(HashFormat::Sha1, "ab");
+        let key = cache.incoming_path(&expected);
+        assert_eq!(key, other.incoming_path(&expected));
+        let listed = || IN_FLIGHT.lock().unwrap().contains_key(&key);
+
+        let first = InFlight::enter(key.clone());
+        let guard = first.wait(None).await.unwrap();
+        let second = InFlight::enter(key.clone());
+        let cancel = CancellationToken::new();
+        {
+            let waiting = second.wait(Some(&cancel));
+            tokio::pin!(waiting);
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("a trava deveria estar ocupada"),
+                () = std::future::ready(()) => {}
+            }
+        }
+        drop(second);
+        assert!(listed(), "a vez do primeiro ainda não acabou");
+        drop(guard);
+        drop(first);
+        assert!(!listed());
     }
 
     fn walk(root: &Path) -> Vec<PathBuf> {

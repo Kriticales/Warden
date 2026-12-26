@@ -17,6 +17,7 @@ mod conformance_support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use conformance_support::{
@@ -24,11 +25,14 @@ use conformance_support::{
     fetch, materialize_ok, sources, temp_dir, tree, write,
 };
 use serde_json::json;
+use tokio::sync::Notify;
 use warden_core::{CancellationToken, DomainError as _, NoProgress};
+use warden_http::{DownloadRequest, ExpectedHash, Url};
 use warden_instance::{
-    CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, InstanceDirs, MANIFEST_FILE,
-    Manifest, MaterializeOptions, MissingFiles, ModifiedAction, OnModified, OptionalChoices,
-    OriginSource, Outcome, Report, Sources, accept_manual_file, fetch_missing, materialize,
+    CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, FileOrigin, InstanceDirs,
+    MANIFEST_FILE, Manifest, MaterializeOptions, MissingFiles, ModifiedAction, OnModified,
+    OptionalChoices, OriginSource, Outcome, Report, Sources, accept_manual_file, fetch_missing,
+    materialize,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::hash_bytes;
@@ -1721,5 +1725,106 @@ async fn arquivo_do_pack_que_nao_confere_com_o_indice_continua_no_pack() {
     assert_eq!(
         fs::read_to_string(local.dir.path().join("pack/options.txt")).unwrap(),
         "renderDistance:9\n"
+    );
+}
+
+/// instance-8 e t-rede-6: cada operação do app abre o seu cache na mesma pasta; mesmo assim,
+/// cada arquivo é baixado uma vez só.
+#[tokio::test(flavor = "multi_thread")]
+async fn dois_caches_na_mesma_pasta_baixam_cada_arquivo_uma_vez() {
+    let dir = temp_dir();
+    let server = MockServer::start().await;
+    let pack = TestPack::default()
+        .with_mod(TestMod::new("a"))
+        .with_mod(TestMod::new("b"));
+    for test_mod in &pack.mods {
+        Mock::given(method("GET"))
+            .and(path(test_mod.served_path()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(test_mod.data.clone())
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+    }
+    let pack_dir = dir.path().join("pack");
+    pack.write_to(&pack_dir, &server.uri());
+    let cache_dir = dir.path().join("cache");
+    let (test, export) = (sources(&cache_dir, None), sources(&cache_dir, None));
+    let one = dirs(&dir.path().join("um"));
+    let two = dirs(&dir.path().join("dois"));
+    let options = MaterializeOptions::default();
+    let (first, second) = tokio::join!(
+        materialize_ok(&test, &pack_dir, &one, &options),
+        materialize_ok(&export, &pack_dir, &two, &options),
+    );
+    assert!(
+        first.is_complete() && second.is_complete(),
+        "{first:?} {second:?}"
+    );
+    assert_eq!(requests(&server).await, 2);
+    assert_eq!(first.downloaded + second.downloaded, 2);
+    assert_eq!(tree(&one.game_dir), tree(&two.game_dir));
+    assert_eq!(tree(&one.game_dir).len(), 3);
+}
+
+/// Quem espera o download de outra operação também pode ser cancelado (CA-T22-01).
+#[tokio::test]
+async fn cancelar_vale_enquanto_espera_o_download_de_outra_operacao() {
+    let dir = temp_dir();
+    let server = MockServer::start().await;
+    let test_mod = TestMod::new("lento");
+    let asked = Arc::new(Notify::new());
+    let seen = Arc::clone(&asked);
+    Mock::given(method("GET"))
+        .respond_with(move |_: &wiremock::Request| {
+            seen.notify_one();
+            ResponseTemplate::new(200).set_delay(Duration::from_secs(60))
+        })
+        .mount(&server)
+        .await;
+    let sources = sources(&dir.path().join("cache"), None);
+    let url = format!("{}{}", server.uri(), test_mod.served_path());
+    let sha1 = hash_bytes(HashFormat::Sha1, &test_mod.data);
+    let request = || {
+        let mut request =
+            DownloadRequest::new(Url::parse(&url).unwrap(), std::path::PathBuf::new());
+        request
+            .expected_hashes
+            .push(ExpectedHash::new(HashFormat::Sha1, &sha1));
+        request
+    };
+    let origin = FileOrigin::url(&url);
+    let cancel = CancellationToken::new();
+    let first = sources
+        .cache
+        .download(&sources.http, request(), &origin, &NoProgress, None);
+    let waiting = async {
+        asked.notified().await;
+        let second = sources.cache.download(
+            &sources.http,
+            request(),
+            &origin,
+            &NoProgress,
+            Some(&cancel),
+        );
+        // O `join` consulta o segundo download (que passa a esperar o primeiro) e só então
+        // cancela.
+        let (result, ()) = tokio::join!(biased; second, async { cancel.cancel() });
+        result
+    };
+    let result = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(10), waiting) => result,
+        first = first => panic!("o primeiro download não deveria terminar: {first:?}"),
+    };
+    assert!(
+        matches!(
+            result,
+            Ok(Err(
+                Error::Cancelled | Error::Http(warden_http::Error::Cancelled)
+            ))
+        ),
+        "{result:?}"
     );
 }
