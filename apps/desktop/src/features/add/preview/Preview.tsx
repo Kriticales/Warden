@@ -30,6 +30,7 @@ import type {
   SourceId,
   VersionOption,
 } from '../../../lib/ipc/bindings';
+import { scrollWithin } from '../../../lib/scroll-within';
 import { useProjectDetails, useProjectVersions } from '../common/api';
 import { formatCount } from '../common/model';
 import { ProjectIcon } from '../common/ProjectIcon';
@@ -74,6 +75,8 @@ export function Preview({ packId, result, inPack, kind, target, onAdd, titleRef 
   const agoText = useAgoText();
   const { t: td } = useTranslation('descoberta');
   const id = useId();
+  // O painel é a própria caixa de rolagem (`.add-side .disc__preview`).
+  const panel = useRef<HTMLElement>(null);
   const sections = useRef<Partial<Record<Part, HTMLElement | null>>>({});
   const preview = details.data;
   const summaryParams = {
@@ -84,6 +87,7 @@ export function Preview({ packId, result, inPack, kind, target, onAdd, titleRef 
 
   return (
     <aside
+      ref={panel}
       className="panel panel--strong disc__preview"
       aria-label={t('previa.rotulo', { name: result.title })}
     >
@@ -190,7 +194,8 @@ export function Preview({ packId, result, inPack, kind, target, onAdd, titleRef 
             type="button"
             className="anchors__link"
             onClick={() => {
-              sections.current[part]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+              const section = sections.current[part];
+              if (panel.current && section) scrollWithin(panel.current, section);
             }}
           >
             {td(`indice.${part}`)}

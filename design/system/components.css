@@ -508,7 +508,8 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
    rola sozinha. A área principal ganha a classe `--full` junto da coluna, em vez de um `:has()`:
    na área que rola a lista de Mods, um `:has(…) > *` refaz o estilo da tela inteira a cada linha nova. */
 .content--full { max-width: none; flex: 1 1 auto; min-height: 0; width: 100%; }
-.app__main--full { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* `clip`, e não só `hidden` (a reserva): quem rola são as colunas, e o `hidden` ainda rola por script. */
+.app__main--full { padding: 0; overflow: hidden; overflow: clip; display: flex; flex-direction: column; }
 .content:has(> .empty--center) { display: flex; flex-direction: column; }
 
 /* Barra do nível do app: marca, onde você está e Configurações. Sem menu lateral. */

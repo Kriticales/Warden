@@ -18,9 +18,17 @@ body,
 body {
   overflow: hidden;
 }
+/* A moldura nunca rola, nem por script (`scrollIntoView`, foco). O `position: relative` segura
+   aqui dentro os textos só para leitor de tela (`.sr-only`, absolutos) do fim das listas: soltos,
+   eles davam altura ao documento e a janela inteira subia sem ter como voltar. O `clip` corta sem
+   criar caixa de rolagem; no `body` ele não serviria, porque o navegador o aplica à janela como
+   `hidden`, que rola por script. O `hidden` é a reserva para motor sem `clip`. */
 .app {
+  position: relative;
   height: 100vh;
   min-height: 0;
+  overflow: hidden;
+  overflow: clip;
 }
 .app__main:focus {
   outline: none;

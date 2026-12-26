@@ -8,6 +8,7 @@
 .app__main:has(> .content > .sculk) {
   padding: 0;
   overflow: hidden;
+  overflow: clip;
 }
 .content:has(> .sculk) {
   max-width: none;

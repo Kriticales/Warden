@@ -9,7 +9,7 @@
  * - Pré-visualização completa: índice, galeria (no Modrinth, as miniaturas e o visualizador; na
  *   CurseForge, com a chave, a imagem grande servida pelo `warden-img://` a partir do servidor de
  *   fixtures, sem depender da rede), versões com as notas pedidas só ao abrir a linha e
- *   dependências.
+ *   dependências; o índice rola só o painel do mod, e a moldura do app não sai do lugar.
  * - Abaixo de 1180 px o Tipo vira uma lista suspensa e a coluna Resumo sai; os filtros ficam.
  * - Depois da sessão com imagens da CurseForge, a pasta de dados do WebView não guarda nenhuma
  *   resposta da CurseForge nem endereço `warden-img://` (o cache de disco do WebView não pode ter
@@ -200,6 +200,43 @@ function walk(dir: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * A posição da moldura do app: os blocos em volta do painel do mod que saíram do zero (até o
+ * documento), a distância do rodapé ao fim da janela e o topo do app e do cabeçalho do pack.
+ */
+async function framePosition(): Promise<{
+  scrolled: string[];
+  footerGap: number;
+  appTop: number;
+  headerTop: number;
+}> {
+  return browser.execute(() => {
+    const scrolled: string[] = window.scrollY === 0 ? [] : [`janela: ${String(window.scrollY)}`];
+    let block = document.querySelector('aside.disc__preview')?.parentElement ?? null;
+    for (; block; block = block.parentElement) {
+      if (block.scrollTop !== 0) {
+        scrolled.push(`${block.tagName}.${block.className}: ${String(block.scrollTop)}`);
+      }
+    }
+    const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+    return {
+      scrolled,
+      footerGap: Math.abs((rect('footer.statusbar')?.bottom ?? Number.NaN) - window.innerHeight),
+      appTop: rect('.app')?.top ?? Number.NaN,
+      headerTop: rect('header.packhead')?.top ?? Number.NaN,
+    };
+  });
+}
+
+/** Confere que a moldura está no lugar: nada rolou, cabeçalho no topo e rodapé no fim da janela. */
+async function expectFrameInPlace(headerTop: number): Promise<void> {
+  const frame = await framePosition();
+  expect(frame.scrolled).toEqual([]);
+  expect(frame.appTop).toBe(0);
+  expect(frame.headerTop).toBe(headerTop);
+  expect(frame.footerGap).toBeLessThanOrEqual(1);
 }
 
 describe('Descoberta (P1-16)', () => {
@@ -428,5 +465,68 @@ describe('Descoberta (P1-16)', () => {
           .length,
     );
     expect(images).toBe(0);
+  });
+
+  it('CA-T08-13: o índice rola só o painel do mod; nada tira a moldura do app do lugar', async () => {
+    // Janela baixa: o fim da lista passa do fim da janela, que é quando a moldura podia subir.
+    await browser.setWindowSize(1366, 680);
+    try {
+      await $('button.tname__n=Sodium').click();
+      await $('aside.disc__preview').$('h2=Sodium').waitForDisplayed({ timeout: 30_000 });
+      await $('aside.disc__preview ul.versions summary').waitForDisplayed({ timeout: 30_000 });
+      // Uma parte que termina de carregar durante a rolagem mudaria a posição das outras.
+      await $('aside.disc__preview .loading').waitForExist({ reverse: true, timeout: 30_000 });
+      await settlePreviewImages();
+      const lastRowBelowWindow = await browser.execute(() => {
+        document.querySelector('.addscroll')?.scrollTo({ top: 0 });
+        const last = Array.from(document.querySelectorAll('.addscroll .trow')).at(-1);
+        return (last?.getBoundingClientRect().bottom ?? 0) > window.innerHeight;
+      });
+      expect(lastRowBelowWindow).toBe(true);
+      const { headerTop } = await framePosition();
+      // No Windows a barra de título do Warden fica acima do cabeçalho.
+      if (process.platform !== 'win32') expect(headerTop).toBe(0);
+      await expectFrameInPlace(headerTop);
+
+      const parts = ['Descrição', 'Galeria', 'Versões', 'Dependências', 'Links'];
+      for (const [position, name] of parts.entries()) {
+        await $('aside.disc__preview nav.preview__index').$(`button=${name}`).click();
+        // A rolagem é suave: espera a parte chegar ao topo do painel (ou o painel chegar ao fim).
+        await browser.waitUntil(
+          async () =>
+            browser.execute((index) => {
+              const panel = document.querySelector('aside.disc__preview');
+              const section = panel?.querySelectorAll('section.preview__section')[index];
+              if (!panel || !section) return false;
+              const padding = parseFloat(getComputedStyle(panel).scrollPaddingTop) || 0;
+              const distance =
+                section.getBoundingClientRect().top - panel.getBoundingClientRect().top - padding;
+              const end = panel.scrollHeight - panel.clientHeight;
+              const wanted = Math.min(end, panel.scrollTop + distance);
+              return panel.scrollTop > 0 && Math.abs(panel.scrollTop - wanted) <= 2;
+            }, position),
+          { timeout: 10_000, timeoutMsg: `o painel não rolou até "${name}"` },
+        );
+        await expectFrameInPlace(headerTop);
+      }
+
+      // A defesa: nem o `scrollIntoView` direto, que rola tudo o que consegue, tira a moldura do
+      // lugar. Ele só rola a caixa de cada um: o painel e a lista.
+      const scrolled = await browser.execute(() => {
+        const panel = document.querySelector('aside.disc__preview');
+        const list = document.querySelector('.addscroll');
+        if (!panel || !list) return null;
+        panel.scrollTop = 0;
+        list.scrollTop = 0;
+        panel.querySelectorAll('section.preview__section')[2]?.scrollIntoView({ block: 'start' });
+        Array.from(list.querySelectorAll('.trow')).at(-1)?.scrollIntoView({ block: 'start' });
+        return { panel: panel.scrollTop, list: list.scrollTop };
+      });
+      expect(scrolled?.panel).toBeGreaterThan(0);
+      expect(scrolled?.list).toBeGreaterThan(0);
+      await expectFrameInPlace(headerTop);
+    } finally {
+      await browser.setWindowSize(1366, 860);
+    }
   });
 });

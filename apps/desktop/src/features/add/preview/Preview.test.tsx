@@ -140,20 +140,13 @@ describe('pré-visualização', () => {
     expect(screen.queryByRole('button', { name: 'Adicionar ao pack' })).toBeNull();
   });
 
-  it('índice fixo com as cinco partes; clicar leva à parte (CA-T08-13)', async () => {
-    const scroll = vi.fn();
-    Object.assign(Element.prototype, { scrollIntoView: scroll });
+  it('índice fixo com as cinco partes (CA-T08-13)', async () => {
     setup();
     const index = await screen.findByRole('navigation', { name: 'Partes desta página' });
     const names = within(index)
       .getAllByRole('button')
       .map((button) => button.textContent);
     expect(names).toEqual(['Descrição', 'Galeria', 'Versões', 'Dependências', 'Links']);
-    await userEvent.click(within(index).getByRole('button', { name: 'Galeria' }));
-    expect(scroll).toHaveBeenCalledTimes(1);
-    const target = scroll.mock.contexts[0] as HTMLElement;
-    expect(target.getAttribute('aria-labelledby')).not.toBeNull();
-    expect(target.querySelector('.gallery')).not.toBeNull();
   });
 
   it('galeria: miniaturas; clicar mostra a imagem grande sobre a página, com anterior e próxima', async () => {
@@ -288,5 +281,40 @@ describe('pré-visualização', () => {
     expect(proxied).toMatch(/^warden-img:\/\/localhost\//);
     expect(proxied).not.toContain('forgecdn');
     expect(imageSrc('http://media.forgecdn.net/a.png')).toBe('http://media.forgecdn.net/a.png');
+  });
+
+  it('clicar no índice rola só a caixa do painel até a parte, nunca a janela (CA-T08-13)', async () => {
+    // O jsdom não tem `scrollTo` nem `scrollIntoView` nos elementos.
+    const scrollTo = vi.fn();
+    const scrollIntoView = vi.fn();
+    Object.assign(Element.prototype, { scrollTo, scrollIntoView });
+    try {
+      setup();
+      const index = await screen.findByRole('navigation', { name: 'Partes desta página' });
+      const panel = screen.getByRole('complementary', { name: /Sodium/ });
+      const sections = Array.from(panel.querySelectorAll<HTMLElement>('section.preview__section'));
+      const buttons = within(index).getAllByRole('button');
+      expect(sections).toHaveLength(buttons.length);
+      vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 380, 500));
+      panel.scrollTop = 40;
+      for (const [position, button] of buttons.entries()) {
+        const section = sections[position];
+        if (!section) throw new Error('parte sem seção');
+        vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(0, 300 + position * 200, 380, 180),
+        );
+        await userEvent.click(button);
+        expect(scrollTo.mock.contexts.at(-1)).toBe(panel);
+        expect(scrollTo).toHaveBeenLastCalledWith({
+          top: 240 + position * 200,
+          behavior: 'smooth',
+        });
+      }
+      expect(scrollTo).toHaveBeenCalledTimes(buttons.length);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollTo');
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 });
