@@ -19,7 +19,8 @@
 //!    ligados (links físicos), copia o mundo de teste modelo para `saves/`,
 //!    abre o jogo por Quick Play com `fabric.noGui`/`fml.queryResult`, acompanha a saída com o
 //!    [`RoundWatcher`] e **encerra o jogo assim que há veredito**. O log de cada rodada fica em
-//!    `state/bisect-logs/<busca>/round-<n>/output.log` ("Ver log").
+//!    `state/bisect-logs/<busca>/round-<n>/output.log` ("Ver log"); uma busca nova apaga os
+//!    das anteriores.
 //! 5. **Veredito:** a assinatura da rodada e a da D-06 (`commands::crashes::signature_of`)
 //!    contra a do problema; classe de item desligado vira aresta inferida, guardada no grafo do
 //!    pack; Java errado para a busca.
@@ -426,6 +427,25 @@ impl Dirs {
             .join(LOGS_DIR)
             .join(search)
             .join(format!("round-{number}"))
+    }
+
+    /// Apaga os registros das rodadas das outras buscas: o app só mostra os da busca guardada.
+    fn remove_other_logs(&self, search: &str) {
+        let entries = match std::fs::read_dir(self.state_dir.join(LOGS_DIR)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                tracing::warn!(%error, "registros das buscas anteriores não listados");
+                return;
+            }
+        };
+        for entry in entries.flatten() {
+            if entry.file_name() != search && entry.path().is_dir() {
+                report_leftovers(
+                    remove_dir(&entry.path()).map_err(|error| AppError::from_domain(&error)),
+                );
+            }
+        }
     }
 
     /// Apaga as pastas da busca (fim ou cancelamento), cada uma mesmo que a outra não saia. A
@@ -1127,6 +1147,7 @@ impl Runner<'_> {
         let root = info.root.clone();
         let base_dir = &self.dirs.base.game_dir;
         let input = graph_input(self.state, self.pack_id, &root, base_dir, graph).await?;
+        let new_search = matches!(mode, RunMode::Start(_));
         let mut saved = match mode {
             RunMode::Start(request) => {
                 let facts = PackFacts::of(&info.requirement);
@@ -1149,7 +1170,7 @@ impl Runner<'_> {
             }
         };
         saved.paused = false;
-        self.take_over(&saved).await?;
+        self.take_over(&saved, new_search).await?;
         let lookup = {
             let jars = base_jars(&input, &self.dirs.base);
             let cache_dir = self.state.paths.cache_dir();
@@ -1345,11 +1366,20 @@ impl Runner<'_> {
         })
     }
 
-    /// A primeira gravação: daqui em diante o `bisect.json` é o desta busca.
-    async fn take_over(&self, saved: &BisectState) -> Result<(), AppError> {
+    /// A primeira gravação: daqui em diante o `bisect.json` é o desta busca. A nova (e não a
+    /// continuada) apaga os registros das anteriores.
+    async fn take_over(&self, saved: &BisectState, new_search: bool) -> Result<(), AppError> {
         self.save(saved).await?;
         self.control.owns_state.store(true, Ordering::SeqCst);
-        Ok(())
+        if !new_search {
+            return Ok(());
+        }
+        let (dirs, id) = (Dirs::of(&self.state.paths, self.pack_id), saved.id.clone());
+        blocking(move || {
+            dirs.remove_other_logs(&id);
+            Ok(())
+        })
+        .await
     }
 
     async fn save(&self, saved: &BisectState) -> Result<(), AppError> {
