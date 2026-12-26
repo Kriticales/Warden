@@ -1281,3 +1281,160 @@ async fn revisao_de_resource_pack_mostra_as_novidades_das_versoes_do_meio() {
         .collect();
     assert_eq!(versions, ["1.1", "1.0.5"]);
 }
+
+/// Um projeto do Modrinth como a consulta em lote devolve.
+fn mr_project(id: &str, slug: &str, title: &str) -> Value {
+    json!({
+        "id": id, "slug": slug, "title": title, "description": "", "project_type": "mod",
+        "client_side": "required", "server_side": "required", "categories": [], "loaders": [],
+        "game_versions": [], "downloads": 1, "followers": 1, "status": "approved"
+    })
+}
+
+fn named(mut metafile: Metafile, name: &str) -> String {
+    name.clone_into(&mut metafile.name);
+    metafile.to_toml_string()
+}
+
+/// Caminhos dos pedidos recebidos que terminam em `end`.
+async fn asked(server: &MockServer, end: &str) -> usize {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|request| request.url.path().ends_with(end))
+        .count()
+}
+
+/// O `Mod 000` do Modrinth tem a versão nova `new00000`, que declara `dependencies`; o Modrinth
+/// conhece `projects`.
+async fn mock_declared(server: &MockServer, dependencies: Value, projects: ResponseTemplate) {
+    mock_modrinth(server, 1, |_| true, "release").await;
+    let mut newest = version_json(
+        "new00000",
+        "proj0000",
+        "1.1",
+        "release",
+        "2026-03-01T00:00:00Z",
+        &hash_of(10_000),
+    );
+    newest["dependencies"] = dependencies;
+    // A verificação guarda a versão no cache, e a revisão a lê de lá.
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(json_response(&json!({ hash_of(0): newest })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(projects)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn revisao_reconhece_pelo_nome_o_que_o_pack_tem_pela_outra_fonte() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut files = modrinth_files(1);
+    files.push((
+        "mods/architectury-api.pw.toml".into(),
+        named(curseforge_metafile(419_699, 500), "Architectury"),
+    ));
+    files.push((
+        "mods/rival.pw.toml".into(),
+        named(curseforge_metafile(300, 700), "Rival (CF)"),
+    ));
+    manual_pack(temp.path(), &files);
+    let server = MockServer::start().await;
+    mock_declared(
+        &server,
+        json!([
+            {"project_id": "archMR", "dependency_type": "required"},
+            {"project_id": "rivalMR", "dependency_type": "incompatible"}
+        ]),
+        json_response(&json!([
+            mr_project("archMR", "architectury-api", "Architectury API"),
+            mr_project("rivalMR", "rival", "Rival")
+        ])),
+    )
+    .await;
+    let client = modrinth(&server);
+    let context = ctx(&client, None, false);
+    let report = check(temp.path(), &context, None).await.unwrap();
+    let before = asked(&server, "/version_files").await;
+    let paths = ["mods/mod000.pw.toml".to_owned()];
+    let result = plan(temp.path(), &report, &paths, &context, None)
+        .await
+        .unwrap();
+    assert!(
+        result.new_dependencies.is_empty(),
+        "{:?}",
+        result.new_dependencies
+    );
+    assert_eq!(result.conflicts.len(), 1);
+    assert_eq!(result.conflicts[0].item, "Mod 000");
+    assert_eq!(result.conflicts[0].with, "Rival (CF)");
+    // Com tudo reconhecido pelo nome, os hashes do pack não são consultados.
+    assert_eq!(asked(&server, "/version_files").await, before);
+}
+
+#[tokio::test]
+async fn revisao_reconhece_pelo_hash_e_nao_mostra_incompativel_que_o_pack_nao_tem() {
+    for names_answer in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut files = modrinth_files(1);
+        files.push((
+            "mods/lib.pw.toml".into(),
+            named(curseforge_metafile(300, 700), "Nome só da CurseForge"),
+        ));
+        manual_pack(temp.path(), &files);
+        let server = MockServer::start().await;
+        // O arquivo da CurseForge é o do projeto `libMR` no Modrinth.
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .and(body_partial_json(json!({ "algorithm": "sha1" })))
+            .respond_with(json_response(&json!({
+                "0123456789abcdef0123456789abcdef01234567": version_json(
+                    "libver00", "libMR", "1.0", "release", "2026-01-01T00:00:00Z", &hash_of(7))
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let projects = if names_answer {
+            json_response(&json!([
+                mr_project("libMR", "biblioteca", "Biblioteca"),
+                mr_project("foraMR", "fora", "Fora do pack")
+            ]))
+        } else {
+            ResponseTemplate::new(500)
+        };
+        let dependencies = json!([
+            {"project_id": "libMR", "dependency_type": "required"},
+            {"project_id": "foraMR", "dependency_type": "incompatible"}
+        ]);
+        mock_declared(&server, dependencies, projects).await;
+        let client = modrinth(&server);
+        let context = ctx(&client, None, false);
+        let report = check(temp.path(), &context, None).await.unwrap();
+        let before = asked(&server, "/version_files").await;
+        let paths = ["mods/mod000.pw.toml".to_owned()];
+        let result = plan(temp.path(), &report, &paths, &context, None)
+            .await
+            .unwrap();
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        let missing: Vec<&str> = result
+            .new_dependencies
+            .iter()
+            .map(|dependency| dependency.name.as_str())
+            .collect();
+        let by_hash = asked(&server, "/version_files").await - before;
+        if names_answer {
+            assert!(missing.is_empty(), "{missing:?}");
+            assert_eq!(by_hash, 1);
+        } else {
+            // Sem resposta do Modrinth, a revisão sai como antes, com o ID no lugar do nome.
+            assert_eq!(missing, ["libMR"]);
+            assert_eq!(by_hash, 0);
+        }
+    }
+}

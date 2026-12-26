@@ -21,26 +21,31 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use warden_core::CancellationToken;
-use warden_curseforge::{
-    CurseforgeClient, File as CfFile, HashAlgo, ModLoaderType, RelationType, ReleaseType,
-};
+use warden_curseforge::{CurseforgeClient, File as CfFile, HashAlgo, ModLoaderType, ReleaseType};
 use warden_modrinth::{
-    DependencyType, HashAlgorithm, ModrinthClient, UpdateFilter, Version, VersionFilter,
-    VersionType,
+    HashAlgorithm, ModrinthClient, UpdateFilter, Version, VersionFilter, VersionType,
 };
 use warden_packwiz::{CurseForgeFile, HashFormat, Loader, Metafile, ModrinthFile, Side, read_pack};
 use warden_packwiz_cli::Packwiz;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
+use self::declared::{Declared, DeclaredProject, DeclaredProjects};
+use crate::add::modrinth::ModrinthAdd;
+use crate::add::{AddSources, curseforge as curseforge_add, modrinth as modrinth_add};
+use crate::dedup::PackItems;
 use crate::inventory::{
     InventoryItem, ItemKind, ItemSource, ItemState, Scan, modrinth_projects, readable_file_version,
     scan,
 };
+use crate::search::SourceId;
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
+
+pub(crate) mod declared;
 
 /// Quantas versões "do meio" entram nas novidades de um item.
 const CHANGELOG_LIMIT: usize = 10;
@@ -1019,6 +1024,8 @@ pub struct PlanBase {
     /// Projetos do pack em cada fonte: ID → nome do item.
     in_pack_modrinth: HashMap<String, String>,
     in_pack_curseforge: HashMap<String, String>,
+    /// Os itens de todas as fontes, para reconhecer o mesmo projeto noutra.
+    pack: PackItems,
 }
 
 /// A leitura de [`plan`], com os erros dela: só disco.
@@ -1038,6 +1045,7 @@ pub fn read_plan(root: &Path, report: &ModUpdateReport, paths: &[String]) -> Res
         target,
         in_pack_modrinth: in_pack(ItemSource::Modrinth),
         in_pack_curseforge: in_pack(ItemSource::Curseforge),
+        pack: PackItems::from_scan(&scan),
         chosen,
     })
 }
@@ -1050,7 +1058,7 @@ pub async fn run_plan(
 ) -> UpdatePlan {
     let new_versions = fetch_targets(&base.chosen, ctx, cancel).await;
 
-    let mut findings = Findings::default();
+    let mut declared = Declared::default();
     let mut items = Vec::new();
     for (reported, entry) in &base.chosen {
         let Some(new_version) = reported.new_version.clone() else {
@@ -1062,7 +1070,8 @@ pub async fn run_plan(
             ItemSource::Modrinth => {
                 let version = new_versions.modrinth.get(&new_version.id);
                 if let Some(version) = version {
-                    findings.modrinth(&entry.name, version, &base.in_pack_modrinth);
+                    let version = modrinth_add::source_version(version);
+                    declared.add(&entry.name, &version, &base.in_pack_modrinth);
                 }
                 changelog =
                     modrinth_changelog(entry, &new_version, version, &base.target, ctx, cancel)
@@ -1076,7 +1085,8 @@ pub async fn run_plan(
                     .and_then(|id| new_versions.curseforge.get(&id));
                 if let Some(file) = file {
                     manual_download = file.is_distribution_blocked();
-                    findings.curseforge(&entry.name, file, &base.in_pack_curseforge);
+                    let version = curseforge_add::source_version(file);
+                    declared.add(&entry.name, &version, &base.in_pack_curseforge);
                     changelog = curseforge_changelog(file, &new_version, ctx, cancel).await;
                 }
             }
@@ -1093,11 +1103,16 @@ pub async fn run_plan(
             manual_download,
         });
     }
-    let new_dependencies = resolve_names(ctx, findings.needed, cancel).await;
+    let projects = declared_projects(ctx, &declared, cancel).await;
+    let sources = AddSources::new().with(Arc::new(ModrinthAdd::new(ctx.modrinth.clone())));
+    let cancel = cancel.cloned().unwrap_or_default();
+    let (new_dependencies, conflicts) = declared
+        .resolve(base.pack.clone(), &projects, &sources, &cancel)
+        .await;
     UpdatePlan {
         items,
         new_dependencies,
-        conflicts: findings.conflicts,
+        conflicts,
     }
 }
 
@@ -1152,66 +1167,6 @@ async fn fetch_targets(
     found
 }
 
-/// Dependências novas e incompatibilidades que as versões novas declaram.
-#[derive(Default)]
-struct Findings {
-    /// (é da CurseForge, projeto) → nomes dos itens que exigem.
-    needed: BTreeMap<(bool, String), Vec<String>>,
-    conflicts: Vec<NewConflict>,
-}
-
-impl Findings {
-    fn modrinth(&mut self, name: &str, version: &Version, in_pack: &HashMap<String, String>) {
-        for dependency in &version.dependencies {
-            let Some(project) = dependency.project_id.as_deref() else {
-                continue;
-            };
-            match dependency.dependency_type {
-                DependencyType::Required if !in_pack.contains_key(project) => {
-                    self.needed
-                        .entry((false, project.to_owned()))
-                        .or_default()
-                        .push(name.to_owned());
-                }
-                DependencyType::Incompatible => {
-                    self.conflict(name, in_pack.get(project));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn curseforge(&mut self, name: &str, file: &CfFile, in_pack: &HashMap<String, String>) {
-        for dependency in &file.dependencies {
-            let id = dependency.mod_id.to_string();
-            match dependency.relation_type {
-                RelationType::RequiredDependency if !in_pack.contains_key(id.as_str()) => {
-                    self.needed
-                        .entry((true, id))
-                        .or_default()
-                        .push(name.to_owned());
-                }
-                RelationType::Incompatible => {
-                    self.conflict(name, in_pack.get(id.as_str()));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn conflict(&mut self, name: &str, other: Option<&String>) {
-        if let Some(other) = other {
-            let conflict = NewConflict {
-                item: name.to_owned(),
-                with: other.clone(),
-            };
-            if !self.conflicts.contains(&conflict) {
-                self.conflicts.push(conflict);
-            }
-        }
-    }
-}
-
 /// As notas do arquivo novo da CurseForge (uma entrada só, em HTML).
 async fn curseforge_changelog(
     file: &CfFile,
@@ -1236,59 +1191,52 @@ async fn curseforge_changelog(
     }]
 }
 
-async fn resolve_names(
+/// Os projetos declarados que não estão no pack pela mesma fonte, em lote. Os que a fonte não
+/// devolve, ou todos dela quando não responde, ficam de fora.
+async fn declared_projects(
     ctx: &UpdateContext<'_>,
-    needed: BTreeMap<(bool, String), Vec<String>>,
+    declared: &Declared,
     cancel: Option<&CancellationToken>,
-) -> Vec<NewDependency> {
-    let modrinth_ids: Vec<String> = needed
-        .keys()
-        .filter(|(curseforge, _)| !*curseforge)
-        .map(|(_, id)| id.clone())
-        .collect();
-    let modrinth_names: HashMap<String, String> = modrinth_projects(ctx.modrinth, &modrinth_ids)
+) -> DeclaredProjects {
+    let modrinth_ids = declared.absent_ids(SourceId::Modrinth);
+    let mut found: DeclaredProjects = modrinth_projects(ctx.modrinth, &modrinth_ids)
         .await
         .into_iter()
-        .map(|(id, project)| (id, project.title))
+        .map(|(id, project)| {
+            (
+                (SourceId::Modrinth, id),
+                DeclaredProject {
+                    kind: modrinth_add::kind_of(project.project_type),
+                    slug: project.slug,
+                    title: project.title,
+                },
+            )
+        })
         .collect();
-    let curseforge_ids: Vec<u64> = needed
-        .keys()
-        .filter(|(curseforge, _)| *curseforge)
-        .filter_map(|(_, id)| id.parse().ok())
+    let curseforge_ids: Vec<u64> = declared
+        .absent_ids(SourceId::Curseforge)
+        .iter()
+        .filter_map(|id| id.parse().ok())
         .collect();
-    let curseforge_names: HashMap<u64, String> = match ctx.curseforge {
-        Some(client) if !curseforge_ids.is_empty() => client
+    if let Some(client) = ctx.curseforge
+        && !curseforge_ids.is_empty()
+    {
+        let projects = client
             .projects(&curseforge_ids, cancel)
             .await
-            .map(|projects| projects.into_iter().map(|p| (p.id, p.name)).collect())
-            .unwrap_or_default(),
-        _ => HashMap::new(),
-    };
-    needed
-        .into_iter()
-        .map(|((curseforge, id), mut needed_by)| {
-            needed_by.dedup();
-            let (source, name) = if curseforge {
-                (
-                    ItemSource::Curseforge,
-                    id.parse::<u64>()
-                        .ok()
-                        .and_then(|key| curseforge_names.get(&key).cloned()),
-                )
-            } else {
-                (ItemSource::Modrinth, modrinth_names.get(&id).cloned())
-            };
-            let name = name
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| id.clone());
-            NewDependency {
-                project_id: id,
-                name,
-                source,
-                needed_by,
-            }
-        })
-        .collect()
+            .unwrap_or_default();
+        found.extend(projects.into_iter().map(|project| {
+            (
+                (SourceId::Curseforge, project.id.to_string()),
+                DeclaredProject {
+                    kind: curseforge_add::kind_of(project.class_id),
+                    slug: project.slug,
+                    title: project.name,
+                },
+            )
+        }));
+    }
+    found
 }
 
 /// Novidades das versões entre a instalada (exclusive) e a nova (inclusive). Se a lista do

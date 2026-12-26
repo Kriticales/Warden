@@ -2,8 +2,8 @@
 //!
 //! - **Na lista da busca:** dois resultados são o mesmo projeto quando o autor e o slug (ou o
 //!   nome) normalizados coincidem ([`same_project`]).
-//! - **Entre fontes, em qualquer lugar** (o pack, o plano de "Adicionar", a gravação e o
-//!   diagnóstico): [`same_across`] é a peça única que diz se dois projetos de fontes
+//! - **Entre fontes, em qualquer lugar** (o pack, o plano de "Adicionar", a gravação, as revisões
+//!   de "Atualizar" e "Trocar de versão" e o diagnóstico): [`same_across`] é a peça única que diz se dois projetos de fontes
 //!   diferentes são o mesmo, pelo projeto equivalente achado pelo hash (o SHA-1 que a
 //!   CurseForge informa, conferido no Modrinth), pelo SHA-1 do arquivo e, em último caso, pelo
 //!   slug ou nome normalizado ([`CrossIdentity`]). O nome só vale entre projetos do mesmo tipo:
@@ -21,6 +21,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 use warden_packwiz::{Metafile, metafile_stem};
 
+use crate::inventory::{ItemState, Scan};
 use crate::search::{ProjectKind, SourceId};
 
 /// Texto normalizado para comparar nomes, slugs e autores.
@@ -245,6 +246,21 @@ impl PackItems {
             items,
             equivalents: HashMap::new(),
         }
+    }
+
+    /// Os itens legíveis de um pack já varrido.
+    pub(crate) fn from_scan(scan: &Scan) -> Self {
+        let items = scan
+            .inventory
+            .items
+            .iter()
+            .filter(|item| item.state == ItemState::Ok)
+            .filter_map(|item| {
+                let metafile = scan.metafiles.get(&item.path)?;
+                Some(PackItem::from_metafile(&item.path, metafile))
+            })
+            .collect();
+        Self::new(items)
     }
 
     /// Os itens.

@@ -589,3 +589,68 @@ async fn curseforge_troca_de_versao_com_dependencia_e_incompatibilidade() {
     assert!(text.contains("project-id = 1001"), "{text}");
     assert_conforming(&root).await;
 }
+
+/// A versão do Modrinth exige a Fabric API e a Placeholder API, que o pack tem pela CurseForge: a
+/// primeira reconhecida pelo nome; a segunda, pelo hash do arquivo.
+#[tokio::test]
+async fn dependencia_que_o_pack_tem_pela_outra_fonte_nao_aparece_como_nova() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = root_of(&temp);
+    let (server, client) = modrinth_server().await;
+    let sources = AddSources::new().with(Arc::new(ModrinthAdd::new(client)));
+    let cf = |project: u32, name: &str, hash: &str| {
+        Metafile::curseforge(
+            &CurseForgeFile {
+                name: name.into(),
+                project_id: project,
+                file_id: 1,
+                filename: format!("{project}.jar"),
+                hash_format: HashFormat::Sha1,
+                hash: hash.into(),
+            },
+            Side::Both,
+        )
+    };
+    let placeholder = as_list(&recorded("versions-placeholder-api-fabric-1.21.1"))[0].clone();
+    let sha1 = placeholder["files"][0]["hashes"]["sha1"].as_str().unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1: placeholder })))
+        .mount(&server)
+        .await;
+    pack(
+        &root,
+        &[
+            (
+                "mods/modmenu.pw.toml",
+                modrinth_metafile(
+                    "Mod Menu",
+                    "versions-modmenu-fabric-1.21.1",
+                    MODMENU_NEW,
+                    Side::Client,
+                ),
+            ),
+            (
+                "mods/fabric-api.pw.toml",
+                cf(306_612, "Fabric API", &"ab".repeat(20)),
+            ),
+            ("mods/textos.pw.toml", cf(1002, "Outro nome", sha1)),
+        ],
+    )
+    .await;
+    let cancel = CancellationToken::new();
+    let reviewed = plan(
+        &root,
+        &sources,
+        "mods/modmenu.pw.toml",
+        MODMENU_OLD,
+        &cancel,
+    )
+    .await
+    .unwrap();
+    assert!(
+        reviewed.new_dependencies.is_empty(),
+        "{:?}",
+        reviewed.new_dependencies
+    );
+}

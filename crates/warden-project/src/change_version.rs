@@ -19,7 +19,7 @@
 //! só de disco ([`read_item`], [`read_change`]), uma só de rede ([`options_of`], [`plan_of`],
 //! [`fetch_change`]) e, na gravação, outra só de disco ([`write_change`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -27,13 +27,13 @@ use warden_core::CancellationToken;
 use warden_packwiz::Metafile;
 use warden_packwiz_cli::Packwiz;
 
-use crate::add::{
-    AddSource, AddSources, DependencyKind, SourceProject, SourceVersion, VersionChannel,
-};
+use crate::add::{AddSource, AddSources, SourceProject, SourceVersion, VersionChannel};
+use crate::dedup::PackItems;
 use crate::inventory::{InventoryItem, ItemSource, ItemState, Scan, scan};
 use crate::search::{PackTarget, SourceId};
 use crate::side::SideChoice;
 use crate::transaction::PackTransaction;
+use crate::updates::declared::{Declared, DeclaredProject, DeclaredProjects};
 use crate::updates::{NewConflict, NewDependency};
 use crate::{Error, ProjectErrorCode as Code, Result};
 
@@ -128,6 +128,8 @@ pub struct ItemBase {
     target: PackTarget,
     /// Os itens da mesma fonte: projeto → nome.
     in_pack: HashMap<String, String>,
+    /// Os itens de todas as fontes, para reconhecer o mesmo projeto noutra.
+    pack: PackItems,
 }
 
 /// O item, a fonte dele e o projeto na fonte.
@@ -211,6 +213,7 @@ fn item_base(root: &Path, scan: &Scan, path: &str) -> Result<ItemBase> {
         source,
         project_id,
         in_pack,
+        pack: PackItems::from_scan(scan),
     })
 }
 
@@ -375,7 +378,8 @@ async fn wanted(
     Ok(version)
 }
 
-/// O que muda trocando o item para `version_id`. Só lê.
+/// O que muda trocando o item para `version_id`. Só lê. O que a versão exige ou recusa é
+/// reconhecido no pack mesmo quando ele o tem pela outra fonte.
 ///
 /// Erros: os de [`options`] e [`Code::InvalidInput`] se a versão não é do projeto ou não serve
 /// para o pack.
@@ -402,58 +406,34 @@ pub async fn plan_of(
     let to = choice(&version, installed.as_ref());
     let same = subject.item.source_version_id.as_deref() == Some(version.id.as_str());
 
-    let mut missing: BTreeSet<String> = BTreeSet::new();
-    let mut conflicts: Vec<NewConflict> = Vec::new();
-    for dependency in &version.dependencies {
-        let Some(project) = dependency.project_id.as_deref() else {
-            continue;
-        };
-        if project == subject.project.id {
-            continue;
-        }
-        match dependency.kind {
-            DependencyKind::Required if !base.in_pack.contains_key(project) => {
-                missing.insert(project.to_owned());
-            }
-            DependencyKind::Incompatible => {
-                if let Some(other) = base.in_pack.get(project) {
-                    let conflict = NewConflict {
-                        item: subject.item.name.clone(),
-                        with: other.clone(),
-                    };
-                    if !conflicts.contains(&conflict) {
-                        conflicts.push(conflict);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let ids: Vec<String> = missing.into_iter().collect();
-    // Os nomes são só para mostrar: sem rede, fica o ID.
-    let names: HashMap<String, String> = if ids.is_empty() {
-        HashMap::new()
+    let mut declared = Declared::default();
+    declared.add(&subject.item.name, &version, &base.in_pack);
+    let ids = declared.absent_ids(base.source);
+    // Os nomes ajudam a reconhecer e a mostrar: sem rede, fica o ID.
+    let projects = if ids.is_empty() {
+        DeclaredProjects::new()
     } else {
         subject
             .source
             .projects(&ids, cancel)
             .await
-            .map(|projects| projects.into_iter().map(|p| (p.id, p.title)).collect())
             .unwrap_or_default()
+            .into_iter()
+            .map(|project| {
+                (
+                    (project.source, project.id),
+                    DeclaredProject {
+                        kind: project.kind,
+                        slug: project.slug,
+                        title: project.title,
+                    },
+                )
+            })
+            .collect()
     };
-    let new_dependencies = ids
-        .into_iter()
-        .map(|id| NewDependency {
-            name: names
-                .get(&id)
-                .filter(|name| !name.trim().is_empty())
-                .cloned()
-                .unwrap_or_else(|| id.clone()),
-            project_id: id,
-            source: subject.item.source,
-            needed_by: vec![subject.item.name.clone()],
-        })
-        .collect();
+    let (new_dependencies, conflicts) = declared
+        .resolve(base.pack.clone(), &projects, sources, cancel)
+        .await;
     Ok(ChangeVersionPlan {
         path: subject.item.path.clone(),
         name: subject.item.name.clone(),
