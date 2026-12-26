@@ -191,6 +191,8 @@ jobs:
     with:
       runner: windows-latest
       cache-key: windows-memoria-jvm
+      # Só manual: compila sem cache para não tirar espaço dos caches da CI (ADR-0190).
+      save-cache: false
       timeout-minutes: 60
       # O JDK 21 do `setup-java` traz o `jstat` (só para comparar; o Warden não usa JDK).
       java: true
@@ -228,6 +230,8 @@ jobs:
     with:
       runner: windows-latest
       cache-key: windows-desempenho
+      # Só manual: compila sem cache, cerca de 14 min a mais por completo (ADR-0190).
+      save-cache: false
       timeout-minutes: 150
       prepare: |
         powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; Set-DisplayResolution -Width 1920 -Height 1080 -Force'
