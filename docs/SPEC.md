@@ -168,12 +168,12 @@ Primeira execução (T01) ──► Meus packs (T02, com a coluna Saúde) ... n�
                                └── [abrir um pack] ──► Pack aberto (T05) ...... nível do PACK
                                      Cabeçalho: ← Meus packs · nome · Editar informações (T11)
                                                 · avisos · Salvar versão (T16) · ▶ Testar ▾ (T13)
-                                     Menu lateral (6 seções):
+                                     Menu lateral, sempre aberto (6 seções e a Loja de mods):
                                      ├── Mods (T06): Ver como: Lista · Grafo; (1.2) Agrupar por e
                                      │     filtro Grupo; Grupos do pack (T31)
                                      │     ├── Detalhes do item (T07), com o raio-x de mixins; (1.2) nota e
                                      │     │     grupos, segurança do arquivo, manutenção e substitutos (T29)
-                                     │     ├── Adicionar: página de descoberta em tela cheia (T08),
+                                     │     ├── Adicionar, ou Loja de mods no menu: página de descoberta (T08),
                                      │     │     com Tipo = Modpacks
                                      │     │     └── Dependências e conflitos (T09)
                                      │     └── Atualizações (T10)
@@ -202,9 +202,9 @@ Onde fica cada função nova da D4 e por quê: `docs/design/ESTRUTURA.md` §13 (
 
 **Navegação:**
 - **Dois níveis que não se misturam.** O nível do app não tem barra lateral: Meus packs é a tela inicial, com Criar pack, Abrir ou importar… e Configurações no topo. Itens de um pack só existem depois de abrir um pack.
-- **Dentro do pack**, o cabeçalho fixo sempre mostra qual é o pack e tem "← Meus packs". O menu lateral tem 6 seções, cada uma com ícone, nome e um contador quando faz sentido; a dica do item diz o que tem dentro (ADR-0160). O pack abre em Mods.
+- **Dentro do pack**, o cabeçalho fixo sempre mostra qual é o pack e tem "← Meus packs". O menu lateral tem 6 seções, cada uma com ícone, nome e um contador quando faz sentido; a dica do item diz o que tem dentro (ADR-0160). Logo abaixo de Mods fica a **Loja de mods**, atalho para a página de descoberta (T08). O menu fica aberto em todas as telas do pack (ADR-0201). O pack abre em Mods.
 - **Testar** não é seção: é o botão principal do cabeçalho, presente em todas as telas do pack.
-- **No máximo um nível de navegação visível.** Nenhuma tela tem abas; filtros, origens e modos de exibição usam caixas de seleção. Detalhes abrem em painel lateral e confirmações em diálogo. A página de descoberta (T08) abre em tela cheia e recolhe o menu lateral para ícones enquanto está aberta; isso é estado de exibição, não navegação nova (ESTRUTURA N6).
+- **No máximo um nível de navegação visível.** Nenhuma tela tem abas; filtros, origens e modos de exibição usam caixas de seleção. Detalhes abrem em painel lateral e confirmações em diálogo. A página de descoberta (T08) ocupa toda a largura ao lado do menu, que continua aberto (ADR-0201).
 - **O raro fica escondido até ser preciso:** menus "▾" e "⋯", "Mais opções" e links discretos no fim das páginas.
 
 ## 6. Telas e fluxos
@@ -348,6 +348,8 @@ Convenção dos CA: "Dado / Quando / Então" condensado numa frase. "Mensagem" s
 
 O pack abre em Mods. A tela do teste (T13) não aparece no menu.
 
+Logo abaixo de Mods, o menu tem a entrada **Loja de mods** ("Buscar e adicionar mods, resource packs e shaders"), sem contador. Ela abre a página Adicionar ao pack (T08) e fica marcada, no lugar de Mods, enquanto essa página está aberta. Não é uma sétima seção: é um atalho para uma tela de Mods. O menu fica sempre aberto, em qualquer tela do pack e largura de janela (decisão D42, ADR-0201).
+
 **Regras:**
 - O estado mostrado vem sempre do disco. Se a pasta do pack mudar por fora (editor externo, `git pull` manual), o Warden recarrega a seção em até 2 s e avisa com uma notificação discreta (P1; no P0 o Warden relê o disco ao abrir cada seção e antes de qualquer escrita).
 - Toda escrita no pack passa por uma trava do pack: duas operações de escrita no mesmo pack nunca rodam ao mesmo tempo; a segunda espera na fila e aparece em Tarefas (T22).
@@ -357,7 +359,7 @@ O pack abre em Mods. A tela do teste (T13) não aparece no menu.
 |---|---|
 | CA-T05-01 | Editar um config por fora e voltar ao Warden mostra o conteúdo novo sem reiniciar o app. |
 | CA-T05-02 | Disparar "Atualizar todos" e "Remover mod" em sequência rápida resulta nas duas operações executadas em ordem, sem corromper `index.toml` (teste de concorrência). |
-| CA-T05-03 | Sem pack aberto, nenhum item de pack aparece na interface; em qualquer tela do pack, o cabeçalho mostra o nome do pack e "← Meus packs", e o menu lateral tem exatamente as 6 seções da tabela (teste de componente das rotas). |
+| CA-T05-03 | Sem pack aberto, nenhum item de pack aparece na interface; em qualquer tela do pack, o cabeçalho mostra o nome do pack e "← Meus packs", e o menu lateral tem exatamente as 6 seções da tabela e a Loja de mods, logo abaixo de Mods, sempre com o nome à vista (teste de componente das rotas). |
 
 ---
 
@@ -424,7 +426,7 @@ Seção **Mods**: uma lista única, agrupada por tipo (Mods, Resource packs, Sha
 
 ### T08 — Adicionar: página de descoberta, busca combinada, link e arquivo (P0; partes P1 indicadas)
 
-Página **Adicionar ao pack** dentro do pack, aberta pelo botão **Adicionar** da seção Mods, **em tela cheia**: o menu lateral do pack recolhe para ícones (com o nome no tooltip) enquanto ela está aberta, e o cabeçalho do pack continua visível (decisão D15, ESTRUTURA N6). No topo, "← Mods" com quantos itens entraram ("· 2 adicionados") e **Escolher arquivo do computador…**. Sem abas (esboço aprovado: `design/bug-01/adicionar.html`, opção 4; ADR-0068):
+Página **Adicionar ao pack** dentro do pack, aberta pelo botão **Adicionar** da seção Mods ou pela **Loja de mods** do menu do pack. Ela ocupa toda a largura ao lado do menu, que continua aberto, e o cabeçalho do pack continua visível (decisões D15 e D42, ADR-0201). No topo, "← Mods" com quantos itens entraram ("· 2 adicionados") e **Escolher arquivo do computador…**. Sem abas (esboço aprovado: `design/bug-01/adicionar.html`, opção 4; ADR-0068):
 - seletor **Tipo** (Mods, Resource packs, Shaders e, P1, **Modpacks**), que já vem no tipo de onde você clicou;
 - um **campo único** que busca pelo nome ou aceita um **link colado** (o Warden reconhece o link pelo formato);
 - o seletor **Lista | Cartões** ao lado da busca. **Lista** é a tabela densa: linhas de ~40 px com nome e autor, resumo, downloads, atualizado, fonte e situação; clicar no título de **Nome** ordena o que já foi carregado, e **Downloads** e **Atualizado** pedem a busca já ordenada. **Cartões** é a grade de cartões baixos, com quantas colunas de pelo menos 300 px couberem (4 numa janela de 1920 px, mesmo com o detalhe aberto), com ícone, resumo de 2 linhas e o botão **Marcar**. O que foi marcado continua marcado ao trocar, e o app lembra o último modo;
@@ -1500,7 +1502,7 @@ Revisado na tarefa D4 (decisão D15): saíram desta lista o teste com servidor d
 
 ## 10. Decisões do dono
 
-Respondidas pelo dono em 01/10/2026. O dono aceitou as recomendações, com exceção de D1. D10 a D14 vieram da revisão da estrutura (tarefa D2), no mesmo dia; D14 alterou D2. D15 a D26 vieram das pesquisas R5A e R5B (tarefa D4), também no mesmo dia. D27 a D32 são as seis funções que o dono aprovou em 02/10/2026, ao perguntar o que faltava para o Warden ser um gerenciador de mods profissional; D33 é a decisão do orquestrador de entregá-las como uma versão nova do app (tarefa D5). D34 a D37 são decisões do dono de 04/10/2026 sobre a pesquisa R7 e a cópia do packwiz, aplicadas na tarefa D7. D38 e D39 vieram do primeiro relato do dono com o app em uso (issue #1), em 13/10/2026, aplicadas na tarefa RELATO-1. D41 é o pedido do dono de 26/12/2026 sobre o cartão Saúde do pack. Os detalhes de cada uma foram definidos na D5 a partir de pesquisa e estão nas telas e ADRs citadas.
+Respondidas pelo dono em 01/10/2026. O dono aceitou as recomendações, com exceção de D1. D10 a D14 vieram da revisão da estrutura (tarefa D2), no mesmo dia; D14 alterou D2. D15 a D26 vieram das pesquisas R5A e R5B (tarefa D4), também no mesmo dia. D27 a D32 são as seis funções que o dono aprovou em 02/10/2026, ao perguntar o que faltava para o Warden ser um gerenciador de mods profissional; D33 é a decisão do orquestrador de entregá-las como uma versão nova do app (tarefa D5). D34 a D37 são decisões do dono de 04/10/2026 sobre a pesquisa R7 e a cópia do packwiz, aplicadas na tarefa D7. D38 e D39 vieram do primeiro relato do dono com o app em uso (issue #1), em 13/10/2026, aplicadas na tarefa RELATO-1. D41 é o pedido do dono de 26/12/2026 sobre o cartão Saúde do pack. D42 é o pedido do dono do mesmo dia sobre o menu do pack. Os detalhes de cada uma foram definidos na D5 a partir de pesquisa e estão nas telas e ADRs citadas.
 
 | # | Pergunta | Decisão |
 |---|---|---|
@@ -1545,6 +1547,7 @@ Respondidas pelo dono em 01/10/2026. O dono aceitou as recomendações, com exce
 | D39 | Qual loader recomendar em Criar pack? (relato do dono, issue #1) | **O melhor para a versão, do melhor para o pior: NeoForge > Forge > Fabric > outros loaders > vanilla.** O primeiro que existe na versão ganha a etiqueta "Recomendado" e vem marcado; a "recomendada" do Forge só decide qual versão do Forge vem escolhida e aparece só em "Escolher outra versão" (T03, item 3; CA-T03-09). Decidida em 13/10/2026. |
 | D40 | IA com mais de um provedor na 1.0? | **Sim: Gemini (padrão, tem plano gratuito), OpenAI e Claude (Anthropic)**, todos pela API oficial e com a chave do próprio usuário; nada de "compatível com OpenAI", agregador ou IA local nesta versão. Cada conversa fica no provedor em que começou (T14, T21; ADR-0060). Decidida em 18/10/2026. |
 | D41 | Ignorar direto no cartão Saúde do pack o que tirou pontos? (pedido do dono) | **Sim, e a nota sobe na hora**: botão **Ignorar** em cada aviso sobre os mods, inclusive "sem versão nova há N meses", que antes não dava para ignorar; o ignorado continua à vista em "Ignorados por você", com **Voltar a contar**. Erros se ignoram só na lista de achados, e o resultado dos testes não se ignora (T14; ADR-0091). Decidida em 26/12/2026. |
+| D42 | O menu do pack recolhe em alguma tela? (pedido do dono, 26/12/2026) | **Não: fica sempre aberto**, com ícone, nome e contador, em todas as telas do pack. E ganha a entrada **Loja de mods**, logo abaixo de Mods, que abre a página Adicionar ao pack; as seções continuam 6 (T05, T08, ADR-0201; muda a N6 da ESTRUTURA). Decidida em 26/12/2026. |
 
 ### Decisões pendentes do dono
 

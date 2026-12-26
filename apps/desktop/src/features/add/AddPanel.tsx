@@ -1,7 +1,7 @@
 /**
- * Página Adicionar ao pack (SPEC T08; ESTRUTURA N6; esboço aprovado
- * `design/bug-01/adicionar.html`, opção 4 · As duas, com seletor; ADR-0068): em tela cheia, com
- * o menu do pack recolhido (a rota declara `packMenu: 'compact'`) e o cabeçalho do pack visível.
+ * Página Adicionar ao pack (SPEC T08; esboço aprovado `design/bug-01/adicionar.html`, opção 4 ·
+ * As duas, com seletor; ADR-0068): na largura toda ao lado do menu do pack, onde ela é a entrada
+ * **Loja de mods** (ADR-0201), com o cabeçalho do pack visível.
  *
  * Duas colunas: à esquerda o tipo (Mods, Resource packs, Shaders, Modpacks), o campo único de
  * busca, o seletor **Lista | Cartões** (o app lembra o último modo; o que foi marcado continua

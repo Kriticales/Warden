@@ -1,7 +1,7 @@
 /* Seção Configs (SPEC T12; ADR-0067; esboço aprovado `design/bug-01/configs.html`, opção 1):
-   coluna da árvore, editor no meio e Detalhes à direita, na janela toda. Os filtros em botão
-   (`.fchip`), a faixa do lugar (`.band`) e as cores de lugar (`--place-*`) são do design
-   system; aqui só o encaixe da seção. */
+   coluna da árvore, editor no meio e Detalhes à direita, na largura toda ao lado do menu do pack.
+   Os filtros em botão (`.fchip`), a faixa do lugar (`.band`) e as cores de lugar (`--place-*`)
+   são do design system; aqui só o encaixe da seção. */
 .cfgx {
   --cfgx-nav: 300px;
   --cfgx-det: 288px;
@@ -13,10 +13,18 @@
 .cfgx--det {
   grid-template-columns: var(--cfgx-nav) minmax(0, 1fr) var(--cfgx-det);
 }
-@media (max-width: 1180px) {
+@media (max-width: 1400px) {
   .cfgx {
     --cfgx-nav: 260px;
     --cfgx-det: 280px;
+  }
+}
+/* Com Detalhes aberto na largura com que o app abre (1280 px) ou menor, as laterais cedem largura
+   ao editor: em 1024 px ele fica com 320 px. */
+@media (max-width: 1280px) {
+  .cfgx--det {
+    --cfgx-nav: 256px;
+    --cfgx-det: 240px;
   }
 }
 
@@ -283,7 +291,9 @@
    e os botões, juntos, com a de baixo. A medida é a da barra, porque Detalhes abre e fecha ao
    lado. Um arquivo só de leitura não tem o par Formulário/Texto nem Salvar: segue numa linha.
    A barra de Comparar (`.cfgx__compare`) não entra aqui. */
+/* Sem encolher: com o arquivo comprido, a segunda linha de botões ficaria debaixo da faixa. */
 .cfg-editor > .cfg-edhead {
+  flex: none;
   container-type: inline-size;
 }
 .cfg-editor > .cfg-edhead > .cfg-edhead__t {
@@ -627,4 +637,25 @@
   font-size: inherit;
   font-weight: inherit;
   color: inherit;
+}
+
+/* Janela estreita com Detalhes aberto: o editor não tem largura para o controle ao lado do texto
+   de cada opção, nem para as quatro colunas do Comparar. O controle desce para baixo do texto e
+   o nome da chave fica em cima dos dois valores. */
+@media (max-width: 1180px) {
+  .cfgx--det .cfgform__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cfgx--det .cfgform__info {
+    grid-column: 1 / -1;
+  }
+  .cfgx--det .cmp__head:not(.cmp__head--two),
+  .cfgx--det .cmp__row {
+    grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .cfgx--det .cmp__head:not(.cmp__head--two) > :first-child,
+  .cfgx--det .cmp__key {
+    grid-column: 1 / -1;
+  }
 }

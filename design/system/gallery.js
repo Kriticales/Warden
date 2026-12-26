@@ -210,6 +210,7 @@
 
   const SECTIONS = (active, o = {}) => sectionMenu([
     { id: "mods", name: "Mods", desc: "Mods, resource packs e shaders", icon: "puzzle", count: 128 },
+    { id: "loja", name: "Loja de mods", desc: "Buscar e adicionar mods, resource packs e shaders", icon: "store" },
     { id: "configs", name: "Configs", desc: "Arquivos de ajuste dos mods e do jogo", icon: "file-code", state: o.hover ? "hover" : "" },
     { id: "problemas", name: "Problemas", desc: "O que pode impedir o jogo de abrir", icon: "triangle-alert", count: 3, countKind: "danger", countLabel: "3 problemas", state: o.focus ? "focus" : "" },
     { id: "ia", name: "Diagnóstico com IA", desc: "Pedir à IA para explicar um travamento", icon: "sparkles", ai: true },
@@ -217,8 +218,8 @@
     { id: "exportar", name: "Exportar", desc: "Gerar o pack para quem vai jogar", icon: "package" },
   ], active, { label: o.label });
   sec("secmenu", "Componentes", "Menu de seções do pack",
-    "Os 6 lugares do pack, sempre na mesma ordem. Nome em pixel (o “menu de Minecraft”), contador quando ajuda; a dica (mouse ou foco) diz o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
-    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:320px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
+    "As 6 seções do pack, sempre na mesma ordem, e a Loja de mods logo abaixo de Mods, que abre a tela Adicionar ao pack. Fica aberto em todas as telas do pack. Nome em pixel (o “menu de Minecraft”), contador quando ajuda; a dica (mouse ou foco) diz o que tem dentro. O ativo afunda como um slot de inventário, com a barra ciana do sensor.",
+    `<div class="row row--top row--gap-4 row--wrap">${["mods", "problemas", "ia"].map((a, i) => `<div><div class="gx-lbl t-caps t-3" style="margin-bottom:6px">${["Ativo: Mods · hover em Configs", "Ativo: Problemas · foco", "Ativo: Diagnóstico com IA"][i]}</div><div style="border:1px solid var(--color-border);height:366px;display:flex">${SECTIONS(a, { hover: i === 0, focus: i === 1, label: "Exemplo " + (i + 1) + " do menu de seções" })}</div></div>`).join("")}</div>` +
     rules([["Contador com sentido", "Itens (128), problemas (vermelho quando há erro), alterações não salvas (âmbar). Sem contador quando zero ou quando não há o que contar."]], [["Item sem descrição", "A descrição sai da tela, mas continua na dica e para o leitor de tela: é ela que tira a dúvida do leigo."]]));
 
   sec("packhead", "Componentes", "Cabeçalho do pack",
@@ -461,10 +462,6 @@
     "O botão Testar mostra o perfil quando ele não é o Padrão. Durante a busca do culpado o botão fica escuro com antenas âmbar e leva ao progresso. O menu ▾ separa os testes extras, o perfil (itens de rádio, role menuitemradio) e a instância em grupos com título.",
     `${states([st("Com perfil", testButton({ profile: "PC fraco", menuId: "gx-mp1" })), st("Buscando o culpado", testButton({ state: "bisect", progress: 44, menuId: "gx-mp2" }))])}
       <div class="gx-stage" style="height:520px"><div class="fake">Menu aberto (estático para a galeria)</div>${menu([{ label: "Ver último teste", desc: "Hoje, 14:40 · travou", icon: "history" }, { group: "Outros testes" }, { label: "Testar como servidor…", desc: "Abre um servidor só neste computador e entra nele", icon: "server" }, { label: "Encontrar o mod culpado…", desc: "Abre o jogo em rodadas até achar o mod", icon: "target" }, { group: "Perfil do teste" }, { radio: "gx-p", label: "Padrão", checked: true, end: '<span class="t-xs t-3">6 GB</span>' }, { radio: "gx-p", label: "PC fraco", end: '<span class="t-xs t-3">4 GB</span>' }, { label: "Ajustes do teste neste computador…", icon: "settings" }], { id: "gx-menu-adv", static: true, label: "Menu do Testar", style: "left:24px;top:48px" })}</div>`);
-
-  sec("secmenu-compacto", G, "Menu de seções recolhido",
-    "Só na página de descoberta, que precisa de três colunas. Ícones com o nome e a descrição no tooltip e no nome acessível; o ponto no canto repete o contador (vermelho com erro, âmbar com não salvas). Volta ao normal ao sair da página.",
-    `<div style="height:330px;display:flex;border:1px solid var(--color-border)">${sectionMenu([{ id: "mods", name: "Mods", desc: "Mods, resource packs e shaders", icon: "puzzle", count: 128 }, { id: "configs", name: "Configs", desc: "Arquivos de ajuste e scripts do pack", icon: "file-code" }, { id: "problemas", name: "Problemas", desc: "Saúde do pack, problemas e travamentos", icon: "triangle-alert", count: 4, countKind: "danger", countLabel: "4 problemas" }, { id: "ia", name: "Diagnóstico com IA", desc: "Conversar com a IA sobre um problema do pack", icon: "sparkles", ai: true }, { id: "historico", name: "Histórico", desc: "Versões salvas e publicação", icon: "history", count: 5, countKind: "warn", countLabel: "5 alterações não salvas" }, { id: "exportar", name: "Exportar", desc: "Gerar o pack para quem vai jogar", icon: "package" }], "mods", { compact: true, label: "Seções do pack (recolhido)" })}<div class="fake" style="padding:16px">Página de descoberta</div></div>`);
 
   // ======================= WARDEN 1.2 (PROFISSIONAL) =======================
   const G2 = "Warden 1.2 (Profissional)";

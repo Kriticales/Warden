@@ -58,3 +58,45 @@ describe('menu lateral do pack aberto', () => {
     ).toBe(configs);
   });
 });
+
+describe('entrada Loja de mods', () => {
+  it('fica logo abaixo de Mods, sem contador, e leva à tela Adicionar ao pack', async () => {
+    const menu = await openMenu();
+    const items = within(menu).getAllByRole('listitem');
+    expect(items.map((item) => item.querySelector('.secmenu__name')?.textContent)).toEqual([
+      'Mods',
+      'Loja de mods',
+      'Configs',
+      'Problemas',
+      'Sensor Sculk',
+      'Histórico',
+      'Exportar',
+    ]);
+    const store = within(menu).getByRole('link', {
+      name: 'Loja de mods',
+      description: 'Buscar e adicionar mods, resource packs e shaders',
+    });
+    expect(store.textContent).toBe('Loja de mods');
+    expect(store.getAttribute('aria-current')).toBeNull();
+
+    await userEvent.click(store);
+    await screen.findByRole(
+      'heading',
+      { level: 1, name: 'Adicionar ao pack' },
+      { timeout: 10_000 },
+    );
+    const current = within(menu).getByRole('link', { current: 'page' });
+    expect(current).toBe(store);
+  });
+
+  it('é a atual também quando a tela abre em outro tipo', async () => {
+    const { url } = editorBackend();
+    renderApp(`${url}/adicionar?tipo=shader`);
+    const menu = await screen.findByRole(
+      'navigation',
+      { name: 'Seções do pack' },
+      { timeout: 10_000 },
+    );
+    expect(within(menu).getByRole('link', { current: 'page' }).textContent).toBe('Loja de mods');
+  });
+});

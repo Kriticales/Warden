@@ -330,6 +330,11 @@ describe('Configs (T12)', () => {
       'true',
     );
     expect(screen.getByText('Escolha um arquivo')).toBeDefined();
+    // O menu do pack continua aberto, com os nomes, e marca Configs como a atual.
+    const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+    expect(within(menu).getByText('Loja de mods').className).toBe('secmenu__name');
+    expect(within(menu).getByRole('link', { current: 'page' }).textContent).toBe('Configs');
+    expect(within(menu).getByText('Configs').className).toBe('secmenu__name');
     expect(await axePage(document.body)).toHaveNoViolations();
 
     await user.click(within(tree).getByRole('treeitem', { name: /^jei/ }));

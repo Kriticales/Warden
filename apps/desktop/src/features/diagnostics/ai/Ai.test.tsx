@@ -613,7 +613,15 @@ describe('Sensor Sculk: a lista de conversas (T14)', () => {
       within(menu)
         .getAllByRole('listitem')
         .map((item) => item.querySelector('.secmenu__name')?.textContent),
-    ).toEqual(['Mods', 'Configs', 'Problemas', 'Sensor Sculk', 'Histórico', 'Exportar']);
+    ).toEqual([
+      'Mods',
+      'Loja de mods',
+      'Configs',
+      'Problemas',
+      'Sensor Sculk',
+      'Histórico',
+      'Exportar',
+    ]);
     const item = closestOf(within(menu).getByText('Sensor Sculk'), 'a');
     expect(item.getAttribute('href')).toMatch(/\/ia$/);
     expect(

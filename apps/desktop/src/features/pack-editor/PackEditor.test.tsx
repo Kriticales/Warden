@@ -34,7 +34,15 @@ import {
 } from './editor.fixtures';
 import { editorBackend } from './testing';
 
-const SECTIONS = ['Mods', 'Configs', 'Problemas', 'Sensor Sculk', 'Histórico', 'Exportar'] as const;
+const MENU = [
+  'Mods',
+  'Loja de mods',
+  'Configs',
+  'Problemas',
+  'Sensor Sculk',
+  'Histórico',
+  'Exportar',
+] as const;
 
 /**
  * O jsdom não mede elementos (`offsetHeight` é 0). A lista virtualizada precisa da altura da área
@@ -66,7 +74,7 @@ async function openMods(url: string) {
 }
 
 describe('pack aberto (T05)', () => {
-  it('CA-T05-03: abre em Mods, com o cabeçalho (nome, ← Meus packs) e exatamente as 6 seções; axe', async () => {
+  it('CA-T05-03: abre em Mods, com o cabeçalho (nome, ← Meus packs) e exatamente as 6 seções e a Loja de mods; axe', async () => {
     const { url } = editorBackend({ pack: { unsavedFiles: 5, version: '1.4.2' } });
     await openMods(url);
 
@@ -85,7 +93,7 @@ describe('pack aberto (T05)', () => {
 
     const items = within(sectionMenu()).getAllByRole('listitem');
     expect(items.map((item) => item.querySelector('.secmenu__name')?.textContent)).toEqual([
-      ...SECTIONS,
+      ...MENU,
     ]);
     const mods = within(sectionMenu()).getByRole('link', { name: /Mods/ });
     expect(mods.getAttribute('aria-current')).toBe('page');

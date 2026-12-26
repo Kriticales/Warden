@@ -36,6 +36,7 @@ export const editor = {
     rotulo: 'Seções do pack',
     indisponivel: 'Ainda não disponível nesta versão do Warden.',
     mods: { nome: 'Mods', desc: 'Mods, resource packs e shaders' },
+    loja: { nome: 'Loja de mods', desc: 'Buscar e adicionar mods, resource packs e shaders' },
     configs: { nome: 'Configs', desc: 'Arquivos de ajuste e scripts do pack' },
     problemas: { nome: 'Problemas', desc: 'Saúde do pack, problemas e travamentos' },
     ia: { nome: 'Sensor Sculk', desc: 'Conversar com o Sculk sobre um problema do pack' },

@@ -5,7 +5,8 @@
  * O pack é o que o packwiz real gerou para o Fabric 1.21.1
  * (`crates/warden-packwiz/tests/fixtures/packwiz-output/fabric-1.21.1`), sem o Sodium.
  *
- * - Mods → Adicionar abre a página em tela cheia com o menu recolhido (ESTRUTURA N6).
+ * - Mods → Adicionar e a Loja de mods do menu abrem a página, com o menu do pack aberto
+ *   (ADR-0201); em 1024 px, com a pré-visualização aberta, as colunas cabem.
  * - Buscar "sodium" traz o Sodium entre os 3 primeiros (CA-T08-01).
  * - A pré-visualização mostra a versão estável mais nova.
  * - Marcar 2 resultados abre um único diálogo de dependências (CA-T08-11); um deles não tem
@@ -23,7 +24,7 @@ import { $, $$, browser, expect } from '@wdio/globals';
 
 import { seriousViolationSummaries } from './axe';
 import { openOrImport } from './open-or-import';
-import { openAddPage } from './steps';
+import { clickStable, columnProblems, openAddPage, resizeTo } from './steps';
 
 const SCREENSHOTS = process.env.WARDEN_E2E_SCREENSHOTS;
 
@@ -50,6 +51,8 @@ const FIXTURE = join(
 const PACK = join(DATA_ROOT, 'fora', 'pack-adicionar');
 const SETTINGS_FILE = join(DATA_ROOT, 'config', 'settings.json');
 const REGISTRY_FILE = join(DATA_ROOT, 'config', 'packs.json');
+/** O menu lateral do pack. */
+const MENU = 'nav[aria-label="Seções do pack"]';
 
 async function screenshot(name: string): Promise<void> {
   if (!SCREENSHOTS) return;
@@ -132,7 +135,7 @@ describe('Adicionar pelo Modrinth (P1-09)', () => {
     rmSync(join(DATA_ROOT, 'cache'), { recursive: true, force: true });
   });
 
-  it('Mods → Adicionar abre a página em tela cheia, com o menu recolhido', async () => {
+  it('Mods → Adicionar abre a página, com o menu do pack aberto na Loja de mods', async () => {
     await $('h2=Você ainda não tem packs').waitForDisplayed();
     pickNext(PACK);
     await openOrImport();
@@ -142,7 +145,7 @@ describe('Adicionar pelo Modrinth (P1-09)', () => {
     await $('tr.modrow*=Lithium').waitForDisplayed({ timeout: 30_000 });
 
     await openAddPage(PACK);
-    expect(await $('.secmenu--compact').isExisting()).toBe(true);
+    await expect($(`${MENU} a[aria-current="page"]`)).toHaveText('Loja de mods');
     expect(await $('body').getText()).toContain('Minecraft 1.21.1 com Fabric');
   });
 
@@ -212,5 +215,42 @@ describe('Adicionar pelo Modrinth (P1-09)', () => {
     await $('a[aria-label^="Voltar para Mods"]').click();
     await $('h1=Mods').waitForDisplayed();
     await $('tr.modrow*=Sodium').waitForDisplayed({ timeout: 30_000 });
+  });
+
+  it('Loja de mods, no menu do pack, abre a página, e o menu continua aberto', async () => {
+    await clickStable($(MENU).$('a*=Loja de mods'));
+    await $('h1=Adicionar ao pack').waitForDisplayed({ timeout: 30_000 });
+    const names = await $$(`${MENU} .secmenu__name`).map((name) => name.getText());
+    expect(names).toEqual([
+      'Mods',
+      'Loja de mods',
+      'Configs',
+      'Problemas',
+      'Sensor Sculk',
+      'Histórico',
+      'Exportar',
+    ]);
+    await expect($(`${MENU} a[aria-current="page"]`)).toHaveText('Loja de mods');
+  });
+
+  it('em 1024 px, com a pré-visualização aberta, as colunas cabem e o nome do mod aparece', async () => {
+    await $('input[type="search"]').setValue('sodium');
+    const sodium = $('button.tname__n=Sodium');
+    await sodium.waitForDisplayed({ timeout: 30_000 });
+    await clickStable(sodium);
+    await $('aside.disc__preview').waitForDisplayed({ timeout: 30_000 });
+    await resizeTo(1024);
+    expect(
+      await columnProblems([
+        { selector: MENU, min: 200 },
+        { selector: '.add-main', min: 460 },
+        { selector: '.add-side', min: 330 },
+      ]),
+    ).toEqual([]);
+    // Dentro da coluna dos resultados: o campo de busca e o nome do mod com largura para se ler.
+    expect(await columnProblems([{ selector: '.addsearch__field', min: 180 }])).toEqual([]);
+    expect(await columnProblems([{ selector: '[role="cell"].tname', min: 200 }])).toEqual([]);
+    await screenshot('06-previa-1024');
+    await resizeTo(1366);
   });
 });

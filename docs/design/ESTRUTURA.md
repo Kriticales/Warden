@@ -127,13 +127,13 @@ As duas resolvem os 4 problemas do D1. A diferença está em **como se anda dent
 
 ### 3.1 Alternativa A: seções do pack
 
-- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas); a dica diz o que tem dentro.
+- Um menu lateral com **6 seções fixas** (Mods, Configs, Problemas, ✦ Diagnóstico com IA, Histórico, Exportar), sempre aberto. Desde 26/12/2026, tem também a **Loja de mods** logo abaixo de Mods, um atalho para a página Adicionar (ADR-0201). A meta era até 5; a sexta foi pedida pelo dono num comentário na página (§10.4). Cada item mostra um contador quando faz sentido (128 itens, 3 problemas, 5 não salvas); a dica diz o que tem dentro.
 - O cabeçalho fixo concentra as duas ações do pack: **▶ Testar** (a maior) e **Salvar versão · N alterações**.
 - O teste não é seção: ao clicar em Testar, a área principal vira a tela do teste. Dá para navegar pelas seções com o jogo aberto, porque o botão do cabeçalho leva de volta ao console.
 - Pack novo abre em **Mods** com o estado vazio "Nenhum mod ainda" e um botão **Adicionar mods**.
 
 **Bom para:** o vai e vem do dia a dia (mods ↔ configs ↔ teste) a um clique; posições que não mudam; a situação do pack visível o tempo todo pelos contadores do menu.
-**Custo:** um menu lateral sempre presente (pequeno: 6 itens).
+**Custo:** um menu lateral sempre presente (pequeno: 6 seções e a Loja de mods).
 
 ### 3.2 Alternativa B: painel do pack
 
@@ -420,13 +420,13 @@ MEUS PACKS ................................ nível do APP
 ├── Configurações (+ "EULA do Minecraft" em Teste)
 └── PACK ABERTO ........................... nível do PACK
     Cabeçalho: igual; o Testar mostra o perfil quando não é o padrão ("▶ Testar · PC fraco")
-    Menu lateral (as mesmas 6 seções; três descrições mudam):
+    Menu lateral (as mesmas 6 seções, mais a Loja de mods, que abre Adicionar; três descrições mudam):
     ├── Mods ........ Mods, resource packs e shaders
     │   ├── Ver como: Lista · Grafo (seletor de modo, não aba)
     │   ├── Detalhes do item (painel): + Depende de / Usado por / Por que está no pack
     │   │                               + O que este mod altera no jogo (raio-x de mixins)
     │   │                               └── Ver todas as alterações (no mesmo painel, com "← Detalhes")
-    │   ├── Adicionar → PÁGINA DE DESCOBERTA em tela cheia
+    │   ├── Adicionar (ou Loja de mods, no menu) → PÁGINA DE DESCOBERTA
     │   │     Tipo: Mods · Resource packs · Shaders · Modpacks
     │   │     campo vazio = início: Populares, Atualizados recentemente, Kits de desempenho, Categorias
     │   │     resultados com seleção múltipla → "Adicionar N ao pack" → Dependências (um diálogo só)
@@ -469,7 +469,7 @@ MEUS PACKS ................................ nível do APP
 
 | Função (pesquisa) | Onde fica | Como se chega |
 |---|---|---|
-| Página de descoberta (R5B §7) | **Adicionar**, agora em tela cheia dentro do pack. O menu lateral recolhe para ícones enquanto ela está aberta e volta ao sair. | Botão **Adicionar** em Mods. "← Voltar para Mods · 2 adicionados". |
+| Página de descoberta (R5B §7) | **Adicionar**, em toda a largura ao lado do menu do pack, que continua aberto (ADR-0201). | **Loja de mods** no menu ou botão **Adicionar** em Mods. "← Voltar para Mods · 2 adicionados". |
 | Navegar por modpacks (R5B §6) | Valor **Modpacks** no seletor Tipo da página de descoberta. Abrir um modpack mostra os mods dele no painel da direita, com caixas de seleção. | Tipo = Modpacks. |
 | Kits de desempenho (R5B §5.3) | Início da página de descoberta ("Kits de desempenho") e etapa **Mods iniciais** do Criar pack. | Sempre pelo diálogo de dependências, com caixas marcadas. Nada entra em silêncio. |
 | Mods padrão: spark e Crash Assistant (R5A §2) | Etapa **Mods iniciais** do Criar pack, já marcados, cada um com uma frase dizendo para que serve. | Criar pack. |
@@ -499,7 +499,7 @@ MEUS PACKS ................................ nível do APP
 | N3 | Descrição de **Configs**: "Arquivos de ajuste e scripts do pack". | Decisão do dono (D20): os scripts KubeJS e CraftTweaker ficam ali. |
 | N4 | **Abrir pack existente** vira **Abrir ou importar…** em Meus packs. | Decisão do dono (D20): também aceita arquivos de modpack de outros apps. |
 | N5 | **Criar pack** ganha a etapa **Mods iniciais** (passa de 4 para 5 etapas). | Os mods padrão (spark e Crash Assistant, D16) e o kit de desempenho precisam estar à vista e desmarcáveis. Dentro do Resumo ficariam escondidos num lugar onde ninguém espera escolher nada. |
-| N6 | **Adicionar** abre em tela cheia, e o menu lateral do pack recolhe para ícones (com nome no tooltip) enquanto ela está aberta. | A página de descoberta tem três colunas (filtros, resultados, pré-visualização) e precisa caber em 1024 px. É estado de exibição, não navegação nova: as 6 seções continuam a um clique. |
+| N6 | **Adicionar** ocupa toda a largura ao lado do menu do pack, que continua aberto e ganha a entrada **Loja de mods** para ela. | Pedido do dono de 26/12/2026 (ADR-0201). Antes, o menu recolhia para ícones enquanto a página estava aberta; agora as colunas da página se arrumam para caber em 1024 px. |
 | N7 | O menu ▾ do Testar ganha grupos (Outros testes, Perfil do teste, Instância de teste) e quatro itens novos. O item "Testar", que repetia o botão principal, sai. | Os testes avançados são raros e ficam escondidos até serem precisos (regra 5). Os grupos com título mantêm o menu legível com 11 itens. |
 | N8 | **Mods** ganha o seletor "Ver como: Lista · Grafo", no fim da barra de busca e filtros (ADR-0200). | Modo de exibição dos mesmos dados (regra 3). |
 | N9 | A tela do teste ganha a faixa de desempenho, o seletor "Mostrar" do console, "Mostrando: Servidor · Jogo" quando há servidor, e o modo **Busca do culpado**. | Tudo isso é sobre um teste em andamento ou já feito; o lugar natural é a tela do teste. |
@@ -629,4 +629,4 @@ Revisados com a skill `design:ux-copy` e acrescentados ao glossário (`QUALITY.m
 
 - Os 10 fluxos do protótipo não ganharam passo novo. A 1.2 acrescenta três caminhos laterais (fluxos 11 a 13 do mapa do protótipo): conferir a segurança e trocar um mod removido antes de publicar; analisar o travamento de um jogador; organizar o pack com notas e grupos e ver o desempenho entre versões.
 - O ▶ Testar continua fazendo só o teste normal. A checagem de segurança entra dentro da "Verificação final", que já existia, e só lê os arquivos (não abre nada).
-- Os três pontos de design pendentes da D4 (DESIGN-SYSTEM §10: tamanho do menu ▾ do Testar, menu recolhido na descoberta e grafo focado) não foram mexidos.
+- Os três pontos de design pendentes da D4 (DESIGN-SYSTEM §10: tamanho do menu ▾ do Testar, menu recolhido na descoberta e grafo focado) não foram mexidos na 1.2. O menu recolhido saiu depois (ADR-0201).

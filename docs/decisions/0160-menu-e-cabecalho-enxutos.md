@@ -1,6 +1,6 @@
 # ADR-0160: menu do pack e cabeçalho de página mais enxutos
 
-- **Status:** aceita · **Data:** 2026-12-25 · **Origem:** decisão do dono (pedido de reformular as telas, 25/12/2026; itens tela-1 e tela-2)
+- **Status:** aceita (o menu recolhido deixou de existir: [ADR-0201](0201-menu-do-pack-sempre-aberto-e-loja-de-mods.md)) · **Data:** 2026-12-25 · **Origem:** decisão do dono (pedido de reformular as telas, 25/12/2026; itens tela-1 e tela-2)
 
 ## Contexto
 

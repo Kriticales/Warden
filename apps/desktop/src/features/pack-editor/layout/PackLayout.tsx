@@ -3,11 +3,10 @@
  * a seção atual (`<Outlet />`) com rolagem própria. Só existe dentro de um pack: fora dele
  * nenhum item de pack aparece (CA-T05-03).
  *
- * Menu recolhido: uma rota filha declara `staticData: { packMenu: 'compact' }` (a página de
- * descoberta da P1-09, ESTRUTURA N6) e o menu vira só ícones enquanto ela estiver aberta.
+ * O menu fica aberto em todas as telas do pack (ADR-0201).
  * Largura: a coluna da seção fica centralizada; listas e grades (Mods) declaram
  * `staticData: { contentWidth: 'wide' }` para aproveitar telas largas (HANDOFF §5), e as telas em
- * colunas (Configs, Adicionar) declaram `full` para ocupar a janela toda.
+ * colunas (Configs, Adicionar) declaram `full` para ocupar toda a largura ao lado do menu.
  *
  * Pack que fica indisponível com a tela aberta (`pack.toml` ilegível, pasta sumida, erro ao
  * reler): o aviso ocupa a tela, mas a moldura e a seção continuam montadas, escondidas. O que foi
@@ -34,8 +33,6 @@ import '../editor.css';
 
 declare module '@tanstack/react-router' {
   interface StaticDataRouteOption {
-    /** Estado do menu lateral do pack nesta rota (`compact`: só ícones). */
-    packMenu?: 'compact';
     /** Largura da coluna de conteúdo nesta rota (padrão: `default`). */
     contentWidth?: ContentWidth;
   }
@@ -50,17 +47,9 @@ function useContentWidth(): ContentWidth {
   });
 }
 
-/** Se alguma rota aberta pede o menu recolhido. */
-export function useCompactMenu(): boolean {
-  return useMatches({
-    select: (matches) => matches.some((match) => match.staticData.packMenu === 'compact'),
-  });
-}
-
 export function PackLayout({ packId }: { packId: PackId }) {
   const { t } = useTranslation('editor');
   const pack = usePack(packId);
-  const compact = useCompactMenu();
   const width = useContentWidth();
   usePackWatch(packId);
   const back = { to: '/packs', label: t('cabecalho.voltar') } as const;
@@ -106,7 +95,7 @@ export function PackLayout({ packId }: { packId: PackId }) {
         <>
           <PackHeader pack={framed} hidden={away} />
           <div className="packbody" hidden={away}>
-            <SectionMenu packId={packId} compact={compact} />
+            <SectionMenu packId={packId} />
             <main className={mainClass(width)} id={away ? undefined : MAIN_ID} tabIndex={-1}>
               {/* ADR-0067: o pack ainda leva o options.txt (ou outra config pessoal)? Pergunta
                   antes, dentro da área principal: o menu do pack não muda de lugar quando a faixa

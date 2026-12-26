@@ -10,7 +10,8 @@
  *   CurseForge, com a chave, a imagem grande servida pelo `warden-img://` a partir do servidor de
  *   fixtures, sem depender da rede), versões com as notas pedidas só ao abrir a linha e
  *   dependências; o índice rola só o painel do mod, e a moldura do app não sai do lugar.
- * - Abaixo de 1180 px o Tipo vira uma lista suspensa e a coluna Resumo sai; os filtros ficam.
+ * - Numa janela de 1100 px (coluna dos resultados estreita) o Tipo vira uma lista suspensa e a
+ *   coluna Resumo sai; os filtros ficam.
  * - Depois da sessão com imagens da CurseForge, a pasta de dados do WebView não guarda nenhuma
  *   resposta da CurseForge nem endereço `warden-img://` (o cache de disco do WebView não pode ter
  *   dados da API).
@@ -434,7 +435,7 @@ describe('Descoberta (P1-16)', () => {
     await $('aside.disc__preview').$('h2=Sodium').waitForDisplayed({ timeout: 30_000 });
   });
 
-  it('abaixo de 1180 px o Tipo vira lista suspensa e o Resumo sai; os filtros continuam', async () => {
+  it('numa janela de 1100 px o Tipo vira lista suspensa e o Resumo sai; os filtros continuam', async () => {
     await $('button=Filtros').click();
     await $('aside[aria-label="Filtros"]').waitForDisplayed({ timeout: 10_000 });
     await browser.setWindowSize(1100, 800);

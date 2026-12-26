@@ -33,6 +33,7 @@ import { $, browser, expect } from '@wdio/globals';
 
 import { dismissToasts } from './toasts';
 import { openOrImport } from './open-or-import';
+import { columnProblems, resizeTo } from './steps';
 
 const require = createRequire(import.meta.url);
 const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -159,15 +160,6 @@ async function editorBar(): Promise<{
   });
 }
 
-/** Muda a largura da janela e espera a página ficar com ela. */
-async function resizeTo(width: number): Promise<void> {
-  await browser.setWindowSize(width, 860);
-  await browser.waitUntil(
-    async () => Math.abs((await browser.execute(() => window.innerWidth)) - width) <= 20,
-    { timeout: 10_000, timeoutMsg: `a janela não chegou a ${String(width)} px de largura` },
-  );
-}
-
 async function waitToast(text: string): Promise<void> {
   let seen = '';
   await browser.waitUntil(
@@ -249,22 +241,26 @@ describe('Configs (C-02; T12)', () => {
     await typeAtEnd('nova=1');
     await expect($('.editor__foot')).toHaveText(expect.stringContaining('ainda não salva'));
     // Com Detalhes aberto e todos os botões na barra (Desfazer as alterações só existe agora), o
-    // nome aparece inteiro e o Salvar fica na mesma linha dos outros botões.
+    // nome aparece inteiro e, onde há largura, o Salvar fica na mesma linha dos outros botões. O
+    // menu do pack aberto ocupa 152 px a mais que o recolhido de antes (ADR-0201): a barra que
+    // cabia numa linha em 1366 px cabe agora em 1518.
+    await resizeTo(1518);
     await expect($('.cfgx--det')).toBeDisplayed();
     await expect($('button=Desfazer as alterações')).toBeDisplayed();
     const bar = await editorBar();
     expect(bar).not.toBeNull();
     expect(bar?.nameCut).toBeLessThanOrEqual(1);
     expect(bar?.saveToMode).toBeLessThanOrEqual(3);
-    // Na largura com que o app abre, o par Formulário/Texto sobe para o lado do nome; o Salvar
+    // Em 1366 px e na largura com que o app abre (1280 px), a barra usa duas linhas; o Salvar
     // continua com os outros botões, e não sozinho numa linha.
-    await resizeTo(1280);
-    await expect($('.cfgx--det')).toBeDisplayed();
-    const opening = await editorBar();
-    expect(opening).not.toBeNull();
-    expect(opening?.nameCut).toBeLessThanOrEqual(1);
-    expect(opening?.saveToDiscard).toBeLessThanOrEqual(3);
-    await resizeTo(1366);
+    for (const width of [1280, 1366]) {
+      await resizeTo(width);
+      await expect($('.cfgx--det')).toBeDisplayed();
+      const narrower = await editorBar();
+      expect(narrower).not.toBeNull();
+      expect(narrower?.nameCut).toBeLessThanOrEqual(1);
+      expect(narrower?.saveToDiscard).toBeLessThanOrEqual(3);
+    }
     await $('button=Salvar').click();
     const dialog = $('[role="dialog"]*=Salvar exemplo.properties?');
     await dialog.waitForDisplayed();
@@ -341,5 +337,20 @@ describe('Configs (C-02; T12)', () => {
     await expect($('.editor__foot')).toHaveText(expect.stringContaining('Sem alterações'));
     expect(readFileSync(CONFIG, 'utf8')).toBe('chave=de-fora\natalho=1');
     expect(await $('.cfg-editor .alert--danger').isExisting()).toBe(false);
+  });
+
+  it('em 1024 px, com o menu do pack e Detalhes abertos, as três colunas cabem na janela', async () => {
+    await resizeTo(1024);
+    await expect($('.cfgx--det')).toBeDisplayed();
+    expect(
+      await columnProblems([
+        { selector: 'nav[aria-label="Seções do pack"]', min: 200 },
+        { selector: '.cfgx__nav', min: 240 },
+        { selector: '.cfgx__main', min: 300 },
+        { selector: '.cfgx__det', min: 230 },
+      ]),
+    ).toEqual([]);
+    await screenshot('44-configs-1024');
+    await resizeTo(1366);
   });
 });

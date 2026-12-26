@@ -582,8 +582,8 @@ kbd, .kbd { display: inline-block; min-width: 20px; padding: 1px 5px; font-famil
 .headalert:hover { filter: brightness(1.2); }
 .headalert:focus-visible { clip-path: none; }
 
-/* Menu de seções do pack: 6 itens fixos, numa linha só (ícone, nome em pixel e contador). A
-   descrição fica na dica e na descrição acessível.
+/* Menu de seções do pack: as 6 seções e a Loja de mods, cada uma numa linha só (ícone, nome em
+   pixel e contador). A descrição fica na dica e na descrição acessível.
    O item ativo fica "afundado" como um slot, com a barra ciana do sensor. */
 .secmenu { flex: none; width: var(--size-section-menu); padding: var(--space-3) var(--space-2) var(--space-4); border-right: var(--border-thin) solid var(--color-border); background: var(--color-bg); overflow-y: auto; }
 .secmenu ul { display: grid; gap: 2px; }
@@ -1020,7 +1020,7 @@ button.packrow__title:hover { text-decoration: underline; text-underline-offset:
 /* ---------- 15. Funções avançadas (D4) ----------
    Saúde do pack, busca do culpado, conversa com a IA, desempenho, console agrupado,
    raio-x de mixins, grafo focado, descoberta, configs (busca e padrão), scripts,
-   Testar com perfil, menu com rádio e menu de seções recolhido. */
+   Testar com perfil e menu com rádio. */
 
 /* Testar com perfil e durante a busca do culpado */
 .testbtn__profile { font-family: var(--font-ui); font-size: var(--text-sm); font-weight: var(--font-weight-bold); letter-spacing: 0; text-shadow: none; white-space: nowrap; }
@@ -1033,14 +1033,6 @@ button.packrow__title:hover { text-decoration: underline; text-underline-offset:
 .menu__radio { width: 16px; height: 16px; background: var(--fx-radio) center / 16px 16px no-repeat; image-rendering: pixelated; }
 .menu__item--radio[aria-checked="true"] .menu__radio { background-image: var(--fx-radio-on); }
 .menu__item--radio[aria-checked="true"] > span:nth-child(2) { font-weight: var(--font-weight-bold); }
-
-/* Menu de seções recolhido (página de descoberta em tela cheia): só ícones, nome no tooltip */
-.secmenu.secmenu--compact { width: 56px; padding: var(--space-3) var(--space-1); }
-.secmenu--compact .secmenu__item { display: grid; place-items: center; grid-template-columns: 1fr; height: 44px; padding: 0; }
-.secmenu--compact .secmenu__item .icon { grid-row: auto; width: var(--size-icon-lg); height: var(--size-icon-lg); }
-.secmenu__dot { position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; background: var(--color-text-3); }
-.secmenu__dot--danger { background: var(--color-danger); }
-.secmenu__dot--warn { background: var(--color-warn); }
 
 /* Saúde do pack: número grande em pixel, faixa com ícone e palavra, 10 blocos */
 .health { --h: var(--color-text-3); --h-text: var(--color-text-2); }

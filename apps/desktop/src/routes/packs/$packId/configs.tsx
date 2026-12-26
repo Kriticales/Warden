@@ -4,9 +4,9 @@ import { ConfigsPage, type ConfigsSearch } from '../../../features/configs/Confi
 
 /** Seção Configs do pack (SPEC T12; ADR-0067): o arquivo e a vista abertos ficam na URL. */
 export const Route = createFileRoute('/packs/$packId/configs')({
-  // Três colunas na largura toda, com o menu do pack só em ícones (esboço aprovado
-  // `design/bug-01/configs.html`).
-  staticData: { packMenu: 'compact', contentWidth: 'full' },
+  // Três colunas na largura toda ao lado do menu do pack (esboço aprovado
+  // `design/bug-01/configs.html`; menu sempre aberto: ADR-0201).
+  staticData: { contentWidth: 'full' },
   validateSearch: (search: Record<string, unknown>): ConfigsSearch => ({
     ...(search.origem === 'instancia' || search.origem === 'pack' || search.origem === 'comparar'
       ? { origem: search.origem }

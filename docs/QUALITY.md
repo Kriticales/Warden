@@ -280,7 +280,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 | Lista curada de mods de otimização (D4) | kit de desempenho | pacote de performance, otimizações |
 | spark e Crash Assistant no pack (D4) | ferramenta do jogador | mod utilitário, dependência |
 | Lista de testes que travaram (D4) | Travamentos | crashes, histórico de crashes |
-| Página aberta por Adicionar (D4) | página de descoberta (na interface, o título continua "Adicionar ao pack") | loja, explorar, marketplace |
+| Página aberta por Adicionar (D4) | página de descoberta (na interface, o título continua "Adicionar ao pack") | loja (fora da entrada do menu, abaixo), explorar, marketplace |
+| Entrada do menu do pack que abre essa página (ADR-0201) | Loja de mods | loja (sozinha), catálogo, marketplace |
 | Grafo de dependências (D4) | Ver como: Grafo; "quem precisa de quem" | árvore de dependências, diagrama |
 | Abrir pack packwiz ou de outro app (D4) | Abrir ou importar… | Importar pack, Abrir pack existente |
 | Checagem de malware dos mods (1.2) | segurança dos mods; "não é um antivírus" | antivírus, proteção, escudo, scan |

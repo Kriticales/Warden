@@ -244,7 +244,7 @@ describe('Pack aberto: cabeçalho, Mods, detalhes e informações (P1-08)', () =
     rmSync(REGISTRY_FILE, { force: true });
   });
 
-  it('abre o pack em Mods, com o cabeçalho e exatamente as 6 seções (CA-T05-03)', async () => {
+  it('abre o pack em Mods, com o cabeçalho e exatamente as 6 seções e a Loja de mods (CA-T05-03)', async () => {
     await $('h2=Você ainda não tem packs').waitForDisplayed();
     pickNext(PACK);
     await openOrImport();
@@ -263,6 +263,7 @@ describe('Pack aberto: cabeçalho, Mods, detalhes e informações (P1-08)', () =
     );
     expect(names).toEqual([
       'Mods',
+      'Loja de mods',
       'Configs',
       'Problemas',
       'Sensor Sculk',

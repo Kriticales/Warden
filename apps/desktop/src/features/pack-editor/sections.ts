@@ -1,13 +1,15 @@
 /**
  * As 6 seções do menu lateral do pack (SPEC T05; ESTRUTURA §5.2 e §13; ADR-0026 e ADR-0036).
  *
- * Duas listas:
+ * Duas listas e uma entrada avulsa:
  * - `PACK_SECTIONS`: as 6 seções, na ordem, com nome, descrição e ícone. É fixa: o menu tem
- *   sempre exatamente estas 6 (CA-T05-03), nenhuma sétima e nenhuma aba. Só muda por ADR.
+ *   sempre exatamente estas 6 seções (CA-T05-03), nenhuma sétima e nenhuma aba. Só muda por ADR.
  * - `sectionPages`: a página de cada seção e o contador. **Registro acréscimo-apenas**
  *   (ROADMAP §1): a tarefa dona de cada seção acrescenta uma linha quando a rota existir
  *   (Configs: C-02; Problemas: D-03; ✦ Sensor Sculk: D-04; Histórico: V-02, já
  *   registrada; Exportar: E-01, já registrada). Seção sem página aparece no menu desabilitada, com o motivo na dica.
+ * - `STORE_ENTRY`: a **Loja de mods**, que não é uma seção: é o atalho do menu para a tela
+ *   Adicionar ao pack, sem contador nem página própria (ADR-0201).
  *
  * `useCount` é um hook (chamado sempre, na mesma ordem, porque a lista é fixa): devolve o
  * contador da seção ou `null` para não mostrar nenhum.
@@ -19,6 +21,7 @@ import {
   Package,
   Puzzle,
   Sparkles,
+  Store,
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
@@ -48,6 +51,14 @@ export const PACK_SECTIONS: readonly PackSection[] = [
   { id: 'historico', icon: History },
   { id: 'exportar', icon: Package },
 ];
+
+/** A entrada Loja de mods do menu. Nome e descrição ficam em `editor.secoes.loja`. */
+export const STORE_ENTRY: {
+  icon: LucideIcon;
+  to: NonNullable<LinkProps['to']>;
+  /** A seção que ela acompanha: fica logo abaixo dela no menu. */
+  after: PackSectionId;
+} = { icon: Store, to: '/packs/$packId/adicionar', after: 'mods' };
 
 /** Contador ao lado do nome da seção. */
 export interface SectionCount {

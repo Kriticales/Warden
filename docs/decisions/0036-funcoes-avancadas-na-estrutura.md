@@ -1,6 +1,6 @@
 # ADR-0036 — Funções avançadas encaixadas na estrutura aprovada
 
-- **Status:** aceita · **Data:** 2026-10-01 · **Origem:** decisão do dono (tarefa D4) · **Complementa:** ADR-0026
+- **Status:** aceita (o menu recolhido na página Adicionar deixou de existir: [ADR-0201](0201-menu-do-pack-sempre-aberto-e-loja-de-mods.md)) · **Data:** 2026-10-01 · **Origem:** decisão do dono (tarefa D4) · **Complementa:** ADR-0026
 
 ## Contexto
 

@@ -1,6 +1,6 @@
 /**
  * Página Adicionar (SPEC T08; esboço `design/bug-01/adicionar.html`, opção 4) no app inteiro,
- * com o backend simulado: tela cheia com o menu recolhido, busca com "No pack" e sem versão
+ * com o backend simulado: tela cheia com o menu do pack aberto, busca com "No pack" e sem versão
  * compatível, rolagem com a próxima página, seleção múltipla que abre **um** diálogo Adicionar
  * itens (CA-T08-11, lado da interface), aviso de fonte indisponível com "Tentar de novo" e erro
  * da busca.
@@ -124,7 +124,7 @@ async function settle() {
 }
 
 describe('página Adicionar', () => {
-  it('abre pelo botão Adicionar de Mods, em tela cheia com o menu recolhido; axe', async () => {
+  it('abre pelo botão Adicionar de Mods, em tela cheia com o menu do pack aberto; axe', async () => {
     const { url } = setup();
     renderApp(`${url}/mods`);
     // A lista pronta (o cabeçalho da seção é remontado quando o inventário chega).
@@ -137,7 +137,12 @@ describe('página Adicionar', () => {
         { timeout: 10_000 },
       ),
     ).toBeDefined();
-    expect(document.querySelector('.secmenu--compact')).not.toBeNull();
+    // O menu continua com os nomes e marca a Loja de mods, e não a seção Mods, como a atual.
+    const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+    for (const name of ['Mods', 'Loja de mods', 'Configs', 'Exportar']) {
+      expect(within(menu).getByText(name).className).toBe('secmenu__name');
+    }
+    expect(within(menu).getByRole('link', { current: 'page' }).textContent).toBe('Loja de mods');
     expect(screen.getByRole('link', { name: 'Voltar para Mods' })).toBeDefined();
     expect(document.querySelector('.lockline')?.textContent).toContain(
       'Só versões para Minecraft 1.21.1 com Fabric',

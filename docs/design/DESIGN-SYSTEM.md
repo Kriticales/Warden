@@ -247,7 +247,7 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | **Linha de mod** | Lista de Mods (densa, 2 linhas, 48 px, colunas fixas; o que corta fica inteiro na dica) | padrão, hover, selecionada, erro, aviso, atualização disponível, verificando, recém-adicionada, arquivo inválido, fora do índice, carregando | Cartões em grade |
 | Barra de seleção | Quando há itens marcados | — | Ações em lote escondidas |
 | **Cabeçalho do pack** | Topo de toda tela do pack | padrão, com aviso, testando, jogo aberto, nada para salvar | Menu de navegação aqui |
-| **Menu de seções** | As 6 seções do pack, nesta ordem | ativo, hover, foco, contadores; descrição na dica e na descrição acessível | Item sem descrição na dica; reordenar |
+| **Menu de seções** | As 6 seções do pack, nesta ordem, e a Loja de mods logo abaixo de Mods; sempre aberto (ADR-0201) | ativo, hover, foco, contadores; descrição na dica e na descrição acessível | Item sem descrição na dica; reordenar |
 | Barra do app e rodapé | Nível do app; Tarefas no rodapé | rodapé ocioso, ocupado, com falha | Menu lateral no nível do app |
 | Linha de pack | Meus packs, na largura toda; nome em Manrope negrito, situação em selos, pack que não abre com selo, motivo e ações na mesma linha (ADR-0170) | normal, travou, nunca testado, pasta não encontrada, ilegível | Grade de cartões |
 | Cartão de pack | Resumo de UM pack (abrir existente, criar pack) | — | Vários cartões em grade |
@@ -294,7 +294,6 @@ Na galeria, grupo “Funções avançadas (D4)”. Mesmas regras de sempre: só 
 | **Erros dos scripts** e **autocompletar de IDs** (`scriptErrors`, `completions`) | Editor de scripts KubeJS/CraftTweaker | com erro, sem erro; lista com a opção ativa | Verificação estrita de TypeScript (dá falso positivo) |
 | **Testar com perfil e buscando o culpado** (`testButton` com `profile` e `state: "bisect"`) | Cabeçalho do pack | “Testar · PC fraco”; “Buscando o culpado: ver progresso” | Esconder que a busca está ocupando o launcher |
 | **Menu com grupos e rádio** (`menu` com `{ group }` e `{ radio }`) | Menu ▾ do Testar | título de grupo, rádio marcado e desmarcado | Submenus |
-| **Menu de seções recolhido** (`sectionMenu` com `compact`) | Só na página de descoberta | ícones com tooltip e ponto do contador | Recolher em outras telas |
 
 ### 4.2 Componentes do Warden 1.2 "Profissional" (D5)
 
@@ -342,11 +341,11 @@ Contrato de teclado (reproduzido em `behavior.js` e exigido no app via Radix):
 Seguem a Alternativa A aprovada (ver `ESTRUTURA.md`):
 
 - **Nível do app:** barra do app (marca, onde você está, Configurações), conteúdo, rodapé com Tarefas. Sem menu lateral.
-- **Nível do pack:** cabeçalho fixo (← Meus packs, nome com “Editar informações”, Minecraft · loader · versão, Salvar versão · N alterações, ▶ Testar ▾); menu de 6 seções à esquerda; conteúdo; rodapé. Os **avisos do momento** (mudanças do teste para revisar, pack mudou durante o teste) ficam numa faixa dentro do cabeçalho, logo abaixo da linha principal, e só aparecem quando existem (ver §8).
+- **Nível do pack:** cabeçalho fixo (← Meus packs, nome com “Editar informações”, Minecraft · loader · versão, Salvar versão · N alterações, ▶ Testar ▾); menu de 6 seções à esquerda, com a Loja de mods, sempre aberto; conteúdo; rodapé. Os **avisos do momento** (mudanças do teste para revisar, pack mudou durante o teste) ficam numa faixa dentro do cabeçalho, logo abaixo da linha principal, e só aparecem quando existem (ver §8).
 - **Cabeçalho de página:** uma faixa no topo da área principal, com título curto em pixel, o resumo ao lado, ações à direita e uma linha embaixo que atravessa a área toda (ADR-0160). Sem espaço, o resumo é cortado com reticências (inteiro na dica) e, se ainda faltar, as ações descem de linha. Voltar (“← Voltar para Mods”) acima do título quando é subpágina.
 - **Teste:** é um modo, não uma seção (nenhum item do menu acende). Título, etapas sempre visíveis, conteúdo da etapa.
 - **Larguras:** de 1024 a 1180 px a descrição do mod encurta e o botão Salvar versão mostra só o número (o nome completo continua no leitor de tela). Com a seção Mods em até 920 px, a busca fica na linha de cima dos filtros (ADR-0200).
-- **Página de descoberta (D4):** tela cheia dentro do pack, menu de seções recolhido para ícones, três colunas (filtros, resultados, pré-visualização). A pré-visualização é uma página rolável com índice de âncoras, não abas. Com um modpack aberto, os filtros saem e o painel do modpack cresce. Seleção múltipla com barra fixa “Adicionar N ao pack”.
+- **Página de descoberta (D4):** toda a largura ao lado do menu de seções, que fica aberto (ADR-0201), em duas colunas: resultados e, à direita, os filtros ou a pré-visualização. A pré-visualização é uma página rolável com índice de âncoras, não abas. Com um modpack aberto, os filtros saem e o painel do modpack cresce. Seleção múltipla com barra fixa “Adicionar N ao pack”.
 - **Busca do culpado (D4):** modo da tela do teste. Título “Buscando o mod culpado”, trilha de rodadas no lugar das etapas, “Agora: rodada N” em destaque, tabela das rodadas e coluna com os suspeitos. O botão do cabeçalho vira “Buscando o culpado: ver progresso” e o rodapé mostra a tarefa.
 - **Sensor Sculk (ADR-0064 e ADR-0180):** menu do pack aberto; cabeçalho de página com “Nova conversa” à direita; embaixo, em colunas de borda a borda, a lista de conversas, a conversa (ou a conversa nova) com o campo de pergunta no fim, e a gaveta “Detalhes”, que empurra a conversa. Só o cabeçalho da tela usa título em pixel; os das colunas são em Manrope. “Analisar um log”, fora do pack, é a mesma tela sem o menu.
 - **Teste com servidor (D4):** mesma tela do teste, com a etapa “Preparar o servidor”, “Mostrando: Servidor · Jogo” sobre o console e a linha de comando do servidor.
@@ -476,5 +475,5 @@ Nenhuma textura, logo, personagem, fonte ou asset da Mojang ou da Microsoft. “
 3. **Ícone provisório dos mods:** quando a API não tem ícone (arquivo local, link direto), o Warden mostra um desenho em pixel gerado do nome. Com ícone oficial, usa o oficial.
 4. **Sem tema claro.** Só existe o Deep Dark. Um tema claro custaria só um novo bloco de valores nos tokens, se um dia for preciso.
 5. **(D4) Menu ▾ do Testar com 11 itens em grupos.** Os testes extras, o perfil e a instância ficam ali, com títulos de grupo. Alternativa, se o dono achar longo: tirar o grupo “Perfil do teste” do menu e deixar a troca de perfil só no diálogo de ajustes (um clique a mais para trocar de perfil). **Decisão do dono (04/10/2026): manter como está.**
-6. **(D4) Menu lateral recolhido na página de descoberta.** Para caberem filtros, resultados e pré-visualização em 1024 px, o menu vira só ícones enquanto a página está aberta. Alternativa: manter o menu e esconder a coluna de filtros atrás de um botão “Filtros”. **Decisão do dono (04/10/2026): manter como está.**
+6. **(D4) Menu lateral recolhido na página de descoberta.** Para caberem filtros, resultados e pré-visualização em 1024 px, o menu vira só ícones enquanto a página está aberta. Alternativa: manter o menu e esconder a coluna de filtros atrás de um botão “Filtros”. **Decisão do dono (04/10/2026): manter como está.** Mudou em 26/12/2026: o menu fica sempre aberto (ADR-0201).
 7. **(D4) Grafo:** o padrão é o grafo focado num mod, com explicação em texto. O grafo do pack inteiro fica num link discreto, porque com centenas de mods ele vira uma teia ilegível. **Decisão do dono (04/10/2026): manter como está.**

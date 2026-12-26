@@ -176,3 +176,55 @@ export async function chooseLoader(title: string): Promise<void> {
     timeoutMsg: `${title} não ficou marcado`,
   });
 }
+
+/** Muda a largura da janela e espera a página ficar com ela. */
+export async function resizeTo(width: number): Promise<void> {
+  await browser.setWindowSize(width, 860);
+  await browser.waitUntil(
+    async () => Math.abs((await browser.execute(() => window.innerWidth)) - width) <= 20,
+    { timeout: 10_000, timeoutMsg: `a janela não chegou a ${String(width)} px de largura` },
+  );
+}
+
+/** Uma coluna da tela e a menor largura com que ela ainda serve. */
+export interface Column {
+  selector: string;
+  min: number;
+}
+
+/**
+ * O que está errado nas colunas de uma tela, dadas da esquerda para a direita: a que não está na
+ * tela, a mais estreita que o mínimo dela, a que passa da janela, a que fica por cima da anterior
+ * e a que tem conteúdo mais largo que ela. Diz também se a janela rola para o lado. Lista vazia:
+ * tudo cabe. Mede depois de as fontes carregarem.
+ */
+export async function columnProblems(columns: Column[]): Promise<string[]> {
+  return browser.execute(async (wanted) => {
+    await document.fonts.ready;
+    const problems: string[] = [];
+    const root = document.documentElement;
+    const sideways = root.scrollWidth - root.clientWidth;
+    if (sideways > 0) problems.push(`a janela rola ${String(sideways)} px para o lado`);
+    let previousRight = 0;
+    for (const { selector, min } of wanted) {
+      const element = document.querySelector(selector);
+      if (!element) {
+        problems.push(`${selector}: não está na tela`);
+        continue;
+      }
+      const box = element.getBoundingClientRect();
+      if (box.width < min) {
+        problems.push(`${selector}: ${String(box.width)} px, menos que ${String(min)}`);
+      }
+      if (box.right > window.innerWidth + 1) problems.push(`${selector}: passa da janela`);
+      if (box.left < previousRight - 1) problems.push(`${selector}: por cima da anterior`);
+      if (element.scrollWidth > element.clientWidth + 1) {
+        problems.push(
+          `${selector}: conteúdo de ${String(element.scrollWidth)} px em ${String(element.clientWidth)}`,
+        );
+      }
+      previousRight = box.right;
+    }
+    return problems;
+  }, columns);
+}

@@ -1,12 +1,13 @@
 /**
- * Menu lateral do pack (SPEC T05; `design/system/components.js` → `sectionMenu`): as 6 seções,
- * com ícone, nome em pixel e contador numa linha só; a descrição fica na dica e na descrição
+ * Menu lateral do pack (SPEC T05; `design/system/components.js` → `sectionMenu`): as 6 seções e,
+ * logo abaixo de Mods, a Loja de mods, que abre a tela Adicionar ao pack (ADR-0201). Cada item
+ * tem ícone, nome em pixel e contador numa linha só; a descrição fica na dica e na descrição
  * acessível do item (ADR-0160). Seção sem página registrada aparece desabilitada, com o motivo
- * no lugar da descrição. Recolhido (`compact`, página de descoberta da P1-09; ESTRUTURA N6): só
- * os ícones, com nome e descrição na dica.
+ * no lugar da descrição. O menu fica aberto em todas as telas do pack.
  */
-import { Link } from '@tanstack/react-router';
-import { useId } from 'react';
+import { Link, type LinkProps } from '@tanstack/react-router';
+import type { LucideIcon } from 'lucide-react';
+import { Fragment, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
@@ -16,30 +17,34 @@ import type { PackId } from '../../../lib/ipc/bindings';
 import {
   PACK_SECTIONS,
   sectionPage,
+  STORE_ENTRY,
   type PackSection,
   type SectionCount,
   type SectionPage,
 } from '../sections';
 
-export interface SectionMenuProps {
-  packId: PackId;
-  compact?: boolean;
-}
-
-export function SectionMenu({ packId, compact = false }: SectionMenuProps) {
+export function SectionMenu({ packId }: { packId: PackId }) {
   const { t } = useTranslation('editor');
   return (
-    <nav className={cn('secmenu', compact && 'secmenu--compact')} aria-label={t('secoes.rotulo')}>
+    <nav className="secmenu" aria-label={t('secoes.rotulo')}>
       <ul>
         {PACK_SECTIONS.map((section) => (
-          <li key={section.id}>
-            <SectionItem
-              packId={packId}
-              section={section}
-              page={sectionPage(section.id)}
-              compact={compact}
-            />
-          </li>
+          <Fragment key={section.id}>
+            <li>
+              <SectionItem packId={packId} section={section} page={sectionPage(section.id)} />
+            </li>
+            {section.id === STORE_ENTRY.after ? (
+              <li>
+                <MenuItem
+                  packId={packId}
+                  to={STORE_ENTRY.to}
+                  icon={STORE_ENTRY.icon}
+                  name={t('secoes.loja.nome')}
+                  hint={t('secoes.loja.desc')}
+                />
+              </li>
+            ) : null}
+          </Fragment>
         ))}
       </ul>
     </nav>
@@ -50,32 +55,42 @@ interface SectionItemProps {
   packId: PackId;
   section: PackSection;
   page: SectionPage | undefined;
-  compact: boolean;
 }
 
-function SectionItem({ packId, section, page, compact }: SectionItemProps) {
+function SectionItem({ packId, section, page }: SectionItemProps) {
   const { t } = useTranslation('editor');
   // A lista de seções é fixa: o hook do contador é chamado sempre na mesma ordem.
   const count = (page?.useCount ?? noCount)(packId);
-  const name = t(`secoes.${section.id}.nome`);
-  const hint = page ? t(`secoes.${section.id}.desc`) : t('secoes.indisponivel');
-  const hintId = useId();
-  const className = cn('secmenu__item', section.ai && 'secmenu__item--ai');
+  return (
+    <MenuItem
+      packId={packId}
+      to={page?.to}
+      icon={section.icon}
+      name={t(`secoes.${section.id}.nome`)}
+      hint={page ? t(`secoes.${section.id}.desc`) : t('secoes.indisponivel')}
+      count={count}
+      ai={section.ai}
+    />
+  );
+}
 
-  const content = compact ? (
+interface MenuItemProps {
+  packId: PackId;
+  /** Rota do item; sem ela, o item aparece desabilitado. */
+  to: NonNullable<LinkProps['to']> | undefined;
+  icon: LucideIcon;
+  name: string;
+  hint: string;
+  count?: SectionCount | null;
+  ai?: boolean | undefined;
+}
+
+function MenuItem({ packId, to, icon, name, hint, count = null, ai = false }: MenuItemProps) {
+  const hintId = useId();
+  const className = cn('secmenu__item', ai && 'secmenu__item--ai');
+  const content = (
     <>
-      <Icon icon={section.icon} />
-      {count && count.value > 0 ? (
-        <span className={`secmenu__dot secmenu__dot--${count.kind}`} aria-hidden="true" />
-      ) : null}
-      <span className="sr-only">
-        {name}
-        {count ? `, ${count.label}` : ''}
-      </span>
-    </>
-  ) : (
-    <>
-      <Icon icon={section.icon} />
+      <Icon icon={icon} />
       <span className="secmenu__name">{name}</span>
       {count ? (
         <span
@@ -88,33 +103,30 @@ function SectionItem({ packId, section, page, compact }: SectionItemProps) {
     </>
   );
 
-  // No menu aberto a descrição está sempre ligada ao item, com a dica aberta ou fechada.
-  const describedBy = compact ? {} : { 'aria-describedby': hintId };
-  const item = page ? (
-    <Link
-      to={page.to}
-      params={{ packId }}
-      className={className}
-      activeProps={{ 'aria-current': 'page' }}
-      {...describedBy}
-    >
-      {content}
-    </Link>
-  ) : (
-    <button
-      type="button"
-      className={cn(className, 'is-unavailable')}
-      aria-disabled="true"
-      {...describedBy}
-    >
-      {content}
-    </button>
-  );
-  if (compact) return <Tooltip content={`${name}: ${hint}`}>{item}</Tooltip>;
+  // A descrição está sempre ligada ao item, com a dica aberta ou fechada.
   return (
     <>
       <Tooltip content={hint} side="right">
-        {item}
+        {to ? (
+          <Link
+            to={to}
+            params={{ packId }}
+            className={className}
+            activeProps={{ 'aria-current': 'page' }}
+            aria-describedby={hintId}
+          >
+            {content}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            className={cn(className, 'is-unavailable')}
+            aria-disabled="true"
+            aria-describedby={hintId}
+          >
+            {content}
+          </button>
+        )}
       </Tooltip>
       <span id={hintId} hidden>
         {hint}

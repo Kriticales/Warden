@@ -1,8 +1,12 @@
 /*
  * Página Adicionar ao pack (SPEC T08; esboço `design/bug-01/adicionar.html`, opção 4; ADR-0068):
- * em tela cheia, duas colunas. À esquerda o cabeçalho, a busca (Tipo, campo, Lista | Cartões e a
- * linha da trava), os resultados com rolagem própria e a barra dos marcados; à direita os
- * filtros, que dão lugar ao detalhe do mod clicado (ou à lista de mods de um modpack).
+ * na largura toda ao lado do menu do pack, duas colunas. À esquerda o cabeçalho, a busca (Tipo,
+ * campo, Lista | Cartões e a linha da trava), os resultados com rolagem própria e a barra dos
+ * marcados; à direita os filtros, que dão lugar ao detalhe do mod clicado (ou à lista de mods de
+ * um modpack).
+ *
+ * A coluna da direita segue a largura da janela. A dos resultados se arruma pela largura dela
+ * mesma (`@container add`), que muda com a janela e com o que está aberto à direita.
  */
 .add-page {
   --add-side: 296px;
@@ -18,6 +22,7 @@
   --add-side: 440px;
 }
 .add-main {
+  container: add / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -744,14 +749,24 @@
     var(--shadow-block-2);
 }
 
-@media (max-width: 1180px) {
+/* Janelas médias (o app abre com 1280 px): a coluna da direita cede largura aos resultados. */
+@media (max-width: 1280px) {
   .add-page {
-    --add-side: 260px;
+    --add-side: 280px;
   }
   .add-page--detail {
     --add-side: 340px;
   }
-  /* Sem o resumo e com as colunas mais juntas, a linha cabe em 1024 px mesmo com o detalhe aberto. */
+  .add-page--modpack {
+    --add-side: 400px;
+  }
+}
+/* Na lista de mods de um modpack, nome de arquivo sem espaços quebra em vez de passar da coluna. */
+.add-page--modpack .drow__main {
+  overflow-wrap: anywhere;
+}
+/* O Resumo sai da tabela e as colunas ficam mais juntas. */
+@container add (max-width: 860px) {
   .tbl {
     --tcols: 18px minmax(0, 1fr) 72px 88px 40px 128px;
   }
@@ -764,11 +779,92 @@
   .tname__a {
     min-width: 0;
   }
+}
+/* O Tipo vira lista suspensa, para o campo de busca não encolher. */
+@container add (max-width: 800px) {
   .addsearch__kind {
     display: none !important;
   }
   .addsearch__kindselect {
     display: block;
+  }
+}
+/* Coluna estreita (janela de 1024 px): nada some. A linha da tabela fica em dois andares, com o
+   nome em cima e downloads, atualização e fonte embaixo; o cabeçalho, a busca e a barra dos
+   marcados descem para uma segunda linha o que não cabe na primeira. */
+@container add (max-width: 640px) {
+  .addhead {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .addsearch__row {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .addsearch__field {
+    flex-basis: 180px;
+  }
+  .addsearch__view {
+    margin-left: auto;
+  }
+  .lockline > span:first-of-type {
+    white-space: normal;
+  }
+  .tbl {
+    --tcols: 18px 104px 88px minmax(0, 1fr) auto;
+  }
+  .thead {
+    display: flex;
+  }
+  .thead > :last-child {
+    margin-left: auto;
+  }
+  .trow:not(.thead, .tgrp, .tlib, .tempty) {
+    row-gap: 2px;
+    padding-block: var(--space-2);
+  }
+  .trow:not(.thead, .tgrp, .tlib, .tempty) > :nth-child(1) {
+    grid-row: 1 / 3;
+  }
+  .trow:not(.thead) > :nth-child(2) {
+    grid-column: 2 / 5;
+  }
+  .trow:not(.thead) > :nth-child(3) {
+    display: none;
+  }
+  /* Debaixo do nome, e não do ícone (24 px e o vão de 10 px). */
+  .trow:not(.thead) > :nth-child(4) {
+    grid-column: 2;
+    justify-self: start;
+    padding-left: 34px;
+  }
+  .trow:not(.thead) > :nth-child(7) {
+    grid-column: 5;
+    grid-row: 1 / 3;
+  }
+  .addsel {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .addsel__txt {
+    flex-basis: calc(100% - 48px);
+  }
+  .addsel__txt + .btn {
+    margin-left: auto;
+  }
+  .addscroll .alert__actions--below {
+    grid-column: 1 / -1;
+  }
+  .addscroll .alert__actions .btn {
+    height: auto;
+    min-height: var(--size-control-sm);
+    white-space: normal;
+  }
+  .drow--nobox {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .drow--nobox .drow__end {
+    grid-column: 2;
   }
 }
 

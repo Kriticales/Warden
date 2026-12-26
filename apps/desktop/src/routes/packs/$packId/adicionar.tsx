@@ -10,11 +10,11 @@ interface AddSearch {
 }
 
 /**
- * Página Adicionar do pack (SPEC T08; ESTRUTURA N6): em tela cheia, com o menu lateral do pack
- * recolhido para ícones enquanto ela está aberta.
+ * Página Adicionar do pack (SPEC T08): na largura toda ao lado do menu do pack, onde ela é a
+ * entrada "Loja de mods" (ADR-0201).
  */
 export const Route = createFileRoute('/packs/$packId/adicionar')({
-  staticData: { packMenu: 'compact', contentWidth: 'full' },
+  staticData: { contentWidth: 'full' },
   validateSearch: (search: Record<string, unknown>): AddSearch => {
     const tipo = PROJECT_KINDS.find((kind) => kind === search.tipo);
     return tipo ? { tipo } : {};

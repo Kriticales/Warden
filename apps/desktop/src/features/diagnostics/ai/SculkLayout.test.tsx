@@ -77,7 +77,6 @@ describe('Sensor Sculk: layout da tela (ADR-0180)', () => {
     renderApp(`${url}/ia`);
     await screen.findByRole('heading', { level: 2, name: 'Nova conversa' }, { timeout: 10_000 });
     const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
-    expect(menu.className).not.toContain('secmenu--compact');
     expect(within(menu).getByText('Sensor Sculk')).toBeDefined();
   });
 
