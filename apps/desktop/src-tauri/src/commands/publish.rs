@@ -24,7 +24,7 @@ use warden_core::{AppPaths, CancellationToken, PackId};
 use warden_curseforge::{CurseforgeClient, Distribution, FileRef};
 use warden_export::{ExportFormat, ExportSource};
 use warden_modrinth::{HashAlgorithm, ModrinthClient};
-use warden_packwiz::{Metafile, PackManifest};
+use warden_packwiz::{Metafile, PackManifest, Value};
 use warden_packwiz_cli::Packwiz;
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::{AddSource as _, ChannelPolicy};
@@ -40,7 +40,7 @@ use warden_versioning::publish::{
     PublishTree, Published, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
 };
 use warden_versioning::{
-    ChangeSet, FileNames, Identity, PackRepo, changelog, parse_version, tag_name,
+    ChangeSet, FileNames, Identity, PackRepo, Snapshot, changelog, parse_version, tag_name,
 };
 
 use crate::commands::github::{GithubLinkView, StoredLink, client, stored_link};
@@ -604,11 +604,51 @@ fn tested_trees(paths: &AppPaths, pack_id: PackId) -> Vec<String> {
         .collect()
 }
 
-/// Versão não testada: nenhuma sessão que fechou normalmente tem a árvore da versão
-/// (o mesmo hash do Testar, L-04).
+/// O hash da árvore da versão como o Testar a vê (L-04); `None` se faltar o `pack.toml` ou o
+/// índice. A trava é de quem chama.
+///
+/// Com `no-internal-hashes`, a exportação preenche os hashes que o pack deixa vazios, e a árvore
+/// exportada nunca é a testada: nesses packs, contam os arquivos da versão salva.
+async fn tested_tree_hash(
+    root: &Path,
+    version: &str,
+    tree: &PublishTree,
+) -> Result<Option<String>, AppError> {
+    let hash_of = |pack: &[u8], index: &[u8]| {
+        crate::test_session::pack_tree_hash_of(pack, "index.toml", index)
+    };
+    let (Some(pack), Some(index)) = (tree.get("pack.toml"), tree.get("index.toml")) else {
+        return Ok(None);
+    };
+    let no_internal_hashes = std::str::from_utf8(pack)
+        .ok()
+        .and_then(|text| PackManifest::parse(text).ok())
+        .is_some_and(|manifest| {
+            manifest.value.option("no-internal-hashes") == Some(&Value::Boolean(true))
+        });
+    if !no_internal_hashes {
+        return Ok(Some(hash_of(pack, index)));
+    }
+    let snapshot = Snapshot::Version(version.to_owned());
+    let (pack, index) = history(root, "conteúdo da versão", move |root| {
+        let repo = PackRepo::open(root)?;
+        Ok((
+            repo.read_file_at(&snapshot, "pack.toml")?,
+            repo.read_file_at(&snapshot, "index.toml")?,
+        ))
+    })
+    .await?;
+    Ok(pack
+        .zip(index)
+        .map(|(pack, index)| hash_of(&pack, &index)))
+}
+
+/// Versão não testada: nenhuma sessão que fechou normalmente tem a árvore da versão.
 struct UntestedCheck {
     paths: AppPaths,
     pack_id: PackId,
+    /// [`tested_tree_hash`] da versão.
+    tree_hash: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -617,19 +657,15 @@ impl PublishCheck for UntestedCheck {
     fn id(&self) -> &'static str {
         "untested"
     }
-    async fn run(&self, context: &PublishContext<'_>) -> Vec<PublishFinding> {
-        let (Some(pack), Some(index)) = (
-            context.tree.get("pack.toml"),
-            context.tree.get("index.toml"),
-        ) else {
+    async fn run(&self, _context: &PublishContext<'_>) -> Vec<PublishFinding> {
+        let Some(hash) = &self.tree_hash else {
             return vec![PublishFinding::Untested];
         };
-        let hash = crate::test_session::pack_tree_hash_of(pack, "index.toml", index);
         let (paths, pack_id) = (self.paths.clone(), self.pack_id);
         let tested = tauri::async_runtime::spawn_blocking(move || tested_trees(&paths, pack_id))
             .await
             .unwrap_or_default();
-        if tested.contains(&hash) {
+        if tested.contains(hash) {
             Vec::new()
         } else {
             vec![PublishFinding::Untested]
@@ -651,6 +687,7 @@ fn checks(
     state: &AppState,
     pack_id: PackId,
     hygiene: Vec<HygieneFinding>,
+    tree_hash: Option<String>,
 ) -> Result<PublishChecks<PublishFinding>, AppError> {
     Ok(vec![
         Arc::new(SecretsCheck {
@@ -664,6 +701,7 @@ fn checks(
         Arc::new(UntestedCheck {
             paths: state.paths.clone(),
             pack_id,
+            tree_hash,
         }),
     ])
 }
@@ -738,12 +776,13 @@ pub(crate) async fn plan_impl(
     version: String,
 ) -> Result<PublishPlan, AppError> {
     let cancel = CancellationToken::new();
-    let (root, tree) = {
+    let (root, tree, tree_hash) = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
         check_publishable(&root, &version).await?;
         let tree = version_tree(state, packwiz, &root, &version, &cancel).await?;
-        (root, tree)
+        let tree_hash = tested_tree_hash(&root, &version, &tree.files).await?;
+        (root, tree, tree_hash)
     };
     let context = PublishContext {
         root: &root,
@@ -751,7 +790,7 @@ pub(crate) async fn plan_impl(
         tree: &tree.files,
         cancel: &cancel,
     };
-    let findings = run_checks(&checks(state, pack_id, tree.hygiene.clone())?, &context).await;
+    let findings = run_checks(&checks(state, pack_id, tree.hygiene.clone(), tree_hash)?, &context).await;
     let link = stored_link(state, pack_id)?;
     let token_configured = state.secrets.status()?.github;
     let github = match &link {
@@ -1405,5 +1444,42 @@ mod tests {
         assert_eq!(metafile.side, Side::Client);
         let unsaved = PackRepo::open(&root).unwrap().unsaved_changes().unwrap();
         assert!(!unsaved.is_empty(), "a versão precisa ser salva de novo");
+    }
+
+    /// Com `no-internal-hashes`, a árvore exportada tem os hashes que o Testar não viu.
+    #[tokio::test]
+    async fn versao_testada_com_no_internal_hashes_nao_recebe_o_aviso() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let mut manifest = PackManifest::new("Externo", "1.20.1");
+        manifest.set_option("no-internal-hashes", Value::Boolean(true));
+        let manifest = manifest.to_toml_string();
+        let Some((pack_id, root, cli)) = final_version(
+            &state,
+            dir.path(),
+            &[
+                ("pack.toml", manifest.as_bytes()),
+                ("config/ok.toml", b"a = 1\n"),
+            ],
+        )
+        .await
+        else {
+            return;
+        };
+        let untested = |plan: &PublishPlan| {
+            plan.findings
+                .iter()
+                .any(|f| matches!(f, PublishFinding::Untested))
+        };
+        let plan = plan_impl(&state, &cli, pack_id, "1.0.0".into())
+            .await
+            .unwrap();
+        assert!(untested(&plan), "nenhum teste ainda");
+        let hash = crate::test_session::pack_tree_hash(&root, "index.toml").unwrap();
+        record_closed_session(&state, pack_id, &hash, Outcome::ClosedNormally);
+        let plan = plan_impl(&state, &cli, pack_id, "1.0.0".into())
+            .await
+            .unwrap();
+        assert!(!untested(&plan), "{:?}", plan.findings);
     }
 }

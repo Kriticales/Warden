@@ -9,7 +9,7 @@ use std::process::Command;
 
 use warden_core::CancellationToken;
 use warden_export::{ExportAlert, ExportFormat, ExportSource, exclude_from_pack, export, preview};
-use warden_packwiz::{PackManifest, read_pack};
+use warden_packwiz::{PackManifest, Value, read_pack};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
 use warden_project::hygiene;
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
@@ -361,4 +361,49 @@ async fn excluir_do_pack_so_acrescenta_a_regra_ao_packwizignore_fora_de_utf8() {
         .map(|entry| entry.file)
         .collect();
     assert_eq!(files, ["config/b.txt"]);
+}
+
+/// O `--build` preenche os hashes que o `no-internal-hashes` deixa vazios no pack, e a
+/// conferência de estabilidade não pode apagá-los de novo.
+#[tokio::test]
+async fn exporta_pack_com_no_internal_hashes() {
+    let Some(binary) = sidecar() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    fs::create_dir_all(pack.join("config")).unwrap();
+    fs::write(pack.join("config/a.txt"), b"ajuste").unwrap();
+    let mut manifest = PackManifest::new("Externo", "1.20.1");
+    manifest.set_option("no-internal-hashes", Value::Boolean(true));
+    fs::write(pack.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    fs::write(pack.join("index.toml"), "hash-format = \"sha256\"\n").unwrap();
+    let cli = Packwiz::new(
+        binary,
+        temp.path().join("cache"),
+        temp.path().join("packwiz.toml"),
+    );
+    let cancel = CancellationToken::new();
+    cli.refresh(&pack, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+    let original = read_pack(&pack).unwrap();
+    assert_eq!(original.pack.value.index.hash, "");
+    let out = temp.path().join("saida");
+    export(
+        &pack,
+        &ExportSource::Current,
+        ExportFormat::Folder,
+        &out,
+        &temp.path().join("staging"),
+        &cli,
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let exported = read_pack(&out).unwrap();
+    assert_ne!(exported.pack.value.index.hash, "");
+    let entries = exported.index.unwrap().value.normalized_entries();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.iter().all(|entry| !entry.hash.is_empty()));
 }
