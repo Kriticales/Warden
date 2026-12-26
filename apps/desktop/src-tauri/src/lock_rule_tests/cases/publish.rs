@@ -417,6 +417,36 @@ async fn after_the_publication<T: Debug + Send + 'static>(
     timeout(LIMIT, waiting).await.unwrap().unwrap()
 }
 
+/// Publica a 1.0.0 com a resposta do envio perdida: o GitHub passa a mostrar o commit e a tag
+/// enviados, e nada fica registrado aqui. Devolve o commit.
+async fn send_without_answer(gate: &NetGate, state: &Arc<AppState>, pack: PackId) -> String {
+    answer_until(gate, PUSH);
+    let lost = Answer::json(&json!({})).with_status(502);
+    gate.answer(PUSH.0, PUSH.1, lost);
+    let error = publish(Arc::clone(state), pack).await.unwrap_err();
+    assert_eq!(code(&error), "GITHUB_FAILED");
+    assert!(published(&root(state, pack)).is_empty());
+
+    // Cada linha do pedido: o tamanho (4), o valor antigo, o novo e a referência.
+    let request = gate.requests().pop().unwrap();
+    let id_before = |end: usize| String::from_utf8(request.body[end - 40..end].to_vec()).unwrap();
+    let tag_ref = b" refs/tags/v1.0.0";
+    let tag_at = request
+        .body
+        .windows(tag_ref.len())
+        .position(|bytes| bytes == tag_ref)
+        .unwrap();
+    let (commit, tag) = (id_before(85), id_before(tag_at));
+    let refs = format!(
+        "{}0000{}{}0000",
+        pkt("# service=git-receive-pack\n"),
+        pkt(&format!("{commit} refs/heads/main\0report-status\n")),
+        pkt(&format!("{tag} refs/tags/v1.0.0\n")),
+    );
+    gate.answer(REFS.0, REFS.1, Answer::bytes(refs));
+    commit
+}
+
 /// A trava de publicação, a versão final e a Lixeira não esperam a prévia que está em `held`.
 async fn plan_leaves_the_publication_free(answered: Route, held: Route) {
     let (_dir, gate, state, pack) = setup().await;
@@ -651,6 +681,38 @@ mod tests {
         assert_eq!(error.params["secret"], "gemini");
         assert!(gate.requests().is_empty(), "{}", gate.summary());
         assert!(published(&root(&state, pack)).is_empty());
+    }
+
+    /// O GitHub recebeu a versão e a resposta se perdeu: a prévia reconhece o próprio envio, e
+    /// publicar de novo só o registra.
+    #[tokio::test]
+    async fn previa_reconhece_o_envio_que_perdeu_a_resposta() {
+        let (_dir, gate, state, pack) = setup().await;
+        let sent = send_without_answer(&gate, &state, pack).await;
+        let remote = plan(Arc::clone(&state), pack, "1.0.0")
+            .await
+            .unwrap()
+            .remote
+            .unwrap();
+        assert!(remote.in_sync, "{remote:?}");
+        assert_eq!(remote.remote_main.as_ref(), Some(&sent));
+
+        answer(&gate, &[FIND_RELEASE, RELEASE]);
+        publish(Arc::clone(&state), pack).await.unwrap();
+        assert_eq!(count(&gate, PUSH), 1, "nada enviado de novo");
+        assert_eq!(published(&root(&state, pack)).len(), 1);
+    }
+
+    /// O envio que está no GitHub é o da 1.0.0: publicar outra versão por cima continua sendo uma
+    /// divergência.
+    #[tokio::test]
+    async fn previa_de_outra_versao_nao_aceita_o_envio_que_perdeu_a_resposta() {
+        let (_dir, gate, state, pack) = setup().await;
+        let sent = send_without_answer(&gate, &state, pack).await;
+        save_final(&state, pack, "1.1.0", None).await;
+        let remote = plan(state, pack, "1.1.0").await.unwrap().remote.unwrap();
+        assert!(!remote.in_sync);
+        assert_eq!(remote.remote_main, Some(sent));
     }
 }
 

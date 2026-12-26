@@ -36,7 +36,7 @@ Publicar pega a trava do pack em quatro momentos curtos: a leitura da versão (c
 
 Durante um envio, que pode levar até 15 minutos, esperam por ele só outra publicação do mesmo pack, "Tentar de novo" a Release, marcar ou desmarcar a versão final, mandar o pack para a Lixeira e a leitura do estado publicado na prévia. É a espera que o pack inteiro tinha antes. Só publicar aparece em Tarefas como aguardando: as outras não são operações.
 
-A prévia não segura trava nenhuma na rede. Por isso, outra publicação pode chegar ao GitHub entre a leitura local e a consulta, e pareceria que o GitHub mudou por fora. Quando há divergência, a prévia relê o estado local (esperando a publicação em curso) e consulta mais uma vez; vale a segunda resposta.
+A prévia não segura trava nenhuma na rede. Por isso, outra publicação pode chegar ao GitHub entre a leitura local e a consulta, e pareceria que o GitHub mudou por fora. Quando há divergência, a prévia relê o estado local (esperando a publicação em curso) e consulta mais uma vez; vale a segunda resposta. Antes dessa segunda consulta, e na mesma leitura, ela reconhece o envio anterior desta versão que chegou ao GitHub sem que a resposta voltasse: não é divergência, e publicar de novo só o registra.
 
 ### 4. O hash esperado
 
@@ -167,7 +167,6 @@ Consequências das mesmas etapas: no Testar, as remoções na instância só aco
 - "Como o jogador recebe" sem link publicado lê o `pack.toml` antes de exportar e compara com o pack do fim do teste.
 - "Parar" na conversa da IA não interrompe uma ferramenta que já espera a trava: vale quando a gravação em curso termina. A espera é a do disco e do `packwiz refresh`.
 - Uma config editada entre a última cópia e a base da captura entra na comparação com a versão nova.
-- Envio que chegou ao GitHub e perdeu a resposta: a prévia mostra que o GitHub mudou; publicar de novo registra sem reenviar.
 - A busca do culpado retomada depois de o pack mudar usa a lista de itens salva.
 - Nada no tipo da `PackTransaction` prova que a guarda está na mão.
 - O prazo do leitor 24 vale só para a captura. Se o jogo trava, a análise do travamento (`crash::diagnose`) lê o pack antes dela, com a trava e sem prazo; no teste com perfil de desempenho, o resumo por mod (`Owners::read`) faz o mesmo. Nesses dois casos, uma escrita longa ainda prende o fim do teste, e a sessão se perde se o Warden for fechado.

@@ -29,9 +29,9 @@ use warden_http::HttpConfig;
 use warden_packwiz::{PackIndex, PackManifest, Side};
 use warden_versioning::github::{GithubPermission, RepoRef, http_config};
 use warden_versioning::publish::{
-    GITATTRIBUTES, PublishRequest, PublishTree, ReadyPublication, ReplaceRemote, create_release,
-    prepare, publish, read_remote, record_publication, record_release, remote_status,
-    retry_release, send,
+    GITATTRIBUTES, PublishRequest, PublishTree, ReadyPublication, ReplaceRemote, already_sent,
+    create_release, prepare, publish, read_remote, record_publication, record_release,
+    remote_status, retry_release, send,
 };
 use warden_versioning::{
     Error, FileNames, PUBLISH_TAG_PREFIX, PackRepo, SaveVersion, Snapshot, changelog,
@@ -1098,6 +1098,16 @@ async fn queda_entre_o_envio_e_o_registro_e_recuperada_sem_enviar_de_novo() {
     drop(ready);
     assert!(!ctx.repo().versions().unwrap()[0].is_published);
     let refs = ctx.github.refs(&ctx.repo_ref);
+    // Quem mostra a situação antes de publicar também o reconhece, e só na versão enviada.
+    let cancel = CancellationToken::new();
+    let remote = read_remote(&ctx.github.client(), &ctx.repo_ref, &cancel)
+        .await
+        .unwrap();
+    assert!(already_sent(&ctx.pack.root, &remote, "1.0.0").unwrap());
+    assert!(!already_sent(&ctx.pack.root, &remote, "1.1.0").unwrap());
+    // Outro computador, sem os objetos deste envio: a mudança é mesmo de fora.
+    let (other, _) = TestPack::versioned();
+    assert!(!already_sent(&other.root, &remote, "1.0.0").unwrap());
 
     let published = ctx.publish("1.0.0", "Outras notas.").await.unwrap();
     assert_eq!(published.notes, "Notas.", "as notas que já foram enviadas");

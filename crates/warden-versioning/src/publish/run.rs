@@ -52,7 +52,8 @@ const MAIN_REF: &str = "refs/heads/main";
 pub struct RemoteStatus {
     /// Commit da `main` do GitHub (`None`: repositório vazio).
     pub remote_main: Option<String>,
-    /// A `main` do GitHub é a última publicação daqui (ou os dois estão vazios).
+    /// A `main` do GitHub é a última publicação daqui (ou os dois estão vazios), ou um envio
+    /// anterior desta mesma versão que chegou sem que a resposta voltasse ([`already_sent`]).
     pub in_sync: bool,
 }
 
@@ -164,6 +165,29 @@ pub async fn read_remote(
     })
 }
 
+fn tag_ref(version: &Version) -> String {
+    format!("refs/tags/{}", tag_name(version))
+}
+
+/// A publicação de `version` que um envio anterior deixou no GitHub sem registro aqui.
+fn sent_publication(
+    repo: &PackRepo,
+    remote: &RemoteRefs,
+    version: &Version,
+) -> Result<Option<PreparedPublication>> {
+    repo.unrecorded_publication(version, remote.main(), remote.get(&tag_ref(version)))
+}
+
+/// Se o que [`read_remote`] leu é um envio anterior de `version`, feito aqui, que o GitHub
+/// recebeu sem que a resposta chegasse: não é uma mudança de fora, e publicar de novo só o
+/// registra. É a mesma conferência de [`prepare`]. Só usa o histórico.
+///
+/// Erros: versão inválida; falhas do git.
+pub fn already_sent(root: &Path, remote: &RemoteRefs, version: &str) -> Result<bool> {
+    let version = parse_version(version)?;
+    Ok(sent_publication(&PackRepo::open(root)?, remote, &version)?.is_some())
+}
+
 /// Monta a publicação de `request.version` sobre o que [`read_remote`] leu. Só usa o histórico
 /// e só grava objetos: nenhuma referência muda. Quem chama já passou por
 /// [`PackRepo::check_publishable`] antes de ir à rede: uma versão já publicada chega aqui como
@@ -177,13 +201,11 @@ pub fn prepare(
     replace: Option<&ReplaceRemote>,
 ) -> Result<ReadyPublication> {
     let version = parse_version(request.version)?;
-    let tag_ref = format!("refs/tags/{}", tag_name(&version));
+    let tag_ref = tag_ref(&version);
     let remote_main = remote.main();
     let remote_tag = remote.get(&tag_ref);
     let pack_repo = PackRepo::open(root)?;
-    if let Some(publication) =
-        pack_repo.unrecorded_publication(&version, remote_main, remote_tag)?
-    {
+    if let Some(publication) = sent_publication(&pack_repo, remote, &version)? {
         return Ok(ReadyPublication {
             repo: remote.repo.clone(),
             publication,
