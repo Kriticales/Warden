@@ -209,9 +209,10 @@ fn sync_parent(_path: &Path) -> io::Result<()> {
 
 /// Apaga os `.warden-tmp` que sobraram em `dir` (não desce em subpastas). Devolve quantos
 /// apagou. Pasta inexistente não é erro, nem um temporário que sumiu entre a listagem e a
-/// remoção (outro processo, como o antivírus, o apagou antes): ele já está limpo.
+/// remoção (outro processo, como o antivírus, o apagou antes): ele já está limpo. Um temporário
+/// preso por outro programa tem as novas tentativas de [`remove_file_with_retry`].
 pub fn remove_temp_files(dir: &Path) -> Result<usize, CoreError> {
-    remove_temp_files_with(dir, |path| fs::remove_file(path))
+    remove_temp_files_with(dir, remove_file_with_retry)
 }
 
 /// [`remove_temp_files`] com a remoção trocável, para os testes simularem o arquivo sumindo
@@ -639,6 +640,23 @@ mod tests {
             drop(reader);
         });
         remove_file_with_retry(&target).unwrap();
+        holder.join().unwrap();
+        assert!(!target.exists());
+    }
+
+    /// A limpeza dos temporários também espera um leitor que solta o arquivo em 350 ms.
+    #[cfg(windows)]
+    #[test]
+    fn windows_limpeza_espera_leitor_sem_share_delete_soltar_o_temporario() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("settings.json.1-0.warden-tmp");
+        fs::write(&target, b"x").unwrap();
+        let reader = open_like_libgit2(&target);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            drop(reader);
+        });
+        assert_eq!(remove_temp_files(dir.path()).unwrap(), 1);
         holder.join().unwrap();
         assert!(!target.exists());
     }

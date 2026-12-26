@@ -89,9 +89,13 @@ impl AppState {
         logging: Option<Logging>,
     ) -> Result<(Self, LoadOutcome), AppError> {
         paths.create_base_dirs()?;
-        let removed = remove_temp_files(paths.config_dir())?;
-        if removed > 0 {
-            tracing::info!(removed, "temporários de uma gravação interrompida apagados");
+        match remove_temp_files(paths.config_dir()) {
+            Ok(0) => {}
+            Ok(removed) => {
+                tracing::info!(removed, "temporários de uma gravação interrompida apagados");
+            }
+            // São só sobras: ficam para a próxima abertura.
+            Err(error) => tracing::warn!(%error, "temporários antigos não apagados"),
         }
         let (settings, outcome) = SettingsStore::open(paths.settings_file())?;
         if let Some(logging) = &logging {
@@ -372,5 +376,47 @@ pub(crate) mod tests {
                 file_removed: true,
             })
         );
+    }
+
+    fn open_in(root: &Path, logging: Option<Logging>) -> Result<AppState, AppError> {
+        let paths = AppPaths::from_dev_root(root).unwrap();
+        let vault = BackendOverride::TestFile(root.join("cofre-de-teste"));
+        AppState::open(paths, Some(vault), Arc::new(|_| {}), logging).map(|(state, _)| state)
+    }
+
+    /// Um temporário que não dá para apagar é só uma sobra: o app abre do mesmo jeito.
+    #[cfg(unix)]
+    #[test]
+    fn temporario_que_nao_da_para_apagar_nao_impede_o_app_de_abrir() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.json.1-0.warden-tmp"), b"{").unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let opened = open_in(dir.path(), None);
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
+        opened.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_temporario_preso_por_outro_programa_nao_impede_o_app_de_abrir() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        /// Leitura e escrita, sem `FILE_SHARE_DELETE`.
+        const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let temp = config.join("settings.json.1-0.warden-tmp");
+        std::fs::write(&temp, b"{").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_WRITE)
+            .open(&temp)
+            .unwrap();
+        open_in(dir.path(), None).unwrap();
+        assert!(temp.exists());
+        drop(held);
     }
 }

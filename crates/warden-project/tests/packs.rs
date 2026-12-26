@@ -980,3 +980,26 @@ async fn localizar_vale_mesmo_sem_conseguir_gravar_o_identificador() {
     result.unwrap();
     assert_eq!(registry.get(id).unwrap().path, moved);
 }
+
+/// Um temporário que não dá para apagar (preso por outro programa, sem permissão) não impede de
+/// abrir a pasta: ele é só uma sobra.
+#[cfg(unix)]
+#[tokio::test]
+async fn temporario_preso_nao_impede_de_abrir_a_pasta() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("pack");
+    let config = path.join("config");
+    fs::create_dir_all(&config).unwrap();
+    let manifest = warden_packwiz::PackManifest::new("Vale", "1.20.1");
+    fs::write(path.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    fs::write(path.join("index.toml"), "hash-format = \"sha256\"\n").unwrap();
+    fs::write(config.join("a.toml.1-0.warden-tmp"), "x").unwrap();
+    let registry = Registry::open(temp.path().join("packs.json")).unwrap();
+
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+    let imported = import(&path, true, &registry).await;
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(registry.get(imported.unwrap().id).unwrap().name, "Vale");
+}
