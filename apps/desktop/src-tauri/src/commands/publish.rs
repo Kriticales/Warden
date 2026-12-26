@@ -638,9 +638,7 @@ async fn tested_tree_hash(
         ))
     })
     .await?;
-    Ok(pack
-        .zip(index)
-        .map(|(pack, index)| hash_of(&pack, &index)))
+    Ok(pack.zip(index).map(|(pack, index)| hash_of(&pack, &index)))
 }
 
 /// Versão não testada: nenhuma sessão que fechou normalmente tem a árvore da versão.
@@ -790,7 +788,11 @@ pub(crate) async fn plan_impl(
         tree: &tree.files,
         cancel: &cancel,
     };
-    let findings = run_checks(&checks(state, pack_id, tree.hygiene.clone(), tree_hash)?, &context).await;
+    let findings = run_checks(
+        &checks(state, pack_id, tree.hygiene.clone(), tree_hash)?,
+        &context,
+    )
+    .await;
     let link = stored_link(state, pack_id)?;
     let token_configured = state.secrets.status()?.github;
     let github = match &link {
