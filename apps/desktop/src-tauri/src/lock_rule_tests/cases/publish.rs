@@ -650,3 +650,164 @@ fn move_to(target: PathBuf) -> impl Fn(&Path) -> Result<(), String> + Send {
 fn never_trash(_: &Path) -> Result<(), String> {
     panic!("chegou à Lixeira");
 }
+
+/// Diagnóstico temporário, segunda rodada: falha de propósito, com o relatório.
+mod diagnostico {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    use warden_project::hygiene::system_trash;
+
+    use super::*;
+
+    /// Tudo o que há na árvore, com a própria raiz.
+    fn tree(root: &Path) -> Vec<PathBuf> {
+        let mut found = vec![root.to_path_buf()];
+        let mut next = 0;
+        while next < found.len() {
+            if found[next].is_dir() {
+                let inside: Vec<PathBuf> = std::fs::read_dir(&found[next])
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .collect();
+                found.extend(inside);
+            }
+            next += 1;
+        }
+        found
+    }
+
+    fn is_read_only(path: &Path) -> bool {
+        path.is_file() && std::fs::metadata(path).unwrap().permissions().readonly()
+    }
+
+    fn read_only(root: &Path) -> usize {
+        tree(root).iter().filter(|path| is_read_only(path)).count()
+    }
+
+    #[allow(clippy::permissions_set_readonly_false)] // diagnóstico
+    fn set_read_only(path: &Path, value: bool) {
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(value);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+
+    fn clear(root: &Path) {
+        for path in tree(root).iter().filter(|path| is_read_only(path)) {
+            set_read_only(path, false);
+        }
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        for path in tree(from) {
+            let target = to.join(path.strip_prefix(from).unwrap());
+            if path.is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+            } else {
+                std::fs::copy(&path, &target).unwrap();
+            }
+        }
+    }
+
+    /// Manda para a Lixeira até dar certo, sem esperar, no máximo quatro vezes.
+    fn send(report: &mut String, label: &str, path: &Path) {
+        for attempt in 1..=4 {
+            let before = read_only(path);
+            let started = Instant::now();
+            let result = system_trash(path);
+            let elapsed = started.elapsed().as_millis();
+            let outcome = if result.is_ok() { "Ok" } else { "ABORTOU" };
+            write!(
+                report,
+                "[{label} #{attempt}] {outcome} em {elapsed} ms; só leitura antes: {before}"
+            )
+            .unwrap();
+            if path.exists() {
+                let (items, left) = (tree(path).len(), read_only(path));
+                write!(report, "; sobrou {items} itens, só leitura: {left}").unwrap();
+            }
+            report.push('\n');
+            if result.is_ok() {
+                return;
+            }
+        }
+    }
+
+    /// Uma pasta com `count` arquivos em `place`, só de leitura ou não.
+    fn plain(root: &Path, place: &str, count: usize, lock: bool) {
+        let folder = root.join(place);
+        std::fs::create_dir_all(&folder).unwrap();
+        for n in 0..count {
+            let file = folder.join(format!("a{n}.txt"));
+            std::fs::write(&file, "a").unwrap();
+            set_read_only(&file, lock);
+        }
+    }
+
+    #[tokio::test]
+    async fn diagnostico_da_lixeira() {
+        let mut report = String::from("\n");
+        let out = &mut report;
+        let (dir, _gate, state, pack) = setup().await;
+        let folder = root(&state, pack);
+        let at = |name: &str, n: usize| dir.path().join(format!("{name}-{n}"));
+
+        for n in 0..3 {
+            let target = at("fiel", n);
+            copy(&folder, &target);
+            send(out, "cópia fiel, na hora", &target);
+        }
+        for n in 0..3 {
+            let target = at("limpa", n);
+            copy(&folder, &target);
+            clear(&target);
+            send(out, "cópia com o só leitura tirado, na hora", &target);
+        }
+        for n in 0..3 {
+            let target = at("renomeada", n);
+            copy(&folder, &target);
+            let aside = at("renomeada-ao-lado", n);
+            std::fs::rename(&target, &aside).unwrap();
+            send(out, "cópia fiel renomeada antes", &aside);
+        }
+        for n in 0..3 {
+            let target = at("so-git", n);
+            copy(&folder.join(".git"), &target);
+            send(out, "só o conteúdo do .git, na hora", &target);
+        }
+        for (label, place, count) in [
+            ("1 só leitura na raiz", "", 1),
+            ("1 só leitura no terceiro nível", "b/c", 1),
+            ("20 só leitura no terceiro nível", "b/c", 20),
+        ] {
+            for n in 0..3 {
+                let target = at(&label.replace(' ', "-"), n);
+                plain(&target, place, count, true);
+                send(out, label, &target);
+            }
+        }
+        for n in 0..3 {
+            let target = at("normais", n);
+            plain(&target, "b/c", 20, false);
+            send(out, "20 normais no terceiro nível", &target);
+        }
+        let file = dir.path().join("solto.txt");
+        std::fs::write(&file, "a").unwrap();
+        set_read_only(&file, true);
+        send(out, "arquivo solto só leitura", &file);
+
+        for wait in [2, 10] {
+            let copies: Vec<PathBuf> = (0..3).map(|n| at(&format!("espera{wait}"), n)).collect();
+            for target in &copies {
+                copy(&folder, target);
+            }
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            for target in &copies {
+                send(out, &format!("cópia fiel depois de {wait} s"), target);
+            }
+        }
+        clear(&folder);
+        send(out, "original com o só leitura tirado", &folder);
+        panic!("{report}");
+    }
+}
