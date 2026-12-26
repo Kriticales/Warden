@@ -6,7 +6,7 @@
  * idêntica à versionada. Também confere que o `app.css` importa o que o HANDOFF manda.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -77,5 +77,51 @@ describe('painel lateral (dono-2612-5)', () => {
     // comportamento de verdade é medido no app real (e2e/editor.e2e.ts).
     const rule = /\.scrim--drawer \{([^}]*)\}/.exec(componentsCss())?.[1];
     expect(rule).toContain('grid-template-rows: minmax(0, 1fr);');
+  });
+});
+
+describe('barras de rolagem (dono-2612-6)', () => {
+  const NATIVE = /scrollbar-(?:width|color)|scrollbar(?:Width|Color)/;
+
+  it('o design system desenha a barra com tokens, sem setas e com realce', () => {
+    const css = componentsCss();
+    const rules = new Map(
+      [...css.matchAll(/^(::-webkit-scrollbar[\w:-]*) \{([^}]*)\}/gm)].map(([, name, body]) => [
+        name ?? '',
+        body ?? '',
+      ]),
+    );
+    expect([...rules.keys()]).toEqual([
+      '::-webkit-scrollbar',
+      '::-webkit-scrollbar-button',
+      '::-webkit-scrollbar-track',
+      '::-webkit-scrollbar-corner',
+      '::-webkit-scrollbar-thumb',
+      '::-webkit-scrollbar-thumb:hover',
+      '::-webkit-scrollbar-thumb:active',
+    ]);
+    expect(rules.get('::-webkit-scrollbar')).toMatch(/width: var\(--.+height: var\(--/);
+    expect(rules.get('::-webkit-scrollbar-button')).toContain('display: none');
+    for (const state of ['', ':hover', ':active']) {
+      expect(rules.get(`::-webkit-scrollbar-thumb${state}`), state).toMatch(
+        /background-color: var\(--color-[\w-]+\)/,
+      );
+    }
+    for (const [name, body] of rules) {
+      expect(body, name).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|\d(?:px|rem|em)\b/i);
+    }
+    // No Chromium, as propriedades padrão desligam as regras acima e devolvem as setas do Windows.
+    expect(css).not.toMatch(NATIVE);
+  });
+
+  it('nenhuma tela redefine a barra', () => {
+    const src = join(import.meta.dirname, '..');
+    const redefined = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.(?:css|tsx?)$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .filter((file) => {
+        const text = readFileSync(join(src, file), 'utf8');
+        return NATIVE.test(text) || text.includes('::-webkit-scrollbar');
+      });
+    expect(redefined).toEqual([]);
   });
 });

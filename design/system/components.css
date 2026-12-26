@@ -10,7 +10,7 @@
    :hover, :active e :focus-visible. No app, use só as pseudo-classes.
 
    Sumário
-     0. Base
+     0. Base (e barras de rolagem)
      1. Identidade (texturas, degrau, sombra pixel, ícones, carregador)
      2. Tipografia e layout utilitário
      3. Botões (padrão, primário, secundário, fantasma, perigo, link, ícone)
@@ -65,6 +65,20 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
 .skip-link:focus { top: var(--space-2); }
 /* Títulos que recebem foco por código ao trocar de tela não mostram anel */
 [tabindex="-1"]:focus-visible { outline: none; }
+
+/* Barras de rolagem: uma regra só, para tudo o que rola (listas, painéis, diálogos, console, campos,
+   CodeMirror). A faixa tem 12 px, menos que a nativa do Windows, para dar para agarrar; o polegar
+   aparece com 6 px (a borda transparente come o resto). Parado ele já tem 3:1 com o fundo, porque às
+   vezes é a única pista de que há mais conteúdo.
+   Só `::-webkit-scrollbar`, que vale no WebView2 e no WebKitGTK. NÃO some `scrollbar-width` nem
+   `scrollbar-color`: no Chromium elas desligam estas regras e, no Windows, voltam as setas. */
+::-webkit-scrollbar { width: var(--space-3); height: var(--space-3); }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { min-width: var(--space-8); min-height: var(--space-8); border: var(--border-bar) solid transparent; background-color: var(--color-border-control); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--color-text-3); }
+::-webkit-scrollbar-thumb:active { background-color: var(--color-text-2); }
 
 /* ---------- 1. Identidade ----------
    Texturas originais em pixel (nenhum asset da Mojang). Regras de uso no DESIGN-SYSTEM.md §1.9:

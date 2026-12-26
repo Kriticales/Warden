@@ -261,6 +261,7 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | **Toast** | Confirmar algo que acabou de acontecer | ok, info, erro | Única cópia de um erro que exige ação |
 | **Diálogo** | Confirmação, revisão antes de gravar | pequeno, médio, grande; alertdialog para destrutivo | Diálogo sobre diálogo |
 | **Painel lateral** | Detalhes sem perder o lugar, Tarefas. Sempre da altura da janela: cabeçalho e rodapé fixos, só o corpo rola | — | Formulários longos |
+| **Barra de rolagem** | Tudo o que rola, sem classe: a regra é global (`::-webkit-scrollbar`, que vale no WebView2 e no WebKitGTK). Faixa de `--space-3`, polegar de 6 px, trilho transparente, sem setas | parado (`border-control`), hover (`text-3`), arrastando (`text-2`) | Redefinir numa tela; `scrollbar-width` e `scrollbar-color`, que desligam a regra no Windows; esconder a barra |
 | Menu suspenso | ▾ do Testar, ⋯ de um pack | item com descrição, perigo, desabilitado, separador | Ações frequentes escondidas |
 | **Tooltip** | O que não cabe no rótulo; botões só de ícone | — | Repetir o rótulo |
 | **Estado vazio** | Lista sem itens, sem resultado, nenhum problema, erro de carregamento | 4 variantes; centralizado (ilustração em cima, no meio da área) só no vazio de página inteira, como Meus packs sem packs e pack sem mods (D38) | Texto de vitrine |
