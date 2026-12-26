@@ -639,6 +639,19 @@ mod tests {
         assert_eq!(code(&error), "GITHUB_PERMISSION_MISSING");
         assert!(published(&root(&state, pack))[0].release_pending);
     }
+
+    /// A chave que não pôde ser lida pode estar no pack: nada vai ao GitHub.
+    #[tokio::test]
+    async fn chave_que_o_cofre_nao_le_para_a_publicacao_antes_da_rede() {
+        let (dir, gate, state, pack) = setup().await;
+        std::fs::write(dir.path().join("cofre-de-teste/gemini-api-key"), [0xff]).unwrap();
+        answer(&gate, &PUBLICATION);
+        let error = publish(Arc::clone(&state), pack).await.unwrap_err();
+        assert_eq!(code(&error), "VAULT_FAILED");
+        assert_eq!(error.params["secret"], "gemini");
+        assert!(gate.requests().is_empty(), "{}", gate.summary());
+        assert!(published(&root(&state, pack)).is_empty());
+    }
 }
 
 /// Lixeira simulada: a pasta passa a ser `target`. Uma tentativa só, para acusar quem a segura.

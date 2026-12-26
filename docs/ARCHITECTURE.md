@@ -950,7 +950,7 @@ O GitHub distribui o pack: os jogadores apontam o packwiz-installer-bootstrap pa
 
 1. **Plano (`publish_plan`)** para uma versão final:
    - árvore da versão lida do commit da tag e montada em staging pela exportação (§12, origem "versão salva"): `pack.toml`, `index.toml` e os arquivos do índice;
-   - higiene (§6.4) e **varredura de segredos** na árvore (padrões da tabela da §9.4, os valores atuais do armazenamento de segredos e, pelo nome, `kubejs/config/web_server.json`): achado bloqueia com `PUBLISH_SECRET_FOUND`, apontando arquivo e linha;
+   - higiene (§6.4) e **varredura de segredos** na árvore (padrões da tabela da §9.4, os valores atuais do armazenamento de segredos e, pelo nome, `kubejs/config/web_server.json`): achado bloqueia com `PUBLISH_SECRET_FOUND`, apontando arquivo e linha. Se o cofre não entregar uma das chaves guardadas, o plano e a publicação param com o erro dele, que diz qual chave, antes de enviar qualquer coisa: a varredura sem ela não vale;
    - avisos (não bloqueiam): mods da CurseForge com distribuição bloqueada, com a oferta de troca quando o mesmo arquivo existe no Modrinth (`version_files` por SHA-1); D7 (ADR-0051): mods **só da CurseForge** (referência `metadata:curseforge` sem equivalente no Modrinth), com a troca pelo mesmo arquivo (`version_files` por SHA-1) ou, sem ele, pela versão compatível do mesmo projeto achada pela regra de deduplicação da busca combinada (§17), mostrada antes de trocar; versão não testada (nenhuma sessão de teste "fechou normalmente" cuja árvore do pack, registrada na sessão, seja igual à da versão); diagnóstico rápido com erros;
    - **notas da versão**: o gerador de changelog com base na **última versão publicada** (não na última salva), com "Atenção" quando houver remoção perigosa (SPEC T16), mais as notas livres.
 2. **Publicar (`publish_run`)**:
@@ -1090,7 +1090,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
 - Desenvolvimento: só em build de debug, se o cofre não tiver a chave, `warden-secrets` lê `CURSEFORGE_API_KEY`, `GEMINI_API_KEY` e `GITHUB_TOKEN` do ambiente. `cargo xtask dev` e `cargo xtask test-network` carregam o `.env` do **repositório** principal (descoberto por `git rev-parse --git-common-dir`, sem copiar o arquivo e sem imprimir valores). Esse `.env` de desenvolvimento não tem relação com o `.env` antigo da pasta de configuração. Em build de release a leitura do ambiente não existe (`#[cfg(debug_assertions)]`).
 - CI: testes de rede usam o segredo `CURSEFORGE_API_KEY` do GitHub Actions, só no workflow agendado/manual.
 - Ao passar a chave para o sidecar, só pela variável `WARDEN_CURSEFORGE_API_KEY` do processo filho; a linha de comando e o ambiente do filho nunca são registrados.
-- A varredura de segredos antes de publicar (§11.1) e a redação (§9.4) usam também os valores atuais do armazenamento escolhido.
+- A varredura de segredos antes de publicar (§11.1) e a redação (§9.4) usam também os valores atuais do cofre. Uma chave que não pode ser lida interrompe a publicação; a redação segue com as outras e com os padrões fixos.
 
 ## 15. Concorrência, travas e cancelamento
 

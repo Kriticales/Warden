@@ -933,9 +933,9 @@ export const commands = {
 	/**
 	 *  Publica a versão final: confere de novo o que bloqueia, envia e cria a Release.
 	 * 
-	 *  Erros: `versioning.PUBLISH_SECRET_FOUND` / `PUBLISH_BLOCKED` (nada enviado),
-	 *  `GITHUB_NOT_LINKED`, `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e
-	 *  os do GitHub.
+	 *  Erros: `versioning.PUBLISH_SECRET_FOUND` / `PUBLISH_BLOCKED` e os do cofre
+	 *  (`secrets.VAULT_UNAVAILABLE` / `VAULT_FAILED`), com nada enviado; `GITHUB_NOT_LINKED`,
+	 *  `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e os do GitHub.
 	 */
 	publishRun: (packId: PackId, request: PublishRunRequest) => typedError<Published, AppError>(__TAURI_INVOKE("publish_run", { packId, request })),
 	/**  "Tentar de novo" de uma versão publicada com a Release pendente: cria só a Release. */
