@@ -14,6 +14,7 @@
 //! Funções:
 //!
 //! - [`overview`]: a lista, com quantas chaves (ou linhas) o teste tem diferentes do pack;
+//! - [`personal_in_pack`]: só as configs pessoais que ainda estão no pack, sem montar a lista;
 //! - [`compare_places`]: as diferenças de um arquivo, chave a chave, e os dois textos;
 //! - [`bring_bytes`] e [`revert_bytes`]: o conteúdo novo do pack (Trazer para o pack) ou do
 //!   teste (Voltar ao do pack), de chaves escolhidas ou do arquivo inteiro. Quem grava é o
@@ -388,6 +389,46 @@ pub fn overview(
     })
 }
 
+/// Quais das configs pessoais (`personal`) ainda estão no pack: o mesmo que
+/// [`ConfigOverview::personal_in_pack`], sem listar nem comparar as duas pastas. É o que decide o
+/// aviso da migração, a cada abertura do pack.
+///
+/// As regras são as da lista: o que o pack não leva fica de fora, e uma pasta que não se lê conta
+/// como sem o arquivo.
+#[must_use]
+pub fn personal_in_pack(pack_root: &Path, personal: &BTreeSet<String>) -> Vec<String> {
+    let scope = Scope::new(pack_root, ConfigOrigin::Pack);
+    personal
+        .iter()
+        .filter(|path| {
+            components(path)
+                .is_ok_and(|parts| scope.is_listed(&parts) && is_plain_file(pack_root, &parts))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Se há um arquivo comum em `parts`, a partir de `root`, sem passar por link simbólico (nem nas
+/// pastas) e com as mesmas maiúsculas. O nome vem da pasta: perguntar pelo caminho seguiria os
+/// links das pastas e, no Windows, aceitaria `Options.txt` no lugar de `options.txt`.
+fn is_plain_file(root: &Path, parts: &[&str]) -> bool {
+    let mut path = root.to_path_buf();
+    let mut kind = None;
+    for part in parts {
+        let Ok(mut entries) = fs::read_dir(&path) else {
+            return false;
+        };
+        kind = entries
+            .find_map(|entry| entry.ok().filter(|entry| entry.file_name() == *part))
+            .and_then(|entry| entry.file_type().ok());
+        if kind.is_none_or(|kind| kind.is_symlink()) {
+            return false;
+        }
+        path.push(part);
+    }
+    kind.is_some_and(|kind| kind.is_file())
+}
+
 /// Confere o caminho pedido pela interface (relativo, sem `..`) e devolve o normalizado.
 fn checked(path: &str) -> Result<String> {
     Ok(components(path)?.join("/"))
@@ -599,6 +640,62 @@ mod tests {
 
     fn personal() -> BTreeSet<String> {
         ["options.txt".to_owned()].into()
+    }
+
+    /// O que [`personal_in_pack`] responde, depois de conferir que a lista inteira diz o mesmo.
+    fn still_in_pack(p: &Places, personal: &[&str]) -> Vec<String> {
+        let personal = personal.iter().map(|path| (*path).to_owned()).collect();
+        let found = personal_in_pack(&p.pack, &personal);
+        let view = overview(&p.pack, &p.game, &personal).unwrap();
+        assert_eq!(found, view.personal_in_pack);
+        found
+    }
+
+    #[test]
+    fn pessoais_no_pack_sem_a_lista_inteira_seguem_as_regras_da_lista() {
+        let p = places();
+        write(&p.pack, ".packwizignore", "config/fora/\nsolto.txt\n");
+        write(&p.pack, "config/fora/minimapa.txt", "a=1\n");
+        write(&p.pack, "solto.txt", "a=1\n");
+        write(&p.pack, "config/xaerominimap.txt", "a=1\n");
+        write(&p.pack, "mods/pessoal.txt", "a=1\n");
+        write(&p.pack, "config/pasta.txt/dentro.toml", "a=1\n");
+        let found = still_in_pack(
+            &p,
+            &[
+                "options.txt",
+                "config/xaerominimap.txt",
+                // O pack não leva: ignorados, pasta de itens, uma pasta e o que não existe.
+                "config/fora/minimapa.txt",
+                "solto.txt",
+                "mods/pessoal.txt",
+                "config/pasta.txt",
+                "config/nada.txt",
+                // Só no teste.
+                "config/create-client.toml",
+                // Outras maiúsculas são outro nome, mesmo onde o disco não diferencia (Windows).
+                "Config/DistantHorizons.toml",
+                "config/distanthorizons.toml",
+                // Fora do pack.
+                "../minecraft/options.txt",
+            ],
+        );
+        assert_eq!(found, ["config/xaerominimap.txt", "options.txt"]);
+
+        // Sem a pasta do pack, nada está nela.
+        fs::remove_dir_all(&p.pack).unwrap();
+        assert!(still_in_pack(&p, &["options.txt"]).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pessoais_no_pack_nao_seguem_links_no_arquivo_nem_nas_pastas() {
+        let p = places();
+        fs::remove_file(p.pack.join("options.txt")).unwrap();
+        std::os::unix::fs::symlink(p.game.join("options.txt"), p.pack.join("options.txt")).unwrap();
+        write(&p.game, "fora/minimapa.txt", "a=1\n");
+        std::os::unix::fs::symlink(p.game.join("fora"), p.pack.join("config/link")).unwrap();
+        assert!(still_in_pack(&p, &["options.txt", "config/link/minimapa.txt"]).is_empty());
     }
 
     #[test]

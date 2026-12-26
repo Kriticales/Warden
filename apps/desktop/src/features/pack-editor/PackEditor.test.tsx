@@ -438,6 +438,52 @@ describe('pack aberto (T05)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Histórico' })).toBeDefined();
   });
 
+  it('f-configs-1: o aviso do options.txt aparece em Mods sem ler nem comparar as configs', async () => {
+    const user = userEvent.setup();
+    const { backend, row, url } = editorBackend({
+      // Outro pack: "Agora não" vale até o app fechar, e os outros testes usam o de sempre.
+      pack: { id: '0f8b1c52-6d1e-4a57-9a53-3c1f5e7a9b10' },
+      handlers: {
+        config_tree: (args) => ({
+          available: args.origin === 'pack',
+          files: [{ path: 'options.txt', size: 10, modifiedAtMs: 1, binary: false }],
+          truncated: false,
+        }),
+        history_get: () => makeHistory({ lastVersion: '1.4.2' }),
+      },
+    });
+    const configsChanged = () =>
+      act(() =>
+        backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: true }),
+      );
+    const looked = () => backend.callsOf('config_personal_in_pack').length;
+    const banner = 'O options.txt agora fica só neste computador';
+    await openMods(url);
+    expect(await screen.findByRole('region', { name: banner })).toBeDefined();
+    expect(backend.callsOf('config_overview')).toHaveLength(0);
+
+    // Onde a faixa não aparece, nem a consulta pequena é feita; de volta a Mods, é.
+    const inMods = looked();
+    await user.click(within(sectionMenu()).getByRole('link', { name: /Histórico/ }));
+    await screen.findByRole('heading', { level: 1, name: 'Histórico' });
+    expect(screen.queryByRole('region', { name: banner })).toBeNull();
+    await configsChanged();
+    expect(looked()).toBe(inMods);
+    await user.click(within(sectionMenu()).getByRole('link', { name: /Mods/ }));
+    const again = await screen.findByRole('region', { name: banner });
+    await waitFor(() => {
+      expect(looked()).toBeGreaterThan(inMods);
+    });
+
+    // Depois de "Agora não", não há o que decidir.
+    await user.click(within(again).getByRole('button', { name: 'Agora não' }));
+    expect(screen.queryByRole('region', { name: banner })).toBeNull();
+    const postponed = looked();
+    await configsChanged();
+    expect(looked()).toBe(postponed);
+    expect(backend.callsOf('config_overview')).toHaveLength(0);
+  });
+
   it('A-05: mod editado por fora relê a prévia do Exportar, sem sair dele', async () => {
     let unsavedChanges = false;
     const { backend, row } = editorBackend({

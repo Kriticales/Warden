@@ -127,6 +127,7 @@ function openConfigs(path: string, options: Options = {}) {
     pack: { loader: options.loader ?? 'forge', minecraft: options.minecraft ?? '1.20.1' },
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: options.diff ?? true }),
+      config_personal_in_pack: () => personal.filter((path) => path in (disks.pack ?? {})),
       config_overview: async (args) => {
         if (options.overviewFails?.()) {
           return ipcError(makeAppError(undefined, { detail: 'disco' }));

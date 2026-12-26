@@ -1,8 +1,9 @@
 /**
  * Dados da seção Configs com as três origens juntas (SPEC T12; ADR-0067): a lista juntada
- * (`config_overview`), as diferenças de um arquivo entre o teste e o pack (`config_compare`),
- * "Trazer para o pack" (`config_bring`), "Voltar ao do pack" (`config_revert`) e as configs
- * pessoais (`config_mark_personal`, `config_unmark_personal`, `config_keep_personal_out`).
+ * (`config_overview`), só as pessoais que ainda estão no pack (`config_personal_in_pack`), as
+ * diferenças de um arquivo entre o teste e o pack (`config_compare`), "Trazer para o pack"
+ * (`config_bring`), "Voltar ao do pack" (`config_revert`) e as configs pessoais
+ * (`config_mark_personal`, `config_unmark_personal`, `config_keep_personal_out`).
  *
  * Regra do disco como verdade, como o resto da seção: a lista e a comparação são relidas ao
  * abrir a seção e quando a janela escondida reaparece; a comparação aberta, também a cada volta
@@ -20,6 +21,7 @@ import { configsKeys } from '../api';
 
 export const placesKeys = {
   overview: (packId: PackId) => [...configsKeys.all(packId), 'overview'] as const,
+  personalInPack: (packId: PackId) => [...configsKeys.all(packId), 'personalInPack'] as const,
   compare: (packId: PackId, path: string) => [...configsKeys.all(packId), 'compare', path] as const,
 };
 
@@ -32,6 +34,15 @@ const fromDisk = {
 export function useConfigOverview(packId: PackId, enabled = true) {
   return useQuery({
     ...commandQuery(placesKeys.overview(packId), () => commands.configOverview(packId)),
+    ...fromDisk,
+    enabled,
+  });
+}
+
+/** As configs pessoais que ainda estão no pack: o que decide a faixa, sem reler a lista inteira. */
+export function usePersonalInPack(packId: PackId, enabled = true) {
+  return useQuery({
+    ...commandQuery(placesKeys.personalInPack(packId), () => commands.configPersonalInPack(packId)),
     ...fromDisk,
     enabled,
   });

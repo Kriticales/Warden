@@ -120,6 +120,9 @@ export function editorBackend({ pack, inventory, handlers = {} }: EditorBackendO
     java_choice: () => makeChoice(DECISIONS.forge1201),
     // Configs (ADR-0067): a lista juntada sai do `config_tree` do teste; sem ele, vazia.
     config_overview: (args) => overviewFromTree(handlers.config_tree, args.packId),
+    // A faixa do options.txt lê só isto, sem a lista.
+    config_personal_in_pack: async (args) =>
+      (await overviewFromTree(handlers.config_tree, args.packId)).personalInPack,
     config_compare: (args) => ({
       path: String(args.path),
       byKey: true,

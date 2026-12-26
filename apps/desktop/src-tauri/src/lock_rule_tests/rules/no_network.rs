@@ -222,6 +222,15 @@ pub(super) const ROWS: &[Row] = &[
         },
     ),
     (
+        "config_personal_in_pack",
+        Rule::NoNetwork {
+            reason: "só disco",
+            proof: Proof::Reading(
+                "commands/configs_places.rs, config_personal_in_pack: PersonalConfigs::load e warden_project::config_places::personal_in_pack, que procura cada caminho nas pastas do pack",
+            ),
+        },
+    ),
+    (
         "config_preserve",
         Rule::NoNetwork {
             reason: "só disco",

@@ -3,6 +3,8 @@
 //!
 //! - `config_overview`: a lista juntada, com o grupo de cada arquivo (No pack, Só no teste, Só
 //!   neste computador) e quantas chaves o teste tem diferentes do pack.
+//! - `config_personal_in_pack`: só as configs pessoais que ainda estão no pack, para o aviso da
+//!   migração, sem montar a lista.
 //! - `config_compare`: as diferenças de um arquivo, chave a chave, e os dois textos.
 //! - `config_bring`: "Trazer para o pack" (o arquivo do teste inteiro, ou só chaves), pela
 //!   `PackTransaction`.
@@ -22,7 +24,7 @@ use tauri::{AppHandle, State};
 use warden_core::{PackId, atomic_write};
 use warden_instance::{InstanceDirs, PersonalConfigs};
 use warden_project::config_places::{
-    ConfigComparison, ConfigOverview, bring_bytes, compare_places, overview, revert_bytes,
+    ConfigComparison, ConfigOverview, bring_bytes, compare_places, overview, personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
 use warden_project::transaction::PackTransaction;
@@ -93,6 +95,20 @@ pub(crate) async fn config_overview(
     let personal = personal_of(&state, pack_id)?.paths();
     joined(tauri::async_runtime::spawn_blocking(move || overview(&root, &game, &personal)).await)?
         .map_err(domain)
+}
+
+/// As configs pessoais que ainda estão no pack (o aviso ao abrir o pack, ADR-0067). O mesmo que
+/// o `personalInPack` da lista juntada, sem ler as outras configs.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn config_personal_in_pack(
+    state: State<'_, AppState>,
+    pack_id: PackId,
+) -> Result<Vec<String>, AppError> {
+    let _lock = state.locks.read(pack_id).await;
+    let root = pack_root(&state, pack_id)?;
+    let personal = personal_of(&state, pack_id)?.paths();
+    joined(tauri::async_runtime::spawn_blocking(move || personal_in_pack(&root, &personal)).await)
 }
 
 /// As diferenças de `path` entre o teste e o pack.

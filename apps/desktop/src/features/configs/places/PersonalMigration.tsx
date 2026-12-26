@@ -18,7 +18,7 @@ import { Button } from '../../../components/ui/button';
 import { showToast } from '../../../components/ui/toast';
 import type { PackId } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
-import { useConfigOverview, useKeepPersonalOut, useUnmarkPersonal } from './api';
+import { useKeepPersonalOut, usePersonalInPack, useUnmarkPersonal } from './api';
 
 /** Packs em que a pessoa escolheu "Agora não" nesta abertura do app. */
 const postponed = new Set<PackId>();
@@ -31,11 +31,13 @@ function shownHere(pathname: string): boolean {
 export function PersonalMigration({ packId }: { packId: PackId }) {
   const { t } = useTranslation('configs');
   const here = useLocation({ select: (location) => shownHere(location.pathname) });
-  const overview = useConfigOverview(packId);
   const keepOut = useKeepPersonalOut(packId);
   const unmark = useUnmarkPersonal(packId);
   const [later, setLater] = useState(() => postponed.has(packId));
-  const paths = overview.data?.personalInPack ?? [];
+  // Só a consulta pequena, e só onde a faixa aparece: comparar todas as configs a cada pack aberto
+  // atrasaria a lista de Mods.
+  const inPack = usePersonalInPack(packId, here && !later);
+  const paths = inPack.data ?? [];
   const open = here && !later && paths.length > 0;
   const busy = keepOut.isPending || unmark.isPending;
 

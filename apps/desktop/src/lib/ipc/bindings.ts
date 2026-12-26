@@ -367,6 +367,11 @@ export const commands = {
 	configCopyToDefaultconfigs: (packId: PackId, path: string, overwrite: boolean) => typedError<CopyOutcome, AppError>(__TAURI_INVOKE("config_copy_to_defaultconfigs", { packId, path, overwrite })),
 	/**  A lista juntada da seção Configs. */
 	configOverview: (packId: PackId) => typedError<ConfigOverview, AppError>(__TAURI_INVOKE("config_overview", { packId })),
+	/**
+	 *  As configs pessoais que ainda estão no pack (o aviso ao abrir o pack, ADR-0067). O mesmo que
+	 *  o `personalInPack` da lista juntada, sem ler as outras configs.
+	 */
+	configPersonalInPack: (packId: PackId) => typedError<string[], AppError>(__TAURI_INVOKE("config_personal_in_pack", { packId })),
 	/**  As diferenças de `path` entre o teste e o pack. */
 	configCompare: (packId: PackId, path: string) => typedError<ConfigComparison, AppError>(__TAURI_INVOKE("config_compare", { packId, path })),
 	/**
