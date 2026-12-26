@@ -14,17 +14,18 @@
 //! CurseForge: muda o pack, e a versão precisa ser salva e publicada de novo.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use warden_core::{AppPaths, CancellationToken, PackId};
-use warden_curseforge::{CurseforgeClient, Distribution, FileRef};
+use warden_curseforge::{CurseforgeClient, Distribution, FileRef, Mod as CurseforgeProject};
 use warden_export::{ExportFormat, ExportSource};
 use warden_modrinth::{HashAlgorithm, ModrinthClient};
-use warden_packwiz::{Metafile, PackManifest, Value};
+use warden_packwiz::{Loader, Metafile, PackManifest, Value};
 use warden_packwiz_cli::Packwiz;
 use warden_project::add::modrinth::ModrinthAdd;
 use warden_project::add::{AddSource as _, ChannelPolicy};
@@ -334,12 +335,105 @@ fn curseforge_items(tree: &PublishTree) -> Vec<CfItem> {
         .collect()
 }
 
+/// Quanto tempo vale o que o Modrinth respondeu sobre um mod da CurseForge: reabrir o diálogo é
+/// imediato, e um mod recém-publicado no Modrinth não demora a aparecer.
+const EQUIVALENT_TTL: Duration = Duration::from_mins(30);
+
+/// O projeto da CurseForge e o que o pack aceita: com outro Minecraft ou outro loader, a resposta
+/// do Modrinth é outra.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct EquivalentKey {
+    project: u32,
+    minecraft: String,
+    game_versions: Vec<String>,
+    loaders: Vec<Loader>,
+}
+
+impl EquivalentKey {
+    fn new(project: u32, target: &PackTarget) -> Self {
+        Self {
+            project,
+            minecraft: target.minecraft.clone(),
+            game_versions: target.game_versions.clone(),
+            loaders: target.loaders.clone(),
+        }
+    }
+}
+
+/// A versão do mesmo projeto no Modrinth. O arquivo do pack e o lado são de cada item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Equivalent {
+    project_id: String,
+    version_id: String,
+    version_number: String,
+    file_name: String,
+}
+
+impl Equivalent {
+    fn swap(self, side: SideChoice) -> ModrinthSwap {
+        ModrinthSwap {
+            project_id: self.project_id,
+            version_id: self.version_id,
+            version_number: self.version_number,
+            file_name: self.file_name,
+            same_file: false,
+            side,
+        }
+    }
+}
+
+/// O que o Modrinth respondeu sobre um projeto (`None`: não tem) e quando.
+#[derive(Debug, Clone)]
+struct EquivalentAnswer {
+    equivalent: Option<Equivalent>,
+    at: Instant,
+}
+
+impl EquivalentAnswer {
+    fn is_fresh(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < EQUIVALENT_TTL
+    }
+}
+
+/// As respostas do Modrinth por projeto da CurseForge, na memória da sessão. São até três consultas
+/// por mod, dentro do limite de pedidos do Modrinth: sem isto, cada abertura do diálogo Publicar
+/// repetia todas.
+#[derive(Debug, Default)]
+pub(crate) struct ModrinthEquivalents {
+    answers: Mutex<HashMap<EquivalentKey, EquivalentAnswer>>,
+}
+
+impl ModrinthEquivalents {
+    /// A resposta guardada, se ainda vale.
+    fn get(&self, key: &EquivalentKey, now: Instant) -> Option<EquivalentAnswer> {
+        let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        answers
+            .get(key)
+            .filter(|answer| answer.is_fresh(now))
+            .cloned()
+    }
+
+    /// Guarda uma resposta e tira as vencidas.
+    fn put(&self, key: EquivalentKey, equivalent: Option<Equivalent>, now: Instant) {
+        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        answers.retain(|_, answer| answer.is_fresh(now));
+        answers.insert(
+            key,
+            EquivalentAnswer {
+                equivalent,
+                at: now,
+            },
+        );
+    }
+}
+
 /// Mods da CurseForge: bloqueados para terceiros e os que só existem na CurseForge, com a
 /// troca pelo Modrinth (o mesmo arquivo pelo SHA-1; senão, a versão compatível do mesmo
 /// projeto achada pela regra de deduplicação da busca combinada, ADR-0027).
 struct CurseforgeCheck {
     curseforge: CurseforgeClient,
     modrinth: ModrinthClient,
+    equivalents: Arc<ModrinthEquivalents>,
 }
 
 impl CurseforgeCheck {
@@ -387,7 +481,7 @@ impl CurseforgeCheck {
     }
 
     /// A versão compatível do mesmo projeto no Modrinth (precisa da chave da CurseForge para
-    /// saber o autor e o slug do projeto).
+    /// saber o autor e o slug do projeto). Só procura o que [`ModrinthEquivalents`] não guarda.
     async fn same_project(
         &self,
         items: &[&CfItem],
@@ -398,91 +492,115 @@ impl CurseforgeCheck {
         if items.is_empty() || !self.curseforge.has_key() {
             return swaps;
         }
-        let ids: Vec<u64> = items.iter().map(|item| u64::from(item.project)).collect();
+        let mut unknown = Vec::new();
+        for item in items {
+            let key = EquivalentKey::new(item.project, target);
+            match self.equivalents.get(&key, Instant::now()) {
+                Some(answer) => {
+                    if let Some(equivalent) = answer.equivalent {
+                        swaps.insert(item.path.clone(), equivalent.swap(item.side));
+                    }
+                }
+                None => unknown.push((*item, key)),
+            }
+        }
+        if unknown.is_empty() {
+            return swaps;
+        }
+        let ids: Vec<u64> = unknown
+            .iter()
+            .map(|(item, _)| u64::from(item.project))
+            .collect();
         let Ok(projects) = self.curseforge.projects(&ids, Some(cancel)).await else {
             return swaps;
         };
-        let add = ModrinthAdd::new(self.modrinth.clone());
-        for item in items {
+        for (item, key) in unknown {
             let Some(project) = projects.iter().find(|p| p.id == u64::from(item.project)) else {
                 continue;
             };
-            let author = project
-                .authors
-                .first()
-                .map(|a| a.name.as_str())
-                .unwrap_or_default();
-            let query = SourceQuery {
-                query: project.name.clone(),
-                kind: ProjectKind::Mod,
-                sort: SearchSort::Relevance,
-                environment: None,
-                include_incompatible: false,
-                category: None,
-                target: target.clone(),
-                offset: 0,
-                limit: 10,
-            };
-            let Ok(results) = self
-                .modrinth
-                .search(&modrinth_query(&query), Some(cancel))
-                .await
-            else {
+            // Uma falha (ou o cancelamento) não diz nada sobre o mod: a próxima vez procura de novo.
+            let Ok(equivalent) = self.find_equivalent(project, target, cancel).await else {
                 continue;
             };
-            let identity = DedupIdentity {
-                author,
-                slug: &project.slug,
-                title: &project.name,
-            };
-            let Some(hit) = results.hits.iter().find(|hit| {
-                hit_compatible(hit, ProjectKind::Mod, target)
-                    && same_project(
-                        identity,
-                        DedupIdentity {
-                            author: &hit.author,
-                            slug: &hit.slug,
-                            title: &hit.title,
-                        },
-                    )
-            }) else {
-                continue;
-            };
-            let Ok(found) = add
-                .projects(std::slice::from_ref(&hit.project_id), cancel)
-                .await
-            else {
-                continue;
-            };
-            let Some(source_project) = found.first() else {
-                continue;
-            };
-            let Ok(versions) = add
-                .compatible_versions(source_project, target, cancel)
-                .await
-            else {
-                continue;
-            };
-            let Some(version) = ChannelPolicy::default().pick(&versions) else {
-                continue;
-            };
-            swaps.insert(
-                item.path.clone(),
-                ModrinthSwap {
-                    project_id: source_project.id.clone(),
-                    version_id: version.id.clone(),
-                    version_number: version.number.clone(),
-                    file_name: version
-                        .file
-                        .as_ref()
-                        .map(|file| file.name.clone())
-                        .unwrap_or_default(),
-                    same_file: false,
-                    side: item.side,
-                },
-            );
+            if let Some(equivalent) = &equivalent {
+                swaps.insert(item.path.clone(), equivalent.clone().swap(item.side));
+            }
+            self.equivalents.put(key, equivalent, Instant::now());
         }
         swaps
+    }
+
+    /// Procura no Modrinth o projeto `project` da CurseForge. `Ok(None)`: o Modrinth respondeu e
+    /// não tem uma versão que sirva; `Err`: não deu para saber.
+    async fn find_equivalent(
+        &self,
+        project: &CurseforgeProject,
+        target: &PackTarget,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Equivalent>, ()> {
+        let author = project
+            .authors
+            .first()
+            .map(|a| a.name.as_str())
+            .unwrap_or_default();
+        let query = SourceQuery {
+            query: project.name.clone(),
+            kind: ProjectKind::Mod,
+            sort: SearchSort::Relevance,
+            environment: None,
+            include_incompatible: false,
+            category: None,
+            target: target.clone(),
+            offset: 0,
+            limit: 10,
+        };
+        let results = self
+            .modrinth
+            .search(&modrinth_query(&query), Some(cancel))
+            .await
+            .map_err(|error| tracing::warn!(%error, "Modrinth: busca do mesmo projeto"))?;
+        let identity = DedupIdentity {
+            author,
+            slug: &project.slug,
+            title: &project.name,
+        };
+        let Some(hit) = results.hits.iter().find(|hit| {
+            hit_compatible(hit, ProjectKind::Mod, target)
+                && same_project(
+                    identity,
+                    DedupIdentity {
+                        author: &hit.author,
+                        slug: &hit.slug,
+                        title: &hit.title,
+                    },
+                )
+        }) else {
+            return Ok(None);
+        };
+        let add = ModrinthAdd::new(self.modrinth.clone());
+        let found = add
+            .projects(std::slice::from_ref(&hit.project_id), cancel)
+            .await
+            .map_err(|error| tracing::warn!(%error, "Modrinth: mesmo projeto"))?;
+        let Some(source_project) = found.first() else {
+            return Ok(None);
+        };
+        let versions = add
+            .compatible_versions(source_project, target, cancel)
+            .await
+            .map_err(|error| tracing::warn!(%error, "Modrinth: versões do mesmo projeto"))?;
+        Ok(ChannelPolicy::default()
+            .pick(&versions)
+            .map(|version| Equivalent {
+                project_id: source_project.id.clone(),
+                version_id: version.id.clone(),
+                version_number: version.number.clone(),
+                file_name: version
+                    .file
+                    .as_ref()
+                    .map(|file| file.name.clone())
+                    .unwrap_or_default(),
+            }))
     }
 }
 
@@ -695,6 +813,7 @@ fn checks(
         Arc::new(CurseforgeCheck {
             curseforge: inventory::curseforge(state)?,
             modrinth: state.modrinth.clone(),
+            equivalents: Arc::clone(&state.modrinth_equivalents),
         }),
         Arc::new(UntestedCheck {
             paths: state.paths.clone(),
@@ -1047,7 +1166,7 @@ pub(crate) async fn retry_release_impl(
 mod tests {
     use std::fs;
     use std::path::PathBuf;
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
 
     use serde_json::json;
     use sha1::{Digest as _, Sha1};
@@ -1314,6 +1433,7 @@ mod tests {
             .unwrap(),
             modrinth: ModrinthClient::with_base_url(http, &format!("{}/v2", server.uri()), None)
                 .unwrap(),
+            equivalents: Arc::default(),
         };
         (server, check)
     }
@@ -1483,5 +1603,236 @@ mod tests {
             .await
             .unwrap();
         assert!(!untested(&plan), "{:?}", plan.findings);
+    }
+
+    /// Cinco mods sem o mesmo arquivo no Modrinth, de projetos 40 a 44 da CurseForge. O 40
+    /// ("Create") tem o mesmo projeto no Modrinth; os outros, não. `search_failures` buscas
+    /// falham antes de o Modrinth responder.
+    async fn equivalents_server(search_failures: u64) -> MockServer {
+        let server = MockServer::start().await;
+        let ids = 40..45_u32;
+        let files: Vec<_> = ids
+            .clone()
+            .map(|id| {
+                json!({"id": id, "modId": id, "fileName": format!("m{id}.jar"),
+                       "downloadUrl": format!("https://edge.forgecdn.net/files/0/{id}/m{id}.jar"),
+                       "fileLength": 1, "hashes": []})
+            })
+            .collect();
+        let projects: Vec<_> = ids
+            .map(|id| {
+                let name = if id == 40 {
+                    "Create".to_owned()
+                } else {
+                    format!("Mod {id}")
+                };
+                json!({"id": id, "name": name, "slug": name.to_lowercase().replace(' ', "-"),
+                       "authors": [{"id": 1, "name": "simibubi"}], "allowModDistribution": true})
+            })
+            .collect();
+        for (route, data) in [("/v1/mods/files", files), ("/v1/mods", projects)] {
+            Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+        if search_failures > 0 {
+            // 400: o cliente não tenta de novo sozinho.
+            Mock::given(method("GET"))
+                .and(path("/v2/search"))
+                .respond_with(ResponseTemplate::new(400))
+                .up_to_n_times(search_failures)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/v2/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "hits": [{"project_id": "PC", "project_type": "mod", "slug": "create",
+                          "author": "simibubi", "title": "Create", "categories": ["fabric"],
+                          "versions": ["1.20.1", "1.21.1"]}],
+                "offset": 0, "limit": 10, "total_hits": 1
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": "PC", "slug": "create", "title": "Create", "project_type": "mod",
+                "description": "", "client_side": "required", "server_side": "required",
+                "categories": [], "versions": ["vC"], "downloads": 1, "followers": 1,
+                "updated": "2026-01-01T00:00:00Z", "published": "2026-01-01T00:00:00Z",
+                "team": "t", "license": {"id": "MIT"}, "status": "approved",
+                "game_versions": ["1.20.1", "1.21.1"], "loaders": ["fabric"]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/PC/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": "vC", "project_id": "PC", "author_id": "a", "name": "Create",
+                "version_number": "6.0.0", "version_type": "release",
+                "game_versions": ["1.20.1", "1.21.1"], "loaders": ["fabric"], "featured": true,
+                "date_published": "2026-01-01T00:00:00Z", "downloads": 1,
+                "files": [{"hashes": {"sha1": sha1_hex(b"C"), "sha512": "ab".repeat(64)},
+                           "url": "https://cdn.modrinth.com/data/PC/versions/vC/create.jar",
+                           "filename": "create.jar", "primary": true, "size": 3}],
+                "dependencies": []
+            }])))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// Uma conferência nova, como em cada abertura do diálogo, com as respostas da sessão.
+    fn equivalents_check(
+        server: &MockServer,
+        equivalents: &Arc<ModrinthEquivalents>,
+    ) -> CurseforgeCheck {
+        let http = HttpClient::new(HttpConfig::for_version("1")).unwrap();
+        CurseforgeCheck {
+            curseforge: CurseforgeClient::with_base_url(
+                http.clone(),
+                &format!("{}/v1", server.uri()),
+                Some(SecretString::from("chave".to_owned())),
+            )
+            .unwrap(),
+            modrinth: ModrinthClient::with_base_url(http, &format!("{}/v2", server.uri()), None)
+                .unwrap(),
+            equivalents: Arc::clone(equivalents),
+        }
+    }
+
+    /// Os cinco mods de [`equivalents_server`] num pack Fabric.
+    fn equivalents_tree(minecraft: &str) -> PublishTree {
+        let mut tree = tree(&[
+            ("create", "Create", 40, 40, b"M40"),
+            ("m41", "Mod 41", 41, 41, b"M41"),
+            ("m42", "Mod 42", 42, 42, b"M42"),
+            ("m43", "Mod 43", 43, 43, b"M43"),
+            ("m44", "Mod 44", 44, 44, b"M44"),
+        ]);
+        let mut manifest = PackManifest::new("Vale", minecraft);
+        manifest
+            .versions
+            .get_or_insert_with(BTreeMap::new)
+            .insert("fabric".into(), "0.16.0".into());
+        tree.insert("pack.toml".into(), manifest.to_toml_string().into_bytes());
+        tree
+    }
+
+    fn swaps(findings: &[PublishFinding]) -> Vec<(&str, &ModrinthSwap)> {
+        let [PublishFinding::CurseforgeOnly { mods }] = findings else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(mods.len(), 5);
+        mods.iter()
+            .filter_map(|m| Some((m.path.as_str(), m.swap.as_ref()?)))
+            .collect()
+    }
+
+    async fn searches(server: &MockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v2/search")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn reabrir_o_plano_nao_repete_as_buscas_no_modrinth() {
+        let server = equivalents_server(0).await;
+        let known = Arc::default();
+        let tree = equivalents_tree("1.20.1");
+        let first = run(&equivalents_check(&server, &known), &tree).await;
+        let found = swaps(&first);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let (path, swap) = found[0];
+        assert_eq!(path, "mods/create.pw.toml");
+        assert_eq!((swap.version_id.as_str(), swap.same_file), ("vC", false));
+        assert_eq!(swap.side, SideChoice::Client);
+        assert_eq!(searches(&server).await, 5);
+
+        let second = run(&equivalents_check(&server, &known), &tree).await;
+        assert_eq!(swaps(&second), found);
+        assert_eq!(
+            searches(&server).await,
+            5,
+            "inclusive as que não acharam nada"
+        );
+
+        // O arquivo e o lado são os do pack de agora, e não os da resposta guardada.
+        let mut moved = tree;
+        let metafile = moved.remove("mods/create.pw.toml").unwrap();
+        let metafile = String::from_utf8(metafile)
+            .unwrap()
+            .replace("side = \"client\"", "side = \"server\"");
+        moved.insert("mods/create-novo.pw.toml".into(), metafile.into_bytes());
+        let third = run(&equivalents_check(&server, &known), &moved).await;
+        let (path, swap) = swaps(&third)[0];
+        assert_eq!(path, "mods/create-novo.pw.toml");
+        assert_eq!(swap.side, SideChoice::Server);
+        assert_eq!(searches(&server).await, 5);
+
+        // Com outro Minecraft a resposta pode ser outra: procura de novo.
+        run(
+            &equivalents_check(&server, &known),
+            &equivalents_tree("1.21.1"),
+        )
+        .await;
+        assert_eq!(searches(&server).await, 10);
+    }
+
+    #[tokio::test]
+    async fn busca_que_falhou_no_modrinth_e_refeita_na_reabertura() {
+        let server = equivalents_server(5).await;
+        let known = Arc::default();
+        let tree = equivalents_tree("1.20.1");
+        let first = run(&equivalents_check(&server, &known), &tree).await;
+        assert!(swaps(&first).is_empty());
+        assert_eq!(searches(&server).await, 5);
+
+        let second = run(&equivalents_check(&server, &known), &tree).await;
+        assert_eq!(swaps(&second).len(), 1, "a falha não vira \"não achou\"");
+        assert_eq!(searches(&server).await, 10);
+    }
+
+    #[test]
+    fn resposta_do_modrinth_vale_trinta_minutos() {
+        let target = PackTarget {
+            minecraft: "1.20.1".into(),
+            game_versions: vec!["1.20.1".into()],
+            loaders: vec![Loader::Fabric],
+        };
+        let known = ModrinthEquivalents::default();
+        let (key, other) = (
+            EquivalentKey::new(40, &target),
+            EquivalentKey::new(41, &target),
+        );
+        let start = Instant::now();
+        known.put(key.clone(), None, start);
+        let almost = start + Duration::from_mins(29);
+        assert!(
+            known
+                .get(&key, almost)
+                .is_some_and(|a| a.equivalent.is_none())
+        );
+        assert!(known.get(&other, almost).is_none());
+        let expired = start + EQUIVALENT_TTL;
+        assert!(known.get(&key, expired).is_none());
+        known.put(other, None, expired);
+        assert_eq!(
+            known.answers.lock().unwrap().len(),
+            1,
+            "a vencida sai da memória"
+        );
     }
 }

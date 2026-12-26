@@ -72,6 +72,8 @@ pub struct AppState {
     pub(crate) java_updates: crate::commands::java::JavaAutoUpdates,
     /// O fechamento do Warden que espera uma gravação terminar.
     pub(crate) quit: crate::commands::quit::QuitHub,
+    /// O que o Modrinth tem no lugar dos mods da CurseForge, para o diálogo Publicar (só memória).
+    pub(crate) modrinth_equivalents: Arc<crate::commands::publish::ModrinthEquivalents>,
     /// Endereços do GitHub num teste (`None`: os oficiais).
     #[cfg(test)]
     pub(crate) github_endpoints: Option<warden_versioning::github::GithubEndpoints>,
@@ -165,6 +167,7 @@ impl AppState {
                 env_migration: std::sync::Mutex::new(env_migration),
                 java_updates,
                 quit: crate::commands::quit::QuitHub::default(),
+                modrinth_equivalents: Arc::default(),
                 #[cfg(test)]
                 github_endpoints: None,
             },
