@@ -7,8 +7,10 @@ import {
   formatLabel,
   idContext,
   insertText,
+  LIVE_PROBLEMS_INTERVAL_MS,
   matchIds,
   problemsFor,
+  problemsInterval,
   reloadTargetPath,
   scriptToolOf,
   toolLabel,
@@ -151,3 +153,15 @@ describe('modelo do editor de scripts', () => {
 function fail(): never {
   throw new Error('contexto esperado');
 }
+
+describe('releitura dos erros dos scripts', () => {
+  it('relê sozinha com o KubeJS 7 no jogo aberto ou com o servidor local pronto', () => {
+    // A resposta de uma recarga pelo console termina antes dos erros que ela ainda vai registrar.
+    expect(problemsInterval(false, 'running', 'ready')).toBe(LIVE_PROBLEMS_INTERVAL_MS);
+    expect(problemsInterval(true, 'running', null)).toBe(LIVE_PROBLEMS_INTERVAL_MS);
+    expect(problemsInterval(false, 'running', null)).toBe(false);
+    expect(problemsInterval(false, 'running', 'starting')).toBe(false);
+    expect(problemsInterval(false, 'bisecting', 'ready')).toBe(false);
+    expect(problemsInterval(true, 'none', null)).toBe(false);
+  });
+});

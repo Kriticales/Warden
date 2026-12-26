@@ -14,15 +14,14 @@ import { useTranslation } from 'react-i18next';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import type { ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
-import { useTestStore } from '../../test/store';
 import type { AddonSaved, EditorAddon, EditorAddonApi } from '../components/ConfigEditor';
 import {
   useGameKey,
+  usePackServer,
   useReloadRoute,
   useScriptIds,
   useScriptProblems,
   useScriptsInfo,
-  useServerPhase,
 } from './api';
 import { scriptExtensions, setErrorLines, setIds } from './extensions';
 import { InstanceSyncNote, useInstanceSync } from './instanceSync';
@@ -30,6 +29,7 @@ import {
   errorLines,
   flattenIds,
   formatLabel,
+  isClientScript,
   problemsFor,
   scriptToolOf,
   snippetsFor,
@@ -79,6 +79,27 @@ function EditorFeed({ api, extensions, lines, options }: FeedProps) {
   return null;
 }
 
+/** "Só o servidor": o que salvar faz em cada origem, já que o jogo não faz parte do teste. */
+function ServerOnlyNote({ origin, path }: { origin: ConfigOrigin; path: string }) {
+  const { t } = useTranslation('scripts');
+  const fromInstance = origin === 'instance';
+  return (
+    <div className="script-note">
+      <Alert
+        kind="info"
+        compact
+        title={fromInstance ? t('soServidor.tituloInstancia') : t('soServidor.titulo')}
+      >
+        {fromInstance
+          ? t('soServidor.textoInstancia')
+          : isClientScript(path)
+            ? t('soServidor.textoCliente')
+            : t('soServidor.texto')}
+      </Alert>
+    </div>
+  );
+}
+
 export function useScriptAddon({
   packId,
   origin,
@@ -95,14 +116,13 @@ export function useScriptAddon({
   const active = kind !== null && tool !== null;
   const ids = useScriptIds(packId, active);
   const web = kind === 'kubejs' && (tool?.major ?? 0) >= 7;
-  const server = useServerPhase(packId);
+  const server = usePackServer(packId);
   const withServer = server !== null;
+  const phase = server?.phase ?? null;
   // "Só o servidor": a instância de teste do jogo não faz parte do teste aberto.
-  const serverOnly = useTestStore(
-    (store) => withServer && store.runs[packId]?.request.serverOnly === true,
-  );
-  const problems = useScriptProblems(packId, active, web, server);
-  const route = useReloadRoute(packId, active ? path : null, server);
+  const serverOnly = server?.serverOnly === true;
+  const problems = useScriptProblems(packId, active, web, phase);
+  const route = useReloadRoute(packId, active ? path : null, phase);
   const game = useGameKey(packId);
   const reload = useReloadAction(packId);
   const sync = useInstanceSync(packId);
@@ -167,6 +187,9 @@ export function useScriptAddon({
           packId={packId}
           snippets={snippetsFor(info.data, kind, path)}
           route={route.data}
+          blocked={
+            serverOnly && origin === 'instance' ? t('barra.instanciaForaDoServidor') : undefined
+          }
           instanceReady={info.data.instanceReady}
           reloading={reload.pending}
           onReload={() => run(path)}
@@ -175,23 +198,23 @@ export function useScriptAddon({
       ),
       notice: () => (
         <>
-          {origin === 'pack' && running ? (
+          {running && serverOnly ? (
+            <ServerOnlyNote origin={origin} path={path} />
+          ) : origin === 'pack' && running ? (
             <div className="script-note">
               <Alert
                 kind="info"
                 compact
                 title={withServer ? t('jogoAberto.tituloServidor') : t('jogoAberto.titulo')}
                 actions={
-                  serverOnly ? undefined : (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        onOpenInInstance(path);
-                      }}
-                    >
-                      {t('jogoAberto.acao')}
-                    </Button>
-                  )
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      onOpenInInstance(path);
+                    }}
+                  >
+                    {t('jogoAberto.acao')}
+                  </Button>
                 }
               >
                 {withServer ? t('jogoAberto.textoServidor') : t('jogoAberto.texto')}

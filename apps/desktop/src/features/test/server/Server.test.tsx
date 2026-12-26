@@ -285,6 +285,7 @@ describe('servidor aberto (SPEC T27 passo 3)', () => {
       port: 25_566,
       startedAtMs: Date.now(),
       readyMs: 14_000,
+      serverOnly: false,
     };
     const { backend, user, row } = await openPack(
       { eulaAcceptedAt: '2026-10-01T17:05:09Z' },
@@ -389,6 +390,7 @@ describe('servidor aberto sem o evento "pronto"', () => {
           port: 25_566,
           startedAtMs: Date.now(),
           readyMs: reads === 1 ? null : 14_000,
+          serverOnly: false,
         };
       },
     });

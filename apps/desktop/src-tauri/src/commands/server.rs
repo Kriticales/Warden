@@ -58,6 +58,8 @@ pub(crate) struct ServerState {
     /// Do início do processo até o "pronto", em ms.
     #[specta(type = Option<specta_typescript::Number>)]
     pub(crate) ready_ms: Option<u64>,
+    /// "Só o servidor": o jogo não abre neste teste, e a instância dele não participa.
+    pub(crate) server_only: bool,
 }
 
 /// Liga o evento `server-state` (na abertura do app).

@@ -316,6 +316,16 @@ impl ServerSessions {
         pack_id: PackId,
         operation: &OperationHandle,
     ) -> Result<ServerGuard, AppError> {
+        self.begin_test(pack_id, operation, false).await
+    }
+
+    /// [`Self::begin`] do "Testar como servidor": `server_only` diz se é "Só o servidor".
+    pub(crate) async fn begin_test(
+        self: &Arc<Self>,
+        pack_id: PackId,
+        operation: &OperationHandle,
+        server_only: bool,
+    ) -> Result<ServerGuard, AppError> {
         operation.ensure_not_cancelled()?;
         let slot = if let Ok(slot) = Arc::clone(&self.slot).try_lock_owned() {
             slot
@@ -334,6 +344,7 @@ impl ServerSessions {
             port: None,
             started_at_ms: now_ms(),
             ready_ms: None,
+            server_only,
         };
         self.emit(&state);
         *self.lock() = Some(Active {

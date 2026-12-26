@@ -133,6 +133,8 @@ interface Options {
   game?: GameState['state'] | null;
   /** O servidor local deste pack. */
   server?: ServerState['phase'];
+  /** O teste aberto é "Só o servidor". */
+  serverOnly?: boolean;
   loader?: string;
   /** `scripts_open_vscode` falha sem o VS Code. */
   noVsCode?: boolean;
@@ -156,7 +158,8 @@ function openScript(search: string, options: Options = {}) {
     handlers: {
       settings_get: () => makeSettings({ configDiffBeforeSave: false }),
       test_game_state: () => (options.game ? makeGame(packId, options.game) : null),
-      server_current: () => (options.server ? makeServer(packId, options.server) : null),
+      server_current: () =>
+        options.server ? makeServer(packId, options.server, options.serverOnly) : null,
       config_tree: (args) => {
         const disk = disks[args.origin as 'pack' | 'instance'];
         return {
@@ -269,8 +272,9 @@ function routeOf({ route }: Options): ReloadRoute | undefined {
   return typeof route === 'function' ? route() : route;
 }
 
-function makeServer(packId: PackId, phase: ServerState['phase']): ServerState {
-  return { packId, phase, port: 25_565, startedAtMs: 1, readyMs: phase === 'ready' ? 2 : null };
+function makeServer(packId: PackId, phase: ServerState['phase'], serverOnly = false): ServerState {
+  const readyMs = phase === 'ready' ? 2 : null;
+  return { packId, phase, port: 25_565, startedAtMs: 1, readyMs, serverOnly };
 }
 
 function copy(): ReloadRoute {
@@ -857,20 +861,47 @@ describe('editor de scripts (T26)', () => {
   });
 
   it('em "Só o servidor", não oferece editar na instância de teste do jogo', async () => {
-    const { row } = openScript(`?arquivo=${RECEITAS}`, { game: 'running', server: 'ready' });
+    openScript(`?arquivo=${RECEITAS}`, { game: 'running', server: 'ready', serverOnly: true });
     await view();
-    await screen.findByRole('button', { name: 'Editar na instância de teste' });
-    act(() => {
-      const { adoptLiveConsole } = useTestStore.getState();
-      adoptLiveConsole(row.id, []);
-      useTestStore.setState(({ runs }) => {
-        const run = runs[row.id];
-        if (!run) throw new Error('teste aberto não encontrado');
-        const request = { ...run.request, mode: 'server' as const, serverOnly: true };
-        return { runs: { ...runs, [row.id]: { ...run, request } } };
-      });
-    });
+    await screen.findByText('O teste deste pack está aberto só com o servidor local.');
+    expect(screen.getByText(/copia o script para a pasta do servidor/)).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Editar na instância de teste' })).toBeNull();
-    expect(screen.getByText('O teste deste pack está aberto com o servidor local.')).toBeDefined();
+  });
+
+  it('em "Só o servidor", o aviso de um script de cliente não promete copiar nem recarregar', async () => {
+    const client = 'kubejs/client_scripts/dicas.js';
+    openScript(`?arquivo=${client}`, {
+      files: { [client]: 'dicas\n' },
+      game: 'running',
+      server: 'ready',
+      serverOnly: true,
+      route: { kind: 'noGame' },
+    });
+    await view(client);
+    await screen.findByText(/O servidor não carrega scripts de cliente/);
+    expect(screen.queryByText(/copia o script/)).toBeNull();
+  });
+
+  it('em "Só o servidor", a origem Instância não recarrega: o servidor usa os scripts do pack', async () => {
+    const user = userEvent.setup();
+    const { backend } = openScript(`?origem=instancia&arquivo=${RECEITAS}`, {
+      game: 'running',
+      server: 'ready',
+      serverOnly: true,
+      instanceFiles: { [RECEITAS]: RECEITAS_TEXT },
+      route: { kind: 'serverConsole', command: 'kubejs reload server_scripts' },
+    });
+    const editor = await view();
+    await screen.findByText('O servidor aberto usa os scripts do pack, não os do teste local.');
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: '// topo\n' } });
+    });
+    const reload = await screen.findByRole('button', { name: 'Recarregar no jogo' });
+    expect(reload.getAttribute('aria-disabled')).toBe('true');
+    const reason = document.getElementById(reload.getAttribute('aria-describedby') ?? '');
+    expect(reason?.textContent).toContain('usa os scripts do pack');
+    expect(screen.queryByRole('button', { name: 'Salvar e recarregar' })).toBeNull();
+    await user.click(reload);
+    expect(backend.callsOf('scripts_reload')).toHaveLength(0);
   });
 });

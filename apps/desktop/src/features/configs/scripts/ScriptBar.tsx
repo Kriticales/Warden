@@ -70,6 +70,8 @@ export interface ScriptActionsProps {
   packId: PackId;
   snippets: readonly Snippet[];
   route: ReloadRoute | undefined;
+  /** Por que não recarregar este arquivo, mesmo com o caminho livre. */
+  blocked: string | undefined;
   instanceReady: boolean;
   reloading: boolean;
   onReload: () => Promise<void>;
@@ -87,6 +89,7 @@ export function ScriptActions({
   packId,
   snippets,
   route,
+  blocked,
   instanceReady,
   reloading,
   onReload,
@@ -103,7 +106,7 @@ export function ScriptActions({
     view.focus();
   };
 
-  const saveAndReload = api.dirty && canReload(route);
+  const saveAndReload = api.dirty && blocked === undefined && canReload(route);
 
   return (
     <>
@@ -146,7 +149,7 @@ export function ScriptActions({
           size="sm"
           icon={RefreshCw}
           loading={reloading}
-          reason={route.kind === 'noGame' ? t('barra.semJogo') : null}
+          reason={blocked ?? (route.kind === 'noGame' ? t('barra.semJogo') : null)}
           onClick={() => {
             void onReload();
           }}

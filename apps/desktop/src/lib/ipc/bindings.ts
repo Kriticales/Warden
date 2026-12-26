@@ -1024,6 +1024,8 @@ export const commands = {
 	startedAtMs: number,
 	/**  Do início do processo até o "pronto", em ms. */
 	readyMs: number | null,
+	/**  "Só o servidor": o jogo não abre neste teste, e a instância dele não participa. */
+	serverOnly: boolean,
 } | null>("server_current"),
 	/**
 	 *  O console do servidor de uma sessão com o jogo e o servidor (a sessão "Só o servidor" tem
@@ -9074,6 +9076,8 @@ export type ServerState = {
 	startedAtMs: number,
 	/**  Do início do processo até o "pronto", em ms. */
 	readyMs: number | null,
+	/**  "Só o servidor": o jogo não abre neste teste, e a instância dele não participa. */
+	serverOnly: boolean,
 };
 
 /**
