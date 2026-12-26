@@ -880,7 +880,7 @@ describe('Mods (T06)', () => {
       ['history', 'O item sai do pack. Dá para voltar atrás pelo Histórico.'],
       [
         'trash',
-        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Se este disco tiver Lixeira e o arquivo couber nela, dá para restaurar por lá.',
       ],
       [
         'addAgain',
@@ -953,7 +953,7 @@ describe('Mods (T06)', () => {
 
       const again = await within(dialog).findByRole('button', { name: 'Remover caseiro.jar' });
       expect(screen.getByRole('alertdialog', { name: 'Remover caseiro.jar?' })).toBe(dialog);
-      await within(dialog).findByText(/Dá para restaurar por lá\./);
+      await within(dialog).findByText(/Se este disco tiver Lixeira .* dá para restaurar por lá\./);
       // A única mensagem é a da Lixeira: o plano foi pedido só para o que sobrou.
       const alerts = within(dialog).getAllByRole('alert');
       expect(alerts).toHaveLength(1);

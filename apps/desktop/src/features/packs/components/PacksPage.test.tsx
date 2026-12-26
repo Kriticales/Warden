@@ -6,7 +6,12 @@ import type { PackRow } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
 import { applyAppAnimations } from '../../../test/css-animations';
 import { ipcError, mockBackend, type Handler } from '../../../test/backend';
-import { makeAppError, makeImportPreview, makePackRow } from '../../../test/factories';
+import {
+  makeAppError,
+  makeHygieneFinding,
+  makeImportPreview,
+  makePackRow,
+} from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 
 /** Backend com uma lista que muda conforme as ações (como o registro real). */
@@ -455,5 +460,34 @@ describe('Meus packs (T02)', () => {
     expect(await screen.findByText('Uma parte da lista de packs não pôde ser lida')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Abrir Vale Sereno' })).toBeDefined();
     expect(screen.queryByText('A lista de packs foi reiniciada')).toBeNull();
+  });
+
+  it('pa-35: Apagar pack avisa que a pasta pode ser apagada de vez se a Lixeira não a receber', async () => {
+    const user = userEvent.setup();
+    packsBackend([makePackRow({ name: 'Vale Sereno' })]);
+    renderApp('/packs');
+    await user.click(await screen.findByRole('button', { name: 'Mais ações para Vale Sereno' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Apagar pack/ }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apagar “Vale Sereno”?' });
+    // Os dois casos da ADR-0081: lugar sem Lixeira e pack grande demais para ela.
+    expect(dialog.textContent).toContain(
+      'Dá para restaurar por lá. Se não houver Lixeira ali (pendrive, pasta de rede) ou o pack não couber nela, a pasta pode ser apagada de vez.',
+    );
+  });
+
+  it('pa-35: Limpar só fala da Lixeira com a condição de o disco ter uma e o arquivo caber', async () => {
+    packsBackend([], {
+      pack_import_preview: () =>
+        makeImportPreview({ hygiene: [makeHygieneFinding({ path: 'config/x.toml.bak' })] }),
+    });
+    renderApp(`/packs?pasta=${encodeURIComponent('D:/Packs/meu-pack-antigo')}`);
+    const safety = await screen.findByText(
+      /^Antes de limpar, o Warden guarda/,
+      {},
+      { timeout: 5000 },
+    );
+    expect(safety.textContent).toContain(
+      'vai para a Lixeira do sistema, se este disco tiver uma e o arquivo couber nela.',
+    );
   });
 });

@@ -175,7 +175,7 @@ export const editor = {
       vaiParaLixeira: 'vai para a Lixeira',
       volta: 'O item sai do pack. Dá para voltar atrás pelo Histórico.',
       voltaLixeira:
-        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Dá para restaurar por lá.',
+        'O item sai do pack. Nenhuma versão salva guarda este arquivo como está agora, então ele vai para a Lixeira do sistema. Se este disco tiver Lixeira e o arquivo couber nela, dá para restaurar por lá.',
       voltaAdicionar:
         'O item sai do pack. Nenhuma versão salva guarda este item como está agora. Para voltar atrás, adicione o item de novo.',
       voltaVarios:
