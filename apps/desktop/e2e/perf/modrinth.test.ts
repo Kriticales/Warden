@@ -15,7 +15,11 @@ describe('Modrinth simulado do pack grande', () => {
 
     const projects = perfModrinthItems('modrinth/v2/projects', [project, version, 'AANobbMI']);
     expect(projects).toEqual([
-      expect.objectContaining({ id: 'Wm000007', project_type: 'mod', icon_url: null }),
+      expect.objectContaining({
+        id: 'Wm000007',
+        project_type: 'mod',
+        icon_url: 'https://127.0.0.1:9/Wm000007.png',
+      }),
     ]);
     const versions = perfModrinthItems('modrinth/v2/versions', [project, version]);
     expect(versions).toEqual([
