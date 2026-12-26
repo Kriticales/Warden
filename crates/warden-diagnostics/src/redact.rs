@@ -841,10 +841,36 @@ fn user_path_spans(text: &str, out: &mut Vec<Span>) {
     }
 }
 
+/// O texto termina num marcador (`<usuário>`): o `>` é dele, não de quem escreveu o texto.
+fn ends_with_marker(text: &str) -> bool {
+    Placeholder::FIXED
+        .iter()
+        .any(|marker| text.ends_with(marker.text()))
+}
+
+/// Tira de `spans` o que cai nos marcadores que o texto já traz. Um trecho que contém um marcador
+/// inteiro (uma senha entre aspas) fica.
+fn keep_markers(text: &str, spans: &mut [Span]) {
+    for marker in Placeholder::FIXED {
+        for (start, marker) in text.match_indices(marker.text()) {
+            let end = start + marker.len();
+            for span in &mut *spans {
+                if (start..end).contains(&span.start) {
+                    span.start = end;
+                } else if span.start < start && span.end > start && span.end <= end {
+                    span.end = start;
+                }
+            }
+        }
+    }
+}
+
 fn unc_server_spans(text: &str, out: &mut Vec<Span>) {
     for captures in UNC_SERVER.captures_iter(text) {
         if let Some(name) = captures.name("name")
             && !name.as_str().eq_ignore_ascii_case(WSL_SERVER)
+            // `C:\\Users\\<usuário>\\AppData`: o caminho começou antes do marcador.
+            && !ends_with_marker(text[..name.start()].trim_end_matches('\\'))
         {
             out.push(Span {
                 start: name.start(),
@@ -1148,6 +1174,11 @@ impl Redactor {
     }
 
     fn redact_as(&self, text: &str, four_numbers: FourNumbers) -> Redacted {
+        apply(text, self.spans(text, four_numbers))
+    }
+
+    /// Os trechos a trocar, na ordem das regras (podem se sobrepor).
+    fn spans(&self, text: &str, four_numbers: FourNumbers) -> Vec<Span> {
         let profile = self.discover(text);
         let mut spans = Vec::new();
 
@@ -1257,33 +1288,18 @@ impl Redactor {
             }
         }
 
-        apply(text, spans)
+        spans
     }
 
     /// Redige um texto que pode já ter saído redigido: os marcadores de texto fixo ficam como
-    /// estão e só o que há entre eles passa pela redação. Com [`Redactor::redact`], um jogador
-    /// chamado `jogador` transformaria `<jogador>` em `<<jogador>>`, com mais uma camada a cada
-    /// vez.
+    /// estão, e as regras olham o texto inteiro, com o que há em volta de cada um. Com
+    /// [`Redactor::redact`], um jogador chamado `jogador` transformaria `<jogador>` em
+    /// `<<jogador>>`, com mais uma camada a cada vez.
     #[must_use]
     pub fn redact_again(&self, text: &str) -> String {
-        // Um nome que só um trecho revela vale para os outros.
-        let redactor = self.learning_from(text);
-        let mut clean = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some((before, marker, after)) = Placeholder::FIXED
-            .iter()
-            .filter_map(|marker| {
-                let (before, after) = rest.split_once(marker.text())?;
-                Some((before, marker.text(), after))
-            })
-            .min_by_key(|(before, ..)| before.len())
-        {
-            clean.push_str(&redactor.redact(before).text);
-            clean.push_str(marker);
-            rest = after;
-        }
-        clean.push_str(&redactor.redact(rest).text);
-        clean
+        let mut spans = self.spans(text, FourNumbers::Address);
+        keep_markers(text, &mut spans);
+        apply(text, spans).text
     }
 }
 
@@ -1603,6 +1619,27 @@ mod tests {
         ] {
             assert_eq!(clean(code, &profile()), code);
         }
+    }
+
+    /// diag-saude-console-redacao-5: depois da primeira redação, o `>` do marcador valia como
+    /// começo de caminho e a pasta seguinte virava `<computador>`.
+    #[test]
+    fn redigir_de_novo_nao_troca_as_pastas_do_caminho() {
+        let redactor = Redactor::new(profile());
+        for same in [
+            r"C:\\Users\\<usuário>\\AppData\\Roaming\\x.jar",
+            r"C:\Users\<usuário>\AppData\Roaming\x.jar",
+            r"\\<computador>\mods\x.jar",
+            r"\\\\<computador>\\mods\\x.jar",
+        ] {
+            assert_eq!(redactor.redact(same).text, same);
+            assert_eq!(redactor.redact_again(same), same);
+        }
+        // Outro caminho de rede no mesmo texto continua sumindo.
+        assert_eq!(
+            redactor.redact_again(r"<usuário>\\AppData\\x em \\srv\share"),
+            r"<usuário>\\AppData\\x em \\<computador>\share"
+        );
     }
 
     /// diag-saude-console-redacao-2: JEI e NeoForge usam versões de quatro números.
