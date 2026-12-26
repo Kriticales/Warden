@@ -169,6 +169,7 @@ async fn diagnose(key: SecretString, original: &Round, slow: &ChatRequest) -> Ve
     let minimal = ChatRequest {
         model: slow.model.clone(),
         messages: vec![Message::user("Responda só: ok")],
+        reasoning_from: 0,
         tools: Vec::new(),
         choice: ToolChoice::Auto,
         response_schema: None,

@@ -6,6 +6,9 @@
 //!   **intacta**: a API recusa bloco de raciocínio alterado e invalida os que vêm depois de
 //!   qualquer mudança no começo da conversa, inclusive em `system` e `tools`. Por isso `system`
 //!   e `tools` ficam fixos por conversa e o histórico só cresce.
+//! - Uma atualização do Warden pode mudar `system` e `tools` no meio de uma conversa. O raciocínio
+//!   de antes dela sai do pedido ([`ChatRequest::reasoning_from`]); o texto e as chamadas ficam. A
+//!   API aceita o histórico sem os blocos mais antigos, nunca com um buraco no meio.
 //! - Resultados: um bloco `tool_result` por chamada, com o `tool_use_id`, todos numa mensagem do
 //!   usuário logo depois das chamadas (o texto que vem em seguida entra na mesma mensagem, depois
 //!   dos resultados).
@@ -75,12 +78,37 @@ pub fn message(message: &Message) -> Option<Value> {
     }
 }
 
+/// Tira os blocos de raciocínio de uma mensagem da API (`None`: não sobrou nada).
+fn without_reasoning(mut message: Value) -> Option<Value> {
+    if let Some(blocks) = message["content"].as_array_mut() {
+        blocks.retain(|block| {
+            !matches!(
+                block.get("type").and_then(Value::as_str),
+                Some("thinking" | "redacted_thinking")
+            )
+        });
+        if blocks.is_empty() {
+            return None;
+        }
+    }
+    Some(message)
+}
+
 /// As mensagens da API, com as mensagens seguidas do mesmo papel juntas numa só (os resultados
-/// de ferramenta e o texto do usuário que vem depois deles).
+/// de ferramenta e o texto do usuário que vem depois deles). As anteriores a `reasoning_from` vão
+/// sem o raciocínio.
 #[must_use]
-pub fn messages(all: &[Message]) -> Vec<Value> {
+pub fn messages(all: &[Message], reasoning_from: usize) -> Vec<Value> {
     let mut merged: Vec<Value> = Vec::new();
-    for next in all.iter().filter_map(message) {
+    let translated = all.iter().enumerate().filter_map(|(index, item)| {
+        let translated = message(item)?;
+        if item.role == Role::Assistant && index < reasoning_from {
+            without_reasoning(translated)
+        } else {
+            Some(translated)
+        }
+    });
+    for next in translated {
         if let Some(last) = merged.last_mut()
             && last["role"] == next["role"]
             && let (Some(blocks), Some(more)) =
@@ -133,7 +161,7 @@ fn prompt(request: &ChatRequest) -> Value {
         .collect();
     let mut body = json!({
         "model": request.model,
-        "messages": messages(&request.messages),
+        "messages": messages(&request.messages, request.reasoning_from),
     });
     if !system.is_empty() {
         body["system"] = json!(system);
@@ -269,6 +297,7 @@ mod tests {
                 Message::system("instruções"),
                 Message::user("Por que travou?"),
             ],
+            reasoning_from: 0,
             tools: vec![ToolDecl {
                 name: "list_mods".into(),
                 description: "Lista os mods.".into(),
@@ -324,24 +353,27 @@ mod tests {
 
     #[test]
     fn resultados_e_texto_seguinte_numa_mensagem_so() {
-        let messages = super::messages(&[
-            Message::user("1"),
-            Message::assistant(
-                String::new(),
-                vec![ToolCall {
+        let messages = super::messages(
+            &[
+                Message::user("1"),
+                Message::assistant(
+                    String::new(),
+                    vec![ToolCall {
+                        id: Some("toolu_1".into()),
+                        name: "list_mods".into(),
+                        args: json!({}),
+                    }],
+                    None,
+                ),
+                Message::tool_results(vec![ToolResult {
                     id: Some("toolu_1".into()),
                     name: "list_mods".into(),
-                    args: json!({}),
-                }],
-                None,
-            ),
-            Message::tool_results(vec![ToolResult {
-                id: Some("toolu_1".into()),
-                name: "list_mods".into(),
-                content: json!({ "itens": [] }),
-            }]),
-            Message::user("2"),
-        ]);
+                    content: json!({ "itens": [] }),
+                }]),
+                Message::user("2"),
+            ],
+            0,
+        );
         assert_eq!(messages.len(), 3);
         assert_eq!(
             messages[2]["content"],
@@ -379,6 +411,14 @@ mod tests {
             message(&parsed.message),
             Some(json!({ "role": "assistant", "content": content })),
             "o content volta como veio"
+        );
+
+        // Antes de `reasoning_from`, só o raciocínio sai.
+        let all = [Message::user("1"), parsed.message];
+        assert_eq!(messages(&all, 1)[1]["content"], content);
+        assert_eq!(
+            messages(&all, 2)[1]["content"],
+            json!([content[1], content[2]])
         );
     }
 

@@ -239,6 +239,7 @@ mod tests {
                 Message::system("instruções"),
                 Message::user("Por que travou?"),
             ],
+            reasoning_from: 0,
             tools: vec![ToolDecl {
                 name: "list_mods".into(),
                 description: "Lista os mods.".into(),

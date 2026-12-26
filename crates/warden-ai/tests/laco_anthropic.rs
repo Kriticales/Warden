@@ -6,9 +6,9 @@
 //! e o Opus 5.5 nos pontos que importam:
 //! - exige a chave no cabeçalho `x-api-key` (401 sem ela), nunca na URL, e o `anthropic-version`;
 //! - recusa a escolha forçada (`tool_choice` `any` ou `tool`) com o 400 da API real;
-//! - cada mensagem do assistente tem de ser **idêntica** a uma resposta que ele mandou (bloco de
-//!   raciocínio alterado dá 400 de assinatura inválida), e `system` e `tools` não podem mudar
-//!   depois que há raciocínio no histórico (a API invalida os blocos);
+//! - cada mensagem do assistente tem de ser **idêntica** a uma resposta que ele mandou, ou a mesma
+//!   sem nenhum bloco de raciocínio (bloco alterado dá 400 de assinatura inválida); cada bloco só
+//!   vale com o `system` e as `tools` com que nasceu, e só os mais antigos podem faltar;
 //! - depois de um `tool_use` vem uma mensagem do usuário que começa com um `tool_result` para
 //!   cada `id`; os papéis se alternam;
 //! - a reserva pede `output_config.format` com objetos fechados.
@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use support::{ValeSombrio, simple_answer};
-use warden_ai::conversation::{AnswerVia, Conversation};
+use warden_ai::conversation::{AnswerVia, Conversation, ConversationStore};
 use warden_ai::engine::{Engine, Limits, LiveStatus, Observer};
 use warden_ai::evidence::ClaimStatus;
 use warden_ai::providers::anthropic::AnthropicClient;
@@ -48,11 +48,16 @@ struct Out {
 
 type Script = Box<dyn Fn(usize, &Value) -> Out + Send + Sync>;
 
+/// Uma resposta que o simulado mandou.
+struct Emitted {
+    message: Value,
+    /// `system` e `tools` do pedido que a gerou (o prefixo a que o raciocínio fica preso).
+    prefix: (Value, Value),
+}
+
 #[derive(Default)]
 struct State {
-    emitted: Vec<Value>,
-    /// `system` e `tools` do primeiro pedido (o prefixo a que o raciocínio fica preso).
-    prefix: Option<(Value, Value)>,
+    emitted: Vec<Emitted>,
     raw: Vec<String>,
     requests: Vec<Value>,
     count_tokens: Vec<Value>,
@@ -180,10 +185,7 @@ impl Respond for Responder {
         if request.url.path() != "/v1/messages" {
             return error(404, "not_found_error", "Not found");
         }
-        let State {
-            emitted, prefix, ..
-        } = &mut *state;
-        if let Err(message) = validate(&body, emitted, prefix) {
+        if let Err(message) = validate(&body, &state.emitted) {
             state.refusals.push(message.clone());
             return error(400, "invalid_request_error", &message);
         }
@@ -197,11 +199,10 @@ impl Respond for Responder {
         if out.status == 200
             && let Some(content) = out.body.get("content")
         {
-            self.state
-                .lock()
-                .unwrap()
-                .emitted
-                .push(json!({ "role": "assistant", "content": content }));
+            self.state.lock().unwrap().emitted.push(Emitted {
+                message: json!({ "role": "assistant", "content": content }),
+                prefix: prefix_of(&body),
+            });
         }
         let mut template = ResponseTemplate::new(out.status).set_body_json(out.body);
         if let Some(seconds) = out.retry_after {
@@ -223,12 +224,31 @@ fn all_closed(schema: &Value) -> bool {
     }
 }
 
+/// O `system` e as `tools` de um pedido.
+fn prefix_of(request: &Value) -> (Value, Value) {
+    (request["system"].clone(), request["tools"].clone())
+}
+
+fn is_thinking(block: &Value) -> bool {
+    block["type"] == "thinking" || block["type"] == "redacted_thinking"
+}
+
+fn has_thinking(message: &Value) -> bool {
+    message["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().any(is_thinking))
+}
+
+fn without_thinking(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(blocks) = message["content"].as_array_mut() {
+        blocks.retain(|block| !is_thinking(block));
+    }
+    message
+}
+
 /// As regras da API Messages com o Sonnet 5.5 e o Opus 5.5 (10/2026).
-fn validate(
-    request: &Value,
-    emitted: &[Value],
-    prefix: &mut Option<(Value, Value)>,
-) -> Result<(), String> {
+fn validate(request: &Value, emitted: &[Emitted]) -> Result<(), String> {
     let choice = request.pointer("/tool_choice/type").and_then(Value::as_str);
     if matches!(choice, Some("any" | "tool")) {
         return Err(
@@ -247,23 +267,8 @@ fn validate(
         .get("messages")
         .and_then(Value::as_array)
         .ok_or("messages: Field required")?;
-    let current = (
-        request.get("system").cloned().unwrap_or(Value::Null),
-        request.get("tools").cloned().unwrap_or(Value::Null),
-    );
-    let has_thinking = messages.iter().any(|m| {
-        m["role"] == "assistant"
-            && m["content"]
-                .as_array()
-                .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "thinking"))
-    });
-    match prefix {
-        Some(first) if has_thinking && *first != current => {
-            return Err("messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.".into());
-        }
-        None => *prefix = Some(current),
-        _ => {}
-    }
+    let current = prefix_of(request);
+    let mut kept_thinking = false;
     for (i, message) in messages.iter().enumerate() {
         let role = message["role"].as_str().unwrap_or("");
         let expected = if i % 2 == 0 { "user" } else { "assistant" };
@@ -275,10 +280,28 @@ fn validate(
         if role != "assistant" {
             continue;
         }
-        if !emitted.contains(message) {
-            return Err(format!(
-                "messages.{i}.content.0: Invalid `signature` in `thinking` block"
-            ));
+        let invalid = format!("messages.{i}.content.0: Invalid `signature` in `thinking` block");
+        if has_thinking(message) {
+            let Some(original) = emitted.iter().find(|sent| sent.message == *message) else {
+                return Err(invalid);
+            };
+            if original.prefix != current {
+                return Err(format!(
+                    "{invalid}. The block is bound to a different conversation."
+                ));
+            }
+            kept_thinking = true;
+        } else {
+            let Some(original) = emitted
+                .iter()
+                .find(|sent| without_thinking(&sent.message) == *message)
+            else {
+                return Err(invalid);
+            };
+            // Só pode faltar o raciocínio mais antigo: um buraco no meio invalida o que vem depois.
+            if kept_thinking && has_thinking(&original.message) {
+                return Err(invalid);
+            }
         }
         let ids: Vec<&Value> = message["content"]
             .as_array()
@@ -624,9 +647,11 @@ async fn segundo_turno_reenvia_o_raciocinio_intacto() {
         setup.claude.refusals()
     );
     let requests = setup.claude.requests();
-    let emitted = setup.claude.state.lock().unwrap().emitted.clone();
+    let emitted = setup.claude.state.lock().unwrap().emitted[0]
+        .message
+        .clone();
     let messages = requests[3]["messages"].as_array().unwrap();
-    assert_eq!(messages[1], emitted[0], "o bloco de raciocínio volta igual");
+    assert_eq!(messages[1], emitted, "o bloco de raciocínio volta igual");
     assert_eq!(messages[1]["content"][0]["type"], "thinking");
     // A 2.ª pergunta entra depois do "ok" da responder, na mesma mensagem.
     let second = requests[2]["messages"].as_array().unwrap();
@@ -644,13 +669,16 @@ async fn simulado_recusa_raciocinio_alterado_escolha_forcada_e_prefixo_mudado() 
     ]});
     let result = json!({ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "{}" }] });
     let request = |messages: Vec<Value>| json!({ "max_tokens": 10, "system": [], "tools": [], "messages": messages });
-    let emitted = vec![assistant.clone()];
-    let mut prefix = None;
+    let mut second = assistant.clone();
+    second["content"][0]["signature"] = json!("SEVMTE8tV09STEQ=");
+    let emitted = [&assistant, &second].map(|message| Emitted {
+        message: message.clone(),
+        prefix: (json!([]), json!([])),
+    });
     assert!(
         validate(
             &request(vec![user.clone(), assistant.clone(), result.clone()]),
-            &emitted,
-            &mut prefix
+            &emitted
         )
         .is_ok()
     );
@@ -660,26 +688,26 @@ async fn simulado_recusa_raciocinio_alterado_escolha_forcada_e_prefixo_mudado() 
     let refused = validate(
         &request(vec![user.clone(), altered, result.clone()]),
         &emitted,
-        &mut prefix,
     );
     assert!(refused.unwrap_err().contains("Invalid `signature`"));
-    // Bloco de raciocínio tirado.
-    let mut stripped = assistant.clone();
-    stripped["content"].as_array_mut().unwrap().remove(0);
-    assert!(
-        validate(
-            &request(vec![user.clone(), stripped, result.clone()]),
-            &emitted,
-            &mut prefix
-        )
-        .is_err()
-    );
+    // Raciocínio tirado: só o mais antigo pode faltar, sem buraco no meio.
+    let stripped = without_thinking(&assistant);
+    let mut history = vec![
+        user.clone(),
+        stripped.clone(),
+        result.clone(),
+        second,
+        result.clone(),
+    ];
+    assert!(validate(&request(history.clone()), &emitted).is_ok());
+    history[1] = assistant.clone();
+    history[3] = stripped.clone();
+    assert!(validate(&request(history), &emitted).is_err());
     // Sem o resultado logo depois.
     assert!(
         validate(
             &request(vec![user.clone(), assistant.clone(), user.clone()]),
-            &emitted,
-            &mut prefix
+            &emitted
         )
         .is_err()
     );
@@ -687,18 +715,21 @@ async fn simulado_recusa_raciocinio_alterado_escolha_forcada_e_prefixo_mudado() 
     let mut forced = request(vec![user.clone()]);
     forced["tool_choice"] = json!({ "type": "any" });
     assert!(
-        validate(&forced, &emitted, &mut prefix)
+        validate(&forced, &emitted)
             .unwrap_err()
             .contains("not supported")
     );
     // `tools` mudou com raciocínio no histórico.
-    let mut changed = request(vec![user, assistant, result]);
+    let mut changed = request(vec![user.clone(), assistant, result.clone()]);
     changed["tools"] = json!([{ "name": "outra" }]);
     assert!(
-        validate(&changed, &emitted, &mut prefix)
+        validate(&changed, &emitted)
             .unwrap_err()
             .contains("different conversation")
     );
+    // Sem o raciocínio, o mesmo pedido passa.
+    changed["messages"] = json!([user, stripped, result]);
+    assert!(validate(&changed, &emitted).is_ok());
 }
 
 #[tokio::test]
@@ -1005,4 +1036,117 @@ async fn cada_pergunta_usa_o_modelo_e_o_limite_do_seu_modo() {
         conv.model, "claude-sonnet-5-5",
         "o modelo da conversa não muda"
     );
+}
+
+/// As mensagens da IA de um pedido, na ordem.
+fn assistant_messages(request: &Value) -> Vec<&Value> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .collect()
+}
+
+/// A conversa como o app a reabre: gravada e lida do disco. `legacy`: gravada por uma versão que
+/// ainda não guardava com que instruções e ferramentas ela seguia.
+fn reopened(conversation: &Conversation, legacy: bool) -> Conversation {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConversationStore::new(dir.path().to_path_buf());
+    store.save(conversation).unwrap();
+    if legacy {
+        let file = dir.path().join(format!("{}.json", conversation.id));
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("prefixHash");
+        fields.remove("prefixFrom");
+        std::fs::write(&file, saved.to_string()).unwrap();
+    }
+    store.load(&conversation.id).unwrap()
+}
+
+/// Uma consulta e a resposta, em cada pergunta.
+fn one_query_per_question() -> Script {
+    Box::new(|n, _| {
+        if n % 2 == 0 {
+            calls(&[("get_findings", json!({}))])
+        } else {
+            respond(&simple_answer())
+        }
+    })
+}
+
+#[tokio::test]
+async fn conversa_continua_depois_de_uma_atualizacao_que_muda_as_ferramentas() {
+    for legacy in [false, true] {
+        let mut setup = Setup::new(one_query_per_question()).await;
+        let mut conv = conversation();
+        setup.engine().ask(&mut conv, "1".into()).await.unwrap();
+        conv = reopened(&conv, legacy);
+        let before = conv.messages.clone();
+
+        // A versão nova do Warden declara mais ferramentas.
+        setup.registry = ToolRegistry::new().with_extra(support::external_tools());
+        setup.engine().ask(&mut conv, "2".into()).await.unwrap();
+        conv = reopened(&conv, false);
+        setup.engine().ask(&mut conv, "3".into()).await.unwrap();
+        assert!(
+            setup.claude.refusals().is_empty(),
+            "{:?}",
+            setup.claude.refusals()
+        );
+        assert!(conv.turns.iter().all(|turn| turn.answer.is_some()));
+
+        let requests = setup.claude.requests();
+        assert_eq!(requests.len(), 6);
+        assert_ne!(requests[1]["tools"], requests[2]["tools"]);
+        // O raciocínio da versão antiga não vai mais; o de depois da atualização, sim.
+        for (request, kept) in requests[2..].iter().zip([0, 1, 2, 3]) {
+            let sent = assistant_messages(request);
+            assert_eq!(sent.len(), 2 + kept);
+            assert!(!sent[..2].iter().any(|message| has_thinking(message)));
+            assert!(sent[2..].iter().all(|message| has_thinking(message)));
+        }
+        // O histórico limpo sai sempre igual, e o gravado continua como a API mandou.
+        for pair in requests[2..].windows(2) {
+            let (older, newer) = (&pair[0]["messages"], &pair[1]["messages"]);
+            let older = older.as_array().unwrap();
+            assert_eq!(older[..], newer.as_array().unwrap()[..older.len()]);
+        }
+        assert_eq!(conv.messages[..before.len()], before[..]);
+    }
+}
+
+#[tokio::test]
+async fn atualizacao_no_meio_de_uma_pergunta_pendente() {
+    let mut setup = Setup::new(Box::new(|n, _| match n {
+        0 => calls(&[("get_findings", json!({}))]),
+        1 => api_error(400, "invalid_request_error", "Recusado.", None),
+        _ => respond(&simple_answer()),
+    }))
+    .await;
+    let mut conv = conversation();
+    setup.engine().ask(&mut conv, "1".into()).await.unwrap_err();
+    conv = reopened(&conv, false);
+
+    setup.registry = ToolRegistry::new().with_extra(support::external_tools());
+    setup.engine().run(&mut conv).await.unwrap();
+    assert!(conv.turns[0].answer.is_some());
+    let requests = setup.claude.requests();
+    let sent = assistant_messages(&requests[2]);
+    assert_eq!(sent.len(), 1);
+    assert!(!has_thinking(sent[0]));
+}
+
+#[tokio::test]
+async fn sem_mudanca_de_ferramentas_o_raciocinio_continua_indo() {
+    let setup = Setup::new(one_query_per_question()).await;
+    let mut conv = conversation();
+    setup.engine().ask(&mut conv, "1".into()).await.unwrap();
+    conv = reopened(&conv, false);
+    setup.engine().ask(&mut conv, "2".into()).await.unwrap();
+    let requests = setup.claude.requests();
+    let sent = assistant_messages(&requests[3]);
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|message| has_thinking(message)));
 }

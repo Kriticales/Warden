@@ -21,7 +21,7 @@ use warden_core::atomic_write_private;
 
 use crate::error::{Error, Result};
 use crate::evidence::CheckedAnswer;
-use crate::providers::{AiProvider, Message, SearchMode, gemini};
+use crate::providers::{AiProvider, Message, Role, SearchMode, gemini};
 use crate::tools::{AiPermissions, ToolItem};
 
 /// Versão do formato do arquivo (1: D-04, só Gemini; 2: vários provedores, D-15).
@@ -383,6 +383,15 @@ pub struct Conversation {
     pub initial_tokens: Option<u64>,
     /// O histórico no formato comum (sem a mensagem de sistema, que vai em cada pedido).
     pub messages: Vec<Message>,
+    /// SHA-256 das instruções e das ferramentas com que a conversa segue (`None`: conversa nova, ou
+    /// gravada antes deste campo). Mudam quando o Warden é atualizado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_hash: Option<String>,
+    /// A posição em [`Self::messages`] a partir da qual [`Self::prefix_hash`] vale. O raciocínio
+    /// das mensagens anteriores é de outra versão e não volta para a Anthropic; o gravado não muda
+    /// (ADR-0060, complemento de 26/12/2026).
+    #[serde(default)]
+    pub prefix_from: usize,
     /// O corpo exato de cada requisição respondida (repetições iguais seguidas ficam uma vez).
     #[serde(default)]
     pub rounds: Vec<SentRound>,
@@ -412,6 +421,21 @@ impl Conversation {
             at_ms,
             body: body.to_owned(),
         });
+    }
+
+    /// Anota com que instruções e ferramentas (o resumo `hash`) a conversa segue daqui em diante.
+    /// Se mudaram, o raciocínio que já está no histórico deixa de valer. Numa conversa sem o
+    /// resumo não dá para saber, e vale como mudado.
+    pub fn bind_prefix(&mut self, hash: String) {
+        if self.prefix_hash.as_ref() == Some(&hash) {
+            return;
+        }
+        let answered = self
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Assistant);
+        self.prefix_from = if answered { self.messages.len() } else { 0 };
+        self.prefix_hash = Some(hash);
     }
 }
 
@@ -636,6 +660,8 @@ pub fn new_conversation(
         pack,
         initial_tokens: None,
         messages: Vec::new(),
+        prefix_hash: None,
+        prefix_from: 0,
         rounds: Vec::new(),
         sent: Vec::new(),
         turns: Vec::new(),

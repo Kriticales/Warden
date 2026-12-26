@@ -7,7 +7,7 @@
 //!   ferramenta ([`ToolResult`], todos os de uma rodada numa mensagem). O campo [`Opaque`] guarda
 //!   o que o provedor exige receber de volta igual (o `content` inteiro do Gemini, com as
 //!   *thought signatures*; os blocos de raciocínio da Anthropic): o tradutor do mesmo provedor o
-//!   reenvia sem tocar.
+//!   reenvia sem tocar (salvo o raciocínio antes de [`ChatRequest::reasoning_from`]).
 //! - [`ChatRequest`]: modelo, mensagens, ferramentas ([`ToolDecl`]), a escolha de ferramenta
 //!   ([`ToolChoice`]) e, na reserva, o esquema da resposta em JSON.
 //! - [`ChatResponse`]: a mensagem do assistente, o motivo de parada, o uso de tokens e o corpo
@@ -189,7 +189,11 @@ pub struct ChatRequest {
     pub model: String,
     /// As mensagens, a de sistema primeiro.
     pub messages: Vec<Message>,
-    /// As ferramentas declaradas (fixas por conversa).
+    /// A posição em [`Self::messages`] a partir da qual o raciocínio guardado no campo opaco vale:
+    /// o das mensagens anteriores nasceu com outras instruções ou ferramentas, e o provedor que o
+    /// prende a elas (a Anthropic) não o recebe de volta. Zero: vale todo.
+    pub reasoning_from: usize,
+    /// As ferramentas declaradas (mudam só quando o Warden é atualizado).
     pub tools: Vec<ToolDecl>,
     /// A escolha de ferramenta.
     pub choice: ToolChoice,

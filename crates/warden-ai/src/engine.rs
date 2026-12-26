@@ -5,6 +5,9 @@
 //! - O histórico inteiro vai em cada requisição; o campo opaco de cada resposta (no Gemini, o
 //!   `content` inteiro, com as *thought signatures*) é guardado e reenviado **intacto**
 //!   (CA-T14-14).
+//! - Quando o Warden é atualizado, as instruções e as ferramentas podem mudar no meio de uma
+//!   conversa: a conversa guarda a partir de que mensagem valem as atuais
+//!   ([`Conversation::bind_prefix`]), para o provedor que prende o raciocínio a elas.
 //! - Declarações fixas por conversa; entre as rodadas muda só a lista de nomes permitidos
 //!   ([`ToolRegistry::allowed`], [`ToolChoice::Required`]).
 //! - Todos os resultados de uma rodada numa só mensagem, cada um com o `id` da chamada.
@@ -36,6 +39,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use warden_core::{CancellationToken, DomainCode, DomainError};
 use warden_http::Timer;
 
@@ -224,8 +228,22 @@ enum Sent {
 }
 
 impl Engine<'_> {
-    /// O pedido com o histórico dado, como ele sai agora.
-    fn request(&self, model: &str, messages: &[Message], mode: Mode) -> ChatRequest {
+    /// O SHA-256 do que vai antes do histórico em todo pedido: as instruções e as ferramentas.
+    fn prefix_hash(&self) -> Result<String> {
+        let prefix = serde_json::to_vec(&(SYSTEM_PROMPT, self.registry.declarations()))
+            .map_err(|error| Error::Internal(format!("resumir as ferramentas: {error}")))?;
+        Ok(format!("{:x}", Sha256::digest(prefix)))
+    }
+
+    /// O pedido com o histórico dado, como ele sai agora. O raciocínio vale a partir de
+    /// `prefix_from` ([`Conversation::prefix_from`]).
+    fn request(
+        &self,
+        model: &str,
+        messages: &[Message],
+        prefix_from: usize,
+        mode: Mode,
+    ) -> ChatRequest {
         let (choice, response_schema) = match mode {
             Mode::Tools { opened } => (
                 ToolChoice::Required(
@@ -241,10 +259,12 @@ impl Engine<'_> {
         };
         let mut all = Vec::with_capacity(messages.len() + 1);
         all.push(Message::system(SYSTEM_PROMPT));
+        let reasoning_from = all.len() + prefix_from;
         all.extend(messages.iter().cloned());
         ChatRequest {
             model: model.to_owned(),
             messages: all,
+            reasoning_from,
             tools: self.registry.declarations(),
             choice,
             response_schema,
@@ -252,9 +272,10 @@ impl Engine<'_> {
     }
 
     /// O tamanho do pedido inteiro como ele sairia agora (sistema, ferramentas e conversa),
-    /// contado pelo provedor (`None`: o provedor não conta).
+    /// contado pelo provedor (`None`: o provedor não conta). Só para uma conversa ainda sem
+    /// respostas: conta o raciocínio do histórico como válido.
     pub async fn count_tokens(&self, model: &str, messages: &[Message]) -> Result<Option<u64>> {
-        let request = self.request(model, messages, Mode::Tools { opened: false });
+        let request = self.request(model, messages, 0, Mode::Tools { opened: false });
         self.provider
             .count_tokens(&request, &self.cancel)
             .await
@@ -274,7 +295,13 @@ impl Engine<'_> {
         if let Some(turn) = conversation.turns.last_mut() {
             turn.failure = None;
         }
-        let result = self.run_turn(conversation).await;
+        let result = match self.prefix_hash() {
+            Ok(hash) => {
+                conversation.bind_prefix(hash);
+                self.run_turn(conversation).await
+            }
+            Err(error) => Err(error),
+        };
         if let Err(error) = &result {
             if let Some(turn) = conversation.turns.last_mut() {
                 turn.failure = Some(failure_of(error));
@@ -379,7 +406,12 @@ impl Engine<'_> {
                     opened: self.opened(conversation),
                 }
             };
-            let request = self.request(&model, &conversation.messages, mode);
+            let request = self.request(
+                &model,
+                &conversation.messages,
+                conversation.prefix_from,
+                mode,
+            );
             let sent = match self.send(conversation, &request, started).await {
                 Ok(sent) => sent,
                 Err(error) => {

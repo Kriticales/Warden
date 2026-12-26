@@ -810,6 +810,7 @@ async fn modelos_pela_regra_e_testador_da_chave() {
                 &warden_ai::providers::ChatRequest {
                     model: "gpt-6-luna".into(),
                     messages: vec![],
+                    reasoning_from: 0,
                     tools: vec![],
                     choice: warden_ai::providers::ToolChoice::Auto,
                     response_schema: None,
