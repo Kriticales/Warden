@@ -75,6 +75,8 @@ pub struct CaptureView {
     pub needs_review: bool,
     /// Quantos arquivos o jogo só reformatou.
     pub reformatted: u32,
+    /// Arquivos que não puderam ser lidos quando o jogo fechou e ficaram fora de `files`.
+    pub unreadable: Vec<String>,
     /// As mudanças.
     pub files: Vec<CaptureFileView>,
 }
@@ -124,6 +126,7 @@ pub fn capture_view(dirs: &InstanceDirs, pack_root: &Path) -> Result<Option<Capt
         status: capture.status,
         needs_review: capture.needs_review(),
         reformatted: capture.reformatted,
+        unreadable: capture.unreadable,
         files,
     }))
 }

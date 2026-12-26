@@ -1472,3 +1472,102 @@ async fn mesmo_destino_com_o_mesmo_conteudo_conta_uma_vez() {
         BTreeMap::from([("defaultconfigs/x.toml".to_owned(), b"a = 1\n".to_vec())])
     );
 }
+
+/// pa-25: um arquivo que nem dá para ler quando o jogo fecha não faz a lista se perder: fica de
+/// fora, com o caminho anotado, e "Descartar" não mexe nele.
+#[tokio::test]
+async fn arquivo_ilegivel_fica_de_fora_e_o_resto_da_lista_aparece() {
+    const JAR: &str = "mods/preso.jar";
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(STUCK, FORGE.replace("64", "128").as_bytes());
+    // Os que não são texto são lidos por outro caminho (só o SHA-256).
+    lab.play_write(JAR, b"jar");
+    lab.play_write(
+        "config/sodium-options.json",
+        SODIUM.replace("DEFAULT", "FANCY").as_bytes(),
+    );
+    let (Some(config), Some(jar)) = (
+        Stuck::unreadable(&lab.game(STUCK)),
+        Stuck::unreadable(&lab.game(JAR)),
+    ) else {
+        return;
+    };
+    let capture = lab.capture();
+    assert_eq!(
+        paths(&capture),
+        [("config/sodium-options.json", CaptureGroup::PackConfig)]
+    );
+    assert_eq!(capture.unreadable, [STUCK, JAR]);
+    assert_eq!(
+        load_capture(&lab.instance.state_dir).unwrap().as_ref(),
+        Some(&capture)
+    );
+    let view = capture_view(&lab.instance, &lab.pack).unwrap().unwrap();
+    assert_eq!(view.unreadable, [STUCK, JAR]);
+    drop((config, jar));
+    let restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    assert_eq!(restored, ["config/sodium-options.json"]);
+    assert!(lab.game(STUCK).is_file());
+    // O que ficou é protegido: a próxima cópia do pack pergunta antes de substituí-lo.
+    assert!(lab.materialize_needs_review().await);
+}
+
+/// pa-25: uma config pessoal (ADR-0067) nunca aparece na captura, nem como arquivo que não pôde
+/// ser lido.
+#[tokio::test]
+async fn config_pessoal_ilegivel_nao_e_anunciada() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write("options.txt", b"renderDistance:20\n");
+    let Some(stuck) = Stuck::unreadable(&lab.game("options.txt")) else {
+        return;
+    };
+    let personal = BTreeSet::from(["options.txt".to_owned()]);
+    let outcome = capture_after_exit_with(&lab.instance, &lab.pack, "sessao-1", &personal)
+        .unwrap()
+        .unwrap();
+    drop(stuck);
+    assert!(outcome.capture.files.is_empty());
+    assert!(outcome.capture.unreadable.is_empty());
+}
+
+/// pa-25: "Trazer" também não mexe no arquivo que não pôde ser lido, nem quando grava no pack um
+/// arquivo de mesmo nome (a config de um mundo, que vai para `defaultconfigs/`).
+#[tokio::test]
+async fn trazer_nao_apaga_o_arquivo_que_nao_pode_ser_lido() {
+    const WORLD: &str = "saves/Mundo/serverconfig/x.toml";
+    const TARGET: &str = "defaultconfigs/x.toml";
+    let pack = base_pack();
+    let lab = Lab::new(&pack).await;
+    lab.baseline();
+    lab.play_write(WORLD, b"a = 1\n");
+    lab.play_write(TARGET, b"a = 2\n");
+    let Some(stuck) = Stuck::unreadable(&lab.game(TARGET)) else {
+        return;
+    };
+    lab.capture();
+    drop(stuck);
+    let plan = plan_apply(&lab.instance, &lab.pack, &take_all(&lab, &[WORLD])).unwrap();
+    lab.write_plan(&pack, &plan);
+    let restored = finish_apply(&lab.instance, &lab.pack, "sessao-1", &plan).unwrap();
+    assert!(restored.is_empty(), "{restored:?}");
+    assert_eq!(fs::read(lab.game(TARGET)).unwrap(), b"a = 2\n");
+}
+
+/// pa-25: a captura gravada pela 1.1.3, sem a lista de ilegíveis, continua abrindo.
+#[tokio::test]
+async fn captura_gravada_sem_a_lista_de_ilegiveis_ainda_abre() {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write("kubejs/server_scripts/receitas.js", b"// mudou\n");
+    let capture = lab.capture();
+    let file = lab.instance.state_dir.join("baseline/capture.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("unreadable").is_some());
+    fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(
+        load_capture(&lab.instance.state_dir).unwrap(),
+        Some(capture)
+    );
+}

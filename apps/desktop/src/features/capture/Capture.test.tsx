@@ -1067,3 +1067,50 @@ describe('aviso do cabeçalho e testar de novo (T15 "Ações")', () => {
     ).toBeNull();
   });
 });
+
+describe('arquivo que não pôde ser lido quando o jogo fechou (pa-25)', () => {
+  it('avisa quais ficaram de fora, com o resto da lista na tela', async () => {
+    const { url } = setup(() =>
+      makeCapture({
+        unreadable: ['config/a.toml', 'config/b.toml', 'config/c.toml', 'mods/d.jar', 'mods/e.jar'],
+      }),
+    );
+    const block = await openResult(url);
+    expect(within(block).getByText(/^Durante o teste, 6 arquivos mudaram/)).toBeDefined();
+    expect(
+      screen.getByText(
+        /^5 arquivos podem ter mudado, mas não puderam ser lidos quando o jogo fechou: config\/a\.toml, config\/b\.toml, config\/c\.toml e mais 2\./,
+      ),
+    ).toBeDefined();
+  });
+
+  it('não diz que nada mudou quando só há arquivo que não pôde ser lido', async () => {
+    const { url } = setup(() =>
+      makeCapture({ files: [], needsReview: false, unreadable: ['config/a.toml'] }),
+    );
+    renderApp(`${url}/teste`);
+    expect(
+      await screen.findByText(
+        /^1 arquivo pode ter mudado, mas não pôde ser lido quando o jogo fechou: config\/a\.toml\. /,
+        undefined,
+        { timeout: 10_000 },
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/nada mudou/)).toBeNull();
+  });
+
+  it('o aviso some depois que as mudanças são revisadas', async () => {
+    const { url } = setup(() =>
+      makeCapture({
+        status: { kind: 'applied', count: 1 },
+        needsReview: false,
+        unreadable: ['config/a.toml'],
+      }),
+    );
+    renderApp(`${url}/teste`);
+    expect(
+      await screen.findByText(/^Mudanças deste teste revisadas/, undefined, { timeout: 10_000 }),
+    ).toBeDefined();
+    expect(screen.queryByText(/não pôde ser lido/)).toBeNull();
+  });
+});
