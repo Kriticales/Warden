@@ -368,6 +368,29 @@ async fn pasta_antiga_vazia_nao_faz_o_pack_movido_virar_copia() {
     assert!(old.is_dir(), "a pasta antiga não é apagada");
 }
 
+// CA-T04-06: sem `pack.toml` nem identificador, o que sobrou na pasta antiga não é um pack.
+#[tokio::test]
+async fn pasta_antiga_so_com_project_toml_sem_id_nao_faz_o_pack_movido_virar_copia() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, old) = registered_pack(temp.path());
+    let new = temp.path().join("x2");
+    rename_with_retry(&old, &new).unwrap();
+    let left_behind = "[preserve]\nfiles = []\n";
+    fs::create_dir_all(old.join(".warden")).unwrap();
+    fs::write(old.join(".warden/project.toml"), left_behind).unwrap();
+
+    let result = import(&new, false, &registry).await.unwrap();
+
+    assert_eq!(result.id, id);
+    assert!(!result.copied_id_replaced);
+    assert!(result.relocated);
+    assert_only_record(temp.path(), id, &new);
+    assert_eq!(
+        fs::read_to_string(old.join(".warden/project.toml")).unwrap(),
+        left_behind
+    );
+}
+
 // CA-T04-06: a pasta antiga passou a ser de outro pack.
 #[tokio::test]
 async fn pasta_antiga_com_outro_pack_nao_faz_o_pack_movido_virar_copia() {
