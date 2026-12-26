@@ -260,7 +260,10 @@ async fn rede_arquivos_download_e_impressao_digital_do_jei() {
         .fingerprints(&[downloaded.hashes.murmur2, 1], None)
         .await
         .unwrap();
-    assert_eq!(matches.matches[&downloaded.hashes.murmur2].file.id, file.id);
-    assert_eq!(matches.matches[&downloaded.hashes.murmur2].id, JEI);
+    let found = matches
+        .find(downloaded.hashes.murmur2, &downloaded.hashes.sha1)
+        .unwrap();
+    assert_eq!(found.file.id, file.id);
+    assert_eq!(found.id, JEI);
     assert_eq!(matches.unmatched, vec![1]);
 }

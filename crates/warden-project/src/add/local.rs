@@ -738,26 +738,30 @@ async fn curseforge_matches(
 ) -> std::result::Result<Vec<Option<HashMatch>>, warden_curseforge::Error> {
     let fingerprints: Vec<u32> = files.iter().map(|file| file.murmur2).collect();
     let found = client.fingerprints(&fingerprints, Some(cancel)).await?;
-    if found.matches.is_empty() {
-        return Ok(vec![None; files.len()]);
-    }
+    let found: Vec<Option<&warden_curseforge::FingerprintMatch>> = files
+        .iter()
+        .map(|file| found.find(file.murmur2, &file.sha1))
+        .collect();
     let ids: Vec<u64> = found
-        .matches
-        .values()
+        .iter()
+        .flatten()
         .map(|m| m.id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
+    if ids.is_empty() {
+        return Ok(vec![None; files.len()]);
+    }
     let projects: HashMap<u64, warden_curseforge::Mod> = client
         .projects(&ids, Some(cancel))
         .await?
         .into_iter()
         .map(|project| (project.id, project))
         .collect();
-    Ok(files
-        .iter()
-        .map(|file| {
-            let found = found.matches.get(&file.murmur2)?;
+    Ok(found
+        .into_iter()
+        .map(|found| {
+            let found = found?;
             let project = projects.get(&found.id);
             let kind = super::curseforge::kind_of(project.and_then(|p| p.class_id));
             let common = super::curseforge::source_version(&found.file);

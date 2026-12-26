@@ -32,7 +32,7 @@ use warden_packwiz::HashFormat;
 use crate::cache::MemoryCache;
 use crate::error::{Error, Result};
 use crate::model::{
-    Category, Distribution, Envelope, File, FileDistribution, FilePage, FileRef,
+    Category, Distribution, Envelope, File, FileDistribution, FilePage, FileRef, FingerprintMatch,
     FingerprintMatches, FingerprintResponse, MINECRAFT_GAME_ID, Mod, Paged, ProjectClass,
     SearchResults,
 };
@@ -517,7 +517,7 @@ impl CurseforgeClient {
             lock_watch::waiting(Wait::Network, "curseforge.fingerprints");
         }
         let fingerprints = unique(fingerprints);
-        let mut matches = HashMap::new();
+        let mut matches: HashMap<u32, Vec<FingerprintMatch>> = HashMap::new();
         for batch in fingerprints.chunks(FINGERPRINT_BATCH) {
             let response: Envelope<FingerprintResponse> = self
                 .post(
@@ -533,7 +533,7 @@ impl CurseforgeClient {
                 let fingerprint = found.file.file_fingerprint;
                 if wanted.contains(&fingerprint) {
                     self.cache.put_files(std::slice::from_ref(&found.file));
-                    matches.insert(fingerprint, found);
+                    matches.entry(fingerprint).or_default().push(found);
                 }
             }
         }

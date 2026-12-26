@@ -658,7 +658,7 @@ async fn impressoes_digitais() {
         .await
         .unwrap();
     assert_eq!(result.matches.len(), 1);
-    assert_eq!(result.matches[&427_243_112].id, 1_694_678);
+    assert_eq!(result.matches[&427_243_112][0].id, 1_694_678);
     assert_eq!(result.unmatched, vec![12_345]);
 }
 
@@ -790,4 +790,40 @@ async fn sem_conexao_e_cancelamento() {
     cancel.cancel();
     let error = s.client.check_key(Some(&cancel)).await.unwrap_err();
     assert_eq!(error.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+}
+
+/// A impressão de 32 bits pode ser a de mais de um arquivo: todos ficam, e quem escolhe é o
+/// SHA-1; o arquivo sem SHA-1 na resposta só vale na falta de um igual.
+#[tokio::test]
+async fn impressao_repetida_e_resolvida_pelo_sha1() {
+    let s = setup().await;
+    let (own, other) = ("a".repeat(40), "b".repeat(40));
+    let found = |fingerprint: u32, id: u64, sha1: Option<&str>| {
+        let mut file = file(1, id, "mod.jar", None);
+        file["fileFingerprint"] = json!(fingerprint);
+        file["hashes"] = sha1.map_or_else(
+            || json!([{"value": "c".repeat(32), "algo": 2}]),
+            |sha1| json!([{"value": sha1, "algo": 1}]),
+        );
+        json!({"id": 1, "file": file, "latestFiles": []})
+    };
+    Mock::given(method("POST"))
+        .and(path("/v1/fingerprints/432"))
+        .respond_with(data(json!({"exactMatches": [
+            found(7, 70, None), found(7, 71, Some(&own)), found(7, 72, Some(&other)),
+            found(8, 80, Some(&other)), found(8, 81, None),
+            found(9, 90, Some(&other)),
+        ]})))
+        .mount(&s.server)
+        .await;
+    let result = s.client.fingerprints(&[7, 8, 9, 10], None).await.unwrap();
+    let id = |murmur2, sha1: &str| result.find(murmur2, sha1).map(|found| found.file.id);
+    assert_eq!(id(7, &own), Some(71));
+    assert_eq!(id(7, &own.to_uppercase()), Some(71));
+    assert_eq!(id(7, &other), Some(72));
+    assert_eq!(id(8, &own), Some(81));
+    assert_eq!(id(9, &own), None);
+    assert_eq!(id(10, &own), None);
+    // "Não reconhecida" é só a que a API não devolveu.
+    assert_eq!(result.unmatched, vec![10]);
 }

@@ -257,21 +257,29 @@ fn modrinth_client(server: &MockServer) -> ModrinthClient {
 
 /// CurseForge simulada (formato da API): a impressão do jar do JEI é o arquivo 4712345 do
 /// projeto 238222.
-async fn curseforge_server(jei_fingerprint: u32) -> MockServer {
+async fn curseforge_server(jei: &FileFacts) -> MockServer {
+    curseforge_server_with(jei.murmur2, &[(4_712_345, &jei.sha1)]).await
+}
+
+/// Como [`curseforge_server`], com estes arquivos (ID e SHA-1) para a mesma impressão.
+async fn curseforge_server_with(jei_fingerprint: u32, files: &[(u64, &str)]) -> MockServer {
     let server = MockServer::start().await;
-    let file = json!({
-        "id": 4_712_345, "gameId": 432, "modId": 238_222, "isAvailable": true,
-        "displayName": "jei-1.20.1-forge-15.20.0.106.jar",
-        "fileName": "jei-1.20.1-forge-15.20.0.106.jar", "releaseType": 1, "fileStatus": 4,
-        "hashes": [{"value": "0123456789abcdef0123456789abcdef01234567", "algo": 1}],
-        "fileDate": "2026-09-19T11:47:57.347Z", "fileLength": 1000, "downloadCount": 7,
-        "gameVersions": ["1.20.1", "Forge"],
-        "sortableGameVersions": [
-            {"gameVersionName": "1.20.1", "gameVersion": "1.20.1", "gameVersionTypeId": 75125},
-            {"gameVersionName": "Forge", "gameVersion": "", "gameVersionTypeId": 68441}
-        ],
-        "dependencies": [], "isServerPack": false, "fileFingerprint": jei_fingerprint
-    });
+    let file = |(id, sha1): &(u64, &str)| {
+        json!({
+            "id": id, "gameId": 432, "modId": 238_222, "isAvailable": true,
+            "displayName": "jei-1.20.1-forge-15.20.0.106.jar",
+            "fileName": "jei-1.20.1-forge-15.20.0.106.jar", "releaseType": 1, "fileStatus": 4,
+            "hashes": [{"value": sha1, "algo": 1}],
+            "fileDate": "2026-09-19T11:47:57.347Z", "fileLength": 1000, "downloadCount": 7,
+            "gameVersions": ["1.20.1", "Forge"],
+            "sortableGameVersions": [
+                {"gameVersionName": "1.20.1", "gameVersion": "1.20.1", "gameVersionTypeId": 75125},
+                {"gameVersionName": "Forge", "gameVersion": "", "gameVersionTypeId": 68441}
+            ],
+            "dependencies": [], "isServerPack": false, "fileFingerprint": jei_fingerprint
+        })
+    };
+    let files: Vec<Value> = files.iter().map(file).collect();
     Mock::given(method("POST"))
         .and(path("/v1/fingerprints/432"))
         .respond_with(move |request: &Request| {
@@ -285,7 +293,8 @@ async fn curseforge_server(jei_fingerprint: u32) -> MockServer {
             let matches: Vec<Value> = wanted
                 .iter()
                 .filter(|&&fingerprint| fingerprint == u64::from(jei_fingerprint))
-                .map(|_| json!({"id": 238_222, "file": file.clone(), "latestFiles": []}))
+                .flat_map(|_| &files)
+                .map(|file| json!({"id": 238_222, "file": file, "latestFiles": []}))
                 .collect();
             ResponseTemplate::new(200).set_body_json(json!({
                 "data": {"isCacheBuilt": true, "exactMatches": matches, "exactFingerprints": [],
@@ -844,7 +853,7 @@ async fn curseforge_pela_impressao_digital_so_com_chave() {
     let target = PackTarget::from_manifest(&manifest).unwrap();
     let jar = jei_jar();
     let facts = FileFacts::of("jei.jar", &jar);
-    let curseforge = curseforge_server(facts.murmur2).await;
+    let curseforge = curseforge_server(&facts).await;
     let modrinth = modrinth_server("nenhum").await;
     let modrinth_api = modrinth_client(&modrinth);
     let cf = curseforge_client(&curseforge);
@@ -1174,4 +1183,39 @@ async fn rede_jar_real_do_sodium_identificado_nas_duas_fontes() {
         "{:?}",
         report.incompatible
     );
+}
+
+/// A impressão de 32 bits pode coincidir com a de outro arquivo da CurseForge: vale o de SHA-1
+/// igual, em qualquer ordem da resposta; sem nenhum igual, o arquivo não foi achado lá.
+#[tokio::test]
+async fn curseforge_com_impressao_repetida_confere_o_sha1() {
+    let mut manifest = PackManifest::new("Teste", "1.20.1");
+    manifest.set_loader_version(Loader::Forge, "47.3.0");
+    let target = PackTarget::from_manifest(&manifest).unwrap();
+    let facts = FileFacts::of("jei.jar", &jei_jar());
+    let right = (4_712_345, facts.sha1.as_str());
+    let other = (9_999_999, "0123456789abcdef0123456789abcdef01234567");
+    let cases = [
+        (vec![right, other], Some("4712345")),
+        (vec![other, right], Some("4712345")),
+        (vec![other], None),
+    ];
+    for (files, expected) in cases {
+        let server = curseforge_server_with(facts.murmur2, &files).await;
+        let identified = identify(
+            HashLookup {
+                modrinth: None,
+                curseforge: Some(&curseforge_client(&server)),
+            },
+            std::slice::from_ref(&facts),
+            &target,
+            &CancellationToken::new(),
+        )
+        .await;
+        let found = identified.matches[0]
+            .first()
+            .map(|found| found.version_id.as_str());
+        assert_eq!(found, expected, "{files:?}");
+        assert!(identified.failed.is_empty());
+    }
 }

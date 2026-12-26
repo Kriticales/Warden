@@ -585,11 +585,32 @@ pub(crate) struct FingerprintResponse {
 /// Resultado da identificação por impressão digital.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FingerprintMatches {
-    /// Impressão digital → arquivo reconhecido.
-    pub matches: HashMap<u32, FingerprintMatch>,
+    /// Impressão digital → arquivos com ela, na ordem da resposta. A impressão tem só 32 bits e
+    /// arquivos diferentes podem ter a mesma: para saber qual é o arquivo, use
+    /// [`FingerprintMatches::find`].
+    pub matches: HashMap<u32, Vec<FingerprintMatch>>,
     /// Impressões que a CurseForge não reconheceu, na ordem pedida (a API devolve `null`
     /// nesse campo, então a lista é calculada pelo Warden).
     pub unmatched: Vec<u32>,
+}
+
+impl FingerprintMatches {
+    /// O arquivo com esta impressão e este SHA-1. Se a CurseForge não informou o SHA-1 de um
+    /// arquivo, ele só vale quando nenhum outro tem o SHA-1 igual; um SHA-1 diferente é outro
+    /// arquivo.
+    #[must_use]
+    pub fn find(&self, murmur2: u32, sha1: &str) -> Option<&FingerprintMatch> {
+        let candidates = self.matches.get(&murmur2)?;
+        candidates
+            .iter()
+            .find(|found| {
+                found
+                    .file
+                    .sha1()
+                    .is_some_and(|known| known.eq_ignore_ascii_case(sha1))
+            })
+            .or_else(|| candidates.iter().find(|found| found.file.sha1().is_none()))
+    }
 }
 
 /// Referência a um arquivo (`project-id` e `file-id` do `.pw.toml`).

@@ -2277,3 +2277,118 @@ async fn zip_dentro_de_zip_nao_e_aberto() {
         inner_bytes
     );
 }
+
+// ---------- Impressão da CurseForge que coincide com a de outro arquivo ----------
+
+/// Analisa um `.mrpack` com o jar solto [`CF_LOOSE`], que só a CurseForge pode conhecer, com
+/// estes `exactMatches` (projeto, ID do arquivo e SHA-1 da resposta) para a impressão dele.
+async fn analyze_loose(temp: &Path, found: &[(u64, u64, Option<&str>)]) -> ImportPlan {
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Solto",
+        "dependencies": {"minecraft": "1.20.1", "forge": "47.3.0"}, "files": []
+    });
+    let origin = temp.join("solto.mrpack");
+    zip_file(
+        &origin,
+        &[
+            (
+                "modrinth.index.json".to_owned(),
+                serde_json::to_vec(&index).unwrap(),
+            ),
+            ("overrides/mods/cf-solto.jar".to_owned(), CF_LOOSE.to_vec()),
+        ],
+    );
+    let print = warden_packwiz::hash::curseforge_fingerprint(CF_LOOSE);
+    let exact: Vec<Value> = found
+        .iter()
+        .map(|(project, id, sha1)| {
+            let mut file = cf_file(*project, *id, "cf-solto-1.0.jar", sha1.unwrap_or_default());
+            file["fileFingerprint"] = json!(print);
+            if sha1.is_none() {
+                file["hashes"] = json!([]);
+            }
+            json!({"id": project, "file": file, "latestFiles": []})
+        })
+        .collect();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/fingerprints/432"))
+        .respond_with(json_ok(json!({"data": {"exactMatches": exact}})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/mods"))
+        .respond_with(json_ok(json!({"data": [
+            cf_project(CF_JEI, "jei", "Just Enough Items"),
+            cf_project(CF_OPTIONAL, "cf-solto", "Mod Solto da CurseForge"),
+        ]})))
+        .mount(&server)
+        .await;
+    let curseforge = CurseforgeClient::with_base_url(
+        http(),
+        &format!("{}/v1", server.uri()),
+        Some(SecretString::from(KEY.to_owned())),
+    )
+    .unwrap();
+    let modrinth_server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&modrinth_server);
+    let fake = Packwiz::new(PathBuf::from("x"), temp.join("c"), temp.join("c.toml"));
+    let services = ImportServices {
+        stores: Stores {
+            modrinth: Some(&modrinth),
+            curseforge: Some(&curseforge),
+        },
+        curseforge: CurseforgeTools {
+            packwiz: &fake,
+            key: None,
+            staging_parent: &temp.join("staging"),
+        },
+    };
+    analyze(&origin, &services, &CancellationToken::new())
+        .await
+        .unwrap()
+}
+
+fn reference_names(plan: &ImportPlan) -> Vec<&str> {
+    plan.summary
+        .references
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect()
+}
+
+/// A impressão de 32 bits pode coincidir com a de outro arquivo: quem decide é o SHA-1, em
+/// qualquer ordem da resposta.
+#[tokio::test]
+async fn impressao_repetida_fica_com_o_arquivo_de_sha1_igual() {
+    let own = sha1(CF_LOOSE);
+    let right = (CF_OPTIONAL, 9_000_099, Some(own.as_str()));
+    let other = (CF_JEI, 9_000_100, Some(OPTIONAL_SHA1));
+    for found in [[right, other], [other, right]] {
+        let temp = tempfile::tempdir().unwrap();
+        let plan = analyze_loose(temp.path(), &found).await;
+        assert_eq!(reference_names(&plan), ["Mod Solto da CurseForge"]);
+        assert!(plan.summary.local_files.is_empty());
+    }
+}
+
+/// Só um arquivo de outro SHA-1: o jar não é ele e continua no pack como arquivo local.
+#[tokio::test]
+async fn impressao_igual_com_outro_sha1_deixa_o_jar_local() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = analyze_loose(temp.path(), &[(CF_JEI, 9_000_100, Some(OPTIONAL_SHA1))]).await;
+    assert_eq!(reference_names(&plan), Vec::<&str>::new());
+    assert_eq!(plan.summary.local_files.len(), 1);
+    assert_eq!(
+        plan.summary.local_files[0].reason,
+        ImportLocalReason::NotFound
+    );
+}
+
+/// A CurseForge nem sempre informa o SHA-1: sem ele, vale a impressão.
+#[tokio::test]
+async fn impressao_igual_sem_sha1_na_resposta_e_aceita() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = analyze_loose(temp.path(), &[(CF_OPTIONAL, 9_000_099, None)]).await;
+    assert_eq!(reference_names(&plan), ["Mod Solto da CurseForge"]);
+}

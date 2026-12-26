@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use warden_core::CancellationToken;
-use warden_curseforge::CurseforgeClient;
+use warden_curseforge::{CurseforgeClient, FingerprintMatch};
 use warden_modrinth::{HashAlgorithm, ModrinthClient, Version};
 use warden_packwiz::hash::{curseforge_fingerprint, hash_bytes};
 use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, ModrinthFile, Side};
@@ -146,13 +146,16 @@ async fn curseforge_found(
 ) -> Result<HashMap<usize, Found>, warden_curseforge::Error> {
     let prints: Vec<u32> = jars.iter().map(|(_, jar)| jar.murmur2).collect();
     let matches = client.fingerprints(&prints, Some(cancel)).await?;
-    if matches.matches.is_empty() {
+    let found: Vec<(usize, &JarFacts, &FingerprintMatch)> = jars
+        .iter()
+        .filter_map(|&(position, jar)| Some((position, jar, matches.find(jar.murmur2, &jar.sha1)?)))
+        .collect();
+    if found.is_empty() {
         return Ok(HashMap::new());
     }
-    let ids: Vec<u64> = matches
-        .matches
-        .values()
-        .map(|found| found.id)
+    let ids: Vec<u64> = found
+        .iter()
+        .map(|(_, _, found)| found.id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -163,10 +166,7 @@ async fn curseforge_found(
         .map(|project| (project.id, project))
         .collect();
     let mut result = HashMap::new();
-    for (position, jar) in jars {
-        let Some(found) = matches.matches.get(&jar.murmur2) else {
-            continue;
-        };
+    for (position, jar, found) in found {
         let (Ok(project_id), Ok(file_id)) = (u32::try_from(found.id), u32::try_from(found.file.id))
         else {
             continue;
@@ -189,7 +189,7 @@ async fn curseforge_found(
             Side::Both,
         );
         result.insert(
-            *position,
+            position,
             Found {
                 source: ImportItemSource::Curseforge,
                 slug,
