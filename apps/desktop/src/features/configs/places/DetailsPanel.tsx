@@ -132,16 +132,16 @@ export function DetailsPanel({
           <section className="dsec">
             <h3>{view === 'pack' ? t('detalhes.diferencasNoTeste') : t('detalhes.diferencas')}</h3>
             {comparison?.byKey ? (
-              <ul className="dlist">
+              <ul className="cfgx__difflist">
                 {comparison.keys.map((key) => (
                   <li key={key.key}>
-                    <span className="dlist__k">{key.key}</span>
-                    <span className="dlist__v">
-                      <span className="dlist__a" title={t('chave.noPack')}>
+                    <span className="cfgx__diff-k">{key.key}</span>
+                    <span className="cfgx__diff-v">
+                      <span className="cfgx__diff-a" title={t('chave.noPack')}>
                         {key.pack ?? t('chave.ausente')}
                       </span>
                       {' → '}
-                      <span className="dlist__b" title={t('chave.noTeste')}>
+                      <span className="cfgx__diff-b" title={t('chave.noTeste')}>
                         {key.test ?? t('chave.ausente')}
                       </span>
                     </span>

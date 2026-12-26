@@ -242,4 +242,40 @@ describe('Navegar por modpacks (P1-17)', () => {
     // O pack também não mudou ao abrir o modpack.
     expect(read('index.toml')).not.toContain('feito-a-mao');
   });
+
+  it('a linha do modpack fica montada: ícone, nome ao lado e "Ver os mods" na mesma linha', async () => {
+    await clickStable(
+      $(
+        '//aside[@aria-label="Mods do modpack Vale CurseForge"]//button[normalize-space(.)="Fechar o modpack"]',
+      ),
+    );
+    await $(PANEL_VALE).waitForExist({ reverse: true, timeout: 10_000 });
+    await $('ul[aria-label="Resultados"] li.drow .drow__end button').waitForDisplayed();
+
+    const row = await browser.execute(() => {
+      const first = document.querySelector('ul[aria-label="Resultados"] > li.drow');
+      const icon = first?.querySelector('.tile')?.getBoundingClientRect();
+      const name = first?.querySelector('.drow__name')?.getBoundingClientRect();
+      const button = first?.querySelector('.drow__end button')?.getBoundingClientRect();
+      if (!icon || !name || !button) return null;
+      return {
+        iconToName: name.left - icon.right,
+        nameToButton: button.left - name.right,
+        // Quanto as caixas do nome e do botão têm em comum na vertical; negativo: linhas diferentes.
+        sameLine: Math.min(name.bottom, button.bottom) - Math.max(name.top, button.top),
+      };
+    });
+    const screenshots = process.env.WARDEN_E2E_SCREENSHOTS;
+    if (screenshots) {
+      mkdirSync(screenshots, { recursive: true });
+      await browser.saveScreenshot(join(screenshots, 'p17-modpacks-resultados.png'));
+    }
+
+    if (!row) throw new Error('a primeira linha não tem ícone, nome e botão');
+    // O espaço da grade é de 12 px; desmontada, a linha deixava centenas.
+    expect(row.iconToName).toBeGreaterThanOrEqual(0);
+    expect(row.iconToName).toBeLessThanOrEqual(24);
+    expect(row.nameToButton).toBeGreaterThanOrEqual(0);
+    expect(row.sameLine).toBeGreaterThan(0);
+  });
 });
