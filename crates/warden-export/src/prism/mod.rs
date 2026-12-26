@@ -14,8 +14,9 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
+use tempfile::NamedTempFile;
 use url::Url;
-use warden_core::{CancellationToken, Progress, ProgressSink};
+use warden_core::{CancellationToken, Progress, ProgressSink, retry_on_sharing_error};
 use warden_curseforge::{CurseforgeClient, Distribution, FileRef};
 use warden_http::{DownloadRequest, HttpClient};
 use warden_instance::{DownloadCache, FileOrigin};
@@ -647,23 +648,132 @@ fn build_zip(index: &[u8], overrides: &BTreeMap<String, Vec<u8>>) -> Result<Vec<
 /// Grava só em um arquivo novo: se o destino apareceu no meio do caminho, não sobrescreve.
 /// Também usado pelo pacote para servidor.
 pub(crate) fn write_new(destination: &Path, bytes: &[u8]) -> Result<()> {
+    let mut output = new_output(destination)?;
+    output
+        .write_all(bytes)
+        .map_err(|e| Error::internal(e.to_string()))?;
+    persist_new(output, destination)
+}
+
+/// Temporário ao lado do destino, para [`persist_new`]. Some sozinho se a geração parar antes.
+fn new_output(destination: &Path) -> Result<NamedTempFile> {
     let parent = destination
         .parent()
         .ok_or_else(|| Error::internal("destino sem pasta pai"))?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(".warden-prism-")
+    tempfile::Builder::new()
+        .prefix(".warden-export-")
         .tempfile_in(parent)
-        .map_err(|e| Error::internal(e.to_string()))?;
-    temp.write_all(bytes)
-        .map_err(|e| Error::internal(e.to_string()))?;
-    temp.as_file()
+        .map_err(|e| Error::internal(e.to_string()))
+}
+
+/// Dá ao temporário pronto o nome do destino, sem sobrescrever. O antivírus costuma abrir o
+/// arquivo recém-gravado por instantes: a recusa passageira do Windows é tentada de novo, com
+/// a política da ARCHITECTURE §15, e não descarta o arquivo pronto.
+fn persist_new(output: NamedTempFile, destination: &Path) -> Result<()> {
+    output
+        .as_file()
         .sync_all()
         .map_err(|e| Error::internal(e.to_string()))?;
-    temp.persist_noclobber(destination).map_err(|e| {
+    let mut pending = Some(output);
+    retry_on_sharing_error(|| {
+        let output = pending
+            .take()
+            .ok_or_else(|| std::io::Error::other("o temporário já foi gravado"))?;
+        match output.persist_noclobber(destination) {
+            Ok(_) => Ok(()),
+            Err(failed) => {
+                pending = Some(failed.file);
+                Err(failed.error)
+            }
+        }
+    })
+    .map_err(|error| persist_error(&error))
+}
+
+fn persist_error(error: &std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
         Error::new(
             ExportErrorCode::DestinationNotEmpty,
-            format!("o destino já existe: {}", e.error),
+            format!("o destino já existe: {error}"),
         )
-    })?;
-    Ok(())
+    } else {
+        Error::internal(format!("não deu para gravar o arquivo no destino: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    use std::time::Duration;
+
+    use super::*;
+
+    fn leftovers(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    }
+
+    /// export-5: a recusa do sistema (antivírus, permissão) não é "o destino já existe".
+    #[test]
+    fn so_o_destino_existente_vira_destino_ocupado() {
+        use std::io::{Error as IoError, ErrorKind};
+        let occupied = persist_error(&IoError::from(ErrorKind::AlreadyExists));
+        assert!(occupied.is_code(ExportErrorCode::DestinationNotEmpty));
+        let denied = persist_error(&IoError::from(ErrorKind::PermissionDenied));
+        assert!(
+            !denied.is_code(ExportErrorCode::DestinationNotEmpty),
+            "{denied}"
+        );
+    }
+
+    #[test]
+    fn falha_ao_gravar_mostra_o_erro_do_sistema_e_nao_deixa_temporario() {
+        let dir = tempfile::tempdir().unwrap();
+        // O temporário é criado; só o nome final, comprido demais, é recusado.
+        let error = write_new(&dir.path().join("a".repeat(300)), b"pronto").unwrap_err();
+        assert!(
+            !error.is_code(ExportErrorCode::DestinationNotEmpty),
+            "{error}"
+        );
+        assert_eq!(leftovers(dir.path()), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn destino_que_apareceu_no_meio_fica_como_estava() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("pack.mrpack");
+        std::fs::write(&destination, b"de outra pessoa").unwrap();
+        let error = write_new(&destination, b"pronto").unwrap_err();
+        assert!(error.is_code(ExportErrorCode::DestinationNotEmpty));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"de outra pessoa");
+        assert_eq!(leftovers(dir.path()), [destination]);
+    }
+
+    /// O antivírus que segura o arquivo recém-gravado, sem `FILE_SHARE_DELETE`, e solta em 200 ms.
+    #[cfg(windows)]
+    #[test]
+    fn windows_gravacao_espera_o_antivirus_soltar_o_temporario() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_WRITE: u32 = 0x2;
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("pack.mrpack");
+        let mut output = new_output(&destination).unwrap();
+        output.write_all(b"pronto").unwrap();
+        let antivirus = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(output.path())
+            .unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(antivirus);
+        });
+        persist_new(output, &destination).unwrap();
+        holder.join().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"pronto");
+        assert_eq!(leftovers(dir.path()), [destination]);
+    }
 }
