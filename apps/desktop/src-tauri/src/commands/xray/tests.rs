@@ -3,6 +3,7 @@
 //! "o último travamento citou a config", com o packwiz real e jars sintéticos de verdade (classes
 //! escritas pelo mesmo gerador dos testes da `warden-mixin`).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -371,9 +372,104 @@ async fn citacao_do_travamento_vai_redigida() {
         pack,
         "Steve_Teste caiu: Mixin apply failed a.mixins.json:X\n",
     );
-    let citations = last_crash_citations(&state, pack);
+    let citations = crash_citations_of(&state, pack);
     assert_eq!(citations.len(), 1);
     assert_eq!(citations[0].config, "a.mixins.json");
     assert!(!citations[0].excerpt.contains("Steve_Teste"), "{}", citations[0].excerpt);
     let _ = ItemRef::ModId { id: String::new() };
+}
+
+thread_local! {
+    /// Arquivos de log lidos por esta thread.
+    pub(super) static LOG_READS: Cell<u32> = const { Cell::new(0) };
+    /// Vezes que esta thread leu o cofre do sistema para montar o redator.
+    pub(super) static VAULT_READS: Cell<u32> = const { Cell::new(0) };
+}
+
+fn crash_citations_of(state: &AppState, pack: PackId) -> Vec<CrashCitation> {
+    CrashSource::of(state, pack).citations()
+}
+
+/// app-diag-8: o log do travamento (até 32 MB) e o cofre são lidos fora da thread do runtime,
+/// nos detalhes de um mod e em "Verificar agora".
+#[tokio::test(flavor = "current_thread")]
+async fn travamento_e_lido_fora_da_thread_do_runtime() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let (a, b) = (mixin_jar("aaa", false), mixin_jar("bbb", false));
+    let (pack, _root) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[("mods/aaa.jar", &a), ("mods/bbb.jar", &b)],
+    )
+    .await;
+    crashed_session(&state, pack, "Mixin apply failed bbb.mixins.json:M\n");
+
+    let view = xray_mod_impl(&state, pack, "mods/aaa.jar").await.unwrap();
+    let report = view.report.unwrap();
+    assert!(
+        matches!(&report.overlaps[0].elevators[..], [Elevator::Crash(_)]),
+        "o log foi lido: {report:#?}"
+    );
+    let details = (LOG_READS.take(), VAULT_READS.take());
+
+    let report = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_eq!(mixin_findings(&report).len(), 1, "o log foi lido: {report:#?}");
+    let checked = (LOG_READS.take(), VAULT_READS.take());
+
+    assert_eq!(
+        (details, checked),
+        ((0, 0), (0, 0)),
+        "(logs, cofre) lidos na thread do runtime: detalhes e verificação"
+    );
+}
+
+/// f-problemas-4: sem nenhuma config citada não há trecho a redigir, e o cofre não é lido.
+#[test]
+fn cofre_so_e_lido_quando_ha_citacao() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = PackId::new();
+    crashed_session(&state, pack, "java.lang.OutOfMemoryError\n");
+    assert!(crash_citations_of(&state, pack).is_empty());
+    assert_eq!((LOG_READS.take(), VAULT_READS.take()), (1, 0), "(logs, cofre)");
+
+    let pack = PackId::new();
+    crashed_session(&state, pack, "Mixin apply failed a.mixins.json:X\n");
+    assert_eq!(crash_citations_of(&state, pack).len(), 1);
+    assert_eq!((LOG_READS.take(), VAULT_READS.take()), (1, 1), "(logs, cofre)");
+}
+
+/// Mesma causa de app-sessao-teste-2: depois de "como o jogador recebe", o crash report citado é
+/// o copiado na sessão, nunca o de mesmo nome na instância do pack. O `output.log` vem primeiro.
+#[test]
+fn crash_report_do_teste_do_jogador_vem_da_copia_na_sessao() {
+    const REPORT: &str = "crash-reports/crash-client.txt";
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = PackId::new();
+    crashed_session(&state, pack, "Mixin apply failed log.mixins.json:X\n");
+    let last = crate::test_session::sessions_of(&state.paths, pack).unwrap();
+    let session = crate::test_session::session_dir(&state.paths, pack, &last[0].id).unwrap();
+    let mut record = session.read_record().unwrap();
+    let mode = serde_json::to_value(TestMode::AsPlayer).unwrap();
+    record.extra.insert("mode".into(), mode);
+    record.artifacts.crash_reports = vec![REPORT.into()];
+    session.write_record(&record).unwrap();
+    let kept = session.path().join(warden_instance::KEPT_DIR);
+    let work = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    for (game_dir, config) in [(kept, "jogador"), (work, "instancia")] {
+        let file = game_dir.join(REPORT);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, format!("Mixin apply failed {config}.mixins.json:X\n")).unwrap();
+    }
+
+    let citations = crash_citations_of(&state, pack);
+    let found: Vec<_> = citations.iter().map(|c| (c.config.as_str(), c.file.as_str())).collect();
+    assert_eq!(
+        found,
+        [("log.mixins.json", "output.log"), ("jogador.mixins.json", REPORT)]
+    );
 }

@@ -13,10 +13,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::State;
-use warden_core::PackId;
+use warden_core::{AppPaths, PackId};
 use warden_diagnostics::pretest::mixin_overlap;
 use warden_instance::InstanceDirs;
 use warden_launcher::outcome::Outcome;
@@ -26,11 +27,13 @@ use warden_mixin::pack::{CacheSlot, ModReport, PackJar};
 use warden_project::ProjectErrorCode;
 use warden_diagnostics::Finding;
 use warden_project::inventory::{InventoryItem, ItemKind, ItemState};
+use warden_secrets::Secrets;
 
 use crate::commands::graph::{existing, jar_locations};
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::test_session::{session_dir, session_game_dir, sessions_of};
 
 /// Maior log lido para achar as configs citadas (o resto do arquivo é ignorado).
 const MAX_LOG_BYTES: u64 = 32 * 1024 * 1024;
@@ -119,7 +122,7 @@ pub(crate) async fn xray_mod_impl(
         });
     }
 
-    let crash = last_crash_citations(state, pack_id);
+    let crash = CrashSource::of(state, pack_id);
     let cache_dir = state.paths.cache_dir();
     let key = pack_id.to_string();
     let item_path = path.to_owned();
@@ -134,7 +137,7 @@ pub(crate) async fn xray_mod_impl(
                 cache: &cache,
                 key: &key,
             }),
-            crash,
+            crash.citations(),
         )
         .map_err(|error| AppError::from_domain(&error))?;
         tracing::debug!(stats = ?xray.scan.stats, overlaps = xray.overlaps.len(), "raio-x de mixins");
@@ -174,11 +177,11 @@ pub(crate) struct PretestXray {
     config_dir: PathBuf,
     cache_dir: PathBuf,
     key: String,
-    crash: Vec<CrashCitation>,
+    crash: CrashSource,
 }
 
 impl PretestXray {
-    /// Os jars do pack, as configs da instância, o cache e o último travamento.
+    /// Os jars do pack, as configs da instância, o cache e de onde ler o último travamento.
     pub(crate) fn new(state: &AppState, pack_id: PackId, items: &[InventoryItem], root: &Path) -> Self {
         let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
         Self::in_game_dir(state, pack_id, items, root, &game_dir)
@@ -198,7 +201,7 @@ impl PretestXray {
             config_dir: game_dir.join("config"),
             cache_dir: state.paths.cache_dir(),
             key: pack_id.to_string(),
-            crash: last_crash_citations(state, pack_id),
+            crash: CrashSource::of(state, pack_id),
         }
     }
 
@@ -216,7 +219,7 @@ impl PretestXray {
                 cache: &cache,
                 key: &self.key,
             }),
-            self.crash,
+            self.crash.citations(),
         )
         .map_err(|error| AppError::from_domain(&error))?;
         tracing::debug!(stats = ?xray.scan.stats, overlaps = xray.overlaps.len(), "raio-x de mixins do pré-teste");
@@ -224,50 +227,85 @@ impl PretestXray {
     }
 }
 
-/// As configs de mixin citadas pela última sessão do Testar, se ela travou: o `output.log` da
-/// sessão e os crash reports dela, com os trechos já sem dados pessoais. Os nomes dos arquivos
-/// são relativos à sessão (`output.log`) ou à pasta do jogo (`crash-reports/…`).
-pub(crate) fn last_crash_citations(state: &AppState, pack_id: PackId) -> Vec<CrashCitation> {
-    let Ok(sessions) = crate::test_session::sessions_of(&state.paths, pack_id) else {
-        return Vec::new();
-    };
-    let Some(last) = sessions.first().filter(|s| s.outcome == Outcome::Crashed) else {
-        return Vec::new();
-    };
-    let Ok(session) = crate::test_session::session_dir(&state.paths, pack_id, &last.id) else {
-        return Vec::new();
-    };
-    let game_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
-    let mut files = vec![("output.log".to_owned(), session.path().join("output.log"))];
-    for report in &last.crash_reports {
-        if let Ok(path) = warden_core::resolve_inside(&game_dir, report) {
-            files.push((report.clone(), path));
+/// De onde sai o elevador "travamento": o que [`CrashSource::citations`] precisa para ler a
+/// última sessão do Testar numa thread de disco.
+struct CrashSource {
+    paths: AppPaths,
+    pack_id: PackId,
+    player: String,
+    secrets: Arc<Secrets>,
+}
+
+impl CrashSource {
+    /// Só copia do estado; não toca o disco nem o cofre.
+    fn of(state: &AppState, pack_id: PackId) -> Self {
+        Self {
+            paths: state.paths.clone(),
+            pack_id,
+            player: state.settings.get().player_name,
+            secrets: Arc::clone(&state.secrets),
         }
     }
-    let player = state.settings.get().player_name;
-    let redactor = crate::commands::report::redactor(&player, &state.secrets);
-    let mut out: Vec<CrashCitation> = Vec::new();
-    for (name, path) in files {
-        let Some(text) = read_capped(&path) else {
-            continue;
+
+    /// As configs de mixin citadas pela última sessão do Testar, se ela travou: o `output.log`
+    /// da sessão e os crash reports dela, com os trechos já sem dados pessoais. Os nomes dos
+    /// arquivos são relativos à sessão (`output.log`) ou à pasta do jogo (`crash-reports/…`).
+    ///
+    /// Lê até [`MAX_LOG_BYTES`] por arquivo e, se houver citação, o cofre do sistema: chamar em
+    /// `spawn_blocking`.
+    fn citations(&self) -> Vec<CrashCitation> {
+        let Ok(sessions) = sessions_of(&self.paths, self.pack_id) else {
+            return Vec::new();
         };
-        for mut citation in crash_citations(&text, &name) {
-            if out.iter().any(|c| c.config == citation.config) {
-                continue;
+        let Some(last) = sessions.first().filter(|s| s.outcome == Outcome::Crashed) else {
+            return Vec::new();
+        };
+        let Ok(session) = session_dir(&self.paths, self.pack_id, &last.id) else {
+            return Vec::new();
+        };
+        let game_dir = session_game_dir(&self.paths, self.pack_id, &session, last.mode);
+        let mut files = vec![("output.log".to_owned(), session.path().join("output.log"))];
+        for report in &last.crash_reports {
+            if let Ok(path) = warden_core::resolve_inside(&game_dir, report) {
+                files.push((report.clone(), path));
             }
-            citation.excerpt = redactor.redact(&citation.excerpt).text;
-            out.push(citation);
         }
+        let mut out: Vec<CrashCitation> = Vec::new();
+        for (name, path) in files {
+            let Some(text) = read_capped(&path) else {
+                continue;
+            };
+            for citation in crash_citations(&text, &name) {
+                if !out.iter().any(|c| c.config == citation.config) {
+                    out.push(citation);
+                }
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        #[cfg(test)]
+        tests::VAULT_READS.set(tests::VAULT_READS.get() + 1);
+        let redactor = crate::commands::report::redactor(&self.player, &self.secrets);
+        for citation in &mut out {
+            citation.excerpt = redactor.redact(&citation.excerpt).text;
+        }
+        out
     }
-    out
 }
 
 fn read_capped(path: &Path) -> Option<String> {
     use std::io::Read as _;
+    #[cfg(test)]
+    tests::LOG_READS.set(tests::LOG_READS.get() + 1);
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_LOG_BYTES).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    // O log em UTF-8 (o comum) não é copiado.
+    Some(
+        String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
+    )
 }
 
 #[cfg(test)]
