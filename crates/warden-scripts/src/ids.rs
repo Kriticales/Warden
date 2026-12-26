@@ -2,13 +2,17 @@
 //!
 //! Os IDs de cada jar vêm de [`warden_jarmeta::assets`] e ficam no cache
 //! `cache/scriptids/<sha256 do jar>.json` ([`IdCache`]): os IDs só dependem dos bytes do jar,
-//! então o hash basta como chave, e abrir o editor de novo não abre nenhum jar. A interface
+//! então o hash basta como chave, e abrir o editor de novo não abre nenhum jar. O SHA-256 de um
+//! jar que chega sem ele fica na memória enquanto o tamanho e a data não mudam. A interface
 //! recebe o índice uma vez por arquivo aberto e filtra na memória a cada tecla.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -96,6 +100,8 @@ pub struct IdsStats {
     pub cache_hits: usize,
     /// Jars abertos.
     pub jars_opened: usize,
+    /// Jars lidos inteiros só para calcular o SHA-256.
+    pub hashes_computed: usize,
 }
 
 /// O resultado de [`build_ids`].
@@ -191,6 +197,53 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
         }))
 }
 
+/// Um jar gravado há menos que isto pode ser regravado sem a data mudar (a do FAT anda de 2 em
+/// 2 segundos): o hash dele não fica guardado.
+const RECENT_WRITE: Duration = Duration::from_secs(3);
+
+/// O que identifica a versão de um jar no disco: tamanho e data.
+type JarVersion = (u64, SystemTime);
+
+/// Os SHA-256 já calculados nesta execução do Warden, por jar.
+fn known_hashes() -> &'static Mutex<HashMap<PathBuf, (JarVersion, String)>> {
+    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, (JarVersion, String)>>> = OnceLock::new();
+    KNOWN.get_or_init(Mutex::default)
+}
+
+/// A versão do jar, se ela serve para reconhecê-lo depois.
+fn jar_version(path: &Path) -> Option<JarVersion> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    let settled = modified
+        .elapsed()
+        .is_ok_and(|elapsed| elapsed > RECENT_WRITE);
+    settled.then_some((metadata.len(), modified))
+}
+
+/// O SHA-256 do jar: o guardado, se o arquivo não mudou, ou calculado agora.
+fn jar_sha256(path: &Path, stats: &mut IdsStats) -> Option<String> {
+    // A versão é lida antes do conteúdo: uma troca no meio da leitura muda a data, e o hash
+    // guardado com a antiga não vale mais.
+    let version = jar_version(path);
+    if let Some(version) = version {
+        let known = known_hashes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, sha256)) = known.get(path).filter(|(seen, _)| *seen == version) {
+            return Some(sha256.clone());
+        }
+    }
+    stats.hashes_computed += 1;
+    let sha256 = sha256_file(path).ok()?;
+    if let Some(version) = version {
+        known_hashes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), (version, sha256.clone()));
+    }
+    Some(sha256)
+}
+
 /// Monta o índice dos jars, com o cache quando houver. Os grupos saem na ordem dos jars, com
 /// as origens repetidas juntadas (dois jars do mesmo mod viram um grupo).
 #[must_use]
@@ -204,7 +257,7 @@ pub fn build_ids(jars: &[ScriptJar], cache: Option<&IdCache>, limits: &Limits) -
     for jar in jars {
         let sha256 = match &jar.sha256 {
             Some(sha) => Some(sha.to_ascii_lowercase()),
-            None => sha256_file(&jar.path).ok(),
+            None => jar_sha256(&jar.path, &mut stats),
         };
         let cached = sha256
             .as_deref()
@@ -307,7 +360,8 @@ mod tests {
             IdsStats {
                 jars: 4,
                 cache_hits: 0,
-                jars_opened: 4
+                jars_opened: 4,
+                hashes_computed: 4,
             }
         );
         assert_eq!(first.ids.groups.len(), 2);
@@ -372,5 +426,40 @@ mod tests {
         assert!(cache.load(&sha).is_none());
         std::fs::write(&path, "{").unwrap();
         assert!(cache.load(&sha).is_none());
+    }
+
+    /// Defeito f-configs-11: o jar sem hash conhecido (só na instância, ou local) era lido
+    /// inteiro de novo a cada vez que um script abria.
+    #[test]
+    fn o_hash_de_um_jar_que_nao_mudou_e_calculado_uma_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("create.jar");
+        let write = |id: &str, modified: SystemTime| {
+            write_jar(&path, &[&format!("assets/create/models/item/{id}.json")]);
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+        };
+        let old = SystemTime::now() - Duration::from_hours(1);
+        write("roda", old);
+        let jars = [jar("Create", path.clone())];
+        let cache = IdCache::in_cache_dir(&dir.path().join("cache"));
+        let build = || build_ids(&jars, Some(&cache), &Limits::default());
+
+        assert_eq!(build().stats.hashes_computed, 1);
+        let second = build();
+        assert_eq!(second.stats.hashes_computed, 0);
+        assert_eq!(second.stats.cache_hits, 1);
+        assert_eq!(second.ids.groups[0].items, ["create:roda"]);
+
+        // O mesmo tamanho com outra data: é outro jar.
+        write("eixo", old + Duration::from_mins(1));
+        let changed = build();
+        assert_eq!(changed.stats.hashes_computed, 1);
+        assert_eq!(changed.ids.groups[0].items, ["create:eixo"]);
+
+        // Gravado agora há pouco: outra gravação poderia ter a mesma data, então confere sempre.
+        write("cano", SystemTime::now());
+        assert_eq!(build().stats.hashes_computed, 1);
+        assert_eq!(build().stats.hashes_computed, 1);
     }
 }
