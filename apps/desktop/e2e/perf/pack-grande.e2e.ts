@@ -225,6 +225,108 @@ async function scrollList(): Promise<Scroll> {
   );
 }
 
+/** O que a tela mostra de um grupo da lista de Mods, lido de uma vez dentro do WebView. */
+interface GroupReading {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  /** Do fim da área visível até o fim da tabela, em px (negativo: a tabela acaba antes). */
+  tableEnd: number;
+  /** `aria-rowindex` da primeira e da última linha montadas. */
+  first: number;
+  last: number;
+  /** Altura dos espaçadores do começo e do fim. */
+  spacers: string[];
+  /** A última linha montada está na área visível? */
+  lastInView: boolean;
+  lastName: string;
+  lastNameWidth: number;
+}
+
+function groupTable(group: string): string {
+  return `table[aria-label="Itens do pack: ${group}"]`;
+}
+
+/**
+ * Espera o grupo ficar parado no estado `ready` (a mesma leitura em dois quadros) e devolve a
+ * leitura. Cada leitura é uma chamada só ao WebView: a lista troca as linhas ao rolar, e um elemento
+ * guardado entre duas chamadas do WebDriver pode já ter saído da tela. Na falha, o erro traz a
+ * última leitura: com a rolagem no lugar e outras linhas, o grupo está em branco; com a rolagem em
+ * outro lugar, a lista andou sozinha.
+ */
+async function waitForGroup(
+  group: string,
+  where: string,
+  ready: (reading: GroupReading) => boolean,
+): Promise<GroupReading> {
+  let reading = null as GroupReading | null;
+  try {
+    await browser.waitUntil(
+      async () => {
+        const [before, after] = await readGroupTwice(groupTable(group));
+        reading = after;
+        return after !== null && ready(after) && JSON.stringify(before) === JSON.stringify(after);
+      },
+      { timeout: 10_000 },
+    );
+  } catch (cause) {
+    throw new Error(`${group} não parou ${where} do grupo: ${JSON.stringify(reading)}`, {
+      cause,
+    });
+  }
+  if (!reading) throw new Error(`sem o grupo ${group}`);
+  return reading;
+}
+
+/** Lê o grupo em dois quadros, com um quadro inteiro entre eles. */
+async function readGroupTwice(css: string): Promise<[GroupReading | null, GroupReading | null]> {
+  return browser.execute(
+    (selector: string) =>
+      new Promise<[GroupReading | null, GroupReading | null]>((resolve) => {
+        const read = (): GroupReading | null => {
+          const main = document.getElementById('conteudo');
+          const table = document.querySelector(selector);
+          if (!main || !table) return null;
+          const rows = Array.from(table.querySelectorAll('tr.modrow'));
+          const index = (row?: Element) => Number(row?.getAttribute('aria-rowindex') ?? 0);
+          const area = main.getBoundingClientRect();
+          const last = rows.at(-1);
+          const box = last?.getBoundingClientRect();
+          const name = last?.querySelector('.modrow__title');
+          return {
+            scrollTop: main.scrollTop,
+            scrollHeight: main.scrollHeight,
+            clientHeight: main.clientHeight,
+            tableEnd: Math.round(table.getBoundingClientRect().bottom - area.bottom),
+            first: index(rows[0]),
+            last: index(last),
+            spacers: Array.from(
+              table.querySelectorAll<HTMLElement>('tr.modlist__spacer'),
+              (spacer) => spacer.style.height,
+            ),
+            // Meia linha de folga: a linha com selo passa 1 px da altura estimada, e o fim do grupo
+            // anda uns px quando a rolagem troca as linhas montadas.
+            lastInView:
+              box !== undefined &&
+              box.top >= area.top &&
+              box.bottom <= area.bottom + box.height / 2,
+            lastName: name?.textContent ?? '',
+            lastNameWidth: name?.getBoundingClientRect().width ?? 0,
+          };
+        };
+        requestAnimationFrame(() => {
+          const before = read();
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve([before, read()]);
+            });
+          });
+        });
+      }),
+    css,
+  );
+}
+
 describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
   before(async () => {
     rmSync(PACK, { recursive: true, force: true });
@@ -349,20 +451,27 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
     });
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    const table = 'table[aria-label="Itens do pack: Resource packs"]';
-    // O título da tabela é a linha 1.
-    const last = `${table} tr[aria-rowindex="${String(BIG_PACK.resourcePacks + 1)}"]`;
-    // A lista troca de linha depois da rolagem: rola ao fim do grupo até a última estar lá.
-    await browser.waitUntil(
-      async () => {
-        await browser.execute((css: string) => {
-          document.querySelector(css)?.scrollIntoView({ block: 'end' });
-        }, table);
-        return $(last).isExisting();
-      },
-      { timeout: 10_000, timeoutMsg: 'o fim do grupo Resource packs ficou em branco' },
+    // A lista ainda pode ter as linhas da rolagem anterior: espera ela parar no topo do grupo. Sem
+    // isso, a última linha pode estar lá por causa da posição velha, e não da rolagem daqui.
+    await waitForGroup(
+      'Resource packs',
+      'no topo',
+      (group) => group.scrollTop === 0 && group.first === 2,
     );
-    await expectRowName(last, 'Item de Bancada');
+
+    // Uma vez só: repetir a rolagem até dar certo esconderia uma lista que sai do fim sozinha.
+    await browser.execute((css: string) => {
+      document.querySelector(css)?.scrollIntoView({ block: 'end' });
+    }, groupTable('Resource packs'));
+    // O título da tabela é a linha 1.
+    const last = BIG_PACK.resourcePacks + 1;
+    const end = await waitForGroup(
+      'Resource packs',
+      'no fim',
+      (group) => group.last === last && group.lastInView,
+    );
+    expect(end.lastName).toContain('Item de Bancada resourcepacks');
+    expect(end.lastNameWidth).toBeGreaterThan(0);
   });
 
   it('Problemas: passagem rápida (mediana de 5; meta de 3 s, com a folga do debug)', async () => {

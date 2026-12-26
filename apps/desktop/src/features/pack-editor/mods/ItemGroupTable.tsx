@@ -25,6 +25,11 @@ export const VIRTUALIZE_FROM = 40;
  * descrição) cabe nela; com o selo de atualização a linha passa 1 px, e com **Atualizar**, 11 px.
  */
 export const ROW_HEIGHT = 48;
+/**
+ * Altura do título da tabela, arredondada para baixo (32 px de texto e margens, mais a borda): só
+ * entra na altura mínima do grupo, que não pode passar da real.
+ */
+const HEAD_HEIGHT = 32;
 /** Linhas a mais renderizadas acima e abaixo da área visível. */
 const OVERSCAN = 12;
 
@@ -62,6 +67,7 @@ export function ItemGroupTable({
   const title = t(`mods.grupos.${kind}`);
   const headId = `grupo-${kind}`;
   const bodyId = `grupo-${kind}-itens`;
+  const virtual = items.length >= VIRTUALIZE_FROM;
   return (
     <section className="listgroup" aria-labelledby={headId}>
       <div className="listgroup__head">
@@ -80,7 +86,14 @@ export function ItemGroupTable({
       </div>
       <div id={bodyId} hidden={collapsed}>
         {collapsed ? null : (
-          <div className="tablewrap">
+          // A altura mínima segura a barra de rolagem na troca das linhas: `.modlist` é um
+          // contêiner (`@container mods`), e o WebKit mede a página no meio da troca, já sem as
+          // linhas velhas e ainda sem as novas. A lista encolhia nesse instante, e quem rolava
+          // para longe era jogado de volta para o meio dela.
+          <div
+            className="tablewrap"
+            style={virtual ? { minHeight: items.length * ROW_HEIGHT + HEAD_HEIGHT } : undefined}
+          >
             <table
               className="table modtable"
               aria-label={t('mods.tabela.legenda', { grupo: title })}
@@ -124,7 +137,7 @@ export function ItemGroupTable({
                   </th>
                 </tr>
               </thead>
-              {items.length >= VIRTUALIZE_FROM ? (
+              {virtual ? (
                 <VirtualBody items={items} layoutKey={layoutKey} renderRow={renderRow} />
               ) : (
                 <tbody>{items.map((item) => renderRow(item, undefined))}</tbody>

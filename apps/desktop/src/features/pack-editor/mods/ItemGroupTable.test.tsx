@@ -218,4 +218,25 @@ describe('ItemGroupTable virtualizado', () => {
     expect(rows).toBeGreaterThan(0);
     expect(rows).toBeLessThan(SCREEN_ROWS);
   });
+
+  it('pa-6: a área do grupo guarda a altura de todas as linhas enquanto elas são trocadas', () => {
+    measure(0);
+    renderGroup(ITEMS);
+    const table = screen.getByRole('table');
+    const area = table.parentElement;
+    // No meio da troca o WebKit mede a lista sem as linhas velhas e sem as novas.
+    table.querySelectorAll('tbody tr').forEach((row) => {
+      row.remove();
+    });
+    const kept = parseFloat(area?.style.minHeight ?? '');
+    expect(kept).toBeGreaterThanOrEqual(ITEMS.length * ROW_HEIGHT);
+    // Só o título da tabela a mais: altura sobrando seria um vão embaixo do grupo.
+    expect(kept).toBeLessThan((ITEMS.length + 1) * ROW_HEIGHT);
+  });
+
+  it('pa-6: um grupo pequeno, inteiro no DOM, fica com a altura do conteúdo', () => {
+    measure(0);
+    renderGroup(ITEMS.slice(0, 10));
+    expect(screen.getByRole('table').parentElement?.style.minHeight).toBe('');
+  });
 });
