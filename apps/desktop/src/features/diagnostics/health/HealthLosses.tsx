@@ -3,10 +3,11 @@
  * ordem da tabela, com os pontos. Nas categorias dos achados e da manutenção, um motivo por
  * linha, com o link para o item e o botão **Ignorar** nos ignoráveis (`ignore.ts`); nas dos
  * testes, uma frase com o link para o teste. Os ignorados (`IgnoredLosses`) vêm riscados, com
- * "(ignorado por você)", os pontos que tirariam e **Voltar a contar**.
+ * "(ignorado por você)", os pontos que tirariam e **Voltar a contar**. Lista longa começa recolhida
+ * (`ShortList`): num pack antigo, quase todo mod está "sem versão nova".
  */
 import { Link } from '@tanstack/react-router';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/button';
@@ -49,6 +50,9 @@ export interface IgnoreActions {
 type FindingReason = Extract<HealthReason, { kind: 'finding' }>;
 type Translate = ReturnType<typeof useTranslation<'saude'>>['t'];
 
+/** Quantos motivos uma lista mostra antes de "Mostrar mais". */
+const SHORT_LIST = 5;
+
 export function HealthLosses({
   lines,
   context,
@@ -88,8 +92,8 @@ export function HealthLosses({
             <div className="losses__txt">
               <b>{summary === '' ? name : t('comResumo', { categoria: name })}</b> {summary}
               {limit}
-              <ul className="losses__whys">
-                {line.reasons.map((reason) => {
+              <ShortList className="losses__whys" name={name} items={line.reasons}>
+                {(reason) => {
                   const id = canIgnore(reason) ? ignoreIdOf(reason) : null;
                   const text = reasonText(reason, line.category, context, t);
                   return (
@@ -115,8 +119,8 @@ export function HealthLosses({
                       ) : null}
                     </li>
                   );
-                })}
-              </ul>
+                }}
+              </ShortList>
             </div>
           </li>
         );
@@ -137,8 +141,8 @@ export function IgnoredLosses({
 }) {
   const { t } = useTranslation('saude');
   return (
-    <ul className="losses">
-      {items.map(({ reason, category, id }) => {
+    <ShortList className="losses" name={t('ignoradosTitulo')} items={items}>
+      {({ reason, category, id }) => {
         const text = reasonText(reason, category, context, t);
         return (
           <li key={reasonKey(reason)} className="is-ignored has-whys">
@@ -167,8 +171,49 @@ export function IgnoredLosses({
             </div>
           </li>
         );
-      })}
-    </ul>
+      }}
+    </ShortList>
+  );
+}
+
+/**
+ * Os primeiros itens e, se houver mais, o botão que abre o resto no lugar. A escolha vale enquanto
+ * a lista está na tela. `name`: de que lista é o botão, para o leitor de tela.
+ */
+function ShortList<T>({
+  items,
+  name,
+  className,
+  children,
+}: {
+  items: T[];
+  name: string;
+  className: string;
+  children: (item: T) => ReactNode;
+}) {
+  const { t } = useTranslation('saude');
+  const [open, setOpen] = useState(false);
+  const hidden = items.length - SHORT_LIST;
+  const label = open ? t('mostrarMenos') : t('mostrarMais', { n: hidden });
+  return (
+    <>
+      <ul className={className}>
+        {(open ? items : items.slice(0, SHORT_LIST)).map((item) => children(item))}
+      </ul>
+      {hidden > 0 ? (
+        <Button
+          variant="link"
+          className="health-panel__more"
+          aria-expanded={open}
+          aria-label={t('mostrarRotulo', { acao: label, lista: name })}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          {label}
+        </Button>
+      ) : null}
+    </>
   );
 }
 

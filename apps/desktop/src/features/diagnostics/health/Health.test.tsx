@@ -727,7 +727,8 @@ describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
     const { url } = cardBackend([['maintenance', mods, 10]]);
     const block = await openHealth(url);
     await meter(block, 90);
-    expect(within(block).getAllByRole('button')).toHaveLength(7);
+    // Os 5 primeiros motivos e "Mostrar mais 2".
+    expect(within(block).getAllByRole('button')).toHaveLength(6);
     const user = userEvent.setup();
     await user.click(ignoreButton(block, '“m0” está sem versão nova há 20 meses'));
     await waitFor(() => {
@@ -771,5 +772,90 @@ describe('ignorar pelo cartão (T14, CA-T14-33)', () => {
     expect(ignoreButton(block, SPARK_TEXT).getAttribute('aria-busy')).toBeNull();
     expect(document.activeElement).toBe(button);
     expect(ignoredTitle(block)).toBeNull();
+  });
+
+  const oldMods = (count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      noNewVersion(`mods/m${String(n)}.pw.toml`, `m${String(n)}`, 20),
+    );
+  const oldText = (n: number) => `“m${String(n)}” está sem versão nova há 20 meses`;
+  const whys = (block: HTMLElement) =>
+    Array.from(block.querySelectorAll('.losses__whys > li .losses__what')).map(
+      (what) => what.textContent,
+    );
+
+  it('categoria com muitos avisos: os 5 primeiros e "Mostrar mais", que abre e fecha no lugar', async () => {
+    const overlaps = Array.from({ length: 6 }, (_, n) =>
+      finding(`W_MIXIN_OVERLAP|${String(n)}`, 'W_MIXIN_OVERLAP', 'warning', 1, null, 'medium'),
+    );
+    const { url } = cardBackend([
+      ['mixins', overlaps, 10],
+      ['maintenance', oldMods(12), 10],
+    ]);
+    const block = await openHealth(url);
+    const [mixins, maintenance] = (await losses(block)) as [HTMLElement, HTMLElement];
+    const firstFive = [0, 1, 2, 3, 4].map(oldText);
+    expect(whys(maintenance)).toEqual(firstFive);
+    expect(whys(mixins)).toHaveLength(5);
+
+    const user = userEvent.setup();
+    const more = within(maintenance).getByRole('button', { name: 'Mostrar mais 7: Manutenção' });
+    expect(more.textContent).toBe('Mostrar mais 7');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.focus();
+    await user.keyboard('{Enter}');
+    expect(whys(maintenance)).toEqual(Array.from({ length: 12 }, (_, n) => oldText(n)));
+    expect(more.textContent).toBe('Mostrar menos');
+    expect(more.getAttribute('aria-label')).toBe('Mostrar menos: Manutenção');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(more);
+    // Cada categoria abre sozinha.
+    expect(whys(mixins)).toHaveLength(5);
+    expect(await axePage(block)).toHaveNoViolations();
+
+    // Ignorar um aviso da parte aberta não fecha a lista, e o foco segue para o seguinte.
+    await user.click(ignoreButton(block, oldText(8)));
+    await waitFor(() => {
+      expect(whys(maintenance)).toHaveLength(11);
+    });
+    expect(document.activeElement).toBe(ignoreButton(block, oldText(9)));
+
+    await user.click(more);
+    expect(whys(maintenance)).toEqual(firstFive);
+    expect(more.textContent).toBe('Mostrar mais 6');
+    expect(document.activeElement).toBe(more);
+  });
+
+  it('até 5 avisos não há "Mostrar mais"; "Ignorados por você" segue a mesma regra', async () => {
+    const { url } = setup({
+      health_get: () =>
+        makeHealth({
+          score: 90,
+          lines: [
+            line('maintenance', oldMods(5)),
+            line('maintenance', oldMods(13).slice(5), { points: 0, ignored: true }),
+          ],
+        }),
+    });
+    const block = await openHealth(url);
+    const [maintenance] = (await losses(block)) as [HTMLElement];
+    expect(whys(maintenance)).toHaveLength(5);
+    expect(within(maintenance).queryByRole('button', { name: /^Mostrar/ })).toBeNull();
+
+    const user = userEvent.setup();
+    const title = ignoredTitle(block);
+    expect(title?.textContent).toBe('Ignorados por você (8)');
+    const group = title?.closest('details');
+    if (!title || !group) throw new Error('grupo dos ignorados');
+    await user.click(title);
+    expect(group.querySelectorAll('.is-ignored')).toHaveLength(5);
+    await user.click(
+      within(group).getByRole('button', { name: 'Mostrar mais 3: Ignorados por você' }),
+    );
+    expect(group.querySelectorAll('.is-ignored')).toHaveLength(8);
+    await user.click(
+      within(group).getByRole('button', { name: 'Mostrar menos: Ignorados por você' }),
+    );
+    expect(group.querySelectorAll('.is-ignored')).toHaveLength(5);
   });
 });

@@ -33,6 +33,11 @@ export const saude = {
   ignorado: '(ignorado por você)',
   /** O grupo recolhido do que foi ignorado, embaixo de "O que tirou pontos". */
   ignorados: 'Ignorados por você ({{count}})',
+  ignoradosTitulo: 'Ignorados por você',
+  /** O botão de uma lista longa; `mostrarRotulo` diz ao leitor de tela de que lista ele é. */
+  mostrarMais: 'Mostrar mais {{n}}',
+  mostrarMenos: 'Mostrar menos',
+  mostrarRotulo: '{{acao}}: {{lista}}',
   ignorar: {
     botao: 'Ignorar',
     dica: 'Deixa de tirar pontos neste pack. Dá para voltar atrás em “Ignorados por você”.',

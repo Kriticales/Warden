@@ -4,6 +4,11 @@
   display: grid;
   gap: var(--space-1);
 }
+/* "Mostrar mais" de uma lista longa: alinhado com o texto dela e do mesmo tamanho. */
+.health-panel__more {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
 .health-panel__bands {
   margin-top: var(--space-2);
 }
