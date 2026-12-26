@@ -15,7 +15,7 @@ import type { ConfigComparison, PlacedConfig } from '../../../lib/ipc/bindings';
 import { cn } from '../../../lib/cn';
 import { formatKey, languageOf } from '../model';
 import type { PlaceActions } from './actions';
-import type { View } from './model';
+import { canMarkPersonal, type View } from './model';
 import { TakeOutButton } from './TakeOutButton';
 
 export interface DetailsPanelProps {
@@ -180,28 +180,32 @@ export function DetailsPanel({
           </section>
         ) : null}
 
-        <section className="dsec">
-          <h3>{t('detalhes.acoes')}</h3>
-          <div className="cfgx__actlist">
-            {file.removable ? <TakeOutButton file={file} dirty={dirty} actions={actions} /> : null}
-            {file.place === 'personal' ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={Lock}
-                onClick={() => {
-                  actions.unmarkPersonal(file);
-                }}
-              >
-                {t('pessoal.desmarcar')}
-              </Button>
-            ) : saveFirst ? (
-              <Tooltip content={t('pessoal.salveAntes')}>{markButton}</Tooltip>
-            ) : (
-              markButton
-            )}
-          </div>
-        </section>
+        {file.place === 'personal' || canMarkPersonal(file) ? (
+          <section className="dsec">
+            <h3>{t('detalhes.acoes')}</h3>
+            <div className="cfgx__actlist">
+              {file.removable ? (
+                <TakeOutButton file={file} dirty={dirty} actions={actions} />
+              ) : null}
+              {file.place === 'personal' ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={Lock}
+                  onClick={() => {
+                    actions.unmarkPersonal(file);
+                  }}
+                >
+                  {t('pessoal.desmarcar')}
+                </Button>
+              ) : saveFirst ? (
+                <Tooltip content={t('pessoal.salveAntes')}>{markButton}</Tooltip>
+              ) : (
+                markButton
+              )}
+            </div>
+          </section>
+        ) : null}
       </div>
     </aside>
   );

@@ -12,7 +12,7 @@ import { showToast } from '../../../components/ui/toast';
 import type { PackId, PlacedConfig } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { baseName } from '../model';
-import { isStoredOnly } from './model';
+import { hasNoEditor } from './model';
 import {
   keptInVersions,
   useBring,
@@ -67,7 +67,10 @@ export interface PlaceActionsOptions {
    * uma cópia no teste local para abrir.
    */
   onLeftPack: (files: PlacedConfig[], inTest: boolean) => void;
-  /** Depois de deixar de ser pessoal: o arquivo ficou no teste local (ou no pack, se estava lá). */
+  /**
+   * Depois de deixar de ser pessoal: o arquivo ficou no teste local (ou no pack, se estava lá ou se
+   * só a lista do pack o mostra).
+   */
   onUnmarked: (file: PlacedConfig) => void;
 }
 
@@ -246,9 +249,11 @@ export function usePlaceActions(
           arquivo: unmarking ? baseName(unmarking.path) : '',
         })}
         description={
-          isStoredOnly(unmarking ?? undefined)
-            ? t('pessoal.desmarcarTextoGuardado')
-            : t('pessoal.desmarcarTexto')
+          unmarking?.packOnly
+            ? t('pessoal.desmarcarTextoPack')
+            : hasNoEditor(unmarking ?? undefined)
+              ? t('pessoal.desmarcarTextoGuardado')
+              : t('pessoal.desmarcarTexto')
         }
         confirmLabel={t('pessoal.desmarcarConfirmar')}
         destructive={false}

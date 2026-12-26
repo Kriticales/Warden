@@ -14,6 +14,7 @@
  * - mover o cursor (ou trazer um arquivo no Comparar) não compara os textos de novo;
  * - Salvar termina com o arquivo gravado, sem esperar a releitura da lista;
  * - a config pessoal que só tem a cópia guardada aparece e pode deixar de ser pessoal;
+ * - o arquivo que só a lista do pack mostra não vira pessoal, e o já marcado volta ao pack;
  * - o menu ⋯ da árvore: trazer para o pack e tirar do pack, por arquivo, por pasta e por grupo;
  * - avisos contextuais e arquivos só de leitura.
  */
@@ -39,7 +40,7 @@ import { axeComponent, axePage } from '../../test/axe';
 import { deferred, ipcError, type Handler, type MockBackend } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp, renderWithProviders } from '../../test/render';
-import { editorBackend, overviewFromTree } from '../pack-editor/testing';
+import { editorBackend, isPackOnly, overviewFromTree } from '../pack-editor/testing';
 import { makeSettings } from '../settings/testing';
 import { makeGame } from '../test/test.fixtures';
 import type { PlaceActions } from './places/actions';
@@ -166,12 +167,13 @@ function openConfigs(path: string, options: Options = {}) {
                 ...listed(path),
                 place: 'personal',
                 inPack: false,
-                inTest: false,
+                inTest: path in (disks.instance ?? {}),
                 differs: false,
                 differences: 0,
                 byKey: true,
                 bringable: false,
                 removable: false,
+                packOnly: isPackOnly(path),
               })),
           ],
         };
@@ -222,6 +224,7 @@ function openConfigs(path: string, options: Options = {}) {
         const path = args.path as string;
         personal.splice(personal.indexOf(path.toLowerCase()), 1);
         const copy = stored[path];
+        if (copy && isPackOnly(path)) disks.pack = { [path]: copy, ...disks.pack };
         // Era o único exemplar: vai para o teste local antes de a cópia guardada ser apagada.
         if (copy && !disks.pack?.[path] && !disks.instance?.[path]) {
           disks.instance = { ...disks.instance, [path]: copy };
@@ -1813,6 +1816,7 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       byKey: false,
       bringable: true,
       removable: true,
+      packOnly: false,
     };
     const comparison: ConfigComparison = {
       path: file.path,
@@ -2113,7 +2117,7 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       ]);
     });
 
-    it('o que o app não mostraria no teste não oferece Tirar do pack, nem a pasta dele', async () => {
+    it('o que o app não mostraria no teste não oferece Tirar do pack nem Marcar como pessoal', async () => {
       const user = userEvent.setup();
       tested('?origem=pack&arquivo=servers.dat', {
         pack: {
@@ -2123,14 +2127,16 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
         },
       });
       await ready();
-      await user.click(more(row(PACK_TREE, /servers\.dat/)));
-      expect(await items()).toEqual(['Marcar como pessoal']);
-      await user.keyboard('{Escape}');
-      expect(
-        within(row(PACK_TREE, /^openloader 1/)).queryByRole('button', { name: /Mais ações/ }),
-      ).toBeNull();
+      // Nem Marcar como pessoal (pa-29): sem nenhuma ação, a linha não tem o ⋯ nem o menu.
+      for (const name of [/servers\.dat/, /^openloader 1/]) {
+        const line = row(PACK_TREE, name);
+        expect(within(line).queryByRole('button', { name: /Mais ações/ })).toBeNull();
+        await user.pointer({ target: line, keys: '[MouseRight]' });
+        expect(screen.queryByRole('menu')).toBeNull();
+      }
       const details = await openDetails(user);
-      expect(within(details).getByRole('button', { name: 'Marcar como pessoal' })).toBeDefined();
+      expect(within(details).queryByRole('button', { name: 'Marcar como pessoal' })).toBeNull();
+      expect(within(details).queryByRole('heading', { name: 'Mais ações' })).toBeNull();
       // Nem os Detalhes nem a faixa do editor.
       expect(bandOf('Config do pack.')).toBeDefined();
       expect(screen.queryByRole('button', { name: 'Tirar do pack…' })).toBeNull();
@@ -2171,5 +2177,61 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       ).toBe('true');
       expect(backend.callsOf('config_take_out')).toHaveLength(1);
     });
+  });
+
+  describe('pa-29: o arquivo que só a lista do pack mostra, marcado numa versão anterior', () => {
+    const TITLE = 'servers.dat está guardado neste computador';
+    const TEXT = /O Warden não mostra este arquivo aqui enquanto ele for pessoal\.$/;
+
+    it.each([
+      { caso: 'com a cópia no teste local', instance: { [CREATE]: entry('a = 1\n') }, copia: true },
+      {
+        caso: 'com teste local sem a cópia',
+        instance: { [CREATE]: entry('a = 1\n') },
+        copia: false,
+      },
+      { caso: 'sem teste local', instance: null, copia: false },
+    ])(
+      '$caso: explica, sem abrir o editor, e deixar de ser pessoal o devolve ao pack',
+      async (c) => {
+        const user = userEvent.setup();
+        const servers = entry('servidores');
+        const instance = c.copia ? { ...c.instance, 'servers.dat': servers } : c.instance;
+        const { backend } = openConfigs('', {
+          pack: { [DH]: entry(DH_PACK) },
+          instance,
+          stored: { 'servers.dat': servers },
+          readOnly: { 'servers.dat': 'binary' },
+        });
+        const personalTree = await screen.findByRole(
+          'tree',
+          { name: 'Preferências pessoais' },
+          { timeout: 10_000 },
+        );
+        await user.click(within(personalTree).getByRole('treeitem', { name: /servers\.dat/ }));
+        await screen.findByText(TITLE);
+        expect(screen.getByText(TEXT)).toBeDefined();
+        expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
+        expect(backend.callsOf('config_read')).toHaveLength(0);
+
+        const main = document.querySelector<HTMLElement>('.cfgx__main');
+        if (!main) throw new Error('sem a coluna do meio');
+        await user.click(within(main).getByRole('button', { name: 'Deixar de ser pessoal…' }));
+        const ask = await screen.findByRole('alertdialog');
+        expect(
+          within(ask).getByText(
+            'O arquivo volta a ser do pack: os jogadores o recebem na próxima versão.',
+          ),
+        ).toBeDefined();
+        await user.click(within(ask).getByRole('button', { name: 'Deixar de ser pessoal' }));
+
+        // De volta ao grupo do pack, e a mesma vista continua, com o arquivo aberto.
+        const packTree = await screen.findByRole('tree', { name: 'Configs que estão no pack' });
+        await within(packTree).findByRole('treeitem', { name: /servers\.dat/ });
+        expect(await screen.findAllByText(/^Arquivo binário/)).not.toHaveLength(0);
+        const view = instance ? 'Do teste local' : 'Do pack';
+        expect(screen.getByRole('radio', { name: view }).getAttribute('aria-checked')).toBe('true');
+      },
+    );
   });
 });

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
-import { groupFiles, paneOf } from './model';
+import { canMarkPersonal, groupFiles, hasNoEditor, paneOf } from './model';
 
 function placed(place: PlacedConfig['place'], inPack: boolean, inTest: boolean): PlacedConfig {
   return {
@@ -21,6 +21,7 @@ function placed(place: PlacedConfig['place'], inPack: boolean, inTest: boolean):
     byKey: true,
     bringable: true,
     removable: true,
+    packOnly: false,
   };
 }
 
@@ -83,5 +84,32 @@ describe('groupFiles', () => {
   it('Do teste local e Comparar mostram os três grupos', () => {
     expect(sizes('test', true)).toEqual([1, 1, 1]);
     expect(sizes('compare', true)).toEqual([1, 1, 1]);
+  });
+});
+
+describe('o que só a lista do pack mostra (pa-29)', () => {
+  const only = (place: PlacedConfig['place'], inPack: boolean, inTest: boolean) => ({
+    ...placed(place, inPack, inTest),
+    removable: false,
+    packOnly: true,
+  });
+
+  it('pessoal fora do pack não abre em vista nenhuma, com e sem a cópia no teste', () => {
+    for (const inTest of [false, true]) {
+      const file = only('personal', false, inTest);
+      expect(hasNoEditor(file)).toBe(true);
+      expect(paneOf('pack', file, true)).toBeNull();
+      expect(paneOf('test', file, true)).toBeNull();
+      expect(paneOf('compare', file, true)).toBeNull();
+    }
+    // Ainda no pack, abre pelo pack.
+    expect(paneOf('test', only('personal', true, false), true)).toBe('pack');
+  });
+
+  it('só dá para marcar como pessoal o que é do teste ou pode sair do pack', () => {
+    expect(canMarkPersonal(placed('test', false, true))).toBe(true);
+    expect(canMarkPersonal(placed('pack', true, true))).toBe(true);
+    expect(canMarkPersonal(only('pack', true, false))).toBe(false);
+    expect(canMarkPersonal(placed('personal', false, true))).toBe(false);
   });
 });

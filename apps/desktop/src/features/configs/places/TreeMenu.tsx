@@ -3,7 +3,8 @@
  * direito e por Shift+F10. Só oferece o que vale para a linha:
  *
  * - arquivo só no teste: Trazer para o pack (se o pack o leva) e Marcar como pessoal;
- * - arquivo no pack: Tirar do pack… (se o app o mostra também no teste) e Marcar como pessoal;
+ * - arquivo no pack: Tirar do pack… e Marcar como pessoal, se o app o mostra também no teste (senão
+ *   ele sumiria da lista, e a linha não tem menu);
  * - preferência pessoal: Deixar de ser pessoal…;
  * - pasta: trazer ou tirar a pasta inteira; grupo "Só no teste": Trazer todas para o pack….
  *
@@ -17,6 +18,7 @@ import { MenuItem } from '../../../components/ui/menu';
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
 import { baseName } from '../model';
 import type { PlaceActions } from './actions';
+import { canMarkPersonal } from './model';
 
 /** A linha de que o menu trata. */
 export type MenuTarget =
@@ -122,16 +124,18 @@ export function TreeMenuItems({ target, dirty, actions }: TreeMenuItemsProps) {
           {t('faixa.trazerArquivo')}
         </MenuItem>
       ) : null}
-      <MenuItem
-        icon={Lock}
-        disabled={saveFirst}
-        description={saveFirst ? t('pessoal.salveAntes') : undefined}
-        onSelect={() => {
-          actions.markPersonal(file);
-        }}
-      >
-        {t('pessoal.marcar')}
-      </MenuItem>
+      {canMarkPersonal(file) ? (
+        <MenuItem
+          icon={Lock}
+          disabled={saveFirst}
+          description={saveFirst ? t('pessoal.salveAntes') : undefined}
+          onSelect={() => {
+            actions.markPersonal(file);
+          }}
+        >
+          {t('pessoal.marcar')}
+        </MenuItem>
+      ) : null}
     </>
   );
 }

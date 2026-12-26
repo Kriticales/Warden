@@ -37,6 +37,14 @@ const PERSONAL = [
   'config/xaeroworldmap.txt',
 ];
 
+/** As pastas de configs e as opções do jogo: o que a lista mostra também do teste. */
+const LISTED_IN_TEST = /^((config|defaultconfigs|kubejs|scripts|saves)\/|options)/;
+
+/** Se só a lista do pack mostra o arquivo (`servers.dat`, `openloader/`…). */
+export function isPackOnly(path: string): boolean {
+  return !LISTED_IN_TEST.test(path);
+}
+
 /**
  * A lista juntada da seção Configs (`config_overview`, ADR-0067) a partir do `config_tree`
  * simulado do teste (pack e instância), como o Rust junta: o que está no pack é "No pack", o
@@ -53,7 +61,9 @@ export async function overviewFromTree(
   const test = tree ? ((await tree({ packId, origin: 'instance' })) as ConfigFileList) : empty;
   const personal = (path: string) => personalPaths.includes(path.toLowerCase());
   const inPack = new Map(pack.files.map((file) => [file.path, file]));
-  const inTest = new Map(test.files.map((file) => [file.path, file]));
+  const inTest = new Map(
+    test.files.filter((file) => !isPackOnly(file.path)).map((file) => [file.path, file]),
+  );
   const paths = [...new Set([...inPack.keys(), ...inTest.keys()])].sort((a, b) =>
     a.toLowerCase().localeCompare(b.toLowerCase()),
   );
@@ -75,6 +85,7 @@ export async function overviewFromTree(
         inPack.has(path) &&
         !personal(path) &&
         /^((config|defaultconfigs|kubejs|scripts)\/|options)/.test(path),
+      packOnly: isPackOnly(path),
     };
   });
   return {
