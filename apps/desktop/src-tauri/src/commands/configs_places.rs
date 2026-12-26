@@ -32,7 +32,8 @@ use warden_instance::{InstanceDirs, Manifest, PERSONAL_FILES_DIR, PersonalConfig
 use warden_packwiz_cli::Packwiz;
 use warden_project::config_places::{
     ConfigComparison, ConfigOverview, ConfigPlace, PlacedConfig, bring_bytes, bring_files,
-    check_can_be_personal, compare_places, is_pack_only, keep_in_test, overview, paths_in_pack, personal_in_pack, revert_bytes,
+    check_can_be_personal, compare_places, is_pack_only, keep_in_test, overview, paths_in_pack,
+    personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
 use warden_project::transaction::PackTransaction;
@@ -154,7 +155,11 @@ fn add_unlisted_personal(
         if in_test && !pack_only {
             continue;
         }
-        let shown_file = if in_test { test_file } else { copies.join(&path) };
+        let shown_file = if in_test {
+            test_file
+        } else {
+            copies.join(&path)
+        };
         list.files.push(PlacedConfig {
             place: ConfigPlace::Personal,
             in_pack: false,
@@ -1578,7 +1583,10 @@ mod tests {
         assert!(unmark_personal(&state, id, SERVERS).await.unwrap());
         assert_eq!(fs::read(root.join(SERVERS)).unwrap(), b"\0do pack");
         assert_eq!(index(&root), before);
-        assert_eq!(personal_of(&state, id).unwrap().stored(SERVERS).unwrap(), None);
+        assert_eq!(
+            personal_of(&state, id).unwrap().stored(SERVERS).unwrap(),
+            None
+        );
     }
 
     /// A gravação no pack falha: o arquivo não volta para ele, continua pessoal e a cópia fica.
