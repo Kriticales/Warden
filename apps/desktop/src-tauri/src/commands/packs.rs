@@ -14,7 +14,7 @@ use warden_java::{JavaChoiceRequest, LoaderKind, PackJavaInput};
 use warden_packwiz_cli::Packwiz;
 use warden_project::ProjectErrorCode;
 use warden_project::create::{CreatePack, CreatedPack};
-use warden_project::hygiene::HygieneFinding;
+use warden_project::hygiene::{HygieneFinding, system_trash};
 use warden_project::open::{ImportPreview, ImportedPack};
 use warden_project::registry::{PackRow, Registry};
 
@@ -271,18 +271,21 @@ pub(crate) async fn pack_trash(
     pack_id: PackId,
     confirmation: String,
 ) -> Result<(), AppError> {
-    trash_impl(&state, pack_id, &confirmation).await
+    trash_impl(&state, pack_id, &confirmation, system_trash).await
 }
 
+/// Com a Lixeira de quem chama (nenhum teste usa a do sistema).
 pub(crate) async fn trash_impl(
     state: &AppState,
     pack_id: PackId,
     confirmation: &str,
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send,
 ) -> Result<(), AppError> {
     // Uma publicação em curso ainda vai registrar a versão na pasta. Sempre antes da do pack.
     let _publishing = state.locks.publishing(pack_id).await;
     let _lock = state.locks.write(pack_id).await;
-    warden_project::trash::trash_pack(&state.packs, pack_id, confirmation).map_err(domain)
+    warden_project::trash::trash_pack_with(&state.packs, pack_id, confirmation, send_to_trash)
+        .map_err(domain)
 }
 
 /// Para que a pasta está sendo escolhida: decide o título do diálogo e onde ele abre.
