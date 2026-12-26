@@ -37,5 +37,10 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 wiremock.workspace = true
 
+# Primeira cópia de um pack grande: `cargo bench -p warden-instance`.
+[[bench]]
+name = "pack_grande"
+harness = false
+
 [lints]
 workspace = true

@@ -479,7 +479,7 @@ impl DownloadCache {
             fs::create_dir_all(parent).map_err(|e| Error::io("criar a pasta", parent, e))?;
         }
         let result = (|| {
-            let (size, hashes) = copy_hashing(source, &staged, None)?;
+            let (size, hashes) = copy_hashing(source, &staged)?;
             let actual = hashes.get(expected.format).unwrap_or_default();
             if !hash_matches(expected.format, &expected.value, &actual) {
                 remove_if_exists(&staged)?;
@@ -644,19 +644,85 @@ pub(crate) fn hash_file(path: &Path) -> io::Result<(u64, FileHashes)> {
     Ok((size, hasher.finish(murmur2)))
 }
 
-/// Copia `source` para `destination` (substituindo) calculando os hashes; para entre os
-/// pedaços se `cancel` for acionado (o destino incompleto é apagado). Não renomeia nada: quem
-/// chama decide.
-pub(crate) fn copy_hashing(
+/// Copia `source` para `destination` (substituindo) calculando todos os hashes, para um arquivo
+/// que entra no cache. Não renomeia nada: quem chama decide.
+pub(crate) fn copy_hashing(source: &Path, destination: &Path) -> Result<(u64, FileHashes)> {
+    let mut hasher = LocalHasher::new(true);
+    let size = copy_contents(source, destination, None, |data| hasher.update(data))?;
+    match reread_fingerprint(destination) {
+        Ok(murmur2) => Ok((size, hasher.finish(murmur2))),
+        Err(error) => {
+            let _ = remove_if_exists(destination);
+            Err(error)
+        }
+    }
+}
+
+/// O que se sabe de uma cópia feita por [`copy_checking`].
+#[derive(Debug)]
+pub(crate) struct CheckedCopy {
+    pub(crate) sha256: String,
+    /// Se confere com o hash esperado (sempre, quando não há um).
+    pub(crate) matches: bool,
+}
+
+/// Copia `source` para `destination` (substituindo) calculando só o SHA-256 e o hash no formato
+/// esperado; para entre os pedaços se `cancel` for acionado. Não renomeia nada, nem apaga a
+/// cópia que não confere: quem chama decide.
+pub(crate) fn copy_checking(
+    source: &Path,
+    destination: &Path,
+    expected: Option<&ExpectedHash>,
+    cancel: &CancellationToken,
+) -> Result<CheckedCopy> {
+    let mut sha256 = Sha256::new();
+    let mut other: Option<Box<dyn sha2::digest::DynDigest>> =
+        match expected.map(|expected| expected.format) {
+            Some(HashFormat::Md5) => Some(Box::new(md5::Md5::new())),
+            Some(HashFormat::Sha1) => Some(Box::new(Sha1::new())),
+            Some(HashFormat::Sha512) => Some(Box::new(Sha512::new())),
+            Some(HashFormat::Sha256 | HashFormat::Murmur2) | None => None,
+        };
+    copy_contents(source, destination, Some(cancel), |data| {
+        sha256.update(data);
+        if let Some(other) = &mut other {
+            other.update(data);
+        }
+    })?;
+    let sha256 = hex::encode(sha256.finalize());
+    let matches = match (expected, other) {
+        (None, _) => true,
+        (Some(expected), Some(other)) => hash_matches(
+            expected.format,
+            &expected.value,
+            &hex::encode(other.finalize()),
+        ),
+        (Some(expected), None) if expected.format == HashFormat::Murmur2 => {
+            match reread_fingerprint(destination) {
+                Ok(murmur2) => hash_matches(expected.format, &expected.value, &murmur2.to_string()),
+                Err(error) => {
+                    let _ = remove_if_exists(destination);
+                    return Err(error);
+                }
+            }
+        }
+        (Some(expected), None) => hash_matches(expected.format, &expected.value, &sha256),
+    };
+    Ok(CheckedCopy { sha256, matches })
+}
+
+/// Copia o conteúdo aos pedaços, entregando cada um a `inspect`, e sincroniza com o disco. Numa
+/// falha ou no cancelamento, o destino incompleto é apagado. Devolve o tamanho.
+fn copy_contents(
     source: &Path,
     destination: &Path,
     cancel: Option<&CancellationToken>,
-) -> Result<(u64, FileHashes)> {
+    mut inspect: impl FnMut(&[u8]),
+) -> Result<u64> {
     use std::io::Write as _;
     let mut input = fs::File::open(source).map_err(|e| Error::io("abrir", source, e))?;
     let mut output =
         fs::File::create(destination).map_err(|e| Error::io("criar", destination, e))?;
-    let mut hasher = LocalHasher::new(true);
     let mut buffer = vec![0_u8; CHUNK];
     let mut size = 0_u64;
     let result = (|| {
@@ -673,22 +739,34 @@ pub(crate) fn copy_hashing(
             output
                 .write_all(&buffer[..read])
                 .map_err(|e| Error::io("gravar", destination, e))?;
-            hasher.update(&buffer[..read]);
+            inspect(&buffer[..read]);
             size += read as u64;
         }
         output
             .sync_all()
             .map_err(|e| Error::io("sincronizar com o disco", destination, e))?;
-        drop(output);
-        let mut file = fs::File::open(destination).map_err(|e| Error::io("ler", destination, e))?;
-        let murmur2 = curseforge_fingerprint_reader(&mut file)
-            .map_err(|e| Error::io("ler", destination, e))?;
-        Ok((size, hasher.finish(murmur2)))
+        Ok(size)
     })();
+    drop(output);
     if result.is_err() {
         let _ = remove_if_exists(destination);
     }
     result
+}
+
+/// Relê a cópia pronta para o murmur2 da CurseForge.
+fn reread_fingerprint(path: &Path) -> Result<u32> {
+    #[cfg(test)]
+    COPIES_REREAD.set(COPIES_REREAD.get() + 1);
+    fs::File::open(path)
+        .and_then(|mut file| curseforge_fingerprint_reader(&mut file))
+        .map_err(|e| Error::io("ler", path, e))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Quantas cópias esta thread releu para o murmur2 (cada teste roda na sua).
+    pub(crate) static COPIES_REREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
