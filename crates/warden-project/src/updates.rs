@@ -17,7 +17,8 @@
 //!
 //! Cada operação é a sequência de etapas que usam **ou** o disco **ou** a rede (ADR-0078), para o
 //! app só segurar a trava do pack nas de disco: [`read_check`], [`run_check`] e [`reconcile`];
-//! [`read_plan`] e [`run_plan`]; [`read_updates`], [`fetch_updates`] e [`write_updates`].
+//! [`read_plan`] e [`run_plan`]; [`read_changelog`] e [`run_changelog`]; [`read_updates`],
+//! [`fetch_updates`] e [`write_updates`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -35,7 +36,7 @@ use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use self::declared::{Declared, DeclaredProject, DeclaredProjects};
 use crate::add::modrinth::ModrinthAdd;
-use crate::add::{AddSources, curseforge as curseforge_add, modrinth as modrinth_add};
+use crate::add::{AddSources, curseforge as curseforge_add, modrinth as modrinth_add, source_off};
 use crate::dedup::PackItems;
 use crate::inventory::{
     InventoryItem, ItemKind, ItemSource, ItemState, Scan, modrinth_projects, readable_file_version,
@@ -883,9 +884,6 @@ pub struct PlanItem {
     pub current: Option<String>,
     /// A versão nova.
     pub new_version: NewVersion,
-    /// Novidades das versões do meio e da nova (Modrinth) ou da nova (CurseForge), da mais
-    /// nova para a mais antiga.
-    pub changelog: Vec<ChangelogEntry>,
     /// O arquivo novo não pode ser baixado pelo Warden (a CurseForge bloqueia terceiros): o
     /// jogo vai pedir o download manual.
     pub manual_download: bool,
@@ -968,8 +966,8 @@ fn selected(
 }
 
 /// Monta a revisão dos itens (os caminhos precisam estar "Atualização disponível" no
-/// relatório): versões, novidades, dependências novas e incompatibilidades. Só lê; falha de
-/// rede ao buscar novidades ou nomes nunca impede a revisão (o item aparece sem novidades).
+/// relatório): versões, dependências novas e incompatibilidades. Só lê; falha de rede nunca impede
+/// a revisão. As novidades ficam para [`changelog`]: uma consulta por item atrasaria a tela.
 ///
 /// Erros: [`Code::ItemNotFound`], [`Code::InvalidInput`] (item sem atualização) e
 /// [`Code::PackChangedExternally`] (o item mudou depois da verificação).
@@ -986,7 +984,6 @@ pub async fn plan(
 /// O que a revisão precisa do pack, já lido.
 #[derive(Debug)]
 pub struct PlanBase {
-    target: PackTarget,
     chosen: Vec<Chosen>,
     /// Projetos do pack em cada fonte: ID → nome do item.
     in_pack_modrinth: HashMap<String, String>,
@@ -998,7 +995,6 @@ pub struct PlanBase {
 /// A leitura de [`plan`], com os erros dela: só disco.
 pub fn read_plan(root: &Path, report: &ModUpdateReport, paths: &[String]) -> Result<PlanBase> {
     let scan = scan(root)?;
-    let target = PackTarget::read(root)?;
     let chosen = selected(report, &scan.inventory.items, paths)?;
     let in_pack = |source: ItemSource| -> HashMap<String, String> {
         scan.inventory
@@ -1009,7 +1005,6 @@ pub fn read_plan(root: &Path, report: &ModUpdateReport, paths: &[String]) -> Res
             .collect()
     };
     Ok(PlanBase {
-        target,
         in_pack_modrinth: in_pack(ItemSource::Modrinth),
         in_pack_curseforge: in_pack(ItemSource::Curseforge),
         pack: PackItems::from_scan(&scan),
@@ -1031,18 +1026,13 @@ pub async fn run_plan(
         let Some(new_version) = reported.new_version.clone() else {
             continue;
         };
-        let mut changelog = Vec::new();
         let mut manual_download = false;
         match entry.source {
             ItemSource::Modrinth => {
-                let version = new_versions.modrinth.get(&new_version.id);
-                if let Some(version) = version {
+                if let Some(version) = new_versions.modrinth.get(&new_version.id) {
                     let version = modrinth_add::source_version(version);
                     declared.add(&entry.name, &version, &base.in_pack_modrinth);
                 }
-                changelog =
-                    modrinth_changelog(entry, &new_version, version, &base.target, ctx, cancel)
-                        .await;
             }
             ItemSource::Curseforge => {
                 let file = new_version
@@ -1054,7 +1044,6 @@ pub async fn run_plan(
                     manual_download = file.is_distribution_blocked();
                     let version = curseforge_add::source_version(file);
                     declared.add(&entry.name, &version, &base.in_pack_curseforge);
-                    changelog = curseforge_changelog(file, &new_version, ctx, cancel).await;
                 }
             }
             ItemSource::Url | ItemSource::Local => {}
@@ -1066,7 +1055,6 @@ pub async fn run_plan(
             source: entry.source,
             current: reported.current.clone(),
             new_version,
-            changelog,
             manual_download,
         });
     }
@@ -1093,7 +1081,7 @@ struct NewVersions {
 }
 
 /// Busca as versões novas dos itens escolhidos. Falha de rede deixa o mapa vazio e o motivo em
-/// `error`: a revisão continua (sem novidades nem dependências) e [`fetch_updates`] recusa de verdade.
+/// `error`: a revisão continua (sem dependências) e [`fetch_updates`] recusa de verdade.
 async fn fetch_targets(
     chosen: &[Chosen],
     ctx: &UpdateContext<'_>,
@@ -1134,28 +1122,85 @@ async fn fetch_targets(
     found
 }
 
-/// As notas do arquivo novo da CurseForge (uma entrada só, em HTML).
-async fn curseforge_changelog(
-    file: &CfFile,
-    new_version: &NewVersion,
+/// As novidades de um item com atualização: as das versões do meio e da nova (Modrinth) ou as da
+/// nova (CurseForge), da mais nova para a mais antiga. Vazio: a fonte não trouxe notas.
+///
+/// Erros: os de [`plan`] e [`Code::SearchSourceUnavailable`] se a fonte não responder.
+pub async fn changelog(
+    root: &Path,
+    report: &ModUpdateReport,
+    path: &str,
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
-) -> Vec<ChangelogEntry> {
-    let Some(client) = ctx.curseforge else {
-        return Vec::new();
-    };
+) -> Result<Vec<ChangelogEntry>> {
+    run_changelog(&read_changelog(root, report, path)?, ctx, cancel).await
+}
+
+/// O que as novidades precisam do pack, já lido.
+#[derive(Debug)]
+pub struct ChangelogBase {
+    target: PackTarget,
+    entry: InventoryItem,
+    new_version: NewVersion,
+}
+
+/// A leitura de [`changelog`], com os erros dela: só disco.
+pub fn read_changelog(root: &Path, report: &ModUpdateReport, path: &str) -> Result<ChangelogBase> {
+    let scan = scan(root)?;
+    let target = PackTarget::read(root)?;
+    let (reported, entry) = selected(report, &scan.inventory.items, &[path.to_owned()])?
+        .into_iter()
+        .next()
+        .ok_or_else(|| not_updatable(path))?;
+    let new_version = reported.new_version.ok_or_else(|| not_updatable(path))?;
+    Ok(ChangelogBase {
+        target,
+        entry,
+        new_version,
+    })
+}
+
+/// As consultas de [`changelog`]: só rede, sem o pack.
+pub async fn run_changelog(
+    base: &ChangelogBase,
+    ctx: &UpdateContext<'_>,
+    cancel: Option<&CancellationToken>,
+) -> Result<Vec<ChangelogEntry>> {
+    match base.entry.source {
+        ItemSource::Modrinth => modrinth_changelog(base, ctx, cancel).await,
+        ItemSource::Curseforge => curseforge_changelog(base, ctx, cancel).await,
+        ItemSource::Url | ItemSource::Local => Err(not_updatable(&base.entry.path)),
+    }
+}
+
+/// As notas do arquivo novo da CurseForge (uma entrada só, em HTML).
+async fn curseforge_changelog(
+    base: &ChangelogBase,
+    ctx: &UpdateContext<'_>,
+    cancel: Option<&CancellationToken>,
+) -> Result<Vec<ChangelogEntry>> {
+    let new_version = &base.new_version;
+    let client = ctx
+        .curseforge
+        .ok_or_else(|| source_off(SourceId::Curseforge))?;
+    let ids = base
+        .entry
+        .project_id
+        .as_deref()
+        .and_then(|id| id.parse::<u64>().ok())
+        .zip(new_version.id.parse::<u64>().ok());
+    let (project, file) = ids.ok_or_else(|| not_updatable(&base.entry.path))?;
     let text = client
-        .file_changelog(file.mod_id, file.id, cancel)
+        .file_changelog(project, file, cancel)
         .await
-        .ok()
-        .filter(|text| !text.trim().is_empty());
-    vec![ChangelogEntry {
+        .map_err(|error| curseforge_add::unavailable(&error))?;
+    Ok(vec![ChangelogEntry {
         version: new_version.number.clone(),
         channel: new_version.channel,
         published: new_version.published.clone(),
-        text,
+        text: Some(text).filter(|text| !text.trim().is_empty()),
         format: crate::details::DescriptionFormat::Html,
-    }]
+    }])
 }
 
 /// Os projetos declarados que não estão no pack pela mesma fonte, em lote. Os que a fonte não
@@ -1206,16 +1251,18 @@ async fn declared_projects(
     found
 }
 
-/// Novidades das versões entre a instalada (exclusive) e a nova (inclusive). Se a lista do
-/// projeto não vier, fica só a nova, com as notas que já temos.
+/// Novidades das versões entre a instalada (exclusive) e a nova (inclusive). Se a lista do projeto
+/// não vier, ficam só as notas da nova; sem elas, a falha.
 async fn modrinth_changelog(
-    entry: &InventoryItem,
-    new_version: &NewVersion,
-    version: Option<&Version>,
-    target: &PackTarget,
+    base: &ChangelogBase,
     ctx: &UpdateContext<'_>,
     cancel: Option<&CancellationToken>,
-) -> Vec<ChangelogEntry> {
+) -> Result<Vec<ChangelogEntry>> {
+    let ChangelogBase {
+        target,
+        entry,
+        new_version,
+    } = base;
     let entry_of = |version: &Version| ChangelogEntry {
         version: version.version_number.clone(),
         channel: channel_of_modrinth(version.version_type),
@@ -1226,31 +1273,38 @@ async fn modrinth_changelog(
             .filter(|text| !text.trim().is_empty()),
         format: crate::details::DescriptionFormat::Markdown,
     };
-    let fallback = || {
-        version
-            .map(|version| vec![entry_of(version)])
-            .unwrap_or_default()
-    };
+    // Quase sempre do cache: a verificação e a revisão já a trouxeram.
+    let version = ctx
+        .modrinth
+        .versions(std::slice::from_ref(&new_version.id), cancel)
+        .await
+        .map_err(|error| modrinth_add::unavailable(&error))?
+        .into_iter()
+        .next();
+    let only_new: Vec<ChangelogEntry> = version.iter().map(entry_of).collect();
     let (Some(project), Some(installed_id)) = (
         entry.project_id.as_deref(),
         entry.source_version_id.as_deref(),
     ) else {
-        return fallback();
+        return Ok(only_new);
     };
     let filter = VersionFilter {
         loaders: version
+            .as_ref()
             .and_then(|version| content_loaders(entry.kind, &version.loaders))
             .unwrap_or_else(|| target.loader_names(ProjectKind::Mod)),
         game_versions: target.game_versions.clone(),
         include_changelog: true,
         ..VersionFilter::default()
     };
-    let Ok(versions) = ctx
+    let versions = match ctx
         .modrinth
         .project_versions(project, &filter, cancel)
         .await
-    else {
-        return fallback();
+    {
+        Ok(versions) => versions,
+        Err(_) if only_new.iter().any(|entry| entry.text.is_some()) => return Ok(only_new),
+        Err(error) => return Err(modrinth_add::unavailable(&error)),
     };
     let installed_date = versions
         .iter()
@@ -1258,7 +1312,7 @@ async fn modrinth_changelog(
         .map(|version| version.date_published.clone());
     // A versão instalada pode ser de outro Minecraft e não vir na lista: sem data, só a nova.
     let Some(installed_date) = installed_date else {
-        return fallback();
+        return Ok(only_new);
     };
     let mut between: Vec<&Version> = versions
         .iter()
@@ -1276,9 +1330,9 @@ async fn modrinth_changelog(
     between.sort_by(|a, b| b.date_published.cmp(&a.date_published));
     between.truncate(CHANGELOG_LIMIT);
     if between.is_empty() {
-        return fallback();
+        return Ok(only_new);
     }
-    between.into_iter().map(entry_of).collect()
+    Ok(between.into_iter().map(entry_of).collect())
 }
 
 /// Um item que [`apply`] atualizou.

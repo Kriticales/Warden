@@ -20,6 +20,7 @@ import {
   BETA,
   FIXADO,
   GAMA,
+  makeNotes,
   makePlan,
   makeReport,
   planItem,
@@ -177,15 +178,6 @@ describe('revisão e aplicação (T10)', () => {
       planItem(available(ALFA, '1.1', 'newA')),
       planItem(available(GAMA, 'gama-2', '600'), {
         manualDownload: true,
-        changelog: [
-          {
-            version: 'gama-2',
-            channel: 'release',
-            published: null,
-            text: '<p>Corrige o <b>travamento</b></p><script>alert(1)</script>',
-            format: 'html',
-          },
-        ],
       }),
     ],
     {
@@ -215,8 +207,8 @@ describe('revisão e aplicação (T10)', () => {
     expect(backend.callsOf('updates_plan')[0]?.args).toMatchObject({
       paths: ['mods/alfa.pw.toml', 'mods/gama.pw.toml'],
     });
-    // O HTML da CurseForge é higienizado: sem script.
-    expect(dialog.querySelector('script')).toBeNull();
+    // A revisão abre sem pedir as novidades de nenhum item.
+    expect(backend.callsOf('updates_changelog')).toHaveLength(0);
     expect(backend.callsOf('updates_apply')).toHaveLength(0);
 
     expect(within(dialog).queryByText('Nenhuma dependência nova.')).toBeNull();
@@ -254,8 +246,7 @@ describe('revisão e aplicação (T10)', () => {
       }),
     );
     const dialog = await screen.findByRole('dialog', { name: 'Atualizar Alfa' });
-    // As novidades vêm recolhidas, mas estão na revisão.
-    expect(await within(dialog).findByText('Notas da 1.1')).toBeDefined();
+    expect(await within(dialog).findByText('Ver novidades')).toBeDefined();
     expect(within(dialog).queryByText(/ponto de segurança/)).toBeNull();
     expect(within(dialog).getByText('Nenhuma dependência nova.')).toBeDefined();
     expect(
@@ -267,6 +258,53 @@ describe('revisão e aplicação (T10)', () => {
         selections: [{ path: 'mods/alfa.pw.toml', toVersionId: 'newA' }],
       });
     });
+  });
+
+  it('Ver novidades pede as do item uma vez, ao abrir; a falha oferece tentar de novo e não impede atualizar', async () => {
+    let online = false;
+    const { backend, url } = backendWith(REPORT, {
+      updates_plan: () => plan,
+      updates_changelog: () =>
+        online
+          ? [
+              makeNotes('gama-2', {
+                text: '<p>Corrige o <b>travamento</b></p><script>alert(1)</script>',
+                format: 'html',
+              }),
+            ]
+          : ipcError(
+              makeAppError(
+                { domain: 'project', code: 'SEARCH_SOURCE_UNAVAILABLE' },
+                { params: { source: 'CurseForge' } },
+              ),
+            ),
+    });
+    await openMods(url);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Revisar e atualizar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Atualizar 2 itens' });
+    const [, gama] = await within(dialog).findAllByText('Ver novidades');
+    if (!gama) throw new Error('a revisão não mostrou a linha do Gama');
+    await user.click(gama);
+    expect(await within(dialog).findByText('Não foi possível buscar as novidades.')).toBeDefined();
+    expect(
+      within(dialog).getByRole('button', { name: 'Atualizar 2 itens' }).hasAttribute('disabled'),
+    ).toBe(false);
+
+    online = true;
+    await user.click(within(dialog).getByRole('button', { name: 'Tentar de novo' }));
+    expect(await within(dialog).findByText('travamento')).toBeDefined();
+    // O HTML da CurseForge é higienizado: sem script.
+    expect(dialog.querySelector('script')).toBeNull();
+    const calls = backend.callsOf('updates_changelog').length;
+    // Recolher e abrir de novo não pede outra vez, e a linha do Alfa continua sem pedir.
+    await user.click(gama);
+    await user.click(gama);
+    expect(within(dialog).getByText('travamento')).toBeDefined();
+    expect(backend.callsOf('updates_changelog')).toHaveLength(calls);
+    for (const call of backend.callsOf('updates_changelog')) {
+      expect(call.args).toMatchObject({ path: GAMA.path });
+    }
   });
 
   it('a barra de seleção só habilita Atualizar para quem tem atualização (fixado fica de fora)', async () => {

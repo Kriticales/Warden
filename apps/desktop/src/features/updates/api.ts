@@ -26,6 +26,9 @@ export const updatesKeys = {
   /** A revisão de um conjunto de itens. */
   plan: (packId: PackId, paths: readonly string[]) =>
     [...queryKeys.packArea(packId, 'inventory'), 'updatePlan', ...paths] as const,
+  /** As novidades de um item até a versão nova. */
+  changelog: (packId: PackId, path: string, toVersionId: string) =>
+    [...queryKeys.packArea(packId, 'inventory'), 'updateChangelog', path, toVersionId] as const,
 };
 
 export function useUpdatesReport(packId: PackId) {
@@ -84,6 +87,26 @@ export function useUpdatePlan(
       commands.updatesPlan(packId, [...(paths ?? [])]),
     ),
     enabled: !paused && paths !== null && paths.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/**
+ * As novidades de um item da revisão. Com `paused` não são relidas, como a revisão: depois de
+ * atualizado, o item não tem mais uma versão nova de que falar.
+ */
+export function useUpdateChangelog(
+  packId: PackId,
+  path: string,
+  toVersionId: string,
+  { paused = false }: { paused?: boolean } = {},
+) {
+  return useQuery({
+    ...commandQuery(updatesKeys.changelog(packId, path, toVersionId), () =>
+      commands.updatesChangelog(packId, path),
+    ),
+    enabled: !paused,
     staleTime: 0,
     gcTime: 0,
   });

@@ -1,6 +1,6 @@
 /**
  * Revisão antes de atualizar (SPEC T10; protótipo `updateDialog`): cada item com a versão de
- * agora e a nova, o canal, as novidades recolhidas e uma caixa marcada; as dependências novas e
+ * agora e a nova, o canal, as novidades recolhidas (pedidas ao abrir) e uma caixa marcada; as dependências novas e
  * as incompatibilidades novas; e o ponto de segurança, quando são vários itens. Nada muda até
  * confirmar. Serve para um item (Atualizar) e para vários (Revisar e atualizar, Atualizar
  * selecionados).
@@ -26,7 +26,7 @@ import type {
   PlanItem,
   UpdatePlan,
 } from '../../lib/ipc/bindings';
-import { useApplyUpdates, useUpdatePlan } from './api';
+import { useApplyUpdates, useUpdateChangelog, useUpdatePlan } from './api';
 
 export interface ReviewDialogProps {
   packId: PackId;
@@ -88,7 +88,8 @@ function ReviewBody({
   onApplied: (applied: AppliedUpdates) => void;
 }) {
   const { t } = useTranslation('atualizacoes');
-  const plan = useUpdatePlan(packId, paths, { paused: apply.isPending || apply.isSuccess });
+  const paused = apply.isPending || apply.isSuccess;
+  const plan = useUpdatePlan(packId, paths, { paused });
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
   const items = plan.data?.items ?? [];
   const chosen = items.filter((item) => !unchecked.has(item.path));
@@ -175,7 +176,9 @@ function ReviewBody({
                 {plan.data.items.map((item) => (
                   <ReviewRow
                     key={item.path}
+                    packId={packId}
                     item={item}
+                    paused={paused}
                     checked={!unchecked.has(item.path)}
                     onToggle={() => {
                       setUnchecked((current) => {
@@ -200,15 +203,22 @@ function ReviewBody({
 }
 
 function ReviewRow({
+  packId,
   item,
+  paused,
   checked,
   onToggle,
 }: {
+  packId: PackId;
   item: PlanItem;
+  /** A atualização está sendo gravada, ou já foi: as novidades não são mais pedidas. */
+  paused: boolean;
   checked: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation('atualizacoes');
+  // Uma vez aberta, a linha continua com as novidades.
+  const [opened, setOpened] = useState(false);
   return (
     <>
       <tr>
@@ -238,14 +248,47 @@ function ReviewRow({
         <td />
         <td colSpan={3}>
           {item.manualDownload ? <p className="t-xs t-3">{t('revisao.downloadManual')}</p> : null}
-          <details className="disclosure">
+          <details
+            className="disclosure"
+            onToggle={(event) => {
+              if (event.currentTarget.open) setOpened(true);
+            }}
+          >
             <summary>{t('revisao.verNovidades')}</summary>
-            <Changelog entries={item.changelog} />
+            {opened ? <ItemChangelog packId={packId} item={item} paused={paused} /> : null}
           </details>
         </td>
       </tr>
     </>
   );
+}
+
+/** As novidades de um item, pedidas à fonte quando a linha é aberta. */
+function ItemChangelog({
+  packId,
+  item,
+  paused,
+}: {
+  packId: PackId;
+  item: PlanItem;
+  paused: boolean;
+}) {
+  const { t } = useTranslation('atualizacoes');
+  const changelog = useUpdateChangelog(packId, item.path, item.newVersion.id, { paused });
+  if (changelog.data) return <Changelog entries={changelog.data} />;
+  if (changelog.isError) {
+    return (
+      <ErrorPanel
+        compact
+        title={t('revisao.novidadesErro')}
+        error={changelog.error}
+        onRetry={() => {
+          void changelog.refetch();
+        }}
+      />
+    );
+  }
+  return <LoadingState inline label={t('revisao.novidadesCarregando')} />;
 }
 
 function Changelog({ entries }: { entries: readonly ChangelogEntry[] }) {

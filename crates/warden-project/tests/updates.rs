@@ -26,7 +26,7 @@ use warden_project::create::{CreatePack, create};
 use warden_project::registry::Registry;
 use warden_project::updates::{
     ModUpdateReport, UpdateChannel, UpdateContext, UpdateReason, UpdateSelection, UpdateStatus,
-    apply, check, plan,
+    apply, changelog, check, plan,
 };
 use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -651,9 +651,12 @@ async fn revisao_mostra_novidades_do_meio_dependencias_novas_e_incompatibilidade
     assert_eq!(item.current.as_deref(), Some("1.0"));
     assert_eq!(item.new_version.number, "1.2");
     // Do meio e a nova, da mais nova para a mais antiga; o beta fica de fora no canal estável.
-    let versions: Vec<&str> = item.changelog.iter().map(|c| c.version.as_str()).collect();
+    let notes = changelog(temp.path(), &report, "mods/mod000.pw.toml", &context, None)
+        .await
+        .unwrap();
+    let versions: Vec<&str> = notes.iter().map(|c| c.version.as_str()).collect();
     assert_eq!(versions, ["1.2", "1.1"]);
-    assert_eq!(item.changelog[0].text.as_deref(), Some("Notas da 1.2"));
+    assert_eq!(notes[0].text.as_deref(), Some("Notas da 1.2"));
     assert_eq!(result.new_dependencies.len(), 1);
     assert_eq!(result.new_dependencies[0].project_id, "libX");
     assert_eq!(result.new_dependencies[0].name, "Biblioteca X");
@@ -732,9 +735,12 @@ async fn revisao_da_curseforge_traz_notas_do_arquivo_novo_e_avisa_do_download_ma
     .unwrap();
     let item = &result.items[0];
     assert!(item.manual_download);
-    assert_eq!(item.changelog.len(), 1);
+    let notes = changelog(temp.path(), &report, "mods/a.pw.toml", &context, None)
+        .await
+        .unwrap();
+    assert_eq!(notes.len(), 1);
     assert_eq!(
-        item.changelog[0].text.as_deref(),
+        notes[0].text.as_deref(),
         Some("<p>Corrige o travamento</p>")
     );
     assert_eq!(result.new_dependencies.len(), 1);
@@ -1271,15 +1277,16 @@ async fn revisao_de_resource_pack_mostra_as_novidades_das_versoes_do_meio() {
     let client = modrinth(&server);
     let context = ctx(&client, None, false);
     let report = check(temp.path(), &context, None).await.unwrap();
-    let paths = ["resourcepacks/r.pw.toml".to_owned()];
-    let result = plan(temp.path(), &report, &paths, &context, None)
-        .await
-        .unwrap();
-    let versions: Vec<&str> = result.items[0]
-        .changelog
-        .iter()
-        .map(|entry| entry.version.as_str())
-        .collect();
+    let notes = changelog(
+        temp.path(),
+        &report,
+        "resourcepacks/r.pw.toml",
+        &context,
+        None,
+    )
+    .await
+    .unwrap();
+    let versions: Vec<&str> = notes.iter().map(|entry| entry.version.as_str()).collect();
     assert_eq!(versions, ["1.1", "1.0.5"]);
 }
 
@@ -1546,4 +1553,118 @@ async fn modrinth_versao_aceita_pelo_pack_so_e_pedida_para_quem_nao_tem_da_princ
         .collect();
     assert_eq!(hashes.len(), 2);
     assert_eq!(hashes[1], json!([hash_of(1)]));
+}
+
+#[tokio::test]
+async fn revisao_de_vinte_itens_nao_busca_as_novidades_de_nenhum() {
+    let temp = tempfile::tempdir().unwrap();
+    manual_pack(temp.path(), &modrinth_files(20));
+    let server = MockServer::start().await;
+    mock_modrinth(&server, 20, |_| true, "release").await;
+    let newest: Vec<Value> = (0..20)
+        .map(|n| {
+            version_json(
+                &format!("new{n:05}"),
+                &format!("proj{n:04}"),
+                "1.1",
+                "release",
+                "2026-03-01T00:00:00Z",
+                &hash_of(n + 10_000),
+            )
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/v2/versions"))
+        .respond_with(json_response(&json!(newest)))
+        .mount(&server)
+        .await;
+    let client = modrinth(&server);
+    let context = ctx(&client, None, false);
+    let report = check(temp.path(), &context, None).await.unwrap();
+    let paths: Vec<String> = report.items.iter().map(|item| item.path.clone()).collect();
+    let result = plan(temp.path(), &report, &paths, &context, None)
+        .await
+        .unwrap();
+    assert_eq!(result.items.len(), 20);
+    assert_eq!(asked(&server, "/version").await, 0);
+}
+
+#[tokio::test]
+async fn novidades_que_a_fonte_nao_entrega_ficam_na_nova_ou_dizem_que_falharam() {
+    // Sem a lista do projeto: com notas na versão nova, só elas; sem, a falha aparece.
+    for (text, expected) in [("Notas da 1.1", Some("Notas da 1.1")), ("", None)] {
+        let temp = tempfile::tempdir().unwrap();
+        manual_pack(temp.path(), &modrinth_files(1));
+        let server = MockServer::start().await;
+        let mut newest = version_json(
+            "new00000",
+            "proj0000",
+            "1.1",
+            "release",
+            "2026-03-01T00:00:00Z",
+            &hash_of(10_000),
+        );
+        newest["changelog"] = json!(text);
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files/update"))
+            .respond_with(json_response(&json!({ hash_of(0): newest.clone() })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions"))
+            .respond_with(json_response(&json!([newest])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/proj0000/version"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        mock_modrinth(&server, 1, |_| true, "release").await;
+        let client = modrinth(&server);
+        let context = ctx(&client, None, false);
+        let report = check(temp.path(), &context, None).await.unwrap();
+        let notes = changelog(temp.path(), &report, "mods/mod000.pw.toml", &context, None).await;
+        match expected {
+            Some(expected) => {
+                let notes = notes.unwrap();
+                assert_eq!(notes.len(), 1);
+                assert_eq!(notes[0].text.as_deref(), Some(expected));
+            }
+            None => assert_eq!(notes.unwrap_err().code, Code::SearchSourceUnavailable),
+        }
+    }
+
+    // A CurseForge que recusa o pedido também falha, em vez de "sem notas".
+    let temp = tempfile::tempdir().unwrap();
+    let file = curseforge_metafile(100, 500).to_toml_string();
+    manual_pack(temp.path(), &[("mods/a.pw.toml".into(), file)]);
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/mods"))
+        .respond_with(json_response(&json!({ "data": [cf_mod(100, &json!([
+            {"gameVersion": "1.20.1", "fileId": 600, "filename": "a-600.jar", "releaseType": 1, "gameVersionTypeId": 1, "modLoader": 4}
+        ]))]})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/mods/files"))
+        .respond_with(json_response(
+            &json!({ "data": [cf_file(600, 100, "a-600.jar", 1, &json!([]))]}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let cf = curseforge(&server, Some("chave"));
+    let mr = modrinth(&MockServer::start().await);
+    let context = ctx(&mr, Some(&cf), false);
+    let report = check(temp.path(), &context, None).await.unwrap();
+    let error = changelog(temp.path(), &report, "mods/a.pw.toml", &context, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::SearchSourceUnavailable);
 }

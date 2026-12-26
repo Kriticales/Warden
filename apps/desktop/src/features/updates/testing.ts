@@ -1,5 +1,6 @@
 /** Dados de teste das atualizações (P1-12): itens do pack, relatório, revisão. */
 import type {
+  ChangelogEntry,
   InventoryItem,
   ModUpdateReport,
   PlanItem,
@@ -86,16 +87,22 @@ export function planItem(update: UpdateItem, overrides: Partial<PlanItem> = {}):
     source: update.source,
     current: update.current,
     newVersion: update.newVersion,
-    changelog: [
-      {
-        version: update.newVersion.number,
-        channel: 'release',
-        published: '2026-10-01T10:00:00Z',
-        text: `Notas da ${update.newVersion.number}`,
-        format: 'markdown',
-      },
-    ],
     manualDownload: false,
+    ...overrides,
+  };
+}
+
+/** As novidades de uma versão, como `updates_changelog` as devolve. */
+export function makeNotes(
+  version: string,
+  overrides: Partial<ChangelogEntry> = {},
+): ChangelogEntry {
+  return {
+    version,
+    channel: 'release',
+    published: '2026-10-01T10:00:00Z',
+    text: `Notas da ${version}`,
+    format: 'markdown',
     ...overrides,
   };
 }

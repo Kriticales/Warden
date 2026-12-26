@@ -1090,6 +1090,11 @@ export const commands = {
 	/**  A revisão de um ou mais itens com atualização disponível. */
 	updatesPlan: (packId: PackId, paths: string[]) => typedError<UpdatePlan, AppError>(__TAURI_INVOKE("updates_plan", { packId, paths })),
 	/**
+	 *  As novidades de um item com atualização, até a versão que a verificação achou. Vazio: a fonte
+	 *  não trouxe notas.
+	 */
+	updatesChangelog: (packId: PackId, path: string) => typedError<ChangelogEntry[], AppError>(__TAURI_INVOKE("updates_changelog", { packId, path })),
+	/**
 	 *  Atualiza os itens escolhidos para as versões que a revisão mostrou. Com mais de um item,
 	 *  cria antes um ponto de segurança. Devolve o que foi atualizado.
 	 */
@@ -7209,11 +7214,6 @@ export type PlanItem = {
 	current: string | null,
 	/**  A versão nova. */
 	newVersion: NewVersion,
-	/**
-	 *  Novidades das versões do meio e da nova (Modrinth) ou da nova (CurseForge), da mais
-	 *  nova para a mais antiga.
-	 */
-	changelog: ChangelogEntry[],
 	/**
 	 *  O arquivo novo não pode ser baixado pelo Warden (a CurseForge bloqueia terceiros): o
 	 *  jogo vai pedir o download manual.

@@ -4,7 +4,8 @@
 //! - `updates_check`: verifica as atualizações do pack inteiro. `auto` respeita o intervalo
 //!   das Configurações (e "só quando eu pedir") e, sem rede, não perde o relatório anterior e
 //!   tenta de novo logo; `manual` sempre consulta e aparece em Tarefas.
-//! - `updates_plan`: a revisão (versões, novidades, dependências novas, incompatibilidades).
+//! - `updates_plan`: a revisão (versões, dependências novas, incompatibilidades).
+//! - `updates_changelog`: as novidades de um item da revisão, pedidas quando a pessoa as abre.
 //! - `updates_apply`: grava as novas referências numa transação; com mais de um item, cria
 //!   antes um ponto de segurança.
 //!
@@ -25,9 +26,9 @@ use warden_core::{CancellationToken, PackId};
 use warden_project::ProjectErrorCode;
 use warden_project::search::PackTarget;
 use warden_project::updates::{
-    AppliedUpdates, CheckBase, ModUpdateReport, UpdateContext, UpdatePlan, UpdateReason,
-    UpdateSelection, UpdateStatus, fetch_updates, read_check, read_plan, read_updates, reconcile,
-    run_check, run_plan, write_updates,
+    AppliedUpdates, ChangelogEntry, CheckBase, ModUpdateReport, UpdateContext, UpdatePlan, UpdateReason,
+    UpdateSelection, UpdateStatus, fetch_updates, read_changelog, read_check, read_plan, read_updates, reconcile,
+    run_changelog, run_check, run_plan, write_updates,
 };
 
 use super::inventory::{curseforge, notify_changed, pack_root, packwiz};
@@ -343,6 +344,37 @@ pub(crate) async fn plan_impl(
         prereleases: state.settings.get().show_prerelease_versions,
     };
     Ok(run_plan(&base, &context, None).await)
+}
+
+/// As novidades de um item com atualização, até a versão que a verificação achou. Vazio: a fonte
+/// não trouxe notas.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn updates_changelog(
+    state: State<'_, AppState>,
+    pack_id: PackId,
+    path: String,
+) -> Result<Vec<ChangelogEntry>, AppError> {
+    changelog_impl(&state, pack_id, &path).await
+}
+
+pub(crate) async fn changelog_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<Vec<ChangelogEntry>, AppError> {
+    let (report, _) = report_for(state, pack_id)?;
+    let curseforge = curseforge(state)?;
+    let base = {
+        let _lock = state.locks.read(pack_id).await;
+        read_changelog(&pack_root(state, pack_id)?, &report, path).map_err(domain)?
+    };
+    let context = UpdateContext {
+        modrinth: &state.modrinth,
+        curseforge: Some(&curseforge),
+        prereleases: state.settings.get().show_prerelease_versions,
+    };
+    run_changelog(&base, &context, None).await.map_err(domain)
 }
 
 /// Atualiza os itens escolhidos para as versões que a revisão mostrou. Com mais de um item,

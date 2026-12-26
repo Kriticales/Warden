@@ -11,7 +11,7 @@ use crate::commands::inventory::pack_root;
 use crate::commands::updates::tests::{
     INSTALLED, MOD, NEWEST, VERSIONS, answer, installed, save_report, selection, versions,
 };
-use crate::commands::updates::{CheckTrigger, apply_impl, check_impl, plan_impl};
+use crate::commands::updates::{CheckTrigger, apply_impl, changelog_impl, check_impl, plan_impl};
 use crate::lock_rule_tests::gate::Answer;
 use crate::lock_rule_tests::support::{packwiz, save_curseforge_key};
 use crate::lock_rule_tests::templates::{Failure, to_the_end, uses_network};
@@ -88,18 +88,65 @@ pub(crate) async fn plan_versions() -> Result<(), Failure> {
     uses_network(&state.locks, &gate, pack, VERSIONS, command).await
 }
 
-/// O último pedido da revisão, depois das notas: o nome da dependência nova.
+/// O último pedido da revisão: o nome da dependência nova.
 pub(crate) async fn plan_names() -> Result<(), Failure> {
     let (_dir, gate, state, pack) = setup(1).await;
     save_report(&state, pack);
     answer(&gate, VERSIONS, &versions());
-    let notes = ("GET", "/v2/project/PROJ0000/version");
-    answer(&gate, notes, &json!([]));
     let command = {
         let state = Arc::clone(&state);
         async move { plan_impl(&state, pack, &[MOD.to_owned()]).await }
     };
     uses_network(&state.locks, &gate, pack, ("GET", "/v2/projects"), command).await
+}
+
+pub(crate) async fn changelog_versions() -> Result<(), Failure> {
+    let (_dir, gate, state, pack) = setup(1).await;
+    save_report(&state, pack);
+    let command = {
+        let state = Arc::clone(&state);
+        async move { changelog_impl(&state, pack, MOD).await }
+    };
+    uses_network(&state.locks, &gate, pack, VERSIONS, command).await
+}
+
+pub(crate) async fn changelog_notes() -> Result<(), Failure> {
+    let (_dir, gate, state, pack) = setup(1).await;
+    save_report(&state, pack);
+    answer(&gate, VERSIONS, &versions());
+    let command = {
+        let state = Arc::clone(&state);
+        async move { changelog_impl(&state, pack, MOD).await }
+    };
+    let notes = ("GET", "/v2/project/PROJ0000/version");
+    uses_network(&state.locks, &gate, pack, notes, command).await
+}
+
+pub(crate) async fn changelog_curseforge() -> Result<(), Failure> {
+    let (_dir, gate, state, pack) = setup(0).await;
+    save_curseforge_key(&state);
+    add_curseforge_mod(&pack_root(&state, pack).unwrap());
+    answer(&gate, ("POST", "/v1/mods"), &curseforge_projects());
+    let file = json!({
+        "id": 600, "gameId": 432, "modId": 400, "isAvailable": true, "displayName": "Mod CF",
+        "fileName": "mod-cf-600.jar", "releaseType": 1, "fileStatus": 4,
+        "hashes": [{ "value": "cd".repeat(20), "algo": 1 }], "fileDate": "2026-03-01T00:00:00Z",
+        "fileLength": 10, "downloadCount": 1, "downloadUrl": null,
+        "gameVersions": ["1.20.1", "Fabric"], "sortableGameVersions": [], "dependencies": [],
+        "fileFingerprint": 1
+    });
+    answer(
+        &gate,
+        ("POST", "/v1/mods/files"),
+        &json!({ "data": [file] }),
+    );
+    check_impl(&state, pack, CheckTrigger::Auto).await.unwrap();
+    let command = {
+        let state = Arc::clone(&state);
+        async move { changelog_impl(&state, pack, "mods/mod-cf.pw.toml").await }
+    };
+    let notes = ("GET", "/v1/mods/400/files/600/changelog");
+    uses_network(&state.locks, &gate, pack, notes, command).await
 }
 
 pub(crate) async fn apply_versions() -> Result<(), Failure> {
@@ -157,8 +204,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn revisar_solta_o_pack_durante_as_notas_e_os_nomes() {
+    async fn revisar_solta_o_pack_durante_os_nomes() {
         super::plan_names().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn novidades_soltam_o_pack_durante_a_versao_nova() {
+        super::changelog_versions().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn novidades_soltam_o_pack_durante_as_notas_do_modrinth() {
+        super::changelog_notes().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn novidades_soltam_o_pack_durante_as_notas_da_curseforge() {
+        super::changelog_curseforge().await.unwrap();
     }
 
     #[tokio::test]

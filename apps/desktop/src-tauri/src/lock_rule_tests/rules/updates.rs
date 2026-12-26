@@ -11,6 +11,14 @@ pub(super) const ROWS: &[Row] = &[
         ]),
     ),
     (
+        "updates_changelog",
+        Rule::Phases(&[
+            Phase::Proven(case!(updates::changelog_versions)),
+            Phase::Proven(case!(updates::changelog_notes)),
+            Phase::Proven(case!(updates::changelog_curseforge)),
+        ]),
+    ),
+    (
         "updates_check",
         Rule::Phases(&[
             Phase::Proven(case!(updates::check_modrinth)),
