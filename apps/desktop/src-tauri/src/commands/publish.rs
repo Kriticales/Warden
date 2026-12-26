@@ -38,7 +38,7 @@ use warden_project::side::SideChoice;
 use warden_secrets::SecretString;
 use warden_versioning::publish::{
     self, PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest,
-    PublishTree, Published, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
+    PublishTree, Published, RemoteRefs, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
 };
 use warden_versioning::{
     ChangeSet, FileNames, Identity, PackRepo, Snapshot, changelog, parse_version, tag_name,
@@ -885,6 +885,10 @@ pub(crate) async fn publish_plan(
 /// metade: com o envio no GitHub e ainda sem o registro daqui, pareceria que o GitHub mudou por
 /// fora. Outra publicação ainda pode acontecer entre essa leitura e a consulta; por isso uma
 /// divergência é conferida uma segunda vez, com o estado relido.
+///
+/// Se o que o GitHub tem é um envio anterior desta mesma versão, que chegou sem que a resposta
+/// voltasse, não é divergência: publicar de novo só o registra. Quem decide é a mesma conferência
+/// que a publicação faz ([`publish::already_sent`]).
 pub(crate) async fn plan_impl(
     state: &AppState,
     packwiz: &Packwiz,
@@ -917,31 +921,44 @@ pub(crate) async fn plan_impl(
         Some(link) if token_configured => Some((client(state).await?, link.repo())),
         _ => None,
     };
-    let mut checked_again = false;
+    let mut diverged: Option<RemoteRefs> = None;
     let (base, remote) = loop {
-        let (base, line_tip) = {
+        let (base, line_tip, sent) = {
             let _publishing = state.locks.publishing(pack_id).await;
             let _lock = state.locks.read(pack_id).await;
-            let version = version.clone();
+            let (version, seen) = (version.clone(), diverged.clone());
             let root = pack_root(state, pack_id)?;
             history(&root, "estado da publicação", move |root| {
                 let repo = PackRepo::open(root)?;
                 repo.check_publishable(&version)?;
-                Ok((read_notes(&repo, &version)?, repo.publish_line_tip()?))
+                let line_tip = repo.publish_line_tip()?;
+                let sent = match seen {
+                    Some(seen) if publish::already_sent(root, &seen, &version)? => {
+                        Some(RemoteStatus {
+                            in_sync: true,
+                            ..seen.status(line_tip)
+                        })
+                    }
+                    _ => None,
+                };
+                Ok((read_notes(&repo, &version)?, line_tip, sent))
             })
             .await?
         };
+        if sent.is_some() {
+            break (base, sent);
+        }
         let Some((client, repo)) = &github else {
             break (base, None);
         };
-        let remote = publish::read_remote(client, repo, &cancel)
+        let refs = publish::read_remote(client, repo, &cancel)
             .await
-            .map_err(domain)?
-            .status(line_tip);
-        if remote.in_sync || checked_again {
+            .map_err(domain)?;
+        let remote = refs.status(line_tip);
+        if remote.in_sync || diverged.is_some() {
             break (base, Some(remote));
         }
-        checked_again = true;
+        diverged = Some(refs);
     };
     let last_published = base.last_published;
     let notes = write_notes(state, base.changes, "").await;

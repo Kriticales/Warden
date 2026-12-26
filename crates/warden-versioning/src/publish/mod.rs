@@ -25,7 +25,8 @@ pub use line::{
     PublishedVersion, RELEASE_PENDING_PREFIX,
 };
 pub use run::{
-    Published, ReadyPublication, RemoteRefs, RemoteStatus, ReplaceRemote, create_release, prepare,
-    publish, read_remote, record_publication, record_release, remote_status, retry_release, send,
+    Published, ReadyPublication, RemoteRefs, RemoteStatus, ReplaceRemote, already_sent,
+    create_release, prepare, publish, read_remote, record_publication, record_release,
+    remote_status, retry_release, send,
 };
 pub use secrets::{SecretFinding, scan_secrets};
