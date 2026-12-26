@@ -346,6 +346,7 @@ async fn check_snapshot(
 
 /// O relatório completo gravado, se ele ainda vale para esta passagem: o mesmo pack e os mesmos
 /// ajustes do teste (noutro modo ou com outros opcionais, os jars conferidos seriam outros).
+/// Um relatório de versão anterior, sem os ajustes gravados, não serve: não dá para saber.
 fn valid_complete(
     state: &AppState,
     pack_id: PackId,
@@ -356,7 +357,7 @@ fn valid_complete(
     load_stored(state.paths.data_dir(), pack_id).filter(|stored| {
         stored.report.pass == CheckPass::Complete
             && stored.report.pack_hash.as_deref() == Some(pack_hash)
-            && stored.setup.as_ref().is_none_or(|checked| checked == setup)
+            && stored.setup.as_ref() == Some(setup)
     })
 }
 

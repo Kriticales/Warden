@@ -749,6 +749,29 @@ async fn relatorio_antigo_sem_os_ajustes_do_teste_continua_valendo() {
     assert_eq!(last_report(&state, pack).unwrap(), Some(report));
 }
 
+/// app-diag-3: o relatório completo de uma versão anterior não diz com qual Java foi feito. A
+/// passagem rápida o troca, em vez de manter como atual o que valia para outro Java.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rapida_troca_o_relatorio_completo_sem_os_ajustes_do_teste() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, _root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    let report = check(&state, pack, CheckPass::Complete, None)
+        .await
+        .unwrap();
+    let data_dir = state.paths.data_dir();
+    super::report::store_report(data_dir, pack, &report, None);
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+
+    let quick = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert_eq!(last_report(&state, pack).unwrap(), Some(quick));
+    let stored = super::report::load_stored(data_dir, pack).unwrap();
+    assert!(stored.setup.is_some(), "os ajustes de agora são gravados");
+}
+
 /// Roda a "Verificação final" pelo gancho do Testar, com as pastas, o modo e o perfil do teste
 /// (`None`: o ativo).
 async fn final_check(

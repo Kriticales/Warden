@@ -381,7 +381,9 @@ pub(crate) fn with_quick(
                 *known = entry.clone();
             }
             Some(_) => {}
-            // Falta sem confirmação que não está no completo: os jars mostraram quem a atende.
+            // Falta sem confirmação que não está no completo: em geral, os jars mostraram quem a
+            // atende. Se a completa rodou sem a resposta da loja, este aviso (que não barra o
+            // teste) só aparece na próxima completa.
             None if entry.finding.title_key() == UNCONFIRMED_DEP_TITLE => {}
             None => findings.push(entry.clone()),
         }
