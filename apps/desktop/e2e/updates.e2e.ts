@@ -8,8 +8,8 @@
  *
  * - Verificar atualizações mostra "3 atualizações disponíveis", só nos itens certos; o fixado,
  *   o link direto e a CurseForge (sem chave) não ganham botão Atualizar (CA-T10-02).
- * - Atualizar um item mostra a versão de agora e a nova, as novidades, e grava só a referência
- *   no `.pw.toml` (lado e nome ficam), com o índice atualizado.
+ * - Atualizar um item mostra a versão de agora e a nova, as novidades ao abrir a linha, e grava
+ *   só a referência no `.pw.toml` (lado e nome ficam), com o índice atualizado.
  * - Revisar e atualizar cria o ponto de segurança antes e depois a faixa some; nada some do
  *   pack.
  *
@@ -160,7 +160,14 @@ describe('Atualizações dos mods (P1-12)', () => {
     );
     const text = await fullText('[role="dialog"]');
     expect(text).toContain('mc1.21.1-0.15.4-fabric');
-    expect(text).toContain('Corrige um travamento ao carregar chunks.');
+    // As novidades só são pedidas à fonte quando a linha é aberta.
+    expect(text).not.toContain('Corrige um travamento ao carregar chunks.');
+    await clickStable(dialog.$('summary=Ver novidades'));
+    await browser.waitUntil(
+      async () =>
+        (await fullText('[role="dialog"]')).includes('Corrige um travamento ao carregar chunks.'),
+      { timeout: 30_000, timeoutMsg: 'as novidades do Lithium não apareceram ao abrir a linha' },
+    );
     await screenshot('31-atualizar-um-item');
     expect(await seriousViolationSummaries()).toEqual([]);
     await dialog.$('button=Atualizar Lithium').click();
