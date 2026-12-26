@@ -61,6 +61,19 @@ export const packs = {
     ilegiveis_one: 'Não foi possível ler {{count}} pack.',
     ilegiveis_other: 'Não foi possível ler {{count}} packs.',
     ilegiveisTexto: 'Os outros packs não são afetados.',
+    recuperada: {
+      inteira: {
+        titulo: 'A lista de packs foi reiniciada',
+        texto:
+          'O arquivo da lista estava estragado e não deu para ler. As pastas dos packs continuam no lugar: para trazer cada pack de volta, use Abrir ou importar… e escolha a pasta dele.',
+      },
+      parcial: {
+        titulo: 'Uma parte da lista de packs não pôde ser lida',
+        texto:
+          'O arquivo da lista estava estragado, e o que deu para ler continua aqui. Se faltar algum pack, a pasta dele continua no lugar: use Abrir ou importar… e escolha essa pasta.',
+      },
+      copia: 'Cópia do arquivo estragado:',
+    },
   },
   linha: {
     pastaSumiu: 'Pasta não encontrada',

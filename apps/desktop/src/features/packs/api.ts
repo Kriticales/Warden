@@ -18,6 +18,8 @@ import { commandQuery, useCommandMutation } from '../../lib/ipc/query';
 export const packsKeys = {
   /** A lista de Meus packs. */
   list: ['packs', 'list'] as const,
+  /** O que aconteceu com a lista ao abrir o app. */
+  listRecovery: ['packs', 'listRecovery'] as const,
   /** Um pack da lista (página do pack). */
   row: (packId: PackId) => [...queryKeys.pack(packId), 'row'] as const,
   createDefaults: ['packs', 'createDefaults'] as const,
@@ -39,6 +41,17 @@ export const packsListQuery = commandQuery(packsKeys.list, async () => ({
 
 export function usePacksList() {
   return useQuery(packsListQuery);
+}
+
+/** `null` = o arquivo da lista foi lido por inteiro. Não muda até fechar o app. */
+export function usePacksListRecovery() {
+  return useQuery({
+    ...commandQuery(packsKeys.listRecovery, async () => ({
+      status: 'ok' as const,
+      data: await commands.packsListRecovery(),
+    })),
+    staleTime: Infinity,
+  });
 }
 
 export function usePack(packId: PackId) {

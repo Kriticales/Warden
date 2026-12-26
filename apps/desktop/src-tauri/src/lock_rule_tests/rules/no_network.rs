@@ -660,6 +660,10 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoLock("lê os packs sem a trava (ADR-0078, item 6)"),
     ),
     (
+        "packs_list_recovery",
+        Rule::NoLock("lê, na memória, o que houve com packs.json ao abrir; não recebe pack"),
+    ),
+    (
         "perf_last_test",
         Rule::NoLock("lê só as sessões de teste, nos dados do Warden"),
     ),

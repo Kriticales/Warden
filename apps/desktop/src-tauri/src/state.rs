@@ -384,6 +384,18 @@ pub(crate) mod tests {
         AppState::open(paths, Some(vault), Arc::new(|_| {}), logging).map(|(state, _)| state)
     }
 
+    #[test]
+    fn lista_de_packs_ilegivel_nao_impede_o_app_de_abrir() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("packs.json"), b"{ quebrado").unwrap();
+        let state = open_in(dir.path(), None).unwrap();
+        assert!(state.packs.records().is_empty());
+        let recovery = state.packs.recovery().unwrap();
+        assert_eq!(std::fs::read(&recovery.backup).unwrap(), b"{ quebrado");
+    }
+
     /// Um temporário que não dá para apagar é só uma sobra: o app abre do mesmo jeito.
     #[cfg(unix)]
     #[test]

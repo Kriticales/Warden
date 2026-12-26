@@ -36,7 +36,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../../components/ui
 import { showToast } from '../../../components/ui/toast';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { PackRow } from '../../../lib/ipc/bindings';
-import { usePacksList, useForgetPack, useTrashPack } from '../api';
+import { usePacksList, usePacksListRecovery, useForgetPack, useTrashPack } from '../api';
 import { useOpenOrImport } from '../hooks/useOpenOrImport';
 import { filterRows, SORT_ORDERS, sortRows, type SortOrder } from '../lib/pack-list';
 import { CreatePackWizard } from './CreatePackWizard';
@@ -57,6 +57,22 @@ function AnalyzeLogButton() {
         <span>{t('entrada.botao')}</span>
       </Link>
     </Tooltip>
+  );
+}
+
+/** O `packs.json` estava estragado ao abrir o app: onde está a cópia e como trazer os packs de volta. */
+function RecoveryNotice() {
+  const { t } = useTranslation('packs');
+  const { data: recovery } = usePacksListRecovery();
+  if (!recovery) return null;
+  const kind = recovery.partial ? 'parcial' : 'inteira';
+  return (
+    <Alert kind="warn" className="packs-banner" title={t(`lista.recuperada.${kind}.titulo`)}>
+      <div className="alert__text">{t(`lista.recuperada.${kind}.texto`)}</div>
+      <div className="alert__text">
+        {t('lista.recuperada.copia')} <span className="path">{recovery.backup}</span>
+      </div>
+    </Alert>
   );
 }
 
@@ -160,6 +176,7 @@ export function PacksPage({ search, onSearch }: PacksPageProps) {
     body = (
       <>
         <PageHead title={t('lista.titulo')} actions={actions} />
+        <RecoveryNotice />
         <ErrorPanel
           title={t('lista.erro')}
           error={list.error}
@@ -173,6 +190,7 @@ export function PacksPage({ search, onSearch }: PacksPageProps) {
     body = (
       <>
         <PageHead title={t('lista.titulo')} actions={analyzeButton} />
+        <RecoveryNotice />
         <EmptyState
           centered
           glyph="plus"
@@ -195,6 +213,7 @@ export function PacksPage({ search, onSearch }: PacksPageProps) {
           sub={t('lista.contagem', { count: list.data.length })}
           actions={actions}
         />
+        <RecoveryNotice />
         <PackList rows={list.data} />
       </>
     );

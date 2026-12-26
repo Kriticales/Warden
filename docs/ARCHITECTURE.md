@@ -169,7 +169,7 @@ Contrato inicial (nomes estáveis; parâmetros detalhados pelas tarefas donas de
 | app | `app_info`, `settings_get`, `settings_update`, `settings_choose_packs_dir` (P1-13: abre o diálogo nativo de pasta; `packsDir` não muda por `settings_update`), `operations_list`, `operation_cancel`, `storage_usage` (P1), `storage_clear_cache` (P1) |
 | secrets | `secrets_status`, `secrets_overview` (o final `••••xxxx`, o último teste de cada chave e o aviso da migração do `.env`), `secrets_set`, `secrets_test` (grava funcionando/recusada em `key-checks.json`), `secrets_remove` (não existe "ler segredo"), `secrets_migration_retry` (ADR-0069) |
 | catalog | `catalog_minecraft_versions`, `catalog_loader_versions` |
-| packs | `packs_list`, `pack_create`, `pack_import`, `pack_relocate`, `pack_reveal_folder`, `pack_forget`, `pack_trash` (P1), `pack_get`, `pack_update_meta`, `pack_hygiene_scan`, `pack_hygiene_fix` |
+| packs | `packs_list`, `packs_list_recovery` (o que houve com o `packs.json` estragado ao abrir o app; `null` se foi lido por inteiro), `pack_create`, `pack_import`, `pack_relocate`, `pack_reveal_folder`, `pack_forget`, `pack_trash` (P1), `pack_get`, `pack_update_meta`, `pack_hygiene_scan`, `pack_hygiene_fix` |
 | inventory | `inventory_list`, `item_details`, `items_set_side`, `items_remove_plan`, `items_remove`, `item_set_optional` (P1), `item_set_pin` (P1), `item_change_version_plan` (P1), `pack_change_loader_version_plan` (P1), `instance_set_optional_choices` (P1) |
 | search/add | `search_projects` (busca combinada; as fontes são internas), `project_details`, `project_versions`, `project_gallery` (P1), `project_changelog` (P1), `add_plan` (aceita vários itens), `add_apply`, `add_from_link_plan`, `add_local_files_plan` |
 | initial-mods/kits | `initial_mods_offer` (etapa "Mods iniciais" do Criar pack: spark, Crash Assistant e a Fabric API no Fabric, com a versão de cada um; não precisa de pack; item da CurseForge vem com o motivo em `unavailable` quando ela está desligada, `curseforgeOff`, ou não atende, `sourceUnavailable`, e os do Modrinth seguem; o erro `SEARCH_SOURCE_UNAVAILABLE` fica para o Modrinth), `initial_mods_apply` (depois do "Pack criado": `add_plan` + `add_apply` num ponto único, config inicial do Crash Assistant e `[player-tools]`), `kits_list` (kits de desempenho do loader e da versão, dados embutidos, sem rede) |
@@ -1059,6 +1059,10 @@ perf/<pack-id>.jsonl                  (1.2, gravado desde a v1) uma linha de mé
 player-reports/<pack-id>/<ULID>/      (1.2) travamentos de jogadores: só a cópia redigida e o resultado (§21.3)
 cache/security/<sha256>.json          (1.2) resultado da leitura de segurança de cada jar, com a versão da lista (§21.1)
 ```
+
+Ao abrir o app, nada do que sobrou ou se estragou impede a janela de aparecer:
+
+- `packs.json` com conteúdo inválido: o original é copiado para `packs.json.corrompido-<segundos>` (sem substituir outra cópia), os registros que deu para ler continuam e a lista é gravada de novo; Meus packs avisa e mostra onde está a cópia (`packs_list_recovery`). Sem conseguir copiar, ou se o arquivo não pôde ser lido (permissão, disco), é falha ao abrir (§16).
 
 Dentro de cada pack:
 
