@@ -20,7 +20,7 @@
 //!    cabeçalhos do download são os da `warden-curseforge` (P1-04): `x-api-key` também na CDN.
 //! 6. A cópia para a instância é atômica (`.warden-tmp` + renomeação) e confere o hash de novo.
 //!    Um arquivo do cache que não confere sai do cache, e a falha do item é repetível: a
-//!    tentativa seguinte o baixa outra vez.
+//!    tentativa seguinte o baixa outra vez. Quatro arquivos são copiados ao mesmo tempo.
 //! 7. Some da instância o que estava no manifesto e saiu do pack (só o que o Warden instalou).
 //!    O que não pôde ser apagado (um jar em uso) é uma falha ([`FailureReason::NotRemoved`]): a
 //!    instância não é a do pack.
@@ -85,6 +85,9 @@ use crate::player_tools::{PlayerToolsMode, excluded_paths};
 pub const STAGE: &str = "syncPack";
 /// Chave do texto da etapa no catálogo da interface.
 pub const STAGE_LABEL: &str = "test.stage.syncPack";
+
+/// Quantos arquivos são copiados para a instância ao mesmo tempo.
+const MAX_PARALLEL_COPIES: usize = 4;
 
 /// Pastas de uma instância.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1539,35 +1542,85 @@ impl Run<'_> {
         }
     }
 
+    /// Copia os itens prontos, até [`MAX_PARALLEL_COPIES`] ao mesmo tempo. Só volta quando
+    /// nenhuma cópia está em andamento, mesmo com cancelamento ou erro: quem chama grava o
+    /// manifesto em seguida, com tudo o que chegou à instância.
     async fn copy(&mut self, to_write: &[usize], ready: &Ready) -> Result<()> {
         let total = to_write.len() as u64;
         let mut done = 0_u64;
-        for &index in to_write {
-            check_cancel(self.cancel)?;
-            let item = &self.items[index];
-            let Some(source) = ready.get(&index).cloned() else {
-                continue;
+        let mut queue = to_write
+            .iter()
+            .filter_map(|&index| Some((index, ready.get(&index)?)))
+            .peekable();
+        let mut tasks = JoinSet::new();
+        // Destinos em gravação. Dois itens que só diferem nas maiúsculas são o mesmo arquivo no
+        // Windows, com o mesmo temporário: um espera o outro.
+        let mut busy = BTreeSet::new();
+        // As cópias terminam fora de ordem; o relatório fica na ordem dos itens.
+        let mut stale = BTreeSet::new();
+        let mut failures = BTreeMap::new();
+        let mut stopped = None;
+        loop {
+            while stopped.is_none() && tasks.len() < MAX_PARALLEL_COPIES {
+                if self.cancel.is_cancelled() {
+                    stopped = Some(Error::Cancelled);
+                    break;
+                }
+                let free = |&(index, _): &(usize, &PathBuf)| {
+                    !busy.contains(&self.items[index].dest.to_lowercase())
+                };
+                let Some((index, source)) = queue.next_if(free) else {
+                    break;
+                };
+                let item = self.items[index].clone();
+                busy.insert(item.dest.to_lowercase());
+                let game_dir = self.dirs.game_dir.clone();
+                let source = source.clone();
+                let token = self.cancel.clone();
+                tasks.spawn(async move {
+                    let copied =
+                        blocking(move || install_file(&game_dir, &item, &source, &token)).await;
+                    (index, copied)
+                });
+            }
+            let Some(joined) = tasks.join_next().await else {
+                break;
             };
-            let game_dir = self.dirs.game_dir.clone();
-            let item_for_copy = item.clone();
-            let token = self.cancel.clone();
-            let result =
-                blocking(move || install_file(&game_dir, &item_for_copy, &source, &token)).await;
-            match result {
+            let (index, copied) = match joined {
+                Ok(value) => value,
+                Err(error) => {
+                    stopped = Some(Error::Internal(format!("tarefa de cópia: {error}")));
+                    continue;
+                }
+            };
+            let item = &self.items[index];
+            busy.remove(&item.dest.to_lowercase());
+            match copied {
                 Ok(entry) => {
                     if entry.pack_source.is_some_and(|source| source.stale_index) {
-                        self.report.stale_index.push(item.index_path.clone());
+                        stale.insert(index);
                     }
                     self.manifest.files.insert(item.dest.clone(), entry);
                     self.report.written += 1;
                 }
-                Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(error) => self.failed.push(item.failed(io_reason(&error))),
+                Err(Error::Cancelled) => {
+                    stopped = Some(Error::Cancelled);
+                    continue;
+                }
+                Err(error) => {
+                    failures.insert(index, item.failed(io_reason(&error)));
+                }
             }
             done += 1;
             self.progress.progress(Progress::items(done, Some(total)));
         }
-        Ok(())
+        self.failed.extend(failures.into_values());
+        self.report.stale_index.extend(
+            stale
+                .into_iter()
+                .map(|index| self.items[index].index_path.clone()),
+        );
+        stopped.map_or(Ok(()), Err)
     }
 }
 
