@@ -1571,3 +1571,60 @@ async fn captura_gravada_sem_a_lista_de_ilegiveis_ainda_abre() {
         Some(capture)
     );
 }
+
+/// O jogo criou `config/x.toml` e `config/so-no-jogo.toml`, e o pack ganhou outro `config/x.toml`.
+async fn created_on_both_sides() -> (Lab, TestPack) {
+    let lab = Lab::new(&base_pack()).await;
+    lab.baseline();
+    lab.play_write(CREATED, b"a = 2\n");
+    lab.play_write("config/so-no-jogo.toml", b"a = 2\n");
+    lab.play_write("kubejs/server_scripts/receitas.js", b"// mudou\n");
+    let pack = base_pack().with_file(CREATED, "a = 5\n");
+    pack.write_to(&lab.pack, "http://127.0.0.1:1");
+    lab.capture();
+    (lab, pack)
+}
+
+const CREATED: &str = "config/x.toml";
+
+/// A próxima cópia do pack não pergunta, e a instância fica com a versão do pack.
+async fn assert_pack_version_kept(lab: &Lab) {
+    assert!(!lab.materialize_needs_review().await);
+    assert_eq!(fs::read(lab.game(CREATED)).unwrap(), b"a = 5\n");
+    // O que só existe na instância fica como o jogo deixou.
+    assert_eq!(
+        fs::read(lab.game("config/so-no-jogo.toml")).unwrap(),
+        b"a = 2\n"
+    );
+}
+
+/// pa-26: "Manter a do pack" num arquivo que o jogo criou vale no teste seguinte. A tela não manda
+/// a decisão no pedido (só o que vai para o pack); quem manda recebe o mesmo.
+#[tokio::test]
+async fn manter_a_do_pack_num_arquivo_criado_pelo_jogo_nao_pergunta_de_novo() {
+    for explicit in [false, true] {
+        let (lab, pack) = created_on_both_sides().await;
+        let mut request = take_all(&lab, &["kubejs/server_scripts/receitas.js"]);
+        if explicit {
+            let mut keep = take_all(&lab, &[CREATED]).files.remove(0);
+            keep.resolution = CaptureResolution::KeepPack;
+            request.files.push(keep);
+        }
+        let plan = plan_apply(&lab.instance, &lab.pack, &request).unwrap();
+        assert_eq!(plan.count, 1);
+        lab.write_plan(&pack, &plan);
+        let restored = finish_apply(&lab.instance, &lab.pack, "sessao-1", &plan).unwrap();
+        assert_eq!(restored, [CREATED]);
+        assert_pack_version_kept(&lab).await;
+    }
+}
+
+/// pa-26: "Descartar tudo" também: com só esse arquivo na lista, é o único botão que serve.
+#[tokio::test]
+async fn descartar_fica_com_a_do_pack_no_arquivo_criado_pelo_jogo() {
+    let (lab, _) = created_on_both_sides().await;
+    let mut restored = discard(&lab.instance, &lab.pack, "sessao-1").unwrap();
+    restored.sort();
+    assert_eq!(restored, [CREATED, "kubejs/server_scripts/receitas.js"]);
+    assert_pack_version_kept(&lab).await;
+}
