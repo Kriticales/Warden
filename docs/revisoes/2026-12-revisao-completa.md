@@ -4,7 +4,7 @@ Registro para quem vai continuar o projeto. O que mais interessa está na §4 (o
 
 Os registros de trabalho (achados completos, relatório de cada pacote, capturas) ficaram só na VPS do dono. Por isso cada item daqui traz o que é preciso para começar sem eles: o defeito, onde fica, o conserto pensado e as armadilhas. Os ids como `export-5` são os dos achados da revisão.
 
-Os itens das §§4 e 5 foram conferidos **lendo** o código em `fdc48d59`, o commit que fechou o conjunto da 1.1.3. Nada foi reproduzido rodando o app nesta conferência. As medidas marcadas como estimativa nunca foram medidas.
+Os itens das §§4 e 5 foram conferidos **lendo** o código em `fdc48d59`, o commit que fechou o conjunto da 1.1.3. O último conserto (`configs-pessoal-desfazer-sem-perder`) entrou depois desse commit, e os itens da §5 que ele tocou foram acertados. Nada foi reproduzido rodando o app nesta conferência. As medidas marcadas como estimativa nunca foram medidas.
 
 Caminhos abreviados: `src-tauri/`, `commands/`, `test_hooks/` e `lock_rule_tests/` ficam em `apps/desktop/src-tauri/src/`; `e2e/`, em `apps/desktop/`; `lib/` e `features/`, em `apps/desktop/src/`; os arquivos de texto da interface (`saude.ts` e outros), em `apps/desktop/src/i18n/pt-BR/`.
 
@@ -23,14 +23,20 @@ Em 24/12/2026 o dono pediu uma revisão de todo o código, para melhorar o desem
 | O quê | Quantos |
 |---|---|
 | Problemas distintos da primeira leitura | 321: 2 críticos, 34 altos, 141 médios e 144 leves |
-| Registros que vieram depois | 116: 76 das revisões do conjunto antes da 1.1.2, 10 de outras duas revisões do conjunto, 11 do desenho novo das telas, 8 de defeitos mostrados pela CI, 9 dos pedidos do dono de 26/12 e 2 da revisão do conjunto antes da 1.1.3 |
-| Pacotes criados | 195: 181 da revisão, 4 de defeitos que a CI mostrou, 8 de pedidos do dono e 2 da revisão do conjunto antes da 1.1.3 |
-| Pacotes que entraram | 182: 110 na 1.1.2 e 72 na 1.1.3 |
+| Registros que vieram depois | 117: 76 das revisões do conjunto antes da 1.1.2, 10 de outras duas revisões do conjunto, 11 do desenho novo das telas, 8 de defeitos mostrados pela CI, 9 dos pedidos do dono de 26/12, 2 da revisão do conjunto antes da 1.1.3 e 1 da revisão só da diferença |
+| Pacotes criados | 196: 181 da revisão, 4 de defeitos que a CI mostrou, 8 de pedidos do dono, 2 da revisão do conjunto antes da 1.1.3 e 1 da revisão só da diferença |
+| Pacotes que entraram | 183: 110 na 1.1.2 e 73 na 1.1.3 |
 | Pacotes que ficaram de fora | 13: 3 com o conserto pronto e 10 que nem começaram (§4) |
 
 Os 2 críticos e os 34 altos da primeira leitura entraram. Os 8 pedidos que o dono fez em 26/12 também entraram.
 
-A revisão do conjunto antes da 1.1.3 foi só por leitura, em oito áreas, sobre os 61 pacotes que já tinham entrado. Não achou impedimento, e os dois defeitos que achou foram consertados. Os 11 pacotes que entraram depois ficaram para uma revisão só da diferença, ainda sem resultado quando este texto foi escrito.
+A revisão do conjunto antes da 1.1.3 foi só por leitura, em oito áreas, sobre os 61 pacotes que já tinham entrado. Não achou impedimento, e os dois defeitos que achou foram consertados. A CI completa do conjunto fechado (`fdc48d59`) passou inteira, no Linux e no Windows.
+
+Os 11 pacotes que entraram depois da revisão do conjunto passaram por uma revisão só da diferença, com 11 agentes, também só por leitura. Ela achou três defeitos:
+
+- **Antigo, com perda de arquivo, consertado:** marcar uma config do pack como pessoal e desfazer, sem um teste no meio, fazia o teste seguinte apagar o último exemplar dela, sem avisar. Já era assim na 1.1.2. O conserto (`configs-pessoal-desfazer-sem-perder`, §3) foi o último pacote da 1.1.3 e entrou depois de uma revisão adversarial e da CI completa, no Linux e no Windows, na própria branch.
+- **Antigo, sem perda, não consertado:** um arquivo do pack que não é config some da lista de Configs ao ser marcado como pessoal (§5, "Dados e gravação").
+- **Novo na 1.1.3, leve, não consertado:** uma dependência só que falta pode sair em dois cartões e descontar em dobro na nota de saúde (§5, "Diagnóstico").
 
 ## 3. O que entrou
 
@@ -42,7 +48,7 @@ As notas dizem, em linguagem de quem usa, o que mudou: [1.1.2](../versoes/1.1.2.
 - **Testar, servidor local e launcher:** prazos na instalação, arquivos pela metade, processos órfãos, Crash Assistant e atualização do Java.
 - **Sensor Sculk:** limite de tokens por pergunta, troca de modelo quando o mais forte não atende e propostas com o canal certo.
 - **Packs, mods e exportação:** importação, atualizações, versões, publicação e pacote para servidor. **Localizar…** aceita também a pasta movida que não tinha o identificador do Warden.
-- **Configs:** a busca e o filtro "Mudou do padrão" não cancelam mais um ao outro, e gravar uma config no pack deixou de provocar uma releitura extra do pack inteiro.
+- **Configs:** a busca e o filtro "Mudou do padrão" não cancelam mais um ao outro, e gravar uma config no pack deixou de provocar uma releitura extra do pack inteiro. Marcar uma config do pack como pessoal e desfazer antes do teste seguinte não faz mais esse teste apagá-la (`configs-pessoal-desfazer-sem-perder`): em `commands/configs_places.rs`, `take_out_of_pack` tira do manifesto da instância o que sai do pack, e o devolve se a retirada falhar; `unmark_personal` também tira o que o pack já não entrega, para quem marcou na 1.1.2 e ainda não testou.
 - **Telas:** o desenho novo em Meus packs, Mods, Remover, Adicionar, Configs, Testar, Sensor Sculk e Configurações (1.1.2) e em Exportar (1.1.3). O protótipo que o dono mandou serviu de inspiração e não está no repositório. **Problemas e Histórico continuam com o desenho anterior.**
 - **Pedidos do dono de 26/12:** entre eles, o menu do pack sempre aberto com a Loja de mods, o Ignorar no cartão Saúde (que agora mostra 5 motivos por categoria e **Mostrar mais**), a imagem dos mods na lista, as barras de rolagem e o menu da árvore de Configs, com **Trazer para o pack** e **Tirar do pack…** por arquivo e por pasta.
 
@@ -71,7 +77,7 @@ Para juntar um dos três: rebase sobre a `main`, CI e integração, um por vez. 
 
 ### 4.1 `instance-copia-e-cache`: a primeira cópia do pack para o teste (médio, PRONTO)
 
-**Branch `fix/rev12-p-instance-copia-e-cache-r3`, commit `981b61d5`** (7 commits). A revisão adversarial aprovou duas vezes e a CI do Linux passou na versão anterior (`-r2`). Falta a CI verde deste último commit, refeito depois de um conflito de texto; ela ainda rodava quando este texto foi escrito.
+**Branch `fix/rev12-p-instance-copia-e-cache-r3`, commit `981b61d5`** (7 commits). A revisão adversarial aprovou duas vezes, e a CI do Linux passou neste commit (o Windows não rodou). Só falta juntar: rebase sobre a `main`, a CI de novo e a integração.
 
 - **`instance-9` (médio):** com a instância vazia, `Run::copy` (`crates/warden-instance/src/materialize.rs`) copia um arquivo por vez, e `copy_hashing` (`downloads.rs`) calcula cinco hashes de cada um. O primeiro teste de um pack grande demora mais que o necessário.
   - Na branch: só os hashes usados e até quatro cópias ao mesmo tempo. Medido no Linux com 300 jars e 500 configs: de 18,0 s para 2,6 s, numa máquina compartilhada (vale a ordem de grandeza). No Windows nada foi medido.
@@ -191,8 +197,7 @@ Nenhuma tem pacote. A gravidade é a do registro, ou a do orquestrador quando n�
 
 - **Conteúdo que não voltou pode ser apagado:** quando a volta de um arquivo grande falha, ele fica num `.warden-delete-*.warden-tmp` (`transaction.rs`, em `crates/warden-project/src/`), nome que `remove_temp_files` apaga ao gravar uma config na mesma pasta (`configs.rs`) ou ao reimportar (`open.rs`).
 - **Fechar durante a criação ou a abertura de um pack:** `pack_create` e `pack_import` (`commands/packs.rs`) gravam sem operação e sem trava, então o fechamento não os espera. Na criação, nenhum pack existente é atingido. Já o `pack_import` pode gravar na pasta de um pack que já existe (`.warden/project.toml`, os arquivos de controle e o histórico inicial).
-- **Suspeita não verificada:** marcar e desmarcar uma config do pack como pessoal, sem um teste no meio, pode deixar o caminho no manifesto da instância, e o próximo teste apagaria o arquivo dela. Só lida no código: comece por um teste que a reproduza (`config_mark_personal` e `config_unmark_personal`, em `commands/configs_places.rs`).
-- **Marcar como pessoal** num `servers.dat` do pack parece fazê-lo sumir da lista de Configs quando a instância também o tem: `add_stored_only` (`commands/configs_places.rs`) o pula. Só lido.
+- **Marcar como pessoal** num arquivo do pack que não é config (`servers.dat`, `icon.png`, a pasta `openloader`) o faz sumir da lista de Configs quando a instância também o tem, sem como desfazer pela tela: a lista da instância não mostra esses arquivos, e `add_stored_only` (`commands/configs_places.rs`) pula o que existe no disco. O arquivo não se perde: fica na instância e na cópia guardada. Confirmado por leitura pela revisão só da diferença, não executado. Conserto mais simples: não oferecer **Marcar como pessoal**, no menu (`TreeMenu.tsx`) e em Detalhes (`DetailsPanel.tsx`), quando o arquivo está no pack e não pode sair dele (`removable` falso). Para atender também quem já marcou, `add_stored_only` pode mostrar toda pessoal com cópia guardada que não esteja na lista. Só isso não basta: depois de **Deixar de ser pessoal** a cópia guardada é apagada e o arquivo some de novo, porque a lista da instância não o mostra.
 - **Localizar… e Abrir pack** (ADR-0202; `crates/warden-project/src/open.rs`): **Abrir pack** numa pasta movida e sem identificador ainda cria outro registro; um pack sem identificador e renomeado fora do Warden não é reconhecido em **Localizar…**; e outro pack com o mesmo nome e sem identificador, escolhido à mão, é aceito (risco aceito).
 - `clear_read_only` (`crates/warden-project/src/hygiene.rs`) é tudo ou nada: um arquivo ilegível impede mandar a pasta para a Lixeira no Windows.
 - `read_now` (`crates/warden-instance/src/capture.rs`): um arquivo preso interrompe a captura inteira do fim do teste.
@@ -209,7 +214,9 @@ Nenhuma tem pacote. A gravidade é a do registro, ou a do orquestrador quando n�
 - Há um só relatório por pack (`report_file`, em `commands/diagnostics/report.rs`): **Testar como o jogador recebe** e cancelar troca a verificação completa do teste normal pela rápida do outro modo. O conserto pede um relatório por modo.
 - Trocar o Java ou os opcionais durante uma verificação não a refaz na hora; só a leitura seguinte percebe.
 - O aviso de mod recomendado ausente sai como "X pode dar problema com ?", sem dizer qual falta. O parâmetro `recommended_mod`, novo em `pretest/rules.rs`, já permite uma frase própria.
-- Ainda saem dois cartões com o mesmo identificador quando dois mods do mesmo jar pedem a mesma dependência, quando a loja e o jar pedem a Forgified e quando os dois discordam do lado (cliente ou servidor).
+- Ainda saem dois cartões com o mesmo identificador quando dois mods do mesmo jar pedem a mesma dependência, quando a loja e o jar pedem a Forgified e quando os dois discordam do lado (cliente ou servidor). Como o identificador é um só, contam uma vez na nota, e um **Ignorar** vale para os dois.
+- **Uma falta só, com dois identificadores (leve, novo na 1.1.3; só lido):** é o caso contrário do item acima. `finding_id` (`commands/diagnostics/report.rs`) passou a incluir o identificador da dependência que falta: o cartão da loja usa o do projeto, e o do jar, o do mod. A mesma falta desconta duas vezes na nota de saúde (30 pontos em vez de 15, pelos pesos de `health-score.toml`) e pede dois **Ignorar**. Só na verificação completa (**Verificar agora** e a conferência final do **Testar**, antes de abrir o jogo), com mod da loja, jar baixado e a falta confirmada.
+  - Conserto: juntar os dois achados pela dependência antes de pontuar. Cuidado: `repeated_problem` (`pretest/rules.rs`) os deixa separados de propósito, porque a verificação rápida só conhece o identificador da loja; ao ignorar, guarde os dois. O teste `ignorados_na_completa_nao_barram_a_rapida` espera hoje dois erros.
 - **Ignorar todos** numa categoria do cartão Saúde: sugestão para o dono decidir (estende a D41). Hoje, um pack com dezenas de mods sem versão nova pede um clique por mod.
 - O raio-x não limita os bytes de texto por classe (`crates/warden-mixin`): um jar hostil pode pedir muita memória.
 
