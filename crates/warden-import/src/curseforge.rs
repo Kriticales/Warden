@@ -10,7 +10,7 @@
 //!   é corrigido pelo Modrinth do mesmo jeito. Mod desligado (`<jar>.disabled` no disco) entra
 //!   opcional e desmarcado, para revisar.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use secrecy::SecretString;
@@ -23,7 +23,7 @@ use warden_packwiz::{
 use warden_packwiz_cli::{Packwiz, RunContext};
 
 use crate::archive::{EntryKind, Source, display_name};
-use crate::build::{DISABLED_SUFFIX, Draft, RawFile, RefDraft};
+use crate::build::{DISABLED_SUFFIX, Draft, RawFile, RefDraft, instance_entries};
 use crate::common::{manifest, redact, split_path, stem};
 use crate::error::{Error, ImportErrorCode as Code, Result};
 use crate::lookup::{Stores, modrinth_sides};
@@ -442,7 +442,9 @@ pub(crate) async fn analyze_app(
         String::new(),
         pack,
     );
-    let entries = source.entries()?;
+    let (entries, runtime) = instance_entries(source, "")?;
+    draft.runtime = runtime;
+    let on_disk: HashSet<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
     for addon in &instance.installed_addons {
         let Some(file) = &addon.installed_file else {
             continue;
@@ -460,7 +462,7 @@ pub(crate) async fn analyze_app(
         let dir_with = |name: &str| {
             ["mods", "resourcepacks", "shaderpacks"]
                 .into_iter()
-                .find(|dir| entries.iter().any(|e| e.name == format!("{dir}/{name}")))
+                .find(|dir| on_disk.contains(format!("{dir}/{name}").as_str()))
         };
         let dir = dir_with(&file.file_name)
             .or_else(|| dir_with(&format!("{}{DISABLED_SUFFIX}", file.file_name)))

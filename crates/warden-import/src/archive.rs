@@ -12,7 +12,7 @@
 //! [`Source::verify_sizes`]. Zips dentro do zip não são abertos: viram arquivos comuns. Na
 //! pasta, links simbólicos e junções nunca são seguidos. Nada aqui escreve no disco.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ impl Default for Limits {
 }
 
 /// Os limites e os bytes já lidos desta origem.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Budget {
     /// Limites.
     limits: Limits,
@@ -279,6 +279,11 @@ impl Source {
     ///
     /// Erros: [`Code::Unreadable`].
     pub(crate) fn open_dir(path: &Path) -> Result<Self> {
+        Self::open_dir_with(path, Limits::default())
+    }
+
+    /// [`Self::open_dir`] com outros limites.
+    pub(crate) fn open_dir_with(path: &Path, limits: Limits) -> Result<Self> {
         let file_name = display_name(path);
         if !path.is_dir() {
             return Err(unreadable(&file_name, "não é uma pasta"));
@@ -286,7 +291,7 @@ impl Source {
         Ok(Self::Dir {
             root: path.to_path_buf(),
             file_name,
-            budget: Budget::default(),
+            budget: Budget { limits, read: 0 },
         })
     }
 
@@ -360,6 +365,20 @@ impl Source {
     ///
     /// Erros: [`Code::Unreadable`], [`Code::TooLarge`].
     pub(crate) fn entries(&mut self) -> Result<Vec<Entry>> {
+        self.entries_counting(&[]).map(|(entries, _)| entries)
+    }
+
+    /// Como [`Self::entries`], mas, numa origem que é pasta, as pastas de `count_only` (caminhos
+    /// relativos à raiz atual) não entram na lista nem no limite de entradas: delas só volta
+    /// quantos arquivos têm (os links contam, sem serem seguidos). Um zip vem sempre inteiro,
+    /// com o limite conferido na abertura.
+    ///
+    /// Erros: [`Code::Unreadable`], [`Code::TooLarge`].
+    pub(crate) fn entries_counting(
+        &mut self,
+        count_only: &[String],
+    ) -> Result<(Vec<Entry>, BTreeMap<String, u32>)> {
+        let mut counted = BTreeMap::new();
         let mut result: Vec<Entry> = match self {
             Self::Zip {
                 archive,
@@ -372,13 +391,21 @@ impl Source {
                 file_name,
                 budget,
             } => {
-                let mut entries = Vec::new();
-                walk(root, "", &mut entries, file_name, budget.limits.entries)?;
-                entries
+                let mut walk = Walk {
+                    root,
+                    file_name,
+                    max_entries: budget.limits.entries,
+                    count_only,
+                    entries: Vec::new(),
+                    counted: BTreeMap::new(),
+                };
+                walk.visit("")?;
+                counted = walk.counted;
+                walk.entries
             }
         };
         result.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(result)
+        Ok((result, counted))
     }
 
     /// Lê o arquivo `name` (relativo à raiz atual) inteiro, até o tamanho declarado e o
@@ -546,57 +573,92 @@ fn zip_entries(
     Ok(entries)
 }
 
-fn walk(
-    root: &Path,
-    prefix: &str,
-    entries: &mut Vec<Entry>,
-    file_name: &str,
+/// Um item de uma pasta, visto sem seguir links.
+struct Item {
+    path: String,
+    size: u64,
+    kind: EntryKind,
+}
+
+/// A leitura de uma pasta de origem, com os limites.
+struct Walk<'a> {
+    root: &'a Path,
+    file_name: &'a str,
     max_entries: usize,
-) -> Result<()> {
-    let directory = if prefix.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(prefix)
-    };
-    let reader = fs::read_dir(&directory)
-        .map_err(|error| unreadable(file_name, format!("{prefix}: {}", error.kind())))?;
-    for item in reader {
-        let item =
-            item.map_err(|error| unreadable(file_name, format!("{prefix}: {}", error.kind())))?;
-        let name = item.file_name().to_string_lossy().into_owned();
-        let path = if prefix.is_empty() {
-            name
+    count_only: &'a [String],
+    entries: Vec<Entry>,
+    counted: BTreeMap<String, u32>,
+}
+
+impl Walk<'_> {
+    /// Os itens de `prefix` (relativo à raiz; `""` é a própria raiz).
+    fn read_dir(&self, prefix: &str) -> Result<impl Iterator<Item = Result<Item>> + use<>> {
+        let directory = if prefix.is_empty() {
+            self.root.to_path_buf()
         } else {
-            format!("{prefix}/{name}")
+            self.root.join(prefix)
         };
-        if entries.len() >= max_entries {
-            return Err(too_large(file_name, "arquivos demais"));
-        }
-        let metadata = fs::symlink_metadata(item.path())
-            .map_err(|error| unreadable(file_name, format!("{path}: {}", error.kind())))?;
-        let link = metadata.file_type().is_symlink() || is_junction(&metadata);
-        if link {
-            entries.push(Entry {
-                name: path,
-                size: 0,
-                kind: EntryKind::Symlink,
-            });
-        } else if metadata.is_dir() {
-            entries.push(Entry {
-                name: path.clone(),
-                size: 0,
-                kind: EntryKind::Dir,
-            });
-            walk(root, &path, entries, file_name, max_entries)?;
-        } else {
-            entries.push(Entry {
-                name: path,
-                size: metadata.len(),
-                kind: EntryKind::File,
-            });
-        }
+        let reader = fs::read_dir(&directory)
+            .map_err(|error| unreadable(self.file_name, format!("{prefix}: {}", error.kind())))?;
+        let (prefix, file_name) = (prefix.to_owned(), self.file_name.to_owned());
+        Ok(reader.map(move |item| {
+            let item = item
+                .map_err(|error| unreadable(&file_name, format!("{prefix}: {}", error.kind())))?;
+            let path = crate::common::join(&prefix, &item.file_name().to_string_lossy());
+            // Não segue links e, no Windows, já veio com a leitura da pasta: sem outra consulta.
+            let metadata = item
+                .metadata()
+                .map_err(|error| unreadable(&file_name, format!("{path}: {}", error.kind())))?;
+            let (kind, size) = if metadata.file_type().is_symlink() || is_junction(&metadata) {
+                (EntryKind::Symlink, 0)
+            } else if metadata.is_dir() {
+                (EntryKind::Dir, 0)
+            } else {
+                (EntryKind::File, metadata.len())
+            };
+            Ok(Item { path, size, kind })
+        }))
     }
-    Ok(())
+
+    fn visit(&mut self, prefix: &str) -> Result<()> {
+        for item in self.read_dir(prefix)? {
+            let Item { path, size, kind } = item?;
+            if kind == EntryKind::Dir && self.count_only.contains(&path) {
+                let files = self.count(&path)?;
+                self.counted.insert(path, files);
+                continue;
+            }
+            if self.entries.len() >= self.max_entries {
+                return Err(too_large(self.file_name, "arquivos demais"));
+            }
+            self.entries.push(Entry {
+                name: path.clone(),
+                size,
+                kind,
+            });
+            if kind == EntryKind::Dir {
+                self.visit(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Quantos arquivos e links há em `dir`, em qualquer nível.
+    fn count(&self, dir: &str) -> Result<u32> {
+        let mut files = 0u32;
+        let mut pending = vec![dir.to_owned()];
+        while let Some(dir) = pending.pop() {
+            for item in self.read_dir(&dir)? {
+                let item = item?;
+                if item.kind == EntryKind::Dir {
+                    pending.push(item.path);
+                } else {
+                    files = files.saturating_add(1);
+                }
+            }
+        }
+        Ok(files)
+    }
 }
 
 #[cfg(windows)]

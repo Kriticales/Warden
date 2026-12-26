@@ -18,7 +18,7 @@ use serde::Deserialize;
 use warden_packwiz::{Loader, Metafile, metafile_stem};
 
 use crate::archive::{EntryKind, Source};
-use crate::build::{Draft, RawFile, RefDraft};
+use crate::build::{Draft, RawFile, RefDraft, instance_entries};
 use crate::common::{manifest, split_path};
 use crate::curseforge::PREFERENCES;
 use crate::error::{Error, Result};
@@ -147,7 +147,15 @@ pub(crate) fn analyze(source: &mut Source, origin: &Path, root: &str) -> Result<
         .into_iter()
         .find(|dir| source.has_dir(dir));
     let mut outside: BTreeMap<String, (bool, u32)> = BTreeMap::new();
-    for entry in source.entries()? {
+    let entries = match game {
+        Some(game) => {
+            let (entries, runtime) = instance_entries(source, game)?;
+            draft.runtime = runtime;
+            entries
+        }
+        None => source.entries()?,
+    };
+    for entry in entries {
         if entry.kind == EntryKind::Dir {
             continue;
         }

@@ -13,7 +13,7 @@ use warden_packwiz::{
     Metafile, MetafileSource, ModOption, PackManifest, Side, unique_metafile_stem,
 };
 
-use crate::archive::{EntryKind, Source};
+use crate::archive::{Entry, EntryKind, Source};
 use crate::error::Result;
 use crate::lookup::{JarFacts, Stores, identify};
 use crate::model::{
@@ -24,6 +24,36 @@ use crate::model::{
 
 /// O que o Prism e o app da CurseForge põem no fim do nome de um arquivo desligado.
 pub(crate) const DISABLED_SUFFIX: &str = ".disabled";
+
+/// Pastas do jogo que crescem sem limite e que a higiene sempre tira ([`PatternCategory::Runtime`]):
+/// numa instância em pasta, só os arquivos são contados.
+const RUNTIME_DIRS: [&str; 4] = [".mixin.out", "crash-reports", "logs", "saves"];
+
+/// As entradas de uma instância com o jogo em `game` (`""` ou `".minecraft"`) e, já como itens
+/// que não entram, as [`RUNTIME_DIRS`] que não precisaram ser listadas.
+///
+/// Erros: os de [`Source::entries_counting`].
+pub(crate) fn instance_entries(
+    source: &mut Source,
+    game: &str,
+) -> Result<(Vec<Entry>, Vec<ImportExcludedItem>)> {
+    let dirs = RUNTIME_DIRS.map(|dir| crate::common::join(game, dir));
+    let (entries, counted) = source.entries_counting(&dirs)?;
+    let runtime = RUNTIME_DIRS
+        .into_iter()
+        .zip(&dirs)
+        .filter_map(|(dir, full)| Some((dir, *counted.get(full)?)))
+        .filter(|(_, files)| *files > 0)
+        .map(|(dir, files)| ImportExcludedItem {
+            path: dir.to_owned(),
+            is_dir: true,
+            files,
+            reason: ImportExcludedReason::Runtime,
+            can_include: false,
+        })
+        .collect();
+    Ok((entries, runtime))
+}
 
 /// Um item que vira `.pw.toml`.
 #[derive(Debug, Clone)]
@@ -61,6 +91,8 @@ pub(crate) struct Draft {
     pub(crate) license: Option<ImportLicense>,
     pub(crate) references: Vec<RefDraft>,
     pub(crate) raw: Vec<RawFile>,
+    /// Pastas de execução da instância que só foram contadas ([`instance_entries`]).
+    pub(crate) runtime: Vec<ImportExcludedItem>,
     pub(crate) excluded: Vec<ImportExcludedItem>,
     pub(crate) preferences: BTreeMap<String, Content>,
     pub(crate) profile: Option<ImportProfile>,
@@ -83,6 +115,7 @@ impl Draft {
             license: None,
             references: Vec::new(),
             raw: Vec::new(),
+            runtime: Vec::new(),
             excluded: Vec::new(),
             preferences: BTreeMap::new(),
             profile: None,
@@ -340,7 +373,6 @@ fn hygiene(raw: &mut Vec<RawFile>, refs: &[String]) -> Hygiene {
                 can_include: false,
             }),
     );
-    items.sort_by(|a, b| a.path.cmp(&b.path));
     Hygiene {
         excluded: items,
         includable,
@@ -418,6 +450,8 @@ pub(crate) async fn finish(
         .filter(|(position, _)| !dropped_refs.contains(position))
         .map(|(_, item)| item)
         .collect();
+    excluded.append(&mut draft.runtime);
+    excluded.sort_by(|a, b| a.path.cmp(&b.path));
     excluded.extend(
         reserved_items
             .into_iter()
@@ -765,5 +799,89 @@ mod tests {
         assert!(!is_loose_jar("mods/sub/a.jar"));
         assert!(!is_loose_jar("config/a.jar"));
         assert!(!is_loose_jar("mods/a.zip"));
+    }
+
+    /// Achado import-7 da revisão de 12/2026: mundos e registros nunca entram, então não contam
+    /// no limite de arquivos da instância, mas a contagem deles aparece na revisão.
+    #[tokio::test]
+    async fn mundos_e_registros_nao_contam_no_limite_da_instancia() {
+        let temp = tempfile::tempdir().unwrap();
+        let limits = crate::archive::Limits {
+            entries: 50,
+            ..crate::archive::Limits::default()
+        };
+        let stores = Stores {
+            modrinth: None,
+            curseforge: None,
+        };
+        let cancel = CancellationToken::new();
+        for (name, game) in [
+            ("app", ""),
+            ("prism", ".minecraft/"),
+            ("multimc", "minecraft/"),
+        ] {
+            let root = temp.path().join(name);
+            let write = |relative: &str, text: &str| {
+                let path = root.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            for n in 0..100 {
+                write(&format!("{game}saves/Mundo {}/region/{n}.mca", n % 3), "x");
+            }
+            for n in 0..60 {
+                write(&format!("{game}logs/{n}.log.gz"), "x");
+            }
+            write(&format!("{game}crash-reports/a.txt"), "x");
+            write(&format!("{game}.mixin.out/class/A.class"), "x");
+            for n in 0..5 {
+                write(&format!("{game}config/{n}.toml"), "x");
+            }
+            // Só a pasta do jogo é podada: `saves` dentro de uma config é conteúdo do pack.
+            write(&format!("{game}config/saves/a.toml"), "x");
+            let mut source = Source::open_dir_with(&root, limits).unwrap();
+            let draft = if game.is_empty() {
+                write(
+                    "minecraftinstance.json",
+                    r#"{"name": "App", "gameVersion": "1.20.1"}"#,
+                );
+                crate::curseforge::analyze_app(&mut source, &root, stores, &cancel).await
+            } else {
+                write("instance.cfg", "name=Prism\n");
+                write(
+                    "mmc-pack.json",
+                    r#"{"components": [{"uid": "net.minecraft", "version": "1.20.1"}]}"#,
+                );
+                crate::prism::analyze(&mut source, &root, "")
+            };
+            let plan = finish(draft.unwrap(), &mut source, stores, &cancel)
+                .await
+                .unwrap();
+            assert_eq!(plan.summary.files, 6, "{name}");
+            let runtime: Vec<(&str, bool, u32, bool)> = plan
+                .summary
+                .excluded
+                .iter()
+                .filter(|item| item.reason == ImportExcludedReason::Runtime)
+                .map(|item| {
+                    (
+                        item.path.as_str(),
+                        item.is_dir,
+                        item.files,
+                        item.can_include,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                runtime,
+                [
+                    (".mixin.out", true, 1, false),
+                    ("crash-reports", true, 1, false),
+                    ("logs", true, 60, false),
+                    ("saves", true, 100, false),
+                ],
+                "{name}"
+            );
+        }
     }
 }
