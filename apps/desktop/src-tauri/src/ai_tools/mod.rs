@@ -147,7 +147,7 @@ impl<'a> PackTools<'a> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
-            "get_crash_report" => self
+            "get_crash_report" | "read_config" => self
                 .redactor
                 .learning_versions_from(output.items.iter().map(|item| item.text.as_str())),
             _ => self.redactor.clone(),

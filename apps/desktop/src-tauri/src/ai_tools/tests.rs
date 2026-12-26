@@ -1391,7 +1391,7 @@ async fn versoes_e_pastas_chegam_inteiras_no_texto_inicial_e_nos_achados() {
     let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
     let sessions = tools.call("list_sessions", &json!({})).await.unwrap();
     let line = &sessions.items[0].text;
-    assert!(line.to_lowercase().contains("neoforge 26.2.0.88"), "{line}");
+    assert!(line.to_lowercase().contains("neoforge-26.2.0.88"), "{line}");
     let findings = tools.call("get_findings", &json!({})).await.unwrap();
     let details = tools
         .call("get_session", &json!({ "session_id": session }))
@@ -2789,4 +2789,60 @@ async fn proposta_acha_a_config_com_o_endereco_depois_do_loader_no_caminho() {
     };
     let summary = tools.check_proposal(&change).await.unwrap();
     assert_eq!(summary.to.as_deref(), Some("3"));
+}
+
+/// pa-14: numa config, a versão que uma linha escreve colada ao nome do loader vale nas outras,
+/// como num log. O endereço continua fora.
+#[tokio::test]
+async fn config_lida_inteira_ensina_a_versao_do_loader() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_neoforge_pack(&setup);
+    let config = "arquivo = \"neoforge-26.1.0.5.jar\"\n\
+                  nota = \"feito no NeoForge 26.1.0.5\"\n\
+                  motd = \"Servidor Forge 203.0.113.7\"\n";
+    add_file(&setup.root, "config/servidor.toml", config);
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let args = json!({ "path": "config/servidor.toml" });
+    assert_eq!(
+        tool_lines(&tools, "read_config", args).await,
+        config.replace(SERVER_IP, "<ip>").trim_end()
+    );
+}
+
+/// pa-14: a sessão guarda o loader do dia do teste. Com o pack já em outra linha do NeoForge, a
+/// versão antiga continua no que o Sculk lê e no texto inicial.
+#[tokio::test]
+async fn teste_antigo_mostra_a_versao_do_loader_que_tinha() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_neoforge_pack(&setup);
+    let session = crashed_session(&setup.state, setup.pack);
+    let dir = crate::test_session::session_dir(&setup.state.paths, setup.pack, &session).unwrap();
+    let mut record = dir.read_record().unwrap();
+    record.game = warden_launcher::GameSpec::new(
+        "26.1",
+        warden_launcher::LoaderSpec::NeoForge {
+            version: "26.1.0.5".into(),
+        },
+    )
+    .unwrap();
+    dir.write_record(&record).unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let expected = "Minecraft 26.1, NeoForge-26.1.0.5, Java 17";
+
+    let listed = tool_lines(&tools, "list_sessions", json!({})).await;
+    assert!(listed.contains(expected), "{listed}");
+    let one = tool_lines(&tools, "get_session", json!({ "session_id": session })).await;
+    assert!(one.contains(expected), "{one}");
+    let request = AiPreviewRequest {
+        symptom: AiSymptom::Other,
+        source: AiSource::LastCrash,
+        note: Some(LOADER_QUESTION.to_owned()),
+        mode: None,
+    };
+    let preview = preview_impl(&setup.state, setup.pack, request)
+        .await
+        .unwrap();
+    let (_, analyzed) = preview.text.split_once("Analisar:").unwrap();
+    assert!(analyzed.contains(expected), "{analyzed}");
+    assert!(preview.text.contains(LOADER_CLEAN), "{}", preview.text);
 }

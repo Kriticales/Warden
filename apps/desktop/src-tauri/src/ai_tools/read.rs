@@ -594,6 +594,8 @@ fn sessions(tools: &PackTools<'_>) -> Result<Vec<TestSessionSummary>, String> {
         .map_err(|error| failed(&error))
 }
 
+/// A linha de uma sessão. A versão do loader vai colada ao nome dele: é a do dia do teste, e
+/// separada por espaço a redação a tomaria por um endereço quando o pack já tem outra.
 fn session_line(session: &TestSessionSummary) -> String {
     let started = warden_launcher::session::rfc3339_utc(
         std::time::UNIX_EPOCH + std::time::Duration::from_millis(session.started_at_ms),
@@ -614,10 +616,10 @@ fn session_line(session: &TestSessionSummary) -> String {
         session
             .loader
             .as_deref()
-            .map(|loader| format!(
-                ", {loader} {}",
-                session.loader_version.as_deref().unwrap_or("")
-            ))
+            .map(|loader| match session.loader_version.as_deref() {
+                Some(version) => format!(", {loader}-{version}"),
+                None => format!(", {loader}"),
+            })
             .unwrap_or_default(),
         session.java_major
     );
