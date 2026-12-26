@@ -300,7 +300,7 @@ pub(crate) fn spawn(
 }
 
 pub(crate) async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !ready() {
         assert!(Instant::now() < deadline, "esperando: {what}");
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -590,15 +590,22 @@ async fn cancelar_ou_esgotar_o_tempo_durante_a_geracao() {
             .exists()
     );
 
-    // Tempo esgotado (10 s nos testes): o servidor é encerrado e a busca pausa com o erro.
+    // Tempo esgotado (aqui, 2 s): o servidor é encerrado e a busca pausa com o erro.
+    let limit = Duration::from_secs(2);
+    state.tests.world_ready_limit.set(limit).unwrap();
     let (task, _) = spawn(&state, pack, start(Symptom::CrashOnWorld));
-    let error = tokio::time::timeout(Duration::from_secs(40), task)
+    let error = tokio::time::timeout(Duration::from_secs(60), task)
         .await
         .expect("o tempo da geração não esgotou")
         .unwrap()
         .unwrap_err();
     assert_eq!(error.code.to_string(), "bisect.TEST_WORLD_FAILED");
-    assert!(error.detail.unwrap().contains("server.READY_TIMEOUT"));
+    assert!(
+        error
+            .detail
+            .unwrap()
+            .contains("server.READY_TIMEOUT seconds=2:")
+    );
     assert!(state.servers.current().is_none());
     assert_eq!(
         get(&state.paths, pack).unwrap().unwrap().status,
@@ -1155,7 +1162,7 @@ async fn pack_mudado_durante_a_copia_da_base_e_o_que_a_busca_usa() {
     .expect("a busca não pediu o jar");
 
     {
-        let _lock = tokio::time::timeout(Duration::from_secs(5), state.locks.write(pack))
+        let _lock = tokio::time::timeout(Duration::from_secs(60), state.locks.write(pack))
             .await
             .expect("a mudança no pack esperou a rede da busca");
         index.files.retain(|entry| entry.file != "mods/echo.jar");

@@ -494,7 +494,7 @@ async fn cancelar_com_o_servidor_aberto() {
     .await;
     let asked = Instant::now();
     bisect_session::cancel(&state.paths, pack).await.unwrap();
-    let view = tokio::time::timeout(Duration::from_secs(30), task)
+    let view = tokio::time::timeout(Duration::from_secs(60), task)
         .await
         .unwrap()
         .unwrap()
@@ -544,9 +544,9 @@ async fn cancelar_antes_da_primeira_rodada() {
     })
     .await;
     bisect_session::cancel(&state.paths, pack).await.unwrap();
-    let view = tokio::time::timeout(Duration::from_secs(10), task)
+    let view = tokio::time::timeout(Duration::from_secs(60), task)
         .await
-        .expect("a busca não parou em 10 s")
+        .expect("a busca não parou em 60 s")
         .unwrap()
         .expect("cancelar antes da primeira rodada não é erro");
     assert!(matches!(

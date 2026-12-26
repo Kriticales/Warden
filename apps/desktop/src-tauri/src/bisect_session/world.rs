@@ -69,14 +69,24 @@ const MOTD: &str = "Warden: mundo de teste da busca do culpado";
 pub(crate) const REAL_SERVER_ENV: &str = "WARDEN_TEST_REAL_SERVER";
 
 /// Quanto o servidor tem para gerar o mundo e ficar pronto (a primeira abertura baixa o servidor
-/// antes, fora deste prazo). Nos testes, o servidor simulado fica pronto em menos de 1 s, e o
-/// tempo esgotado é testado com 10 s.
-fn ready_limit() -> Duration {
-    #[cfg(test)]
-    if std::env::var_os(REAL_SERVER_ENV).is_none() {
-        return Duration::from_secs(10);
-    }
+/// antes, fora deste prazo).
+#[cfg(not(test))]
+fn ready_limit(_: &AppState) -> Duration {
     crate::server_session::READY_TIMEOUT
+}
+
+/// Nos testes, só o do tempo esgotado pede um prazo curto (`TestSessions::world_ready_limit`).
+/// Os outros têm folga para uma máquina lenta subir a JVM do servidor simulado, e ainda acabam
+/// com o erro certo antes de o nextest encerrar o teste preso (180 s).
+#[cfg(test)]
+fn ready_limit(state: &AppState) -> Duration {
+    if let Some(limit) = state.tests.world_ready_limit.get() {
+        return *limit;
+    }
+    if std::env::var_os(REAL_SERVER_ENV).is_some() {
+        return crate::server_session::READY_TIMEOUT;
+    }
+    Duration::from_secs(120)
 }
 
 /// Tentativas de mover o mundo gerado para o modelo (no Windows, o servidor que acabou de sair
@@ -290,7 +300,7 @@ async fn run_server(
         "servidor do mundo de teste aberto"
     );
     let ready = tokio::select! {
-        ready = warden_server::wait_ready(&mut events, ready_limit(), |_| {}) => ready,
+        ready = warden_server::wait_ready(&mut events, ready_limit(state), |_| {}) => ready,
         () = handle.token().cancelled() => {
             server.kill().await;
             let _ = running.wait().await;
@@ -302,7 +312,7 @@ async fn run_server(
             server.kill().await;
         }
         let _ = running.wait().await;
-        return Err(AppError::from_domain(&failure.error(ready_limit())));
+        return Err(AppError::from_domain(&failure.error(ready_limit(state))));
     }
     state
         .servers
@@ -441,5 +451,25 @@ mod tests {
         assert!(detail.starts_with("server.READY_TIMEOUT"), "{detail}");
         assert!(detail.contains("seconds=900"), "{detail}");
         assert!(error.retryable);
+    }
+
+    /// ci-servidor-pronto-1: o prazo curto é só de quem o pede. Os outros testes sobem uma JVM
+    /// de verdade, que numa máquina carregada passa de 10 s.
+    #[test]
+    fn prazo_curto_do_servidor_so_vale_para_quem_pede() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::state::tests::test_state(dir.path());
+        assert!(
+            ready_limit(&state) >= Duration::from_secs(120),
+            "{:?}",
+            ready_limit(&state)
+        );
+        let short = Duration::from_secs(2);
+        state.tests.world_ready_limit.set(short).unwrap();
+        assert_eq!(ready_limit(&state), short);
+        // Outro estado (outro teste no mesmo processo) não herda o prazo.
+        let other = tempfile::tempdir().unwrap();
+        let other = crate::state::tests::test_state(other.path());
+        assert!(ready_limit(&other) >= Duration::from_secs(120));
     }
 }

@@ -168,6 +168,9 @@ pub(crate) struct TestSessions {
     /// Endereço da CurseForge simulada (testes dos downloads manuais, L-06).
     #[cfg(test)]
     pub(crate) curseforge_base: Option<String>,
+    /// Prazo curto do servidor do mundo de teste, só para o teste do tempo esgotado (D-12).
+    #[cfg(test)]
+    pub(crate) world_ready_limit: std::sync::OnceLock<Duration>,
 }
 
 /// Ajuste da abertura, só nos testes: o roteiro com o jogo real entra no mundo como a matriz
@@ -223,6 +226,8 @@ impl TestSessions {
             launch_tweak: None,
             #[cfg(test)]
             curseforge_base: None,
+            #[cfg(test)]
+            world_ready_limit: std::sync::OnceLock::new(),
         }
     }
 
