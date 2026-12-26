@@ -689,6 +689,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 **Regras:**
 - Um jogo por vez no Warden inteiro (v1). Clicar em Testar com outro jogo aberto: "Já existe um jogo em execução (pack X)." com **Ir para o teste**.
 - Fechar o Warden com o jogo aberto pede confirmação e encerra o jogo.
+- Fechar o Warden durante uma gravação no pack não a corta: a janela mostra "Terminando de gravar o pack" e fecha sozinha quando ela termina. As tarefas que podem ser canceladas são canceladas e têm até 5 segundos para parar. Se a gravação passar de 30 segundos, o Warden pergunta entre **Continuar esperando** e **Fechar mesmo assim** (ADR-0122).
 - Sem internet e com tudo já baixado, o teste funciona. Se faltar algo, a mensagem lista exatamente o que falta.
 - Editar o pack com o jogo aberto é permitido; o cabeçalho avisa "O pack mudou desde o início do teste; as mudanças valem no próximo teste."
 - Os mundos de teste ficam na instância e nunca vão para o pack.
@@ -715,6 +716,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 | CA-T13-14 | (P1) "Testar como o jogador recebe" com um pack publicado num servidor local que imita o `raw.githubusercontent.com` instala com o bootstrap real e `--bootstrap-no-update`, sem nenhuma chamada à API do GitHub (servidor simulado contando chamadas); com o `pack.toml` antigo sendo servido, mostra o aviso de versão anterior; um mod da CurseForge bloqueado aparece no resultado como "não baixa sozinho para os jogadores"; o Crash Assistant está na instância temporária. |
 | CA-T13-15 | Num teste normal de um pack com o Crash Assistant marcado como ferramenta do jogador, o jar dele não está na instância de teste e o spark está; o `index.toml` do pack continua com os dois (teste de integração da materialização). |
 | CA-T13-16 | (P1) Em "Testar como o jogador recebe", um jogo simulado que trava e deixa outro processo aberto (como a janela do Crash Assistant) não encerra esse processo: a tela avisa que o jogo fechou, e a instância temporária continua até a janela fechar, **Parar jogo** ou o cancelamento; o resultado é "Travou" nos três casos. Nos outros testes, o que o jogo abriu é encerrado junto com ele. |
+| CA-T13-17 | Pedir para fechar o Warden com uma gravação em curso num pack não encerra o processo antes do fim dela; um segundo clique no X não cria outra espera; a conferência do pack, que só lê, não segura a janela; depois de 30 s aparece a pergunta com **Fechar mesmo assim**; com configs não salvas, a pergunta delas vem antes (teste da espera no Rust e teste de componente). |
 
 ---
 

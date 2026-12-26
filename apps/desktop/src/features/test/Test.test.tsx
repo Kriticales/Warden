@@ -18,6 +18,7 @@ import type {
   GameState,
   OperationEvent,
   PackId,
+  QuitPhase,
   TestRequest,
   TestSessionSummary,
 } from '../../lib/ipc/bindings';
@@ -25,6 +26,7 @@ import { deferred, ipcError, type Handler } from '../../test/backend';
 import { makeAppError } from '../../test/factories';
 import { renderApp, renderWithProviders } from '../../test/render';
 import { axePage } from '../../test/axe';
+import * as closing from '../configs/closing';
 import { makeTestSettingsView } from '../pack-editor/editor.fixtures';
 import { editorBackend } from '../pack-editor/testing';
 import { applyEvent, useTestStore } from './store';
@@ -645,5 +647,87 @@ describe('busca do culpado em andamento', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Buscando o mod culpado' }),
     ).toBeDefined();
+  });
+});
+
+describe('fechar o Warden durante uma gravação (CA-T13-17, interface)', () => {
+  const texts = {
+    writing: 'Terminando de gravar o pack',
+    stopping: 'Parando as tarefas em andamento',
+    overdue: 'Fechar o Warden durante a gravação?',
+  };
+
+  async function openWaiting(handlers: Record<string, Handler> = {}) {
+    const setup = withGame('running', handlers);
+    await openPack(setup.url);
+    const phase = (name: QuitPhase) =>
+      act(async () => {
+        await setup.backend.emit('quit-waiting', { phase: name });
+      });
+    return { ...setup, phase };
+  }
+
+  it('avisa que está terminando, sem botão nem Esc que esconda, e some quando a espera acaba', async () => {
+    const { phase } = await openWaiting();
+    await phase('stopping');
+    await screen.findByRole('alertdialog', { name: texts.stopping });
+    await phase('writing');
+    const dialog = await screen.findByRole('alertdialog', { name: texts.writing });
+    expect(dialog.textContent).toContain('fecha sozinho quando a gravação terminar');
+    expect(within(dialog).queryByRole('button')).toBeNull();
+    await userEvent.setup().keyboard('{Escape}');
+    expect(screen.getByRole('alertdialog', { name: texts.writing })).toBeDefined();
+    expect(await axePage(document.body)).toHaveNoViolations();
+    await phase('done');
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+  });
+
+  it('gravação demorada: continuar esperando volta ao aviso; fechar mesmo assim chama quit_force', async () => {
+    const { phase, backend } = await openWaiting({ quit_force: () => null });
+    const user = userEvent.setup();
+    await phase('overdue');
+    let dialog = await screen.findByRole('alertdialog', { name: texts.overdue });
+    await user.click(within(dialog).getByRole('button', { name: 'Continuar esperando' }));
+    await screen.findByRole('alertdialog', { name: texts.writing });
+    expect(backend.callsOf('quit_force')).toHaveLength(0);
+
+    await phase('overdue');
+    dialog = await screen.findByRole('alertdialog', { name: texts.overdue });
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar mesmo assim' }));
+    await waitFor(() => {
+      expect(backend.callsOf('quit_force')).toHaveLength(1);
+    });
+  });
+
+  it('depois de confirmar com o jogo aberto, o aviso da gravação toma o lugar da pergunta', async () => {
+    const { phase, backend, row } = await openWaiting({
+      test_quit_app: () => deferred<null>().promise,
+    });
+    await act(async () => {
+      await backend.emit('game-quit-requested', { game: makeGame(row.id, 'running') });
+    });
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Fechar o jogo e o Warden' }));
+    await phase('writing');
+    await screen.findByRole('alertdialog', { name: texts.writing });
+    await waitFor(() => {
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+    });
+  });
+
+  it('com config não salva, a pergunta dela vem antes: segura o fechamento e não avisa', async () => {
+    const held = vi.spyOn(closing, 'isCloseHeld').mockReturnValue(true);
+    const { phase, backend } = await openWaiting({ quit_hold: () => null });
+    await phase('writing');
+    await waitFor(() => {
+      expect(backend.callsOf('quit_hold')).toHaveLength(1);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    held.mockReturnValue(false);
+    await phase('writing');
+    await screen.findByRole('alertdialog', { name: texts.writing });
   });
 });

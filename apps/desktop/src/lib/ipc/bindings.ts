@@ -915,6 +915,10 @@ export const commands = {
 	publishRun: (packId: PackId, request: PublishRunRequest) => typedError<Published, AppError>(__TAURI_INVOKE("publish_run", { packId, request })),
 	/**  "Tentar de novo" de uma versão publicada com a Release pendente: cria só a Release. */
 	publishRetryRelease: (packId: PackId, version: string) => typedError<Published, AppError>(__TAURI_INVOKE("publish_retry_release", { packId, version })),
+	/**  "Fechar mesmo assim": sai com a gravação em curso. */
+	quitForce: () => __TAURI_INVOKE<void>("quit_force"),
+	/**  A interface ainda tem outra pergunta antes de fechar: a espera acaba sem fechar. */
+	quitHold: () => __TAURI_INVOKE<void>("quit_hold"),
 	/**  Monta a pré-visualização do relato. */
 	problemReportPreview: (input: ProblemReportInput) => typedError<ProblemReportPreview, AppError>(__TAURI_INVOKE("problem_report_preview", { input })),
 	/**  Abre o endereço da pré-visualização no navegador padrão. */
@@ -1067,7 +1071,8 @@ export const commands = {
 	instanceDeleteWorlds: (packId: PackId) => typedError<number, AppError>(__TAURI_INVOKE("instance_delete_worlds", { packId })),
 	/**
 	 *  "Fechar o Warden" confirmado com o jogo aberto: para o jogo, espera a sessão ser gravada
-	 *  (até 10 s; o Job Object encerra o que sobrar quando o Warden sair) e fecha o app.
+	 *  (até 10 s; o Job Object encerra o que sobrar quando o Warden sair) e fecha o app, depois de
+	 *  uma gravação em curso num pack, se houver.
 	 */
 	testQuitApp: () => typedError<null, AppError>(__TAURI_INVOKE("test_quit_app")),
 	/**  O último relatório do pack, ou `null` se ainda não houve verificação neste uso do Warden. */
@@ -1192,6 +1197,7 @@ export const events = {
 	manualDownloadsChanged: makeEvent<ManualDownloadsChanged>("manual-downloads-changed"),
 	operationUpdated: makeEvent<OperationUpdated>("operation-updated"),
 	packChanged: makeEvent<PackChanged>("pack-changed"),
+	quitWaiting: makeEvent<QuitWaiting>("quit-waiting"),
 	serverState: makeEvent<ServerState>("server-state"),
 	titleBarMaximize: makeEvent<TitleBarMaximize>("title-bar-maximize"),
 };
@@ -8035,6 +8041,29 @@ export type QuickPlaySupport =
 "tooOld" | 
 /**  Versão que o Warden não reconhece. */
 "unknown";
+
+/**  Situação do fechamento que espera (`quit-waiting`). */
+export type QuitPhase = 
+/**  Parando as tarefas que podem ser canceladas (poucos segundos). */
+"stopping" | 
+/**  Esperando uma gravação terminar. */
+"writing" | 
+/**
+ *  A gravação demora: a interface pergunta se é para fechar mesmo assim. Repete enquanto
+ *  ela não termina.
+ */
+"overdue" | 
+/**  A espera acabou; a janela fecha em seguida. */
+"done";
+
+/**
+ *  `quit-waiting`: pediram para fechar o Warden com uma gravação ou tarefa em curso. O Rust
+ *  espera e fecha sozinho; a interface só mostra a situação (`commands/quit.rs`).
+ */
+export type QuitWaiting = {
+	/**  Situação. */
+	phase: QuitPhase,
+};
 
 /**  Por que um arquivo abre só para leitura. */
 export type ReadOnlyReason = 

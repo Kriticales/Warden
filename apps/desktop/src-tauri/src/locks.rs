@@ -237,6 +237,25 @@ impl PackLocks {
         PublishingGuard { _lock: guard }
     }
 
+    /// Se alguém grava ou publica em algum pack agora, ou espera a vez de gravar atrás de uma
+    /// leitura (o `RwLock` do Tokio barra as leituras novas nos dois casos). Só olha: não entra
+    /// em fila nenhuma nem guarda trava.
+    pub(crate) fn writing(&self) -> bool {
+        let written = self
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|lock| lock.try_read().is_err());
+        written
+            || self
+                .publishing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .any(|lock| lock.try_lock().is_err())
+    }
+
     /// Termina quando há alguém esperando a trava de publicação deste pack (testes).
     #[cfg(test)]
     pub(crate) async fn publishing_awaited(&self, pack: PackId) {

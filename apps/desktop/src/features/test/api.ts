@@ -1,7 +1,7 @@
 /**
  * Chamadas do Testar (ARCHITECTURE §4.1, domínio `test`): sessões gravadas, console de uma
  * sessão, instância de teste e as ligações globais (`game-state`, `pack-changed` com o jogo
- * aberto, `game-quit-requested`).
+ * aberto, `game-quit-requested`, `quit-waiting`).
  */
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -171,4 +171,18 @@ export function useAdoptedConsole(packId: PackId): void {
 /** "Fechar o Warden" confirmado com o jogo aberto. */
 export async function quitWithGame(): Promise<void> {
   unwrap(await commands.testQuitApp());
+}
+
+/** "Fechar mesmo assim", com uma gravação em curso. */
+export async function forceQuit(): Promise<void> {
+  await commands.quitForce();
+}
+
+/** Encerra a espera do fechamento: a pergunta das alterações não salvas vem antes. */
+export async function holdQuit(): Promise<void> {
+  try {
+    await commands.quitHold();
+  } catch (error) {
+    log.error('falha ao segurar o fechamento', error);
+  }
 }

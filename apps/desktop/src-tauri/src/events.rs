@@ -125,6 +125,31 @@ pub struct GameQuitRequested {
     pub game: GameState,
 }
 
+/// Situação do fechamento que espera (`quit-waiting`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum QuitPhase {
+    /// Parando as tarefas que podem ser canceladas (poucos segundos).
+    Stopping,
+    /// Esperando uma gravação terminar.
+    Writing,
+    /// A gravação demora: a interface pergunta se é para fechar mesmo assim. Repete enquanto
+    /// ela não termina.
+    Overdue,
+    /// A espera acabou; a janela fecha em seguida.
+    Done,
+}
+
+/// `quit-waiting`: pediram para fechar o Warden com uma gravação ou tarefa em curso. O Rust
+/// espera e fecha sozinho; a interface só mostra a situação (`commands/quit.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "quit-waiting")]
+pub struct QuitWaiting {
+    /// Situação.
+    pub phase: QuitPhase,
+}
+
 /// Origem de uma linha de log no canal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

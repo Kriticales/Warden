@@ -684,6 +684,11 @@ pub(super) const ROWS: &[Row] = &[
         "proposal:test_settings",
         Rule::NoLock("lê e grava só o perfil do teste, nos dados do Warden"),
     ),
+    ("quit_force", Rule::NoLock("só sai do Warden")),
+    (
+        "quit_hold",
+        Rule::NoLock("só encerra a espera do fechamento, na memória"),
+    ),
     (
         "safety_point_recover",
         Rule::NoNetwork {
@@ -862,7 +867,9 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "test_quit_app",
-        Rule::NoLock("encerra o jogo e o servidor abertos e espera o teste terminar"),
+        Rule::NoLock(
+            "encerra o jogo e o servidor abertos, espera o teste terminar e só olha se alguém grava",
+        ),
     ),
     (
         "test_session_get",

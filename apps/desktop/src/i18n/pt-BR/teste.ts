@@ -161,6 +161,24 @@ export const teste = {
     continuar: 'Continuar no Warden',
     confirmar: 'Fechar o jogo e o Warden',
     fechando: 'Fechando o jogo…',
+    gravando: {
+      titulo: 'Terminando de gravar o pack',
+      texto: 'O Warden fecha sozinho quando a gravação terminar.',
+      andamento: 'Gravando…',
+    },
+    parando: {
+      titulo: 'Parando as tarefas em andamento',
+      texto: 'O Warden fecha sozinho em poucos segundos.',
+      andamento: 'Parando…',
+    },
+    demorando: {
+      titulo: 'Fechar o Warden durante a gravação?',
+      texto:
+        'O pack ainda está sendo gravado. Se você fechar agora, ele pode ficar com parte dos arquivos na versão nova e parte na antiga.',
+      esperar: 'Continuar esperando',
+      confirmar: 'Fechar mesmo assim',
+      fechando: 'Fechando…',
+    },
   },
   outroJogo: {
     titulo: 'O {{pack}} está com o jogo aberto',

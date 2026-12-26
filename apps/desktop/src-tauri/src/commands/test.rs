@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager as _, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 use tauri_specta::Event as _;
@@ -25,7 +25,7 @@ use warden_core::PackId;
 use warden_instance::InstanceDirs;
 
 use crate::error::{AppError, AppErrorCode};
-use crate::events::{GameQuitRequested, GameState, OperationEvent};
+use crate::events::{GameState, OperationEvent};
 use crate::state::AppState;
 use crate::test_session::{
     ConsoleLine, QUIT_WAIT, TestRequest, TestSessionSummary, TestSink, read_output_log,
@@ -309,7 +309,8 @@ fn delete_worlds(saves: &Path) -> Result<u32, AppError> {
 }
 
 /// "Fechar o Warden" confirmado com o jogo aberto: para o jogo, espera a sessão ser gravada
-/// (até 10 s; o Job Object encerra o que sobrar quando o Warden sair) e fecha o app.
+/// (até 10 s; o Job Object encerra o que sobrar quando o Warden sair) e fecha o app, depois de
+/// uma gravação em curso num pack, se houver.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn test_quit_app(
@@ -320,26 +321,8 @@ pub(crate) async fn test_quit_app(
     state.servers.kill_all().await;
     let finished = state.tests.stop_all(QUIT_WAIT).await;
     tracing::info!(finished, "fechando o Warden depois de parar o jogo");
-    app.exit(0);
+    super::quit::exit_when_done(&app, &state).await;
     Ok(())
-}
-
-/// Fechar a janela com um jogo aberto não fecha: a interface pergunta antes (evento
-/// `game-quit-requested`).
-pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
-    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
-        return;
-    };
-    let Some(state) = window.try_state::<AppState>() else {
-        return;
-    };
-    let Some(game) = state.tests.current() else {
-        return;
-    };
-    api.prevent_close();
-    if let Err(error) = (GameQuitRequested { game }).emit(window.app_handle()) {
-        tracing::warn!(%error, "evento game-quit-requested não enviado");
-    }
 }
 
 /// Roda trabalho de disco fora da thread do IPC.

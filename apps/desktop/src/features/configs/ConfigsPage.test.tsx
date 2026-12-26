@@ -272,7 +272,7 @@ type Invoke = (command: string, args?: Record<string, unknown>, options?: unknow
 
 /**
  * A janela do Tauri, com as regras do Rust (`tauri` 2.12.1, `manager/window.rs`, e
- * `commands/test.rs`): com um ouvinte de `tauri://close-requested` **da janela**, fechar só
+ * `commands/quit.rs`): com um ouvinte de `tauri://close-requested` **da janela**, fechar só
  * avisa a interface; com o jogo aberto, sai `game-quit-requested`; senão, a janela fecha.
  */
 function simulateWindow(backend: MockBackend, game: GameState | null = null) {

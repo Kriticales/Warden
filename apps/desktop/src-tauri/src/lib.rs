@@ -91,10 +91,11 @@ pub fn run() -> Result<(), tauri::Error> {
         // interface).
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(builder.invoke_handler())
-        // Fechar o Warden com um jogo aberto pergunta antes (L-04, CA-T13-07); arquivos soltos
-        // sobre a janela vão para "Adicionar arquivo local" (P1-11).
+        // Fechar o Warden com um jogo aberto pergunta antes (L-04, CA-T13-07) e, no meio de uma
+        // gravação, espera ela terminar (CA-T13-17); arquivos soltos sobre a janela vão para
+        // "Adicionar arquivo local" (P1-11).
         .on_window_event(|window, event| {
-            commands::test::on_window_event(window, event);
+            commands::quit::on_window_event(window, event);
             commands::add_local::on_window_event(window, event);
         })
         .setup(move |app| {

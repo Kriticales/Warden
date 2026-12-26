@@ -70,6 +70,8 @@ pub struct AppState {
         std::sync::Mutex<Option<crate::commands::secrets::EnvMigrationNotice>>,
     /// A verificação automática das atualizações do Java (só o app aberto a dispara).
     pub(crate) java_updates: crate::commands::java::JavaAutoUpdates,
+    /// O fechamento do Warden que espera uma gravação terminar.
+    pub(crate) quit: crate::commands::quit::QuitHub,
     /// Endereços do GitHub num teste (`None`: os oficiais).
     #[cfg(test)]
     pub(crate) github_endpoints: Option<warden_versioning::github::GithubEndpoints>,
@@ -162,6 +164,7 @@ impl AppState {
                 key_checks,
                 env_migration: std::sync::Mutex::new(env_migration),
                 java_updates,
+                quit: crate::commands::quit::QuitHub::default(),
                 #[cfg(test)]
                 github_endpoints: None,
             },
