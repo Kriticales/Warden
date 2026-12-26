@@ -30,7 +30,9 @@ pub use model::{
 };
 use plan::{PackPlan, RefItem, RefSource, curseforge_cdn_url, mrpack_loader_key};
 
-use crate::native::{ExportSource, Staged, check_destination, prepare_stage, read_source};
+use crate::native::{
+    ExportSource, Staged, check_destination, compression_for, prepare_stage, read_source,
+};
 use crate::{Error, ExportErrorCode, Result};
 
 /// Etapa de resolução dos arquivos (rótulo no catálogo da interface).
@@ -598,7 +600,7 @@ pub async fn finish_prism(
     };
     let mut json = serde_json::to_vec_pretty(&index).map_err(|e| Error::internal(e.to_string()))?;
     json.push(b'\n');
-    let bytes = build_zip(&json, &plan.overrides)?;
+    let bytes = build_zip(&json, &plan.overrides, cancel)?;
 
     let file_paths: BTreeSet<String> = index.files.iter().map(|f| f.path.clone()).collect();
     let override_paths: BTreeSet<String> = plan.overrides.keys().cloned().collect();
@@ -625,7 +627,11 @@ pub async fn finish_prism(
     })
 }
 
-fn build_zip(index: &[u8], overrides: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
+fn build_zip(
+    index: &[u8],
+    overrides: &BTreeMap<String, Vec<u8>>,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
     let zip_err = |e: zip::result::ZipError| Error::internal(e.to_string());
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default()
@@ -637,8 +643,14 @@ fn build_zip(index: &[u8], overrides: &BTreeMap<String, Vec<u8>>) -> Result<Vec<
     zip.write_all(index)
         .map_err(|e| Error::internal(e.to_string()))?;
     for (path, bytes) in overrides {
-        zip.start_file(format!("overrides/{path}"), options)
-            .map_err(zip_err)?;
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        zip.start_file(
+            format!("overrides/{path}"),
+            options.compression_method(compression_for(path)),
+        )
+        .map_err(zip_err)?;
         zip.write_all(bytes)
             .map_err(|e| Error::internal(e.to_string()))?;
     }
@@ -646,8 +658,7 @@ fn build_zip(index: &[u8], overrides: &BTreeMap<String, Vec<u8>>) -> Result<Vec<
 }
 
 /// Grava só em um arquivo novo: se o destino apareceu no meio do caminho, não sobrescreve.
-/// Também usado pelo pacote para servidor.
-pub(crate) fn write_new(destination: &Path, bytes: &[u8]) -> Result<()> {
+fn write_new(destination: &Path, bytes: &[u8]) -> Result<()> {
     let mut output = new_output(destination)?;
     output
         .write_all(bytes)
@@ -656,7 +667,8 @@ pub(crate) fn write_new(destination: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Temporário ao lado do destino, para [`persist_new`]. Some sozinho se a geração parar antes.
-fn new_output(destination: &Path) -> Result<NamedTempFile> {
+/// Também usado pelo pacote para servidor.
+pub(crate) fn new_output(destination: &Path) -> Result<NamedTempFile> {
     let parent = destination
         .parent()
         .ok_or_else(|| Error::internal("destino sem pasta pai"))?;
@@ -669,7 +681,7 @@ fn new_output(destination: &Path) -> Result<NamedTempFile> {
 /// Dá ao temporário pronto o nome do destino, sem sobrescrever. O antivírus costuma abrir o
 /// arquivo recém-gravado por instantes: a recusa passageira do Windows é tentada de novo, com
 /// a política da ARCHITECTURE §15, e não descarta o arquivo pronto.
-fn persist_new(output: NamedTempFile, destination: &Path) -> Result<()> {
+pub(crate) fn persist_new(output: NamedTempFile, destination: &Path) -> Result<()> {
     output
         .as_file()
         .sync_all()
@@ -775,5 +787,34 @@ mod tests {
         holder.join().unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"pronto");
         assert_eq!(leftovers(dir.path()), [destination]);
+    }
+
+    /// export-4: regiões e jars já vêm comprimidos.
+    #[test]
+    fn overrides_ja_comprimidos_entram_sem_deflate() {
+        let overrides = BTreeMap::from([
+            ("config/a.toml".to_owned(), b"a = 1".to_vec()),
+            ("config/r.0.0.mca".to_owned(), b"regiao".to_vec()),
+            ("mods/local.jar".to_owned(), b"jar".to_vec()),
+        ]);
+        let bytes = build_zip(b"{}", &overrides, &CancellationToken::new()).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        for (path, method) in [
+            ("modrinth.index.json", zip::CompressionMethod::Deflated),
+            ("overrides/config/a.toml", zip::CompressionMethod::Deflated),
+            ("overrides/config/r.0.0.mca", zip::CompressionMethod::Stored),
+            ("overrides/mods/local.jar", zip::CompressionMethod::Stored),
+        ] {
+            assert_eq!(zip.by_name(path).unwrap().compression(), method, "{path}");
+        }
+    }
+
+    #[test]
+    fn cancelar_para_a_montagem_do_zip() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let overrides = BTreeMap::from([("config/a.toml".to_owned(), b"a = 1".to_vec())]);
+        let error = build_zip(b"{}", &overrides, &cancel).unwrap_err();
+        assert_eq!(error.to_string(), cancelled().to_string());
     }
 }

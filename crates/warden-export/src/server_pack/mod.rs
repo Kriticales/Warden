@@ -33,7 +33,7 @@ mod scripts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::future::Future;
-use std::io::{Read as _, Write as _};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
@@ -46,7 +46,7 @@ use warden_instance::{
     MaterializeOptions, OnModified, OptionalChoices, OptionalSelection, Outcome, PinnedJar,
     PlayerToolsMode, Sources, game_requirement,
 };
-use warden_packwiz::hash::{hash_bytes, hash_matches};
+use warden_packwiz::hash::{hash_bytes, hash_matches, hash_reader};
 use warden_packwiz::{HashFormat, PACK_FILE, PackManifest};
 use warden_packwiz_cli::Packwiz;
 use zip::write::SimpleFileOptions;
@@ -60,7 +60,8 @@ use content::{FilePlace, OVERRIDES_DIR, RefItem};
 use scripts::{BOOTSTRAP_JAR, INSTALLER_JAR, JVM_ARGS, LoaderKind, START_BAT, START_SH};
 
 use crate::native::{
-    ExportSource, SourceReader, Staged, check_destination, indexed_files, prepare_stage,
+    ExportSource, SourceReader, Staged, check_destination, compression_for, indexed_files,
+    prepare_stage,
 };
 use crate::{Error, ExportErrorCode, Result};
 
@@ -482,8 +483,16 @@ pub async fn analyze_server_pack_files(
 
 /// Uma entrada do zip.
 struct ZipEntry {
-    bytes: Vec<u8>,
+    content: ZipContent,
     executable: bool,
+}
+
+/// De onde sai o conteúdo de uma entrada.
+enum ZipContent {
+    /// Já na memória: os textos e as configs.
+    Bytes(Vec<u8>),
+    /// Um arquivo do disco, lido só na hora de entrar no zip: os jars dos mods.
+    File(PathBuf),
 }
 
 /// Lê um jar fixado do cache e confere o SHA-256.
@@ -727,10 +736,12 @@ pub async fn finish_server_pack(
     // "Só cliente".
     let applied = plan.applied_overrides();
     forbidden.retain(|dest| !applied.contains_key(dest));
+    // A pasta dos jars materializados: o zip os lê de lá, então ela vive até ele ficar pronto.
+    let mut materialized = None;
     let (mut entries, expected_jars) = match options.variant {
         ServerPackVariant::Link => link_entries(&plan, downloads.installer)?,
         ServerPackVariant::Embedded => {
-            let installed = materialize_server(
+            let (folder, installed) = materialize_server(
                 &plan,
                 dir.path(),
                 &staging_parent,
@@ -739,6 +750,7 @@ pub async fn finish_server_pack(
                 cancel,
             )
             .await?;
+            materialized = Some(folder);
             embedded_entries(&plan, installed)
         }
     };
@@ -752,28 +764,36 @@ pub async fn finish_server_pack(
         entries.insert(
             name.to_owned(),
             ZipEntry {
-                bytes: text.into_bytes(),
+                content: ZipContent::Bytes(text.into_bytes()),
                 executable,
             },
         );
     }
     forbidden.retain(|dest| !expected_jars.contains_key(dest));
-    let bytes = build_zip(&entries)?;
+    // O zip é escrito e conferido no disco, num temporário ao lado do destino: com os mods, ele
+    // pode passar de 1 GB. Qualquer erro daqui em diante apaga o temporário.
+    let mut output = crate::prism::new_output(&destination)?;
+    build_zip(&entries, output.as_file_mut(), cancel)?;
+    drop(materialized);
     let checked = validate_zip(
-        &bytes,
+        output.as_file_mut(),
         &Expect {
             variant: options.variant,
             jars: &expected_jars,
             forbidden: &forbidden,
         },
+        cancel,
     )?;
+    let bytes = output.as_file().metadata().map_err(err)?.len();
+    output.as_file_mut().seek(SeekFrom::Start(0)).map_err(err)?;
+    let sha256 = hash_reader(HashFormat::Sha256, output.as_file_mut()).map_err(err)?;
     check_cancel(cancel)?;
-    crate::prism::write_new(&destination, &bytes)?;
+    crate::prism::persist_new(output, &destination)?;
     Ok(ServerPackResult {
         path: destination,
         variant: options.variant,
-        bytes: bytes.len() as u64,
-        sha256: hex::encode(Sha256::digest(&bytes)),
+        bytes,
+        sha256,
         files: checked.files,
         mods: checked.mods,
         memory_mb: options.memory_mb,
@@ -796,7 +816,7 @@ fn link_entries(
         entries.insert(
             path,
             ZipEntry {
-                bytes: bytes.to_vec(),
+                content: ZipContent::Bytes(bytes.to_vec()),
                 executable: false,
             },
         );
@@ -808,7 +828,7 @@ fn link_entries(
         entries.insert(
             name.to_owned(),
             ZipEntry {
-                bytes: pinned_jar(path, jar)?,
+                content: ZipContent::Bytes(pinned_jar(path, jar)?),
                 executable: false,
             },
         );
@@ -817,7 +837,7 @@ fn link_entries(
     entries.insert(
         NOTICES_FILE.to_owned(),
         ZipEntry {
-            bytes: notices().into_bytes(),
+            content: ZipContent::Bytes(notices().into_bytes()),
             executable: false,
         },
     );
@@ -836,7 +856,7 @@ fn embedded_entries(
         entries.insert(
             path,
             ZipEntry {
-                bytes: bytes.to_vec(),
+                content: ZipContent::Bytes(bytes.to_vec()),
                 executable: false,
             },
         );
@@ -850,7 +870,7 @@ fn embedded_entries(
         entries.insert(
             jar.dest,
             ZipEntry {
-                bytes: jar.bytes,
+                content: ZipContent::File(jar.path),
                 executable: false,
             },
         );
@@ -858,10 +878,11 @@ fn embedded_entries(
     (entries, expected)
 }
 
-/// Um jar materializado, conferido.
+/// Um jar materializado, conferido. Fica no disco: os de um pack grande passam de 1 GB.
 struct InstalledJar {
     dest: String,
-    bytes: Vec<u8>,
+    /// Onde a materialização o gravou.
+    path: PathBuf,
     /// `formato:valor`, o hash do índice.
     expected: String,
 }
@@ -879,21 +900,33 @@ impl ProgressSink for ModsProgress<'_> {
     }
 }
 
+/// Separa `formato:valor`; `None` se não for um hash que o packwiz conhece.
+fn split_expected(expected: &str) -> Option<(HashFormat, &str)> {
+    let (format, value) = expected.split_once(':')?;
+    Some((HashFormat::parse(format).ok()?, value))
+}
+
 /// Confere `bytes` contra `formato:valor`.
 fn matches_expected(expected: &str, bytes: &[u8]) -> bool {
-    let Some((format, value)) = expected.split_once(':') else {
-        return false;
+    split_expected(expected)
+        .is_some_and(|(format, value)| hash_matches(format, value, &hash_bytes(format, bytes)))
+}
+
+/// [`matches_expected`] de um arquivo, lido aos pedaços.
+fn file_matches_expected(expected: &str, path: &Path) -> Result<bool> {
+    let Some((format, value)) = split_expected(expected) else {
+        return Ok(false);
     };
-    let Ok(format) = HashFormat::parse(format) else {
-        return false;
-    };
-    hash_matches(format, value, &hash_bytes(format, bytes))
+    let mut file = fs::File::open(path).map_err(err)?;
+    let actual = hash_reader(format, &mut file).map_err(err)?;
+    Ok(hash_matches(format, value, &actual))
 }
 
 /// Materializa o lado servidor da cópia de staging numa pasta temporária (todos os opcionais
 /// ligados, como o installer sem janela faz) e devolve os jars de referência que vão para o
-/// servidor, conferidos pelo hash do índice. Mods bloqueados vão para o download manual da T20
-/// e a materialização roda de novo, até não sobrar nenhum.
+/// servidor, conferidos pelo hash do índice, com a pasta onde estão (apagada ao sair de escopo).
+/// Mods bloqueados vão para o download manual da T20 e a materialização roda de novo, até não
+/// sobrar nenhum.
 async fn materialize_server(
     plan: &PackPlan,
     stage: &Path,
@@ -901,7 +934,7 @@ async fn materialize_server(
     downloads: &ServerPackDownloads<'_>,
     progress: &dyn ProgressSink,
     cancel: &CancellationToken,
-) -> Result<Vec<InstalledJar>> {
+) -> Result<(tempfile::TempDir, Vec<InstalledJar>)> {
     let sources = downloads
         .sources
         .ok_or_else(|| Error::internal("faltam os downloads para os mods"))?;
@@ -983,7 +1016,8 @@ async fn materialize_server(
         manual.wait(report.blocked).await?;
         check_cancel(cancel)?;
     }
-    collect_jars(&dirs, cancel)
+    let jars = collect_jars(&dirs, cancel)?;
+    Ok((temp, jars))
 }
 
 /// Os jars de referência que a materialização gravou (pelo manifesto dela), relidos e
@@ -997,11 +1031,7 @@ fn collect_jars(dirs: &InstanceDirs, cancel: &CancellationToken) -> Result<Vec<I
         }
         check_cancel(cancel)?;
         let path = warden_core::resolve_inside(&dirs.game_dir, dest).map_err(err)?;
-        let mut bytes = Vec::new();
-        fs::File::open(&path)
-            .and_then(|mut file| file.read_to_end(&mut bytes))
-            .map_err(err)?;
-        if !matches_expected(&entry.expected, &bytes) {
+        if !file_matches_expected(&entry.expected, &path)? {
             return Err(Error::new(
                 ExportErrorCode::ServerPackDownloadFailed,
                 format!("{dest} não confere com o hash do índice"),
@@ -1010,7 +1040,7 @@ fn collect_jars(dirs: &InstanceDirs, cancel: &CancellationToken) -> Result<Vec<I
         }
         jars.push(InstalledJar {
             dest: dest.clone(),
-            bytes,
+            path,
             expected: entry.expected.clone(),
         });
     }
@@ -1052,20 +1082,32 @@ pub fn unpack_server_pack(archive: &Path, into: &Path) -> Result<()> {
 
 /// O zip determinístico. O host gravado é sempre Unix: gerado no Windows, o `start.sh` também
 /// sai executável (com o host DOS, o modo 0o755 se perde e quem descompacta no Linux recebe o
-/// script sem permissão de execução).
-fn build_zip(entries: &BTreeMap<String, ZipEntry>) -> Result<Vec<u8>> {
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+/// script sem permissão de execução). Os arquivos do disco entram um por vez, aos pedaços.
+fn build_zip<W: Write + Seek>(
+    entries: &BTreeMap<String, ZipEntry>,
+    out: W,
+    cancel: &CancellationToken,
+) -> Result<W> {
+    let mut zip = zip::ZipWriter::new(out);
     let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default())
         .system(zip::System::Unix);
     for (path, entry) in entries {
+        check_cancel(cancel)?;
         let mode = if entry.executable { 0o755 } else { 0o644 };
-        zip.start_file(path, options.unix_permissions(mode))
-            .map_err(err)?;
-        zip.write_all(&entry.bytes).map_err(err)?;
+        let options = options
+            .compression_method(compression_for(path))
+            .unix_permissions(mode);
+        zip.start_file(path, options).map_err(err)?;
+        match &entry.content {
+            ZipContent::Bytes(bytes) => zip.write_all(bytes).map_err(err)?,
+            ZipContent::File(source) => {
+                let mut file = fs::File::open(source).map_err(err)?;
+                std::io::copy(&mut file, &mut zip).map_err(err)?;
+            }
+        }
     }
-    Ok(zip.finish().map_err(err)?.into_inner())
+    zip.finish().map_err(err)
 }
 
 /// O que a conferência espera do zip.
@@ -1086,14 +1128,19 @@ struct Checked {
 
 /// Confere o zip gerado: scripts com os finais de linha certos, nenhum `eula.txt`, nenhum
 /// arquivo de cliente, nenhum item "Só cliente", cada jar esperado com o hash certo e, pelo
-/// link, o bootstrap e o installer fixados.
-fn validate_zip(bytes: &[u8], expect: &Expect<'_>) -> Result<Checked> {
+/// link, o bootstrap e o installer fixados. Lê uma entrada por vez.
+fn validate_zip<R: Read + Seek>(
+    archive: R,
+    expect: &Expect<'_>,
+    cancel: &CancellationToken,
+) -> Result<Checked> {
     let invalid = |what: String| Error::new(ExportErrorCode::ServerPackInvalidOutput, what);
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(err)?;
+    let mut archive = zip::ZipArchive::new(BufReader::new(archive)).map_err(err)?;
     let mut files = Vec::with_capacity(archive.len());
     let mut problems = Vec::new();
     let mut found_jars = BTreeSet::new();
     for index in 0..archive.len() {
+        check_cancel(cancel)?;
         let mut file = archive.by_index(index).map_err(err)?;
         let name = file
             .enclosed_name()
@@ -1169,13 +1216,25 @@ fn validate_zip(bytes: &[u8], expect: &Expect<'_>) -> Result<Checked> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     fn entry(text: &str) -> ZipEntry {
         ZipEntry {
-            bytes: text.as_bytes().to_vec(),
+            content: ZipContent::Bytes(text.as_bytes().to_vec()),
             executable: false,
         }
+    }
+
+    fn zip_of(entries: &BTreeMap<String, ZipEntry>) -> Result<Vec<u8>> {
+        let out = Cursor::new(Vec::new());
+        build_zip(entries, out, &CancellationToken::new()).map(Cursor::into_inner)
+    }
+
+    fn check(entries: &BTreeMap<String, ZipEntry>, expect: &Expect<'_>) -> Result<Checked> {
+        let zip = Cursor::new(zip_of(entries)?);
+        validate_zip(zip, expect, &CancellationToken::new())
     }
 
     fn base() -> BTreeMap<String, ZipEntry> {
@@ -1237,8 +1296,8 @@ mod tests {
 
     #[test]
     fn zip_e_deterministico() {
-        let a = build_zip(&base()).unwrap();
-        let b = build_zip(&base()).unwrap();
+        let a = zip_of(&base()).unwrap();
+        let b = zip_of(&base()).unwrap();
         assert_eq!(a, b);
     }
 
@@ -1257,11 +1316,11 @@ mod tests {
         ok.insert(
             "mods/a.jar".into(),
             ZipEntry {
-                bytes: jar.to_vec(),
+                content: ZipContent::Bytes(jar.to_vec()),
                 executable: false,
             },
         );
-        let checked = validate_zip(&build_zip(&ok).unwrap(), &expect).unwrap();
+        let checked = check(&ok, &expect).unwrap();
         assert_eq!(checked.mods, 1);
 
         let mut bad = base();
@@ -1272,7 +1331,7 @@ mod tests {
         bad.insert("server-overrides/x".into(), entry("a"));
         bad.insert(START_SH.into(), entry("#!/bin/sh\r\n"));
         bad.insert(START_BAT.into(), entry("@echo off\n"));
-        let error = validate_zip(&build_zip(&bad).unwrap(), &expect).unwrap_err();
+        let error = check(&bad, &expect).unwrap_err();
         let detail = warden_core::DomainError::detail(&error).unwrap();
         for text in [
             "eula.txt",
@@ -1287,7 +1346,7 @@ mod tests {
         }
         let mut missing = base();
         missing.remove(JVM_ARGS);
-        let error = validate_zip(&build_zip(&missing).unwrap(), &expect).unwrap_err();
+        let error = check(&missing, &expect).unwrap_err();
         let detail = warden_core::DomainError::detail(&error).unwrap();
         assert!(detail.contains("falta user_jvm_args.txt"), "{detail}");
         assert!(detail.contains("falta mods/a.jar"), "{detail}");
@@ -1297,7 +1356,7 @@ mod tests {
     fn descompactar_recusa_caminho_para_fora_sem_gravar_nada() {
         let temp = tempfile::tempdir().unwrap();
         let good = temp.path().join("bom.zip");
-        fs::write(&good, build_zip(&base()).unwrap()).unwrap();
+        fs::write(&good, zip_of(&base()).unwrap()).unwrap();
         unpack_server_pack(&good, &temp.path().join("bom")).unwrap();
         assert!(temp.path().join("bom/start.sh").is_file());
         let bad = temp.path().join("mau.zip");
@@ -1331,5 +1390,93 @@ mod tests {
         assert!(text.contains("packwiz-installer-bootstrap 0.0.3"), "{text}");
         assert!(text.contains("packwiz-installer 0.5.14"), "{text}");
         assert!(text.contains("MIT"));
+    }
+
+    /// export-4: o deflate num jar custa caro e não diminui nada.
+    #[test]
+    fn jar_e_regiao_entram_sem_compressao_e_texto_com_deflate() {
+        let mut entries = base();
+        for path in ["mods/a.jar", "world/region/r.0.0.mca", "config/a.toml"] {
+            entries.insert(path.to_owned(), entry("conteúdo"));
+        }
+        let mut zip = zip::ZipArchive::new(Cursor::new(zip_of(&entries).unwrap())).unwrap();
+        for (path, method) in [
+            ("mods/a.jar", zip::CompressionMethod::Stored),
+            ("world/region/r.0.0.mca", zip::CompressionMethod::Stored),
+            ("config/a.toml", zip::CompressionMethod::Deflated),
+            (START_SH, zip::CompressionMethod::Deflated),
+        ] {
+            assert_eq!(zip.by_name(path).unwrap().compression(), method, "{path}");
+        }
+    }
+
+    #[test]
+    fn cancelar_para_a_montagem_e_a_conferencia_do_zip() {
+        let cancel = CancellationToken::new();
+        let zip = Cursor::new(zip_of(&base()).unwrap());
+        cancel.cancel();
+        let error = build_zip(&base(), Cursor::new(Vec::new()), &cancel).unwrap_err();
+        assert_eq!(error.to_string(), cancelled().to_string());
+        let expect = Expect {
+            variant: ServerPackVariant::Embedded,
+            jars: &BTreeMap::new(),
+            forbidden: &BTreeSet::new(),
+        };
+        let error = validate_zip(zip, &expect, &cancel).unwrap_err();
+        assert_eq!(error.to_string(), cancelled().to_string());
+    }
+
+    /// Guarda o maior pedaço que chegou de uma vez.
+    struct Chunks {
+        out: Cursor<Vec<u8>>,
+        largest: usize,
+    }
+
+    impl Write for Chunks {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.largest = self.largest.max(bytes.len());
+            self.out.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for Chunks {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.out.seek(to)
+        }
+    }
+
+    /// export-4: com os jars inteiros na memória, um pack grande gastava de 2 a 3 GB.
+    #[test]
+    fn jar_do_disco_entra_no_zip_aos_pedacos() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("grande.jar");
+        let jar = vec![7_u8; 1024 * 1024];
+        fs::write(&path, &jar).unwrap();
+        let content = ZipContent::File(path);
+        let entries = BTreeMap::from([(
+            "mods/grande.jar".to_owned(),
+            ZipEntry {
+                content,
+                executable: false,
+            },
+        )]);
+        let out = Chunks {
+            out: Cursor::new(Vec::new()),
+            largest: 0,
+        };
+        let zip = build_zip(&entries, out, &CancellationToken::new()).unwrap();
+        assert!(zip.largest <= 64 * 1024, "{} de uma vez", zip.largest);
+        let mut read = Vec::new();
+        zip::ZipArchive::new(zip.out)
+            .unwrap()
+            .by_name("mods/grande.jar")
+            .unwrap()
+            .read_to_end(&mut read)
+            .unwrap();
+        assert!(read == jar, "o jar mudou");
     }
 }

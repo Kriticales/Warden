@@ -992,6 +992,8 @@ O validador de `.mrpack` (E-02) aceita `env: "unknown"` e outros valores fora da
 
 Só as conferências das escolhas e a cópia do pack precisam da trava dele (`stage_server_pack`; na análise, `read_server_pack`). O endereço do loader, os jars do installer, a CurseForge, os downloads, inclusive os manuais, a gravação no destino e a validação vêm depois (`finish_server_pack`, `analyze_server_pack_files`) e não voltam ao pack: o Minecraft, o loader e o Java do pacote são os do `pack.toml` da cópia, e os arquivos de `server-overrides/` são os que a confirmação de licença contou (§15).
 
+O zip é escrito e conferido no disco, num temporário ao lado do destino, e só com tudo certo recebe o nome final, sem sobrescrever; erro ou cancelamento apaga o temporário e deixa o destino como estava. Os jars são lidos da pasta materializada um por vez, aos pedaços: um pack grande não fica na memória.
+
 ### 12.2 Importação (P1; ADR-0035)
 
 `warden-import`, sempre gerando um pack novo numa pasta escolhida e nunca alterando a origem:
@@ -1012,7 +1014,7 @@ Só as conferências das escolhas e a cópia do pack precisam da trava dele (`st
 2. Um `files[]` por item de referência: Modrinth → URL `cdn.modrinth.com` do metafile; CurseForge → `https://edge.forgecdn.net/files/<id ÷ 1000>/<id mod 1000>/<arquivo>`, montada do `file-id` e do `filename` do `.pw.toml` (nada da resposta da API é gravado; §17), só depois de conferir na API, em memória, que o arquivo permite distribuição por terceiros; link direto → URL do metafile. `hashes.sha1`, `hashes.sha512` e `fileSize` saem do `cache/downloads/index.sqlite` (gancho 1 da §21.7); o que faltar no cache é baixado antes. `env` pelo lado (tabela da §6.2, nunca `unknown`); opcionais com `optional`.
 3. `overrides/` com os arquivos do índice que não são referência (configs, scripts, arquivos locais com a confirmação de licença), pelo filtro da §12; nunca `server-overrides/`.
 4. Mod da CurseForge bloqueado para terceiros: para com `EXPORT_PRISM_BLOCKED` e a troca pelo Modrinth quando houver.
-5. Zip determinístico (como a §12 item 5), validado pelo validador de `.mrpack` da E-02 e pelas regras do Prism (hosts e caminhos).
+5. Zip determinístico (como a §12 item 5; aqui e no pacote para servidor, o que já vem comprimido, como jars e regiões, entra sem compressão), validado pelo validador de `.mrpack` da E-02 e pelas regras do Prism (hosts e caminhos).
 6. Na publicação (§11.1), o mesmo arquivo é anexado à GitHub Release da versão (`POST https://uploads.github.com/repos/{dono}/{repo}/releases/{id}/assets`, credencial em memória).
 
 O Prism mostra como "não confiáveis" (e pede confirmação) os arquivos fora de `cdn.modrinth.com` quando a importação vem de um arquivo local; o passo a passo do jogador avisa isso. A instância pronta não se atualiza sozinha (o caminho com atualização continua sendo o bootstrap, §11.1).

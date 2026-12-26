@@ -777,7 +777,7 @@ const ALREADY_COMPRESSED: &[&str] = &[
 ];
 
 /// Como cada arquivo entra no zip: guardado se já vem comprimido, senão com deflate.
-fn compression_for(path: &str) -> zip::CompressionMethod {
+pub(crate) fn compression_for(path: &str) -> zip::CompressionMethod {
     let extension = path
         .rsplit('/')
         .next()
