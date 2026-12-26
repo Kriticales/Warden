@@ -108,7 +108,7 @@ Não são leitores: `pack_root`, `file_inside`, `pack_reveal_folder` e o vigia d
 
 - **Disco e git**, inclusive a leitura demorada de muitos jars. A mais longa conhecida é a dos IDs dos scripts (`scripts_ids`), que indexa os jars do Minecraft e dos mods com a leitura na mão; o cache por jar encurta as seguintes.
 - **`packwiz refresh`:** não usa rede (conferido no código do commit fixado). O `curseforge add` e as exportações do packwiz usam, e não podem.
-- **A Lixeira do sistema**, com a trava de **escrita**, em três pontos: Remover (`remove_impl`), a limpeza da higiene (`pack_hygiene_fix`) e apagar o pack (`pack_trash`). É uma chamada ao sistema. No Windows ele pode perguntar algo à pessoa quando a Lixeira não aceita o item; é inferência a partir da [ADR-0081](0081-limpeza-usa-a-lixeira.md), ninguém viu acontecer. Fica registrado, sem mudança.
+- **A Lixeira do sistema**, com a trava de **escrita**, em quatro pontos: Remover (`remove_impl`), a limpeza da higiene (`pack_hygiene_fix`), apagar o pack (`pack_trash`) e tirar do pack uma config pessoal (`take_out_of_pack`, de `config_mark_personal` e `config_keep_personal_out`; desde 27/12/2026, achado pb-22), só quando o arquivo do pack é diferente da cópia guardada e nenhuma versão salva o tem como está, a mesma pergunta do Remover. É uma chamada ao sistema. No Windows ele pode perguntar algo à pessoa quando a Lixeira não aceita o item; é inferência a partir da [ADR-0081](0081-limpeza-usa-a-lixeira.md), ninguém viu acontecer. Fica registrado, sem mudança.
 
 Quem apaga arquivos da instância (`instance_recreate`, `instance_delete_worlds`) confere que o jogo está fechado, pega a escrita e confere de novo. O teste e a busca pegam e soltam a leitura logo no começo, para esperar uma remoção já em curso.
 

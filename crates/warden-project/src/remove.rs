@@ -283,15 +283,45 @@ pub async fn remove_with(
         let reason = SafetyReason::RemoveItems { count: files.len() };
         create_safety_point(root, &reason, &pack.pack.value.author)?;
     }
-    let mut removed = tx.commit(packwiz, cancel).await?;
+    commit_and_trash(root, tx, to_trash, packwiz, cancel, send_to_trash).await
+}
+
+/// Conclui `tx`, com o `packwiz refresh`, e manda os arquivos de `to_trash` (que não estão nela)
+/// para a Lixeira de quem chama, como em [`remove_with`]. Devolve os arquivos que mudaram ou
+/// saíram.
+///
+/// Erros: os da transação, sem nada ir para a Lixeira; [`Code::TrashFailed`] quando ela recusa um
+/// arquivo: ele fica no disco e no índice, e o resto vale.
+pub async fn commit_and_trash(
+    root: &Path,
+    tx: PackTransaction,
+    to_trash: BTreeSet<String>,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+    send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
+) -> Result<Vec<String>> {
+    let mut changed = tx.commit(packwiz, cancel).await?;
     // Só depois da transação: a Lixeira não entra na reversão dela.
     if !to_trash.is_empty() {
         let items: Vec<String> = to_trash.into_iter().collect();
         trash_and_refresh(root, items.clone(), packwiz, cancel, send_to_trash).await?;
-        removed.extend(items);
-        removed.sort();
+        changed.extend(items);
+        changed.sort();
     }
-    Ok(removed)
+    Ok(changed)
+}
+
+/// Dos `paths` do pack, os que alguma versão salva guarda como estão no disco agora: voltam pelo
+/// Histórico. Pontos de segurança não contam. Sem conseguir ler as versões, nenhum: a Lixeira é
+/// melhor do que apagar de vez.
+#[must_use]
+pub fn kept_in_versions(root: &Path, paths: &[String]) -> BTreeSet<String> {
+    PackRepo::open(root)
+        .and_then(|repo| repo.kept_in_versions(paths))
+        .unwrap_or_else(|error| {
+            tracing::warn!(erro = %error, "versões salvas ilegíveis: nada conta como guardado");
+            BTreeSet::new()
+        })
 }
 
 /// Como cada item volta se for removido agora, na ordem dos caminhos pedidos (ADR-0081).
@@ -334,12 +364,7 @@ pub fn recovery_with_others(
         .chain(&others)
         .map(|item| item.path.clone())
         .collect();
-    let kept = PackRepo::open(root)
-        .and_then(|repo| repo.kept_in_versions(&wanted))
-        .unwrap_or_else(|error| {
-            tracing::warn!(erro = %error, "versões salvas ilegíveis: nada conta como guardado");
-            BTreeSet::new()
-        });
+    let kept = kept_in_versions(root, &wanted);
     let mut ways = items
         .into_iter()
         .map(|item| way_back(root, item, &kept))

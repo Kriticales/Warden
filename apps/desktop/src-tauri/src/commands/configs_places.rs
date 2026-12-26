@@ -36,6 +36,8 @@ use warden_project::config_places::{
     personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
+use warden_project::hygiene::system_trash;
+use warden_project::remove::{commit_and_trash, kept_in_versions};
 use warden_project::transaction::PackTransaction;
 use warden_versioning::PackRepo;
 
@@ -412,20 +414,17 @@ pub(crate) async fn take_out_impl(
         .await,
     )??;
     let cancel = CancellationToken::new();
-    delete_or_restore(root, &dirs, &paths, manifest, cli, &cancel).await
+    let removed = delete_from_pack(&root, &paths, BTreeSet::new(), cli, &cancel, system_trash).await;
+    restore_if_failed(&dirs, manifest, removed)
 }
 
-/// Apaga `paths` do pack, já esquecidos no manifesto da instância ([`forget_in_manifest`]). Se
-/// não saem, devolve o `manifest` de antes.
-async fn delete_or_restore(
-    root: PathBuf,
+/// Devolve `removed`, o resultado de [`delete_from_pack`]. Se os arquivos não saíram, o manifesto
+/// da instância volta a ser o `manifest` de antes de [`forget_in_manifest`].
+fn restore_if_failed(
     dirs: &InstanceDirs,
-    paths: &[String],
     manifest: Option<Manifest>,
-    cli: &Packwiz,
-    cancel: &CancellationToken,
+    removed: Result<u32, AppError>,
 ) -> Result<u32, AppError> {
-    let removed = delete_from_pack(root, paths, cli, cancel).await;
     if removed.is_err()
         && let Some(manifest) = manifest
         && let Err(error) = manifest.save_if_changed(&dirs.state_dir)
@@ -472,21 +471,26 @@ fn still_in_pack(root: &Path, dirs: &InstanceDirs, path: &str) -> Result<bool, A
     Ok(there(root.join(index_dir).join(&entry.index_path)))
 }
 
-/// Apaga `paths` do pack numa transação só, com a atualização do índice. Devolve quantos.
+/// Tira `paths` do pack, com a atualização do índice: os de `to_trash` vão para a Lixeira de quem
+/// chama, os outros são apagados numa transação só. Devolve quantos.
 async fn delete_from_pack(
-    root: PathBuf,
+    root: &Path,
     paths: &[String],
+    to_trash: BTreeSet<String>,
     cli: &Packwiz,
     cancel: &CancellationToken,
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
 ) -> Result<u32, AppError> {
     if paths.is_empty() {
         return Ok(0);
     }
-    let mut transaction = PackTransaction::new(root);
-    for path in paths {
+    let mut transaction = PackTransaction::new(root.to_path_buf());
+    for path in paths.iter().filter(|path| !to_trash.contains(*path)) {
         transaction.delete(path).map_err(domain)?;
     }
-    transaction.commit(cli, cancel).await.map_err(domain)?;
+    commit_and_trash(root, transaction, to_trash, cli, cancel, send_to_trash)
+        .await
+        .map_err(domain)?;
     Ok(u32::try_from(paths.len()).unwrap_or(u32::MAX))
 }
 
@@ -531,6 +535,10 @@ pub(crate) async fn config_revert(
 /// há cópia guardada) e tira do pack os que estão nele, numa transação só. Os que saem deixam de
 /// constar no manifesto da instância: se deixarem de ser pessoais antes do próximo teste, ele não
 /// os apaga (ADR-0172).
+///
+/// O arquivo do pack que é diferente da cópia guardada e que nenhuma versão salva guarda como está
+/// vai para a Lixeira, com a trava de escrita na mão (ADR-0078, item 7). Se ela o recusa, ele fica
+/// no pack.
 async fn take_out_of_pack(
     state: &AppState,
     pack_id: PackId,
@@ -538,10 +546,12 @@ async fn take_out_of_pack(
     paths: &[String],
     cli: &Packwiz,
     handle: &crate::operations::OperationHandle,
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
 ) -> Result<u32, AppError> {
     let root = pack_root(state, pack_id)?;
     let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
     let mut leaving = Vec::new();
+    let mut only_in_pack = Vec::new();
     for path in paths {
         let in_test = read_optional(&dirs.game_dir.join(path))?;
         let in_pack = read_optional(&root.join(path))?;
@@ -554,13 +564,25 @@ async fn take_out_of_pack(
         }
         if in_pack.is_some() {
             leaving.push(path.clone());
+            if personal.stored(path).map_err(instance)? != in_pack {
+                only_in_pack.push(path.clone());
+            }
         }
     }
     if leaving.is_empty() {
         return Ok(0);
     }
+    let to_trash = if only_in_pack.is_empty() {
+        BTreeSet::new()
+    } else {
+        let kept = kept_in_versions(&root, &only_in_pack);
+        only_in_pack.retain(|path| !kept.contains(path));
+        only_in_pack.into_iter().collect()
+    };
     let manifest = forget_in_manifest(&dirs, &leaving)?;
-    delete_or_restore(root, &dirs, &leaving, manifest, cli, handle.token()).await
+    let cancel = handle.token();
+    let removed = delete_from_pack(&root, &leaving, to_trash, cli, cancel, send_to_trash).await;
+    restore_if_failed(&dirs, manifest, removed)
 }
 
 /// "Marcar como pessoal": `path` passa a ficar só neste computador. Se estava no pack, sai
@@ -577,9 +599,10 @@ pub(crate) async fn config_mark_personal(
     let handle = state
         .operations
         .start(CONFIG_PERSONAL, Some(pack_id), false);
-    let result = mark_personal_impl(&state, pack_id, &path, &handle).await;
+    let result = mark_personal_impl(&state, pack_id, &path, &handle, system_trash).await;
     let result = handle.finish(result);
-    if matches!(result, Ok(removed) if removed > 0) {
+    // Também no erro: quando a Lixeira recusa um arquivo, os outros já saíram.
+    if !matches!(result, Ok(0)) {
         notify_changed(&app, pack_id, vec![PackArea::Configs]);
     }
     result
@@ -591,6 +614,7 @@ async fn mark_personal_impl(
     pack_id: PackId,
     path: &str,
     handle: &crate::operations::OperationHandle,
+    send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
 ) -> Result<u32, AppError> {
     let _lock = state.locks.write_for(pack_id, handle).await;
     check_can_be_personal(&pack_root(state, pack_id)?, path).map_err(domain)?;
@@ -602,7 +626,16 @@ async fn mark_personal_impl(
         .filter(|known| known == &path.replace('\\', "/"))
         .collect();
     let cli = packwiz(state)?;
-    take_out_of_pack(state, pack_id, &personal, &normalized, &cli, handle).await
+    take_out_of_pack(
+        state,
+        pack_id,
+        &personal,
+        &normalized,
+        &cli,
+        handle,
+        send_to_trash,
+    )
+    .await
 }
 
 /// "Deixar de ser pessoal": `path` volta a ser uma config comum (fica na instância de teste;
@@ -745,11 +778,21 @@ pub(crate) async fn config_keep_personal_out(
             .filter(|path| personal.contains(path))
             .collect();
         let cli = packwiz(&state)?;
-        take_out_of_pack(&state, pack_id, &personal, &wanted, &cli, &handle).await
+        take_out_of_pack(
+            &state,
+            pack_id,
+            &personal,
+            &wanted,
+            &cli,
+            &handle,
+            system_trash,
+        )
+        .await
     }
     .await;
     let result = handle.finish(result);
-    if matches!(result, Ok(removed) if removed > 0) {
+    // Também no erro: quando a Lixeira recusa um arquivo, os outros já saíram.
+    if !matches!(result, Ok(0)) {
         notify_changed(&app, pack_id, vec![PackArea::Configs]);
     }
     result
@@ -759,7 +802,9 @@ pub(crate) async fn config_keep_personal_out(
 mod tests {
     use std::sync::Arc;
 
-    use warden_instance::{DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources};
+    use warden_instance::{
+        DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources,
+    };
     use warden_project::ProjectErrorCode;
     use warden_versioning::{Identity, InitialPoint, Moment, SaveVersion};
 
@@ -776,6 +821,22 @@ mod tests {
     ) -> Result<bool, AppError> {
         let unmarked = unmark_personal_impl(state, pack_id, path).await?;
         Ok(unmarked.was_personal)
+    }
+
+    /// Lixeira de mentira: move o arquivo para `trash`. Nenhum teste usa a do sistema.
+    fn fake_trash(trash: &Path) -> impl Fn(&Path) -> Result<(), String> + Send + 'static {
+        fs::create_dir_all(trash).unwrap();
+        let trash = trash.to_path_buf();
+        move |path| {
+            let name = path.file_name().ok_or("sem nome")?;
+            fs::rename(path, trash.join(name)).map_err(|error| error.to_string())
+        }
+    }
+
+    /// Para quando nada pode ir para a Lixeira.
+    #[allow(clippy::unnecessary_wraps)] // o formato da Lixeira
+    fn unused_trash(path: &Path) -> Result<(), String> {
+        panic!("foi para a Lixeira: {}", path.display());
     }
 
     async fn refresh(root: &Path, cli: &Packwiz) {
@@ -807,6 +868,7 @@ mod tests {
 
         let personal = personal_of(&state, id).unwrap();
         let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        let trash = dir.path().join("lixeira");
         let removed = take_out_of_pack(
             &state,
             id,
@@ -814,12 +876,14 @@ mod tests {
             &["options.txt".to_owned()],
             &cli,
             &handle,
+            fake_trash(&trash),
         )
         .await
         .unwrap();
         handle.finish::<()>(Ok(())).unwrap();
         assert_eq!(removed, 1);
         assert!(!root.join("options.txt").exists());
+        assert!(trash.join("options.txt").exists());
         assert!(
             !fs::read_to_string(root.join("index.toml"))
                 .unwrap()
@@ -863,6 +927,7 @@ mod tests {
             &["options.txt".to_owned()],
             &cli,
             &handle,
+            unused_trash,
         )
         .await
         .unwrap();
@@ -922,7 +987,8 @@ mod tests {
         let mut personal = personal_of(state, id).unwrap();
         personal.mark(FOO).unwrap();
         let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
-        take_out_of_pack(state, id, &personal, &[FOO.to_owned()], cli, &handle)
+        let paths = [FOO.to_owned()];
+        take_out_of_pack(state, id, &personal, &paths, cli, &handle, unused_trash)
             .await
             .unwrap();
         handle.finish::<()>(Ok(())).unwrap();
@@ -1296,7 +1362,9 @@ mod tests {
         let mut personal = personal_of(state, id)?;
         personal.mark(path).unwrap();
         let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
-        let result = take_out_of_pack(state, id, &personal, &owned(&[path]), cli, &handle).await;
+        let paths = owned(&[path]);
+        let result =
+            take_out_of_pack(state, id, &personal, &paths, cli, &handle, unused_trash).await;
         handle.finish(result)
     }
 
@@ -1479,7 +1547,7 @@ mod tests {
         let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
         let mark = async |path: &str| {
             let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
-            let result = mark_personal_impl(&state, id, path, &handle).await;
+            let result = mark_personal_impl(&state, id, path, &handle, unused_trash).await;
             handle.finish(result)
         };
         let before = index(&root);
@@ -1608,5 +1676,178 @@ mod tests {
         let personal = personal_of(&state, id).unwrap();
         assert!(personal.contains(SERVERS));
         assert!(personal.stored(SERVERS).unwrap().is_some());
+    }
+
+    const OPTIONS: &str = "options.txt";
+    const OTHER: &str = "optionsof.txt";
+
+    /// Um pack com o `options.txt` e o `optionsof.txt` do autor, e outros conteúdos no teste local.
+    async fn pack_with_options(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 0).await;
+        let game = game_dir(state, id);
+        fs::create_dir_all(&game).unwrap();
+        for path in [OPTIONS, OTHER] {
+            fs::write(root.join(path), "do:autor\n").unwrap();
+            fs::write(game.join(path), "do:teste\n").unwrap();
+        }
+        refresh(&root, cli).await;
+        (id, root)
+    }
+
+    /// "Tirar do pack e guardar aqui" para os dois arquivos.
+    async fn keep_out(
+        state: &AppState,
+        cli: &Packwiz,
+        id: PackId,
+        send_to_trash: impl Fn(&Path) -> Result<(), String> + Send + 'static,
+    ) -> Result<u32, AppError> {
+        let personal = personal_of(state, id)?;
+        let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        let paths = owned(&[OPTIONS, OTHER]);
+        let result =
+            take_out_of_pack(state, id, &personal, &paths, cli, &handle, send_to_trash).await;
+        handle.finish(result)
+    }
+
+    /// A cópia guardada é a do teste. A do pack, se for outra e nenhuma versão salva a tiver, vai
+    /// para a Lixeira em vez de sumir.
+    #[tokio::test]
+    async fn pb_22_a_versao_do_pack_que_ninguem_guarda_vai_para_a_lixeira() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_options(&state, dir.path(), &cli).await;
+        // Uma versão salva guarda os dois; depois dela, só o options.txt mudou no pack.
+        let identity = Identity::for_pack("Autor", None);
+        let when = Moment::now_utc();
+        let repo = PackRepo::init(&root, InitialPoint::Created, &identity, when).unwrap();
+        fs::write(root.join(OPTIONS), "do:autor:1.0.0\n").unwrap();
+        repo.save_version(&SaveVersion {
+            version: "1.0.0",
+            tag_message: "## 1.0.0\n",
+            identity: &identity,
+            when,
+            mark_final: false,
+        })
+        .unwrap();
+        fs::write(root.join(OPTIONS), "do:autor:novo\n").unwrap();
+        refresh(&root, &cli).await;
+
+        let trash = dir.path().join("lixeira");
+        let removed = keep_out(&state, &cli, id, fake_trash(&trash))
+            .await
+            .unwrap();
+        assert_eq!(removed, 2);
+        assert_eq!(
+            fs::read_to_string(trash.join(OPTIONS)).ok().as_deref(),
+            Some("do:autor:novo\n"),
+            "a versão do pack sumiu sem ir para a Lixeira"
+        );
+        assert!(!trash.join(OTHER).exists(), "a versão 1.0.0 já o guarda");
+        let personal = personal_of(&state, id).unwrap();
+        for path in [OPTIONS, OTHER] {
+            assert!(!root.join(path).exists());
+            assert!(!index(&root).contains(path));
+            let kept = personal.stored(path).unwrap();
+            assert_eq!(kept.as_deref(), Some(&b"do:teste\n"[..]));
+        }
+    }
+
+    /// Sem o arquivo na instância, a cópia já guardada fica: a do pack é a que se perderia. Igual a
+    /// ela, não há o que perder.
+    #[tokio::test]
+    async fn pb_22_compara_com_a_copia_que_ja_estava_guardada() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, _root) = pack_with_options(&state, dir.path(), &cli).await;
+        fs::remove_dir_all(game_dir(&state, id)).unwrap();
+        let personal = personal_of(&state, id).unwrap();
+        personal.store(OPTIONS, b"guardado\n").unwrap();
+        personal.store(OTHER, b"do:autor\n").unwrap();
+
+        let trash = dir.path().join("lixeira");
+        keep_out(&state, &cli, id, fake_trash(&trash))
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(trash.join(OPTIONS)).ok().as_deref(),
+            Some("do:autor\n")
+        );
+        assert!(!trash.join(OTHER).exists());
+        assert_eq!(
+            personal.stored(OPTIONS).unwrap().as_deref(),
+            Some(&b"guardado\n"[..])
+        );
+    }
+
+    /// A Lixeira recusa: o arquivo fica no pack e no índice, o erro diz qual é, e tentar de novo
+    /// resolve.
+    #[tokio::test]
+    async fn pb_22_se_a_lixeira_recusa_o_arquivo_fica_no_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_options(&state, dir.path(), &cli).await;
+
+        let error = keep_out(&state, &cli, id, |_| Err("em uso".to_owned()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            ErrorCode::Project(ProjectErrorCode::TrashFailed)
+        );
+        assert_eq!(error.params["path"], OPTIONS);
+        assert_eq!(
+            fs::read_to_string(root.join(OPTIONS)).unwrap(),
+            "do:autor\n"
+        );
+        assert!(index(&root).contains(OPTIONS));
+
+        let trash = dir.path().join("lixeira");
+        let removed = keep_out(&state, &cli, id, fake_trash(&trash))
+            .await
+            .unwrap();
+        assert_eq!(removed, 2);
+        assert!(trash.join(OPTIONS).exists() && trash.join(OTHER).exists());
+        assert!(!root.join(OPTIONS).exists());
+    }
+
+    /// "Marcar como pessoal" passa pelo mesmo caminho.
+    #[tokio::test]
+    async fn pb_22_marcar_como_pessoal_tambem_nao_perde_a_versao_do_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        fs::write(game_dir(&state, id).join(FOO), "a = 9\n").unwrap();
+
+        let trash = dir.path().join("lixeira");
+        let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        let marked = mark_personal_impl(&state, id, FOO, &handle, fake_trash(&trash)).await;
+        assert_eq!(handle.finish(marked).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(trash.join("foo.toml")).ok().as_deref(),
+            Some("a = 1\n")
+        );
+        assert!(!root.join(FOO).exists());
+        let personal = personal_of(&state, id).unwrap();
+        assert_eq!(
+            personal.stored(FOO).unwrap().as_deref(),
+            Some(&b"a = 9\n"[..])
+        );
     }
 }
