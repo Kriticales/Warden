@@ -539,6 +539,39 @@ async fn servidor_encerrado_a_forca_nao_deixa_modelo() {
     );
 }
 
+/// "Fechar o Warden" enquanto o servidor do mundo de teste salva e fecha também não deixa modelo: o
+/// `level.dat` já existe, mas o resto do mundo pode ter ficado pela metade.
+#[tokio::test(flavor = "multi_thread")]
+async fn fechar_o_app_com_o_mundo_sendo_salvo_nao_deixa_modelo() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, "charlie");
+    let pack = register(&state, &root);
+    fake_server_mode(&root, Some("ignorar-stop"));
+    let (task, _) = spawn(&state, pack, start(Symptom::CrashOnWorld));
+    wait_until("o servidor do mundo de teste fechando", || {
+        state
+            .servers
+            .current()
+            .is_some_and(|server| server.phase == ServerPhase::Stopping)
+    })
+    .await;
+    state.servers.kill_all().await;
+    let worlds = world::WorldDirs::of(&state.paths, pack);
+    wait_until("a geração do mundo terminada", || {
+        task.is_finished() || worlds.ready("1.20.1")
+    })
+    .await;
+    assert!(!worlds.ready("1.20.1"), "o mundo pela metade virou modelo");
+    let error = task.await.unwrap().unwrap_err();
+    assert_eq!(error.code.to_string(), "bisect.TEST_WORLD_FAILED");
+    assert!(!worlds.world().exists());
+    assert!(state.servers.current().is_none());
+}
+
 /// Cancelar enquanto o servidor gera o mundo encerra o servidor na hora (a porta fica livre),
 /// não deixa modelo pela metade e guarda a busca cancelada; o tempo esgotado também encerra o
 /// servidor e vira o erro da geração.

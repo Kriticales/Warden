@@ -323,15 +323,16 @@ async fn run_server(
             return Err(AppError::cancelled());
         }
     };
-    running
+    let exit = running
         .wait()
         .await
         .map_err(|error| AppError::from_domain(&error))?;
-    // Encerrado à força no meio do "Saving worlds", o mundo pode ter ficado pela metade: não
-    // vira modelo (seria reaproveitado em todas as buscas do pack).
-    if stopped.forced {
+    // Encerrado à força no meio do "Saving worlds" (o `stop` esgotou o tempo, ou o Warden está
+    // fechando), o mundo pode ter ficado pela metade: não vira modelo (seria reaproveitado em
+    // todas as buscas do pack).
+    if stopped.forced || exit.stop_requested {
         return Err(AppError::internal(
-            "o servidor do mundo de teste não fechou com stop e foi encerrado à força",
+            "o servidor do mundo de teste foi encerrado à força antes de fechar com stop",
         ));
     }
     Ok(())
