@@ -11,6 +11,7 @@ warden-core.workspace = true
 warden-jarmeta.workspace = true
 warden-http.workspace = true
 async-trait.workspace = true
+futures-util.workspace = true
 regex.workspace = true
 secrecy.workspace = true
 serde.workspace = true
@@ -24,7 +25,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing-subscriber.workspace = true
 wiremock.workspace = true
 zip.workspace = true

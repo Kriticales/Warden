@@ -15,9 +15,10 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
+use futures_util::{StreamExt as _, stream};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use warden_http::{HeaderName, HttpClient, HttpConfig, Url};
+use warden_http::{HeaderName, HostPolicy, HttpClient, HttpConfig, Url};
 
 use crate::detect::KubejsScriptType;
 use crate::error::{Error, Result};
@@ -30,6 +31,9 @@ pub const WEB_SERVER_FILE: &str = "kubejs/config/web_server.json";
 pub const DEFAULT_PORT: u16 = 61_423;
 /// Portas tentadas a partir da configurada (o KubeJS tenta até `porta + 9`).
 pub const PORT_ATTEMPTS: u16 = 10;
+/// Tempo para uma porta mostrar a página inicial do KubeJS. Só uma porta que aceita a conexão e
+/// fica calada gasta tudo isso; a fechada para no limite de conexão.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Origem dos IDs que vêm do jogo aberto (a interface mostra o nome traduzido).
 pub const LIVE_SOURCE: &str = "kubejs-web";
 /// Começo da página inicial do servidor do KubeJS.
@@ -86,6 +90,7 @@ pub fn read_web_server_config(game_dir: &Path) -> Option<WebServerConfig> {
 pub struct KubejsWeb {
     http: HttpClient,
     config: WebServerConfig,
+    probe_timeout: Duration,
 }
 
 impl fmt::Debug for KubejsWeb {
@@ -121,13 +126,20 @@ impl KubejsWeb {
     /// [`Error::Internal`] se o cliente HTTP não pôde ser montado.
     pub fn new(config: WebServerConfig, version: &str) -> Result<Self> {
         let mut http = HttpConfig::for_version(version);
-        http.connect_timeout = Duration::from_secs(1);
+        // O Windows pode insistir na porta fechada até o limite, em vez de recusar na hora.
+        http.connect_timeout = Duration::from_millis(300);
         http.request_timeout = Duration::from_secs(10);
         http.read_timeout = Duration::from_secs(10);
         http.max_retries = 0;
         http.max_body_bytes = 16 * 1024 * 1024;
+        // A sondagem usa todas as portas ao mesmo tempo; com menos vagas, as últimas esperariam.
+        http.default_host = HostPolicy::concurrency(usize::from(PORT_ATTEMPTS));
         let http = HttpClient::new(http).map_err(|error| Error::Internal(error.to_string()))?;
-        Ok(Self { http, config })
+        Ok(Self {
+            http,
+            config,
+            probe_timeout: PROBE_TIMEOUT,
+        })
     }
 
     fn url(port: u16, path: &str) -> Result<Url> {
@@ -135,25 +147,41 @@ impl KubejsWeb {
             .map_err(|error| Error::Internal(error.to_string()))
     }
 
-    /// A porta em que o KubeJS responde (a configurada ou uma das seguintes).
+    /// A porta em que o KubeJS responde (a configurada ou uma das seguintes; a menor, se mais
+    /// de uma responde). Sonda todas ao mesmo tempo: enquanto o jogo carrega nenhuma responde, e
+    /// em série a espera de cada uma se somaria.
     async fn port(&self) -> Result<u16> {
         let first = self.config.port;
         let last = first.saturating_add(PORT_ATTEMPTS - 1);
-        for port in first..=last {
-            let Ok(url) = Self::url(port, "/") else {
-                continue;
-            };
-            let Ok(response) = self.http.get(url).idempotent(false).send().await else {
-                continue;
-            };
-            let Ok(body) = response.bytes_limited(4096).await else {
-                continue;
-            };
-            if body.starts_with(HOMEPAGE_PREFIX.as_bytes()) {
+        // `buffered` entrega na ordem das portas; as que sobram são canceladas na saída.
+        let mut probes = stream::iter(first..=last)
+            .map(|port| async move { self.is_kubejs(port).await.then_some(port) })
+            .buffered(usize::from(PORT_ATTEMPTS));
+        while let Some(found) = probes.next().await {
+            if let Some(port) = found {
                 return Ok(port);
             }
         }
         Err(Error::WebServerUnavailable { first, last })
+    }
+
+    /// Se quem responde na porta é o KubeJS (sem mandar o token).
+    async fn is_kubejs(&self, port: u16) -> bool {
+        let Ok(url) = Self::url(port, "/") else {
+            return false;
+        };
+        let request = self
+            .http
+            .get(url)
+            .idempotent(false)
+            .total_timeout(Some(self.probe_timeout));
+        let Ok(response) = request.send().await else {
+            return false;
+        };
+        response
+            .bytes_limited(4096)
+            .await
+            .is_ok_and(|body| body.starts_with(HOMEPAGE_PREFIX.as_bytes()))
     }
 
     fn bearer(&self) -> SecretString {
@@ -300,6 +328,9 @@ mod tests {
     use std::io::Write as _;
     use std::sync::{Arc, Mutex};
 
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Barrier;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -330,6 +361,98 @@ mod tests {
             "0.0.0-teste",
         )
         .unwrap()
+    }
+
+    /// Ouvintes nas [`PORT_ATTEMPTS`] portas seguidas que o cliente sonda.
+    async fn consecutive_listeners() -> (u16, Vec<TcpListener>) {
+        for _ in 0..200 {
+            let first = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = first.local_addr().unwrap().port();
+            let mut listeners = vec![first];
+            for offset in 1..PORT_ATTEMPTS {
+                let Some(next) = port.checked_add(offset) else {
+                    break;
+                };
+                let Ok(listener) = TcpListener::bind(("127.0.0.1", next)).await else {
+                    break;
+                };
+                listeners.push(listener);
+            }
+            if listeners.len() == usize::from(PORT_ATTEMPTS) {
+                return (port, listeners);
+            }
+        }
+        panic!("sem {PORT_ATTEMPTS} portas seguidas livres");
+    }
+
+    async fn answer(stream: &mut TcpStream, body: &str) {
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request).await.unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    /// Cada porta só responde depois que todas receberam a sua conexão: em série, a primeira
+    /// nunca responderia. O KubeJS está na última.
+    #[tokio::test]
+    async fn sonda_todas_as_portas_ao_mesmo_tempo() {
+        let (first, listeners) = consecutive_listeners().await;
+        let last = first + PORT_ATTEMPTS - 1;
+        let everyone = Arc::new(Barrier::new(listeners.len()));
+        for (listener, port) in listeners.into_iter().zip(first..) {
+            let everyone = Arc::clone(&everyone);
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                everyone.wait().await;
+                let body = if port == last {
+                    HOMEPAGE_PREFIX
+                } else {
+                    "outro programa"
+                };
+                answer(&mut stream, body).await;
+            });
+        }
+        let found = tokio::time::timeout(Duration::from_secs(8), client(first).port())
+            .await
+            .expect("a sondagem esperou uma porta de cada vez");
+        assert_eq!(found.unwrap(), last);
+    }
+
+    /// Com o KubeJS em duas portas vale a menor, sem esperar as maiores, que aceitam a conexão e
+    /// nunca respondem.
+    #[tokio::test]
+    async fn fica_com_a_menor_porta_sem_esperar_as_outras() {
+        let (first, mut listeners) = consecutive_listeners().await;
+        for listener in [listeners.remove(2), listeners.remove(0)] {
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                answer(&mut stream, HOMEPAGE_PREFIX).await;
+            });
+        }
+        let mut web = client(first);
+        web.probe_timeout = Duration::from_secs(60);
+        let found = tokio::time::timeout(Duration::from_secs(8), web.port())
+            .await
+            .expect("a sondagem esperou as portas maiores");
+        assert_eq!(found.unwrap(), first);
+        drop(listeners);
+    }
+
+    /// Portas que aceitam a conexão e ficam caladas só gastam o limite da sondagem, não os 10 s
+    /// de leitura das rotas.
+    #[tokio::test]
+    async fn portas_caladas_param_no_limite_da_sondagem() {
+        let (first, listeners) = consecutive_listeners().await;
+        let mut web = client(first);
+        web.probe_timeout = Duration::from_millis(50);
+        let found = tokio::time::timeout(Duration::from_secs(8), web.port())
+            .await
+            .expect("a sondagem ignorou o próprio limite");
+        assert!(matches!(found, Err(Error::WebServerUnavailable { .. })));
+        drop(listeners);
     }
 
     /// Guarda tudo que os registros escreveram (para a varredura do token).
