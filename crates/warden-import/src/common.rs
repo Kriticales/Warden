@@ -26,6 +26,19 @@ pub(crate) fn check_loaders(loaders: &[(Loader, String)]) -> Result<()> {
     Ok(())
 }
 
+/// A versão do loader como o pack a guarda. O NeoForge da 1.20.1 é publicado com o Minecraft no
+/// nome (`1.20.1-47.1.106`); o catálogo, o servidor local e o packwiz usam só `47.1.106`.
+fn loader_version<'a>(loader: Loader, version: &'a str, minecraft: &str) -> &'a str {
+    if loader != Loader::NeoForge {
+        return version;
+    }
+    version
+        .strip_prefix(minecraft)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(version)
+}
+
 /// O `pack.toml` do pack novo (nome provisório; a pessoa troca na tela).
 pub(crate) fn manifest(
     name: &str,
@@ -50,7 +63,8 @@ pub(crate) fn manifest(
     let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
     let mut manifest = PackManifest::new(&name, minecraft);
     for (loader, version) in loaders {
-        manifest.set_loader_version(*loader, version.trim());
+        let version = loader_version(*loader, version.trim(), minecraft);
+        manifest.set_loader_version(*loader, version);
     }
     Ok(manifest)
 }

@@ -2392,3 +2392,56 @@ async fn impressao_igual_sem_sha1_na_resposta_e_aceita() {
     let plan = analyze_loose(temp.path(), &[(CF_OPTIONAL, 9_000_099, None)]).await;
     assert_eq!(reference_names(&plan), ["Mod Solto da CurseForge"]);
 }
+
+// ---------- NeoForge 1.20.1 do app, nomes que o Windows não aceita ----------
+
+/// Achado import-5 da revisão de 12/2026: o artefato do NeoForge da 1.20.1 leva o Minecraft no
+/// nome (`net.neoforged:forge:1.20.1-47.1.106`), e o pack guarda só a versão do loader. O
+/// formato de `baseModLoader.name` aqui é inferido (não há arquivo real desse caso no corpus).
+#[tokio::test]
+async fn neoforge_1_20_1_do_app_fica_sem_o_prefixo_do_minecraft() {
+    let server = modrinth_mock(Vec::new(), BTreeMap::new()).await;
+    let modrinth = modrinth_client(&server);
+    for (id, minecraft, expected) in [
+        ("neoforge-1.20.1-47.1.106", "1.20.1", "47.1.106"),
+        ("neoforge-47.1.106", "1.20.1", "47.1.106"),
+        // Prefixo de outra versão do Minecraft não é o caso: fica como veio.
+        ("neoforge-1.20.1-47.1.106", "1.20.2", "1.20.1-47.1.106"),
+        ("neoforge-21.1.172", "1.21.1", "21.1.172"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Neo");
+        write(
+            &root,
+            "minecraftinstance.json",
+            serde_json::to_vec(&json!({
+                "name": "Neo", "gameVersion": minecraft,
+                "baseModLoader": {"name": id, "minecraftVersion": minecraft},
+            }))
+            .unwrap(),
+        );
+        let fake = Packwiz::new(
+            PathBuf::from("x"),
+            temp.path().join("c"),
+            temp.path().join("c.toml"),
+        );
+        let tools = CurseforgeTools {
+            packwiz: &fake,
+            key: None,
+            staging_parent: &temp.path().join("staging"),
+        };
+        let plan = analyze(
+            &root,
+            &services(&modrinth, tools),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.summary.loader.as_deref(), Some("neoforge"), "{id}");
+        assert_eq!(
+            plan.summary.loader_version.as_deref(),
+            Some(expected),
+            "{id} no {minecraft}"
+        );
+    }
+}
