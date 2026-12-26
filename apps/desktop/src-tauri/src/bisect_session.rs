@@ -337,6 +337,8 @@ struct Control {
     answer: Mutex<Option<oneshot::Sender<AssistedAnswer>>>,
     current: Mutex<Option<BisectCurrent>>,
     creating_world: AtomicBool,
+    /// O `bisect.json` guardado já é o desta busca (numa nova, só depois da primeira gravação).
+    owns_state: AtomicBool,
 }
 
 fn running() -> &'static Mutex<Option<Arc<Control>>> {
@@ -811,7 +813,9 @@ pub(crate) fn answer(pack_id: PackId, answer: AssistedAnswer) -> Result<(), AppE
 }
 
 /// Cancela: com a busca rodando, encerra o jogo e a busca guarda o parcial ao sair; pausada,
-/// guarda aqui. Erros: `bisect.NOT_FOUND`, `bisect.NOT_RESUMABLE` (já terminou).
+/// guarda aqui. Vale também no preparo ([`settle_interrupted`]).
+///
+/// Erros: `bisect.NOT_FOUND`, `bisect.NOT_RESUMABLE` (já terminou).
 pub(crate) async fn cancel(paths: &AppPaths, pack_id: PackId) -> Result<(), AppError> {
     if let Some(control) = control_of(pack_id) {
         control.cancel.store(true, Ordering::SeqCst);
@@ -820,20 +824,51 @@ pub(crate) async fn cancel(paths: &AppPaths, pack_id: PackId) -> Result<(), AppE
     }
     let dirs = Dirs::of(paths, pack_id);
     blocking(move || {
-        let mut saved = BisectState::load(&dirs.state_dir)
-            .map_err(|error| domain(&error))?
-            .ok_or_else(|| domain(&BisectError::NotFound))?;
-        if saved.search.outcome().is_some() {
-            return Err(domain(&BisectError::NotResumable));
+        cancel_saved(&dirs)
+            .map(|_| ())
+            .map_err(|error| domain(&error))
+    })
+    .await
+}
+
+/// Cancela a busca guardada, ainda em aberto, e apaga as pastas dela.
+fn cancel_saved(dirs: &Dirs) -> Result<BisectState, BisectError> {
+    let mut saved = BisectState::load(&dirs.state_dir)?.ok_or(BisectError::NotFound)?;
+    if saved.search.outcome().is_some() {
+        return Err(BisectError::NotResumable);
+    }
+    saved.search.cancel();
+    saved.finished_at_ms = Some(now_ms());
+    saved.paused = false;
+    saved.save(&dirs.state_dir)?;
+    report_leftovers(dirs.remove_all());
+    Ok(saved)
+}
+
+/// O que falta quando a busca parou a pedido sem chegar a um desfecho (no preparo, por exemplo).
+/// "Cancelar busca" cancela a guardada, que é devolvida. Parada de outro jeito (a lista de
+/// Tarefas, "Parar jogo", o app fechando), a guardada continua pausada. A cópia do pack só fica
+/// se uma busca em aberto a usa.
+async fn settle_interrupted(dirs: Dirs, control: &Control) -> Result<Option<BisectView>, AppError> {
+    let cancel = control.cancel.load(Ordering::SeqCst) && control.owns_state.load(Ordering::SeqCst);
+    blocking(move || {
+        if cancel {
+            match cancel_saved(&dirs) {
+                Ok(saved) => return Ok(Some(view_of(&saved, None))),
+                // Nada em aberto para cancelar: sobram as cópias.
+                Err(BisectError::NotFound | BisectError::NotResumable) => {}
+                Err(error) => return Err(domain(&error)),
+            }
         }
-        saved.search.cancel();
-        saved.finished_at_ms = Some(now_ms());
-        saved.paused = false;
-        saved
-            .save(&dirs.state_dir)
-            .map_err(|error| domain(&error))?;
-        report_leftovers(dirs.remove_all());
-        Ok(())
+        match BisectState::load(&dirs.state_dir) {
+            Ok(Some(saved)) if saved.search.outcome().is_none() => {}
+            Ok(_) => report_leftovers(dirs.remove_all()),
+            Err(error) => {
+                let code = domain(&error).code;
+                tracing::warn!(%code, "busca guardada ilegível; a cópia do pack fica");
+            }
+        }
+        Ok(None)
     })
     .await
 }
@@ -931,6 +966,7 @@ pub(crate) async fn run(
         answer: Mutex::new(None),
         current: Mutex::new(None),
         creating_world: AtomicBool::new(false),
+        owns_state: AtomicBool::new(matches!(mode, RunMode::Resume)),
     });
     *running().lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&control));
     let _guard = ControlGuard;
@@ -949,6 +985,16 @@ pub(crate) async fn run(
         .run(mode),
     )
     .await;
+    let settled = matches!(&result, Ok(view) if view.outcome.is_some());
+    let result = if settled || !handle.is_cancelled() {
+        result
+    } else {
+        match settle_interrupted(Dirs::of(&state.paths, pack_id), &control).await {
+            Ok(Some(cancelled)) => Ok(cancelled),
+            Ok(None) => result,
+            Err(error) => Err(error),
+        }
+    };
     handle.finish(result)
 }
 
@@ -1103,7 +1149,7 @@ impl Runner<'_> {
             }
         };
         saved.paused = false;
-        self.save(&saved).await?;
+        self.take_over(&saved).await?;
         let lookup = {
             let jars = base_jars(&input, &self.dirs.base);
             let cache_dir = self.state.paths.cache_dir();
@@ -1297,6 +1343,13 @@ impl Runner<'_> {
             paused: false,
             finished_at_ms: None,
         })
+    }
+
+    /// A primeira gravação: daqui em diante o `bisect.json` é o desta busca.
+    async fn take_over(&self, saved: &BisectState) -> Result<(), AppError> {
+        self.save(saved).await?;
+        self.control.owns_state.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     async fn save(&self, saved: &BisectState) -> Result<(), AppError> {
