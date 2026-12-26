@@ -9,7 +9,7 @@ import { Box, TriangleAlert } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import { NameTile } from '../../../components/common/PixelArt';
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Icon } from '../../../components/ui/icon';
 import { cn } from '../../../lib/cn';
 import type { FocusEdge, FocusNode, FocusReport } from '../../../lib/ipc/bindings';
@@ -27,14 +27,23 @@ import { EmbeddedNames } from './EmbeddedNames';
 /** Largura das calhas entre as colunas (a do protótipo). */
 const GUTTER = 72;
 
+type ItemIcons = ReadonlyMap<string, string | null>;
+
+/** A imagem que a lista tem do nó; o que falta no pack não está nela. */
+function iconOf(node: FocusNode, icons: ItemIcons): string | null {
+  return node.item ? (icons.get(node.item.path) ?? null) : null;
+}
+
 export interface FocusedGraphProps {
   report: FocusReport;
   /** Linha de baixo do nó do centro ("0.5.1.j · Modrinth"). */
   centerSub?: string | null;
+  /** A imagem de cada item na lista de Mods, pelo caminho. */
+  icons: ItemIcons;
   onOpen: (path: string) => void;
 }
 
-export function FocusedGraph({ report, centerSub = null, onOpen }: FocusedGraphProps) {
+export function FocusedGraph({ report, centerSub = null, icons, onOpen }: FocusedGraphProps) {
   const { t } = useTranslation('grafoDesenho');
   const { t: tKind } = useTranslation('grafo');
   const layout = layoutFocus(report);
@@ -63,6 +72,7 @@ export function FocusedGraph({ report, centerSub = null, onOpen }: FocusedGraphP
             y={layout.y}
             relation={layout.relation}
             centerSub={centerSub}
+            icons={icons}
             onOpen={onOpen}
             t={t}
             tKind={tKind}
@@ -100,6 +110,7 @@ interface ColumnProps {
   y: Map<string, number>;
   relation: Map<string, FocusEdge>;
   centerSub: string | null;
+  icons: ItemIcons;
   onOpen: (path: string) => void;
   t: DrawT;
   tKind: KindT;
@@ -112,6 +123,7 @@ function ColumnWithGutter({
   y,
   relation,
   centerSub,
+  icons,
   onOpen,
   t,
   tKind,
@@ -144,7 +156,13 @@ function ColumnWithGutter({
         // cresce junto (as colunas e as calhas ficam centralizadas na mesma linha).
         <div className="gcol gcol--center" style={{ minHeight: height }}>
           {column.nodes[0] ? (
-            <CenterNode node={column.nodes[0]} sub={centerSub} onOpen={onOpen} t={t} />
+            <CenterNode
+              node={column.nodes[0]}
+              sub={centerSub}
+              icon={iconOf(column.nodes[0], icons)}
+              onOpen={onOpen}
+              t={t}
+            />
           ) : null}
         </div>
       ) : (
@@ -158,6 +176,7 @@ function ColumnWithGutter({
               <GraphNode
                 node={node}
                 edge={relation.get(node.key)}
+                icon={iconOf(node, icons)}
                 onOpen={onOpen}
                 t={t}
                 tKind={tKind}
@@ -176,12 +195,14 @@ function ColumnWithGutter({
 function GraphNode({
   node,
   edge,
+  icon,
   onOpen,
   t,
   tKind,
 }: {
   node: FocusNode;
   edge: FocusEdge | undefined;
+  icon: string | null;
   onOpen: (path: string) => void;
   t: DrawT;
   tKind: KindT;
@@ -199,7 +220,7 @@ function GraphNode({
       {style === 'incompatible' ? (
         <Icon icon={TriangleAlert} className="gnode__alert" />
       ) : (
-        <NameTile seed={node.label} size="sm" />
+        <ItemIcon url={icon} name={node.label} size="sm" />
       )}
       <span className="gnode__txt">
         <span className="gnode__name">{node.label}</span>
@@ -232,11 +253,13 @@ function GraphNode({
 function CenterNode({
   node,
   sub,
+  icon,
   onOpen,
   t,
 }: {
   node: FocusNode;
   sub: string | null;
+  icon: string | null;
   onOpen: (path: string) => void;
   t: DrawT;
 }) {
@@ -250,7 +273,7 @@ function CenterNode({
         if (item) onOpen(item.path);
       }}
     >
-      <NameTile seed={node.label} size="lg" />
+      <ItemIcon url={icon} name={node.label} size="lg" />
       <span className="gcenter__txt">
         <span className="gcenter__name">{node.label}</span>
         {sub || node.library ? (

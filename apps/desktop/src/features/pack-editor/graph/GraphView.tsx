@@ -4,7 +4,7 @@
  * lista das ligações, as bibliotecas sem uso e "Ver o pack inteiro". Os nós abrem os detalhes
  * (T07) no mesmo painel lateral da lista, que a página de Mods mantém.
  */
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EmptyState } from '../../../components/common/EmptyState';
@@ -41,6 +41,7 @@ export function GraphView({ packId, items, center, onCenter, onView, onOpenItem 
   const centerSub = (item: InventoryItem | undefined) =>
     item ? [item.version, tEditor(`mods.fonte.${item.source}`)].filter(Boolean).join(' · ') : null;
   const mods = graphMods(items);
+  const icons = useMemo(() => new Map(items.map((item) => [item.path, item.iconUrl])), [items]);
   const [depth, setDepth] = useState<Depth>(1);
   const [search, setSearch] = useState('');
   const [whole, setWhole] = useState(false);
@@ -156,6 +157,7 @@ export function GraphView({ packId, items, center, onCenter, onView, onOpenItem 
           <FocusedGraph
             report={focus.data}
             centerSub={centerSub(mods.find((item) => item.path === chosen))}
+            icons={icons}
             onOpen={onOpenItem}
           />
           <InWords packId={packId} report={focus.data} />

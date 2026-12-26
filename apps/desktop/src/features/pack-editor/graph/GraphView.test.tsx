@@ -397,3 +397,43 @@ describe('modo Grafo de Mods (D-11)', () => {
     expect(await within(dialog).findByRole('img')).toBeDefined();
   });
 });
+
+describe('imagens dos mods no Grafo', () => {
+  const CREATE_ICON = 'https://cdn.modrinth.com/data/create/icon.png';
+  const JEI_ICON = 'https://cdn.modrinth.com/data/jei/icon.png';
+  const RIVAL_ICON = 'https://cdn.modrinth.com/data/rival/icon.png';
+
+  it('mostra a imagem que a lista já tem; sem imagem fica o desenho e o incompatível, o triângulo', async () => {
+    const icons = new Map([
+      [CREATE.path, CREATE_ICON],
+      [JEI.path, JEI_ICON],
+      [RIVAL.path, RIVAL_ICON],
+    ]);
+    const { url } = editorBackend({
+      inventory: makeInventory(
+        ITEMS.map((item) => ({ ...item, iconUrl: icons.get(item.path) ?? null })),
+      ),
+      handlers: { graph_focus: () => createReport(), graph_orphans: () => [] },
+    });
+    const graph = await openGraph(url);
+    const nodeOf = (name: RegExp) => within(graph).getByRole('button', { name });
+    const srcOf = (element: Element | null) =>
+      element?.querySelector('img')?.getAttribute('src') ?? null;
+
+    // O mesmo tamanho de antes: grande no centro, pequeno nos lados.
+    expect(srcOf(nodeOf(/^Create/).querySelector('.tile--lg'))).toBe(CREATE_ICON);
+    expect(srcOf(nodeOf(/^JEI/).querySelector('.tile--sm'))).toBe(JEI_ICON);
+
+    // Sem imagem na lista, ou fora do pack: o desenho gerado do nome.
+    const missing = within(graph).getByText('ponder').closest('.gnode');
+    for (const drawn of [nodeOf(/^Slice and Dice/), missing]) {
+      expect(srcOf(drawn)).toBeNull();
+      expect(drawn?.querySelector('.tile--sm svg')).not.toBeNull();
+    }
+
+    // O alerta não dá lugar à imagem, mesmo quando ela existe.
+    expect(nodeOf(/^Rival/).querySelector('.gnode__alert')).not.toBeNull();
+    expect(srcOf(nodeOf(/^Rival/))).toBeNull();
+    expect(await axePage(document.body)).toHaveNoViolations();
+  });
+});
