@@ -754,7 +754,7 @@ Dados curados em `crates/warden-diagnostics/data/` (`exclusive-categories.toml`,
 | Nome do computador (`COMPUTERNAME`/hostname) | `<computador>` |
 | IPv4/IPv6, exceto `127.0.0.1`/`::1` e versões de quatro números: as que o contexto mostra (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`, `>=15.20.0.106`, os parâmetros de versão no JSON de um achado) e as dos textos que trazem versões (`Redactor::redact_keeping_versions`: parâmetros de versão dos achados, lista e detalhes de mods e visão geral do pack), onde só some o que tem forma de endereço (`/10.0.0.5`, `10.0.0.5:25565`) | `<ip>` |
 | E-mails | `<email>` |
-| Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…` (OpenAI e Anthropic, ADR-0060), link de webhook do Discord com o token, que a varredura da publicação, §11.1, também procura), o valor inteiro de chaves como `x-api-key`, `token=`, `password=` e `Authorization` (entre aspas, até a aspa que fecha na mesma linha) e os valores reais das chaves do cofre | `<segredo>` |
+| Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…` (OpenAI e Anthropic, ADR-0060), link de webhook do Discord com o token, que a varredura da publicação, §11.1, também procura), o valor inteiro de chaves como `x-api-key`, `token=`, `password=` e `Authorization` (entre aspas, até a aspa que fecha na mesma linha; sem aspas e com espaço, numa linha que a chave abre, como `password = a b`, até o fim da linha, menos o comentário depois de ` #` ou ` //`) e os valores reais das chaves do cofre | `<segredo>` |
 
 A redação é testada com casos positivos e negativos; o diálogo de consentimento mostra o texto **depois** da redação, e esse é exatamente o texto enviado.
 

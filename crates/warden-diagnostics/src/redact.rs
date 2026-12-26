@@ -12,7 +12,7 @@
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
 //! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`) | `<ip>` |
 //! | E-mails | `<email>` |
-//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha) e os valores reais das chaves do cofre | `<segredo>` |
+//! | Padrões de segredo (`$2a$…`, `ghp_…`, `github_pat_…`, `AIza…`, `sk-…`, JWT, webhook do Discord), valores de `x-api-key`, `token=`, `password=`, `Authorization`, `--accessToken`… (entre aspas, até a aspa que fecha; sem aspas e com espaço, até o fim da linha que a chave abre, menos o comentário) e os valores reais das chaves do cofre | `<segredo>` |
 //!
 //! Como funciona: todas as regras procuram no texto **original** e marcam trechos; trechos que
 //! se sobrepõem viram um só (com a substituição mais forte), e o texto de saída é montado uma
@@ -446,16 +446,37 @@ const QUOTED_VALUE: &str = concat!(
 /// dois grupos com o mesmo nome).
 const VALUE_GROUPS: [&str; 5] = ["escaped", "double", "single", "literal", "value"];
 
+/// Nomes de chave com um segredo no valor.
+const SECRET_KEYS: &str = concat!(
+    r"(?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token",
+    r"|refresh[_-]?token|client[_-]?secret|secret|password|passwd|senha|token|session[_-]?id)",
+);
+
 /// Valores depois de nomes de chave (`token=…`, `"accessToken": "…"`, `x-api-key: …`). Sem
-/// aspas, ou sem a aspa que fecha, o valor vai até o primeiro separador.
+/// aspas, ou sem a aspa que fecha, o valor vai até o primeiro separador; quando a chave abre a
+/// linha, [`secret_line_spans`] esconde o resto.
 static SECRET_VALUES: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(&format!(
         concat!(
-            r#"(?i)(?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token"#,
-            r#"|refresh[_-]?token|client[_-]?secret|secret|password|passwd|senha|token"#,
-            r#"|session[_-]?id){separator}(?:{quoted}"#,
+            r#"(?i){keys}{separator}(?:{quoted}"#,
             r#"|(?:\\?["'])?(?:bearer\s+|token:)?(?P<value>[^\s"',;&\]\[{{}}<>]+))"#,
         ),
+        keys = SECRET_KEYS,
+        separator = KEY_SEPARATOR,
+        quoted = QUOTED_VALUE,
+    ))
+});
+
+/// Linha de config que uma chave de segredo abre. Antes do nome só há o recuo, o `- ` de um item
+/// de lista YAML, o tipo do Forge (`S:`) e o começo do próprio nome (`rcon.password`,
+/// `"Bot Token"`).
+static SECRET_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(&format!(
+        concat!(
+            r#"(?im)^[^\S\r\n]*(?:-[^\S\r\n]+)*(?:[a-z]:)?"#,
+            r#"(?:"[^"\r\n:=]*|'[^'\r\n:=]*|[\w.\-]*){keys}{separator}(?P<quoted>{quoted})?"#,
+        ),
+        keys = SECRET_KEYS,
         separator = KEY_SEPARATOR,
         quoted = QUOTED_VALUE,
     ))
@@ -825,6 +846,46 @@ fn group_spans(
                 start: found.start(),
                 end: found.start() + trimmed.len(),
                 placeholder: placeholder.clone(),
+            });
+        }
+    }
+}
+
+/// O valor de uma linha de config sem o comentário do fim: `#` ou `//` depois de um espaço.
+/// `after_space`: há um espaço antes do valor.
+fn before_comment(value: &str, after_space: bool) -> &str {
+    let mut after_space = after_space;
+    for (index, character) in value.char_indices() {
+        let rest = &value[index..];
+        if after_space && (rest.starts_with('#') || rest.starts_with("//")) {
+            return &value[..index];
+        }
+        after_space = character.is_whitespace();
+    }
+    value
+}
+
+/// Valor sem aspas e com espaço numa linha de config ([`SECRET_LINE`]): some até o fim da linha,
+/// menos o comentário. Sem espaço, vale o trecho de [`SECRET_VALUES`].
+fn secret_line_spans(text: &str, out: &mut Vec<Span>) {
+    for captures in SECRET_LINE.captures_iter(text) {
+        let Some(key) = captures.get(0) else {
+            continue;
+        };
+        if captures.name("quoted").is_some() {
+            continue;
+        }
+        let line = text[key.end()..].lines().next().unwrap_or_default();
+        let value = before_comment(line, key.as_str().ends_with(char::is_whitespace)).trim_end();
+        // A aspa que não fecha fica.
+        let secret = value.strip_prefix('\\').unwrap_or(value);
+        let secret = secret.strip_prefix(['"', '\'']).unwrap_or(value);
+        if secret.contains(char::is_whitespace) {
+            let end = key.end() + value.len();
+            out.push(Span {
+                start: end - secret.len(),
+                end,
+                placeholder: Placeholder::Secret,
             });
         }
     }
@@ -1227,6 +1288,7 @@ impl Redactor {
         for regex in [&SECRET_VALUES, &AUTHORIZATION] {
             group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
         }
+        secret_line_spans(text, &mut spans);
         group_spans(
             &LAUNCH_SECRETS,
             &["value"],
@@ -1741,6 +1803,8 @@ mod tests {
         let openai = fixture("openai");
         let anthropic = fixture("anthropic");
         let text = fixture("log_segredos")
+            // Texto corrido: numa linha que a chave abre, o valor com espaço vai até o fim dela.
+            .replace("token=abc123XYZ", "/?token=abc123XYZ")
             .replace("{openai}", &openai)
             .replace("{anthropic}", &anthropic)
             .replace("{bearer}", &bearer)
@@ -1795,10 +1859,10 @@ mod tests {
         for (text, expected) in [
             // Sem aspas, o valor termina no separador.
             ("token=abc&x=1", "token=<segredo>&x=1"),
-            // Sem a aspa que fecha na mesma linha, vale a regra do valor sem aspas.
+            // Sem a aspa que fecha na mesma linha, vale a regra do valor sem aspas, até o fim dela.
             (
                 "password = \"abc def\nx = \"y\"",
-                "password = \"<segredo> def\nx = \"y\"",
+                "password = \"<segredo>\nx = \"y\"",
             ),
             // Chave vazia não alcança a linha de baixo.
             (
@@ -1961,5 +2025,57 @@ mod tests {
             "O <jogador> <jogador> e o <jogador> <ip> <ip>. Setting user: <jogador>"
         );
         assert_eq!(redactor.redact_again(&clean), clean);
+    }
+
+    /// pa-12: numa linha de config, o que vinha depois do primeiro espaço continuava à vista.
+    #[test]
+    fn senha_sem_aspas_com_espaco_some_ate_o_fim_da_linha() {
+        for (text, expected) in [
+            (
+                "password = minha senha longa\nx = 1",
+                "password = <segredo>\nx = 1",
+            ),
+            ("S:password=a b c", "S:password=<segredo>"),
+            ("    S:\"Bot Token\"=a b c", "    S:\"Bot Token\"=<segredo>"),
+            ("rcon.password=a b\r\nx=1", "rcon.password=<segredo>\r\nx=1"),
+            ("discord-token: a, b; [c]", "discord-token: <segredo>"),
+            ("- senha: a b", "- senha: <segredo>"),
+            // O comentário fica; sem espaço antes, `#` e `//` são da senha.
+            (
+                "password = a b # do banco",
+                "password = <segredo> # do banco",
+            ),
+            (
+                "password = a b\t// do banco",
+                "password = <segredo>\t// do banco",
+            ),
+            ("password=#a b#c d//e", "password=<segredo>"),
+            // A aspa que não fecha.
+            ("password = \"a b", "password = \"<segredo>"),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+            assert_eq!(clean(expected, &profile()), expected, "redigir de novo");
+        }
+        for (text, expected) in [
+            // Sem espaço no valor, e com a aspa que fecha, valem as regras de antes.
+            ("token=abc&x=1", "token=<segredo>&x=1"),
+            ("token=abc&x=1  ", "token=<segredo>&x=1  "),
+            ("token=abc&x=1 # nota", "token=<segredo>&x=1 # nota"),
+            (
+                "password=\"a b\", user=\"c d\"",
+                "password=\"<segredo>\", user=\"c d\"",
+            ),
+            // Texto corrido: a chave não abre a linha.
+            (
+                "GET /?token=abc&x=1 em 30 ms",
+                "GET /?token=<segredo>&x=1 em 30 ms",
+            ),
+            (
+                "[main/INFO]: password=abc recusada",
+                "[main/INFO]: password=<segredo> recusada",
+            ),
+        ] {
+            assert_eq!(clean(text, &profile()), expected);
+        }
     }
 }
