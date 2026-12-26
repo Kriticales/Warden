@@ -1661,3 +1661,65 @@ async fn em_partes_busca_cancelada_devolve_cancelado() {
     assert!(matches!(error, Error::Cancelled), "{error:?}");
     assert_eq!(requests(&parts.server).await, 0);
 }
+
+/// instance-7: um arquivo do cache que estragou sem mudar de tamanho nunca chega à instância,
+/// sai do cache e volta da internet na tentativa seguinte. Dois itens com o mesmo arquivo do
+/// cache falham os dois, e os dois se recuperam.
+#[tokio::test]
+async fn arquivo_estragado_no_cache_e_baixado_de_novo_na_tentativa_seguinte() {
+    let dir = temp_dir();
+    let server = MockServer::start().await;
+    let original = TestMod::new("a");
+    let mut twin = TestMod::new("b").hash(HashFormat::Sha512);
+    twin.data.clone_from(&original.data);
+    let pack = TestPack::default()
+        .with_mod(original)
+        .with_mod(twin)
+        .with_file("options.txt", "renderDistance:8\n");
+    pack.serve(&server).await;
+    let pack_dir = dir.path().join("pack");
+    pack.write_to(&pack_dir, &server.uri());
+    let sources = sources(&dir.path().join("cache"), None);
+    let options = MaterializeOptions::default();
+    let good = dirs(&dir.path().join("antes"));
+    materialize_ok(&sources, &pack_dir, &good, &options).await;
+    let before = requests(&server).await;
+
+    let data = &pack.mods[0].data;
+    let cached = sources
+        .cache
+        .file_path(&hash_bytes(HashFormat::Sha256, data));
+    fs::write(&cached, vec![0_u8; data.len()]).unwrap();
+
+    let instance = dirs(&dir.path().join("depois"));
+    let error = incomplete(&sources, &pack_dir, &instance).await;
+    let Error::Incomplete { items } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(items.len(), 2, "{error:?}");
+    assert!(error.retryable(), "{error:?}");
+    let files: Vec<String> = tree(&instance.game_dir)
+        .into_keys()
+        .filter(|path| !path.ends_with('/'))
+        .collect();
+    assert_eq!(files, ["options.txt"]);
+    assert!(!cached.exists(), "o arquivo estragado ficou no cache");
+
+    let again = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert!(again.is_complete(), "{again:?}");
+    assert!(requests(&server).await > before, "{again:?}");
+    assert_eq!(tree(&instance.game_dir), tree(&good.game_dir));
+}
+
+/// Um arquivo do próprio pack com o índice desatualizado nunca é apagado do pack.
+#[tokio::test]
+async fn arquivo_do_pack_que_nao_confere_com_o_indice_continua_no_pack() {
+    let local = LocalPack::copied().await;
+    local.edit("options.txt", "renderDistance:9\n");
+    let report = local.copy().await;
+    assert_eq!(report.stale_index, ["options.txt"]);
+    assert_eq!(
+        fs::read_to_string(local.dir.path().join("pack/options.txt")).unwrap(),
+        "renderDistance:9\n"
+    );
+}
