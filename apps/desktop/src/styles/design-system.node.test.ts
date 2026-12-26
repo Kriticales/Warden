@@ -65,3 +65,17 @@ describe('design system', () => {
     expect(css).not.toMatch(/box-shadow:[^;]*\d+px/);
   });
 });
+
+/** O CSS do design system sem os comentários. */
+function componentsCss(): string {
+  return readFileSync(join(SYSTEM, 'components.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+describe('painel lateral (dono-2612-5)', () => {
+  it('a linha da grade do véu fica limitada à janela, para o corpo do painel rolar por dentro', () => {
+    // Sem isto a linha é `auto`: cresce com o conteúdo e o fim do painel sai da janela. O
+    // comportamento de verdade é medido no app real (e2e/editor.e2e.ts).
+    const rule = /\.scrim--drawer \{([^}]*)\}/.exec(componentsCss())?.[1];
+    expect(rule).toContain('grid-template-rows: minmax(0, 1fr);');
+  });
+});

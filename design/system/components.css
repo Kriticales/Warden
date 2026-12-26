@@ -896,7 +896,9 @@ button.packrow__title:hover { text-decoration: underline; text-underline-offset:
 
 /* ---------- 11. Camadas ---------- */
 .scrim { position: fixed; inset: 0; z-index: var(--z-dialog); display: grid; place-items: center; padding: var(--space-8); background: var(--color-overlay); animation: fade-in var(--duration-base) var(--ease-out); }
-.scrim--drawer { z-index: var(--z-drawer); place-items: stretch end; padding: 0; background: rgba(2, 7, 10, 0.5); }
+/* A linha da grade é da altura da janela, não do conteúdo (`auto`): senão um painel comprido cresce
+   para fora da janela e o corpo dele nunca rola. */
+.scrim--drawer { z-index: var(--z-drawer); grid-template-rows: minmax(0, 1fr); place-items: stretch end; padding: 0; background: rgba(2, 7, 10, 0.5); }
 @keyframes fade-in { from { opacity: 0; } }
 .dialog { width: min(var(--size-dialog-md), 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column; background: var(--color-surface-1); border: var(--border-thin) solid var(--color-border-strong); box-shadow: 0 0 0 1px var(--color-pixel-shadow), var(--shadow-block-3), inset 0 1px 0 rgba(127, 243, 240, 0.06); animation: dialog-in var(--duration-slow) var(--ease-out); }
 @keyframes dialog-in { from { transform: translateY(12px); opacity: 0; } }

@@ -260,7 +260,7 @@ Todos estão na galeria com os estados. As funções em `components.js` têm o m
 | Problema | Problemas e checagem do teste: o que é, por que importa, como sabemos, botão que corrige | erro, aviso, informação | Problema sem ação |
 | **Toast** | Confirmar algo que acabou de acontecer | ok, info, erro | Única cópia de um erro que exige ação |
 | **Diálogo** | Confirmação, revisão antes de gravar | pequeno, médio, grande; alertdialog para destrutivo | Diálogo sobre diálogo |
-| **Painel lateral** | Detalhes sem perder o lugar, Tarefas | — | Formulários longos |
+| **Painel lateral** | Detalhes sem perder o lugar, Tarefas. Sempre da altura da janela: cabeçalho e rodapé fixos, só o corpo rola | — | Formulários longos |
 | Menu suspenso | ▾ do Testar, ⋯ de um pack | item com descrição, perigo, desabilitado, separador | Ações frequentes escondidas |
 | **Tooltip** | O que não cabe no rótulo; botões só de ícone | — | Repetir o rótulo |
 | **Estado vazio** | Lista sem itens, sem resultado, nenhum problema, erro de carregamento | 4 variantes; centralizado (ilustração em cima, no meio da área) só no vazio de página inteira, como Meus packs sem packs e pack sem mods (D38) | Texto de vitrine |

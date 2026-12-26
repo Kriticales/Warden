@@ -316,7 +316,7 @@
      <div style="margin-top:12px" class="row">${btn("Abrir um diálogo de verdade", { attrs: { id: "gx-dlg-live" } })}<span class="t-sm t-3">Teste o teclado: Tab, Shift+Tab e Esc.</span></div>`);
 
   sec("painel", "Componentes", "Painel lateral",
-    "Abre por cima da lista sem tirar você do lugar (detalhes de um mod, Tarefas). Mesmo contrato de teclado do diálogo.",
+    "Abre por cima da lista sem tirar você do lugar (detalhes de um mod, Tarefas). Cabeçalho e rodapé ficam sempre à vista; o corpo rola por dentro. Mesmo contrato de teclado do diálogo.",
     `<div class="gx-stage">${drawer({ static: true, title: "Just Enough Items (JEI)", body: `<div class="row row--gap-3">${tile("Just Enough Items (JEI)", "xl")}<div><div class="t-strong">Just Enough Items (JEI)</div><div class="t-xs t-3">por mezz · ${source("curseforge")}</div></div></div><p class="t-sm t-2">Mostra todos os itens e receitas do jogo.</p><dl class="kv"><dt>Versão instalada</dt><dd class="t-mono">15.20.0.106</dd><dt>Arquivo</dt><dd class="path">jei-1.20.1-forge-15.20.0.106.jar · 1,4 MB</dd><dt>Usado por</dt><dd>Just Enough Resources</dd></dl>`, foot: btn("Atualizar para 15.20.0.112", { variant: "primary", icon: "refresh-cw" }) + btn("Remover", { variant: "danger-ghost", icon: "trash-2" }) })}</div>
      <div style="margin-top:12px">${btn("Abrir um painel de verdade", { attrs: { id: "gx-drw-live" } })}</div>`);
 

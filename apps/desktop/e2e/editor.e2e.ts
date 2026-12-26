@@ -139,6 +139,93 @@ async function closeOverlay(): Promise<void> {
   }
 }
 
+interface DrawerMetrics {
+  windowHeight: number;
+  drawerBottom: number;
+  footerBottom: number;
+  /** Altura do conteúdo e da área visível do corpo do painel. */
+  content: number;
+  visible: number;
+  scrollTop: number;
+  /** O fim de "Mais opções" (o último bloco) está dentro da área visível do corpo. */
+  lastBlockVisible: boolean;
+  /** Janela e blocos em volta do corpo que saíram do lugar. */
+  moved: string[];
+}
+
+/** Medidas do painel lateral aberto. */
+async function drawerMetrics(): Promise<DrawerMetrics> {
+  return browser.execute(() => {
+    const bottom = (selector: string) =>
+      document.querySelector(selector)?.getBoundingClientRect().bottom ?? Number.NaN;
+    const body = document.querySelector('.drawer__body');
+    const moved = window.scrollY === 0 ? [] : [`janela: ${String(window.scrollY)}`];
+    for (let block = body?.parentElement ?? null; block; block = block.parentElement) {
+      if (block.scrollTop !== 0) moved.push(`${block.className}: ${String(block.scrollTop)}`);
+    }
+    return {
+      windowHeight: window.innerHeight,
+      drawerBottom: bottom('.drawer'),
+      footerBottom: bottom('.drawer__foot'),
+      content: body?.scrollHeight ?? 0,
+      visible: body?.clientHeight ?? 0,
+      scrollTop: body?.scrollTop ?? 0,
+      lastBlockVisible: bottom('[data-testid="mais-opcoes"]') <= bottom('.drawer__body') + 1,
+      moved,
+    };
+  });
+}
+
+/**
+ * O painel inteiro cabe na janela e, se o conteúdo não cabe no corpo, o corpo rola: pela roda do
+ * mouse (rolar só por script não provaria que a pessoa consegue) e até o último bloco.
+ */
+async function expectDrawerScrollsInside(): Promise<void> {
+  await browser.execute(() => {
+    document.querySelector('.drawer__body')?.scrollTo({ top: 0 });
+  });
+  const before = await drawerMetrics();
+  expect(before.drawerBottom).toBeLessThanOrEqual(before.windowHeight + 1);
+  expect(before.footerBottom).toBeLessThanOrEqual(before.windowHeight + 1);
+  expect(before.moved).toEqual([]);
+
+  if (before.content > before.visible + 1) {
+    await browser
+      .action('wheel')
+      .scroll({ origin: await $('.drawer__body').getElement(), deltaY: 200, duration: 0 })
+      .perform();
+    await browser.waitUntil(async () => (await drawerMetrics()).scrollTop > 0, {
+      timeout: 10_000,
+      timeoutMsg: 'a roda do mouse não rolou o painel de detalhes',
+    });
+    await browser.execute(() => {
+      const body = document.querySelector('.drawer__body');
+      body?.scrollTo({ top: body.scrollHeight });
+    });
+  }
+  const after = await drawerMetrics();
+  expect(after.lastBlockVisible).toBe(true);
+  expect(after.footerBottom).toBeLessThanOrEqual(after.windowHeight + 1);
+  expect(after.moved).toEqual([]);
+}
+
+/** Abre ou fecha um bloco recolhível do painel, sem o clique do driver (que rolaria o painel). */
+async function setDisclosure(summary: string, open: boolean): Promise<void> {
+  const found = await browser.execute(
+    (text, value) => {
+      const block = Array.from(document.querySelectorAll('.drawer__body details')).find(
+        (item) => item.querySelector('summary')?.textContent === text,
+      );
+      if (!(block instanceof HTMLDetailsElement)) return false;
+      block.open = value;
+      return true;
+    },
+    summary,
+    open,
+  );
+  expect(found).toBe(true);
+}
+
 describe('Pack aberto: cabeçalho, Mods, detalhes e informações (P1-08)', () => {
   before(async () => {
     rmSync(PACK, { recursive: true, force: true });
@@ -343,5 +430,39 @@ describe('Pack aberto: cabeçalho, Mods, detalhes e informações (P1-08)', () =
     expect(overflow).toBe(0);
     await screenshot('27-pack-1024px');
     await browser.setWindowSize(1366, 860);
+  });
+
+  it('o painel de detalhes rola por dentro, até o fim, sem passar da janela', async () => {
+    try {
+      await browser.setWindowSize(1280, 800);
+      await closeOverlay();
+      await modRow('Sodium').$('button=Sodium').click();
+      await $('[role="dialog"]').waitForDisplayed();
+      // Espera os detalhes da fonte: a descrição e a versão mudam a altura do conteúdo.
+      await browser.waitUntil(async () => {
+        const text = await fullText('[role="dialog"]');
+        return text.includes('Descrição completa') && text.includes('mc1.21.1-0.8.13-fabric');
+      });
+
+      // Na janela padrão, tudo fechado, o conteúdo já não cabe: é o caso que não rolava.
+      const closed = await drawerMetrics();
+      expect(closed.content).toBeGreaterThan(closed.visible);
+      await expectDrawerScrollsInside();
+      await setDisclosure('Mais opções', true);
+      await expectDrawerScrollsInside();
+      await setDisclosure('Mais opções', false);
+      await setDisclosure('Descrição completa', true);
+      await expectDrawerScrollsInside();
+      await setDisclosure('Descrição completa', false);
+
+      // Janela alta: fechado pode caber; aberto, não.
+      await browser.setWindowSize(1920, 1080);
+      await expectDrawerScrollsInside();
+      await setDisclosure('Mais opções', true);
+      await expectDrawerScrollsInside();
+      await closeOverlay();
+    } finally {
+      await browser.setWindowSize(1366, 860);
+    }
   });
 });
