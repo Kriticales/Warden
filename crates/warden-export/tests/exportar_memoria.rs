@@ -1,4 +1,4 @@
-//! Quanto da memória a exportação usa num pack com muitos bytes próprios (mundos
+//! Quanto da memória a prévia e a exportação usam num pack com muitos bytes próprios (mundos
 //! dentro de `config/`, jars locais). Um alocador que conta os bytes vivos guarda o pico de cada
 //! medida.
 //!
@@ -20,9 +20,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use warden_core::CancellationToken;
-use warden_export::{ExportFormat, ExportSource, export};
+use warden_export::{ExportFormat, ExportPreview, ExportSource, export, preview};
 use warden_packwiz::PackManifest;
 use warden_packwiz_cli::{Packwiz, RunContext};
+use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 
 /// O alocador do sistema, contando os bytes vivos e o pico deles.
 struct Counting;
@@ -105,6 +106,52 @@ fn big_pack(root: &Path) {
         PackManifest::new("Teste", "1.21.1").to_toml_string(),
     )
     .unwrap();
+}
+
+/// A prévia só precisa dos tamanhos: não carrega o conteúdo do pack, da pasta nem da versão.
+#[test]
+fn previa_nao_carrega_o_conteudo_do_pack() {
+    let _alone = alone();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    big_pack(root);
+    let identity = Identity::for_pack("Autor", None);
+    let when = Moment::now_utc();
+    let repo = PackRepo::init(root, InitialPoint::Created, &identity, when).unwrap();
+    // Sem nada mudado desde o começo do histórico não há versão a salvar.
+    fs::write(root.join("fora-do-indice.txt"), b"nota").unwrap();
+    repo.save_version(&SaveVersion {
+        version: "1.0.0",
+        tag_message: "1.0.0",
+        identity: &identity,
+        when,
+        mark_final: false,
+    })
+    .unwrap();
+    let configs = |preview: &ExportPreview| {
+        preview
+            .files
+            .iter()
+            .filter(|file| file.config)
+            .map(|file| file.bytes)
+            .collect::<Vec<_>>()
+    };
+    let saved = ExportSource::Saved {
+        version: "1.0.0".into(),
+    };
+    for source in [ExportSource::Current, saved] {
+        let (result, peak) = peak_of(|| preview(root, &source));
+        eprintln!("prévia de {CONTENT} bytes ({source:?}): pico de {peak} bytes");
+        assert_eq!(
+            configs(&result.unwrap()),
+            [u64::try_from(FILE_BYTES).unwrap(); FILES],
+            "{source:?}"
+        );
+        assert!(
+            peak < CONTENT / 4,
+            "{source:?}: pico de {peak} bytes para {CONTENT} bytes de conteúdo"
+        );
+    }
 }
 
 fn sidecar() -> Option<PathBuf> {
