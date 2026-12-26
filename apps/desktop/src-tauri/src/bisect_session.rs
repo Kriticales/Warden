@@ -1414,9 +1414,8 @@ impl Runner<'_> {
     /// Guarda a dependência inferida no grafo do pack (vale para o pack, não só para a busca).
     fn remember_inferred(&self, from: &str, to: &str, universe: &Universe) {
         let path = crate::commands::graph::inferred_file(self.state, self.pack_id);
-        let mut store = InferredStore::load(&path).unwrap_or_default();
         let names = (item_of(universe, from).name, item_of(universe, to).name);
-        store.add(InferredEdge {
+        let edge = InferredEdge {
             from: from.to_owned(),
             to: to.to_owned(),
             source: InferredSource::Bisect,
@@ -1424,10 +1423,8 @@ impl Runner<'_> {
                 "a busca do culpado viu {} procurar uma classe ou mod de {} sem declarar",
                 names.0, names.1
             ),
-        });
-        if store.save(&path).is_err() {
-            tracing::warn!("dependência inferida não gravada no grafo");
-        }
+        };
+        remember_edge(&path, edge);
     }
 
     fn notify_round(&self, saved: &BisectState, index: u32, result: Option<Verdict>, asking: bool) {
@@ -2042,6 +2039,20 @@ impl Runner<'_> {
         let last = u32::try_from(saved.search.rounds().len()).unwrap_or_default();
         self.notify_round(saved, last, None, false);
         Ok(())
+    }
+}
+
+/// Acrescenta a aresta às do pack. Sem conseguir ler as que já existem, não grava: elas se
+/// perderiam.
+fn remember_edge(path: &Path, edge: InferredEdge) {
+    // Sem o erro no log: ele traz o caminho inteiro, com a pasta do usuário.
+    let Ok(mut store) = InferredStore::load_to_update(path) else {
+        tracing::warn!("dependência inferida não gravada: as já guardadas não puderam ser lidas");
+        return;
+    };
+    store.add(edge);
+    if store.save(path).is_err() {
+        tracing::warn!("dependência inferida não gravada no grafo");
     }
 }
 
