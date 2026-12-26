@@ -1,9 +1,9 @@
 //! Os itens da busca, o papel de cada um e a ordem topológica estável (ARCHITECTURE §9.7
 //! itens 1 e 2; ADR-0031).
 //!
-//! - **Papéis:** sempre ligado (bibliotecas de que todos os mods precisam), desligado
-//!   (ferramentas do jogador, salvo suspeitas ou exigidas por outro item; S-R5-3 §14 item 12)
-//!   e procurado (o resto).
+//! - **Papéis:** sempre ligado (bibliotecas de que todos os mods precisam e que não precisam de
+//!   nenhum item procurado), desligado (ferramentas do jogador, salvo suspeitas ou exigidas por
+//!   outro item; S-R5-3 §14 item 12) e procurado (o resto).
 //! - **Exigências:** cada item tem grupos "um destes" (uma dependência com dois fornecedores no
 //!   pack é satisfeita por qualquer um deles, como no grafo da D-07).
 //! - **Unidades:** um ciclo de dependências obrigatórias vira uma unidade só (os membros
@@ -407,7 +407,7 @@ impl Universe {
 
 /// Os papéis: ferramentas do jogador desligadas (salvo suspeitas ou exigidas por um item que
 /// fica); bibliotecas que todos os mods procurados exigem (de forma transitiva) ficam sempre
-/// ligadas; o resto é procurado.
+/// ligadas, se só precisam umas das outras; o resto é procurado.
 fn roles(items: &[ItemSpec], groups: &[Vec<Vec<usize>>], suspects: &[String]) -> Vec<Role> {
     let mut roles: Vec<Role> = items
         .iter()
@@ -450,10 +450,26 @@ fn roles(items: &[ItemSpec], groups: &[Vec<Vec<usize>>], suspects: &[String]) ->
         for set in needs.iter().skip(1) {
             common = common.intersection(set).copied().collect();
         }
-        for item in common {
-            if items[item].library && roles[item] == Role::Searched {
-                roles[item] = Role::AlwaysOn;
+        common.retain(|&item| items[item].library && roles[item] == Role::Searched);
+        // Só fica sempre ligada a que se basta: a que precisa de um mod procurado, ou de um entre
+        // vários fornecedores, traria um suspeito para a rodada de controle.
+        loop {
+            let closed: BTreeSet<usize> = common
+                .iter()
+                .copied()
+                .filter(|&item| {
+                    groups[item]
+                        .iter()
+                        .all(|group| group.iter().any(|to| common.contains(to)))
+                })
+                .collect();
+            if closed.len() == common.len() {
+                break;
             }
+            common = closed;
+        }
+        for item in common {
+            roles[item] = Role::AlwaysOn;
         }
     }
     roles
