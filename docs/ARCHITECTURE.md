@@ -987,7 +987,7 @@ Só as conferências das escolhas e a cópia do pack precisam da trava dele (`st
 - **Prism/MultiMC:** `mmc-pack.json` dá Minecraft e loader; `mods/.index/*.pw.toml` viram metafiles quase direto (sem os campos `x-prismlauncher-*`); jars sem metadados são identificados por hash; `instance.cfg` (`MinMemAlloc`, `MaxMemAlloc`, argumentos) vira um perfil do teste (§7.8); `options.txt` e `servers.dat` são perguntados.
 - **Mod desligado na instância** (Prism/MultiMC e app da CurseForge): referência cujo arquivo só existe no disco como `<arquivo>.disabled` entra com `[option] optional = true` e `default = false`, marcada para revisão (`optionalDisabled`). Com o arquivo de nome normal ao lado, o mod estava ligado; sem nenhum dos dois, a referência entra como está nos metadados.
 - **Higiene obrigatória** antes de gravar: a verificação da §6.4 e a lista de ignorados da captura (§8.4) removem `.mixin.out/`, `xmcl.json`, `mods/.connector/`, logs, caches e mundos; o resultado lista o que foi convertido, o que ficou como arquivo local, o que precisa de revisão e o que não entrou.
-- Criação do pack pela mesma rotina do T03 (git, arquivos de controle, `.warden/`), seguida de `packwiz refresh` e `check_conformance`.
+- Criação do pack pela mesma rotina do T03 (git, arquivos de controle, `.warden/`), seguida de `packwiz refresh` e `check_conformance`. O último passo é o de criar pack: `warden_project::create::publish` move a pasta montada para o lugar final, com as novas tentativas da §15, e registra; se um dos dois falhar, desfaz.
 
 ### 12.3 Instância pronta para o Prism (P1; ADR-0050)
 

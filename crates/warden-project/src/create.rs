@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warden_catalog::Loader;
-use warden_core::{CancellationToken, PackId};
+use warden_core::{CancellationToken, PackId, rename_with_retry, retry_on_sharing_error};
 use warden_packwiz::hygiene::{GITATTRIBUTES_TEMPLATE, gitignore_template, packwizignore_template};
 use warden_packwiz::{PackIndex, PackManifest, slugify_name};
 use warden_packwiz_cli::Packwiz;
@@ -184,16 +184,6 @@ pub async fn create(
             Moment::now_utc(),
         )
         .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-        let existed = path.is_dir();
-        if existed {
-            fs::remove_dir(&path).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-        }
-        if let Err(e) = fs::rename(&stage, &path) {
-            if existed {
-                let _ = fs::create_dir(&path);
-            }
-            return Err(Error::new(Code::Internal, e.to_string()));
-        }
         let record = PackRecord {
             id,
             name: request.name.trim().to_owned(),
@@ -201,18 +191,49 @@ pub async fn create(
             last_test: None,
             extra: BTreeMap::new(),
         };
-        if let Err(e) = registry.insert(record) {
-            let _ = fs::rename(&path, &stage);
-            if existed {
-                let _ = fs::create_dir(&path);
-            }
-            return Err(e);
-        }
+        publish(&stage, record, registry)?;
         Ok(CreatedPack { id, path })
     }
     .await;
     if result.is_err() {
         let _ = fs::remove_dir_all(&stage);
+    }
+    result
+}
+
+/// Põe a pasta montada em `stage` no lugar final (`record.path`, inexistente ou vazia) e
+/// registra o pack: o último passo de criar e de importar.
+///
+/// Os arquivos acabaram de ser gravados, e no Windows o antivírus ou o indexador pode segurar um
+/// deles por instantes; mover a pasta repete esse erro (ARCHITECTURE §15). Se mover ou registrar
+/// falhar, o conteúdo volta para `stage`, que o chamador apaga, e a pasta vazia volta ao lugar.
+pub fn publish(stage: &Path, record: PackRecord, registry: &Registry) -> Result<()> {
+    let path = record.path.clone();
+    let existed = path.is_dir();
+    if existed {
+        retry_on_sharing_error(|| fs::remove_dir(&path)).map_err(|error| {
+            Error::new(Code::Internal, format!("trocar a pasta do pack: {error}"))
+        })?;
+    }
+    let result = rename_with_retry(stage, &path)
+        .map_err(|error| {
+            Error::new(
+                Code::Internal,
+                format!("mover o pack para a pasta final: {error}"),
+            )
+        })
+        .and_then(|()| {
+            registry.insert(record).inspect_err(|_| {
+                if let Err(error) = rename_with_retry(&path, stage) {
+                    tracing::warn!(%error, "pack não registrado continua na pasta final");
+                }
+            })
+        });
+    if result.is_err()
+        && existed
+        && let Err(error) = fs::create_dir(&path)
+    {
+        tracing::warn!(%error, "pasta vazia do pack não recriada");
     }
     result
 }
@@ -235,6 +256,78 @@ mod tests {
         let path = resolve_destination("Vale Sereno (Beta)", None, temp.path()).unwrap();
         assert_eq!(path, temp.path().join("vale-sereno"));
         assert!(!path.exists());
+    }
+
+    fn record(path: &Path) -> PackRecord {
+        PackRecord {
+            id: PackId::new(),
+            name: "Vale".into(),
+            path: path.to_path_buf(),
+            last_test: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    /// Uma pasta de montagem com um arquivo, a pasta final vazia e o registro.
+    fn staged(root: &Path) -> (PathBuf, PathBuf, Registry) {
+        let stage = root.join(".warden-creating-x");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("pack.toml"), b"montado").unwrap();
+        let path = root.join("vale");
+        fs::create_dir(&path).unwrap();
+        (
+            stage,
+            path,
+            Registry::open(root.join("packs.json")).unwrap(),
+        )
+    }
+
+    #[test]
+    fn publicar_troca_a_pasta_vazia_e_registra() {
+        let temp = tempfile::tempdir().unwrap();
+        let (stage, path, registry) = staged(temp.path());
+        publish(&stage, record(&path), &registry).unwrap();
+        assert!(!stage.exists());
+        assert_eq!(fs::read(path.join("pack.toml")).unwrap(), b"montado");
+        assert_eq!(registry.records().len(), 1);
+    }
+
+    #[test]
+    fn registro_recusado_devolve_a_montagem_e_a_pasta_vazia() {
+        let temp = tempfile::tempdir().unwrap();
+        let (stage, path, registry) = staged(temp.path());
+        registry.insert(record(&path)).unwrap();
+        let error = publish(&stage, record(&path), &registry).unwrap_err();
+        assert_eq!(error.code, Code::AlreadyRegistered);
+        assert_eq!(fs::read(stage.join("pack.toml")).unwrap(), b"montado");
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+        assert_eq!(registry.records().len(), 1);
+    }
+
+    /// O antivírus segura um arquivo recém-gravado da montagem e o solta em 150 ms: a primeira
+    /// tentativa de mover a pasta é recusada, e a publicação espera em vez de jogar o pack fora.
+    #[cfg(windows)]
+    #[test]
+    fn windows_publicar_espera_o_arquivo_preso_da_montagem() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let (stage, path, registry) = staged(temp.path());
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(stage.join("pack.toml"))
+            .unwrap();
+        let refused = fs::rename(&stage, temp.path().join("outra")).unwrap_err();
+        assert!(warden_core::is_windows_sharing_error(&refused), "{refused}");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        publish(&stage, record(&path), &registry).unwrap();
+        holder.join().unwrap();
+        assert_eq!(fs::read(path.join("pack.toml")).unwrap(), b"montado");
+        assert_eq!(registry.records().len(), 1);
     }
 
     #[test]

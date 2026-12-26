@@ -15,7 +15,7 @@ use warden_core::{CancellationToken, PackId, Progress, ProgressSink};
 use warden_packwiz::PackIndex;
 use warden_packwiz::hygiene::{GITATTRIBUTES_TEMPLATE, gitignore_template, packwizignore_template};
 use warden_packwiz_cli::{Packwiz, RunContext, check_conformance};
-use warden_project::create::project_toml;
+use warden_project::create::{project_toml, publish};
 use warden_project::registry::{PackRecord, Registry};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
 
@@ -284,16 +284,6 @@ pub async fn apply(
                 redact(&error.to_string(), &[&stage, &parent])
             ))
         })?;
-        let existed = path.is_dir();
-        if existed {
-            fs::remove_dir(&path).map_err(|error| io("trocar", "a pasta do pack", &error))?;
-        }
-        if let Err(error) = fs::rename(&stage, &path) {
-            if existed {
-                let _ = fs::create_dir(&path);
-            }
-            return Err(io("mover", "o pack para a pasta final", &error));
-        }
         let record = PackRecord {
             id,
             name: request.name.trim().to_owned(),
@@ -301,16 +291,12 @@ pub async fn apply(
             last_test: None,
             extra: BTreeMap::new(),
         };
-        if let Err(error) = registry.insert(record) {
-            let _ = fs::rename(&path, &stage);
-            if existed {
-                let _ = fs::create_dir(&path);
-            }
-            return Err(Error::internal(format!(
-                "registro do pack: {}",
+        publish(&stage, record, registry).map_err(|error| {
+            Error::internal(format!(
+                "publicação do pack: {}",
                 redact(&error.to_string(), &[&path, &parent])
-            )));
-        }
+            ))
+        })?;
         Ok(ImportedPack {
             id,
             path: path.clone(),
