@@ -1938,3 +1938,94 @@ async fn busca_nova_apaga_os_registros_das_anteriores() {
     assert!(logs.join(&id).is_dir());
     assert!(logs.join("outra").is_dir());
 }
+
+/// A gravação do estado que falha no fim (o antivírus segurando o arquivo, por exemplo) deixa o
+/// anterior inteiro no lugar, sem sobra na pasta.
+#[test]
+fn gravacao_do_estado_que_falha_deixa_o_anterior() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = saved_state();
+    saved.save(dir.path()).unwrap();
+    let before = saved.clone();
+    saved.elapsed_ms = 10;
+    {
+        let _fault = warden_core::fault::arm("atomic_write.before_rename");
+        let error = saved.save(dir.path()).unwrap_err();
+        assert!(matches!(&error, BisectError::Io { path, .. }
+            if path.ends_with(warden_bisect::state::STATE_FILE)));
+    }
+    assert_eq!(BisectState::load(dir.path()).unwrap(), Some(before));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    saved.save(dir.path()).unwrap();
+    assert_eq!(BisectState::load(dir.path()).unwrap(), Some(saved));
+}
+
+/// Uma busca guardada qualquer, antes da primeira rodada.
+fn saved_state() -> BisectState {
+    let item = warden_bisect::ItemSpec {
+        path: "mods/a.jar".into(),
+        name: "A".into(),
+        library: false,
+        player_tool: false,
+    };
+    BisectState {
+        schema: warden_bisect::state::SCHEMA,
+        id: "20261018-153012".into(),
+        symptom: Symptom::CrashOnOpen,
+        goal: Goal::Menu,
+        target: Target::default(),
+        origin_crash: None,
+        minecraft: "1.20.1".into(),
+        loader: Some("fabric".into()),
+        world: None,
+        search: Search::new(Universe::new(vec![item], &[], &[])),
+        rounds: Vec::new(),
+        world_ms: None,
+        control_interval_ms: None,
+        started_at_ms: 1,
+        elapsed_ms: 0,
+        paused: true,
+        finished_at_ms: None,
+    }
+}
+
+/// O arquivo da busca estragado (queda de energia no meio da gravação) não impede uma busca nova,
+/// que o substitui. Continuar a estragada é recusado, sem copiar o pack.
+#[tokio::test(flavor = "multi_thread")]
+async fn estado_estragado_nao_impede_uma_busca_nova() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let file = BisectState::path_in(&search.dirs.state_dir);
+    std::fs::create_dir_all(&search.dirs.state_dir).unwrap();
+    for broken in ["", "{", "\0\0\0\0"] {
+        std::fs::write(&file, broken).unwrap();
+        for mode in [RunMode::Resume, RunMode::ContinueWithout] {
+            let (task, _) = spawn(&search.state, search.pack, mode);
+            let error = task.await.unwrap().unwrap_err();
+            assert_eq!(error.code.to_string(), "bisect.STATE_UNREADABLE");
+            assert!(!search.dirs.base.game_dir.exists(), "copiou o pack à toa");
+        }
+        search.pause().await;
+        search.cancel().await;
+    }
+}
+
+/// O que não dá para continuar é recusado antes da cópia do pack.
+#[tokio::test(flavor = "multi_thread")]
+async fn continuar_o_que_nao_da_e_recusado_sem_copiar_o_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let refused = async |mode: RunMode, code: &str| {
+        let (task, _) = spawn(&search.state, search.pack, mode);
+        let error = task.await.unwrap().unwrap_err();
+        assert_eq!(error.code.to_string(), code);
+        assert!(!search.dirs.base.game_dir.exists(), "copiou o pack à toa");
+    };
+    refused(RunMode::Resume, "bisect.NOT_FOUND").await;
+    refused(RunMode::ContinueWithout, "bisect.NOT_FOUND").await;
+    let mut saved = saved_state();
+    saved.search.cancel();
+    saved.save(&search.dirs.state_dir).unwrap();
+    refused(RunMode::Resume, "bisect.NOT_RESUMABLE").await;
+    refused(RunMode::ContinueWithout, "bisect.NOT_RESUMABLE").await;
+}
