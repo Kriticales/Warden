@@ -34,10 +34,11 @@ use warden_instance::InstanceDirs;
 use warden_project::search::SourceId;
 
 use self::crash::CrashDiagnosis;
-use self::input::{CheckTarget, build_input, read_snapshot};
+use self::input::{CheckTarget, PackSnapshot, build_input, read_snapshot};
 use self::report::{
-    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, apply_ignored, load_stored, read_ignored,
-    modrinth_dependency_ids, report_finding, sort_findings, store_report, write_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, apply_ignored, load_stored,
+    modrinth_dependency_ids, read_ignored, report_finding, sort_findings, store_report,
+    write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
@@ -92,8 +93,10 @@ pub(crate) async fn diagnostics_ignore(
     ignored: bool,
 ) -> Result<Option<DiagnosticsReport>, AppError> {
     if finding_id.trim().is_empty() || finding_id.len() > 2048 {
-        return Err(AppError::new(warden_project::ProjectErrorCode::InvalidInput)
-            .with_param("field", "findingId"));
+        return Err(
+            AppError::new(warden_project::ProjectErrorCode::InvalidInput)
+                .with_param("field", "findingId"),
+        );
     }
     let changed = {
         let _lock = state.locks.write(pack_id).await;
@@ -190,7 +193,19 @@ pub(crate) async fn check_test(
     // Antes de ler o resto: uma escolha mudada no meio da verificação deixa o relatório velho.
     let setup = target.setup()?;
     let snapshot = read_snapshot(state, pack_id, operation).await?;
-    let built = build_input(state, target, &snapshot, pass.domain()).await?;
+    check_snapshot(state, pack_id, target, setup, &snapshot, pass).await
+}
+
+/// A parte da verificação que trabalha sem a trava, sobre o pack já lido.
+async fn check_snapshot(
+    state: &AppState,
+    pack_id: PackId,
+    target: &CheckTarget,
+    setup: CheckSetup,
+    snapshot: &PackSnapshot,
+    pass: CheckPass,
+) -> Result<DiagnosticsReport, AppError> {
+    let built = build_input(state, target, snapshot, pass.domain()).await?;
     let item_count = snapshot
         .items
         .iter()
@@ -267,7 +282,10 @@ pub(crate) async fn check_test(
         checked_mods,
         findings,
         pack_hash: snapshot.pack_hash.clone(),
-        stale: false,
+        stale: changed_since(
+            snapshot.pack_hash.as_deref(),
+            current_pack_hash(&snapshot.root).as_deref(),
+        ),
     };
     sort_findings(&mut report.findings);
     apply_ignored(&mut report.findings, &read_ignored(&snapshot.root));
@@ -282,6 +300,12 @@ pub(crate) async fn check_test(
         "pack conferido"
     );
     Ok(report)
+}
+
+/// Se o pack mudou entre dois resumos. Só dois resumos lidos contam: sem um deles, cada relatório
+/// pareceria velho e a seção Problemas conferiria sem parar.
+fn changed_since(checked: Option<&str>, now: Option<&str>) -> bool {
+    matches!((checked, now), (Some(checked), Some(now)) if checked != now)
 }
 
 /// Nomes das dependências que faltam, declaradas pelo Modrinth (do cache, quando houver).

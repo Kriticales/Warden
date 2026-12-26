@@ -525,3 +525,19 @@ describe('erros do pré-teste no Testar (T13 passos 1 e 4)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Problemas' })).toBeDefined();
   });
 });
+
+describe('correção durante a verificação (f-problemas-1)', () => {
+  it('relatório que já volta velho é verificado de novo sozinho, e só uma vez', async () => {
+    const reports = [
+      makeReport({ checkedAtMs: 2_000, stale: true }),
+      makeReport({ checkedAtMs: 3_000, findings: [] }),
+    ];
+    const { backend, url } = setup({
+      diagnostics_report_get: () => makeReport({ checkedAtMs: 1_000, stale: true }),
+      diagnostics_run: () => reports.shift() ?? makeReport({ checkedAtMs: 4_000 }),
+    });
+    await openProblems(url);
+    expect(await screen.findByText('Nenhum problema encontrado')).toBeDefined();
+    expect(backend.callsOf('diagnostics_run')).toHaveLength(2);
+  });
+});

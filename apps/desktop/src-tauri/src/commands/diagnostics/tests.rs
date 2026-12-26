@@ -1574,3 +1574,42 @@ async fn ignorados_na_completa_nao_barram_a_rapida() {
     assert!(rules(&quick).contains(&"E_MISSING_DEP"), "{quick:#?}");
     assert_eq!(quick.blocking_errors(), 0, "{quick:#?}");
 }
+
+/// f-problemas-1: o pack corrigido enquanto a verificação trabalha (sem a trava) deixa velho o
+/// relatório devolvido, e a seção Problemas confere de novo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pack_mudado_durante_a_verificacao_devolve_relatorio_velho() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    let target = CheckTarget::next_test(
+        &state,
+        pack,
+        TestMode::Normal,
+    )
+    .unwrap();
+    let pass = CheckPass::Complete;
+    let snapshot = read_snapshot(&state, pack, None).await.unwrap();
+    let setup = target.setup().unwrap();
+    let report = check_snapshot(&state, pack, &target, setup.clone(), &snapshot, pass)
+        .await
+        .unwrap();
+    assert!(!report.stale, "nada mudou");
+
+    let mut transaction = PackTransaction::new(root.clone());
+    transaction.delete("mods/meu-mod.jar").unwrap();
+    transaction
+        .commit(&cli, &warden_core::CancellationToken::new())
+        .await
+        .unwrap();
+    let report = check_snapshot(&state, pack, &target, setup, &snapshot, pass)
+        .await
+        .unwrap();
+    assert!(report.stale, "{report:#?}");
+
+    // Sem um dos resumos não há como saber: não é velho, ou a tela conferiria sem parar.
+    assert!(changed_since(Some("a"), Some("b")));
+    assert!(!changed_since(None, Some("b")) && !changed_since(Some("a"), None));
+}
