@@ -19,6 +19,8 @@
 //!    na hora, em lote, só para o que não está no cache, e o endereço nunca é gravado. Os
 //!    cabeçalhos do download são os da `warden-curseforge` (P1-04): `x-api-key` também na CDN.
 //! 6. A cópia para a instância é atômica (`.warden-tmp` + renomeação) e confere o hash de novo.
+//!    Um arquivo do cache que não confere sai do cache, e a falha do item é repetível: a
+//!    tentativa seguinte o baixa outra vez.
 //! 7. Some da instância o que estava no manifesto e saiu do pack (só o que o Warden instalou).
 //!    O que não pôde ser apagado (um jar em uso) é uma falha ([`FailureReason::NotRemoved`]): a
 //!    instância não é a do pack.
@@ -71,8 +73,8 @@ use crate::blocked::BlockedFile;
 use warden_core::{remove_file_with_retry, rename_with_retry};
 
 use crate::downloads::{
-    CheckedCopy, DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_checking, hash_file,
-    remove_if_exists,
+    CheckedCopy, DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_checking, evict,
+    hash_file, remove_if_exists,
 };
 use crate::error::{Error, FailedItem, FailureReason, Result};
 use crate::manifest::{EntryOrigin, Manifest, ManifestEntry, ModrinthIds, PackSource, modified_ns};
@@ -1761,9 +1763,9 @@ fn io_reason(error: &Error) -> FailureReason {
         Error::Core(warden_core::CoreError::PathOutsideRoot { .. }) => FailureReason::UnsafePath {
             message: error.to_string(),
         },
-        Error::Internal(message) => FailureReason::DownloadFailed {
-            message: message.clone(),
-            retryable: false,
+        Error::CachedFileUnusable { .. } => FailureReason::DownloadFailed {
+            message: error.to_string(),
+            retryable: true,
         },
         other => FailureReason::Io {
             message: warden_core::error_chain(other),
@@ -1786,10 +1788,29 @@ fn install_file(
     let mut temp = destination.clone().into_os_string();
     temp.push(TEMP_SUFFIX);
     let temp = PathBuf::from(temp);
+    let from_cache = !matches!(item.source, ItemSource::Pack { .. });
+    let unusable = |problem| Error::CachedFileUnusable {
+        problem,
+        expected: item.expected_text(),
+    };
     // De antes da cópia: uma edição no meio dela é vista na próxima materialização.
-    let source_metadata = fs::metadata(source).map_err(|e| Error::io("ler", source, e))?;
-    let CheckedCopy { sha256, matches } =
-        copy_checking(source, &temp, item.expected.as_ref(), cancel)?;
+    let copied = fs::metadata(source)
+        .map_err(|e| Error::io("ler", source, e))
+        .and_then(|metadata| {
+            let copy = copy_checking(source, &temp, item.expected.as_ref(), cancel)?;
+            Ok((metadata, copy))
+        });
+    let (source_metadata, CheckedCopy { sha256, matches }) = match copied {
+        // Outro item com o mesmo arquivo viu que ele estava estragado e o tirou do cache.
+        Err(Error::Io {
+            path,
+            source: error,
+            ..
+        }) if from_cache && path == source && error.kind() == io::ErrorKind::NotFound => {
+            return Err(unusable("não está mais lá"));
+        }
+        other => other?,
+    };
     let pack_source = match (&item.source, matches) {
         (ItemSource::Pack { .. }, _) => Some(PackSource {
             size: source_metadata.len(),
@@ -1799,14 +1820,10 @@ fn install_file(
         (_, true) => None,
         (_, false) => {
             remove_if_exists(&temp)?;
-            let expected = item
-                .expected
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            return Err(Error::Internal(format!(
-                "o arquivo do cache não confere com o hash esperado ({expected})"
-            )));
+            if let Err(error) = evict(source) {
+                tracing::warn!(%error, "não foi possível tirar um arquivo estragado do cache");
+            }
+            return Err(unusable("não confere com o hash esperado"));
         }
     };
     if let Err(error) = rename_with_retry(&temp, &destination) {

@@ -28,7 +28,7 @@ use rusqlite::{Connection, ErrorCode, params};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256, Sha512};
-use warden_core::{CancellationToken, ProgressSink, rename_with_retry};
+use warden_core::{CancellationToken, ProgressSink, remove_file_with_retry, rename_with_retry};
 use warden_http::{DownloadRequest, ExpectedHash, FileHashes, HttpClient, PART_SUFFIX};
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::{curseforge_fingerprint_reader, hash_matches};
@@ -577,6 +577,18 @@ fn is_corrupt(error: &rusqlite::Error) -> bool {
 /// Apaga um arquivo; não existir não é erro.
 pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Error::io("apagar", path, error)),
+    }
+}
+
+/// Tira do cache um arquivo cujo conteúdo não confere mais, para a próxima busca baixá-lo de
+/// novo ([`DownloadCache::find`] só olha o tamanho). `path` é o caminho que `find` devolveu; a
+/// linha do índice fica, porque arquivo ausente não é achado. Já não existir não é erro: outra
+/// cópia do mesmo arquivo pode ter percebido antes.
+pub(crate) fn evict(path: &Path) -> Result<()> {
+    match remove_file_with_retry(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(Error::io("apagar", path, error)),
