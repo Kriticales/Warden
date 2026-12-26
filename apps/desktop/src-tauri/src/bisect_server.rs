@@ -24,8 +24,8 @@
 //!    do jogo, que entra no servidor por `--server`/`--port` (antes de 1.20) ou Quick Play
 //!    (`--quickPlayMultiplayer`), depois do "Done".
 //! 4. **Fechar** ([`OpenServer::close`]): no fim de cada rodada o servidor recebe `stop` (à força
-//!    depois de 60 s; na hora, ao cancelar) e o Warden espera ele sair antes de apagar o mundo
-//!    descartável. A porta fica livre.
+//!    depois de 60 s; na hora, ao cancelar, mesmo que já esteja fechando) e o Warden espera ele
+//!    sair antes de apagar o mundo descartável. A porta fica livre.
 //! 5. **Veredito com os dois lados:** o [`warden_bisect::RoundWatcher`] recebe as linhas do jogo
 //!    e as do servidor (o `logged in with entity id` do servidor é o "entrou no mundo"); quando a
 //!    falha vem do servidor, a assinatura da D-06 é calculada com o log e os crash reports do
@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use warden_core::{PackId, atomic_write};
+use warden_core::{CancellationToken, PackId, atomic_write};
 use warden_diagnostics::postcrash::SessionFiles;
 use warden_instance::InstanceDirs;
 use warden_instance::subset::{BISECT_BASE_DIR, BISECT_DIR, SubsetOptions, materialize_subset};
@@ -425,9 +425,10 @@ impl OpenServer {
     }
 
     /// Fecha o servidor no fim da rodada: `stop` (à força depois de 60 s), ou encerrado na
-    /// hora com `now` (cancelar), espera a saída, tira o registro e apaga o mundo descartável.
-    /// Devolve como ele saiu (`None` se a saída não pôde ser lida).
-    pub(crate) async fn close(self, now: bool) -> Option<GameExit> {
+    /// hora com `now` ou se `cancel` chegar enquanto ele fecha (o mundo é descartável), espera a
+    /// saída, tira o registro e apaga o mundo. Devolve como ele saiu (`None` se a saída não pôde
+    /// ser lida).
+    pub(crate) async fn close(self, now: bool, cancel: &CancellationToken) -> Option<GameExit> {
         let Self {
             running,
             mut events,
@@ -442,7 +443,10 @@ impl OpenServer {
             if now {
                 handle.kill().await;
             } else {
-                handle.stop().await;
+                tokio::select! {
+                    _ = handle.stop() => {}
+                    () = cancel.cancelled() => handle.kill().await,
+                }
             }
         }
         // O canal fecha com a saída; ler até o fim deixa o log inteiro gravado.

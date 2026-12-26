@@ -1626,7 +1626,7 @@ impl Runner<'_> {
             Ok(spawned) => spawned,
             Err(error) => {
                 if let Some(open) = open_server {
-                    open.close(true).await;
+                    open.close(true, self.handle.token()).await;
                 }
                 return Err(AppError::from_domain(&error));
             }
@@ -1675,7 +1675,8 @@ impl Runner<'_> {
             watched.interrupted = true;
         }
         if let Some(open) = open_server {
-            open.close(watched.interrupted || ended.is_err()).await;
+            open.close(watched.interrupted || ended.is_err(), self.handle.token())
+                .await;
         }
         ended.map(|()| watched)
     }
@@ -1747,7 +1748,7 @@ impl Runner<'_> {
             watched.server_ready = true;
             return Ok(Some(open));
         }
-        open.close(watched.interrupted).await;
+        open.close(watched.interrupted, self.handle.token()).await;
         Ok(None)
     }
 

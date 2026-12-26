@@ -1515,3 +1515,42 @@ async fn fechar_o_app_com_o_servidor_da_rodada_aberto_pausa_sem_veredito() {
         assert!(state.servers.current().is_none());
     }
 }
+
+/// Cancelar enquanto o servidor da rodada fecha não espera os 60 s do `stop`: ele é encerrado na
+/// hora, e a rodada que já tinha veredito continua valendo.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_com_o_servidor_da_rodada_fechando_encerra_na_hora() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    let pack = assisted_with_world(&state, &root, Some("ignorar-stop")).await;
+    std::fs::write(root.join(".warden-fake-game"), "entrar-servidor 300").unwrap();
+    let (task, seen) = spawn(&state, pack, start_assisted_on_server());
+    wait_until("a pergunta da rodada", || seen.asking() == 1).await;
+    answer(pack, AssistedAnswer::NotHappened).unwrap();
+    wait_until("o servidor da rodada fechando", || {
+        state
+            .servers
+            .current()
+            .is_some_and(|server| server.phase == ServerPhase::Stopping)
+    })
+    .await;
+    let port = state.servers.current().unwrap().port.unwrap();
+    cancel(&state.paths, pack).await.unwrap();
+    // Bem menos que os 60 s do `stop`, com folga para uma máquina lenta.
+    let view = tokio::time::timeout(Duration::from_secs(20), task)
+        .await
+        .expect("a busca esperou o servidor fechar sozinho")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        view.outcome,
+        Some(SearchOutcome::Cancelled { .. })
+    ));
+    assert_eq!(view.rounds.len(), 1);
+    assert_eq!(view.rounds[0].verdict, Verdict::UserNo);
+    assert!(state.servers.current().is_none());
+    assert!(warden_server::properties::port_is_free(port));
+}

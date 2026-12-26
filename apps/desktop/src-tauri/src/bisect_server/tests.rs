@@ -625,7 +625,7 @@ async fn servidor_forge_1_16_5_real() {
     .await
     .unwrap();
     assert!(ready, "o servidor Forge 1.16.5 não chegou ao Done");
-    open.close(false).await;
+    open.close(false, operation.token()).await;
     let log = std::fs::read_to_string(&spec.log).unwrap();
     assert!(log.contains("Done ("));
     assert!(sessions.current().is_none());
