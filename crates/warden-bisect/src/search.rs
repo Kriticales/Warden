@@ -488,7 +488,7 @@ impl Search {
                 return;
             }
             Verdict::Inferred { from, to } => {
-                if self.universe.add_requirement(&from, &to) {
+                if !self.touches_excluded(&from, &to) && self.universe.add_requirement(&from, &to) {
                     self.inferred.push((from, to));
                     self.restart_after_inference();
                 } else {
@@ -535,6 +535,14 @@ impl Search {
                 self.on_pass();
             }
         }
+    }
+
+    /// Se a dependência cita um item que "continuar sem" tirou: atendê-la o religaria.
+    fn touches_excluded(&self, from: &str, to: &str) -> bool {
+        [from, to]
+            .into_iter()
+            .filter_map(|path| self.universe.index_of(path))
+            .any(|item| self.excluded.contains(&item))
     }
 
     fn inconclusive_round(&mut self) {
@@ -780,6 +788,8 @@ impl Search {
         self.excluded.extend(gone);
         self.excluded.sort_unstable();
         self.excluded.dedup();
+        // Muda os índices das unidades: daqui em diante, só os dos itens valem.
+        self.universe.exclude(&self.excluded);
         self.earlier.push(culprits);
         self.tested.clear();
         self.start_narrow(Vec::new());
