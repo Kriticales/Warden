@@ -1,21 +1,23 @@
 //! Limpeza do que sobrou de um fechamento no meio, ao abrir o app (ARCHITECTURE §13).
 //!
 //! - `cache/staging/`: cópias temporárias de exportação, publicação, importação e downloads por
-//!   link. A pasta é renomeada na hora (nada a usa ainda) e apagada em segundo plano.
+//!   link. As que existem ao abrir são anotadas na hora (nada as usa ainda) e apagadas em segundo
+//!   plano; as de operações novas têm outro nome e não entram.
 //! - `.warden-creating-<id>` na pasta padrão dos packs: um pack que não terminou de ser criado ou
 //!   importado.
 //!
-//! Só pastas de verdade são apagadas (link simbólico e junção ficam), e uma falha só vira aviso
-//! nos registros: a limpeza nunca impede o app de abrir.
+//! Só pastas de verdade são apagadas (link simbólico e junção ficam), nunca a que é ou contém a
+//! pasta de um pack da lista. Uma falha só vira aviso nos registros: a limpeza nunca impede o app
+//! de abrir.
 
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use warden_core::{OperationId, PackId};
+use warden_core::PackId;
 
 use crate::commands::packs::create_defaults;
 use crate::commands::storage::{contains, protected_paths};
@@ -23,8 +25,6 @@ use crate::state::AppState;
 
 /// Nome da pasta das cópias temporárias, dentro do cache.
 const STAGING: &str = "staging";
-/// Começo do nome de uma `staging` que espera ser apagada.
-const DISCARDED: &str = "staging-descarte-";
 /// Começo do nome da pasta onde um pack é montado (`warden-project::create`,
 /// `warden-import::apply`).
 const CREATING: &str = ".warden-creating-";
@@ -35,25 +35,38 @@ const CREATING_MIN_AGE: Duration = Duration::from_hours(24);
 /// Começa a limpeza. Chamar logo depois de abrir o estado, antes de qualquer operação poder criar
 /// uma cópia. Devolve a thread que apaga (`None`: não há o que fazer).
 ///
-/// Não faz nada se a lista de packs foi recuperada nesta abertura: sem ela inteira, não dá para
-/// saber se uma pasta é de um pack.
+/// Não faz nada se a lista de packs foi recuperada nesta abertura: os packs que saíram dela ainda
+/// não tiveram a chance de voltar. É só nesta: a cópia da lista estragada fica guardada para
+/// sempre, e esperar por ela deixaria as sobras se acumularem.
 pub(crate) fn start(state: &AppState) -> Option<JoinHandle<()>> {
     if state.packs.recovery().is_some() {
         return None;
     }
-    let cache = state.paths.cache_dir();
-    set_staging_aside(&cache, state);
+    let staging = state.paths.cache_dir().join(STAGING);
+    let copies = if is_real_dir(&staging) {
+        real_dirs(&staging)
+    } else {
+        Vec::new()
+    };
     let packs_dir = create_defaults(state).packs_dir;
     let registered: HashSet<PackId> = state.packs.records().iter().map(|pack| pack.id).collect();
+    let protected = protected_paths(state);
     let now = SystemTime::now();
+    // Na thread fica tudo o que toca na pasta dos packs ou na de um pack: ela pode ser de rede, e a
+    // janela não espera por isso.
     let thread = std::thread::Builder::new()
         .name("startup-cleanup".to_owned())
         .spawn(move || {
-            remove_dirs(&cache, |name| name.starts_with(DISCARDED));
-            // Fora da thread principal também para listar: a pasta pode ser de rede.
-            remove_dirs(&packs_dir, |name| {
-                creating_id(name).is_some_and(|id| !registered.contains(&id) && is_old(id, now))
+            if !copies.is_empty() && holds_any(&staging, &protected) {
+                tracing::warn!("a pasta das cópias temporárias contém uma pasta de packs e ficou");
+            } else {
+                remove_dirs(&copies, &protected);
+            }
+            let mut unfinished = real_dirs(&packs_dir);
+            unfinished.retain(|dir| {
+                creating_id(dir).is_some_and(|id| !registered.contains(&id) && is_old(id, now))
             });
+            remove_dirs(&unfinished, &protected);
         });
     match thread {
         Ok(thread) => Some(thread),
@@ -64,57 +77,48 @@ pub(crate) fn start(state: &AppState) -> Option<JoinHandle<()>> {
     }
 }
 
-/// Tira `cache/staging` do caminho com outro nome, na mesma pasta (renomear é imediato; apagar um
-/// pack grande não). Fica como está se um pack da lista morar nela.
-fn set_staging_aside(cache: &Path, state: &AppState) {
-    let staging = cache.join(STAGING);
-    // Vazia é o normal: as operações apagam a cópia delas e deixam a pasta.
-    if !is_real_dir(&staging)
-        || !fs::read_dir(&staging).is_ok_and(|mut copies| copies.next().is_some())
-    {
-        return;
-    }
-    if protected_paths(state)
-        .iter()
-        .any(|path| contains(&staging, path))
-    {
-        tracing::warn!("a pasta das cópias temporárias contém uma pasta de packs e ficou");
-        return;
-    }
-    let discarded = cache.join(format!("{DISCARDED}{}", OperationId::new()));
-    if let Err(error) = fs::rename(&staging, &discarded) {
-        tracing::warn!(%error, "cópias temporárias antigas não apagadas; ficam para a próxima abertura");
+/// As pastas de verdade dentro de `parent`; nenhuma se ela não existe.
+fn real_dirs(parent: &Path) -> Vec<PathBuf> {
+    match fs::read_dir(parent) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| is_real_dir(path))
+            .collect(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            tracing::warn!(%error, dir = %parent.display(), "sobras não procuradas");
+            Vec::new()
+        }
     }
 }
 
-/// Apaga as pastas de `parent` cujo nome `is_leftover` reconhece.
-fn remove_dirs(parent: &Path, is_leftover: impl Fn(&str) -> bool) {
-    let entries = match fs::read_dir(parent) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-        Err(error) => {
-            tracing::warn!(%error, dir = %parent.display(), "sobras não procuradas");
-            return;
-        }
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !entry.file_name().to_str().is_some_and(&is_leftover) || !is_real_dir(&path) {
+/// Se `dir` é ou contém uma das pastas `protected`.
+fn holds_any(dir: &Path, protected: &[PathBuf]) -> bool {
+    protected.iter().any(|path| contains(dir, path))
+}
+
+/// Apaga `dirs`, menos a que é ou contém uma das pastas `protected`: o id no nome não basta, porque
+/// uma pasta aberta por "Abrir ou importar…" pode estar na lista com outro.
+fn remove_dirs(dirs: &[PathBuf], protected: &[PathBuf]) {
+    for dir in dirs {
+        if holds_any(dir, protected) {
+            tracing::warn!(dir = %dir.display(), "sobra é de um pack da lista e ficou");
             continue;
         }
-        match fs::remove_dir_all(&path) {
-            Ok(()) => tracing::info!(dir = %path.display(), "sobra apagada"),
+        match fs::remove_dir_all(dir) {
+            Ok(()) => tracing::info!(dir = %dir.display(), "sobra apagada"),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
-                tracing::warn!(%error, dir = %path.display(), "sobra não apagada; fica para a próxima abertura");
+                tracing::warn!(%error, dir = %dir.display(), "sobra não apagada; fica para a próxima abertura");
             }
         }
     }
 }
 
 /// O pack que ia nascer em `.warden-creating-<id>`; só o nome exato que o Warden usa.
-fn creating_id(name: &str) -> Option<PackId> {
-    let text = name.strip_prefix(CREATING)?;
+fn creating_id(dir: &Path) -> Option<PackId> {
+    let text = dir.file_name()?.to_str()?.strip_prefix(CREATING)?;
     let id: PackId = text.parse().ok()?;
     (id.to_string() == text).then_some(id)
 }
@@ -133,8 +137,6 @@ fn is_real_dir(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::state::tests::test_state;
 
@@ -164,20 +166,18 @@ mod tests {
         let state = test_state(dir.path());
         let cache = state.paths.cache_dir();
         write(cache.join("staging/01J/pack.toml"));
-        write(cache.join("staging-descarte-de-antes/01H/pack.toml"));
         write(cache.join("downloads/a.jar"));
         write(cache.join("tmp/b"));
 
         let thread = start(&state).unwrap();
-        // Já sem as cópias antigas: uma operação que comece agora usa uma pasta nova.
-        assert!(!cache.join("staging").exists());
+        // Uma operação que comece com a limpeza em andamento não perde a cópia dela.
         write(cache.join("staging/nova/pack.toml"));
         thread.join().unwrap();
 
+        assert_eq!(names(&cache.join("staging")), ["nova"]);
         assert!(cache.join("staging/nova/pack.toml").exists());
         assert!(cache.join("downloads/a.jar").exists());
         assert!(cache.join("tmp/b").exists());
-        assert!(!names(&cache).iter().any(|name| name.contains("descarte")));
     }
 
     #[test]
@@ -225,6 +225,25 @@ mod tests {
         }
     }
 
+    // Uma `.warden-creating-<id>` aberta por "Abrir ou importar…" sem `project.toml` legível entra
+    // na lista com outro id: o nome da pasta não diz de quem ela é.
+    #[test]
+    fn pack_da_lista_com_id_diferente_do_nome_da_pasta_fica() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let packs = state.paths.default_packs_dir().to_path_buf();
+        let pack = packs.join(".warden-creating-01J9ZQ0000000000000000000A");
+        write(pack.join("pack.toml"));
+        state.packs.insert(record(PackId::new(), &pack)).unwrap();
+        let leftover = packs.join(".warden-creating-01J9ZQ0000000000000000000B");
+        write(leftover.join("pack.toml"));
+
+        clean(&state);
+
+        assert!(pack.join("pack.toml").exists());
+        assert!(!leftover.exists());
+    }
+
     // Sem a lista inteira, uma pasta pode ser de um pack que saiu dela.
     #[test]
     fn com_a_lista_recuperada_nada_e_apagado() {
@@ -247,7 +266,12 @@ mod tests {
         write(outside.join("01J/a"));
         let cache = state.paths.cache_dir();
         std::os::unix::fs::symlink(&outside, cache.join("staging")).unwrap();
-        std::os::unix::fs::symlink(&outside, cache.join("staging-descarte-x")).unwrap();
+        clean(&state);
+        assert!(outside.join("01J/a").exists());
+
+        fs::remove_file(cache.join("staging")).unwrap();
+        fs::create_dir(cache.join("staging")).unwrap();
+        std::os::unix::fs::symlink(&outside, cache.join("staging/01J")).unwrap();
         clean(&state);
         assert!(outside.join("01J/a").exists());
     }
