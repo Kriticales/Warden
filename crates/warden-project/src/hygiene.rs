@@ -179,7 +179,33 @@ pub async fn fix(
 
 /// A Lixeira do sistema, no formato de [`fix_with`] e de [`crate::remove::remove_with`].
 pub fn system_trash(path: &Path) -> std::result::Result<(), String> {
+    #[cfg(windows)]
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
+        clear_read_only(path).map_err(|e| format!("arquivo somente leitura: {e}"))?;
+    }
     trash::delete(path).map_err(|e| e.to_string())
+}
+
+/// Tira o "somente leitura" dos arquivos da pasta, sem seguir atalhos: a Lixeira do Windows
+/// recusa a pasta que tem algum, e os objetos do git, no histórico de todo pack, são assim.
+#[cfg(any(windows, test))]
+fn clear_read_only(folder: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            clear_read_only(&entry.path())?;
+        } else if kind.is_file() {
+            let mut permissions = entry.metadata()?.permissions();
+            if permissions.readonly() {
+                // Só o Windows chama: lá isto muda um atributo, e não quem pode gravar.
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                fs::set_permissions(entry.path(), permissions)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`fix`] com a Lixeira de quem chama: `send_to_trash` recebe o caminho absoluto de um arquivo
@@ -696,5 +722,41 @@ mod tests {
             assert_eq!(HygieneGroup::from(category), group);
         }
         assert!(size_on_disk(Path::new("nao/existe")).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_lixeira_do_windows_recebe_a_pasta_sem_arquivo_somente_leitura() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("pack");
+        PackRepo::init(
+            &repo,
+            warden_versioning::InitialPoint::Created,
+            &Identity::for_pack("Autor", None),
+            Moment::now_utc(),
+        )
+        .unwrap();
+        let read_only = |folder: &Path| -> usize {
+            let mut pending = vec![folder.to_path_buf()];
+            let mut count = 0;
+            while let Some(folder) = pending.pop() {
+                for entry in fs::read_dir(folder).unwrap() {
+                    let entry = entry.unwrap();
+                    if entry.file_type().unwrap().is_dir() {
+                        pending.push(entry.path());
+                    } else if entry.metadata().unwrap().permissions().readonly() {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        assert_ne!(
+            read_only(&repo),
+            0,
+            "o git grava os objetos somente leitura"
+        );
+        clear_read_only(&repo).unwrap();
+        assert_eq!(read_only(&repo), 0);
+        assert!(PackRepo::open(&repo).is_ok());
     }
 }
