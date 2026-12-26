@@ -170,6 +170,11 @@ interface Base {
   hash: string;
   readOnly: boolean;
   lineEnding: ConfigContent['lineEnding'];
+  /**
+   * A leitura que estava na tela quando a última gravação terminou: é de antes dela e não conta
+   * como mudança por fora, enquanto a leitura nova não chega aqui.
+   */
+  outdated: ConfigContent | null;
 }
 
 function baseOf(content: ConfigContent): Base {
@@ -178,6 +183,7 @@ function baseOf(content: ConfigContent): Base {
     hash: content.hash,
     readOnly: content.readOnly !== null,
     lineEnding: content.lineEnding,
+    outdated: null,
   };
 }
 
@@ -238,9 +244,11 @@ export function ConfigEditor({
   // Muda quando a pessoa descarta: os campos do formulário esquecem o que foi digitado.
   const [formReset, setFormReset] = useState(0);
   const pending = !readOnly && (text !== base.text || drafting);
-  const saving = write.isPending;
+  // Não é o `isPending` da gravação: ele muda num desenho e a `base` em outro, e entre os dois o
+  // aviso de conflito piscaria. Este estado termina junto com a `base`.
+  const [saving, setSaving] = useState(false);
   // O arquivo no disco já não é aquele em que o texto se baseia.
-  const external = !saving && file.hash !== base.hash;
+  const external = !saving && file.hash !== base.hash && file !== base.outdated;
   const conflict = external && pending;
   const language = languageOf(file.path);
   const lineEnding = lostEditing ? base.lineEnding : file.lineEnding;
@@ -296,8 +304,15 @@ export function ConfigEditor({
     reloadFrom(file);
   }
 
+  // A leitura na tela, para a gravação saber qual era quando terminou.
+  const shown = useRef(file);
+  useEffect(() => {
+    shown.current = file;
+  });
+
   const doWrite = useCallback(
     async (expectedHash: string, body: string): Promise<boolean> => {
+      setSaving(true);
       try {
         const saved = await write.mutateAsync({
           origin,
@@ -305,7 +320,9 @@ export function ConfigEditor({
           text: body,
           expectedHash,
         });
-        setBase((previous) => ({ ...previous, text: body, hash: saved.hash }));
+        const outdated = shown.current;
+        setBase((previous) => ({ ...previous, text: body, hash: saved.hash, outdated }));
+        setSaving(false);
         setDialog('none');
         showToast({
           kind: saved.changed ? 'ok' : 'info',
@@ -314,6 +331,7 @@ export function ConfigEditor({
         await onSaved.current?.({ previousHash: expectedHash, hash: saved.hash });
         return true;
       } catch {
+        setSaving(false);
         setDialog('none');
         return false;
       }

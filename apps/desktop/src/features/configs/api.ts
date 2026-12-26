@@ -67,7 +67,11 @@ export interface WriteRequest {
 /**
  * Grava um arquivo. Ao terminar, o cache do arquivo recebe o resultado confirmado (o `hash` novo
  * é o esperado da próxima gravação) e a lista de arquivos e a linha do pack (alterações não
- * salvas) são relidas.
+ * salvas) são relidas em segundo plano: a lista compara todas as configs do pack com as do teste,
+ * e o arquivo já está gravado.
+ *
+ * Se a gravação falha, espera só a releitura do arquivo: quando ele mudou por fora, é ela que traz
+ * o aviso de conflito, e Salvar não pode voltar antes sem dizer nada.
  */
 export function useConfigWrite(packId: PackId) {
   const queryClient = useQueryClient();
@@ -81,6 +85,15 @@ export function useConfigWrite(packId: PackId) {
         );
       },
       invalidates: [configsKeys.all(packId), packsKeys.row(packId), packsKeys.list],
+      waitForInvalidation: false,
+      onSettled: async (_saved, error, { origin, path }) => {
+        if (error === null) return;
+        // Junta-se à releitura que a invalidação acabou de começar.
+        await queryClient.invalidateQueries(
+          { queryKey: configsKeys.file(packId, origin, path), exact: true },
+          { cancelRefetch: false },
+        );
+      },
     },
   );
 }

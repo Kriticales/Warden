@@ -12,6 +12,7 @@
  * - fechar a janela com alterações não salvas pergunta antes (salvar, descartar ou continuar);
  * - voltar para a janela com Alt+Tab relê o arquivo e a comparação abertos, sem reler a lista;
  * - mover o cursor (ou trazer um arquivo no Comparar) não compara os textos de novo;
+ * - Salvar termina com o arquivo gravado, sem esperar a releitura da lista;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
@@ -81,6 +82,10 @@ interface Options {
   treeErrorOnce?: boolean;
   /** Enquanto devolver `true`, `config_overview` falha. */
   overviewFails?: () => boolean;
+  /** Enquanto houver uma promessa, `config_overview` só responde quando ela terminar. */
+  overviewWaits?: () => Promise<void> | undefined;
+  /** O mesmo para `config_read`. */
+  readWaits?: () => Promise<void> | undefined;
   /** `config_write` falha com um erro que não é de alteração por fora. */
   writeError?: boolean;
   /** `config_write` só responde quando esta promessa terminar. */
@@ -129,6 +134,7 @@ function openConfigs(path: string, options: Options = {}) {
       settings_get: () => makeSettings({ configDiffBeforeSave: options.diff ?? true }),
       config_personal_in_pack: () => personal.filter((path) => path in (disks.pack ?? {})),
       config_overview: async (args) => {
+        await options.overviewWaits?.();
         if (options.overviewFails?.()) {
           return ipcError(makeAppError(undefined, { detail: 'disco' }));
         }
@@ -161,7 +167,8 @@ function openConfigs(path: string, options: Options = {}) {
       config_unmark_personal: () => (options.placesFail ? placesError() : true),
       config_keep_personal_out: (args) => outOfPack(args.paths as string[]),
       config_tree: tree,
-      config_read: (args) => {
+      config_read: async (args) => {
+        await options.readWaits?.();
         const disk = disks[args.origin as 'pack' | 'instance'] ?? {};
         const file = disk[args.path as string];
         if (!file) {
@@ -441,6 +448,91 @@ describe('Configs (T12)', () => {
     expect(backend.callsOf('config_write')).toHaveLength(2);
     expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}# um\n# dois`);
     expect(screen.queryByText('Este arquivo foi alterado fora do Warden.')).toBeNull();
+  });
+
+  describe('ui-configs-12: salvar não espera a releitura das outras configs', () => {
+    const CONFLICT = 'Este arquivo foi alterado fora do Warden.';
+
+    /** Se o aviso de conflito passou pela tela, mesmo por um instante. */
+    function watchConflict() {
+      let seen = false;
+      const observer = new MutationObserver(() => {
+        seen ||= document.body.textContent.includes(CONFLICT);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return () => {
+        observer.disconnect();
+        return seen;
+      };
+    }
+
+    it('termina ao gravar; o digitado no meio fica e a gravação seguinte não dá conflito', async () => {
+      const user = userEvent.setup();
+      const writing = deferred<undefined>();
+      const reading = deferred<undefined>();
+      const options: Options = {
+        pack: { [CREATE]: entry(CREATE_TEXT) },
+        diff: false,
+        writeWaits: writing.promise,
+      };
+      const { backend, disks } = openConfigs(`?arquivo=${CREATE}`, options);
+      await screen.findByRole('textbox', { name: /^Conteúdo de / }, { timeout: 10_000 });
+      await type('# um');
+      const conflicted = watchConflict();
+      // A partir daqui nenhuma releitura responde: nem a da lista, nem a do arquivo.
+      options.overviewWaits = () => reading.promise;
+      options.readWaits = () => reading.promise;
+
+      await user.keyboard('{Control>}s{/Control}');
+      await screen.findByRole('button', { name: 'Salvando…' });
+      await type('\n# dois');
+      writing.resolve(undefined);
+      await screen.findByText('create-common.toml salvo.');
+      const save = await screen.findByRole('button', { name: 'Salvar' });
+      expect(save).toHaveProperty('disabled', false);
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}# um`);
+      expect((await editorText()).textContent).toContain('# dois');
+
+      await user.keyboard('{Control>}s{/Control}');
+      await screen.findByText('Sem alterações');
+      expect(backend.callsOf('config_write')).toHaveLength(2);
+      expect(disks.pack?.[CREATE]?.text).toBe(`${CREATE_TEXT}# um\n# dois`);
+
+      // As releituras continuam em segundo plano e, ao chegar, não mudam o que está na tela.
+      await type('\n# três');
+      await act(async () => {
+        reading.resolve(undefined);
+        await reading.promise;
+      });
+      await screen.findByText('1 linha alterada, ainda não salva');
+      expect((await editorText()).textContent).toContain('# três');
+      expect(conflicted()).toBe(false);
+    });
+
+    it('recusada porque o arquivo mudou: só termina com o aviso de conflito na tela', async () => {
+      const user = userEvent.setup();
+      const reading = deferred<undefined>();
+      const options: Options = { pack: { [CREATE]: entry(CREATE_TEXT) }, diff: false };
+      const { backend, disks } = openConfigs(`?arquivo=${CREATE}`, options);
+      await type('# um');
+      disks.pack = { [CREATE]: entry('# por fora\n') };
+      options.overviewWaits = () => new Promise(() => undefined);
+      options.readWaits = () => reading.promise;
+      const reads = backend.callsOf('config_read').length;
+
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => {
+        expect(backend.callsOf('config_read').length).toBeGreaterThan(reads);
+      });
+      // O arquivo ainda está sendo relido: Salvar não volta sem dizer por que não gravou.
+      expect(screen.getByRole('button', { name: 'Salvando…' })).toBeDefined();
+      reading.resolve(undefined);
+      await screen.findByText(CONFLICT);
+      expect(await screen.findByRole('button', { name: 'Salvar' })).toHaveProperty(
+        'disabled',
+        true,
+      );
+    });
   });
 
   it('preserva o fim de linha CRLF ao gravar (bytes do que não foi editado)', async () => {
