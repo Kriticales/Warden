@@ -731,7 +731,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
 
 /// Frase do `E_MISSING_DEP` que não dá para confirmar: a dependência pode ser um dos itens que o
 /// Warden não ligou à loja.
-const UNCONFIRMED_DEP_TITLE: &str = "diagnostico.achados.dependenciaNaoConfirmada";
+pub const UNCONFIRMED_DEP_TITLE: &str = "diagnostico.achados.dependenciaNaoConfirmada";
 
 /// Algum item é um destes projetos, mesmo sem os metadados da loja ([`PackItem::projects`]).
 fn listed(input: &Input, projects: &[(crate::Source, &str)]) -> bool {

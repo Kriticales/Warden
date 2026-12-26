@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warden_core::PackId;
+use warden_diagnostics::pretest::UNCONFIRMED_DEP_TITLE;
 use warden_diagnostics::redact::VERSION_PARAMS;
 use warden_diagnostics::{Evidence, Finding, ItemRef, Redactor, Severity, SuggestedFix};
 use warden_java::RuntimeId;
@@ -132,10 +133,7 @@ impl<'a> ItemNames<'a> {
         mod_names: &'a HashMap<String, String>,
     ) -> Self {
         Self {
-            by_path: items
-                .iter()
-                .map(|item| (item.path.as_str(), item))
-                .collect(),
+            by_path: items.iter().map(|item| (item.path.as_str(), item)).collect(),
             by_file: items
                 .iter()
                 .filter_map(|item| Some((item.file_name.as_ref()?.to_lowercase(), item)))
@@ -178,12 +176,7 @@ impl<'a> ItemNames<'a> {
                 ReportItem {
                     path: item.map(|item| item.path.clone()),
                     name: item.map_or_else(
-                        || {
-                            self.mod_names
-                                .get(id)
-                                .cloned()
-                                .unwrap_or_else(|| id.clone())
-                        },
+                        || self.mod_names.get(id).cloned().unwrap_or_else(|| id.clone()),
                         |item| item.name.clone(),
                     ),
                 }
@@ -364,6 +357,41 @@ pub(crate) fn modrinth_dependency_ids(findings: &[Finding]) -> Vec<String> {
 /// Ordena do mais grave ao menos grave, mantendo a ordem das regras dentro da gravidade.
 pub(crate) fn sort_findings(findings: &mut [ReportFinding]) {
     findings.sort_by_key(|entry| entry.finding.severity());
+}
+
+/// O relatório completo que ainda vale, somado à passagem rápida do mesmo pack feita depois dele.
+/// Num achado que os dois têm, vale o mais grave: o teste pode ter parado por ele.
+pub(crate) fn with_quick(
+    complete: DiagnosticsReport,
+    quick: &DiagnosticsReport,
+) -> DiagnosticsReport {
+    let mut findings = complete.findings;
+    // As duas passagens conferem as configs, e uma editada à mão não muda o resumo do pack: valem
+    // as da rápida.
+    findings.retain(|entry| entry.finding.param("config_key").is_none());
+    for entry in &mut findings {
+        // Num relatório de versão anterior, o identificador não diz qual dependência falta.
+        if entry.finding.rule().as_str() == MISSING_DEP {
+            entry.id = finding_id(&entry.finding, &entry.items);
+        }
+    }
+    for entry in &quick.findings {
+        match findings.iter_mut().find(|known| known.id == entry.id) {
+            Some(known) if entry.finding.severity() < known.finding.severity() => {
+                *known = entry.clone();
+            }
+            Some(_) => {}
+            // Falta sem confirmação que não está no completo: os jars mostraram quem a atende.
+            None if entry.finding.title_key() == UNCONFIRMED_DEP_TITLE => {}
+            None => findings.push(entry.clone()),
+        }
+    }
+    sort_findings(&mut findings);
+    DiagnosticsReport {
+        pass: complete.pass,
+        findings,
+        ..quick.clone()
+    }
 }
 
 /// Marca os achados ignorados.

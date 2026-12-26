@@ -14,7 +14,7 @@
 //!
 //! Finos: as regras são da `warden-diagnostics` (D-01, D-02, D-05); aqui ficam a montagem da
 //! entrada ([`input`]), o relatório ([`report`]) e a análise das sessões ([`crash`]). As
-//! passagens rápida e completa do Testar usam o mesmo [`check`] pelo gancho
+//! passagens rápida e completa do Testar usam o mesmo [`check_test`] pelo gancho
 //! `test_hooks/diagnostics.rs`.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
@@ -36,9 +36,8 @@ use warden_project::search::SourceId;
 use self::crash::CrashDiagnosis;
 use self::input::{CheckTarget, PackSnapshot, build_input, read_snapshot};
 use self::report::{
-    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, apply_ignored, load_stored,
-    modrinth_dependency_ids, read_ignored, report_finding, sort_findings, store_report,
-    write_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, StoredReport, apply_ignored, load_stored, read_ignored,
+    modrinth_dependency_ids, report_finding, sort_findings, store_report, with_quick, write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
@@ -68,8 +67,20 @@ pub(crate) async fn run_check(
     pack_id: PackId,
 ) -> Result<DiagnosticsReport, AppError> {
     let handle = state.operations.start(CHECK, Some(pack_id), false);
-    let result = check(state, pack_id, CheckPass::Complete, Some(&handle)).await;
+    let result = check_pack(state, pack_id, &handle).await;
     handle.finish(result)
+}
+
+/// O relatório que a seção Problemas mostra: o gravado, que não perde o que a completa achou
+/// quando faltam os jars e vale a rápida.
+async fn check_pack(
+    state: &AppState,
+    pack_id: PackId,
+    handle: &OperationHandle,
+) -> Result<DiagnosticsReport, AppError> {
+    let target = CheckTarget::next_test(state, pack_id, TestMode::Normal)?;
+    let checked = check_and_store(state, pack_id, &target, CheckPass::Complete, Some(handle));
+    Ok(checked.await?.stored)
 }
 
 /// O último relatório do pack (`None`: nunca verificado neste computador).
@@ -93,10 +104,8 @@ pub(crate) async fn diagnostics_ignore(
     ignored: bool,
 ) -> Result<Option<DiagnosticsReport>, AppError> {
     if finding_id.trim().is_empty() || finding_id.len() > 2048 {
-        return Err(
-            AppError::new(warden_project::ProjectErrorCode::InvalidInput)
-                .with_param("field", "findingId"),
-        );
+        return Err(AppError::new(warden_project::ProjectErrorCode::InvalidInput)
+            .with_param("field", "findingId"));
     }
     let changed = {
         let _lock = state.locks.write(pack_id).await;
@@ -170,8 +179,17 @@ fn now_ms() -> u64 {
         })
 }
 
-/// Confere o pack numa passagem, para o próximo teste normal, e grava o relatório como o último
-/// do pack.
+/// O resultado de uma verificação.
+struct Checked {
+    /// O que esta passagem achou.
+    report: DiagnosticsReport,
+    /// O relatório gravado como o último do pack: este ou, na passagem rápida, o completo que ainda
+    /// vale somado a ele ([`with_quick`]).
+    stored: DiagnosticsReport,
+}
+
+/// Confere o pack numa passagem, para o próximo teste normal, e devolve o que ela achou.
+#[cfg(test)]
 pub(crate) async fn check(
     state: &AppState,
     pack_id: PackId,
@@ -182,7 +200,8 @@ pub(crate) async fn check(
     check_test(state, pack_id, &target, pass, operation).await
 }
 
-/// [`check`] para um teste dado: a pasta, o modo e o perfil dele.
+/// Confere o pack numa passagem, para um teste dado (a pasta, o modo e o perfil dele), grava o
+/// relatório e devolve o que esta passagem achou.
 pub(crate) async fn check_test(
     state: &AppState,
     pack_id: PackId,
@@ -190,6 +209,17 @@ pub(crate) async fn check_test(
     pass: CheckPass,
     operation: Option<&OperationHandle>,
 ) -> Result<DiagnosticsReport, AppError> {
+    let checked = check_and_store(state, pack_id, target, pass, operation).await?;
+    Ok(checked.report)
+}
+
+async fn check_and_store(
+    state: &AppState,
+    pack_id: PackId,
+    target: &CheckTarget,
+    pass: CheckPass,
+    operation: Option<&OperationHandle>,
+) -> Result<Checked, AppError> {
     // Antes de ler o resto: uma escolha mudada no meio da verificação deixa o relatório velho.
     let setup = target.setup()?;
     let snapshot = read_snapshot(state, pack_id, operation).await?;
@@ -204,7 +234,7 @@ async fn check_snapshot(
     setup: CheckSetup,
     snapshot: &PackSnapshot,
     pass: CheckPass,
-) -> Result<DiagnosticsReport, AppError> {
+) -> Result<Checked, AppError> {
     let built = build_input(state, target, snapshot, pass.domain()).await?;
     let item_count = snapshot
         .items
@@ -288,8 +318,20 @@ async fn check_snapshot(
         ),
     };
     sort_findings(&mut report.findings);
-    apply_ignored(&mut report.findings, &read_ignored(&snapshot.root));
-    store_report(state.paths.data_dir(), pack_id, &report, Some(setup));
+    let ignored = read_ignored(&snapshot.root);
+    apply_ignored(&mut report.findings, &ignored);
+    let complete = (pass == CheckPass::Quick)
+        .then(|| valid_complete(state, pack_id, snapshot.pack_hash.as_deref(), &setup))
+        .flatten();
+    let (stored, setup) = match complete {
+        Some(complete) => {
+            let mut stored = with_quick(complete.report, &report);
+            apply_ignored(&mut stored.findings, &ignored);
+            (stored, complete.setup)
+        }
+        None => (report.clone(), Some(setup)),
+    };
+    store_report(state.paths.data_dir(), pack_id, &stored, setup);
     // A nota de Meus packs acompanha a verificação, mesmo quando o pré-teste barra o teste (D-08).
     crate::commands::health::refresh_logged(state, pack_id);
     tracing::info!(
@@ -299,7 +341,23 @@ async fn check_snapshot(
         errors = report.blocking_errors(),
         "pack conferido"
     );
-    Ok(report)
+    Ok(Checked { report, stored })
+}
+
+/// O relatório completo gravado, se ele ainda vale para esta passagem: o mesmo pack e os mesmos
+/// ajustes do teste (noutro modo ou com outros opcionais, os jars conferidos seriam outros).
+fn valid_complete(
+    state: &AppState,
+    pack_id: PackId,
+    pack_hash: Option<&str>,
+    setup: &CheckSetup,
+) -> Option<StoredReport> {
+    let pack_hash = pack_hash?;
+    load_stored(state.paths.data_dir(), pack_id).filter(|stored| {
+        stored.report.pass == CheckPass::Complete
+            && stored.report.pack_hash.as_deref() == Some(pack_hash)
+            && stored.setup.as_ref().is_none_or(|checked| checked == setup)
+    })
 }
 
 /// Se o pack mudou entre dois resumos. Só dois resumos lidos contam: sem um deles, cada relatório

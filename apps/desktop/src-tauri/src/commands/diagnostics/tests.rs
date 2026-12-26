@@ -1595,7 +1595,8 @@ async fn pack_mudado_durante_a_verificacao_devolve_relatorio_velho() {
     let setup = target.setup().unwrap();
     let report = check_snapshot(&state, pack, &target, setup.clone(), &snapshot, pass)
         .await
-        .unwrap();
+        .unwrap()
+        .report;
     assert!(!report.stale, "nada mudou");
 
     let mut transaction = PackTransaction::new(root.clone());
@@ -1606,10 +1607,150 @@ async fn pack_mudado_durante_a_verificacao_devolve_relatorio_velho() {
         .unwrap();
     let report = check_snapshot(&state, pack, &target, setup, &snapshot, pass)
         .await
-        .unwrap();
+        .unwrap()
+        .report;
     assert!(report.stale, "{report:#?}");
 
     // Sem um dos resumos não há como saber: não é velho, ou a tela conferiria sem parar.
     assert!(changed_since(Some("a"), Some("b")));
     assert!(!changed_since(None, Some("b")) && !changed_since(Some("a"), None));
+}
+
+/// app-diag-3: a passagem rápida do Testar não apaga o que a completa achou no mesmo pack. O
+/// gancho recebe só o que a rápida achou.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rapida_nao_apaga_o_relatorio_completo_do_mesmo_pack() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    let quick = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert_eq!(quick.pass, CheckPass::Quick);
+    assert_eq!(quick.blocking_errors(), 0, "{quick:#?}");
+    let last = last_report(&state, pack).unwrap().unwrap();
+    assert_complete(&last);
+    assert!(!last.stale);
+
+    // O pack mudou: o relatório completo não vale mais.
+    fs::write(root.join("mods/outro.txt"), "x").unwrap();
+    PackTransaction::new(root.clone())
+        .commit(&cli, &warden_core::CancellationToken::new())
+        .await
+        .unwrap();
+    check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    let last = last_report(&state, pack).unwrap().unwrap();
+    assert_eq!(last.pass, CheckPass::Quick);
+    assert!(!rules(&last).contains(&"E_MISSING_DEP"), "{last:#?}");
+}
+
+/// app-diag-3: "Verificar agora" sem os jars da instância (pasta limpa) também não faz sumir o que
+/// a completa achou, nem na resposta. Outro Java no teste, sim: o que ela achou pode não valer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verificar_agora_sem_os_jars_mantem_o_que_a_completa_achou() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
+    let (pack, _root) = jei_without_library(&state, dir.path(), &cli).await;
+    let complete = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    fs::remove_dir_all(InstanceDirs::for_pack(&state.paths, pack).game_dir).unwrap();
+
+    let shown = run_check(&state, pack).await.unwrap();
+    assert_eq!(shown.pass, CheckPass::Complete, "{shown:#?}");
+    let ids = |report: &DiagnosticsReport| -> Vec<String> {
+        report.findings.iter().map(|entry| entry.id.clone()).collect()
+    };
+    assert_eq!(ids(&shown), ids(&complete));
+    assert_eq!(last_report(&state, pack).unwrap(), Some(shown));
+
+    let java = fake_java(&state, 25);
+    activate_profile(&state, pack, "Java 25", |fields| fields.java = Some(java));
+    let shown = run_check(&state, pack).await.unwrap();
+    assert_eq!(shown.pass, CheckPass::Quick, "{shown:#?}");
+    assert_eq!(last_report(&state, pack).unwrap(), Some(shown));
+}
+
+/// app-diag-3: as configs são conferidas nas duas passagens, e uma editada à mão não muda o resumo
+/// do pack: valem os achados da última.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_corrigida_sai_do_relatorio_completo_na_rapida() {
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar = meu_mod_jar();
+    let bad = b"#Range: 1 ~ 512\nmaxChunks = 900\n";
+    let files: [(&str, &[u8]); 2] = [("mods/meu-mod.jar", &jar), ("config/a.toml", bad)];
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &files).await;
+    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    let last = last_report(&state, pack).unwrap().unwrap();
+    assert!(rules(&last).contains(&"W_CONFIG_RANGE"), "{last:#?}");
+
+    fs::write(root.join("config/a.toml"), "#Range: 1 ~ 512\nmaxChunks = 64\n").unwrap();
+    check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    let last = last_report(&state, pack).unwrap().unwrap();
+    assert_complete(&last);
+    assert!(!rules(&last).contains(&"W_CONFIG_RANGE"), "{last:#?}");
+}
+
+/// app-diag-3: a soma do relatório completo com a passagem rápida. O mais grave de cada achado
+/// vale; o achado já conhecido não se repete, mesmo com o identificador da versão anterior; e a
+/// falta sem confirmação, que os jars já esclareceram, não volta.
+#[test]
+fn soma_da_rapida_ao_relatorio_completo() {
+    let item = |path: &str| ItemRef::Metafile { path: path.into() };
+    let report = |pass, findings: Vec<super::report::ReportFinding>| DiagnosticsReport {
+        pass,
+        checked_at_ms: u64::from(pass == CheckPass::Quick),
+        item_count: 1,
+        checked_mods: true,
+        findings,
+        pack_hash: Some("sha256:x".into()),
+        stale: false,
+    };
+    let mut old = entry_of(&missing("b"));
+    old.id = "E_MISSING_DEP|mods/a.pw.toml".into();
+    let version = finding("E_MCVERSION", &[item("mods/a.pw.toml")]);
+    let severe = Finding::new(
+        version.rule().clone(),
+        Severity::Error,
+        version.title_key(),
+        version.primary_evidence().clone(),
+    )
+    .with_item(item("mods/a.pw.toml"));
+    let unconfirmed = Finding::new(
+        missing("d").rule().clone(),
+        Severity::Warning,
+        warden_diagnostics::pretest::UNCONFIRMED_DEP_TITLE,
+        version.primary_evidence().clone(),
+    )
+    .with_item(item("mods/c.pw.toml"));
+    let jar_only = finding("W_CONFLICTS", &[item("mods/a.pw.toml")]);
+    let complete = report(
+        CheckPass::Complete,
+        vec![old, entry_of(&version), entry_of(&jar_only)],
+    );
+    let quick = report(
+        CheckPass::Quick,
+        [&missing("b"), &severe, &missing("c"), &unconfirmed]
+            .map(entry_of)
+            .into(),
+    );
+    let sum = with_quick(complete, &quick);
+    assert_eq!((sum.pass, sum.checked_at_ms), (CheckPass::Complete, 1));
+    let found: Vec<(&str, Severity)> = sum
+        .findings
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.finding.severity()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("E_MISSING_DEP|mod:b|mods/a.pw.toml", Severity::Error),
+            ("E_MCVERSION|mods/a.pw.toml", Severity::Error),
+            ("E_MISSING_DEP|mod:c|mods/a.pw.toml", Severity::Error),
+            ("W_CONFLICTS|mods/a.pw.toml", Severity::Warning),
+        ]
+    );
 }
