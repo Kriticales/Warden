@@ -34,7 +34,7 @@ pub struct AppState {
     /// Travas por pack.
     pub locks: PackLocks,
     /// Registros (ausente nos testes).
-    pub logging: Option<Logging>,
+    pub logging: Option<Arc<Logging>>,
     /// Catálogo de versões do Minecraft e dos loaders (P1-05).
     pub catalog: warden_catalog::Catalog,
     /// Javas do teste (L-01).
@@ -86,7 +86,7 @@ impl AppState {
         paths: AppPaths,
         keyring_override: Option<BackendOverride>,
         notifier: Notifier,
-        logging: Option<Logging>,
+        logging: Option<Arc<Logging>>,
     ) -> Result<(Self, LoadOutcome), AppError> {
         paths.create_base_dirs()?;
         match remove_temp_files(paths.config_dir()) {
@@ -378,7 +378,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn open_in(root: &Path, logging: Option<Logging>) -> Result<AppState, AppError> {
+    fn open_in(root: &Path, logging: Option<Arc<Logging>>) -> Result<AppState, AppError> {
         let paths = AppPaths::from_dev_root(root).unwrap();
         let vault = BackendOverride::TestFile(root.join("cofre-de-teste"));
         AppState::open(paths, Some(vault), Arc::new(|_| {}), logging).map(|(state, _)| state)
@@ -430,5 +430,29 @@ pub(crate) mod tests {
         open_in(dir.path(), None).unwrap();
         assert!(temp.exists());
         drop(held);
+    }
+
+    /// Quem abre o app registra o motivo da falha depois de `open` voltar: os registros têm de
+    /// continuar ligados.
+    #[test]
+    fn falha_ao_abrir_ainda_pode_ser_registrada() {
+        let dir = tempfile::tempdir().unwrap();
+        // Uma pasta no lugar da lista: não é conteúdo estragado, é falha de leitura.
+        std::fs::create_dir_all(dir.path().join("config/packs.json")).unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let message = crate::logging::with_logging(logs.path(), |logging| {
+            let logging = Arc::new(logging);
+            let error = open_in(dir.path(), Some(Arc::clone(&logging))).unwrap_err();
+            crate::startup_failure::record(&error, Some(&logging))
+        });
+        assert!(message.contains("ler packs.json"), "{message}");
+        assert!(
+            message.contains(&logs.path().display().to_string()),
+            "{message}"
+        );
+        let log = std::fs::read_dir(logs.path()).unwrap().next().unwrap();
+        let text = std::fs::read_to_string(log.unwrap().path()).unwrap();
+        assert!(text.contains("o Warden não conseguiu abrir"), "{text}");
+        assert!(text.contains("ler packs.json"), "{text}");
     }
 }

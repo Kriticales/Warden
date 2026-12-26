@@ -32,6 +32,7 @@ pub mod operations;
 mod pack_sync;
 mod server_session;
 pub mod settings;
+mod startup_failure;
 pub mod state;
 mod test_hooks;
 mod test_profiles;
@@ -100,7 +101,11 @@ pub fn run() -> Result<(), tauri::Error> {
         })
         .setup(move |app| {
             builder.mount_events(app);
-            setup(app, dev_root.as_deref())?;
+            let mut logging = None;
+            if let Err(error) = setup(app, dev_root.as_deref(), &mut logging) {
+                // Devolver o erro ao Tauri vira um pânico sem o motivo na tela nem nos registros.
+                startup_failure::exit(error.as_ref(), logging.as_deref());
+            }
             Ok(())
         })
         .build(context)?
@@ -114,11 +119,16 @@ pub fn run() -> Result<(), tauri::Error> {
     Ok(())
 }
 
-/// Pastas, registros, estado e janela.
-fn setup(app: &mut tauri::App, dev_root: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+/// Pastas, registros, estado e janela. Os registros ficam também em `logging`, para quem chama
+/// poder registrar uma falha daqui.
+fn setup(
+    app: &mut tauri::App,
+    dev_root: Option<&Path>,
+    logging: &mut Option<Arc<logging::Logging>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let paths = app_paths(app, dev_root)?;
-    let logging = match logging::init(&paths.logs_dir(), settings::LogLevel::Normal) {
-        Ok(logging) => Some(logging),
+    *logging = match logging::init(&paths.logs_dir(), settings::LogLevel::Normal) {
+        Ok(logging) => Some(Arc::new(logging)),
         Err(error) => {
             // Sem registros em arquivo o app ainda funciona; o motivo vai para o terminal.
             #[allow(clippy::print_stderr)] // os registros ainda não existem
@@ -148,7 +158,7 @@ fn setup(app: &mut tauri::App, dev_root: Option<&Path>) -> Result<(), Box<dyn st
         }
     });
     let webview_dir = paths.webview_dir();
-    let (state, outcome) = AppState::open(paths, keyring_override, notifier, logging)?;
+    let (state, outcome) = AppState::open(paths, keyring_override, notifier, logging.clone())?;
     tracing::info!(?outcome, "configurações lidas");
     // Downloads manuais da CurseForge (L-06): o evento e a pasta Downloads observada.
     commands::cf_blocked::connect(
