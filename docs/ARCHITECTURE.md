@@ -689,6 +689,8 @@ Um achado sem evidência é bug (teste de propriedade garante).
 
 **O que já foi lido não é lido de novo.** Os metadados de cada jar e as faixas de cada config (`W_CONFIG_RANGE`) ficam em memória, por caminho, tamanho e data (`warden-app::file_cache`): a segunda passagem do mesmo Testar, o "Verificar agora" depois de uma correção, o grafo (§9.6), a busca do culpado, a troca de versão e o Sensor Sculk só abrem o que mudou. Não entram no cache o arquivo ilegível nem o gravado há menos de 2 s (outra gravação do mesmo tamanho poderia sair com a mesma data). Nada disso vai para o disco.
 
+**Identificador do achado** (`ReportFinding.id`, gravado por "Ignorar neste pack" em `[diagnostics] ignored` do `.warden/project.toml`): o código da regra e, em ordem e separados por `|`, os itens e o que distingue dois achados da regra no mesmo item: `mod:<id>` da dependência que falta (`E_MISSING_DEP`) e do mod recomendado ausente (`W_CONFLICTS`), `config:<arquivo>#<chave>` nas configs. Quando a loja e o jar acusam o mesmo problema do mesmo item (`E_LOADER`, `E_MCVERSION`, `E_JAVA` e `W_SIDE` com o mesmo lado), sai um achado só, com a maior gravidade e as evidências dos dois. O `E_MISSING_DEP` da loja (id do projeto) e o do jar (id do mod) ficam separados: a passagem rápida só conhece o primeiro.
+
 Regras (códigos estáveis):
 
 | Código | Regra | Gravidade | Fonte |

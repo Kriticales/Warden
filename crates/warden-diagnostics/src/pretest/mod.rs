@@ -888,4 +888,83 @@ mod tests {
             prop_assert!(findings.iter().all(|f| !f.evidence().is_empty()));
         }
     }
+
+    /// A loja e o jar que acusam o mesmo problema do mesmo item dão um achado só, com a maior
+    /// gravidade, as evidências dos dois e as correções (diag-pretest-grafo-11).
+    #[test]
+    fn o_mesmo_problema_pela_loja_e_pelo_jar_e_um_achado_so() {
+        let mut both = item("cliente", Loader::NeoForge);
+        let main = &mut both.jar.as_mut().unwrap().mods[0];
+        main.environment = warden_jarmeta::Environment::Client;
+        main.minecraft = Some(warden_jarmeta::VersionRange::maven("[1.20.1]"));
+        main.java = Some(warden_jarmeta::VersionRange::maven("[25,)"));
+        both.jar.as_mut().unwrap().class_version = Some(ClassVersion {
+            major: 69,
+            minor: 0,
+        });
+        both.api = Some(ApiMetadata {
+            source: Source::Modrinth,
+            url: "https://api.modrinth.com/v2/version/x".into(),
+            project_id: "x".into(),
+            project_slug: None,
+            game_versions: vec!["1.20".into()],
+            loaders: vec![Loader::NeoForge],
+            release: ReleaseChannel::Release,
+            relations: vec![],
+            archived: false,
+            download_blocked: false,
+            client_side: Some(true),
+            server_side: Some(false),
+            equivalents: Vec::new(),
+        });
+        let mut input = Input {
+            pack: pack(Loader::NeoForge),
+            pass: Pass::Complete,
+            items: vec![both],
+        };
+        // Só a etiqueta da loja está entre as versões aceitas: ela é aviso, e o jar, erro.
+        input.pack.acceptable_game_versions = vec!["1.20".into()];
+        let found = analyze(&input).unwrap();
+        for (rule, severity) in [
+            ("E_MCVERSION", crate::Severity::Error),
+            ("W_SIDE", crate::Severity::Warning),
+            ("E_JAVA", crate::Severity::Error),
+        ] {
+            let of_rule: Vec<_> = found.iter().filter(|f| f.rule().as_str() == rule).collect();
+            assert_eq!(of_rule.len(), 1, "{rule}: {of_rule:?}");
+            assert_eq!(of_rule[0].severity(), severity, "{rule}");
+            assert_eq!(of_rule[0].evidence().len(), 2, "{rule}: {of_rule:?}");
+            assert_eq!(of_rule[0].fixes().len(), 1, "{rule}: {of_rule:?}");
+        }
+
+        // A loja e o jar discordam do lado: são dois avisos, cada um com a sua correção.
+        let api = input.items[0].api.as_mut().unwrap();
+        (api.client_side, api.server_side) = (Some(false), Some(true));
+        let found = analyze(&input).unwrap();
+        let sides = codes(&found).iter().filter(|c| **c == "W_SIDE").count();
+        assert_eq!(sides, 2, "{found:?}");
+    }
+
+    /// O achado do mod recomendado que falta diz qual é ele: dois não têm o mesmo identificador
+    /// no relatório (diag-pretest-grafo-11).
+    #[test]
+    fn recomendado_ausente_diz_qual_mod_falta() {
+        let mut main = item("principal", Loader::Fabric);
+        for id in ["um", "dois"] {
+            main.jar.as_mut().unwrap().mods[0].dependencies.push(
+                serde_json::from_value(
+                    json!({"id": id, "kind": "recommends", "range": {"dialect": "any"}}),
+                )
+                .unwrap(),
+            );
+        }
+        let found = analyze(&Input {
+            pack: pack(Loader::Fabric),
+            pass: Pass::Complete,
+            items: vec![main],
+        })
+        .unwrap();
+        let missing: Vec<_> = found.iter().map(|f| f.param("recommended_mod")).collect();
+        assert_eq!(missing, [Some("um"), Some("dois")], "{found:?}");
+    }
 }

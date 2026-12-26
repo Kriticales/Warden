@@ -8259,7 +8259,8 @@ export type ReportField = {
 /**  Um achado como a interface mostra. */
 export type ReportFinding = {
 	/**
-	 *  Identificador estável no pack: regra e itens (`W_SIDE|mods/xaero.pw.toml`). É o que
+	 *  Identificador estável no pack: regra, itens e o que distingue dois achados do mesmo item
+	 *  (`W_SIDE|mods/xaero.pw.toml`, `E_MISSING_DEP|mod:balm|mods/waystones.pw.toml`). É o que
 	 *  "Ignorar este aviso neste pack" grava.
 	 */
 	id: string,

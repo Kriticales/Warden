@@ -725,7 +725,7 @@ pub(super) fn analyze(input: &Input) -> Result<Vec<Finding>> {
             }
         }
     }
-    merge_loader_findings(&mut findings);
+    merge_repeated_findings(&mut findings);
     Ok(findings)
 }
 
@@ -802,30 +802,67 @@ fn with_loader_fixes(finding: Finding, item: &PackItem) -> Finding {
     })
 }
 
-/// Une os `E_LOADER` do mesmo item (a regra da API e a do jar, na passagem completa) num achado
-/// só, com as evidências das duas: o relatório teria dois cards com o mesmo `finding_id`.
-fn merge_loader_findings(findings: &mut Vec<Finding>) {
-    let mut first: HashMap<Vec<ItemRef>, usize> = HashMap::new();
+/// O problema que a loja e o jar podem acusar cada um por si: a regra, os itens e, no `W_SIDE`, o
+/// lado sugerido. `None`: a regra não se repete, ou cada achado dela é um problema.
+///
+/// O `E_MISSING_DEP` fica de fora: a loja diz o projeto e o jar, o id do mod, e a passagem rápida
+/// só conhece o primeiro. Unidos, quem ignorasse o achado da completa seria barrado na rápida.
+fn repeated_problem(finding: &Finding) -> Option<(RuleCode, Vec<ItemRef>, Option<SideChoice>)> {
+    let side = match finding.rule().as_str() {
+        "E_LOADER" | "E_MCVERSION" | "E_JAVA" => None,
+        "W_SIDE" => finding.fixes().iter().find_map(|fix| match fix {
+            SuggestedFix::SetSide { side, .. } => Some(*side),
+            _ => None,
+        }),
+        _ => return None,
+    };
+    Some((finding.rule().clone(), finding.items().to_vec(), side))
+}
+
+/// Une os achados do mesmo problema ([`repeated_problem`]) num só: o relatório teria dois cards
+/// com o mesmo `finding_id`.
+fn merge_repeated_findings(findings: &mut Vec<Finding>) {
+    let mut first = HashMap::new();
     let mut merged: Vec<Finding> = Vec::with_capacity(findings.len());
     for finding in findings.drain(..) {
-        if finding.rule().as_str() != "E_LOADER" {
+        let Some(problem) = repeated_problem(&finding) else {
             merged.push(finding);
             continue;
-        }
-        if let Some(&index) = first.get(finding.items()) {
-            let target = &mut merged[index];
-            for evidence in finding.evidence() {
-                target.push_evidence(evidence.clone());
-            }
-            for fix in finding.fixes() {
-                *target = target.clone().with_fix(fix.clone());
-            }
+        };
+        if let Some(&index) = first.get(&problem) {
+            let target: &mut Finding = &mut merged[index];
+            *target = united(target, &finding);
         } else {
-            first.insert(finding.items().to_vec(), merged.len());
+            first.insert(problem, merged.len());
             merged.push(finding);
         }
     }
     *findings = merged;
+}
+
+/// O achado mais grave dos dois (o primeiro, no empate) com as evidências e as correções de ambos.
+fn united(first: &Finding, second: &Finding) -> Finding {
+    let (main, other) = if second.severity() < first.severity() {
+        (second, first)
+    } else {
+        (first, second)
+    };
+    let mut united = main.clone();
+    for evidence in other.evidence() {
+        united.push_evidence(evidence.clone());
+    }
+    for fix in other.fixes() {
+        // "Trocar o Java", sem dizer qual, sobra ao lado da correção que diz.
+        let redundant = matches!(fix, SuggestedFix::ChangeJava { major: None })
+            && united
+                .fixes()
+                .iter()
+                .any(|known| matches!(known, SuggestedFix::ChangeJava { .. }));
+        if !redundant {
+            united = united.with_fix(fix.clone());
+        }
+    }
+    united
 }
 
 /// Mod de um lado só marcado para o outro. Vale o que declaram os mods do próprio jar: um módulo
@@ -1016,7 +1053,10 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
                 }
             }
             DependencyKind::Recommends if owners.is_empty() => {
-                out.push(single("W_CONFLICTS", Severity::Warning, m.item, evidence));
+                out.push(
+                    single("W_CONFLICTS", Severity::Warning, m.item, evidence)
+                        .with_param("recommended_mod", &dep.id),
+                );
             }
             DependencyKind::Recommends => {
                 if let Some((other, version)) = outside_range(&owners, &dep.range, flavor) {

@@ -29,6 +29,8 @@ pub(crate) const PROJECT_FILE: &str = ".warden/project.toml";
 const TABLE: &str = "diagnostics";
 /// Chave com os achados ignorados.
 const IGNORED_KEY: &str = "ignored";
+/// Regra da dependência que falta: um achado por dependência.
+const MISSING_DEP: &str = "E_MISSING_DEP";
 
 /// Passagem que gerou o relatório.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -63,7 +65,8 @@ pub(crate) struct ReportItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReportFinding {
-    /// Identificador estável no pack: regra e itens (`W_SIDE|mods/xaero.pw.toml`). É o que
+    /// Identificador estável no pack: regra, itens e o que distingue dois achados do mesmo item
+    /// (`W_SIDE|mods/xaero.pw.toml`, `E_MISSING_DEP|mod:balm|mods/waystones.pw.toml`). É o que
     /// "Ignorar este aviso neste pack" grava.
     pub(crate) id: String,
     /// O achado (com as evidências e as correções sugeridas), já redigido.
@@ -129,7 +132,10 @@ impl<'a> ItemNames<'a> {
         mod_names: &'a HashMap<String, String>,
     ) -> Self {
         Self {
-            by_path: items.iter().map(|item| (item.path.as_str(), item)).collect(),
+            by_path: items
+                .iter()
+                .map(|item| (item.path.as_str(), item))
+                .collect(),
             by_file: items
                 .iter()
                 .filter_map(|item| Some((item.file_name.as_ref()?.to_lowercase(), item)))
@@ -172,7 +178,12 @@ impl<'a> ItemNames<'a> {
                 ReportItem {
                     path: item.map(|item| item.path.clone()),
                     name: item.map_or_else(
-                        || self.mod_names.get(id).cloned().unwrap_or_else(|| id.clone()),
+                        || {
+                            self.mod_names
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| id.clone())
+                        },
                         |item| item.name.clone(),
                     ),
                 }
@@ -193,8 +204,9 @@ fn file_stem(path: &str) -> String {
     name.strip_suffix(".pw.toml").unwrap_or(name).to_owned()
 }
 
-/// Identificador estável do achado no pack: a regra e os itens (caminho no pack ou, fora dele,
-/// a referência do achado), em ordem.
+/// Identificador estável do achado no pack: a regra, os itens (caminho no pack ou, fora dele, a
+/// referência do achado) e o que distingue dois achados da regra no mesmo item (a dependência que
+/// falta, o mod recomendado, a chave da config), em ordem.
 pub(crate) fn finding_id(finding: &Finding, items: &[ReportItem]) -> String {
     let mut parts: BTreeSet<String> = BTreeSet::new();
     for (reference, item) in finding.items().iter().zip(items) {
@@ -204,13 +216,17 @@ pub(crate) fn finding_id(finding: &Finding, items: &[ReportItem]) -> String {
             (None, ItemRef::JarFile { name }) => format!("jar:{name}"),
         });
     }
-    // Achado sem item (Java do pack): a correção sugerida o distingue.
-    if parts.is_empty() {
+    // Cada dependência que falta ao mesmo item é um achado; num achado sem item, a correção
+    // sugerida também é o que o distingue.
+    if parts.is_empty() || finding.rule().as_str() == MISSING_DEP {
         for fix in finding.fixes() {
             if let SuggestedFix::AddDependency { mod_id, .. } = fix {
                 parts.insert(format!("mod:{mod_id}"));
             }
         }
+    }
+    if let Some(mod_id) = finding.param("recommended_mod") {
+        parts.insert(format!("mod:{mod_id}"));
     }
     // Achado de uma chave de config (C-06): o arquivo e a chave o distinguem.
     if let Some(key) = finding.param("config_key") {

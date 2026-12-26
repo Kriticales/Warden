@@ -1481,3 +1481,96 @@ async fn versao_que_o_pack_tambem_aceita_nao_barra_o_teste() {
     assert_eq!(severity(&report), (Some(Severity::Warning), None));
     assert_eq!(report.blocking_errors(), 0);
 }
+
+/// Um achado do pré-teste sobre `mods/a.pw.toml`, como o relatório o guarda.
+fn entry_of(finding: &Finding) -> super::report::ReportFinding {
+    let (paths, mod_names) = (HashMap::new(), HashMap::new());
+    let redactor = Redactor::new(RedactionProfile::from_env_vars(|_| None));
+    report_finding(finding, None, &ItemNames::new(&[], &paths, &mod_names), &redactor)
+}
+
+/// O mod A sem a dependência `mod_id`.
+fn missing(mod_id: &str) -> Finding {
+    let a = ItemRef::Metafile {
+        path: "mods/a.pw.toml".into(),
+    };
+    let warning = finding("E_MISSING_DEP", &[]);
+    Finding::new(
+        warning.rule().clone(),
+        Severity::Error,
+        warning.title_key(),
+        warning.primary_evidence().clone(),
+    )
+    .with_item(a)
+    .with_fix(SuggestedFix::AddDependency {
+        mod_id: mod_id.into(),
+        version_range: None,
+    })
+}
+
+/// diag-pretest-grafo-11: cada dependência que falta ao mesmo mod tem o seu identificador:
+/// ignorar uma não esconde a outra, que continua barrando o teste.
+#[test]
+fn ignorar_uma_dependencia_que_falta_nao_esconde_a_outra() {
+    let mut findings = vec![entry_of(&missing("b")), entry_of(&missing("c"))];
+    assert_ne!(findings[0].id, findings[1].id);
+    let first = findings[0].id.clone();
+    apply_ignored(&mut findings, &[first].into());
+    let ignored: Vec<bool> = findings.iter().map(|entry| entry.ignored).collect();
+    assert_eq!(ignored, [true, false]);
+}
+
+/// diag-pretest-grafo-11: idem para dois mods recomendados que faltam. O identificador dos outros
+/// achados com a correção "Adicionar" não muda.
+#[test]
+fn recomendados_que_faltam_tem_identificadores_diferentes() {
+    let a = ItemRef::Metafile {
+        path: "mods/a.pw.toml".into(),
+    };
+    let recommended = |id: &str| {
+        entry_of(&finding("W_CONFLICTS", std::slice::from_ref(&a)).with_param("recommended_mod", id)).id
+    };
+    assert_eq!(recommended("b"), "W_CONFLICTS|mod:b|mods/a.pw.toml");
+    assert_ne!(recommended("b"), recommended("c"));
+
+    let loader = finding("E_LOADER", &[a]).with_fix(SuggestedFix::AddDependency {
+        mod_id: "forgified-fabric-api".into(),
+        version_range: None,
+    });
+    assert_eq!(entry_of(&loader).id, "E_LOADER|mods/a.pw.toml");
+}
+
+/// O JEI do `MezzConfig` com o jar baixado, sem a biblioteca que a loja (`mrMezz001`) e o jar
+/// (`mezzconfig`) exigem.
+async fn jei_without_library(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+    let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
+    let files: [(&str, &[u8]); 1] = [("mods/jei.pw.toml", jei.as_bytes())];
+    let (pack, root) = fabric_pack(state, dir, cli, &files).await;
+    let mods = InstanceDirs::for_pack(&state.paths, pack).game_dir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let jar = fabric_jar(&serde_json::json!({
+        "schemaVersion": 1, "id": "jei", "version": "1.0.0", "depends": { "mezzconfig": "*" }
+    }));
+    fs::write(mods.join("mrJei0001.jar"), jar).unwrap();
+    (pack, root)
+}
+
+/// diag-pretest-grafo-11: a passagem rápida só conhece a falta pela loja. Ignorados os cartões da
+/// completa, ela também não barra o teste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ignorados_na_completa_nao_barram_a_rapida() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
+    let (pack, root) = jei_without_library(&state, dir.path(), &cli).await;
+    let complete = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    assert_complete(&complete);
+    assert_eq!(complete.blocking_errors(), 2, "{complete:#?}");
+    for entry in &complete.findings {
+        write_ignored(&root, &entry.id, true).unwrap();
+    }
+    let quick = check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    assert!(rules(&quick).contains(&"E_MISSING_DEP"), "{quick:#?}");
+    assert_eq!(quick.blocking_errors(), 0, "{quick:#?}");
+}
