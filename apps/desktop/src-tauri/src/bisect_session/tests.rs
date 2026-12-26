@@ -1599,15 +1599,17 @@ struct StuckDir {
 }
 
 impl StuckDir {
-    fn new(dir: PathBuf) -> Self {
-        std::fs::create_dir_all(&dir).unwrap();
+    fn new(dir: &Path) -> Self {
+        std::fs::create_dir_all(dir).unwrap();
         let file = dir.join("aberto.txt");
         std::fs::write(&file, "aberto").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-            Self { dir }
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Self {
+                dir: dir.to_path_buf(),
+            }
         }
         #[cfg(windows)]
         {
@@ -1642,7 +1644,7 @@ async fn pasta_presa_no_fim_nao_vira_erro() {
     write_pack(&root, "charlie");
     let pack = register(&state, &root);
     let dirs = Dirs::of(&state.paths, pack);
-    let _stuck = StuckDir::new(dirs.round_root.join("presa"));
+    let _stuck = StuckDir::new(&dirs.round_root.join("presa"));
 
     // A busca que termina.
     fake_server_mode(&root, Some("lento 60000"));
