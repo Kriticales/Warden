@@ -135,7 +135,7 @@ export const captura = {
   descartar: {
     titulo: 'Descartar as mudanças deste teste?',
     texto:
-      'As configs do pack voltam à versão do pack no próximo teste. Os arquivos criados pelos mods ficam na instância de teste.',
+      'As configs do pack voltam à versão do pack no próximo teste. Os arquivos criados pelos mods ficam na instância de teste, menos os que o pack também tem: esses ficam com a versão do pack.',
     confirmar: 'Descartar mudanças',
     descartando: 'Descartando…',
   },
