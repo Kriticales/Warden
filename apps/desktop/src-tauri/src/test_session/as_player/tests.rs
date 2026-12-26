@@ -546,6 +546,64 @@ async fn ca_t13_16_travou_com_a_janela_do_crash_assistant_aberta() {
     }
 }
 
+/// "Por que travou" do "como o jogador recebe" (`app-sessao-teste-2`): a análise lê os registros da
+/// instância limpa que travou, mesmo sem nenhum teste normal do pack; sem a análise gravada, lê a
+/// cópia que ficou na sessão, nunca a instância de trabalho.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn por_que_travou_le_os_registros_da_instancia_do_jogador() {
+    use crate::commands::diagnostics::crash::{SESSION_FIELD, crash_of_session};
+
+    const REPORT: &str = "crash-reports/crash-teste-client.txt";
+    let Some(ctx) = Ctx::start(true).await else {
+        return;
+    };
+    ctx.serve_raw(&ctx.tree()).await;
+    fs::write(ctx.root.join(super::super::fake::ARGS_FILE), "crash").unwrap();
+    let request = TestRequest {
+        mode: TestMode::AsPlayer,
+        ..TestRequest::default()
+    };
+    let (sink, seen) = sink();
+    let summary = crate::test_session::run_test(&ctx.state, ctx.pack, request, sink)
+        .await
+        .unwrap();
+    assert_eq!(summary.outcome, Outcome::Crashed);
+    assert!(warnings(&seen).is_empty(), "{:?}", warnings(&seen));
+
+    let session = session_dir(&ctx.state.paths, ctx.pack, &summary.id).unwrap();
+    let mut record = session.read_record().unwrap();
+    let stored = record.extra.remove(SESSION_FIELD);
+    let stored = stored.expect("a análise fica gravada na sessão");
+    let sources = stored["sources"].as_array().unwrap();
+    let names: Vec<_> = sources
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [REPORT, "output.log"]);
+    assert_eq!(stored["foundCause"], true);
+
+    // A instância de trabalho, com um travamento que não é desta sessão.
+    let work = ctx.work_instance();
+    fs::create_dir_all(work.join("crash-reports")).unwrap();
+    fs::write(
+        work.join("crash-reports/crash-outro-client.txt"),
+        "---- Minecraft Crash Report ----\n",
+    )
+    .unwrap();
+    session.write_record(&record).unwrap();
+    let diagnosis = crash_of_session(&ctx.state, ctx.pack, &summary.id).await;
+    let diagnosis = diagnosis.unwrap();
+    let names: Vec<_> = diagnosis.sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, [REPORT, "output.log"]);
+
+    // Sem a cópia (o jogo não deixou registros): só o que é da sessão.
+    fs::remove_dir_all(session.path().join(warden_instance::KEPT_DIR)).unwrap();
+    let diagnosis = crash_of_session(&ctx.state, ctx.pack, &summary.id).await;
+    let diagnosis = diagnosis.unwrap();
+    let names: Vec<_> = diagnosis.sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["output.log"]);
+}
+
 /// CA-T13-14: com o `pack.toml` antigo sendo servido (o cache de até 5 minutos do GitHub), o
 /// teste avisa que o GitHub ainda entrega a versão anterior.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

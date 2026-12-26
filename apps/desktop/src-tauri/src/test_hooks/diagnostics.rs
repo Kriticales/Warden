@@ -115,7 +115,7 @@ impl TestHooks for DiagnosticsHooks {
         let started_at = SystemTime::now()
             .checked_sub(Duration::from_millis(exit.exit.duration_ms) + START_SLACK)
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        let diagnosis = crash::diagnose(
+        let diagnosis = crash::diagnose_in(
             context.state,
             context.pack_id,
             &CrashRequest {
@@ -124,6 +124,7 @@ impl TestHooks for DiagnosticsHooks {
                 started_at,
                 exit_code: exit.exit.exit_code,
             },
+            &context.dirs.game_dir,
             Some(context.operation),
         )
         .await?;

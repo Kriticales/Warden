@@ -1621,6 +1621,23 @@ pub(crate) fn session_dir(
     Ok(SessionDir::open(path))
 }
 
+/// A pasta do jogo com os registros de uma sessão gravada (`logs/`, `crash-reports/` e
+/// `hs_err_pid*.log`). "Como o jogador recebe" (L-07) roda numa instância à parte, apagada no
+/// fim: os registros dela ficam copiados na sessão (a pasta falta se o jogo não deixou nenhum).
+/// Nos outros modos, é a instância do pack.
+pub(crate) fn session_game_dir(
+    paths: &AppPaths,
+    pack_id: PackId,
+    session: &SessionDir,
+    mode: TestMode,
+) -> PathBuf {
+    if mode == TestMode::AsPlayer {
+        session.path().join(warden_instance::KEPT_DIR)
+    } else {
+        InstanceDirs::for_pack(paths, pack_id).game_dir
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

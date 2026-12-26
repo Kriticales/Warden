@@ -709,13 +709,17 @@ async fn arquivo_mudado_na_instancia_pede_confirmacao() {
 
 /// Um jar Fabric de "Meu Mod", que exige o Sodium (que não está no pack).
 fn meu_mod_jar() -> Vec<u8> {
-    use std::io::Write as _;
-    let json = serde_json::json!({
+    fabric_jar(&serde_json::json!({
         "schemaVersion": 1,
         "id": "meumod",
         "version": "1.0.0",
         "depends": { "sodium": "*" }
-    });
+    }))
+}
+
+/// Um jar Fabric com o `fabric.mod.json` dado.
+fn fabric_jar(json: &serde_json::Value) -> Vec<u8> {
+    use std::io::Write as _;
     let mut bytes = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(&mut bytes);
     zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
@@ -891,6 +895,109 @@ async fn travamento_sem_analise_e_sem_a_instancia_usa_o_log_da_sessao() {
         .await
         .unwrap();
     assert!(diagnosis.found_cause, "{diagnosis:?}");
+}
+
+/// Uma sessão que travou, gravada à mão e sem a análise (o campo `diagnosis`), que começou há
+/// `seconds_ago` segundos, com o texto dado no `output.log`. Devolve o id.
+fn crashed_without_diagnosis(
+    state: &AppState,
+    pack: PackId,
+    seconds_ago: u64,
+    mode: &str,
+    output: &str,
+) -> String {
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let started = SystemTime::now() - Duration::from_secs(seconds_ago);
+    let session = SessionDir::create(&dirs.state_dir.join("sessions"), started).unwrap();
+    std::fs::write(session.output_log(), output).unwrap();
+    let exit = GameExit {
+        outcome: Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: warden_launcher::outcome::CrashArtifacts::default(),
+    };
+    let game = GameSpec::new("1.20.1", LoaderSpec::Vanilla).unwrap();
+    let mut record = SessionRecord::from_exit(started, &exit, &game, 17, None, &dirs.game_dir);
+    let started_ms = started.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    record
+        .extra
+        .insert("startedAtMs".into(), serde_json::json!(started_ms));
+    record.extra.insert("mode".into(), serde_json::json!(mode));
+    session.write_record(&record).unwrap();
+    session_name(&session)
+}
+
+/// Os arquivos lidos numa análise.
+fn source_names(diagnosis: &crate::commands::diagnostics::crash::CrashDiagnosis) -> Vec<&str> {
+    let sources = diagnosis.sources.iter();
+    sources.map(|source| source.name.as_str()).collect()
+}
+
+/// "Por que travou" de uma sessão sem a análise gravada (`app-diag-7`): os logs e crash reports da
+/// instância só contam enquanto nenhum teste seguinte escreveu nela. Depois disso vale o que
+/// ficou na pasta da sessão, e o mod dono da config de mixin continua vindo dos jars da
+/// instância.
+#[tokio::test]
+async fn por_que_travou_de_sessao_antiga_nao_usa_os_registros_do_teste_seguinte() {
+    use crate::commands::diagnostics::crash::crash_of_session;
+
+    const REPORT: &str = "crash-reports/crash-memoria-client.txt";
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let root = dir.path().join("pack");
+    let jar = fabric_jar(&serde_json::json!({
+        "schemaVersion": 1,
+        "id": "meumod",
+        "version": "1.0.0",
+        "mixins": ["meumod.mixins.json"]
+    }));
+    write_pack(&root, &[("mods/meu-mod.jar", &jar)], "");
+    use_fabric(&root);
+    let pack = register(&state, &root);
+    let game_dir = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    for folder in ["mods", "crash-reports"] {
+        std::fs::create_dir_all(game_dir.join(folder)).unwrap();
+    }
+    std::fs::write(game_dir.join("mods/meu-mod.jar"), &jar).unwrap();
+    std::fs::write(
+        game_dir.join(REPORT),
+        "---- Minecraft Crash Report ----\nDescription: Unexpected error\n\n\
+         java.lang.OutOfMemoryError: Java heap space\n",
+    )
+    .unwrap();
+
+    let mixin = "[12:00:01] [main/ERROR]: Mixin apply failed meumod.mixins.json:TitleMixin -> \
+                 net.minecraft.class_442\n";
+    let first = crashed_without_diagnosis(&state, pack, 180, "normal", mixin);
+    let diagnosis = crash_of_session(&state, pack, &first).await.unwrap();
+    assert_eq!(
+        source_names(&diagnosis),
+        [REPORT, "output.log"],
+        "o teste mais novo do pack: os registros da instância são dele"
+    );
+
+    // "Como o jogador recebe" roda numa instância à parte: a do pack ainda é da primeira.
+    crashed_without_diagnosis(&state, pack, 120, "asPlayer", "outra queda\n");
+    let diagnosis = crash_of_session(&state, pack, &first).await.unwrap();
+    assert_eq!(source_names(&diagnosis), [REPORT, "output.log"]);
+
+    let last = crashed_without_diagnosis(&state, pack, 60, "normal", "fim\n");
+    let diagnosis = crash_of_session(&state, pack, &first).await.unwrap();
+    assert_eq!(
+        source_names(&diagnosis),
+        ["output.log"],
+        "o crash report pode ser do teste seguinte"
+    );
+    let rules = diagnosis.findings.iter();
+    let rules: Vec<_> = rules.map(|entry| entry.finding.rule().as_str()).collect();
+    assert_eq!(rules, ["E_MIXIN"]);
+    let primary = &diagnosis.findings[0];
+    assert_eq!(primary.finding.param("mod"), Some("meumod"));
+    assert_eq!(primary.items[0].path.as_deref(), Some("mods/meu-mod.jar"));
+
+    let diagnosis = crash_of_session(&state, pack, &last).await.unwrap();
+    assert_eq!(source_names(&diagnosis), [REPORT, "output.log"]);
 }
 
 #[test]
