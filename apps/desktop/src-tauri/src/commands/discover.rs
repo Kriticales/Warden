@@ -148,14 +148,14 @@ pub(crate) async fn dependencies_impl(
     source: SourceId,
     version_id: &str,
 ) -> Result<VersionDependencies, AppError> {
-    let installed = {
+    let items = {
         let _lock = state.locks.read(pack_id).await;
         let root = pack_root(state, pack_id)?;
-        PackState::read(&root).map_err(domain)?.installed_keys()
+        PackState::read(&root).map_err(domain)?.items
     };
     warden_discovery::preview::version_dependencies(
         &add_sources(state),
-        &installed,
+        &items,
         source,
         version_id.trim(),
         &CancellationToken::new(),

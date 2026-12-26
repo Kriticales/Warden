@@ -17,9 +17,10 @@ use serde::Serialize;
 use warden_core::CancellationToken;
 use warden_curseforge::CurseforgeClient;
 use warden_modrinth::ModrinthClient;
-use warden_project::add::{AddSources, DependencyKind};
+use warden_project::add::{AddSources, DependencyKind, SourceProject};
+use warden_project::dedup::{Identity, PackItems};
 use warden_project::details::DescriptionFormat;
-use warden_project::search::{InstalledKeys, SourceId};
+use warden_project::search::SourceId;
 use warden_project::{Error, ProjectErrorCode as Code, Result};
 
 use crate::images;
@@ -158,13 +159,35 @@ pub async fn version_notes(
         .await
 }
 
-/// As dependências declaradas pela versão, com "Já no pack" pelo inventário (`installed`).
+/// Se o projeto já está no pack: por esta fonte ou, quando a fonte o conhece (`project`), por
+/// outra. O SHA-1 do arquivo que entraria não é conhecido aqui: entre fontes vale o nome ou o slug.
+fn in_pack(
+    pack: &PackItems,
+    source: SourceId,
+    project_id: &str,
+    project: Option<&SourceProject>,
+) -> bool {
+    pack.same_source(source, project_id).is_some()
+        || project.is_some_and(|project| {
+            let identity = Identity {
+                author: "",
+                slug: &project.slug,
+                title: &project.title,
+            };
+            pack.equivalent(source, project_id, project.kind, identity, None)
+                .is_some()
+        })
+}
+
+/// As dependências declaradas pela versão, com "Já no pack" pelos itens do pack
+/// (`pack`): o projeto desta fonte ou o mesmo projeto vindo de outra, pela regra única da
+/// [`warden_project::dedup`].
 ///
 /// Um projeto que a fonte não conhece aparece pelo ID. Duas requisições no máximo: a versão e
 /// o lote dos projetos (mais um lote de versões quando alguma dependência só traz a versão).
 pub async fn version_dependencies(
     sources: &AddSources,
-    installed: &InstalledKeys,
+    pack: &PackItems,
     source: SourceId,
     version_id: &str,
     cancel: &CancellationToken,
@@ -213,7 +236,7 @@ pub async fn version_dependencies(
         }
     }
     let ids: Vec<String> = declared.iter().map(|(_, id)| id.clone()).collect();
-    let projects: HashMap<String, _> = if ids.is_empty() {
+    let projects: HashMap<String, SourceProject> = if ids.is_empty() {
         HashMap::new()
     } else {
         add.projects(&ids, cancel)
@@ -237,7 +260,7 @@ pub async fn version_dependencies(
                 source,
                 title: known.map_or_else(|| project_id.clone(), |project| project.title.clone()),
                 icon_url: known.and_then(|project| project.icon_url.clone()),
-                in_pack: installed.contains(&source.key(&project_id)),
+                in_pack: in_pack(pack, source, &project_id, known),
                 project_id,
             }
         })

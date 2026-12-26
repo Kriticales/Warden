@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use warden_packwiz::Loader;
 use warden_project::add::AddSources;
 use warden_project::add::DependencyKind;
 use warden_project::add::modrinth::ModrinthAdd;
+use warden_project::dedup::{PackItem, PackItems};
 use warden_project::details::DescriptionFormat;
 use warden_project::search::curseforge::CurseforgeSearch;
 use warden_project::search::modrinth::ModrinthSearch;
@@ -495,10 +497,15 @@ async fn dependencias_marcam_ja_no_pack_e_o_que_sera_adicionado() {
         .mount(&api.server)
         .await;
     let sources = AddSources::new().with(Arc::new(ModrinthAdd::new(api.client.clone())));
-    let installed = InstalledKeys::from(["modrinth:P7dR8mSH".to_owned()]);
+    let pack = PackItems::new(vec![pack_item(
+        "mods/fabric-api.pw.toml",
+        "Fabric API",
+        SourceId::Modrinth,
+        "P7dR8mSH",
+    )]);
     let deps = version_dependencies(
         &sources,
-        &installed,
+        &pack,
         SourceId::Modrinth,
         &version_id,
         &CancellationToken::new(),
@@ -597,4 +604,91 @@ async fn ca_t08_13_na_curseforge_o_changelog_so_e_pedido_ao_abrir_a_linha() {
     .await
     .unwrap();
     assert_eq!(none, None);
+}
+
+fn pack_item(path: &str, name: &str, source: SourceId, project_id: &str) -> PackItem {
+    PackItem {
+        path: path.into(),
+        name: name.into(),
+        source: Some(source),
+        project_id: Some(project_id.into()),
+        version_id: None,
+        sha1: None,
+    }
+}
+
+/// O "Já no pack" de cada dependência (ID do projeto → resposta) do `ModMenu` gravado, que
+/// declara a Fabric API e a Placeholder API, com todas as dependências do tipo dado.
+async fn modmenu_in_pack(pack: &PackItems, kind: &str) -> HashMap<String, bool> {
+    let api = Api::start().await;
+    let mut version = fixture(
+        PROJECT_FIXTURES,
+        "2026-10-07-versions-modmenu-fabric-1.21.1.json",
+    )[0]
+    .clone();
+    for dependency in version["dependencies"].as_array_mut().unwrap() {
+        dependency["dependency_type"] = json!(kind);
+    }
+    let version_id = version["id"].as_str().unwrap().to_owned();
+    Mock::given(method("GET"))
+        .and(path("/v2/versions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([version])))
+        .mount(&api.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture(PROJECT_FIXTURES, "2026-10-07-projects-add.json")),
+        )
+        .mount(&api.server)
+        .await;
+    let sources = AddSources::new().with(Arc::new(ModrinthAdd::new(api.client.clone())));
+    let deps = version_dependencies(
+        &sources,
+        pack,
+        SourceId::Modrinth,
+        &version_id,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    // A resposta sobre o pack não custa requisição: só a versão e o lote dos projetos.
+    assert_eq!(api.requests("/v2/").await.len(), 2);
+    deps.items
+        .into_iter()
+        .map(|dep| (dep.project_id, dep.in_pack))
+        .collect()
+}
+
+/// A dependência que já está no pack **pela outra loja** também é "Já no pack" (CA-T08-13), como
+/// no plano de "Adicionar"; vale para a obrigatória e para a incompatível.
+#[tokio::test]
+async fn ca_t08_13_dependencia_que_ja_esta_no_pack_pela_outra_loja() {
+    let expected = HashMap::from([
+        ("P7dR8mSH".to_owned(), true),
+        ("eXts2L7r".to_owned(), false),
+    ]);
+    let pack = PackItems::new(vec![pack_item(
+        "mods/fabric-api.pw.toml",
+        "Fabric API",
+        SourceId::Curseforge,
+        "306612",
+    )]);
+    for kind in ["required", "optional", "incompatible"] {
+        assert_eq!(modmenu_in_pack(&pack, kind).await, expected, "{kind}");
+    }
+}
+
+/// O nome só vale entre projetos do mesmo tipo: um pacote de recursos chamado "Fabric API" não é
+/// o mod.
+#[tokio::test]
+async fn dependencia_nao_casa_com_item_de_outro_tipo_e_mesmo_nome() {
+    let pack = PackItems::new(vec![pack_item(
+        "resourcepacks/fabric-api.pw.toml",
+        "Fabric API",
+        SourceId::Curseforge,
+        "1",
+    )]);
+    assert!(!modmenu_in_pack(&pack, "required").await["P7dR8mSH"]);
 }
