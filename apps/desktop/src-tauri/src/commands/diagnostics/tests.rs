@@ -1509,7 +1509,12 @@ async fn versao_que_o_pack_tambem_aceita_nao_barra_o_teste() {
 fn entry_of(finding: &Finding) -> super::report::ReportFinding {
     let (paths, mod_names) = (HashMap::new(), HashMap::new());
     let redactor = Redactor::new(RedactionProfile::from_env_vars(|_| None));
-    report_finding(finding, None, &ItemNames::new(&[], &paths, &mod_names), &redactor)
+    report_finding(
+        finding,
+        None,
+        &ItemNames::new(&[], &paths, &mod_names),
+        &redactor,
+    )
 }
 
 /// O mod A sem a dependência `mod_id`.
@@ -1551,7 +1556,10 @@ fn recomendados_que_faltam_tem_identificadores_diferentes() {
         path: "mods/a.pw.toml".into(),
     };
     let recommended = |id: &str| {
-        entry_of(&finding("W_CONFLICTS", std::slice::from_ref(&a)).with_param("recommended_mod", id)).id
+        entry_of(
+            &finding("W_CONFLICTS", std::slice::from_ref(&a)).with_param("recommended_mod", id),
+        )
+        .id
     };
     assert_eq!(recommended("b"), "W_CONFLICTS|mod:b|mods/a.pw.toml");
     assert_ne!(recommended("b"), recommended("c"));
@@ -1569,7 +1577,9 @@ async fn jei_without_library(state: &AppState, dir: &Path, cli: &Packwiz) -> (Pa
     let jei = modrinth_metafile("Just Enough Items", "mrJei0001", "vJei00001");
     let files: [(&str, &[u8]); 1] = [("mods/jei.pw.toml", jei.as_bytes())];
     let (pack, root) = fabric_pack(state, dir, cli, &files).await;
-    let mods = InstanceDirs::for_pack(&state.paths, pack).game_dir.join("mods");
+    let mods = InstanceDirs::for_pack(&state.paths, pack)
+        .game_dir
+        .join("mods");
     fs::create_dir_all(&mods).unwrap();
     let jar = fabric_jar(&serde_json::json!({
         "schemaVersion": 1, "id": "jei", "version": "1.0.0", "depends": { "mezzconfig": "*" }
@@ -1587,7 +1597,9 @@ async fn ignorados_na_completa_nao_barram_a_rapida() {
     };
     let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
     let (pack, root) = jei_without_library(&state, dir.path(), &cli).await;
-    let complete = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    let complete = check(&state, pack, CheckPass::Complete, None)
+        .await
+        .unwrap();
     assert_complete(&complete);
     assert_eq!(complete.blocking_errors(), 2, "{complete:#?}");
     for entry in &complete.findings {
@@ -1607,12 +1619,7 @@ async fn pack_mudado_durante_a_verificacao_devolve_relatorio_velho() {
     };
     let jar = meu_mod_jar();
     let (pack, root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
-    let target = CheckTarget::next_test(
-        &state,
-        pack,
-        TestMode::Normal,
-    )
-    .unwrap();
+    let target = CheckTarget::next_test(&state, pack, TestMode::Normal).unwrap();
     let pass = CheckPass::Complete;
     let snapshot = read_snapshot(&state, pack, None).await.unwrap();
     let setup = target.setup().unwrap();
@@ -1648,7 +1655,9 @@ async fn a_rapida_nao_apaga_o_relatorio_completo_do_mesmo_pack() {
     };
     let jar = meu_mod_jar();
     let (pack, root) = fabric_pack(&state, dir.path(), &cli, &[("mods/meu-mod.jar", &jar)]).await;
-    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    check(&state, pack, CheckPass::Complete, None)
+        .await
+        .unwrap();
     let quick = check(&state, pack, CheckPass::Quick, None).await.unwrap();
     assert_eq!(quick.pass, CheckPass::Quick);
     assert_eq!(quick.blocking_errors(), 0, "{quick:#?}");
@@ -1677,13 +1686,19 @@ async fn verificar_agora_sem_os_jars_mantem_o_que_a_completa_achou() {
     };
     let _modrinth = mezz_modrinth_with_names(&mut state, true).await;
     let (pack, _root) = jei_without_library(&state, dir.path(), &cli).await;
-    let complete = check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    let complete = check(&state, pack, CheckPass::Complete, None)
+        .await
+        .unwrap();
     fs::remove_dir_all(InstanceDirs::for_pack(&state.paths, pack).game_dir).unwrap();
 
     let shown = run_check(&state, pack).await.unwrap();
     assert_eq!(shown.pass, CheckPass::Complete, "{shown:#?}");
     let ids = |report: &DiagnosticsReport| -> Vec<String> {
-        report.findings.iter().map(|entry| entry.id.clone()).collect()
+        report
+            .findings
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect()
     };
     assert_eq!(ids(&shown), ids(&complete));
     assert_eq!(last_report(&state, pack).unwrap(), Some(shown));
@@ -1706,11 +1721,17 @@ async fn config_corrigida_sai_do_relatorio_completo_na_rapida() {
     let bad = b"#Range: 1 ~ 512\nmaxChunks = 900\n";
     let files: [(&str, &[u8]); 2] = [("mods/meu-mod.jar", &jar), ("config/a.toml", bad)];
     let (pack, root) = fabric_pack(&state, dir.path(), &cli, &files).await;
-    check(&state, pack, CheckPass::Complete, None).await.unwrap();
+    check(&state, pack, CheckPass::Complete, None)
+        .await
+        .unwrap();
     let last = last_report(&state, pack).unwrap().unwrap();
     assert!(rules(&last).contains(&"W_CONFIG_RANGE"), "{last:#?}");
 
-    fs::write(root.join("config/a.toml"), "#Range: 1 ~ 512\nmaxChunks = 64\n").unwrap();
+    fs::write(
+        root.join("config/a.toml"),
+        "#Range: 1 ~ 512\nmaxChunks = 64\n",
+    )
+    .unwrap();
     check(&state, pack, CheckPass::Quick, None).await.unwrap();
     let last = last_report(&state, pack).unwrap().unwrap();
     assert_complete(&last);

@@ -36,8 +36,9 @@ use warden_project::search::SourceId;
 use self::crash::CrashDiagnosis;
 use self::input::{CheckTarget, PackSnapshot, build_input, read_snapshot};
 use self::report::{
-    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, StoredReport, apply_ignored, load_stored, read_ignored,
-    modrinth_dependency_ids, report_finding, sort_findings, store_report, with_quick, write_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, StoredReport, apply_ignored, load_stored,
+    modrinth_dependency_ids, read_ignored, report_finding, sort_findings, store_report, with_quick,
+    write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
