@@ -748,4 +748,25 @@ mod tests {
         assert!(error.detail.contains("UTF-16"), "{}", error.detail);
         assert!(!root.join("a.txt").exists());
     }
+
+    /// O nome que [`set_aside`] dá é escolhido aqui e reconhecido na `warden-core`: este teste
+    /// prende um lado ao outro.
+    #[tokio::test]
+    async fn arquivo_grande_que_nao_voltou_sobrevive_a_limpeza_de_sobras() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bytes = write_large(&root.join("grande.dat"));
+        let mut tx = PackTransaction::new(root.to_path_buf());
+        tx.delete("grande.dat").unwrap();
+        tx.fail_after = Some(1);
+        let _armed = fault::arm("pack_transaction.return_large");
+        tx.commit_without_refresh().await.unwrap_err();
+        let kept = temporaries(root);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+
+        warden_core::remove_temp_files(root).unwrap();
+
+        assert_eq!(temporaries(root), kept, "a limpeza apagou a única cópia");
+        assert!(has_bytes(&root.join(&kept[0]), &bytes));
+    }
 }
