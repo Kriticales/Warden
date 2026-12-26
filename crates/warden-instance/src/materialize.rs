@@ -1193,6 +1193,21 @@ fn find_renames(wanted: &BTreeSet<&str>, old: &Manifest) -> Vec<Rename> {
         .collect()
 }
 
+/// A entrada do manifesto de `dest`, mesmo que ela ainda esteja com a grafia antiga
+/// ([`Run::rename`] pode rodar depois).
+fn recorded_mut<'a>(
+    manifest: &'a mut Manifest,
+    renames: &[Rename],
+    dest: &str,
+) -> Option<&'a mut ManifestEntry> {
+    let key = if manifest.files.contains_key(dest) {
+        dest
+    } else {
+        &renames.iter().find(|rename| rename.to == dest)?.from
+    };
+    manifest.files.get_mut(key)
+}
+
 /// Confere o disco. `ignore_case`: o sistema trata nomes que só diferem em maiúsculas como o
 /// mesmo arquivo (o Windows).
 fn check_disk(
@@ -1521,7 +1536,16 @@ impl Run<'_> {
                         .files
                         .insert(item.dest.clone(), entry.as_ref().clone());
                 }
-                Action::Preserve => self.report.preserved += 1,
+                Action::Preserve => {
+                    self.report.preserved += 1;
+                    // O conteúdo registrado continua o da última cópia; só o caminho no pack
+                    // acompanha uma mudança de maiúsculas.
+                    if let Some(entry) = recorded_mut(&mut self.manifest, &self.renames, &item.dest)
+                        && entry.origin == item.origin()
+                    {
+                        entry.index_path.clone_from(&item.index_path);
+                    }
+                }
                 Action::Write => to_write.push(index),
             }
         }
@@ -2285,6 +2309,67 @@ mod tests {
             let entry = install_file(&game_dir, &item, &file, &cancel).unwrap();
             let stale = entry.pack_source.map(|source| source.stale_index);
             assert_eq!(stale, Some(format.is_some()), "{format:?}");
+        }
+    }
+
+    /// `pb-25`: a config "Não substituir se o jogador já tiver" que só mudou de maiúsculas fica
+    /// registrada com o caminho novo do pack, nas duas ordens em que a cópia trabalha, e também
+    /// quando uma versão anterior já tinha trocado só a chave.
+    #[tokio::test]
+    async fn preservado_que_mudou_de_maiusculas_fica_com_o_caminho_novo() {
+        const OLD: &str = "config/JEI.toml";
+        const NEW: &str = "config/jei.toml";
+        for (sort_first, key) in [(false, OLD), (true, OLD), (true, NEW)] {
+            let root = crate::test_support::temp_dir();
+            let (game_dir, mut manifest) = respelled_instance(root.path());
+            let entry = manifest.files.remove(OLD).unwrap();
+            manifest.files.insert(key.to_owned(), entry.clone());
+            fs::write(game_dir.join(NEW), "a = 3 # jogo\n").unwrap();
+            let mut item = pack_item(root.path(), NEW, "a = 2\n");
+            item.preserve = true;
+            let items = vec![item];
+            let checked = check_disk(&game_dir, &items, &manifest, true).unwrap();
+            assert!(matches!(checked.actions[..], [Action::Preserve]));
+            let dirs = InstanceDirs {
+                game_dir,
+                state_dir: root.path().join("state"),
+            };
+            let mut run = Run {
+                dirs: &dirs,
+                items,
+                actions: checked.actions,
+                renames: checked.renames,
+                removals: checked.removals,
+                progress: &NoProgress,
+                cancel: &CancellationToken::new(),
+                manifest,
+                report: Report::default(),
+                failed: Vec::new(),
+            };
+            if sort_first {
+                assert!(run.sort().is_empty());
+                run.clean().await.unwrap();
+            } else {
+                run.clean().await.unwrap();
+                assert!(run.sort().is_empty());
+            }
+            let report = run.finish(Ok(())).unwrap();
+            assert_eq!(report.preserved, 1);
+            // Só o caminho no pack muda: o conteúdo registrado continua o da última cópia.
+            let expected = ManifestEntry {
+                index_path: NEW.to_owned(),
+                ..entry
+            };
+            let saved = Manifest::load(&dirs.state_dir).unwrap();
+            assert_eq!(
+                saved.files,
+                BTreeMap::from([(NEW.to_owned(), expected)]),
+                "sort antes: {sort_first}, chave: {key}"
+            );
+            assert_eq!(
+                fs::read_to_string(dirs.game_dir.join(NEW)).unwrap(),
+                "a = 3 # jogo\n"
+            );
         }
     }
 }
