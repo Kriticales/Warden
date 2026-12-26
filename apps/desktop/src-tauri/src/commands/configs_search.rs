@@ -7,9 +7,9 @@
 //!   digitada cancela a digitada anterior da mesma origem (`cancelled = true` na resposta da
 //!   cancelada); a lista do filtro "Mudou do padrão", sem texto, só é cancelada por outra igual.
 //! - `config-index-changed`: o índice terminou a primeira leitura ou mudou porque um arquivo
-//!   mudou. Mudança de arquivo também vira `pack-changed` (o pack todo, ou só as configs na
-//!   instância), para a árvore, o arquivo aberto e as alterações não salvas serem relidos sem
-//!   reiniciar o app (CA-T12-07).
+//!   mudou. Na instância, que não tem vigia, mudança de arquivo também vira `pack-changed` das
+//!   configs, para a árvore e o arquivo aberto serem relidos sem reiniciar o app (CA-T12-07).
+//!   No pack, esse aviso é de quem gravou ou do vigia da pasta (`commands::watch`).
 //!
 //! Os índices ficam só em memória, no [`ConfigSearchHub`] do estado: no máximo
 //! [`MAX_INDEXES`] origens abertas; a menos usada é solta (para a thread e o observador).
@@ -239,7 +239,7 @@ fn start_index(
     })
 }
 
-/// Emite a mudança e, se um arquivo mudou, o `pack-changed` das áreas que mostram configs.
+/// Emite a mudança e, se for o caso, o `pack-changed` das áreas que mostram configs.
 fn app_sink(app: AppHandle) -> ChangeSink {
     Arc::new(move |change: ConfigIndexChanged| {
         if let Err(error) = change.clone().emit(&app) {
@@ -251,18 +251,18 @@ fn app_sink(app: AppHandle) -> ChangeSink {
     })
 }
 
-/// O `pack-changed` de uma mudança de arquivo (`None`: nada a avisar). No pack, todas as áreas
-/// (lista vazia): além da árvore e do arquivo aberto, mudam as alterações não salvas, que
-/// aparecem no cabeçalho do pack e no Histórico; a interface só relê o que está na tela. Na
-/// instância, só as configs.
+/// O `pack-changed` de uma mudança de arquivo (`None`: nada a avisar). Na instância, as configs.
+/// No pack, nada: a gravação do Warden é avisada pelo comando que gravou, e a edição por fora,
+/// pelo vigia da pasta (A-05), que sabe separar as duas. Avisar daqui releria o pack inteiro
+/// outra vez a cada config salva.
 fn changed_areas(change: &ConfigIndexChanged) -> Option<Vec<PackArea>> {
     if change.first || change.changed_files == 0 {
         return None;
     }
-    Some(match change.origin {
-        ConfigOrigin::Pack => Vec::new(),
-        ConfigOrigin::Instance => vec![PackArea::Configs],
-    })
+    match change.origin {
+        ConfigOrigin::Pack => None,
+        ConfigOrigin::Instance => Some(vec![PackArea::Configs]),
+    }
 }
 
 /// Busca em todas as configs da origem. Busca vazia só prepara o índice e devolve a situação.
@@ -509,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn mudanca_de_arquivo_avisa_as_areas_que_mostram_configs() {
+    fn so_a_mudanca_na_instancia_avisa_as_areas_que_mostram_configs() {
         let change = |origin, changed_files, first| ConfigIndexChanged {
             pack_id: PackId::new(),
             origin,
@@ -523,13 +523,15 @@ mod tests {
             changed_files,
             first,
         };
-        assert_eq!(changed_areas(&change(ConfigOrigin::Pack, 2, false)), Some(vec![]));
+        // No pack, quem gravou (o comando) ou o vigia da pasta já avisa: o índice repetiria a
+        // releitura do pack inteiro a cada config salva.
+        assert_eq!(changed_areas(&change(ConfigOrigin::Pack, 2, false)), None);
         assert_eq!(
             changed_areas(&change(ConfigOrigin::Instance, 1, false)),
             Some(vec![PackArea::Configs])
         );
-        assert_eq!(changed_areas(&change(ConfigOrigin::Pack, 3, true)), None);
-        assert_eq!(changed_areas(&change(ConfigOrigin::Pack, 0, false)), None);
+        assert_eq!(changed_areas(&change(ConfigOrigin::Instance, 3, true)), None);
+        assert_eq!(changed_areas(&change(ConfigOrigin::Instance, 0, false)), None);
     }
 
     #[test]

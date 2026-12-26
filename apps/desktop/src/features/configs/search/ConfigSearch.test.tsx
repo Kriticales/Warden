@@ -7,8 +7,8 @@
  * - no modo Formulário, clicar num resultado leva ao campo da chave (ui-configs-9);
  * - leitura em andamento, sem resultado, instância que não existe, erro, filtro "Só deste mod",
  *   resultados cortados, Esc e Limpar busca;
- * - dados sempre atuais: o `config-index-changed` e o `pack-changed` de uma edição por fora
- *   (CA-T12-07) relêem a busca, a árvore, o arquivo aberto e o cabeçalho do pack;
+ * - dados sempre atuais (CA-T12-07): numa edição por fora, o `config-index-changed` relê a busca e
+ *   o `pack-changed` do vigia do pack relê a árvore, o arquivo aberto e o cabeçalho;
  * - o editor com alterações não salvas continua montado enquanto os resultados aparecem.
  */
 import { EditorView } from '@codemirror/view';
@@ -502,7 +502,7 @@ describe('Buscar em todas as configs (C-05)', () => {
     await screen.findByText('Nenhuma config com “spawn”.');
   });
 
-  it('edição por fora: o aviso do Rust relê a busca, a árvore, o arquivo e o cabeçalho', async () => {
+  it('edição por fora: o índice relê só a busca; o vigia do pack, a árvore, o arquivo e o cabeçalho', async () => {
     const user = userEvent.setup();
     const { backend, url } = openConfigs(`?arquivo=${CREATE}`);
     await screen.findByRole('textbox', { name: `Conteúdo de ${CREATE}` });
@@ -515,7 +515,7 @@ describe('Buscar em todas as configs (C-05)', () => {
       row: backend.callsOf('pack_get').length,
     };
     const packId = url.split('/').at(-1) ?? '';
-    // O que o Rust emite quando um arquivo do pack muda por fora (configs_search.rs).
+    // O índice viu o arquivo novo (configs_search.rs): só a busca muda.
     await act(async () => {
       await backend.emit('config-index-changed', {
         packId,
@@ -524,12 +524,22 @@ describe('Buscar em todas as configs (C-05)', () => {
         changedFiles: 1,
         first: false,
       });
-      await backend.emit('pack-changed', { packId, areas: [] });
     });
     await waitFor(() => {
       expect(searches(backend).filter((query) => query === 'spawn').length).toBeGreaterThan(
         before.search,
       );
+    });
+    expect(backend.callsOf('config_overview').length).toBe(before.tree);
+    expect(backend.callsOf('config_read').length).toBe(before.file);
+    expect(backend.callsOf('pack_get').length).toBe(before.row);
+
+    // O vigia da pasta, ligado em toda a tela do pack, avisa a mudança por fora (A-05).
+    expect(backend.callsOf('pack_watch_start').length).toBeGreaterThan(0);
+    await act(async () => {
+      await backend.emit('pack-changed', { packId, areas: ['configs'], external: true });
+    });
+    await waitFor(() => {
       expect(backend.callsOf('config_overview').length).toBeGreaterThan(before.tree);
       expect(backend.callsOf('config_read').length).toBeGreaterThan(before.file);
       expect(backend.callsOf('pack_get').length).toBeGreaterThan(before.row);
