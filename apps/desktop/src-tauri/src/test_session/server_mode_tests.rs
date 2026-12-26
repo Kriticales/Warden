@@ -981,3 +981,89 @@ async fn ca_t26_04_com_o_jogo_e_o_servidor_o_script_vai_para_os_dois() {
         .unwrap()
         .unwrap();
 }
+
+/// Os nomes dos arquivos de `kubejs/server_scripts/`, em ordem.
+fn server_script_names(game: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(game.join("kubejs/server_scripts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recarregar_com_o_jogo_apaga_do_servidor_o_script_que_saiu_da_instancia() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let root = dir.path().join("pack");
+    write_script_pack(&root, KUBEJS_6, "v1", "conectar");
+    let pack = register(&state, &root);
+    let (task, seen) = spawn_test(&state, pack, server_request(false));
+    wait_console(&seen, "jogo conectado").await;
+    let client = InstanceDirs::for_pack(&state.paths, pack).game_dir;
+    let server = server_dirs(&state.paths, pack).game_dir;
+
+    // Renomeado na instância: o servidor não pode rodar os dois.
+    let scripts = client.join("kubejs/server_scripts");
+    std::fs::rename(client.join(SCRIPT), scripts.join("novas.js")).unwrap();
+    std::fs::write(scripts.join("teste.js"), "só da instância").unwrap();
+    assert_reloads_in_server(&state, pack, "kubejs reload server_scripts").await;
+    assert_eq!(server_script_names(&server), ["novas.js", "teste.js"]);
+    std::fs::remove_file(scripts.join("teste.js")).unwrap();
+    assert_reloads_in_server(&state, pack, "kubejs reload server_scripts").await;
+    assert_eq!(server_script_names(&server), ["novas.js"]);
+    // O script de cliente, que o servidor não carrega, não é tocado.
+    assert!(server.join(CLIENT_SCRIPT).is_file());
+
+    state.tests.stop(pack).await.unwrap();
+    tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn o_teste_com_servidor_comeca_so_com_os_scripts_do_pack() {
+    let _one = ONE_SERVER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = server_state(dir.path()) else {
+        return;
+    };
+    accept_eula(&state);
+    let root = dir.path().join("pack");
+    write_script_pack(&root, KUBEJS_6, "v1", "filhos 1");
+    let pack = register(&state, &root);
+    let server = server_dirs(&state.paths, pack).game_dir;
+    // O que uma recarga do teste anterior deixou: um script só da instância e o do pack mudado.
+    for (file, text) in [
+        ("kubejs/server_scripts/teste.js", "só da instância"),
+        ("kubejs/startup_scripts/sub/itens.js", "só da instância"),
+        ("scripts/antigo.zs", "só da instância"),
+        (SCRIPT, "da instância"),
+        ("kubejs/config/common.json", "{}"),
+    ] {
+        let file = server.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (task, seen) = spawn_test(&state, pack, server_request(true));
+    wait_console(&seen, "servidor:console.pronto").await;
+    assert_eq!(server_script_names(&server), ["receitas.js"]);
+    assert_eq!(std::fs::read_to_string(server.join(SCRIPT)).unwrap(), "v1");
+    assert!(!server.join("kubejs/startup_scripts/sub/itens.js").exists());
+    assert!(!server.join("scripts/antigo.zs").exists());
+    assert!(server.join("kubejs/config/common.json").is_file());
+
+    state.tests.stop(pack).await.unwrap();
+    tokio::time::timeout(LIMIT, task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+}
