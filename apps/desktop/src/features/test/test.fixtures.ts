@@ -9,6 +9,7 @@ import type {
   PackId,
   TestSessionSummary,
   TestSessionView,
+  TestWorld,
 } from '../../lib/ipc/bindings';
 
 const NOW = Date.now();
@@ -34,6 +35,11 @@ export function makeSession(overrides: Partial<TestSessionSummary> = {}): TestSe
     server: null,
     ...overrides,
   };
+}
+
+/** Um mundo de teste, do jogo (padrão) ou do teste com servidor. */
+export function makeTestWorld(name: string, origin: TestWorld['origin'] = 'game'): TestWorld {
+  return { name, origin };
 }
 
 export function gameLine(text: string, overrides: Partial<ConsoleLine> = {}): ConsoleLine {

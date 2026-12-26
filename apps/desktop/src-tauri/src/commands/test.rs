@@ -24,6 +24,7 @@ use tauri_specta::Event as _;
 use warden_core::PackId;
 use warden_instance::InstanceDirs;
 
+use crate::commands::pack_meta::{saves_dir, server_dir, server_worlds, subdirs};
 use crate::error::{AppError, AppErrorCode};
 use crate::events::{GameState, OperationEvent};
 use crate::state::AppState;
@@ -247,21 +248,45 @@ pub(crate) fn instance_reveal_folder(
         .map_err(|error| AppError::internal(format!("abrir a pasta da instância: {error}")))
 }
 
-/// Os mundos de teste da instância (pastas de `saves/`), em ordem alfabética.
+/// De onde veio um mundo de teste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum TestWorldOrigin {
+    /// Criado no jogo: uma pasta de `minecraft/saves/`.
+    Game,
+    /// Criado no teste com servidor: uma pasta com `level.dat` em `server/`.
+    Server,
+}
+
+/// Um mundo da instância de teste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TestWorld {
+    /// O nome da pasta; no servidor, pode ser um caminho (`mundos/um`).
+    pub(crate) name: String,
+    /// De onde ele veio.
+    pub(crate) origin: TestWorldOrigin,
+}
+
+/// Os mundos de teste da instância: os do jogo e depois o do teste com servidor, cada grupo em
+/// ordem alfabética.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instance_worlds_list(
     state: State<'_, AppState>,
     pack_id: PackId,
-) -> Result<Vec<String>, AppError> {
-    let saves = InstanceDirs::for_pack(&state.paths, pack_id)
-        .game_dir
-        .join("saves");
-    blocking(move || Ok(worlds(&saves))).await
+) -> Result<Vec<TestWorld>, AppError> {
+    let instance = state.paths.instance_dir(pack_id);
+    blocking(move || {
+        let found = worlds(&instance)?;
+        Ok(found.into_iter().map(|(world, _)| world).collect())
+    })
+    .await
 }
 
-/// "Apagar mundos de teste…" (decisão D6): apaga as pastas de `saves/`. Recusado com o jogo
-/// do pack aberto (`app.GAME_ALREADY_RUNNING`). Devolve quantos mundos apagou.
+/// "Apagar mundos de teste…" (decisão D6): apaga os mundos que o `instance_worlds_list` mostra.
+/// Recusado com o jogo ou o servidor local do pack aberto (`app.GAME_ALREADY_RUNNING`). Devolve
+/// quantos mundos apagou.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instance_delete_worlds(
@@ -277,31 +302,53 @@ pub(crate) async fn delete_worlds_impl(state: &AppState, pack_id: PackId) -> Res
     state.tests.ensure_closed(pack_id)?;
     let _lock = state.locks.write(pack_id).await;
     state.tests.ensure_closed(pack_id)?;
-    let saves = InstanceDirs::for_pack(&state.paths, pack_id)
-        .game_dir
-        .join("saves");
-    blocking(move || delete_worlds(&saves)).await
+    let instance = state.paths.instance_dir(pack_id);
+    blocking(move || delete_worlds(&instance)).await
 }
 
-fn worlds(saves: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(saves) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+/// Os mundos de teste, com a pasta de cada um.
+fn worlds(instance: &Path) -> Result<Vec<(TestWorld, PathBuf)>, AppError> {
+    let read_error =
+        |error: std::io::Error| AppError::internal(format!("ler os mundos de teste: {error}"));
+    let saves = saves_dir(instance);
+    let in_game = subdirs(&saves).map_err(read_error)?;
+    let in_server = server_worlds(instance).map_err(read_error)?;
+    let mut found = named_worlds(&saves, in_game, TestWorldOrigin::Game);
+    found.extend(named_worlds(
+        &server_dir(instance),
+        in_server,
+        TestWorldOrigin::Server,
+    ));
+    Ok(found)
+}
+
+/// As pastas de mundo de `base`, com o caminho a partir dela como nome, em ordem alfabética.
+fn named_worlds(
+    base: &Path,
+    dirs: Vec<PathBuf>,
+    origin: TestWorldOrigin,
+) -> Vec<(TestWorld, PathBuf)> {
+    let mut found: Vec<(TestWorld, PathBuf)> = dirs
+        .into_iter()
+        .map(|dir| {
+            let relative = dir.strip_prefix(base).unwrap_or(&dir);
+            let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+            let name = parts.join("/");
+            (TestWorld { name, origin }, dir)
+        })
         .collect();
-    names.sort();
-    names
+    found.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
+    found
 }
 
-fn delete_worlds(saves: &Path) -> Result<u32, AppError> {
+/// Apaga só as pastas dos mundos. O `state/server/` fica: ele guarda o que a cópia do pack pôs em
+/// `server/`, e sem ele um mod que saísse do pack continuaria lá.
+fn delete_worlds(instance: &Path) -> Result<u32, AppError> {
     let mut removed = 0u32;
-    for name in worlds(saves) {
-        let path = saves.join(&name);
-        std::fs::remove_dir_all(&path)
-            .map_err(|error| AppError::internal(format!("apagar o mundo {name}: {error}")))?;
+    for (world, dir) in worlds(instance)? {
+        std::fs::remove_dir_all(&dir).map_err(|error| {
+            AppError::internal(format!("apagar o mundo {}: {error}", world.name))
+        })?;
         removed += 1;
     }
     tracing::info!(removed, "mundos de teste apagados");
@@ -344,6 +391,27 @@ mod tests {
     use crate::events::{GamePhase, GameState};
     use crate::state::tests::test_state;
 
+    /// Os mundos da instância, como a tela os recebe.
+    fn listed(instance: &Path) -> Vec<(String, TestWorldOrigin)> {
+        worlds(instance)
+            .unwrap()
+            .into_iter()
+            .map(|(world, _)| (world.name, world.origin))
+            .collect()
+    }
+
+    fn game_world(name: &str) -> (String, TestWorldOrigin) {
+        (name.to_owned(), TestWorldOrigin::Game)
+    }
+
+    fn write(root: &Path, files: &[&str]) {
+        for file in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+    }
+
     /// Um teste que começou enquanto a remoção esperava a trava do pack usa os mundos: a remoção
     /// confere de novo e recusa. Uma escrita em curso (recriar a instância, por exemplo) também
     /// segura a remoção.
@@ -352,10 +420,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
         let pack = PackId::new();
-        let saves = InstanceDirs::for_pack(&state.paths, pack)
-            .game_dir
-            .join("saves");
-        std::fs::create_dir_all(saves.join("Mundo A")).unwrap();
+        let instance = state.paths.instance_dir(pack);
+        std::fs::create_dir_all(saves_dir(&instance).join("Mundo A")).unwrap();
 
         let copying = state.locks.read(pack).await;
         let mut delete = Box::pin(delete_worlds_impl(&state, pack));
@@ -375,24 +441,71 @@ mod tests {
         drop(copying);
         let error = delete.await.unwrap_err();
         assert_eq!(error.code, ErrorCode::App(AppErrorCode::GameAlreadyRunning));
-        assert_eq!(worlds(&saves), ["Mundo A"]);
+        assert_eq!(listed(&instance), [game_world("Mundo A")]);
 
         drop(playing);
         assert_eq!(delete_worlds_impl(&state, pack).await.unwrap(), 1);
-        assert!(worlds(&saves).is_empty());
+        assert!(listed(&instance).is_empty());
     }
 
     #[test]
     fn mundos_de_teste_listados_e_apagados() {
         let dir = tempfile::tempdir().unwrap();
-        let saves = dir.path().join("saves");
-        assert!(worlds(&saves).is_empty());
+        let instance = dir.path().join("instancia");
+        let saves = saves_dir(&instance);
+        assert!(listed(&instance).is_empty());
         std::fs::create_dir_all(saves.join("Mundo B").join("region")).unwrap();
         std::fs::create_dir_all(saves.join("Mundo A")).unwrap();
         std::fs::write(saves.join("solto.txt"), "x").unwrap();
-        assert_eq!(worlds(&saves), vec!["Mundo A", "Mundo B"]);
-        assert_eq!(delete_worlds(&saves).unwrap(), 2);
-        assert!(worlds(&saves).is_empty());
+        assert_eq!(
+            listed(&instance),
+            [game_world("Mundo A"), game_world("Mundo B")]
+        );
+        assert_eq!(delete_worlds(&instance).unwrap(), 2);
+        assert!(listed(&instance).is_empty());
         assert!(saves.join("solto.txt").exists(), "só pastas de mundo");
+    }
+
+    /// O mundo do teste com servidor entra na lista, com a origem dele, e sai junto. O resto do
+    /// servidor fica: a pasta com os mods e o `manifest.json` da cópia, que descreve o que há nela.
+    #[tokio::test]
+    async fn mundo_do_teste_com_servidor_listado_e_apagado() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let pack = PackId::new();
+        let instance = state.paths.instance_dir(pack);
+        write(
+            &instance,
+            &[
+                "minecraft/saves/world/level.dat",
+                "server/world/level.dat",
+                "server/world/region/r.0.0.mca",
+                "server/mundos/um/level.dat",
+                "server/mods/jei.jar",
+                "server/server.properties",
+                "state/server/manifest.json",
+            ],
+        );
+        let server_world = |name: &str| (name.to_owned(), TestWorldOrigin::Server);
+        assert_eq!(
+            listed(&instance),
+            [
+                game_world("world"),
+                server_world("mundos/um"),
+                server_world("world")
+            ]
+        );
+
+        assert_eq!(delete_worlds_impl(&state, pack).await.unwrap(), 3);
+        assert!(listed(&instance).is_empty());
+        assert!(!instance.join("server/world").exists());
+        assert!(!instance.join("server/mundos/um").exists());
+        for kept in [
+            "server/mods/jei.jar",
+            "server/server.properties",
+            "state/server/manifest.json",
+        ] {
+            assert!(instance.join(kept).is_file(), "{kept} foi apagado");
+        }
     }
 }

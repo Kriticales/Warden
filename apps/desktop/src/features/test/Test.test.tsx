@@ -36,6 +36,7 @@ import {
   makeGame,
   makeSession,
   makeSessionView,
+  makeTestWorld,
   sendOnChannel,
   wardenLine,
 } from './test.fixtures';
@@ -409,7 +410,7 @@ describe('menu ▾ e instância de teste', () => {
       handlers: {
         pack_test_settings_get: () =>
           makeTestSettingsView({ instanceExists: true, hasWorlds: true }),
-        instance_worlds_list: () => ['Mundo de teste', 'Outro mundo'],
+        instance_worlds_list: () => [makeTestWorld('Mundo de teste'), makeTestWorld('Outro mundo')],
         instance_delete_worlds: () => 2,
       },
     });
@@ -729,5 +730,44 @@ describe('fechar o Warden durante uma gravação (CA-T13-17, interface)', () => 
     held.mockReturnValue(false);
     await phase('writing');
     await screen.findByRole('alertdialog', { name: texts.writing });
+  });
+});
+
+describe('"Apagar mundos de teste…" com o mundo do teste com servidor', () => {
+  async function openDeleteWorlds(handlers: Record<string, Handler>) {
+    const { backend, url } = editorBackend({
+      handlers: {
+        pack_test_settings_get: () =>
+          makeTestSettingsView({ instanceExists: true, hasWorlds: true }),
+        ...handlers,
+      },
+    });
+    await openPack(url);
+    const user = userEvent.setup();
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Apagar mundos de teste/ }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apagar mundos de teste?' });
+    return { backend, dialog };
+  }
+
+  it('lista os dois mundos e diz qual é do servidor, mesmo com nomes iguais', async () => {
+    const { dialog } = await openDeleteWorlds({
+      instance_worlds_list: () => [makeTestWorld('world'), makeTestWorld('world', 'server')],
+    });
+    const items = await within(dialog).findAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'world',
+      'world (do teste com servidor)',
+    ]);
+    expect(within(dialog).getByRole('button', { name: 'Apagar 2 mundos' })).toBeDefined();
+    expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('se a lista não pôde ser lida, mostra o erro em vez de dizer que não há mundos', async () => {
+    const { dialog } = await openDeleteWorlds({
+      instance_worlds_list: () => ipcError(makeAppError()),
+    });
+    expect(await within(dialog).findByText('Detalhes técnicos')).toBeDefined();
+    expect(dialog.textContent).not.toContain('A instância de teste não tem mundos.');
   });
 });
