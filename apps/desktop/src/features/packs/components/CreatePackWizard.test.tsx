@@ -161,6 +161,32 @@ describe('Criar pack (T03)', () => {
     expect(backend.callsOf('pack_create')).toHaveLength(0);
   });
 
+  it('pasta de um pack que já está na lista é recusada na etapa 1, dizendo de qual', async () => {
+    const user = userEvent.setup();
+    const backend = wizardBackend({
+      pack_create_check: () =>
+        ipcError(
+          makeAppError(
+            { domain: 'project', code: 'ALREADY_REGISTERED' },
+            { params: { path: `${PACKS_DIR}/vale-sereno`, name: 'Vale Antigo' } },
+          ),
+        ),
+    });
+    renderWizard();
+    await fillName(user);
+    expect(
+      await screen.findByText(
+        'Esta pasta já é do pack “Vale Antigo”, que está em Meus packs. Escolha outra pasta ou remova esse pack da lista.',
+      ),
+    ).toBeDefined();
+    const folder = screen.getByRole('textbox', { name: 'Pasta' });
+    expect(folder.getAttribute('aria-invalid')).toBe('true');
+    expect((folder as HTMLInputElement).value).toBe(`${PACKS_DIR}/vale-sereno`);
+    await next(user);
+    expect(screen.getByRole('textbox', { name: 'Nome do pack' })).toBeDefined();
+    expect(backend.callsOf('pack_create')).toHaveLength(0);
+  });
+
   it('cria um pack Forge 1.20.1 com as versões do catálogo e abre o pack', async () => {
     const user = userEvent.setup();
     const backend = wizardBackend();

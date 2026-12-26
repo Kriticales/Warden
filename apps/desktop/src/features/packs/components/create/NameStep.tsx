@@ -16,7 +16,7 @@ import { showToast } from '../../../../components/ui/toast';
 import { appErrorMessage, toAppError } from '../../../../lib/ipc/errors';
 import { commandError } from '../../../../lib/ipc/query';
 import { createCheckQuery, useChooseFolder, useCreateDefaults } from '../../api';
-import { checkProblem, type CheckProblem, type Draft } from './draft';
+import { checkProblem, checkProblemText, type CheckProblem, type Draft } from './draft';
 
 /** Espera entre digitar e conferir a pasta. */
 export const CHECK_DELAY_MS = 250;
@@ -83,7 +83,7 @@ export function NameStep({ draft, onChange, submitError }: NameStepProps) {
         id={ids.name}
         label={t('criar.nome.rotulo')}
         hint={t('criar.nome.dica')}
-        error={problem?.field === 'name' ? t(`criar.${problem.key}`) : null}
+        error={problem?.field === 'name' ? checkProblemText(t, problem) : null}
       >
         {(describedBy, invalid) => (
           <input
@@ -152,7 +152,7 @@ export function NameStep({ draft, onChange, submitError }: NameStepProps) {
         id={ids.path}
         label={t('criar.pasta.rotulo')}
         hint={t('criar.pasta.dica')}
-        error={problem?.field === 'path' ? t(`criar.${problem.key}`) : null}
+        error={problem?.field === 'path' ? checkProblemText(t, problem) : null}
       >
         {(describedBy, invalid) => (
           <>

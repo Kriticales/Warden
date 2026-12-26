@@ -161,6 +161,8 @@ export const packs = {
       escolher: 'Escolher…',
       dica: 'Criada agora, vazia. O Warden não grava nada fora dela.',
       cheia: 'Esta pasta já tem arquivos. Escolha uma pasta vazia ou mude o nome do pack.',
+      registrada:
+        'Esta pasta já é do pack “{{pack}}”, que está em Meus packs. Escolha outra pasta ou remova esse pack da lista.',
       relativa: 'Use o caminho completo da pasta (por exemplo, C:\\Packs\\meu-pack).',
       padrao: 'Usar a pasta padrão',
     },

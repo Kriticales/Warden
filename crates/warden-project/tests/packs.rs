@@ -83,6 +83,41 @@ fn destino_nao_vazio_e_recusado_antes_de_escrever() {
     assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
 }
 
+/// A pasta de um pack da lista foi apagada pelo Explorer: criar outro pack nela é recusado
+/// antes de montar qualquer coisa, dizendo de que pack ela é.
+#[tokio::test]
+async fn caminho_de_um_pack_da_lista_e_recusado_antes_de_escrever() {
+    let temp = tempfile::tempdir().unwrap();
+    // O packwiz não chega a ser chamado.
+    let (registry, cli) = services(temp.path(), PathBuf::from("nao-usado"));
+    let mut wanted = request(temp.path(), "1.20.1", None, None);
+    let path = temp.path().join("packs/vale");
+    wanted.destination = Some(path.clone());
+    registry
+        .insert(PackRecord {
+            id: PackId::new(),
+            name: "Vale".into(),
+            path: path.clone(),
+            last_test: None,
+            extra: BTreeMap::new(),
+        })
+        .unwrap();
+    let error = create(
+        &wanted,
+        temp.path(),
+        &registry,
+        &cli,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, Code::AlreadyRegistered, "{error}");
+    assert_eq!(error.params["name"], "Vale");
+    assert_eq!(error.params["path"], path.display().to_string());
+    assert!(!temp.path().join("packs").exists());
+    assert_eq!(registry.records().len(), 1);
+}
+
 #[tokio::test]
 async fn cria_variantes_e_refresh_nao_muda_bytes() {
     let Some(binary) = binary() else { return };

@@ -288,6 +288,28 @@ describe('Importar modpack (T24)', () => {
     );
   });
 
+  it('pasta de um pack que já está na lista: o erro aparece no campo, dizendo de qual', async () => {
+    importBackend({
+      pack_create_check: () =>
+        ipcError(
+          makeAppError(
+            { domain: 'project', code: 'ALREADY_REGISTERED' },
+            { params: { path: 'D:/Warden/packs/create', name: 'Create antigo' } },
+          ),
+        ),
+    });
+    renderApp(route());
+    expect(
+      await screen.findByText(
+        'Esta pasta já é do pack “Create antigo”, que está em Meus packs. Escolha outra pasta ou remova esse pack da lista.',
+      ),
+    ).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Importar como pack novo' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+  });
+
   it('Cancelar volta para Meus packs e esquece o plano', async () => {
     const user = userEvent.setup();
     const backend = importBackend();

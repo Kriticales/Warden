@@ -139,6 +139,7 @@ pub async fn create(
     cancel: &CancellationToken,
 ) -> Result<CreatedPack> {
     let path = validate(request, default_dir)?;
+    registry.ensure_path_free(&path)?;
     let parent = path
         .parent()
         .ok_or_else(|| Error::new(Code::InvalidInput, "destino sem pasta pai"))?;

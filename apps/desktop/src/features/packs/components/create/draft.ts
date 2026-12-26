@@ -1,6 +1,8 @@
 /**
  * O rascunho do assistente Criar pack e a leitura dos erros da etapa "Nome e pasta".
  */
+import type { TFunction } from 'i18next';
+
 import type { AppError, Loader } from '../../../../lib/ipc/bindings';
 import type { InitialChoice } from '../../create/initial-mods/model';
 
@@ -24,7 +26,9 @@ export interface Draft {
 /** O que há de errado no nome ou na pasta, com a chave do texto em `packs.criar`. */
 export type CheckProblem =
   | { field: 'name'; key: 'nome.vazio' | 'nome.longo' | 'nome.invalido' }
-  | { field: 'path'; key: 'pasta.cheia' | 'pasta.relativa' };
+  | { field: 'path'; key: 'pasta.cheia' | 'pasta.relativa' }
+  /** `pack`: o pack de Meus packs que usa (ou usava) a pasta. */
+  | { field: 'path'; key: 'pasta.registrada'; pack: string };
 
 /**
  * Lê o erro de `pack_create_check` (ou de `pack_create`) como um problema de campo. Outros
@@ -35,6 +39,9 @@ export function checkProblem(error: AppError | null, name = ''): CheckProblem | 
   if (error.code.code === 'DESTINATION_NOT_EMPTY') {
     return { field: 'path', key: 'pasta.cheia' };
   }
+  if (error.code.code === 'ALREADY_REGISTERED' && error.params.name !== undefined) {
+    return { field: 'path', key: 'pasta.registrada', pack: error.params.name };
+  }
   if (error.code.code !== 'INVALID_INPUT') return null;
   if (error.params.field === 'path') return { field: 'path', key: 'pasta.relativa' };
   if (error.params.field !== 'name') return null;
@@ -43,6 +50,13 @@ export function checkProblem(error: AppError | null, name = ''): CheckProblem | 
   // Conta caracteres como o Rust (`chars().count()`), não unidades UTF-16.
   if (Array.from(trimmed).length > 64) return { field: 'name', key: 'nome.longo' };
   return { field: 'name', key: 'nome.invalido' };
+}
+
+/** O texto do problema, para o campo a que ele pertence. */
+export function checkProblemText(t: TFunction<'packs'>, problem: CheckProblem): string {
+  return problem.key === 'pasta.registrada'
+    ? t('criar.pasta.registrada', { pack: problem.pack })
+    : t(`criar.${problem.key}`);
 }
 
 /**

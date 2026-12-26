@@ -33,7 +33,7 @@ use warden_secrets::SecretKind;
 
 use crate::commands::add_curseforge::link_packwiz;
 use crate::commands::inventory::{self, pack_root};
-use crate::commands::packs::create_defaults;
+use crate::commands::packs::{create_defaults, new_pack_destination};
 use crate::error::AppError;
 use crate::operations::OperationKind;
 use crate::settings::TestMemory;
@@ -248,13 +248,8 @@ pub(crate) async fn import_apply(
     request: ImportApply,
 ) -> Result<ImportResult, AppError> {
     let plan = lookup(&token)?;
-    let packs_dir = create_defaults(&state).packs_dir;
-    let destination = warden_project::create::resolve_destination(
-        &request.name,
-        request.destination.as_deref(),
-        &packs_dir,
-    )
-    .map_err(|error| AppError::from_domain(&error))?;
+    let destination =
+        new_pack_destination(&state, &request.name, request.destination.as_deref())?;
     let packwiz = inventory::packwiz(&state)?;
     let operation = state.operations.start(APPLY, None, true);
     let cancel = operation.token().clone();

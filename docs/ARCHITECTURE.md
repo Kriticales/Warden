@@ -988,6 +988,7 @@ Só as conferências das escolhas e a cópia do pack precisam da trava dele (`st
 - **Mod desligado na instância** (Prism/MultiMC e app da CurseForge): referência cujo arquivo só existe no disco como `<arquivo>.disabled` entra com `[option] optional = true` e `default = false`, marcada para revisão (`optionalDisabled`). Com o arquivo de nome normal ao lado, o mod estava ligado; sem nenhum dos dois, a referência entra como está nos metadados.
 - **Higiene obrigatória** antes de gravar: a verificação da §6.4 e a lista de ignorados da captura (§8.4) removem `.mixin.out/`, `xmcl.json`, `mods/.connector/`, logs, caches e mundos; o resultado lista o que foi convertido, o que ficou como arquivo local, o que precisa de revisão e o que não entrou.
 - Criação do pack pela mesma rotina do T03 (git, arquivos de controle, `.warden/`), seguida de `packwiz refresh` e `check_conformance`. O último passo é o de criar pack: `warden_project::create::publish` move a pasta montada para o lugar final, com as novas tentativas da §15, e registra; se um dos dois falhar, desfaz.
+- Pasta de um pack que já está na lista, mesmo apagada do disco, é recusada antes de gravar, na conferência e ao confirmar, em Criar pack e na importação: `project` `ALREADY_REGISTERED`, com `path` e `name` (o pack da lista).
 
 ### 12.3 Instância pronta para o Prism (P1; ADR-0050)
 

@@ -749,7 +749,8 @@ export const commands = {
 	packCreateDefaults: () => __TAURI_INVOKE<CreateDefaults>("pack_create_defaults"),
 	/**
 	 *  Etapa "Nome e pasta": confere o nome e devolve a pasta final, recusando pasta com arquivos
-	 *  antes de qualquer escrita (CA-T03-04). `destination` vazio = `<pasta dos packs>/<nome>`.
+	 *  ou de um pack que já está na lista, antes de qualquer escrita (CA-T03-04). `destination`
+	 *  vazio = `<pasta dos packs>/<nome>`.
 	 */
 	packCreateCheck: (name: string, destination: string | null) => typedError<string, AppError>(__TAURI_INVOKE("pack_create_check", { name, destination })),
 	/**  Cria um pack vazio com versões confirmadas pelo catálogo e ponto inicial no histórico. */

@@ -111,7 +111,8 @@ pub(crate) fn create_defaults(state: &AppState) -> CreateDefaults {
 }
 
 /// Etapa "Nome e pasta": confere o nome e devolve a pasta final, recusando pasta com arquivos
-/// antes de qualquer escrita (CA-T03-04). `destination` vazio = `<pasta dos packs>/<nome>`.
+/// ou de um pack que já está na lista, antes de qualquer escrita (CA-T03-04). `destination`
+/// vazio = `<pasta dos packs>/<nome>`.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn pack_create_check(
@@ -119,9 +120,21 @@ pub(crate) fn pack_create_check(
     name: String,
     destination: Option<PathBuf>,
 ) -> Result<PathBuf, AppError> {
-    let defaults = create_defaults(&state);
-    warden_project::create::resolve_destination(&name, destination.as_deref(), &defaults.packs_dir)
-        .map_err(domain)
+    new_pack_destination(&state, &name, destination.as_deref())
+}
+
+/// A pasta final de um pack novo (criado ou importado): `destination`, ou
+/// `<pasta dos packs>/<nome>`. Recusa a de um pack que já está na lista.
+pub(crate) fn new_pack_destination(
+    state: &AppState,
+    name: &str,
+    destination: Option<&Path>,
+) -> Result<PathBuf, AppError> {
+    let packs_dir = create_defaults(state).packs_dir;
+    let path = warden_project::create::resolve_destination(name, destination, &packs_dir)
+        .map_err(domain)?;
+    state.packs.ensure_path_free(&path).map_err(domain)?;
+    Ok(path)
 }
 
 /// Cria um pack vazio com versões confirmadas pelo catálogo e ponto inicial no histórico.
@@ -139,7 +152,8 @@ pub(crate) async fn pack_create(
         .packs_dir
         .as_deref()
         .unwrap_or(state.paths.default_packs_dir());
-    warden_project::create::validate(&request, default_dir).map_err(domain)?;
+    let path = warden_project::create::validate(&request, default_dir).map_err(domain)?;
+    state.packs.ensure_path_free(&path).map_err(domain)?;
     let minecraft = state
         .catalog
         .minecraft_versions(Refresh::IfStale, None)
@@ -464,8 +478,7 @@ mod tests {
         let state = test_state(dir.path());
         let packs_dir = create_defaults(&state).packs_dir;
         let check = |name: &str, destination: Option<PathBuf>| {
-            warden_project::create::resolve_destination(name, destination.as_deref(), &packs_dir)
-                .map_err(domain)
+            new_pack_destination(&state, name, destination.as_deref())
         };
         assert_eq!(
             check("Vale Sereno", None).unwrap(),
@@ -498,6 +511,21 @@ mod tests {
         let empty_dir = dir.path().join("vazia");
         fs::create_dir_all(&empty_dir).unwrap();
         assert_eq!(check("Vale", Some(empty_dir.clone())).unwrap(), empty_dir);
+
+        // A pasta de um pack da lista, apagada por fora, não serve: o problema aparece aqui, e
+        // não no fim da criação ou da importação.
+        let registered = packs_dir.join("vale");
+        state
+            .packs
+            .insert(record(registered.clone(), "Vale Antigo"))
+            .unwrap();
+        let taken = check("Vale", None).unwrap_err();
+        assert_eq!(
+            taken.code,
+            ErrorCode::Project(ProjectErrorCode::AlreadyRegistered)
+        );
+        assert_eq!(taken.params["name"], "Vale Antigo");
+        assert_eq!(taken.params["path"], registered.display().to_string());
     }
 
     #[test]

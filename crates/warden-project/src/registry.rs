@@ -136,18 +136,30 @@ impl Registry {
             .ok_or_else(|| Error::new(Code::PackNotFound, id.to_string()))
     }
 
+    /// Recusa a pasta de um pack que já está na lista, mesmo que ela não exista mais no disco.
+    /// Para conferir antes do trabalho de criar ou importar; o [`Self::insert`] recusa de novo.
+    ///
+    /// Erro: [`Code::AlreadyRegistered`], com os parâmetros `path` e `name` (o pack da lista).
+    pub fn ensure_path_free(&self, path: &Path) -> Result<()> {
+        match self
+            .records()
+            .iter()
+            .find(|record| same_path(&record.path, path))
+        {
+            Some(record) => Err(already_registered(record, path)),
+            None => Ok(()),
+        }
+    }
+
     /// Registra um pack sem substituir outro ID ou caminho.
     pub fn insert(&self, record: PackRecord) -> Result<()> {
         let mut data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
-        if data
+        if let Some(existing) = data
             .packs
             .iter()
-            .any(|p| p.id == record.id || same_path(&p.path, &record.path))
+            .find(|p| p.id == record.id || same_path(&p.path, &record.path))
         {
-            return Err(Error::new(
-                Code::AlreadyRegistered,
-                record.path.display().to_string(),
-            ));
+            return Err(already_registered(existing, &record.path));
         }
         let mut updated = data.clone();
         updated.packs.push(record);
@@ -290,11 +302,28 @@ impl Registry {
     }
 }
 
+fn already_registered(existing: &PackRecord, path: &Path) -> Error {
+    let path = path.display().to_string();
+    Error::new(Code::AlreadyRegistered, path.clone())
+        .param("path", path)
+        .param("name", &existing.name)
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+        _ => same_text(a, b, cfg!(windows)),
     }
+}
+
+/// Compara os caminhos escritos, quando um deles não está no disco para o sistema resolver. No
+/// Windows, maiúsculas e minúsculas dão na mesma pasta.
+fn same_text(a: &Path, b: &Path, ignore_case: bool) -> bool {
+    if !ignore_case {
+        return a == b;
+    }
+    let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    folded(a) == folded(b)
 }
 
 /// Linha de um pack que não deu para ler.
@@ -396,6 +425,29 @@ mod tests {
             })
             .unwrap();
         (registry, id)
+    }
+
+    #[test]
+    fn pasta_de_pack_da_lista_nao_esta_livre_mesmo_apagada() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry_with_pack(dir.path());
+        let taken = dir.path().join("pack");
+        assert!(!taken.exists());
+        let error = registry.ensure_path_free(&taken).unwrap_err();
+        assert_eq!(error.code, Code::AlreadyRegistered);
+        assert_eq!(error.params["name"], "Antigo");
+        assert_eq!(error.params["path"], taken.display().to_string());
+        registry
+            .ensure_path_free(&dir.path().join("outro"))
+            .unwrap();
+    }
+
+    #[test]
+    fn caminhos_escritos_ignoram_maiusculas_so_quando_o_sistema_ignora() {
+        let (a, b) = (Path::new("/Packs/Ação"), Path::new("/packs/ação/"));
+        assert!(same_text(a, b, true));
+        assert!(!same_text(a, b, false));
+        assert!(!same_text(a, Path::new("/packs/outro"), true));
     }
 
     #[test]

@@ -23,7 +23,7 @@ import { showToast } from '../../../components/ui/toast';
 import type { ImportAnalysis, ImportSummary } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { createCheckQuery, useChooseFolder } from '../api';
-import { checkProblem } from '../components/create/draft';
+import { checkProblem, checkProblemText } from '../components/create/draft';
 import { useOpenOrImport } from '../hooks/useOpenOrImport';
 import { loaderName } from '../lib/pack-list';
 import {
@@ -396,8 +396,8 @@ function Destination({
   const { t: tp } = useTranslation('packs');
   const ids = { name: useId(), path: useId() };
   const choose = useChooseFolder();
-  const nameError = problem?.field === 'name' ? tp(`criar.${problem.key}`) : null;
-  const pathError = problem?.field === 'path' ? tp(`criar.${problem.key}`) : null;
+  const nameError = problem?.field === 'name' ? checkProblemText(tp, problem) : null;
+  const pathError = problem?.field === 'path' ? checkProblemText(tp, problem) : null;
   return (
     <section className="panel stack-3" aria-labelledby="import-destino">
       <h2 className="panel__title panel__title--sans" id="import-destino">
