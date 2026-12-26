@@ -71,7 +71,8 @@ use crate::blocked::BlockedFile;
 use warden_core::{remove_file_with_retry, rename_with_retry};
 
 use crate::downloads::{
-    DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_hashing, hash_file, remove_if_exists,
+    CheckedCopy, DownloadCache, Fetched, FileOrigin, STALE_PART_AGE, copy_checking, hash_file,
+    remove_if_exists,
 };
 use crate::error::{Error, FailedItem, FailureReason, Result};
 use crate::manifest::{EntryOrigin, Manifest, ManifestEntry, ModrinthIds, PackSource, modified_ns};
@@ -1787,11 +1788,8 @@ fn install_file(
     let temp = PathBuf::from(temp);
     // De antes da cópia: uma edição no meio dela é vista na próxima materialização.
     let source_metadata = fs::metadata(source).map_err(|e| Error::io("ler", source, e))?;
-    let (_, hashes) = copy_hashing(source, &temp, Some(cancel))?;
-    let matches = item
-        .expected
-        .as_ref()
-        .is_none_or(|expected| matches_hash(expected, &hashes));
+    let CheckedCopy { sha256, matches } =
+        copy_checking(source, &temp, item.expected.as_ref(), cancel)?;
     let pack_source = match (&item.source, matches) {
         (ItemSource::Pack { .. }, _) => Some(PackSource {
             size: source_metadata.len(),
@@ -1816,12 +1814,7 @@ fn install_file(
         return Err(Error::io("renomear para", destination, error));
     }
     let metadata = fs::metadata(&destination).map_err(|e| Error::io("ler", &destination, e))?;
-    Ok(manifest_entry_for(
-        item,
-        hashes.sha256,
-        &metadata,
-        pack_source,
-    ))
+    Ok(manifest_entry_for(item, sha256, &metadata, pack_source))
 }
 
 fn check_cancel(cancel: &CancellationToken) -> Result<()> {
@@ -2089,6 +2082,47 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(matches!(error, Error::Internal(_)), "{error:?}");
+        }
+    }
+
+    /// instance-9: a cópia só relê o arquivo gravado quando o hash esperado é o murmur2, e
+    /// continua conferindo todos os formatos.
+    #[test]
+    fn copia_so_rele_o_arquivo_para_o_murmur2() {
+        use crate::downloads::COPIES_REREAD;
+
+        let root = crate::test_support::temp_dir();
+        let game_dir = root.path().join("minecraft");
+        let cancel = CancellationToken::new();
+        let contents = "conteudo de um jar\n";
+        let sha256 = warden_packwiz::hash::hash_bytes(HashFormat::Sha256, contents.as_bytes());
+        let mut item = pack_item(root.path(), "mods/a.jar", contents);
+        let ItemSource::Pack { file } = item.source.clone() else {
+            unreachable!()
+        };
+        let formats = HashFormat::ALL.into_iter().map(Some).chain([None]);
+        for format in formats {
+            let hash = |data: &str| {
+                format.map(|format| {
+                    let value = warden_packwiz::hash::hash_bytes(format, data.as_bytes());
+                    ExpectedHash::new(format, value)
+                })
+            };
+            COPIES_REREAD.set(0);
+            item.expected = hash(contents);
+            let entry = install_file(&game_dir, &item, &file, &cancel).unwrap();
+            assert_eq!(entry.sha256, sha256, "{format:?}");
+            assert_eq!(
+                entry.pack_source.map(|source| source.stale_index),
+                Some(false)
+            );
+            let rereads = usize::from(format == Some(HashFormat::Murmur2));
+            assert_eq!(COPIES_REREAD.get(), rereads, "{format:?}");
+
+            item.expected = hash("outro conteudo");
+            let entry = install_file(&game_dir, &item, &file, &cancel).unwrap();
+            let stale = entry.pack_source.map(|source| source.stale_index);
+            assert_eq!(stale, Some(format.is_some()), "{format:?}");
         }
     }
 }
