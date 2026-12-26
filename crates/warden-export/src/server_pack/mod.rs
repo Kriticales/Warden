@@ -324,6 +324,16 @@ impl PackPlan {
         out
     }
 
+    /// Os itens que os mods dentro do zip levam: os do lado servidor, menos os que o
+    /// `server-overrides/` troca (quem vai é o arquivo da pasta).
+    fn embedded_refs(&self) -> Vec<&RefItem> {
+        let overrides = self.applied_overrides();
+        self.refs
+            .iter()
+            .filter(|r| r.on_server() && !overrides.contains_key(&r.dest))
+            .collect()
+    }
+
     fn analysis(&self) -> ServerPackAnalysis {
         let client_only = self.client_only();
         let link_files = self.link_files();
@@ -334,14 +344,8 @@ impl PackPlan {
             .filter(|p| content::is_third_party_local(p))
             .count();
         let embedded_files = self.embedded_files();
-        let overrides = self.applied_overrides();
         let server_items = self.refs.iter().filter(|r| r.on_server()).count();
-        // O item trocado pelo `server-overrides/` não vai no zip; quem vai é o da pasta.
-        let embedded_items = self
-            .refs
-            .iter()
-            .filter(|r| r.on_server() && !overrides.contains_key(&r.dest))
-            .count();
+        let embedded_items = self.embedded_refs().len();
         let embedded_locals = embedded_files
             .keys()
             .filter(|p| content::is_third_party_local(p))
@@ -366,7 +370,7 @@ impl PackPlan {
                 .files
                 .keys()
                 .any(|p| p.starts_with("kubejs/client_scripts/")),
-            server_overrides: overrides.len(),
+            server_overrides: self.applied_overrides().len(),
             link: ServerPackContents {
                 folders: content::folders(link_files.keys().map(String::as_str)),
                 server_items,
@@ -388,7 +392,7 @@ impl PackPlan {
     }
 }
 
-/// Os mods da CurseForge do lado servidor que não estão no cache e que o autor não deixa
+/// Os mods da CurseForge que iriam dentro do zip, não estão no cache e que o autor não deixa
 /// baixar por apps de terceiros (o download manual da T20 vai abrir antes de gerar). Sem a
 /// chave, não dá para conferir: devolve `Err(true)`.
 async fn manual_downloads(
@@ -397,7 +401,7 @@ async fn manual_downloads(
     cancel: &CancellationToken,
 ) -> Result<std::result::Result<Vec<String>, bool>> {
     let mut pending = Vec::new();
-    for item in plan.refs.iter().filter(|r| r.on_server()) {
+    for item in plan.embedded_refs() {
         let Some((project, file)) = item.curseforge else {
             continue;
         };
@@ -845,7 +849,7 @@ fn link_entries(
 }
 
 /// O zip com mods dentro, sem os scripts: os arquivos do servidor com o `server-overrides/`
-/// aplicado (também por cima de um mod do pack) e os jars materializados.
+/// aplicado (também no lugar de um mod do pack) e os jars materializados.
 fn embedded_entries(
     plan: &PackPlan,
     installed: Vec<InstalledJar>,
@@ -861,11 +865,7 @@ fn embedded_entries(
             },
         );
     }
-    let overrides = plan.applied_overrides();
     for jar in installed {
-        if overrides.contains_key(&jar.dest) {
-            continue;
-        }
         expected.insert(jar.dest.clone(), jar.expected);
         entries.insert(
             jar.dest,
@@ -960,6 +960,9 @@ async fn materialize_server(
         on_modified: OnModified::Overwrite,
         optionals: OptionalSelection::Explicit(choices),
         player_tools: PlayerToolsMode::AsPlayer,
+        // Destinos que a materialização deixa de lado: o que o `server-overrides/` troca vem da
+        // pasta, então não é baixado nem pedido à pessoa.
+        personal: plan.applied_overrides().into_keys().collect(),
         ..MaterializeOptions::default()
     };
     let sink = ModsProgress(progress);

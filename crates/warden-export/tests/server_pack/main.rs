@@ -1064,3 +1064,40 @@ async fn a_montagem_nao_deixa_temporarios() {
     assert_eq!(result.bytes, bytes.len() as u64);
     assert_eq!(result.sha256, hex_of::<Sha256>(&bytes));
 }
+
+/// pb-5: o mod bloqueado que `server-overrides/` troca não vai no zip, então ninguém precisa
+/// baixá-lo: nem a análise o lista (e não pergunta por ele à CurseForge) nem a geração o pede.
+#[tokio::test]
+async fn o_mod_bloqueado_que_server_overrides_troca_nao_pede_download_manual() {
+    let Some(w) = world().await else { return };
+    write(&w.root, "server-overrides/mods/Bloqueado.jar", b"DA PASTA");
+    let cancel = CancellationToken::new();
+    let no_key = Sources {
+        curseforge: None,
+        ..w.sources.clone()
+    };
+    for sources in [&w.sources, &no_key] {
+        let analysis = analyze_server_pack(&w.root, &ExportSource::Current, Some(sources), &cancel)
+            .await
+            .unwrap();
+        assert!(
+            analysis.manual_downloads.is_empty(),
+            "{:?}",
+            analysis.manual_downloads
+        );
+        assert!(!analysis.curseforge_key_missing);
+    }
+
+    // Sem quem faça o download manual: só gera se nada for pedido.
+    let destination = w.temp.join("servidor.zip");
+    let options = options(ServerPackVariant::Embedded, true);
+    let loader = fabric_download();
+    let staging = w.temp.join("staging");
+    let request = embedded_request(&w, &destination, &options, &loader, &staging, None);
+    let result = export_server_pack(&request, &NoProgress, &cancel)
+        .await
+        .unwrap();
+    // Servidor, só servidor, opcional, o jar local e o da pasta.
+    assert_eq!(result.mods, 5);
+    assert_eq!(read_zip(&destination)["mods/bloqueado.jar"], b"DA PASTA");
+}
