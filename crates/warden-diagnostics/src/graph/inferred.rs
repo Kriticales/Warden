@@ -8,8 +8,10 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use warden_core::{CoreError, atomic_write};
 
 use crate::error::{DiagnosticsError, Result};
 
@@ -62,12 +64,12 @@ impl InferredStore {
     /// Lê o arquivo. Arquivo ausente = nenhuma aresta; arquivo ilegível ou com JSON inválido é
     /// erro (o chamador registra e segue sem arestas inferidas).
     pub fn load(path: &Path) -> Result<Self> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(DiagnosticsError::io(path, error)),
         };
-        serde_json::from_str(&text).map_err(|error| {
+        serde_json::from_slice(&bytes).map_err(|error| {
             DiagnosticsError::Internal(format!(
                 "arestas inferidas ilegíveis em {}: {error}",
                 path.display()
@@ -75,17 +77,37 @@ impl InferredStore {
         })
     }
 
-    /// Grava o arquivo por inteiro (escreve num temporário ao lado e troca, para não deixar
-    /// um arquivo pela metade).
+    /// [`InferredStore::load`] para quem vai gravar em seguida. O arquivo com JSON inválido é
+    /// guardado ao lado, com outro nome, e as arestas recomeçam. Falha de disco é erro: gravar
+    /// por cima perderia as arestas que não puderam ser lidas.
+    pub fn load_to_update(path: &Path) -> Result<Self> {
+        match Self::load(path) {
+            Err(DiagnosticsError::Internal(_)) => {
+                let stamp = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_secs());
+                let mut name = path.file_name().unwrap_or_default().to_os_string();
+                name.push(format!(".corrompido-{stamp}"));
+                fs::rename(path, path.with_file_name(name))
+                    .map_err(|error| DiagnosticsError::io(path, error))?;
+                tracing::warn!("arestas inferidas ilegíveis; arquivo guardado com outro nome");
+                Ok(Self::default())
+            }
+            loaded => loaded,
+        }
+    }
+
+    /// Grava o arquivo por inteiro, sem deixar um pela metade ([`atomic_write`]).
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| DiagnosticsError::io(parent, error))?;
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|error| DiagnosticsError::Internal(error.to_string()))?;
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, text).map_err(|error| DiagnosticsError::io(&temp, error))?;
-        fs::rename(&temp, path).map_err(|error| DiagnosticsError::io(path, error))
+        atomic_write(path, text.as_bytes()).map_err(|error| match error {
+            CoreError::Io { path, source, .. } => DiagnosticsError::io(path, source),
+            other => DiagnosticsError::Internal(other.to_string()),
+        })
     }
 
     /// Acrescenta (ou troca a nota e a origem de) uma aresta. Devolve `true` se era nova.
@@ -136,7 +158,8 @@ mod tests {
         store.save(&file).unwrap();
         let back = InferredStore::load(&file).unwrap();
         assert_eq!(back, store);
-        assert!(!file.with_extension("json.tmp").exists());
+        let files = fs::read_dir(file.parent().unwrap()).unwrap();
+        assert_eq!(files.count(), 1, "sobrou um temporário");
     }
 
     #[test]
@@ -170,5 +193,25 @@ mod tests {
         let store = InferredStore::load(&file).unwrap();
         assert_eq!(store.schema, 1);
         assert_eq!(store.edges[0].note, "");
+    }
+
+    #[test]
+    fn para_gravar_o_json_invalido_sai_da_frente_sem_se_perder() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pack.json");
+        let empty = InferredStore::default();
+        assert_eq!(InferredStore::load_to_update(&file).unwrap(), empty);
+        fs::write(&file, b"\xff nao e texto").unwrap();
+        assert_eq!(InferredStore::load_to_update(&file).unwrap(), empty);
+        assert!(!file.exists());
+        let kept = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        let name = kept.file_name().into_string().unwrap();
+        assert!(name.starts_with("pack.json.corrompido-"), "{name}");
+        assert_eq!(fs::read(kept.path()).unwrap(), b"\xff nao e texto");
+
+        // Uma pasta no lugar do arquivo: falha de disco, que não mexe em nada.
+        fs::create_dir(&file).unwrap();
+        assert!(InferredStore::load_to_update(&file).is_err());
+        assert!(file.is_dir());
     }
 }

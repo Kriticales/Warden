@@ -1861,3 +1861,49 @@ async fn interromper_no_comeco_nao_mexe_na_busca_guardada() {
     assert!(result.await.unwrap_err().is_cancelled());
     assert_eq!(search.state_text(), found);
 }
+
+fn edge(from: &str) -> InferredEdge {
+    InferredEdge {
+        from: from.into(),
+        to: "mods/api.pw.toml".into(),
+        source: InferredSource::Bisect,
+        note: String::new(),
+    }
+}
+
+/// O arquivo de dependências estragado sai da frente, sem se perder, e a nova é guardada.
+#[test]
+fn dependencias_estragadas_sao_guardadas_a_parte() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pack.json");
+    for broken in [&b"{ nao"[..], &b"\xff\xfe"[..]] {
+        std::fs::write(&path, broken).unwrap();
+        remember_edge(&path, edge("mods/a.pw.toml"));
+        let edges = InferredStore::load(&path).unwrap().edges;
+        assert_eq!(edges, [edge("mods/a.pw.toml")]);
+        let aside: Vec<PathBuf> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|other| *other != path)
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), broken);
+        std::fs::remove_file(&aside[0]).unwrap();
+    }
+}
+
+/// Sem conseguir ler as dependências já guardadas, a nova não é gravada por cima delas.
+#[cfg(unix)]
+#[test]
+fn dependencias_que_nao_deram_para_ler_ficam_como_estavam() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pack.json");
+    remember_edge(&path, edge("mods/a.pw.toml"));
+    let mode = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    remember_edge(&path, edge("mods/b.pw.toml"));
+    mode(0o600).unwrap();
+    let edges = InferredStore::load(&path).unwrap().edges;
+    assert_eq!(edges, [edge("mods/a.pw.toml")]);
+}
