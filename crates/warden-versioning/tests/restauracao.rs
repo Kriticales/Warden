@@ -821,3 +821,45 @@ fn sobra_que_faz_parte_da_versao_de_destino_fica() {
 
     assert_eq!(pack.hashes(), version_1);
 }
+
+/// versioning-5: voltar entre duas versões em que só a caixa do nome mudou, com o repositório
+/// como o git o deixa no Windows.
+#[test]
+fn voltar_entre_versoes_que_so_mudam_a_caixa_do_nome() {
+    let (pack, _) = TestPack::versioned();
+    raw(&pack)
+        .config()
+        .unwrap()
+        .set_bool("core.ignorecase", true)
+        .unwrap();
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write("config/Create.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let version_1 = pack.hashes();
+    fs::rename(
+        pack.path("config/Create.toml"),
+        pack.path("config/create.toml"),
+    )
+    .unwrap();
+    save(&repo, "1.1.0", 2);
+    let version_2 = pack.hashes();
+    assert_ne!(version_1, version_2);
+
+    let report = restore(&repo, "1.0.0", 3).unwrap();
+    assert_eq!(pack.hashes(), version_1);
+    let point = repo
+        .files_at(&Snapshot::SafetyPoint(report.safety_point.name.clone()))
+        .unwrap();
+    assert!(
+        point.contains(&"config/create.toml".to_owned()),
+        "{point:?}"
+    );
+    assert!(
+        !point.contains(&"config/Create.toml".to_owned()),
+        "{point:?}"
+    );
+
+    recover(&repo, &report.safety_point.name, 4);
+    assert_eq!(pack.hashes(), version_2);
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}

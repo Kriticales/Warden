@@ -9,10 +9,14 @@
 //! ou "Pack importado") e as versões salvas. Repositórios importados mantêm a branch atual e
 //! o histórico que já tinham.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use git2::{Commit, ErrorCode, Oid, Repository, RepositoryOpenFlags, RepositoryState, Signature};
+use git2::{
+    Commit, Config, ErrorCode, Index, IndexEntry, Oid, Repository, RepositoryOpenFlags,
+    RepositoryState, Signature,
+};
 use warden_core::TEMP_SUFFIX;
 
 use crate::error::{Error, GitContext as _, Result};
@@ -30,6 +34,11 @@ pub const CREATED_MESSAGE: &str = "Pack criado";
 
 /// Mensagem do ponto inicial de um pack importado sem histórico.
 pub const IMPORTED_MESSAGE: &str = "Pack importado";
+
+/// Tipos de arquivo do git, como o índice os guarda.
+const MODE_FILE: u32 = 0o100_644;
+const MODE_EXECUTABLE: u32 = 0o100_755;
+const MODE_LINK: u32 = 0o120_000;
 
 /// Quem assina os commits, as tags e os pontos de segurança.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +150,7 @@ impl PackRepo {
             });
         }
         exclude_restore_leftovers(&repo)?;
+        use_exact_case(&repo);
         Ok(Self {
             repo,
             root: root.to_path_buf(),
@@ -188,6 +198,7 @@ impl PackRepo {
                 .ctx("gravar a configuração do repositório")?;
         }
         exclude_restore_leftovers(&repo)?;
+        use_exact_case(&repo);
         let pack = Self {
             repo,
             root: root.to_path_buf(),
@@ -300,11 +311,14 @@ impl PackRepo {
     /// devolve a árvore gravada.
     pub(crate) fn stage_all(&self) -> Result<Oid> {
         let mut index = self.fresh_index()?;
+        let before: BTreeMap<Vec<u8>, u32> =
+            index.iter().map(|entry| (entry.path, entry.mode)).collect();
         let result = (|| {
             index
                 .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
                 .ctx("adicionar os arquivos ao índice")?;
             index.update_all(["*"], None).ctx("atualizar o índice")?;
+            self.keep_modes_the_disk_lacks(&mut index, &before)?;
             let tree = index.write_tree().ctx("gravar a árvore")?;
             index.write().ctx("gravar o índice")?;
             Ok(tree)
@@ -315,6 +329,43 @@ impl PackRepo {
             let _ = index.read(true);
         }
         result
+    }
+
+    /// Onde o disco não guarda a permissão de executar (`core.filemode = false`) ou links
+    /// simbólicos (`core.symlinks = false`), como no Windows, devolve a cada arquivo o tipo que
+    /// ele tinha em `before`; os novos ficam como arquivos comuns. A libgit2 faz isso com o índice
+    /// que ela mesma abre, mas não com o de [`use_exact_case`].
+    fn keep_modes_the_disk_lacks(
+        &self,
+        index: &mut Index,
+        before: &BTreeMap<Vec<u8>, u32>,
+    ) -> Result<()> {
+        let config = self
+            .repo
+            .config()
+            .ctx("ler a configuração do repositório")?;
+        let executable = config_bool(&config, "core.filemode", true)?;
+        let symlinks = config_bool(&config, "core.symlinks", true)?;
+        if executable && symlinks {
+            return Ok(());
+        }
+        let entries: Vec<IndexEntry> = index.iter().collect();
+        for mut entry in entries {
+            if !matches!(entry.mode, MODE_FILE | MODE_EXECUTABLE) {
+                continue;
+            }
+            let mode = match before.get(&entry.path).copied() {
+                Some(MODE_LINK) if !symlinks => MODE_LINK,
+                _ if executable => entry.mode,
+                Some(MODE_EXECUTABLE) => MODE_EXECUTABLE,
+                _ => MODE_FILE,
+            };
+            if mode != entry.mode {
+                entry.mode = mode;
+                index.add(&entry).ctx("atualizar o índice")?;
+            }
+        }
+        Ok(())
     }
 
     /// Commit apontado por uma referência, se ela existir.
@@ -338,6 +389,38 @@ impl PackRepo {
 fn exclude_restore_leftovers(repo: &Repository) -> Result<()> {
     repo.add_ignore_rule(&format!("/{STAGING_PREFIX}*{TEMP_SUFFIX}/"))
         .ctx("excluir as sobras de uma restauração")
+}
+
+/// Compara os caminhos do pack com a caixa exata, também no Windows.
+///
+/// Ali o git grava `core.ignorecase = true`, e com ele a libgit2 não vê um arquivo renomeado só na
+/// caixa: a versão guardaria o nome antigo e o índice do packwiz, o novo. Quem decide é o índice
+/// aberto pelo repositório; um índice aberto à parte compara com a caixa exata. A configuração não
+/// muda porque o `.gitignore` também a usa: `/saves/` deixaria de excluir `Saves/`.
+///
+/// Uma falha aqui não impede de abrir o pack: o índice é relido antes de cada uso
+/// ([`PackRepo::fresh_index`]), e o erro aparece ali.
+fn use_exact_case(repo: &Repository) {
+    let attach = || -> Result<()> {
+        let config = repo.config().ctx("ler a configuração do repositório")?;
+        if config_bool(&config, "core.ignorecase", false)? {
+            let mut index = Index::open(&repo.path().join("index")).ctx("ler o índice")?;
+            repo.set_index(&mut index).ctx("ler o índice")?;
+        }
+        Ok(())
+    };
+    if let Err(error) = attach() {
+        tracing::warn!(erro = %error, "nomes que só mudam na caixa não serão percebidos");
+    }
+}
+
+/// Valor de uma opção do repositório, ou `default` se ela não foi definida.
+fn config_bool(config: &Config, name: &str, default: bool) -> Result<bool> {
+    match config.get_bool(name) {
+        Ok(value) => Ok(value),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(default),
+        Err(error) => Err(Error::git("ler a configuração do repositório", error)),
+    }
 }
 
 #[cfg(test)]

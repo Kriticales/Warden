@@ -14,7 +14,7 @@ use common::{TestPack, at, git_status, identity, raw};
 use warden_core::DomainError as _;
 use warden_versioning::{
     CREATED_MESSAGE, Error, FileChange, FileChangeKind, IMPORTED_MESSAGE, InitialPoint,
-    MAIN_BRANCH, PackRepo, SaveVersion, VersioningErrorCode,
+    MAIN_BRANCH, PackRepo, SaveVersion, Snapshot, VersioningErrorCode,
 };
 
 fn change(path: &str, kind: FileChangeKind) -> FileChange {
@@ -443,4 +443,147 @@ fn arquivo_tirado_do_indice_por_fora_continua_salvo() {
         repo.unsaved_changes().unwrap(),
         vec![change("pack.toml", FileChangeKind::Modified)]
     );
+}
+
+fn save(repo: &PackRepo, version: &str, minutes: i64) {
+    repo.save_version(&SaveVersion {
+        version,
+        tag_message: "x",
+        identity: &identity(),
+        when: at(minutes),
+        mark_final: false,
+    })
+    .unwrap();
+}
+
+/// Configuração que o git põe no repositório criado no Windows (`core.ignorecase = true`). No
+/// Linux imita a comparação sem diferenciar maiúsculas; no Windows, já é o valor.
+fn configure_as_windows(pack: &TestPack) {
+    let mut config = raw(pack).config().unwrap();
+    config.set_bool("core.ignorecase", true).unwrap();
+    config.set_bool("core.filemode", false).unwrap();
+}
+
+/// versioning-5: renomear só a caixa entra na versão com o nome que está no disco, o mesmo que o
+/// packwiz põe no índice.
+#[test]
+fn renomear_so_a_caixa_entra_na_versao() {
+    let (pack, _) = TestPack::versioned();
+    configure_as_windows(&pack);
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write("config/Create.toml", b"a = 1\n");
+    pack.write("kubejs/a.js", b"1");
+    save(&repo, "1.0.0", 1);
+
+    fs::rename(
+        pack.path("config/Create.toml"),
+        pack.path("config/create.toml"),
+    )
+    .unwrap();
+    fs::rename(pack.path("kubejs"), pack.path("KubeJS")).unwrap();
+    assert_eq!(
+        repo.unsaved_changes().unwrap(),
+        vec![
+            change("KubeJS/a.js", FileChangeKind::Added),
+            change("config/Create.toml", FileChangeKind::Deleted),
+            change("config/create.toml", FileChangeKind::Added),
+            change("kubejs/a.js", FileChangeKind::Deleted),
+        ]
+    );
+    save(&repo, "1.1.0", 2);
+
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    let version = Snapshot::Version("1.1.0".into());
+    let files = repo.files_at(&version).unwrap();
+    assert!(
+        files.contains(&"config/create.toml".to_owned()),
+        "{files:?}"
+    );
+    assert!(files.contains(&"KubeJS/a.js".to_owned()), "{files:?}");
+    assert!(
+        !files.contains(&"config/Create.toml".to_owned()),
+        "{files:?}"
+    );
+    assert!(!files.contains(&"kubejs/a.js".to_owned()), "{files:?}");
+    assert_eq!(
+        repo.read_file_at(&version, "config/create.toml").unwrap(),
+        Some(b"a = 1\n".to_vec())
+    );
+}
+
+/// versioning-5: as regras do `.gitignore` continuam valendo sem diferenciar maiúsculas onde o
+/// git as lê assim, e a configuração do repositório não muda.
+#[test]
+fn gitignore_continua_sem_diferenciar_maiusculas_no_windows() {
+    let (pack, _) = TestPack::versioned();
+    configure_as_windows(&pack);
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write("Saves/Meu mundo/level.dat", b"mundo");
+    pack.write("LOGS/latest.LOG", b"log");
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    let files = repo.files_at(&Snapshot::Version("1.0.0".into())).unwrap();
+    assert!(files.contains(&"config/a.toml".to_owned()), "{files:?}");
+    assert!(
+        !files
+            .iter()
+            .any(|file| file.to_lowercase().contains("level.dat")
+                || file.to_lowercase().contains("latest.log")),
+        "{files:?}"
+    );
+    assert!(
+        raw(&pack)
+            .config()
+            .unwrap()
+            .get_bool("core.ignorecase")
+            .unwrap()
+    );
+}
+
+/// versioning-5: onde o disco não guarda a permissão de executar nem links simbólicos (Windows),
+/// salvar mantém o tipo que o arquivo já tinha no histórico e grava os novos como comuns.
+#[test]
+fn salvar_mantem_o_tipo_dos_arquivos_que_o_disco_nao_guarda() {
+    let (pack, _) = TestPack::versioned();
+    configure_as_windows(&pack);
+    pack.write("start.sh", b"echo 1\n");
+    pack.write("atalho", b"start.sh");
+    let git = raw(&pack);
+    git.config()
+        .unwrap()
+        .set_bool("core.symlinks", false)
+        .unwrap();
+    let mut index = git.index().unwrap();
+    for (path, mode) in [("start.sh", 0o100_755), ("atalho", 0o120_000)] {
+        index.add_path(std::path::Path::new(path)).unwrap();
+        let mut entry = index.get_path(std::path::Path::new(path), 0).unwrap();
+        entry.mode = mode;
+        index.add(&entry).unwrap();
+    }
+    index.write().unwrap();
+    let repo = PackRepo::open(&pack.root).unwrap();
+    save(&repo, "1.0.0", 1);
+    pack.write("start.sh", b"echo 2, maior\n");
+    pack.write("atalho", b"config/start.sh");
+    pack.write("novo.sh", b"echo novo\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(pack.path("novo.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    save(&repo, "1.1.0", 2);
+
+    let tree = raw(&pack).head().unwrap().peel_to_tree().unwrap().id();
+    let git = raw(&pack);
+    let tree = git.find_tree(tree).unwrap();
+    let mode = |path: &str| {
+        tree.get_path(std::path::Path::new(path))
+            .unwrap()
+            .filemode()
+    };
+    assert_eq!(mode("start.sh"), 0o100_755);
+    assert_eq!(mode("atalho"), 0o120_000);
+    assert_eq!(mode("novo.sh"), 0o100_644);
+    assert!(repo.unsaved_changes().unwrap().is_empty());
 }
