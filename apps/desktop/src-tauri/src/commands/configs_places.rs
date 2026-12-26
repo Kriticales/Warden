@@ -290,9 +290,15 @@ pub(crate) async fn config_unmark_personal(
     pack_id: PackId,
     path: String,
 ) -> Result<bool, AppError> {
-    let _lock = state.locks.read(pack_id).await;
-    let mut personal = personal_of(&state, pack_id)?;
-    personal.unmark(&path).map_err(instance)
+    unmark_personal(&state, pack_id, &path).await
+}
+
+/// O [`config_unmark_personal`], sem o Tauri. Com a trava de escrita: o `personal.json` é lido,
+/// mudado e regravado inteiro, e "Manter no pack" pede vários caminhos ao mesmo tempo.
+async fn unmark_personal(state: &AppState, pack_id: PackId, path: &str) -> Result<bool, AppError> {
+    let _lock = state.locks.write(pack_id).await;
+    let mut personal = personal_of(state, pack_id)?;
+    personal.unmark(path).map_err(instance)
 }
 
 /// Migração do ADR-0067: as configs pessoais que o pack ainda leva (`options.txt`) saem dele,
@@ -327,6 +333,8 @@ pub(crate) async fn config_keep_personal_out(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use warden_core::CancellationToken;
 
     use super::*;
@@ -418,5 +426,37 @@ mod tests {
             Some(&b"lang:pt_br\n"[..])
         );
         assert!(!root.join("options.txt").exists());
+    }
+
+    /// "Manter no pack" com duas configs pessoais chama o comando uma vez para cada, ao mesmo
+    /// tempo. As duas escolhas moram no mesmo `personal.json`: a gravação é exclusiva.
+    #[tokio::test]
+    async fn ui_configs_18_deixar_de_ser_pessoal_grava_sozinho() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(test_state(dir.path()));
+        let cli = test_packwiz(&state, binary);
+        let (id, _root) = registered_pack(&state, dir.path(), &cli, 0).await;
+        let reading = state.locks.read(id).await;
+        let tasks = ["options.txt", "optionsof.txt"].map(|path| {
+            let state = Arc::clone(&state);
+            tokio::spawn(async move { unmark_personal(&state, id, path).await })
+        });
+        // Um runtime de uma thread só: cada volta roda as tarefas até onde elas conseguem ir.
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            tasks.iter().all(|task| !task.is_finished()),
+            "gravou o personal.json junto com quem lê o pack"
+        );
+        drop(reading);
+        for task in tasks {
+            assert!(task.await.unwrap().unwrap());
+        }
+        let paths = personal_of(&state, id).unwrap().paths();
+        assert!(!paths.contains("options.txt") && !paths.contains("optionsof.txt"));
     }
 }
