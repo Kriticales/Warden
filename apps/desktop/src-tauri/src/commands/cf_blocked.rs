@@ -676,6 +676,7 @@ mod tests {
         let cache = Arc::new(DownloadCache::open(&dir.path().join("cache")).unwrap());
         let (hub, _) = hub(None);
         let pack = PackId::new();
+        crate::locks::tests::break_the_rule_on_purpose(pack);
         let registry = OperationRegistry::new(Arc::new(|_| {}));
         let handle = registry.start(OperationKind::new("test.start"), Some(pack), true);
         handle.token().cancel();

@@ -74,6 +74,9 @@ impl PackLocks {
     /// Travas vazias.
     #[must_use]
     pub fn new() -> Self {
+        // Em qualquer teste do app, a rede com a trava na mão é defeito.
+        #[cfg(test)]
+        lock_watch::set_reporter(tests::panic_on_network);
         Self::default()
     }
 
@@ -263,7 +266,7 @@ impl PackLocks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::operations::tests::channel_registry;
     use crate::operations::{OperationKind, OperationSnapshot, OperationState};
@@ -271,11 +274,33 @@ mod tests {
     use std::time::Duration;
     use tokio::sync::{Barrier, mpsc, oneshot};
     use warden_core::OperationId;
-    #[cfg(debug_assertions)]
-    use warden_core::lock_watch::Wait;
+    use warden_core::lock_watch::{Violation, Wait};
 
     const KIND: OperationKind = OperationKind::new("teste.escrita");
     const LIMIT: Duration = Duration::from_secs(10);
+
+    /// Os packs dos testes que quebram a regra de propósito.
+    static BROKEN_ON_PURPOSE: Mutex<Vec<PackId>> = Mutex::new(Vec::new());
+
+    /// O teste vai usar a rede com a trava deste pack na mão para provar que o detector acusa.
+    /// Só para testes do detector e dos moldes: num teste de comando, o pânico é o defeito.
+    pub(crate) fn break_the_rule_on_purpose(pack: PackId) {
+        BROKEN_ON_PURPOSE.lock().unwrap().push(pack);
+    }
+
+    /// Repórter do detector nos testes do app: a rede com a trava do pack na mão derruba o teste,
+    /// seja qual for o assunto dele (ADR-0078, item 5). A reentrada fica só no registro: há teste
+    /// que segura duas leituras de propósito.
+    pub(super) fn panic_on_network(violation: &Violation) {
+        let on_purpose = BROKEN_ON_PURPOSE.lock().unwrap().contains(&violation.pack);
+        assert!(
+            on_purpose || violation.wait != Wait::Network,
+            "a rede ({}) segura a trava do pack (ADR-0078): {:?} pega em {}",
+            violation.what,
+            violation.access,
+            violation.taken_at
+        );
+    }
 
     /// Critério 4 da F0-05: duas escritas no mesmo pack são serializadas; a segunda espera
     /// (aparecendo como aguardando) e só entra depois que a primeira sai.
@@ -630,6 +655,7 @@ mod tests {
         let locks = PackLocks::new();
         let (registry, _notices) = channel_registry();
         let pack = PackId::new();
+        break_the_rule_on_purpose(pack);
         let operation = registry.start(KIND, Some(pack), true);
         let network = || lock_watch::waiting(Wait::Network, "api.exemplo.test");
         let mut expected = Vec::new();
@@ -658,6 +684,17 @@ mod tests {
 
         assert_eq!(accused(pack), expected);
         operation.finish(Ok(())).unwrap();
+    }
+
+    /// t-concorrencia-1 (ADR-0078): qualquer teste do app que use a rede com a trava na mão
+    /// reprova, sem precisar conferir a lista do detector.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    #[should_panic(expected = "a rede (api.exemplo.test) segura a trava do pack")]
+    async fn rede_com_a_trava_na_mao_derruba_o_teste() {
+        let locks = PackLocks::new();
+        let _guard = locks.read(PackId::new()).await;
+        lock_watch::waiting(Wait::Network, "api.exemplo.test");
     }
 
     /// ADR-0078: pedir a trava com ela na mão prende para sempre; o aviso sai antes da espera.

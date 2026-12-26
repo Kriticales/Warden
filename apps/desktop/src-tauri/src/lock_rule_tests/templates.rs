@@ -275,6 +275,7 @@ mod tests {
     use super::super::support::{case_state, pack_with_mods, packwiz};
     use super::*;
     use crate::commands::inventory::pack_root;
+    use crate::locks::tests::break_the_rule_on_purpose;
     use crate::state::AppState;
 
     const VERSIONS: (&str, &str) = ("GET", "/v2/versions");
@@ -295,6 +296,7 @@ mod tests {
 
     /// O comando com o defeito: consulta com a trava de leitura na mão.
     async fn ask_holding(state: Arc<AppState>, pack: PackId) -> usize {
+        break_the_rule_on_purpose(pack);
         let _lock = state.locks.read(pack).await;
         ask(&state).await
     }
@@ -373,6 +375,7 @@ mod tests {
                 ask(&state).await;
                 let _lock = state.locks.write(pack).await;
                 if ask_again {
+                    break_the_rule_on_purpose(pack);
                     ask(&state).await;
                 }
                 let mut tx = PackTransaction::new(root);
