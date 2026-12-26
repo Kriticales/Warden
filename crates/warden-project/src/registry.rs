@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use warden_core::{PackId, atomic_write, resolve_inside};
 use warden_packwiz::read_manifest;
-use warden_versioning::PackRepo;
+use warden_versioning::{FileChangeKind, PackRepo};
 
 use crate::{Error, ProjectErrorCode as Code, Result};
 
@@ -309,7 +309,7 @@ fn already_registered(existing: &PackRecord, path: &Path) -> Error {
         .param("name", &existing.name)
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => same_text(a, b, cfg!(windows)),
@@ -373,7 +373,8 @@ fn row(record: &PackRecord) -> PackRow {
             result.modified_at_ms = ["pack.toml", manifest.index.file.as_str()]
                 .iter()
                 .filter_map(|name| resolve_inside(&record.path, name).ok())
-                .filter_map(|path| modified_at_ms(&path))
+                .filter_map(|path| fs::metadata(path).ok())
+                .filter_map(|metadata| modified_at_ms(&metadata))
                 .reduce(f64::max);
             result.version = Some(manifest.version);
             if let Ok(repo) = PackRepo::open(&record.path) {
@@ -381,14 +382,18 @@ fn row(record: &PackRecord) -> PackRow {
                     repo.check_writable().err().map(|error| error.to_string());
                 if let Ok(files) = repo.files_changed_since_last_version() {
                     result.unsaved_files = u32::try_from(files.len()).unwrap_or(u32::MAX);
-                    for changed in &files {
-                        if let Ok(path) = resolve_inside(&record.path, &changed.path)
-                            && let Some(when) = modified_at_ms(&path)
-                        {
-                            result.modified_at_ms =
-                                Some(result.modified_at_ms.map_or(when, |old| old.max(when)));
-                        }
-                    }
+                    // Sem `resolve_inside`, que consulta o disco várias vezes por caminho: num pack
+                    // nunca salvo, todos os arquivos passam por aqui. Estes caminhos não vêm de um
+                    // texto do pack: a libgit2 os achou nesta pasta, e só a data de cada um é lida.
+                    result.modified_at_ms = files
+                        .iter()
+                        .filter(|changed| changed.kind != FileChangeKind::Deleted)
+                        .filter_map(|changed| {
+                            record.path.join(&changed.path).symlink_metadata().ok()
+                        })
+                        .filter_map(|metadata| modified_at_ms(&metadata))
+                        .chain(result.modified_at_ms)
+                        .reduce(f64::max);
                 }
             }
         }
@@ -400,8 +405,8 @@ fn row(record: &PackRecord) -> PackRow {
     result
 }
 
-fn modified_at_ms(path: &Path) -> Option<f64> {
-    let time = fs::metadata(path).ok()?.modified().ok()?;
+fn modified_at_ms(metadata: &fs::Metadata) -> Option<f64> {
+    let time = metadata.modified().ok()?;
     let elapsed = time.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some(elapsed.as_secs_f64() * 1000.0)
 }
@@ -558,5 +563,89 @@ mod tests {
                 .code,
             Code::PackNotFound
         );
+    }
+
+    fn set_modified(path: &Path, when: std::time::SystemTime) {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(when).unwrap();
+    }
+
+    fn unix_ms(when: std::time::SystemTime) -> f64 {
+        let elapsed = when.duration_since(std::time::UNIX_EPOCH).unwrap();
+        elapsed.as_secs_f64() * 1000.0
+    }
+
+    /// Um pack com git na pasta `pack` do registro, no ponto inicial.
+    fn versioned_pack(dir: &Path) -> (Registry, PackId, PackRepo) {
+        let (registry, id) = registry_with_pack(dir);
+        let root = dir.join("pack");
+        fs::create_dir_all(root.join("config")).unwrap();
+        let manifest = warden_packwiz::PackManifest::new("Vale", "1.20.1");
+        fs::write(root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+        fs::write(root.join("index.toml"), "").unwrap();
+        fs::write(root.join("config/a.toml"), "a = 1\n").unwrap();
+        fs::write(root.join("config/b.toml"), "b = 1\n").unwrap();
+        let repo = PackRepo::init(
+            &root,
+            warden_versioning::InitialPoint::Imported,
+            &warden_versioning::Identity::for_pack("Vale", None),
+            warden_versioning::Moment::now_utc(),
+        )
+        .unwrap();
+        (registry, id, repo)
+    }
+
+    #[test]
+    fn data_da_linha_e_a_do_arquivo_alterado_mais_novo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, id, repo) = versioned_pack(dir.path());
+        let root = dir.path().join("pack");
+        fs::write(root.join("config/c.toml"), "c = 1\n").unwrap();
+        repo.save_version(&warden_versioning::SaveVersion {
+            version: "1.0.0",
+            tag_message: "Primeira versão",
+            identity: &warden_versioning::Identity::for_pack("Vale", None),
+            when: warden_versioning::Moment::now_utc(),
+            mark_final: false,
+        })
+        .unwrap();
+        fs::remove_file(root.join("config/a.toml")).unwrap();
+        fs::write(root.join("config/b.toml"), "b = 22\n").unwrap();
+        let future = std::time::SystemTime::now() + std::time::Duration::from_hours(1);
+        set_modified(&root.join("config/b.toml"), future);
+
+        let row = registry.row(id).unwrap();
+
+        assert_eq!(row.unsaved_files, 2);
+        let shown = row.modified_at_ms.unwrap();
+        assert!((shown - unix_ms(future)).abs() < 1000.0, "{shown}");
+    }
+
+    // A data é a do próprio item, sem seguir o caminho até o destino: um link quebrado, que o
+    // git lista como arquivo alterado, também tem data.
+    #[cfg(unix)]
+    #[test]
+    fn data_do_arquivo_alterado_e_lida_sem_resolver_o_caminho() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, id, _repo) = versioned_pack(dir.path());
+        let root = dir.path().join("pack");
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        for folder in [root.clone(), root.join("config")] {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_file() {
+                    set_modified(&path, past);
+                }
+            }
+        }
+        assert_eq!(
+            registry.row(id).unwrap().modified_at_ms,
+            Some(unix_ms(past))
+        );
+
+        std::os::unix::fs::symlink("nao-existe", root.join("config/link.toml")).unwrap();
+
+        let shown = registry.row(id).unwrap().modified_at_ms.unwrap();
+        assert!(shown > unix_ms(past), "{shown}");
     }
 }

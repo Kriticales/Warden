@@ -8,6 +8,9 @@
 //! - **Meus packs com commits feitos por fora** (sem meta própria na SPEC; referência: < 1 s): a
 //!   linha de um pack grande com um commit do git depois da última versão, ao lado do mesmo pack
 //!   com a última versão no último commit.
+//! - **Linha de um pack nunca salvo** (sem meta própria na SPEC; referência: < 1 s): o
+//!   `Registry::row` que o comando `pack_get` chama, com 500 mods e 1.000 configs sem versão
+//!   salva: todos os arquivos contam como alterados.
 //! - **Abrir um pack de 300 mods (com cache)** (< 1 s até a lista visível): o inventário que a
 //!   lista de Mods mostra, com o cache do Modrinth já preenchido (o endereço da API não
 //!   responde: nada vem da rede).
@@ -199,6 +202,38 @@ fn meus_packs_com_commit_por_fora(c: &mut Criterion) {
         grupo.bench_function(nome, |b| b.iter(|| registry.list()));
     }
     grupo.finish();
+}
+
+/// A linha de um pack importado e nunca salvo: a data de cada arquivo é lida.
+fn linha_de_pack_nunca_salvo(_: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let raiz = dir.path().join("pack");
+    let opcoes = pack_grande::Opcoes {
+        mods: 500,
+        configs: 1000,
+        ..pack_grande::Opcoes::default()
+    };
+    pack_grande::gerar(&raiz, &opcoes);
+    versionar(&raiz, false);
+    let registry = Registry::open(dir.path().join("packs.json")).unwrap();
+    let id = PackId::new();
+    registry
+        .insert(PackRecord {
+            id,
+            name: "Nunca salvo".to_owned(),
+            path: raiz,
+            last_test: None,
+            extra: std::collections::BTreeMap::default(),
+        })
+        .unwrap();
+    assert!(registry.row(id).unwrap().unsaved_files >= 1500);
+
+    medida::resumir(
+        "Meus packs: linha de um pack nunca salvo (500 mods, 1.000 configs)",
+        Duration::from_secs(1),
+        || (),
+        |()| registry.row(id).unwrap(),
+    );
 }
 
 /// Cliente do Modrinth com o cache preenchido para os mods do pack e um endereço que não
@@ -547,6 +582,7 @@ criterion_group!(
     benches,
     meus_packs,
     meus_packs_com_commit_por_fora,
+    linha_de_pack_nunca_salvo,
     abrir_pack,
     lista_de_configs,
     texto_das_configs,

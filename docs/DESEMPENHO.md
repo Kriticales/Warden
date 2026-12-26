@@ -196,6 +196,7 @@ Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, We
 | Faixas das configs (`commands/diagnostics/config_range.rs`) | Todo TOML e `.cfg` do pack era lido e interpretado a cada verificação, e duas vezes por teste. | O mesmo cache em memória; os que faltam são lidos em paralelo. | 108 ms (1.000 configs) | 5,2 ms, sem mudança nas configs |
 | Meus packs com commits por fora (`warden-versioning::worktree`) | Com um commit do git depois da última versão salva, cada visita relia todos os arquivos do pack para contar as alterações. | Só são lidos os arquivos que mudaram da versão para o último commit ou dele para a pasta. | 123 ms por pack grande (pior 162 ms) | 36 ms (pior 47 ms) |
 | Lista de conversas do Sensor Sculk (`warden-ai::conversation`, `commands/ai.rs`) | A cada passo da IA a tela pede a lista, e cada conversa era lida e interpretada inteira, com o histórico e o corpo de cada pedido, numa thread que atende os outros comandos. | A lista interpreta só o que mostra (`ConversationSummary`), guarda os resumos no mesmo cache em memória e roda em `spawn_blocking`. | 376 ms (30 conversas, 63 MB) | 37,5 ms na primeira vez; 0,9 ms, sem mudança nas conversas |
+| Meus packs: data de "Alterado em" (`warden-project::registry`) | O caminho de cada arquivo alterado era resolvido (raiz e destino, seguindo links) só para ler a data. Num pack nunca salvo, são todos os arquivos dele. | A data é lida direto do caminho que a libgit2 listou, e os apagados são pulados. | 84 ms (pior 150 ms) | 36 ms (pior 79 ms) |
 
 Efeito no E2E de "abrir o pack com cache": ~1.000 ms (estourava a meta) → 732 ms de mediana. Em Meus packs com packs versionados, o build de debug gastava ~460 ms só no backend, na thread da interface, além dos ~550 ms da interface: a lista passaria de 1 s.
 
@@ -208,6 +209,8 @@ As linhas dos metadados dos jars e das faixas das configs são medianas de 10 me
 A linha de Meus packs com commits por fora é do benchmark com um pack grande e um commit do git depois da versão, medido em 26/12/2026 no mesmo servidor, em release, em duas execuções. O mesmo pack com a versão no último commit levou 13 e 15 ms. O Windows não foi medido.
 
 A linha da lista de conversas é do benchmark `cargo bench -p warden-ai` (30 conversas de 2 MB, o caso extremo; sem meta na SPEC), medido em 26/12/2026 no mesmo servidor, em release. O "antes" variou muito (de 239 a 562 ms), porque a máquina atendia a outras tarefas. O benchmark do repositório mede a leitura sem o cache e em sequência, que ficou em 89 ms; os números do "depois", com o cache e os leitores em paralelo, saíram de uma variação avulsa dele. O Windows não foi medido.
+
+A linha da data de "Alterado em" é do benchmark novo com um pack de 500 mods e 1.000 configs nunca salvo (`Registry::row`; sem meta na SPEC, a referência é < 1 s), medido em 26/12/2026 no mesmo servidor, em release, em duas execuções. A lista com 50 packs foi de 175 ms (pior 205 ms) para 114 ms (pior 173 ms) nas mesmas execuções. O servidor atendia a outras tarefas, e na segunda execução algumas medidas que não mudaram ficaram mais lentas. O número do Windows sai na próxima execução do job "Windows · desempenho (release)".
 
 ## CA-T02-01: folga real ou gargalo?
 
