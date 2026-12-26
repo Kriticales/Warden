@@ -205,8 +205,15 @@ pub struct DownloadCache {
 /// para servidor, Prism) abre o seu na mesma pasta. Exceção à regra de não ter estado global
 /// (QUALITY §11): protege arquivos do disco, que também são do processo inteiro, e fica vazia
 /// quando nada está sendo baixado.
-static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
-    LazyLock::new(Mutex::default);
+static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, SharedLock>>> = LazyLock::new(Mutex::default);
+
+/// A trava de um download e quantas vezes ([`InFlight`]) a usam. A contagem só muda com o mapa
+/// travado: a última vez a sair sempre tira a entrada, mesmo que outra saia no mesmo instante.
+#[derive(Default)]
+struct SharedLock {
+    lock: Arc<tokio::sync::Mutex<()>>,
+    users: usize,
+}
 
 /// A vez num download em andamento. Ao sair (também se a tarefa for abortada), tira a trava de
 /// [`IN_FLIGHT`] se ninguém mais a usa.
@@ -218,7 +225,9 @@ struct InFlight {
 impl InFlight {
     fn enter(destination: PathBuf) -> Self {
         let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-        let lock = Arc::clone(in_flight.entry(destination.clone()).or_default());
+        let shared = in_flight.entry(destination.clone()).or_default();
+        shared.users += 1;
+        let lock = Arc::clone(&shared.lock);
         Self { destination, lock }
     }
 
@@ -240,9 +249,11 @@ impl InFlight {
 impl Drop for InFlight {
     fn drop(&mut self) {
         let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-        // As duas referências são a do mapa e a desta vez; novas só nascem com o mapa travado.
-        if Arc::strong_count(&self.lock) <= 2 {
-            in_flight.remove(&self.destination);
+        if let Some(shared) = in_flight.get_mut(&self.destination) {
+            shared.users = shared.users.saturating_sub(1);
+            if shared.users == 0 {
+                in_flight.remove(&self.destination);
+            }
         }
     }
 }
@@ -1000,6 +1011,21 @@ mod tests {
         drop(guard);
         drop(first);
         assert!(!listed());
+    }
+
+    /// instance-8: duas vezes que saem quase juntas também esvaziam o mapa. A cópia da trava faz
+    /// o papel da vez que já saiu do mapa e ainda não soltou a sua referência.
+    #[test]
+    fn duas_saidas_quase_juntas_tiram_a_trava_do_mapa() {
+        let (_dir, cache) = cache();
+        let key = cache.incoming_path(&ExpectedHash::new(HashFormat::Sha1, "cd"));
+        let first = InFlight::enter(key.clone());
+        let second = InFlight::enter(key.clone());
+        let leaving = Arc::clone(&first.lock);
+        drop(first);
+        drop(second);
+        assert!(!IN_FLIGHT.lock().unwrap().contains_key(&key));
+        drop(leaving);
     }
 
     fn walk(root: &Path) -> Vec<PathBuf> {
