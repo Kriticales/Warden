@@ -45,7 +45,7 @@ import { MenuAt } from '../../../components/ui/menu';
 import type { PlacedConfig } from '../../../lib/ipc/bindings';
 import { buildTree, baseName, languageOf, type DirNode, type TreeNode } from '../model';
 import type { PlaceActions } from './actions';
-import { friendlyKey, PACK, TEST, type Groups, type View } from './model';
+import { canMarkPersonal, friendlyKey, PACK, TEST, type Groups, type View } from './model';
 import { TreeMenuItems, type MenuTarget } from './TreeMenu';
 
 export interface PlacesTreeProps {
@@ -349,7 +349,8 @@ export function PlacesTree({
     const file = byPath.get(node.path);
     if (!file) return null;
     const Icon = fileIcon(node.path);
-    const target: MenuTarget = { kind: 'file', file };
+    // Quem pode sair do pack também pode ser pessoal: sem isso, o menu ficaria vazio.
+    const target: MenuTarget | null = canMarkPersonal(file) ? { kind: 'file', file } : null;
     return (
       <div
         key={`${prefix}${node.path}`}
@@ -368,7 +369,7 @@ export function PlacesTree({
           {node.name}
         </span>
         {marks(file)}
-        {moreButton(node.path, node.name, target, tabFor(node.path))}
+        {target ? moreButton(node.path, node.name, target, tabFor(node.path)) : null}
       </div>
     );
   };

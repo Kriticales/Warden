@@ -3,7 +3,7 @@
 //!
 //! - `config_overview`: a lista juntada, com o grupo de cada arquivo (No pack, Só no teste, Só
 //!   neste computador) e quantas chaves o teste tem diferentes do pack. Inclui as pessoais que só
-//!   têm a cópia guardada (ADR-0171).
+//!   têm a cópia guardada e as que só a lista do pack mostraria (ADR-0171).
 //! - `config_personal_in_pack`: só as configs pessoais que ainda estão no pack, para o aviso da
 //!   migração, sem montar a lista.
 //! - `config_compare`: as diferenças de um arquivo, chave a chave, e os dois textos.
@@ -15,7 +15,8 @@
 //! - `config_kept_in_versions`: quais configs do pack voltam pelo Histórico, para a confirmação
 //!   de "Tirar do pack" quando não há instância de teste.
 //! - `config_mark_personal` e `config_unmark_personal`: "Marcar como pessoal" e "Deixar de ser
-//!   pessoal". Marcar uma config que está no pack tira do pack (a interface confirma antes).
+//!   pessoal". Marcar uma config que está no pack tira do pack (a interface confirma antes); o que
+//!   não teria volta é recusado. Desmarcar o que só a lista do pack mostra o devolve ao pack.
 //! - `config_keep_personal_out`: a migração do ADR-0067, quando o pack ainda leva o
 //!   `options.txt` (ou outra pessoal): guarda a cópia neste computador e tira do pack.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
@@ -31,7 +32,7 @@ use warden_instance::{InstanceDirs, Manifest, PERSONAL_FILES_DIR, PersonalConfig
 use warden_packwiz_cli::Packwiz;
 use warden_project::config_places::{
     ConfigComparison, ConfigOverview, ConfigPlace, PlacedConfig, bring_bytes, bring_files,
-    compare_places, keep_in_test, overview, paths_in_pack, personal_in_pack, revert_bytes,
+    check_can_be_personal, compare_places, is_pack_only, keep_in_test, overview, paths_in_pack, personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
 use warden_project::transaction::PackTransaction;
@@ -110,48 +111,63 @@ async fn places_overview(state: &AppState, pack_id: PackId) -> Result<ConfigOver
     joined(
         tauri::async_runtime::spawn_blocking(move || {
             let mut list = overview(&root, &game, &personal.paths()).map_err(domain)?;
-            add_stored_only(&mut list, &personal, &copies, [&root, &game]);
+            add_unlisted_personal(&mut list, &personal, &copies, &root, &game);
             Ok(list)
         })
         .await,
     )?
 }
 
-/// Põe na lista as configs pessoais que só têm a cópia guardada (`copies`): marcadas antes do
-/// primeiro teste, ou com a instância recriada (ADR-0171). Sem isso, elas sumiriam da tela até o
-/// próximo teste. Uma cópia que não se lê fica de fora, sem derrubar a lista.
-fn add_stored_only(
+/// Põe na lista as configs pessoais que as listas das duas pastas não mostram (ADR-0171): as que só
+/// têm a cópia guardada (`copies`), marcadas antes do primeiro teste ou com a instância recriada, e
+/// as que só a lista do pack mostraria ([`is_pack_only`]), com ou sem a cópia na instância. Sem isso,
+/// elas sumiriam da tela, sem jeito de desfazer. Uma que não se lê fica de fora, sem derrubar a
+/// lista.
+fn add_unlisted_personal(
     list: &mut ConfigOverview,
     personal: &PersonalConfigs,
     copies: &Path,
-    places: [&Path; 2],
+    root: &Path,
+    game: &Path,
 ) {
     for path in personal.paths() {
-        if list.files.iter().any(|file| file.path == path)
-            || places.iter().any(|place| place.join(&path).is_file())
-        {
+        if list.files.iter().any(|file| file.path == path) || root.join(&path).is_file() {
             continue;
         }
-        let bytes = match personal.stored(&path) {
+        let test_file = game.join(&path);
+        let in_test = test_file.is_file();
+        let read = if in_test {
+            read_optional(&test_file)
+        } else {
+            personal.stored(&path).map_err(instance)
+        };
+        let bytes = match read {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
             Err(error) => {
-                tracing::warn!(%error, path, "cópia de config pessoal ilegível; fora da lista");
+                tracing::warn!(code = %error.code, path, "config pessoal ilegível; fora da lista");
                 continue;
             }
         };
+        let pack_only = is_pack_only(root, &path);
+        // Está no teste e a lista dele a mostraria: a lista foi cortada antes dela.
+        if in_test && !pack_only {
+            continue;
+        }
+        let shown_file = if in_test { test_file } else { copies.join(&path) };
         list.files.push(PlacedConfig {
             place: ConfigPlace::Personal,
             in_pack: false,
-            in_test: false,
+            in_test,
             size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-            modified_at_ms: modified_ms(&copies.join(&path)),
+            modified_at_ms: modified_ms(&shown_file),
             binary: bytes.contains(&0),
             differs: false,
             differences: 0,
             by_key: true,
             bringable: false,
             removable: false,
+            pack_only,
             path,
         });
     }
@@ -543,7 +559,8 @@ async fn take_out_of_pack(
 }
 
 /// "Marcar como pessoal": `path` passa a ficar só neste computador. Se estava no pack, sai
-/// dele (com a cópia guardada antes). Devolve quantos arquivos saíram do pack (0 ou 1).
+/// dele (com a cópia guardada antes). O que sumiria da lista, sem volta, é recusado (ADR-0171).
+/// Devolve quantos arquivos saíram do pack (0 ou 1).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn config_mark_personal(
@@ -555,19 +572,7 @@ pub(crate) async fn config_mark_personal(
     let handle = state
         .operations
         .start(CONFIG_PERSONAL, Some(pack_id), false);
-    let result = async {
-        let _lock = state.locks.write_for(pack_id, &handle).await;
-        let mut personal = personal_of(&state, pack_id)?;
-        personal.mark(&path).map_err(instance)?;
-        let normalized: Vec<String> = personal
-            .paths()
-            .into_iter()
-            .filter(|known| known == &path.replace('\\', "/"))
-            .collect();
-        let cli = packwiz(&state)?;
-        take_out_of_pack(&state, pack_id, &personal, &normalized, &cli, &handle).await
-    }
-    .await;
+    let result = mark_personal_impl(&state, pack_id, &path, &handle).await;
     let result = handle.finish(result);
     if matches!(result, Ok(removed) if removed > 0) {
         notify_changed(&app, pack_id, vec![PackArea::Configs]);
@@ -575,30 +580,74 @@ pub(crate) async fn config_mark_personal(
     result
 }
 
+/// O [`config_mark_personal`], sem o Tauri.
+async fn mark_personal_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+    handle: &crate::operations::OperationHandle,
+) -> Result<u32, AppError> {
+    let _lock = state.locks.write_for(pack_id, handle).await;
+    check_can_be_personal(&pack_root(state, pack_id)?, path).map_err(domain)?;
+    let mut personal = personal_of(state, pack_id)?;
+    personal.mark(path).map_err(instance)?;
+    let normalized: Vec<String> = personal
+        .paths()
+        .into_iter()
+        .filter(|known| known == &path.replace('\\', "/"))
+        .collect();
+    let cli = packwiz(state)?;
+    take_out_of_pack(state, pack_id, &personal, &normalized, &cli, handle).await
+}
+
 /// "Deixar de ser pessoal": `path` volta a ser uma config comum (fica na instância de teste;
 /// para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada; se era o único
-/// exemplar, vai antes para a instância (ADR-0171).
+/// exemplar, vai antes para a instância (ADR-0171). O que só a lista do pack mostra volta para o
+/// pack: na instância, ele sumiria da tela.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn config_unmark_personal(
+    app: AppHandle,
     state: State<'_, AppState>,
     pack_id: PackId,
     path: String,
 ) -> Result<bool, AppError> {
-    unmark_personal(&state, pack_id, &path).await
+    let unmarked = unmark_personal_impl(&state, pack_id, &path).await?;
+    if unmarked.back_in_pack {
+        notify_changed(&app, pack_id, vec![PackArea::Configs]);
+    }
+    Ok(unmarked.was_personal)
+}
+
+/// O que "Deixar de ser pessoal" fez.
+struct Unmarked {
+    /// O caminho era pessoal.
+    was_personal: bool,
+    /// O arquivo voltou para o pack.
+    back_in_pack: bool,
 }
 
 /// O [`config_unmark_personal`], sem o Tauri. Com a trava de escrita: o `personal.json` é lido,
-/// mudado e regravado inteiro, e "Manter no pack" pede vários caminhos ao mesmo tempo.
-async fn unmark_personal(state: &AppState, pack_id: PackId, path: &str) -> Result<bool, AppError> {
+/// mudado e regravado inteiro, "Manter no pack" pede vários caminhos ao mesmo tempo, e o arquivo
+/// pode voltar para o pack (com o `packwiz refresh`, sem rede).
+async fn unmark_personal_impl(
+    state: &AppState,
+    pack_id: PackId,
+    path: &str,
+) -> Result<Unmarked, AppError> {
     let _lock = state.locks.write(pack_id).await;
     let mut personal = personal_of(state, pack_id)?;
     let slashed = path.replace('\\', "/");
     let known = slashed.trim_start_matches("./");
+    let mut back_in_pack = false;
     if personal.contains(known) {
         let root = pack_root(state, pack_id)?;
         let dirs = InstanceDirs::for_pack(&state.paths, pack_id);
-        rescue_only_copy(&personal, &root, &dirs.game_dir, known)?;
+        if is_pack_only(&root, known) {
+            back_in_pack = give_back_to_pack(state, &personal, &root, &dirs, known).await?;
+        } else {
+            rescue_only_copy(&personal, &root, &dirs.game_dir, known)?;
+        }
         // Quem marcou numa versão anterior ainda tem o caminho no manifesto, e o próximo teste
         // apagaria o arquivo. Se o `unmark` falhar, o manifesto não precisa voltar: enquanto o
         // arquivo é pessoal, a próxima cópia do pack o esqueceria do mesmo jeito.
@@ -606,7 +655,43 @@ async fn unmark_personal(state: &AppState, pack_id: PackId, path: &str) -> Resul
             forget_in_manifest(&dirs, &[known.to_owned()])?;
         }
     }
-    personal.unmark(path).map_err(instance)
+    Ok(Unmarked {
+        was_personal: personal.unmark(path).map_err(instance)?,
+        back_in_pack,
+    })
+}
+
+/// Devolve `path` ao pack, com o conteúdo mais novo, antes de a cópia guardada ser apagada. O que já
+/// está no pack fica como está. Devolve se o pack mudou.
+async fn give_back_to_pack(
+    state: &AppState,
+    personal: &PersonalConfigs,
+    root: &Path,
+    dirs: &InstanceDirs,
+    path: &str,
+) -> Result<bool, AppError> {
+    if read_optional(&root.join(path))?.is_some() {
+        return Ok(false);
+    }
+    if dirs.game_dir.is_dir() {
+        // Quem sabe qual das duas cópias é a mais nova é a sincronização, a mesma do começo de todo
+        // teste: depois dela, a guardada e a da instância são iguais.
+        personal.sync(dirs).map_err(instance)?;
+    }
+    let newest = match personal.stored(path).map_err(instance)? {
+        Some(bytes) => Some(bytes),
+        None => read_optional(&dirs.game_dir.join(path))?,
+    };
+    let Some(bytes) = newest else {
+        return Ok(false);
+    };
+    let mut transaction = PackTransaction::new(root.to_path_buf());
+    transaction.write(path, bytes).map_err(domain)?;
+    transaction
+        .commit(&packwiz(state)?, &CancellationToken::new())
+        .await
+        .map_err(domain)?;
+    Ok(true)
 }
 
 /// Antes de a cópia guardada ser apagada: se ela é o único exemplar de `path` (o arquivo não está
@@ -677,6 +762,16 @@ mod tests {
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
     use crate::error::ErrorCode;
     use crate::state::tests::test_state;
+
+    /// "Deixar de ser pessoal": se o caminho era pessoal.
+    async fn unmark_personal(
+        state: &AppState,
+        pack_id: PackId,
+        path: &str,
+    ) -> Result<bool, AppError> {
+        let unmarked = unmark_personal_impl(state, pack_id, path).await?;
+        Ok(unmarked.was_personal)
+    }
 
     async fn refresh(root: &Path, cli: &Packwiz) {
         PackTransaction::new(root.to_path_buf())
@@ -1185,7 +1280,8 @@ mod tests {
         assert_eq!(both().await.unwrap(), [FOO]);
     }
 
-    /// "Marcar como pessoal" (o corpo do comando), num pack que já tem o índice em dia.
+    /// "Marcar como pessoal" sem a conferência do caminho, como nas versões até a 1.1.3, num pack que
+    /// já tem o índice em dia.
     async fn mark_personal(
         state: &AppState,
         cli: &Packwiz,
@@ -1344,5 +1440,165 @@ mod tests {
         by_metafile.save_if_changed(&dirs.state_dir).unwrap();
         mark_and_unmark().await;
         assert_eq!(manifest(&state, id), by_metafile);
+    }
+
+    const SERVERS: &str = "servers.dat";
+
+    /// Um pack com `servers.dat` (que só a lista do pack mostra) e uma config.
+    async fn pack_with_servers(state: &AppState, dir: &Path, cli: &Packwiz) -> (PackId, PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 0).await;
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join(FOO), "a = 1\n").unwrap();
+        fs::write(root.join(SERVERS), b"\0servidores 1").unwrap();
+        refresh(&root, cli).await;
+        (id, root)
+    }
+
+    fn servers_of(list: &ConfigOverview) -> &PlacedConfig {
+        list.files
+            .iter()
+            .find(|file| file.path == SERVERS)
+            .expect("servers.dat sumiu da lista")
+    }
+
+    /// Fora do pack, a lista não teria onde mostrar o arquivo: o comando recusa antes de mudar
+    /// qualquer coisa.
+    #[tokio::test]
+    async fn pa_29_marcar_o_que_sumiria_da_lista_e_recusado() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
+        let mark = async |path: &str| {
+            let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+            let result = mark_personal_impl(&state, id, path, &handle).await;
+            handle.finish(result)
+        };
+        let before = index(&root);
+
+        let refused = ErrorCode::Project(ProjectErrorCode::InvalidInput);
+        for path in [SERVERS, "pack.toml"] {
+            assert_eq!(mark(path).await.unwrap_err().code, refused, "{path}");
+            assert!(root.join(path).exists());
+            assert!(!personal_of(&state, id).unwrap().contains(path));
+        }
+        assert_eq!(index(&root), before);
+
+        // Uma config continua podendo.
+        assert_eq!(mark(FOO).await.unwrap(), 1);
+        assert!(!root.join(FOO).exists());
+    }
+
+    /// Quem marcou numa versão anterior: a lista mostra o arquivo, com ou sem a cópia no teste, e
+    /// desmarcar o devolve ao pack.
+    #[tokio::test]
+    async fn pa_29_o_que_ja_foi_marcado_aparece_e_desmarcar_devolve_ao_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        for tested in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = test_state(dir.path());
+            let cli = test_packwiz(&state, binary.clone());
+            let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
+            if tested {
+                copy_to_test(&state, id, &root).await;
+            }
+            mark_personal(&state, &cli, id, SERVERS).await.unwrap();
+            assert!(!root.join(SERVERS).exists() && !index(&root).contains(SERVERS));
+
+            let list = places_overview(&state, id).await.unwrap();
+            let servers = servers_of(&list);
+            assert_eq!(servers.place, ConfigPlace::Personal);
+            assert!(servers.pack_only && servers.binary && !servers.in_pack);
+            assert_eq!(servers.in_test, tested);
+            assert!(servers.modified_at_ms.is_some());
+
+            assert!(unmark_personal(&state, id, SERVERS).await.unwrap());
+            assert_eq!(fs::read(root.join(SERVERS)).unwrap(), b"\0servidores 1");
+            assert!(index(&root).contains(SERVERS));
+            let personal = personal_of(&state, id).unwrap();
+            assert!(!personal.contains(SERVERS));
+            assert_eq!(personal.stored(SERVERS).unwrap(), None);
+            // O teste local não nasce por causa disso.
+            assert_eq!(game_dir(&state, id).exists(), tested);
+            let list = places_overview(&state, id).await.unwrap();
+            assert_eq!(servers_of(&list).place, ConfigPlace::Pack);
+        }
+    }
+
+    /// Volta o conteúdo mais novo, pela mesma regra do teste: o da instância se ela mudou desde a
+    /// última vez que os dois ficaram iguais; senão, a cópia guardada.
+    #[tokio::test]
+    async fn pa_29_volta_ao_pack_o_conteudo_mais_novo() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        for from_test in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = test_state(dir.path());
+            let cli = test_packwiz(&state, binary.clone());
+            let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
+            copy_to_test(&state, id, &root).await;
+            mark_personal(&state, &cli, id, SERVERS).await.unwrap();
+            let newest = b"\0servidores 2";
+            if from_test {
+                fs::write(game_dir(&state, id).join(SERVERS), newest).unwrap();
+            } else {
+                let personal = personal_of(&state, id).unwrap();
+                personal.store(SERVERS, newest).unwrap();
+            }
+            unmark_personal(&state, id, SERVERS).await.unwrap();
+            let back = fs::read(root.join(SERVERS)).ok();
+            assert_eq!(back.as_deref(), Some(&newest[..]), "{from_test}");
+        }
+    }
+
+    /// "Manter no pack": o arquivo já está lá, e o do pack fica.
+    #[tokio::test]
+    async fn pa_29_desmarcar_com_o_arquivo_no_pack_nao_muda_o_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
+        copy_to_test(&state, id, &root).await;
+        mark_personal(&state, &cli, id, SERVERS).await.unwrap();
+        fs::write(root.join(SERVERS), b"\0do pack").unwrap();
+        refresh(&root, &cli).await;
+        let before = index(&root);
+
+        let list = places_overview(&state, id).await.unwrap();
+        assert!(servers_of(&list).in_pack && servers_of(&list).pack_only);
+        assert!(unmark_personal(&state, id, SERVERS).await.unwrap());
+        assert_eq!(fs::read(root.join(SERVERS)).unwrap(), b"\0do pack");
+        assert_eq!(index(&root), before);
+        assert_eq!(personal_of(&state, id).unwrap().stored(SERVERS).unwrap(), None);
+    }
+
+    /// A gravação no pack falha: o arquivo não volta para ele, continua pessoal e a cópia fica.
+    #[tokio::test]
+    async fn pa_29_se_nao_volta_ao_pack_continua_pessoal() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_servers(&state, dir.path(), &cli).await;
+        mark_personal(&state, &cli, id, SERVERS).await.unwrap();
+        // O índice que não se lê faz o refresh falhar.
+        fs::write(root.join("index.toml"), "[[quebrado").unwrap();
+
+        unmark_personal(&state, id, SERVERS).await.unwrap_err();
+        assert!(!root.join(SERVERS).exists());
+        let personal = personal_of(&state, id).unwrap();
+        assert!(personal.contains(SERVERS));
+        assert!(personal.stored(SERVERS).unwrap().is_some());
     }
 }

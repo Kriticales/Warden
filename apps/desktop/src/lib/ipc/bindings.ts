@@ -411,13 +411,15 @@ export const commands = {
 	configRevert: (packId: PackId, path: string, keys: string[] | null) => typedError<ConfigSaved, AppError>(__TAURI_INVOKE("config_revert", { packId, path, keys })),
 	/**
 	 *  "Marcar como pessoal": `path` passa a ficar só neste computador. Se estava no pack, sai
-	 *  dele (com a cópia guardada antes). Devolve quantos arquivos saíram do pack (0 ou 1).
+	 *  dele (com a cópia guardada antes). O que sumiria da lista, sem volta, é recusado (ADR-0171).
+	 *  Devolve quantos arquivos saíram do pack (0 ou 1).
 	 */
 	configMarkPersonal: (packId: PackId, path: string) => typedError<number, AppError>(__TAURI_INVOKE("config_mark_personal", { packId, path })),
 	/**
 	 *  "Deixar de ser pessoal": `path` volta a ser uma config comum (fica na instância de teste;
 	 *  para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada; se era o único
-	 *  exemplar, vai antes para a instância (ADR-0171).
+	 *  exemplar, vai antes para a instância (ADR-0171). O que só a lista do pack mostra volta para o
+	 *  pack: na instância, ele sumiria da tela.
 	 */
 	configUnmarkPersonal: (packId: PackId, path: string) => typedError<boolean, AppError>(__TAURI_INVOKE("config_unmark_personal", { packId, path })),
 	/**
@@ -7212,6 +7214,12 @@ export type PlacedConfig = {
 	 *  como "Só no teste", com o caminho de volta.
 	 */
 	removable: boolean,
+	/**
+	 *  Só a lista do pack mostra este arquivo (`servers.dat`, `icon.png`, `openloader/`…): o do
+	 *  teste não aparece nem se abre no editor. Uma config pessoal assim só volta à vista voltando
+	 *  ao pack.
+	 */
+	packOnly: boolean,
 };
 
 /**  Incompatibilidade declarada (Modrinth `incompatible`, CurseForge "incompatível"). */

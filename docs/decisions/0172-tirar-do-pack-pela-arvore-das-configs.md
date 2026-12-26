@@ -36,3 +36,7 @@ Dois mecanismos que já existiam tornavam "tirar do pack" perigoso para a cópia
 - O registro do que veio do pack deixa de descrever o último teste ao pé da letra: ele perde os arquivos que saíram do pack de propósito.
 - A mesma regra do registro vale para **Marcar como pessoal** (e a migração do `options.txt`): o que sai do pack sai do registro antes. **Deixar de ser pessoal** também tira dele o que o pack já não entrega, para quem marcou numa versão anterior. Sem isso, marcar e desmarcar entre dois testes fazia o seguinte apagar o último exemplar.
 - Trazer de volta um arquivo tirado é o "Trazer para o pack" de sempre: ele volta com a versão que o teste tiver nesse momento.
+
+## Nota (26/12/2026): Marcar como pessoal segue a mesma regra (achado pa-29)
+
+"Só sai o que continua à vista" valia para **Tirar do pack…**, mas **Marcar como pessoal** também tira o arquivo do pack e continuava oferecido em todos. Agora as duas ações seguem `removable`. A linha de um arquivo do pack que não pode sair fica sem ação nenhuma, e por isso sem o ⋯. O que já tinha sido marcado aparece na lista e volta ao pack ao deixar de ser pessoal: ver a nota da [0171](0171-configs-pessoais-antes-do-primeiro-teste.md).

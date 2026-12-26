@@ -222,7 +222,7 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoNetwork {
             reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
             proof: Proof::Reading(
-                "commands/configs_places.rs, config_mark_personal: PersonalConfigs::mark e take_out_of_pack, que copia o arquivo e chama PackTransaction::commit",
+                "commands/configs_places.rs, config_mark_personal: check_can_be_personal, PersonalConfigs::mark e take_out_of_pack, que copia o arquivo e chama PackTransaction::commit",
             ),
         },
     ),
@@ -305,9 +305,9 @@ pub(super) const ROWS: &[Row] = &[
     (
         "config_unmark_personal",
         Rule::NoNetwork {
-            reason: "só disco, nos dados do Warden e na instância",
+            reason: "disco e, no que só a lista do pack mostra, a PackTransaction com o packwiz refresh, que não usa a rede",
             proof: Proof::Reading(
-                "commands/configs_places.rs, config_unmark_personal: PersonalConfigs::load e unmark; antes, atomic_write da cópia única na instância",
+                "commands/configs_places.rs, config_unmark_personal: PersonalConfigs::load e unmark; antes, atomic_write da cópia única na instância ou give_back_to_pack, que chama PersonalConfigs::sync e PackTransaction::commit",
             ),
         },
     ),
