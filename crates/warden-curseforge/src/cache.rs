@@ -3,8 +3,9 @@
 //!
 //! - Busca: 5 minutos (ARCHITECTURE §17.1).
 //! - Projetos, arquivos e descrições: 30 minutos (a sessão de edição de um pack).
-//! - Cada tabela guarda no máximo [`MAX_ENTRIES`] itens; ao passar, os vencidos saem primeiro
-//!   e depois os mais antigos.
+//! - Cada tabela guarda no máximo [`MAX_ENTRIES`] itens, e a de buscas, [`MAX_SEARCHES`] (cada
+//!   uma é uma página inteira de projetos); ao passar, os vencidos saem primeiro e depois os
+//!   mais antigos. As buscas vencidas saem também a cada busca nova.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -20,8 +21,10 @@ use crate::query::SearchQuery;
 pub const SEARCH_TTL: Duration = Duration::from_mins(5);
 /// Validade de projetos, arquivos e descrições.
 pub const ITEM_TTL: Duration = Duration::from_mins(30);
-/// Itens por tabela.
+/// Itens por tabela (menos a de buscas).
 pub const MAX_ENTRIES: usize = 4096;
+/// Páginas de busca guardadas.
+const MAX_SEARCHES: usize = 64;
 
 struct Entry<V> {
     value: V,
@@ -31,13 +34,15 @@ struct Entry<V> {
 struct Table<K, V> {
     entries: HashMap<K, Entry<V>>,
     ttl: Duration,
+    max: usize,
 }
 
 impl<K: Eq + Hash + Clone, V: Clone> Table<K, V> {
-    fn new(ttl: Duration) -> Self {
+    fn new(ttl: Duration, max: usize) -> Self {
         Self {
             entries: HashMap::new(),
             ttl,
+            max,
         }
     }
 
@@ -46,12 +51,16 @@ impl<K: Eq + Hash + Clone, V: Clone> Table<K, V> {
         (now.saturating_sub(entry.stored_at) < self.ttl).then(|| entry.value.clone())
     }
 
+    fn remove_expired(&mut self, now: Duration) {
+        let ttl = self.ttl;
+        self.entries
+            .retain(|_, entry| now.saturating_sub(entry.stored_at) < ttl);
+    }
+
     fn put(&mut self, key: K, value: V, now: Duration) {
-        if self.entries.len() >= MAX_ENTRIES && !self.entries.contains_key(&key) {
-            let ttl = self.ttl;
-            self.entries
-                .retain(|_, entry| now.saturating_sub(entry.stored_at) < ttl);
-            if self.entries.len() >= MAX_ENTRIES {
+        if self.entries.len() >= self.max && !self.entries.contains_key(&key) {
+            self.remove_expired(now);
+            if self.entries.len() >= self.max {
                 let mut ages: Vec<Duration> =
                     self.entries.values().map(|entry| entry.stored_at).collect();
                 ages.sort_unstable();
@@ -106,10 +115,10 @@ impl MemoryCache {
     pub fn new(timer: Arc<dyn Timer>) -> Self {
         Self {
             tables: Arc::new(Mutex::new(Tables {
-                searches: Table::new(SEARCH_TTL),
-                mods: Table::new(ITEM_TTL),
-                files: Table::new(ITEM_TTL),
-                descriptions: Table::new(ITEM_TTL),
+                searches: Table::new(SEARCH_TTL, MAX_SEARCHES),
+                mods: Table::new(ITEM_TTL, MAX_ENTRIES),
+                files: Table::new(ITEM_TTL, MAX_ENTRIES),
+                descriptions: Table::new(ITEM_TTL, MAX_ENTRIES),
             })),
             timer,
         }
@@ -153,6 +162,7 @@ impl MemoryCache {
             for project in &results.mods {
                 t.mods.put(project.id, project.clone(), now);
             }
+            t.searches.remove_expired(now);
             t.searches.put(query, results, now);
         });
     }
@@ -259,5 +269,47 @@ mod tests {
         timer.advance(ITEM_TTL);
         cache.put_projects(&[project(u64::MAX)]);
         assert_eq!(cache.sizes().1, 1);
+    }
+
+    fn put_search(cache: &MemoryCache, text: &str) {
+        cache.put_search(
+            SearchQuery::new(text),
+            SearchResults {
+                mods: Vec::new(),
+                pagination: crate::Pagination::default(),
+            },
+        );
+    }
+
+    #[test]
+    fn busca_nova_descarta_as_vencidas() {
+        let timer = ManualTimer::new();
+        let cache = MemoryCache::new(Arc::new(timer.clone()));
+        for n in 0..50 {
+            put_search(&cache, &format!("mod {n}"));
+        }
+        assert_eq!(cache.sizes().0, 50);
+        timer.advance(SEARCH_TTL);
+        put_search(&cache, "outro mod");
+        assert_eq!(cache.sizes().0, 1);
+    }
+
+    #[test]
+    fn buscas_dentro_da_validade_tambem_tem_limite() {
+        let timer = ManualTimer::new();
+        let cache = MemoryCache::new(Arc::new(timer.clone()));
+        for n in 0..100 {
+            timer.advance(Duration::from_millis(1));
+            put_search(&cache, &format!("mod {n}"));
+            assert!(cache.sizes().0 <= MAX_SEARCHES, "{n}: {:?}", cache.sizes());
+        }
+        let kept = |n: u32| {
+            cache
+                .search(&SearchQuery::new(format!("mod {n}")))
+                .is_some()
+        };
+        assert!(kept(99), "a mais nova fica");
+        assert!(kept(70), "as recentes ficam");
+        assert!(!kept(0), "a mais antiga sai");
     }
 }
