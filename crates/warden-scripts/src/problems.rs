@@ -15,8 +15,10 @@
 //!   com `receitas.zs:5` quando há posição. A leitura é tolerante: qualquer grupo `[ERROR]` ou
 //!   `[WARN]` no começo da linha vale.
 //!
-//! Só o fim de cada log é lido ([`MAX_LOG_BYTES`]) e no máximo [`MAX_PROBLEMS`] itens saem.
+//! Só o fim de cada log é lido ([`MAX_LOG_BYTES`]) e no máximo [`MAX_PROBLEMS`] itens de
+//! cada ferramenta saem: quando há mais, ficam os que mais ajudam a achar o defeito.
 
+use std::cmp::Reverse;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -29,7 +31,7 @@ use crate::detect::KubejsScriptType;
 
 /// Quanto do fim de cada log é lido.
 pub const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
-/// Quantos itens a lista guarda.
+/// Quantos itens a lista guarda de cada ferramenta (KubeJS e CraftTweaker).
 pub const MAX_PROBLEMS: usize = 500;
 
 /// Gravidade.
@@ -298,23 +300,44 @@ const CRAFTTWEAKER_LOGS: [&str; 2] = ["logs/crafttweaker.log", "crafttweaker.log
 #[must_use]
 pub fn read_problems(game_dir: &Path) -> ScriptProblems {
     let mut result = ScriptProblems::default();
+    let mut kubejs = Vec::new();
     for script_type in KUBEJS_LOGS {
         let relative = format!("logs/kubejs/{}.log", script_type.name());
         if let Some((text, read)) = read_log(game_dir, &relative) {
-            result.problems.extend(parse_kubejs_log(&text, script_type));
+            kubejs.extend(parse_kubejs_log(&text, script_type));
             result.logs.push(read);
         }
     }
+    let mut crafttweaker = Vec::new();
     for relative in CRAFTTWEAKER_LOGS {
         if let Some((text, read)) = read_log(game_dir, relative) {
-            result
-                .problems
-                .extend(parse_crafttweaker_log(&text, relative));
+            crafttweaker.extend(parse_crafttweaker_log(&text, relative));
             result.logs.push(read);
         }
     }
-    result.problems.truncate(MAX_PROBLEMS);
+    result.problems = most_useful(kubejs);
+    result.problems.extend(most_useful(crafttweaker));
     result
+}
+
+/// Até [`MAX_PROBLEMS`] itens de uma ferramenta, na ordem dos logs. Quando há mais, os erros
+/// passam na frente dos avisos, os que dizem o arquivo na frente dos que não dizem e, entre
+/// iguais, os do fim da lista (os mais recentes de cada log) na frente dos do começo.
+fn most_useful(problems: Vec<ScriptProblem>) -> Vec<ScriptProblem> {
+    if problems.len() <= MAX_PROBLEMS {
+        return problems;
+    }
+    let mut ranked: Vec<(usize, ScriptProblem)> = problems.into_iter().enumerate().collect();
+    ranked.sort_by_key(|(position, problem)| {
+        (
+            problem.level == ProblemLevel::Warning,
+            problem.file.is_none(),
+            Reverse(*position),
+        )
+    });
+    ranked.truncate(MAX_PROBLEMS);
+    ranked.sort_by_key(|(position, _)| *position);
+    ranked.into_iter().map(|(_, problem)| problem).collect()
 }
 
 /// O fim de um log (até [`MAX_LOG_BYTES`]), como texto (bytes inválidos trocados).
@@ -352,6 +375,8 @@ fn read_log(game_dir: &Path, relative: &str) -> Option<(String, LogRead)> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     #[test]
@@ -488,5 +513,79 @@ org.openzen.zenscript.lexer.ParseException: receitas.zs:2:107: Invalid parameter
             read.problems[0].file.as_deref(),
             Some("kubejs/startup_scripts/fim.js")
         );
+    }
+
+    /// Uma instância com os logs dados (caminho relativo à pasta do jogo e conteúdo).
+    fn game_with_logs(logs: &[(&str, String)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (relative, text) in logs {
+            let path = dir.path().join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    fn position(problem: &ScriptProblem) -> (Option<&str>, Option<u32>) {
+        (problem.file.as_deref(), problem.line)
+    }
+
+    #[test]
+    fn muitos_avisos_nao_escondem_os_erros() {
+        let mut server = String::from("[06:01:35] [ERROR] ! antes.js#7: y\n");
+        for n in 0..600 {
+            writeln!(server, "[06:01:36] [WARN] Error parsing recipe mod:r{n}").unwrap();
+        }
+        server.push_str("[06:01:37] [ERROR] ! a.js#2: x\n");
+        let dir = game_with_logs(&[
+            ("logs/kubejs/server.log", server),
+            (
+                "logs/crafttweaker.log",
+                "[06:01:38.000][ERROR][CraftTweaker-ZenCode]: b.zs:3:0: z\n".to_owned(),
+            ),
+        ]);
+        let problems = read_problems(dir.path()).problems;
+        let located: Vec<_> = problems
+            .iter()
+            .filter(|problem| problem.file.is_some())
+            .map(position)
+            .collect();
+        assert_eq!(
+            located,
+            [
+                (Some("kubejs/server_scripts/antes.js"), Some(7)),
+                (Some("kubejs/server_scripts/a.js"), Some(2)),
+                (Some("scripts/b.zs"), Some(3)),
+            ]
+        );
+        // O KubeJS fica com o limite dele e o CraftTweaker não perde a vez.
+        assert_eq!(problems.len(), MAX_PROBLEMS + 1);
+        // Dos avisos ficam os mais recentes, na ordem do log.
+        let warnings: Vec<&str> = problems
+            .iter()
+            .filter(|problem| problem.level == ProblemLevel::Warning)
+            .map(|problem| problem.message.as_str())
+            .collect();
+        let expected: Vec<String> = (102..600)
+            .map(|n| format!("Error parsing recipe mod:r{n}"))
+            .collect();
+        assert_eq!(warnings, expected);
+    }
+
+    #[test]
+    fn a_escolha_segue_a_gravidade_e_a_posicao() {
+        let mut server = String::from(
+            "[06:01:36] [WARN] sem arquivo\n\
+             [06:01:36] [WARN] b.js#3: aviso\n\
+             [06:01:36] [ERROR] ! erro sem arquivo\n",
+        );
+        for n in 1..=498 {
+            writeln!(server, "[06:01:36] [ERROR] ! a.js#{n}: x").unwrap();
+        }
+        let dir = game_with_logs(&[("logs/kubejs/server.log", server)]);
+        let problems = read_problems(dir.path()).problems;
+        assert_eq!(problems.len(), MAX_PROBLEMS);
+        assert_eq!(problems[0].message, "aviso");
+        assert_eq!(problems[1].message, "erro sem arquivo");
     }
 }
