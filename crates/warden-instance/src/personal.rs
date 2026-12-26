@@ -16,7 +16,8 @@
 //!
 //! A lista começa com [`DEFAULT_PERSONAL`]; "Marcar como pessoal" acrescenta um caminho e
 //! "Deixar de ser pessoal" tira (inclusive um dos padrões). As escolhas ficam em
-//! `personal.json`; as cópias, em `files/<caminho>`. O que cada instância tinha na última vez que
+//! `personal.json`; as cópias, em `files/<caminho>`; a última cópia que perdeu para uma instância
+//! mais nova, em `previous/<caminho>`. O que cada instância tinha na última vez que
 //! ficou igual à cópia está no `state/` dela ([`SYNC_FILE`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +37,9 @@ pub const PERSONAL_FILE: &str = "personal.json";
 
 /// As cópias guardadas, pelo caminho na instância.
 pub const PERSONAL_FILES_DIR: &str = "files";
+
+/// A última cópia de cada config que duas instâncias mudaram e que perdeu para a outra.
+const PREVIOUS_DIR: &str = "previous";
 
 /// Versão do formato de `personal.json`.
 const PERSONAL_SCHEMA: u32 = 1;
@@ -359,6 +363,18 @@ impl PersonalConfigs {
         Ok(changed)
     }
 
+    /// Guarda em [`PREVIOUS_DIR`] a cópia de `path` que vai ser substituída, no lugar da anterior.
+    fn set_previous_aside(&self, path: &str, copy: &[u8]) -> Result<(), Error> {
+        let relative = format!("{PREVIOUS_DIR}/{path}");
+        write_creating(&resolve_inside(&self.dir, &relative)?, copy, &relative)?;
+        tracing::warn!(
+            caminho = %path,
+            anterior = %relative,
+            "config pessoal mudada em dois testes; vale a deste, e a outra ficou guardada"
+        );
+        Ok(())
+    }
+
     /// Guarda as configs pessoais que estão na `instance`, quando o jogo fecha. Devolve os
     /// caminhos que mudaram na cópia guardada. Um arquivo que o jogo deixou vazio ou
     /// cortado não substitui a cópia nem entra no registro: a [`Self::sync`] do teste seguinte a
@@ -392,8 +408,8 @@ impl PersonalConfigs {
 
     /// Deixa a `instance` e as cópias guardadas iguais, em todo teste. A cópia vai para a
     /// instância, menos quando a instância mudou desde a última vez que as duas ficaram iguais:
-    /// aí ela é a mais nova, e a cópia guardada é que se atualiza. O que não tem cópia guardada
-    /// fica como está.
+    /// aí ela é a mais nova, e a cópia guardada é que se atualiza. Se a cópia também mudou desde
+    /// então, a que perde fica em [`PREVIOUS_DIR`]. O que não tem cópia guardada fica como está.
     pub fn sync(&self, instance: &InstanceDirs) -> Result<PersonalSync, Error> {
         let mut synced = Synced::load(&instance.state_dir)?;
         let mut report = PersonalSync::default();
@@ -408,6 +424,10 @@ impl PersonalConfigs {
                     if synced.changed_since(&path, &current)
                         && is_intact(&path, &current, &copy) =>
                 {
+                    // Outra instância ("Testar como o jogador recebe") também a mudou.
+                    if synced.changed_since(&path, &copy) {
+                        self.set_previous_aside(&path, &copy)?;
+                    }
                     self.store(&path, &current)?;
                     synced.set(&path, &current);
                     report.saved.push(path);
@@ -700,5 +720,41 @@ mod tests {
         fs::write(dirs.game_dir.join("options.txt"), "lang:pt_br\n").unwrap();
         save(&personal, &dirs);
         assert_eq!(kept(&personal), "lang:pt_br\n");
+    }
+
+    /// `pb-24`: outra instância mudou a cópia e o jogo mudou esta depois do registro. Vence a da
+    /// instância, e a cópia que perdeu fica guardada à parte.
+    #[test]
+    fn copia_que_perde_para_a_instancia_fica_guardada_a_parte() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "lang:pt_br\n");
+        let previous = dir.path().join("personal/previous/options.txt");
+        let lost = || fs::read_to_string(&previous).ok();
+        // Só a instância mudou: a cópia é a mesma do último teste, e nada se perde.
+        fs::write(dirs.game_dir.join("options.txt"), "lang:es_es\n").unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(lost(), None);
+        // Só a cópia mudou: é ela que volta.
+        personal.store("options.txt", b"lang:it_it\n").unwrap();
+        sync(&personal, &dirs);
+        assert_eq!(lost(), None);
+
+        personal.store("options.txt", b"lang:en_us\n").unwrap();
+        fs::write(dirs.game_dir.join("options.txt"), "lang:fr_fr\n").unwrap();
+        let report = personal.sync(&dirs).unwrap();
+        assert_eq!(report.saved, ["options.txt"]);
+        assert_eq!(in_test(&dirs), "lang:fr_fr\n");
+        assert_eq!(kept(&personal), "lang:fr_fr\n");
+        assert_eq!(lost().as_deref(), Some("lang:en_us\n"));
+
+        // O teste seguinte não mexe nela, e ela não vira uma config pessoal.
+        assert_eq!(personal.sync(&dirs).unwrap(), PersonalSync::default());
+        assert_eq!(lost().as_deref(), Some("lang:en_us\n"));
+        assert!(
+            !personal
+                .paths()
+                .iter()
+                .any(|path| path.contains("previous"))
+        );
     }
 }

@@ -52,7 +52,7 @@ Dois defeitos visuais do print antigo ficaram explicados: a borda branca grossa 
   - sem registro (dados antigos, instância recriada) ou com ele ilegível: a cópia volta, como antes.
 - **O que não vira cópia:** arquivo vazio ou só com bytes zero. No `options.txt`, também o que tem bytes zero no meio, o que não tem fim de linha no final e é menor que a cópia (gravação cortada) e o que só tem `onboardAccessibility` (a linha que o Warden grava para entrar direto no mundo). Nesses casos a cópia volta.
 - **Quando:** no teste normal e no de desempenho, em `before_prepare` e de novo em `before_launch`. O primeiro momento garante que o Quick Play, que grava no `options.txt` entre os dois, encontre o arquivo inteiro; o segundo pega o que mudou durante os downloads. No "Testar como o jogador recebe", só em `before_launch`: antes disso o instalador ainda vai escrever na instância. O teste como servidor continua sem mexer em nada.
-- **Consequência:** o que muda no jogo aberto pelo teste como servidor fica na instância e vale a partir do próximo teste normal. Se a instância normal e o "como o jogador recebe" mudarem o mesmo arquivo, vence a instância normal.
+- **Consequência:** o que muda no jogo aberto pelo teste como servidor fica na instância e vale a partir do próximo teste normal. Se a instância normal e o "como o jogador recebe" mudarem o mesmo arquivo, vence a instância normal. A cópia que perde não some (achado pb-24, 27/12/2026): fica em `<dados>/personal/<pack-id>/previous/<caminho>`, com um aviso no registro do app. É só a última de cada arquivo, não aparece na tela, e **Deixar de ser pessoal** não a apaga.
 
 ## Alternativas consideradas
 
