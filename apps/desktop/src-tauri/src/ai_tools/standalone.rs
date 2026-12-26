@@ -444,16 +444,7 @@ impl ToolSource for StandaloneTools<'_> {
                 "A ferramenta {other} não existe numa conversa sem pack."
             )),
         };
-        // Nada sai sem passar pela redação (inclusive as mensagens de erro).
-        match output {
-            Ok(mut output) => {
-                for item in &mut output.items {
-                    item.text = self.inner.redactor.redact(&item.text).text;
-                }
-                Ok(output)
-            }
-            Err(message) => Err(self.inner.redactor.redact(&message).text),
-        }
+        self.inner.redacted(name, output)
     }
 
     async fn known_mods(&self) -> KnownMods {

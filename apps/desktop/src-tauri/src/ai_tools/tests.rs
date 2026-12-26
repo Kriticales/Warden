@@ -2320,3 +2320,153 @@ async fn a_lista_so_rele_a_conversa_que_mudou() {
     assert_eq!(opened, 0);
     assert_eq!(left, changed[1..]);
 }
+
+/// Acrescenta ao pack um arquivo que não é metafile (jar local, config), com a entrada no índice.
+pub(in crate::ai_tools) fn add_file(root: &Path, file: &str, content: &str) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, content).unwrap();
+    let text = fs::read_to_string(root.join("index.toml")).unwrap();
+    let mut index = warden_packwiz::PackIndex::parse(&text).unwrap().value;
+    index.files.push(warden_packwiz::IndexEntry::new(
+        file,
+        &sha256(content.as_bytes()),
+    ));
+    fs::write(root.join("index.toml"), index.to_toml_string()).unwrap();
+}
+
+/// O único id de `output` que começa com `prefix`, já conferido: não tem o nome do jogador.
+fn hidden_id(output: &warden_ai::tools::ToolOutput, prefix: &str) -> String {
+    let ids: Vec<&str> = output
+        .items
+        .iter()
+        .map(|item| item.id.as_str())
+        .filter(|id| id.starts_with(prefix))
+        .collect();
+    assert_eq!(ids.len(), 1, "{prefix}: {:?}", output.items);
+    assert!(
+        !ids[0].contains("Steve_42") && ids[0].contains("<jogador>"),
+        "{}",
+        ids[0]
+    );
+    ids[0].to_owned()
+}
+
+/// app-ia-11: o texto do item saía redigido e o id, com o nome do arquivo, não. Os ids trocados
+/// continuam servindo de argumento, também na pergunta seguinte (outro [`PackTools`]).
+#[tokio::test]
+async fn ids_sem_o_nome_do_jogador_acham_o_mesmo_item_na_pergunta_seguinte() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    add_file(&setup.root, "mods/ajustes-Steve_42-1.0.jar", "não é um zip");
+    add_file(&setup.root, "config/Steve_42/hud.toml", "escala = 2\n");
+    set_player(&setup.state);
+    let new_question = || PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let first = new_question();
+    let mods = first.call("list_mods", &json!({})).await.unwrap();
+    let mod_id = hidden_id(&mods, "mod:ajustes");
+    let line_id = hidden_id(
+        &first
+            .call("search_configs", &json!({ "query": "escala" }))
+            .await
+            .unwrap(),
+        "config:",
+    );
+    // Quem não tem dado pessoal no nome não muda.
+    assert!(mods.items.iter().any(|item| item.id == "mod:create"));
+
+    let second = new_question();
+    let slug = mod_id.strip_prefix("mod:").unwrap();
+    let path = line_id
+        .strip_prefix("config:")
+        .and_then(|id| id.strip_suffix("#L1"))
+        .unwrap();
+    let filtered = second
+        .call("list_mods", &json!({ "filter": slug }))
+        .await
+        .unwrap();
+    assert_eq!(hidden_id(&filtered, "mod:"), mod_id);
+    let details = second
+        .call("get_mod_details", &json!({ "mod_id": slug }))
+        .await
+        .unwrap();
+    assert_eq!(hidden_id(&details, "jar:"), format!("jar:{slug}"));
+    let graph = second
+        .call("get_dependents", &json!({ "mod_id": slug }))
+        .await
+        .unwrap();
+    assert_eq!(hidden_id(&graph, "graph:"), format!("graph:{slug}"));
+    let config = second
+        .call("read_config", &json!({ "path": path }))
+        .await
+        .unwrap();
+    assert_eq!(hidden_id(&config, "config:"), line_id);
+    assert_eq!(config.items[0].text, "escala = 2");
+    let searched = second
+        .call("search_configs", &json!({ "query": path }))
+        .await
+        .unwrap();
+    assert_eq!(hidden_id(&searched, "config:"), line_id);
+    // A conferência da resposta e as propostas chegam ao item de verdade.
+    let known = second.known_mods().await;
+    assert_eq!(
+        known.get(slug).unwrap().path,
+        "mods/ajustes-Steve_42-1.0.jar"
+    );
+
+    // Com outro nome nas Configurações o apelido antigo não acha nada: nunca outro arquivo.
+    set_player_name(&setup.state, "Outro_Nome");
+    let renamed = new_question();
+    for (tool, args) in [
+        ("get_mod_details", json!({ "mod_id": slug })),
+        ("read_config", json!({ "path": path })),
+    ] {
+        assert!(renamed.call(tool, &args).await.is_err(), "{tool}");
+    }
+}
+
+/// app-ia-11: dois arquivos com o mesmo nome depois da redação têm ids diferentes, e cada id abre
+/// o seu.
+#[tokio::test]
+async fn configs_iguais_depois_da_redacao_nao_se_confundem() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    for host in ["192.168.0.10", "192.168.0.11"] {
+        let file = format!("config/servidores/{host}.toml");
+        add_file(&setup.root, &file, &format!("apelido = \"casa {host}\"\n"));
+    }
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let found = tools
+        .call("search_configs", &json!({ "query": "apelido" }))
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    for id in ids {
+        assert!(!id.contains("192.168"), "{id}");
+        let path = id.trim_start_matches("config:").trim_end_matches("#L1");
+        let read = tools
+            .call("read_config", &json!({ "path": path }))
+            .await
+            .unwrap();
+        assert_eq!(read.items[0].id, id);
+    }
+}
+
+/// app-ia-11: o nome do crash report também vai no id, sem a parte da sessão mudar.
+#[tokio::test]
+async fn id_do_crash_report_sem_o_nome_do_jogador() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let session = crashed_session(&setup.state, setup.pack);
+    // O nome do arquivo termina em `-server.txt`.
+    set_player_name(&setup.state, "server");
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let report = tools
+        .call("get_crash_report", &json!({ "session_id": session }))
+        .await
+        .unwrap();
+    let id = &report.items[0].id;
+    assert!(!id.contains("server"), "{id}");
+    assert!(id.starts_with(&format!("crash:{session}/")), "{id}");
+    assert!(id.ends_with("#L1"), "{id}");
+}
