@@ -22,6 +22,7 @@ use warden_project::registry::PackRecord;
 use super::*;
 use crate::commands::server::ServerPhase;
 use crate::lock_rule_tests::gate::{Answer, NetGate};
+use crate::lock_rule_tests::support::{case_state, java_on_gate};
 use crate::operations::OperationState;
 use crate::state::tests::test_state;
 use crate::test_session::TestSessions;
@@ -1671,4 +1672,192 @@ async fn pasta_presa_no_fim_nao_vira_erro() {
     assert!(!dirs.base.game_dir.exists(), "a base da busca ficou");
     let saved = get(&state.paths, pack).unwrap().unwrap();
     assert_eq!(saved.status, BisectStatus::Finished);
+}
+
+/// Uma busca que para onde o Warden baixa o Java: a base já está copiada e o `bisect.json` já é o
+/// dela. Não precisa de Java.
+struct Preparing {
+    gate: NetGate,
+    state: Arc<AppState>,
+    pack: PackId,
+    dirs: Dirs,
+}
+
+impl Preparing {
+    async fn new(root: &Path) -> Self {
+        let gate = NetGate::start().await;
+        let mut state = case_state(root, &gate);
+        java_on_gate(&mut state, &gate);
+        write_pack(&root.join("pack"), "");
+        let pack = register(&state, &root.join("pack"));
+        Self {
+            gate,
+            dirs: Dirs::of(&state.paths, pack),
+            state: Arc::new(state),
+            pack,
+        }
+    }
+
+    /// Roda a busca e espera ela pedir o Java.
+    async fn until_java(
+        &self,
+        mode: RunMode,
+    ) -> tokio::task::JoinHandle<Result<BisectView, AppError>> {
+        let before = self.gate.requests().len();
+        let (task, _) = spawn(&self.state, self.pack, mode);
+        wait_until("o pedido do Java", || {
+            assert!(!task.is_finished(), "a busca acabou antes do Java");
+            self.gate.requests().len() > before
+        })
+        .await;
+        task
+    }
+
+    /// Roda a busca com a trava do pack ocupada, `stop` com ela esperando, e devolve o fim.
+    async fn stopped_in_line(
+        &self,
+        mode: RunMode,
+        stop: impl AsyncFnOnce(),
+    ) -> Result<BisectView, AppError> {
+        let _busy = self.state.locks.write(self.pack).await;
+        let (task, _) = spawn(&self.state, self.pack, mode);
+        wait_until("a busca na fila da trava", || {
+            assert!(!task.is_finished(), "a busca não esperou a trava");
+            let list = self.state.operations.list();
+            list.iter()
+                .any(|operation| operation.state == OperationState::WaitingForLock)
+        })
+        .await;
+        stop().await;
+        task.await.unwrap()
+    }
+
+    /// "Cancelar busca".
+    async fn cancel(&self) {
+        cancel(&self.state.paths, self.pack).await.unwrap();
+    }
+
+    /// Cancelar pela lista de Tarefas (e "Parar jogo", ou fechar o Warden).
+    fn stop_operation(&self) {
+        let list = self.state.operations.list();
+        let running = list.iter().find(|operation| !operation.state.is_finished());
+        self.state.operations.cancel(running.unwrap().id).unwrap();
+    }
+
+    /// Deixa uma busca pausada no preparo.
+    async fn pause(&self) {
+        let task = self.until_java(start(Symptom::CrashOnOpen)).await;
+        self.stop_operation();
+        assert!(task.await.unwrap().unwrap_err().is_cancelled());
+        assert_eq!(self.status(), Some(BisectStatus::Paused));
+        assert!(self.dirs.base.game_dir.exists());
+    }
+
+    fn status(&self) -> Option<BisectStatus> {
+        get(&self.state.paths, self.pack)
+            .unwrap()
+            .map(|view| view.status)
+    }
+
+    fn state_text(&self) -> String {
+        std::fs::read_to_string(BisectState::path_in(&self.dirs.state_dir)).unwrap()
+    }
+
+    /// A busca ficou cancelada na resposta e no disco, sem nenhuma pasta dela.
+    fn assert_cancelled(&self, result: Result<BisectView, AppError>) {
+        let view = result.unwrap();
+        assert_eq!(view.status, BisectStatus::Finished);
+        assert!(matches!(
+            view.outcome,
+            Some(SearchOutcome::Cancelled { .. })
+        ));
+        assert_eq!(self.status(), Some(BisectStatus::Finished));
+        assert!(!self.dirs.round_root.exists(), "a instância da busca ficou");
+        assert!(!self.dirs.base.game_dir.exists(), "a base da busca ficou");
+        assert!(self.state.tests.current().is_none());
+    }
+}
+
+/// "Cancelar busca" durante o preparo cancela a busca, nova ou continuada, em qualquer ponto dele.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_no_preparo_cancela_a_busca() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+
+    let task = search.until_java(start(Symptom::CrashOnOpen)).await;
+    search.cancel().await;
+    search.assert_cancelled(task.await.unwrap());
+
+    search.pause().await;
+    let task = search.until_java(RunMode::Resume).await;
+    search.cancel().await;
+    search.assert_cancelled(task.await.unwrap());
+
+    search.pause().await;
+    let result = search.stopped_in_line(RunMode::Resume, async || search.cancel().await);
+    let result = result.await;
+    search.assert_cancelled(result);
+}
+
+/// Uma busca nova interrompida antes de existir no disco não deixa a cópia do pack para trás.
+#[tokio::test(flavor = "multi_thread")]
+async fn busca_nova_interrompida_no_comeco_nao_deixa_copia() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    let copied = search.dirs.base.game_dir.join("mods/alfa.jar");
+    for by_list in [true, false] {
+        std::fs::create_dir_all(copied.parent().unwrap()).unwrap();
+        std::fs::write(&copied, "jar").unwrap();
+        let stop = async || {
+            if by_list {
+                search.stop_operation();
+            } else {
+                search.cancel().await;
+            }
+        };
+        let result = search.stopped_in_line(start(Symptom::CrashOnOpen), stop);
+        assert!(result.await.unwrap_err().is_cancelled());
+        assert!(!copied.exists(), "a cópia do pack ficou");
+        assert_eq!(search.status(), None);
+    }
+}
+
+/// O que não é da busca interrompida fica como estava: a pausada de antes, com a base dela, e a
+/// terminada que "continuar sem" ainda não reabriu.
+#[tokio::test(flavor = "multi_thread")]
+async fn interromper_no_comeco_nao_mexe_na_busca_guardada() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = Preparing::new(dir.path()).await;
+    search.pause().await;
+    let base = tree_hash(&search.dirs.base.game_dir);
+    let paused = search.state_text();
+    let cancel_it = async || search.cancel().await;
+    let result = search.stopped_in_line(start(Symptom::CrashOnOpen), cancel_it);
+    assert!(result.await.unwrap_err().is_cancelled());
+    assert_eq!(search.state_text(), paused);
+    assert_eq!(tree_hash(&search.dirs.base.game_dir), base);
+
+    // Continuar e parar sem cancelar: segue pausada, com a base.
+    let task = search.until_java(RunMode::Resume).await;
+    search.stop_operation();
+    assert!(task.await.unwrap().unwrap_err().is_cancelled());
+    assert_eq!(search.status(), Some(BisectStatus::Paused));
+    assert_eq!(tree_hash(&search.dirs.base.game_dir), base);
+
+    let mut found: serde_json::Value = serde_json::from_str(&paused).unwrap();
+    found["search"]["phase"] = serde_json::json!({
+        "phase": "done",
+        "outcome": {
+            "kind": "found",
+            "culprits": ["mods/bravo.jar"],
+            "confidence": "high",
+            "anotherProblem": true,
+        },
+    });
+    let found = found.to_string();
+    std::fs::write(BisectState::path_in(&search.dirs.state_dir), &found).unwrap();
+    let cancel_it = async || search.cancel().await;
+    let result = search.stopped_in_line(RunMode::ContinueWithout, cancel_it);
+    assert!(result.await.unwrap_err().is_cancelled());
+    assert_eq!(search.state_text(), found);
 }
