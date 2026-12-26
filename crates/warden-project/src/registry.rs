@@ -87,6 +87,17 @@ struct RegistryData {
     extra: BTreeMap<String, Value>,
 }
 
+/// O `packs.json` estava estragado ao abrir. O arquivo original está em `backup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ListRecovery {
+    /// Cópia do arquivo como ele estava.
+    pub backup: PathBuf,
+    /// `true`: só uma parte não deu para ler, e o resto da lista continua. `false`: a lista
+    /// recomeçou vazia.
+    pub partial: bool,
+}
+
 /// Campos fixos de [`PackRecord`] no JSON; não podem ser usados como chave de `extra`.
 const RESERVED_KEYS: [&str; 4] = ["id", "name", "path", "lastTest"];
 
@@ -94,29 +105,111 @@ fn schema_version() -> u32 {
     1
 }
 
+fn empty_list() -> RegistryData {
+    RegistryData {
+        schema_version: schema_version(),
+        ..RegistryData::default()
+    }
+}
+
+/// O que dá para ler de uma lista estragada, registro a registro. `None`: nem o formato da lista
+/// se reconhece.
+fn salvage(json: &[u8]) -> Option<RegistryData> {
+    let Ok(Value::Object(mut fields)) = serde_json::from_slice(json) else {
+        return None;
+    };
+    let Some(Value::Array(packs)) = fields.remove("packs") else {
+        return None;
+    };
+    let schema = fields
+        .remove("schemaVersion")
+        .and_then(|version| serde_json::from_value(version).ok());
+    Some(RegistryData {
+        schema_version: schema.unwrap_or_else(schema_version),
+        packs: packs
+            .into_iter()
+            .filter_map(|pack| serde_json::from_value(pack).ok())
+            .collect(),
+        extra: fields.into_iter().collect(),
+    })
+}
+
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
 /// Registro protegido para comandos concorrentes.
 #[derive(Debug)]
 pub struct Registry {
     path: PathBuf,
     data: Mutex<RegistryData>,
+    recovery: Option<ListRecovery>,
 }
 
 impl Registry {
     /// Abre `packs.json`; arquivo ausente significa lista vazia.
+    ///
+    /// Conteúdo estragado não impede o app de abrir: o original vai para
+    /// `packs.json.corrompido-<data>`, o que deu para ler continua na lista e
+    /// [`Self::recovery`] conta o que houve. Sem conseguir fazer a cópia, é erro, porque a
+    /// gravação seguinte apagaria a única lista que existe. Falha ao ler o arquivo (permissão,
+    /// disco) também é erro, sem mexer nele.
     pub fn open(path: PathBuf) -> Result<Self> {
-        let data = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| Error::new(Code::InvalidInput, format!("packs.json: {e}")))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => RegistryData {
-                schema_version: 1,
-                ..RegistryData::default()
-            },
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    path,
+                    data: Mutex::new(empty_list()),
+                    recovery: None,
+                });
+            }
             Err(e) => return Err(Error::new(Code::Internal, format!("ler packs.json: {e}"))),
         };
-        Ok(Self {
+        // Editores do Windows podem salvar com BOM, que o JSON não aceita.
+        let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        let error = match serde_json::from_slice(json) {
+            Ok(data) => {
+                return Ok(Self {
+                    path,
+                    data: Mutex::new(data),
+                    recovery: None,
+                });
+            }
+            Err(error) => error,
+        };
+        let backup = back_up_damaged(&path, &bytes, unix_seconds())?;
+        let salvaged = salvage(json);
+        let recovery = ListRecovery {
+            backup,
+            partial: salvaged.is_some(),
+        };
+        let data = salvaged.unwrap_or_else(empty_list);
+        tracing::warn!(
+            %error,
+            backup = %recovery.backup.display(),
+            packs = data.packs.len(),
+            "packs.json estragado; a lista segue com o que deu para ler"
+        );
+        let registry = Self {
             path,
-            data: Mutex::new(data),
-        })
+            data: Mutex::new(data.clone()),
+            recovery: Some(recovery),
+        };
+        // Gravada já, para a próxima abertura não fazer outra cópia. Se não der, a lista em
+        // memória vale, e a próxima mudança a grava.
+        if let Err(error) = registry.save(&data) {
+            tracing::warn!(%error, "lista de packs recuperada ainda não gravada");
+        }
+        Ok(registry)
+    }
+
+    /// O que aconteceu com a lista nesta abertura, se o `packs.json` estava estragado (`None`:
+    /// lido por inteiro).
+    pub fn recovery(&self) -> Option<&ListRecovery> {
+        self.recovery.as_ref()
     }
 
     /// Cópia dos registros, na ordem persistida.
@@ -300,6 +393,30 @@ impl Registry {
             .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
         atomic_write(&self.path, &bytes).map_err(|e| Error::new(Code::Internal, e.to_string()))
     }
+}
+
+/// Guarda o conteúdo da lista estragada em `<lista>.corrompido-<segundos>`, sem substituir uma
+/// cópia que já exista.
+fn back_up_damaged(path: &Path, bytes: &[u8], stamp: u64) -> Result<PathBuf> {
+    let name = |suffix: &str| {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".corrompido-{stamp}{suffix}"));
+        path.with_file_name(name)
+    };
+    let mut backup = name("");
+    let mut number = 2_u32;
+    // `symlink_metadata` também vê um link quebrado. Só um "não existe" libera o nome.
+    while !matches!(
+        backup.symlink_metadata(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    ) {
+        backup = name(&format!("-{number}"));
+        number = number
+            .checked_add(1)
+            .ok_or_else(|| Error::new(Code::Internal, "sem nome livre para a cópia da lista"))?;
+    }
+    atomic_write(&backup, bytes).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+    Ok(backup)
 }
 
 fn already_registered(existing: &PackRecord, path: &Path) -> Error {
@@ -647,5 +764,158 @@ mod tests {
 
         let shown = registry.row(id).unwrap().modified_at_ms.unwrap();
         assert!(shown > unix_ms(past), "{shown}");
+    }
+
+    /// As cópias da lista estragada que ficaram na pasta, com o conteúdo.
+    fn damaged_copies(dir: &Path) -> Vec<Vec<u8>> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("packs.json.corrompido-")
+            })
+            .map(|entry| fs::read(entry.path()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn lista_ilegivel_abre_vazia_com_o_original_guardado() {
+        for broken in [
+            &b"{ quebrado"[..],
+            b"",
+            b"\0\0\0\0",
+            b"[]",
+            br#"{"packs":7}"#,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("packs.json");
+            fs::write(&path, broken).unwrap();
+
+            let registry = Registry::open(path.clone()).unwrap();
+
+            assert!(registry.records().is_empty());
+            assert_eq!(damaged_copies(dir.path()), [broken]);
+            let recovery = registry.recovery().unwrap();
+            assert!(!recovery.partial);
+            assert_eq!(fs::read(&recovery.backup).unwrap(), broken);
+
+            // O aviso é de uma abertura só: a seguinte já lê a lista nova.
+            registry.insert(record_in(dir.path(), "novo")).unwrap();
+            let reopened = Registry::open(path).unwrap();
+            assert_eq!(reopened.records().len(), 1);
+            assert!(reopened.recovery().is_none());
+            assert_eq!(damaged_copies(dir.path()).len(), 1);
+        }
+    }
+
+    #[test]
+    fn registro_ruim_sai_da_lista_e_os_outros_ficam() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("packs.json");
+        let id = PackId::new();
+        let original = serde_json::json!({
+            "schemaVersion": 1,
+            "futuroDaLista": true,
+            "packs": [
+                { "id": PackId::new(), "name": "Sem pasta", "path": null },
+                { "id": id, "name": "Bom", "path": "/packs/bom", "lastTest": "ok", "futuro": 1 },
+                7,
+            ],
+        })
+        .to_string();
+        fs::write(&path, &original).unwrap();
+
+        let registry = Registry::open(path.clone()).unwrap();
+
+        assert_eq!(registry.records().len(), 1);
+        assert_eq!(damaged_copies(dir.path()), [original.as_bytes()]);
+        let recovery = registry.recovery().unwrap();
+        assert!(recovery.partial);
+        assert_eq!(fs::read_to_string(&recovery.backup).unwrap(), original);
+        // A lista consertada já está no disco: abrir de novo não faz outra cópia nem avisa.
+        let reopened = Registry::open(path.clone()).unwrap();
+        assert!(reopened.recovery().is_none());
+        assert_eq!(damaged_copies(dir.path()).len(), 1);
+        let record = reopened.get(id).unwrap();
+        assert_eq!(record.name, "Bom");
+        assert_eq!(record.last_test.as_deref(), Some("ok"));
+        assert_eq!(record.extra["futuro"], Value::from(1));
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["futuroDaLista"], Value::from(true));
+    }
+
+    #[test]
+    fn lista_salva_com_bom_abre_normalmente() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, id) = registry_with_pack(dir.path());
+        let path = dir.path().join("packs.json");
+        let mut bytes = b"\xEF\xBB\xBF".to_vec();
+        bytes.extend(fs::read(&path).unwrap());
+        fs::write(&path, bytes).unwrap();
+
+        let registry = Registry::open(path).unwrap();
+
+        assert_eq!(registry.get(id).unwrap().name, "Antigo");
+        assert!(registry.recovery().is_none());
+        assert!(damaged_copies(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn copia_da_lista_estragada_nunca_substitui_outra() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("packs.json");
+        let first = back_up_damaged(&path, b"primeira", 1_700_000_000).unwrap();
+        let second = back_up_damaged(&path, b"segunda", 1_700_000_000).unwrap();
+        let third = back_up_damaged(&path, b"terceira", 1_700_000_000).unwrap();
+        assert_eq!(
+            first.file_name().unwrap(),
+            "packs.json.corrompido-1700000000"
+        );
+        assert_eq!(fs::read(first).unwrap(), b"primeira");
+        assert_eq!(fs::read(second).unwrap(), b"segunda");
+        assert_eq!(fs::read(third).unwrap(), b"terceira");
+    }
+
+    // Sem a cópia, a gravação seguinte apagaria a única lista que existe: continua sendo erro.
+    #[cfg(unix)]
+    #[test]
+    fn lista_ilegivel_que_nao_da_para_copiar_e_erro_e_fica_intacta() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        fs::create_dir(&config).unwrap();
+        let path = config.join("packs.json");
+        fs::write(&path, b"{ quebrado").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+        // Quem ignora as permissões (root) não tem como ver esta falha.
+        let blocked = fs::write(config.join("teste"), b"").is_err();
+        let opened = Registry::open(path.clone());
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        if blocked {
+            assert!(opened.is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"{ quebrado");
+        }
+    }
+
+    #[test]
+    fn falha_ao_ler_a_lista_continua_sendo_erro() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("packs.json");
+        fs::create_dir(&path).unwrap();
+        assert_eq!(Registry::open(path).unwrap_err().code, Code::Internal);
+        assert!(damaged_copies(dir.path()).is_empty());
+    }
+
+    fn record_in(dir: &Path, name: &str) -> PackRecord {
+        PackRecord {
+            id: PackId::new(),
+            name: name.to_owned(),
+            path: dir.join(name),
+            last_test: None,
+            extra: BTreeMap::new(),
+        }
     }
 }

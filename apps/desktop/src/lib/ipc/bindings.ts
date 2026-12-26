@@ -772,6 +772,19 @@ export const commands = {
 	 *  da thread da interface).
 	 */
 	packsList: () => __TAURI_INVOKE<PackRow[]>("packs_list"),
+	/**
+	 *  O que aconteceu com o arquivo da lista ao abrir o app (`null`: lido por inteiro), para o aviso
+	 *  de Meus packs.
+	 */
+	packsListRecovery: () => __TAURI_INVOKE<{
+	/**  Cópia do arquivo como ele estava. */
+	backup: string,
+	/**
+	 *  `true`: só uma parte não deu para ler, e o resto da lista continua. `false`: a lista
+	 *  recomeçou vazia.
+	 */
+	partial: boolean,
+} | null>("packs_list_recovery"),
 	/**  Dados de um pack da lista (só a linha dele, fora da thread da interface). */
 	packGet: (packId: PackId) => typedError<PackRow, AppError>(__TAURI_INVOKE("pack_get", { packId })),
 	/**  Autor e pasta padrão do assistente Criar pack. */
@@ -5970,6 +5983,17 @@ export type ListItemKind =
 "float" | 
 /**  Liga/desliga (`true`/`false`). */
 "bool";
+
+/**  O `packs.json` estava estragado ao abrir. O arquivo original está em `backup`. */
+export type ListRecovery = {
+	/**  Cópia do arquivo como ele estava. */
+	backup: string,
+	/**
+	 *  `true`: só uma parte não deu para ler, e o resto da lista continua. `false`: a lista
+	 *  recomeçou vazia.
+	 */
+	partial: boolean,
+};
 
 /**  O que a conversa está fazendo agora (para a tela). */
 export type LiveStatus = 

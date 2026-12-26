@@ -436,4 +436,24 @@ describe('Meus packs (T02)', () => {
     await user.click(retry);
     expect(await screen.findByRole('heading', { name: 'Você ainda não tem packs' })).toBeDefined();
   });
+
+  it('lista reiniciada ao abrir o app: diz onde está a cópia e como trazer os packs de volta', async () => {
+    const backup = 'C:/Users/eu/AppData/Roaming/warden/packs.json.corrompido-1700000000';
+    packsBackend([], { packs_list_recovery: () => ({ backup, partial: false }) });
+    const { container } = renderApp('/packs');
+    expect(await screen.findByText('A lista de packs foi reiniciada')).toBeDefined();
+    expect(screen.getByText(/As pastas dos packs continuam no lugar/)).toBeDefined();
+    expect(screen.getByText(backup)).toBeDefined();
+    expect(await axePage(container)).toHaveNoViolations();
+  });
+
+  it('lista lida em parte: o aviso aparece junto dos packs que ficaram', async () => {
+    packsBackend([makePackRow({ name: 'Vale Sereno' })], {
+      packs_list_recovery: () => ({ backup: '/config/packs.json.corrompido-1', partial: true }),
+    });
+    renderApp('/packs');
+    expect(await screen.findByText('Uma parte da lista de packs não pôde ser lida')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Abrir Vale Sereno' })).toBeDefined();
+    expect(screen.queryByText('A lista de packs foi reiniciada')).toBeNull();
+  });
 });

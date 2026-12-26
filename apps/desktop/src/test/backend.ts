@@ -61,6 +61,8 @@ const DEFAULTS: Record<string, Handler> = {
   updates_check: () => null,
   // A tela inicial é Meus packs (P1-07): sem packs, a lista vem vazia.
   packs_list: () => [],
+  // O arquivo da lista foi lido por inteiro ao abrir o app.
+  packs_list_recovery: () => null,
   // Testar (L-04): nenhum jogo aberto e nenhum teste gravado.
   test_game_state: () => null,
   test_sessions_list: () => [],

@@ -16,7 +16,7 @@ use warden_project::ProjectErrorCode;
 use warden_project::create::{CreatePack, CreatedPack};
 use warden_project::hygiene::{HygieneFinding, system_trash};
 use warden_project::open::{ImportPreview, ImportedPack};
-use warden_project::registry::{PackRow, Registry};
+use warden_project::registry::{ListRecovery, PackRow, Registry};
 
 use crate::commands::java::JavaPackSource;
 use crate::error::AppError;
@@ -66,6 +66,14 @@ pub(crate) async fn packs_list(app: AppHandle) -> Vec<PackRow> {
             tracing::error!(%error, "a lista de packs não foi montada");
             Vec::new()
         })
+}
+
+/// O que aconteceu com o arquivo da lista ao abrir o app (`null`: lido por inteiro), para o aviso
+/// de Meus packs.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn packs_list_recovery(state: State<'_, AppState>) -> Option<ListRecovery> {
+    state.packs.recovery().cloned()
 }
 
 /// Dados de um pack da lista (só a linha dele, fora da thread da interface).
