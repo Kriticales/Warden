@@ -21,6 +21,7 @@ use warden_project::inventory::{
 };
 use warden_versioning::Snapshot;
 
+use super::alias::Aliases;
 use super::{LINK_SESSION, LOCAL_FILE_SESSION, PackTools};
 use crate::commands::inventory::pack_root;
 use crate::error::AppError;
@@ -48,6 +49,8 @@ pub(super) struct ModEntry {
     item: InventoryItem,
     /// O id das ferramentas: o nome do metafile sem `.pw.toml` (`create`).
     slug: String,
+    /// O que vai no id no lugar do `slug`, quando ele tem um dado pessoal.
+    alias: Option<String>,
     jar: Option<JarMetadata>,
 }
 
@@ -113,10 +116,14 @@ impl PackMods {
             .items
             .into_iter()
             .zip(jars)
-            .map(|(item, jar)| ModEntry {
-                slug: slug_of(&item.path),
-                item,
-                jar,
+            .map(|(item, jar)| {
+                let slug = slug_of(&item.path);
+                ModEntry {
+                    alias: tools.aliases().of_mod(&slug),
+                    slug,
+                    item,
+                    jar,
+                }
             })
             .collect();
         Ok(Self { entries })
@@ -137,7 +144,8 @@ impl PackMods {
                 .map(|module| module.id.as_str())
                 .collect();
             let project = entry.item.project_id.as_deref();
-            known.insert(&item, jar_ids.into_iter().chain(project));
+            let alias = entry.alias.as_deref();
+            known.insert(&item, jar_ids.into_iter().chain(project).chain(alias));
         }
         known
     }
@@ -157,6 +165,7 @@ impl PackMods {
         let alias = alias.trim().to_lowercase();
         self.entries.iter().find(|entry| {
             entry.slug.to_lowercase() == alias
+                || entry.alias.as_ref().map(|own| own.to_lowercase()).as_ref() == Some(&alias)
                 || entry.item.name.to_lowercase() == alias
                 || entry.item.path.to_lowercase() == alias
                 || entry
@@ -197,7 +206,7 @@ fn mod_line(entry: &ModEntry) -> String {
 
 /// Os itens com dados do pack, onde `15.20.0.106` é uma versão e não um endereço. Os achados que
 /// acompanham os detalhes de um mod podem ter trechos de log: ficam com a redação completa.
-fn brings_versions(tool: &str, item_id: &str) -> bool {
+pub(super) fn brings_versions(tool: &str, item_id: &str) -> bool {
     match tool {
         "get_pack_overview" | "list_mods" => true,
         "get_mod_details" => item_id.starts_with("jar:"),
@@ -242,31 +251,18 @@ pub(super) async fn call(
         "why_in_pack" => graph(tools, &arg("mod_id"), false).await,
         other => Err(format!("Ferramenta desconhecida: {other}")),
     };
-    // Nada sai sem passar pela redação (inclusive as mensagens de erro, que podem ter caminhos).
-    match output {
-        Ok(mut output) => {
-            for item in &mut output.items {
-                let redacted = if brings_versions(name, &item.id) {
-                    tools.redactor.redact_keeping_versions(&item.text)
-                } else {
-                    tools.redactor.redact(&item.text)
-                };
-                item.text = redacted.text;
-            }
-            // Só depois da redação: cortar antes partiria ao meio uma chave ou um nome.
-            match name {
-                "search_log" | "search_configs" => {
-                    limit_lines(&mut output.items, name, Some(&arg("query")));
-                }
-                "read_log" | "read_config" | "get_crash_report" => {
-                    limit_lines(&mut output.items, name, None);
-                }
-                _ => {}
-            }
-            Ok(output)
+    let mut output = tools.redacted(name, output)?;
+    // Só depois da redação: cortar antes partiria ao meio uma chave ou um nome.
+    match name {
+        "search_log" | "search_configs" => {
+            limit_lines(&mut output.items, name, Some(&arg("query")));
         }
-        Err(message) => Err(tools.redactor.redact(&message).text),
+        "read_log" | "read_config" | "get_crash_report" => {
+            limit_lines(&mut output.items, name, None);
+        }
+        _ => {}
     }
+    Ok(output)
 }
 
 /// Quantos caracteres vêm antes de `query` em `line`, sem diferenciar maiúsculas.
@@ -464,6 +460,11 @@ async fn overview(tools: &PackTools<'_>) -> Result<ToolOutput, String> {
     )]))
 }
 
+/// Se o apelido contém `query`, já em minúsculas.
+fn contains(alias: Option<&String>, query: &str) -> bool {
+    alias.is_some_and(|alias| alias.to_lowercase().contains(query))
+}
+
 async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, String> {
     let mods = tools.pack_mods().await?;
     let filter = filter.to_lowercase();
@@ -473,6 +474,7 @@ async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, St
             .filter(|entry| {
                 filter.is_empty()
                     || entry.slug.to_lowercase().contains(&filter)
+                    || contains(entry.alias.as_ref(), &filter)
                     || entry.item.name.to_lowercase().contains(&filter)
             })
             .map(|entry| ToolItem::new(format!("mod:{}", entry.slug), mod_line(entry)))
@@ -824,15 +826,19 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
     let found: Vec<ToolItem> = files
         .iter()
         .flat_map(|ConfigText { path, text }| {
+            // Só um texto com um marcador da redação pode ser parte de um apelido.
+            let alias = query
+                .contains('<')
+                .then(|| tools.aliases().of_config(path))
+                .flatten();
+            let named = path.to_lowercase().contains(&query) || contains(alias.as_ref(), &query);
             text.lines()
                 .enumerate()
-                .map(move |(index, line)| (path, index, line))
+                .map(move |(index, line)| (path, named, index, line))
         })
-        .filter(|(path, _, line)| {
-            line.to_lowercase().contains(&query) || path.to_lowercase().contains(&query)
-        })
+        .filter(|(_, named, _, line)| *named || line.to_lowercase().contains(&query))
         .take(SEARCH_LIMIT)
-        .map(|(path, index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line))
+        .map(|(path, _, index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line))
         .collect();
     if found.is_empty() {
         return Ok(game(vec![ToolItem::new(
@@ -845,9 +851,16 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
 
 async fn read_config(tools: &PackTools<'_>, path: &str) -> Result<ToolOutput, String> {
     let root = tools.root.clone();
-    let relative = path.to_owned();
+    let cited = path.to_owned();
+    let redactor = tools.redactor.clone();
+    let pack_id = tools.pack_id;
     let _lock = tools.state.locks.read(tools.pack_id).await;
     let content = tauri::async_runtime::spawn_blocking(move || {
+        let aliases = Aliases {
+            redactor: &redactor,
+            pack_id,
+        };
+        let relative = aliases.config_path(&root, &cited)?;
         warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)
     })
     .await

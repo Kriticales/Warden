@@ -505,3 +505,62 @@ async fn atualizar_com_a_instalada_fora_das_compativeis() {
     let refused = proposed(&setup, update()).await.unwrap_err();
     assert!(refused.contains("propose_change_version"), "{refused}");
 }
+
+/// app-ia-11: a config com o nome do jogador no caminho vai à IA com um apelido, e a proposta
+/// feita com ele grava o arquivo de verdade.
+#[tokio::test]
+async fn proposta_para_config_com_o_nome_do_jogador_grava_o_arquivo_certo() {
+    const PERSONAL: &str = "config/Steve_42/hud.toml";
+    let Some(binary) = packwiz_binary() else {
+        return;
+    };
+    let setup = setup(Box::new(|n, request| match n {
+        0 => calls(&[("read_log", json!({ "session_id": "x", "from": 1, "to": 1 }))]),
+        1 => calls(&[("search_configs", json!({ "query": "escala" }))]),
+        2 => {
+            let last = request["contents"].as_array().unwrap().last().unwrap();
+            let id = last["parts"][0]["functionResponse"]["response"]["itens"][0]["id"]
+                .as_str()
+                .unwrap();
+            let path = id.trim_start_matches("config:").trim_end_matches("#L1");
+            calls(&[(
+                "propose_edit_config",
+                json!({ "path": path, "key": ["escala"], "value": "3", "motivo": "x",
+                        "evidencias": [{ "id": id, "citacao": "escala = 2" }] }),
+            )])
+        }
+        _ => calls(&[(
+            "responder",
+            json!({ "resumo": "Aumentar a escala.", "semConclusao": false, "achados": [], "propostas": [] }),
+        )]),
+    }))
+    .await;
+    let cli = test_packwiz(&setup.state, binary);
+    crate::ai_tools::tests::add_file(&setup.root, PERSONAL, "escala = 2\n");
+    crate::ai_tools::tests::set_player(&setup.state);
+    let id = conversation(&setup).await;
+
+    // Nenhum pedido levou o nome.
+    for (url, body) in setup.seen.lock().unwrap().iter() {
+        assert!(!body.contains("Steve_42"), "{url}");
+    }
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.proposals.len(), 1, "{:?}", view.turns[0].steps);
+    // O cartão e a diferença são para a pessoa: mostram o caminho de verdade.
+    assert_eq!(
+        view.proposals[0].summary.target.as_deref(),
+        Some("config/Steve_42/hud.toml: escala")
+    );
+    let review = review(&setup.state, setup.pack, &id, "p1").await.unwrap();
+    assert!(
+        matches!(&review.preview, ProposalPreview::EditConfig { path, .. } if path == PERSONAL)
+    );
+    let token = &review.token;
+    apply_using(&setup.state, setup.pack, &id, "p1", token, Some(&cli))
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(setup.root.join(PERSONAL)).unwrap(),
+        "escala = 3\n"
+    );
+}

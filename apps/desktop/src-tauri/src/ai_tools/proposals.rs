@@ -45,6 +45,7 @@ use warden_project::side::SideChoice;
 use warden_versioning::{Identity, Moment, PackRepo, SafetyReason};
 
 use super::PackTools;
+use super::alias::Aliases;
 use crate::commands::add::{add_sources, channel_policy};
 use crate::commands::inventory::{pack_root, packwiz};
 use crate::error::AppError;
@@ -266,11 +267,19 @@ async fn prepare(
         }
         ProposalKind::SetSide { path, side } => set_side(state, pack_id, &root, path, *side).await,
         ProposalKind::EditConfig { path, key, value } => {
+            // Lê as chaves do cofre: antes da trava.
+            let redactor = super::redactor_of(state);
             let content = {
                 let _lock = state.locks.read(pack_id).await;
                 let root = root.clone();
-                let relative = path.clone();
+                let cited = path.clone();
                 tauri::async_runtime::spawn_blocking(move || {
+                    // O caminho guardado é o que a IA usou: pode ser um apelido.
+                    let aliases = Aliases {
+                        redactor: &redactor,
+                        pack_id,
+                    };
+                    let relative = aliases.config_path(&root, &cited)?;
                     warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)
                 })
                 .await

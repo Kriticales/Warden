@@ -12,8 +12,10 @@
 //! desempenho dos testes (`get_test_performance` e `get_performance_profile`).
 //!
 //! Tudo o que sai daqui passa pela redação (ARCHITECTURE §9.4): caminhos relativos à pasta do
-//! pack ou com `<usuário>`, sem o nome do jogador, IPs, e-mails nem chaves.
+//! pack ou com `<usuário>`, sem o nome do jogador, IPs, e-mails nem chaves. Nos ids, o nome de
+//! arquivo com um dado desses vira um apelido ([`alias`]).
 
+mod alias;
 mod bisect;
 pub(crate) mod external;
 pub(crate) mod initial;
@@ -61,6 +63,11 @@ fn text_arg(args: &Value, key: &str) -> String {
         .to_owned()
 }
 
+/// A redação com o que o app sabe agora: o ambiente, o nome do jogador e as chaves.
+fn redactor_of(state: &AppState) -> Redactor {
+    crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets)
+}
+
 /// Id de sessão das ferramentas de log para o arquivo escolhido no computador.
 pub(crate) const LOCAL_FILE_SESSION: &str = "arquivo";
 /// Id de sessão das ferramentas de log para o log aberto por um link (conversa sem pack, D-19).
@@ -89,17 +96,44 @@ impl<'a> PackTools<'a> {
         root: PathBuf,
         local_log: Option<PathBuf>,
     ) -> Self {
-        let player = state.settings.get().player_name;
         Self {
             state,
             pack_id,
             root,
-            redactor: crate::commands::report::redactor(&player, &state.secrets),
+            redactor: redactor_of(state),
             local_log,
             cancel: CancellationToken::new(),
             logs: Mutex::new(HashMap::new()),
             mods: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Os apelidos dos ids deste pack.
+    fn aliases(&self) -> alias::Aliases<'_> {
+        alias::Aliases {
+            redactor: &self.redactor,
+            pack_id: self.pack_id,
+        }
+    }
+
+    /// O resultado da ferramenta `name` como pode sair: nada escapa da redação, nem os ids nem as
+    /// mensagens de erro (que podem ter caminhos).
+    fn redacted(
+        &self,
+        name: &str,
+        output: Result<ToolOutput, String>,
+    ) -> Result<ToolOutput, String> {
+        let mut output = output.map_err(|message| self.redactor.redact(&message).text)?;
+        for item in &mut output.items {
+            let redacted = if read::brings_versions(name, &item.id) {
+                self.redactor.redact_keeping_versions(&item.text)
+            } else {
+                self.redactor.redact(&item.text)
+            };
+            item.text = redacted.text;
+        }
+        self.aliases().hide_ids(&mut output.items);
+        Ok(output)
     }
 
     /// As consultas de rede param quando `cancel` for cancelado (o da conversa).
@@ -148,16 +182,7 @@ impl ToolSource for PackTools<'_> {
             }
             _ => return read::call(self, name, args).await,
         };
-        // Nada sai sem passar pela redação (inclusive as mensagens de erro).
-        match output {
-            Ok(mut output) => {
-                for item in &mut output.items {
-                    item.text = self.redactor.redact(&item.text).text;
-                }
-                Ok(output)
-            }
-            Err(message) => Err(self.redactor.redact(&message).text),
-        }
+        self.redacted(name, output)
     }
 
     async fn known_mods(&self) -> KnownMods {
