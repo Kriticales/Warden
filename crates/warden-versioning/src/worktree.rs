@@ -86,7 +86,7 @@ impl PackRepo {
                 // libgit2 usa a data e o tamanho guardados no índice e só lê os arquivos que
                 // mudaram. Com o índice diferente, juntar "árvore → índice" e "índice → pasta"
                 // erra arquivos novos (um arquivo fora do índice aparece como apagado), então
-                // a comparação é direta, lendo todos os arquivos.
+                // a comparação é direta, lendo todos os arquivos que podem ter mudado.
                 let mut index = self.fresh_index()?;
                 let index_tree = if index.has_conflicts() {
                     None
@@ -98,6 +98,22 @@ impl PackRepo {
                         .repo
                         .diff_tree_to_workdir_with_index(Some(tree), Some(&mut options))
                         .ctx("comparar com a pasta do pack")?,
+                    Some(tree) if index_tree.is_some() && index_tree == self.head_tree_id()? => {
+                        // Commits feitos por fora depois da versão: o que está na pasta como no
+                        // HEAD, e no HEAD como na versão, não mudou e não precisa ser lido.
+                        let paths = self.paths_changed_through_head(tree)?;
+                        if paths.is_empty() {
+                            // Sem caminhos, a libgit2 compararia tudo.
+                            return Ok(Vec::new());
+                        }
+                        options.disable_pathspec_match(true);
+                        for path in paths {
+                            options.pathspec(path);
+                        }
+                        self.repo
+                            .diff_tree_to_workdir(Some(tree), Some(&mut options))
+                            .ctx("comparar com a pasta do pack")?
+                    }
                     _ => self
                         .repo
                         .diff_tree_to_workdir(old_tree.as_ref(), Some(&mut options))
@@ -138,6 +154,21 @@ impl PackRepo {
         }
         changes.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(changes)
+    }
+
+    /// Caminhos que mudaram entre `old` e o HEAD ou entre o HEAD e a pasta. Só diz onde procurar:
+    /// um arquivo daqui pode estar na pasta como em `old`.
+    fn paths_changed_through_head(&self, old: &Tree<'_>) -> Result<BTreeSet<String>> {
+        let Some(head) = self.head_tree_id()? else {
+            return Ok(BTreeSet::new());
+        };
+        let committed = self.diff(Side::Tree(old.id()), Side::Tree(head))?;
+        let unsaved = self.diff(Side::Tree(head), Side::WorkingTree)?;
+        Ok(committed
+            .into_iter()
+            .chain(unsaved)
+            .map(|change| change.path)
+            .collect())
     }
 
     /// Grava no repositório uma árvore com a pasta do pack como está agora (todos os arquivos

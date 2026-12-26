@@ -5,6 +5,9 @@
 //!   `packs_list` chama, com 50 packs versionados no git como o Warden os cria: 45 pequenos e 5
 //!   grandes, metade com uma versão salva e alterações por salvar, metade só com o ponto inicial
 //!   (pack importado ou criado e nunca salvo).
+//! - **Meus packs com commits feitos por fora** (sem meta própria na SPEC; referência: < 1 s): a
+//!   linha de um pack grande com um commit do git depois da última versão, ao lado do mesmo pack
+//!   com a última versão no último commit.
 //! - **Abrir um pack de 300 mods (com cache)** (< 1 s até a lista visível): o inventário que a
 //!   lista de Mods mostra, com o cache do Modrinth já preenchido (o endereço da API não
 //!   responde: nada vem da rede).
@@ -139,6 +142,58 @@ fn meus_packs(c: &mut Criterion) {
     grupo.bench_function("lista com 50 packs (5 grandes, git)", |b| {
         b.iter(|| registry.list());
     });
+    grupo.finish();
+}
+
+/// Commit de tudo o que está na pasta, feito com o git por fora do Warden (sem tag de versão).
+fn commit_por_fora(raiz: &Path) {
+    let git = git2::Repository::open(raiz).unwrap();
+    let mut index = git.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+    let quem = git2::Signature::now("Outra Pessoa", "outra@example.com").unwrap();
+    let pai = git.head().unwrap().peel_to_commit().unwrap();
+    git.commit(Some("HEAD"), &quem, &quem, "por fora", &tree, &[&pai])
+        .unwrap();
+}
+
+fn meus_packs_com_commit_por_fora(c: &mut Criterion) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut grupo = c.benchmark_group("meus-packs-commit-por-fora");
+    grupo.sample_size(10);
+    for (nome, por_fora) in [
+        ("um pack grande, versão no último commit", false),
+        ("um pack grande, commit por fora depois da versão", true),
+    ] {
+        let raiz = dir.path().join(format!("pack-{por_fora}"));
+        pack_grande::gerar(&raiz, &pack_grande::Opcoes::default());
+        versionar(&raiz, true);
+        if por_fora {
+            commit_por_fora(&raiz);
+        }
+        let registry = Registry::open(dir.path().join(format!("{por_fora}.json"))).unwrap();
+        registry
+            .insert(PackRecord {
+                id: PackId::new(),
+                name: "Pack".to_owned(),
+                path: raiz,
+                last_test: None,
+                extra: std::collections::BTreeMap::default(),
+            })
+            .unwrap();
+        // A config alterada e o mod novo contam nos dois casos, com ou sem o commit.
+        assert_eq!(registry.list()[0].unsaved_files, 2);
+        medida::resumir(
+            &format!("Meus packs: {nome}"),
+            Duration::from_secs(1),
+            || (),
+            |()| registry.list(),
+        );
+        grupo.bench_function(nome, |b| b.iter(|| registry.list()));
+    }
     grupo.finish();
 }
 
@@ -444,6 +499,7 @@ fn arrastar_jars(c: &mut Criterion) {
 criterion_group!(
     benches,
     meus_packs,
+    meus_packs_com_commit_por_fora,
     abrir_pack,
     lista_de_configs,
     atualizar_indice,

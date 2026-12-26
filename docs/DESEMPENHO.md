@@ -194,6 +194,7 @@ Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, We
 | Arrastar arquivos para Adicionar (`warden-project::add::local`) | O pack inteiro (índice e metafiles) era relido para cada arquivo do lote. | O pack é lido uma vez por lote (`PackContents`), sob a mesma trava, e o cancelamento vale antes do próximo arquivo. | 2.389 ms (pior 3.963 ms) | 38 ms (pior 48 ms) |
 | Metadados dos jars (`commands/graph.rs::read_jars`) | "Verificar agora" (automático depois de cada correção), o grafo e o Testar abriam todos os jars do pack de novo, e duas consultas simultâneas ao grafo abriam cada jar duas vezes. | Os metadados ficam em memória por caminho, tamanho e data (`file_cache.rs`), e consultas simultâneas esperam uma montagem só. | 2.090 ms (400 jars) | 4,2 ms, sem mudança nos jars |
 | Faixas das configs (`commands/diagnostics/config_range.rs`) | Todo TOML e `.cfg` do pack era lido e interpretado a cada verificação, e duas vezes por teste. | O mesmo cache em memória; os que faltam são lidos em paralelo. | 108 ms (1.000 configs) | 5,2 ms, sem mudança nas configs |
+| Meus packs com commits por fora (`warden-versioning::worktree`) | Com um commit do git depois da última versão salva, cada visita relia todos os arquivos do pack para contar as alterações. | Só são lidos os arquivos que mudaram da versão para o último commit ou dele para a pasta. | 123 ms por pack grande (pior 162 ms) | 36 ms (pior 47 ms) |
 
 Efeito no E2E de "abrir o pack com cache": ~1.000 ms (estourava a meta) → 732 ms de mediana. Em Meus packs com packs versionados, o build de debug gastava ~460 ms só no backend, na thread da interface, além dos ~550 ms da interface: a lista passaria de 1 s.
 
@@ -202,6 +203,8 @@ A linha da lista de Configs é do benchmark com 1.000 configs nos dois lados, me
 A linha de arrastar arquivos é do benchmark com 100 jars mínimos num pack de 300 mods (sem meta na SPEC; a referência é < 1 s), medido em 25/12/2026 no mesmo servidor, em release, com as duas formas na mesma execução. A leitura do disco e os hashes dos jars ficam fora da medida: não mudaram.
 
 As linhas dos metadados dos jars e das faixas das configs são medianas de 10 medidas no mesmo servidor, em 26/12/2026, em release, com os jars calibrados do gerador e o corpus de configs (390 dos 1.000 arquivos são TOML ou `.cfg`), num benchmark avulso que não ficou no repositório. O servidor atendia a outras tarefas e a primeira leitura dos jars variou muito (com 300 jars, mediana de 1.541 ms e pior de 9.475 ms), então o que vale é a ordem de grandeza. O tempo com tudo em memória inclui conferir tamanho e data de cada arquivo e copiar os metadados para quem pediu (1,9 ms dos 400 jars). O Windows não foi medido.
+
+A linha de Meus packs com commits por fora é do benchmark com um pack grande e um commit do git depois da versão, medido em 26/12/2026 no mesmo servidor, em release, em duas execuções. O mesmo pack com a versão no último commit levou 13 e 15 ms. O Windows não foi medido.
 
 ## CA-T02-01: folga real ou gargalo?
 

@@ -207,3 +207,24 @@ pub fn git_status(pack: &TestPack) -> Vec<String> {
         .map(|entry| entry.path().unwrap().to_owned())
         .collect()
 }
+
+/// `git add -A` e `git commit` por fora do Warden, sem tag. Devolve o commit.
+pub fn commit_outside(git: &git2::Repository, message: &str) -> git2::Oid {
+    let mut index = git.index().unwrap();
+    index.read(true).unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    commit_index(git, &mut index, message)
+}
+
+/// `git commit` por fora do Warden, do jeito que o índice está. Devolve o commit.
+pub fn commit_index(git: &git2::Repository, index: &mut git2::Index, message: &str) -> git2::Oid {
+    let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+    let who =
+        git2::Signature::new("Outra Pessoa", "outra@exemplo.com", &git2::Time::new(T0, 0)).unwrap();
+    let parent = git.head().unwrap().peel_to_commit().unwrap();
+    git.commit(Some("HEAD"), &who, &who, message, &tree, &[&parent])
+        .unwrap()
+}

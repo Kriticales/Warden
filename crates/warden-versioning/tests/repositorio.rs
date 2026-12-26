@@ -10,7 +10,7 @@ mod common;
 
 use std::fs;
 
-use common::{TestPack, at, git_status, identity, raw};
+use common::{TestPack, at, commit_outside, git_status, identity, raw};
 use warden_core::DomainError as _;
 use warden_versioning::{
     CREATED_MESSAGE, Error, FileChange, FileChangeKind, IMPORTED_MESSAGE, InitialPoint,
@@ -586,4 +586,48 @@ fn salvar_mantem_o_tipo_dos_arquivos_que_o_disco_nao_guarda() {
     assert_eq!(mode("atalho"), 0o120_000);
     assert_eq!(mode("novo.sh"), 0o100_644);
     assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// f-inicio-meus-packs-5: com um commit feito por fora depois da última versão, só são lidos os
+/// arquivos que podem ter mudado. A prova: um arquivo trocado com o mesmo tamanho e a mesma data
+/// (que a comparação rápida não percebe, como o `git status`) só apareceria se fosse relido.
+#[test]
+fn commit_por_fora_nao_faz_reler_o_pack_inteiro() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write("config/intocado.toml", b"a = 1\n");
+    pack.write("config/mudou.toml", b"a = 1\n");
+    // Bem mais antiga que o índice: a libgit2 relê o arquivo gravado no mesmo instante que ele.
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let date = |path: &str| {
+        fs::File::options()
+            .write(true)
+            .open(pack.path(path))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    date("config/intocado.toml");
+    let git = raw(&pack);
+    git.config()
+        .unwrap()
+        .set_bool("core.trustctime", false)
+        .unwrap();
+    save(&repo, "1.0.0", 1);
+    pack.write("config/mudou.toml", b"a = 22\n");
+    pack.write("config/novo.toml", b"n = 1\n");
+    commit_outside(&git, "por fora");
+    pack.write("config/solto.toml", b"s = 1\n");
+
+    pack.write("config/intocado.toml", b"a = 2\n");
+    date("config/intocado.toml");
+
+    let repo = PackRepo::open(&pack.root).unwrap();
+    assert_eq!(
+        repo.files_changed_since_last_version().unwrap(),
+        vec![
+            change("config/mudou.toml", FileChangeKind::Modified),
+            change("config/novo.toml", FileChangeKind::Added),
+            change("config/solto.toml", FileChangeKind::Added),
+        ]
+    );
 }
