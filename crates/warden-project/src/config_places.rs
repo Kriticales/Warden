@@ -83,6 +83,9 @@ pub struct PlacedConfig {
     pub by_key: bool,
     /// O arquivo pode ir para o pack ("Trazer para o pack": fica numa pasta que o pack leva).
     pub bringable: bool,
+    /// O arquivo pode sair do pack ("Tirar do pack"): está nele e, fora dele, continua na lista
+    /// como "Só no teste", com o caminho de volta.
+    pub removable: bool,
 }
 
 /// A lista juntada da seção Configs.
@@ -297,10 +300,12 @@ fn compare_all(
         .collect()
 }
 
-/// Se o arquivo pode estar no pack (pasta que o pack leva, fora do que o packwiz gerencia).
-/// Configs de mundo (`saves/<mundo>/serverconfig/`) não: vão para `defaultconfigs/` pelo "O que
-/// mudou durante o teste".
-fn fits_pack(scope: &Scope, path: &str) -> bool {
+/// Se o arquivo pode trocar de lado: a lista da origem de `scope` o mostra. No pack é uma pasta que
+/// ele leva, fora do que o packwiz gerencia; no teste, uma pasta de configs ou as opções do jogo
+/// (um `servers.dat` tirado do pack sumiria da tela). Configs de mundo
+/// (`saves/<mundo>/serverconfig/`) não: vão para `defaultconfigs/` pelo "O que mudou durante o
+/// teste".
+fn fits(scope: &Scope, path: &str) -> bool {
     components(path).is_ok_and(|parts| {
         !parts
             .first()
@@ -321,7 +326,8 @@ pub fn overview(
 ) -> Result<ConfigOverview> {
     let pack = list_files(pack_root, ConfigOrigin::Pack)?;
     let test = list_files(game_dir, ConfigOrigin::Instance)?;
-    let scope = Scope::new(pack_root, ConfigOrigin::Pack);
+    let pack_scope = Scope::new(pack_root, ConfigOrigin::Pack);
+    let test_scope = Scope::new(game_dir, ConfigOrigin::Instance);
     let in_pack: BTreeMap<&str, &ConfigFile> = pack
         .files
         .iter()
@@ -390,7 +396,8 @@ pub fn overview(
             differs: differences > 0,
             differences,
             by_key,
-            bringable: !is_personal && fits_pack(&scope, path),
+            bringable: !is_personal && fits(&pack_scope, path),
+            removable: place == ConfigPlace::Pack && fits(&test_scope, path),
         });
     }
     files.sort_by_cached_key(|file| file.path.to_lowercase());
@@ -548,7 +555,7 @@ pub fn bring_bytes(
     keys: Option<&[String]>,
 ) -> Result<(String, Vec<u8>)> {
     let path = checked(path)?;
-    if !fits_pack(&Scope::new(pack_root, ConfigOrigin::Pack), &path) {
+    if !fits(&Scope::new(pack_root, ConfigOrigin::Pack), &path) {
         return Err(Error::new(
             Code::InvalidInput,
             format!("{path} não fica numa pasta que o pack leva"),
@@ -609,17 +616,27 @@ pub fn bring_files(
 }
 
 /// Os caminhos pedidos em "Tirar do pack", normalizados e sem repetição. Só passa o que a seção
-/// Configs lista no pack: o `pack.toml`, o índice e os itens de `mods/` nunca saem por aqui.
+/// Configs lista no pack (o `pack.toml`, o índice e os itens de `mods/` nunca saem por aqui) e
+/// continuaria mostrando no teste ([`PlacedConfig::removable`]).
 ///
-/// Erros: `INVALID_INPUT` (caminho), `CONFIG_NOT_FOUND` (não é uma config que está no pack).
+/// Erros: `INVALID_INPUT` (caminho, ou o arquivo sumiria da lista), `CONFIG_NOT_FOUND` (não é uma
+/// config que está no pack).
 pub fn paths_in_pack(pack_root: &Path, paths: &[String]) -> Result<Vec<String>> {
     let scope = Scope::new(pack_root, ConfigOrigin::Pack);
+    let test_scope = Scope::new(pack_root, ConfigOrigin::Instance);
     let mut found = BTreeSet::new();
     for path in paths {
         let parts = components(path)?;
         let path = parts.join("/");
         if !scope.is_listed(&parts) || !is_plain_file(pack_root, &parts) {
             return Err(not_found(&path));
+        }
+        if !fits(&test_scope, &path) {
+            return Err(Error::new(
+                Code::InvalidInput,
+                format!("{path} sumiria da lista das configs se saísse do pack"),
+            )
+            .param("field", "path"));
         }
         found.insert(path);
     }
@@ -785,7 +802,7 @@ mod tests {
 
         let dh = by_path["config/DistantHorizons.toml"];
         assert_eq!(dh.place, ConfigPlace::Pack);
-        assert!(dh.in_pack && dh.in_test && dh.differs && dh.by_key);
+        assert!(dh.in_pack && dh.in_test && dh.differs && dh.by_key && dh.removable);
         assert_eq!(dh.differences, 2);
 
         let ca = by_path["config/crash_assistant/config.toml"];
@@ -793,11 +810,11 @@ mod tests {
 
         let create = by_path["config/create-client.toml"];
         assert_eq!(create.place, ConfigPlace::Test);
-        assert!(!create.in_pack && create.bringable);
+        assert!(!create.in_pack && create.bringable && !create.removable);
 
         let options = by_path["options.txt"];
         assert_eq!(options.place, ConfigPlace::Personal);
-        assert!(!options.bringable && !options.differs);
+        assert!(!options.bringable && !options.removable && !options.differs);
         assert_eq!(view.personal_in_pack, ["options.txt"]);
 
         // .ini não tem leitura por chave: conta as linhas.
@@ -1085,6 +1102,9 @@ mod tests {
         let p = places();
         write(&p.pack, "pack.toml", "name = \"Vale\"\n");
         write(&p.pack, "mods/a.pw.toml", "name = \"A\"\n");
+        write(&p.pack, "servers.dat", "\0");
+        write(&p.pack, "openloader/data/a.json", "{}");
+        write(&p.pack, "saves/Mundo/serverconfig/a.toml", "a = 1\n");
         assert_eq!(
             paths_in_pack(
                 &p.pack,
@@ -1097,11 +1117,33 @@ mod tests {
             .unwrap(),
             ["config/jei/jei-client.ini", "options.txt"]
         );
+        // A lista diz o mesmo que o comando aceita.
+        let view = overview(&p.pack, &p.game, &BTreeSet::new()).unwrap();
+        let removable: Vec<&str> = view
+            .files
+            .iter()
+            .filter(|file| file.removable)
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(
+            removable,
+            [
+                "config/crash_assistant/config.toml",
+                "config/DistantHorizons.toml",
+                "config/jei/jei-client.ini",
+                "options.txt",
+            ]
+        );
+        assert!(view.files.iter().any(|file| file.path == "servers.dat"));
         for (path, code) in [
             ("config/create-client.toml", Code::ConfigNotFound),
             ("config", Code::ConfigNotFound),
             ("pack.toml", Code::ConfigNotFound),
             ("mods/a.pw.toml", Code::ConfigNotFound),
+            // Estão no pack e na lista, mas o app não os mostraria no teste.
+            ("servers.dat", Code::InvalidInput),
+            ("openloader/data/a.json", Code::InvalidInput),
+            ("saves/Mundo/serverconfig/a.toml", Code::InvalidInput),
             ("../minecraft/options.txt", Code::InvalidInput),
         ] {
             let error = paths_in_pack(&p.pack, &owned(&["options.txt", path])).unwrap_err();

@@ -3,7 +3,7 @@
  * direito e por Shift+F10. Só oferece o que vale para a linha:
  *
  * - arquivo só no teste: Trazer para o pack (se o pack o leva) e Marcar como pessoal;
- * - arquivo no pack: Tirar do pack… e Marcar como pessoal;
+ * - arquivo no pack: Tirar do pack… (se o app o mostra também no teste) e Marcar como pessoal;
  * - preferência pessoal: Deixar de ser pessoal…;
  * - pasta: trazer ou tirar a pasta inteira; grupo "Só no teste": Trazer todas para o pack….
  *
@@ -21,7 +21,10 @@ import type { PlaceActions } from './actions';
 /** A linha de que o menu trata. */
 export type MenuTarget =
   | { kind: 'file'; file: PlacedConfig }
-  /** Uma pasta do grupo "No pack" ou "Só no teste", com os arquivos dela e das subpastas. */
+  /**
+   * Uma pasta do grupo "No pack" ou "Só no teste", com os arquivos dela e das subpastas.
+   * Se um deles pode sair do pack, todos podem: quem decide é a primeira pasta do caminho.
+   */
   | { kind: 'dir'; place: 'pack' | 'test'; path: string; files: PlacedConfig[] }
   /** O cabeçalho "Só no teste". */
   | { kind: 'testGroup'; files: PlacedConfig[] };
@@ -96,7 +99,7 @@ export function TreeMenuItems({ target, dirty, actions }: TreeMenuItemsProps) {
   const saveFirst = file.place === 'pack' && dirty === file.path;
   return (
     <>
-      {file.place === 'pack' ? (
+      {file.removable ? (
         <MenuItem
           icon={PackageMinus}
           disabled={saveFirst}
@@ -109,7 +112,7 @@ export function TreeMenuItems({ target, dirty, actions }: TreeMenuItemsProps) {
         >
           {t('tirar.acao')}
         </MenuItem>
-      ) : file.bringable ? (
+      ) : file.place === 'test' && file.bringable ? (
         <MenuItem
           icon={Package}
           onSelect={() => {

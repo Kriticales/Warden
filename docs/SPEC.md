@@ -602,15 +602,17 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 | Linha | Ações |
 |---|---|
 | Arquivo só no teste | **Trazer para o pack** (se o pack leva esse arquivo), **Marcar como pessoal** |
-| Arquivo no pack | **Tirar do pack…**, **Marcar como pessoal** |
+| Arquivo no pack | **Tirar do pack…** (se for de uma pasta de configs), **Marcar como pessoal** |
 | Config pessoal | **Deixar de ser pessoal…** |
 | Pasta em "Só no teste" | **Trazer a pasta para o pack…** |
-| Pasta em "No pack" | **Tirar a pasta do pack…** |
+| Pasta em "No pack" | **Tirar a pasta do pack…** (se for uma pasta de configs) |
 | Cabeçalho "Só no teste" | **Trazer todas para o pack…** |
 
 Pasta e grupo agem nos arquivos que a árvore mostra: com um filtro ligado, só nos filtrados. A confirmação diz quantos são e quantos ficam de fora porque o pack não os leva (configs de mundo e o que o `.packwizignore` exclui). O lote é uma gravação só: ou todos mudam, ou nenhum, e o erro diz qual arquivo falhou. Configs pessoais nunca entram.
 
 **Tirar do pack** (árvore, faixa do editor ou Detalhes; ADR-0172): o arquivo sai do pack e do índice, os jogadores deixam de recebê-lo na próxima versão e ele continua no teste local, em "Só no teste". A cópia do teste não muda; se ela não existe, recebe a do pack antes. Sem teste local não há onde deixar a cópia: a confirmação avisa que o arquivo será apagado e se ele volta pelo **Histórico**; quando nenhuma versão salva o guarda como está, o botão é **Apagar do pack**. Com alterações não salvas no arquivo, a ação pede para salvar antes.
+
+**O que não sai por aqui:** a lista mostra do teste local só `config/`, `defaultconfigs/`, `kubejs/`, `scripts/` e os arquivos de opções do jogo na raiz (e as configs de mundo, que não vão para o pack). Os demais arquivos do pack (`servers.dat`, `icon.png`, `openloader/`…) sumiriam da tela ao sair e não teriam como voltar pelo app: neles e nas pastas deles, **Tirar do pack…** não aparece, e o comando os recusa.
 
 Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (ex.: `servers.dat`) aparecem sem edição na v1.
 
@@ -659,7 +661,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 | CA-T12-13 | Mudar `renderDistance` no `options.txt` e testar de novo: o valor volta igual na instância em todo teste, o `options.txt` do pack não muda (hash antes e depois) e o arquivo nunca entra na sincronização do pack nem em "O que mudou durante o teste". |
 | CA-T12-14 | Abrir um pack que ainda leva `options.txt` mostra o aviso "O options.txt agora fica só neste computador" antes de qualquer mudança: **Agora não** não altera nada e o aviso volta na próxima abertura; **Tirar do pack e guardar aqui** guarda a cópia e tira o arquivo do pack numa transação; **Manter no pack** deixa de tratar o arquivo como pessoal. |
 | CA-T12-15 | Com a conferência do aviso das configs pessoais ainda sem resposta, a seção Mods mostra só o carregamento, sem **Adicionar**; quando ela responde, a lista e o aviso aparecem juntos; se ela falha, a lista aparece sem o aviso; ao voltar para Mods com a resposta já lida, a lista aparece sem carregar de novo (teste de componente). |
-| CA-T12-16 | Pelo menu da árvore: **Trazer para o pack** e **Tirar do pack…** num arquivo, numa pasta e (só trazer) em "Só no teste" inteiro. Tirar mantém a cópia do teste byte a byte, no próximo teste inclusive; o lote é uma transação só (com um arquivo que falha, o pack e o índice não mudam e o erro diz qual foi), mostra um aviso só e nunca inclui configs pessoais; sem teste local, nada é apagado sem a confirmação que diz isso (testes de domínio, de comando e de componente, e E2E). |
+| CA-T12-16 | Pelo menu da árvore: **Trazer para o pack** e **Tirar do pack…** num arquivo, numa pasta e (só trazer) em "Só no teste" inteiro. Tirar mantém a cópia do teste byte a byte, no próximo teste inclusive; o lote é uma transação só (com um arquivo que falha, o pack e o índice não mudam e o erro diz qual foi), mostra um aviso só e nunca inclui configs pessoais; sem teste local, nada é apagado sem a confirmação que diz isso; um arquivo do pack fora das pastas de configs (`servers.dat` na raiz, `openloader/`) não oferece a ação, e o comando o recusa sem mudar nada (testes de domínio, de comando e de componente, e E2E). |
 
 ---
 

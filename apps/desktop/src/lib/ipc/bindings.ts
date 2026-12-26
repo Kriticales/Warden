@@ -7190,6 +7190,11 @@ export type PlacedConfig = {
 	byKey: boolean,
 	/**  O arquivo pode ir para o pack ("Trazer para o pack": fica numa pasta que o pack leva). */
 	bringable: boolean,
+	/**
+	 *  O arquivo pode sair do pack ("Tirar do pack"): está nele e, fora dele, continua na lista
+	 *  como "Só no teste", com o caminho de volta.
+	 */
+	removable: boolean,
 };
 
 /**  Incompatibilidade declarada (Modrinth `incompatible`, CurseForge "incompatível"). */

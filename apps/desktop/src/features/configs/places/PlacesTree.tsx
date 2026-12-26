@@ -92,11 +92,14 @@ function friendlyIcon(path: string): LucideIcon {
   return File;
 }
 
-/** As pastas (e as de cima) com algum arquivo que o pack leva: só elas têm o que trazer. */
-function bringableDirs(files: readonly PlacedConfig[]): ReadonlySet<string> {
+/** As pastas (e as de cima) com algum arquivo que pode mudar de lugar: só elas têm o que fazer. */
+function movableDirs(
+  files: readonly PlacedConfig[],
+  mark: 'bringable' | 'removable',
+): ReadonlySet<string> {
   const dirs = new Set<string>();
   for (const file of files) {
-    if (!file.bringable) continue;
+    if (!file[mark]) continue;
     for (let end = file.path.lastIndexOf('/'); end > 0; end = file.path.lastIndexOf('/', end - 1)) {
       dirs.add(file.path.slice(0, end));
     }
@@ -197,7 +200,8 @@ export function PlacesTree({
   // da tela depois de um item abrir a confirmação, que devolve o foco ao ⋯.
   const ids = useId();
   const [menu, setMenu] = useState<OpenMenu | null>(null);
-  const withBringable = useMemo(() => bringableDirs(groups.test), [groups.test]);
+  const withBringable = useMemo(() => movableDirs(groups.test, 'bringable'), [groups.test]);
+  const withRemovable = useMemo(() => movableDirs(groups.pack, 'removable'), [groups.pack]);
   const idOf = (key: string, part: 'nome' | 'fim' | 'menu') =>
     `${ids}-${part}-${encodeURIComponent(key)}`;
   const menuOpen = (key: string) => menu?.open === true && menu.key === key;
@@ -299,15 +303,16 @@ export function PlacesTree({
       const expanded = isOpen(prefix, node);
       const key = `${prefix}${node.path}`;
       const place = prefix === PACK ? 'pack' : 'test';
-      const target: MenuTarget | null =
-        place === 'pack' || withBringable.has(node.path)
-          ? {
-              kind: 'dir',
-              place,
-              path: node.path,
-              files: groups[place].filter((file) => file.path.startsWith(`${node.path}/`)),
-            }
-          : null;
+      const target: MenuTarget | null = (place === 'pack' ? withRemovable : withBringable).has(
+        node.path,
+      )
+        ? {
+            kind: 'dir',
+            place,
+            path: node.path,
+            files: groups[place].filter((file) => file.path.startsWith(`${node.path}/`)),
+          }
+        : null;
       return (
         <Fragment key={key}>
           <div

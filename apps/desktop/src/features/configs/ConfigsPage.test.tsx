@@ -171,6 +171,7 @@ function openConfigs(path: string, options: Options = {}) {
                 differences: 0,
                 byKey: true,
                 bringable: false,
+                removable: false,
               })),
           ],
         };
@@ -1811,6 +1812,7 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       differences: 1,
       byKey: false,
       bringable: true,
+      removable: true,
     };
     const comparison: ConfigComparison = {
       path: file.path,
@@ -2109,6 +2111,29 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       expect(backend.callsOf('config_take_out').map((call) => call.args)).toEqual([
         expect.objectContaining({ paths: [CREATE], deleteWithoutTest: true }),
       ]);
+    });
+
+    it('o que o app não mostraria no teste não oferece Tirar do pack, nem a pasta dele', async () => {
+      const user = userEvent.setup();
+      tested('?origem=pack&arquivo=servers.dat', {
+        pack: {
+          [DH]: entry(DH_PACK),
+          'servers.dat': entry('x'),
+          'openloader/a.json': entry('{}\n'),
+        },
+      });
+      await ready();
+      await user.click(more(row(PACK_TREE, /servers\.dat/)));
+      expect(await items()).toEqual(['Marcar como pessoal']);
+      await user.keyboard('{Escape}');
+      expect(
+        within(row(PACK_TREE, /^openloader 1/)).queryByRole('button', { name: /Mais ações/ }),
+      ).toBeNull();
+      const details = await openDetails(user);
+      expect(within(details).getByRole('button', { name: 'Marcar como pessoal' })).toBeDefined();
+      // Nem os Detalhes nem a faixa do editor.
+      expect(bandOf('Config do pack.')).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Tirar do pack…' })).toBeNull();
     });
 
     it('com alterações não salvas, tirar do pack espera salvar, no arquivo e na pasta', async () => {

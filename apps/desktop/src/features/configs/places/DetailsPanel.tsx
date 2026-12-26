@@ -183,9 +183,7 @@ export function DetailsPanel({
         <section className="dsec">
           <h3>{t('detalhes.acoes')}</h3>
           <div className="cfgx__actlist">
-            {file.place === 'pack' ? (
-              <TakeOutButton file={file} dirty={dirty} actions={actions} />
-            ) : null}
+            {file.removable ? <TakeOutButton file={file} dirty={dirty} actions={actions} /> : null}
             {file.place === 'personal' ? (
               <Button
                 size="sm"

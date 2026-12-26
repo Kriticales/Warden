@@ -71,6 +71,10 @@ export async function overviewFromTree(
       differences: 0,
       byKey: true,
       bringable: !personal(path) && !path.startsWith('saves/'),
+      removable:
+        inPack.has(path) &&
+        !personal(path) &&
+        /^((config|defaultconfigs|kubejs|scripts)\/|options)/.test(path),
     };
   });
   return {

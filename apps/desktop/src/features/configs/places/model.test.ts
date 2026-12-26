@@ -20,6 +20,7 @@ function placed(place: PlacedConfig['place'], inPack: boolean, inTest: boolean):
     differences: 0,
     byKey: true,
     bringable: true,
+    removable: true,
   };
 }
 

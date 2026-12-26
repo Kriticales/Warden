@@ -151,6 +151,7 @@ fn add_stored_only(
             differences: 0,
             by_key: true,
             bringable: false,
+            removable: false,
             path,
         });
     }
@@ -622,10 +623,12 @@ mod tests {
     use std::sync::Arc;
 
     use warden_instance::{DownloadCache, MaterializeOptions, OptionalSelection, Outcome, Sources};
+    use warden_project::ProjectErrorCode;
     use warden_versioning::{Identity, InitialPoint, Moment, SaveVersion};
 
     use super::*;
     use crate::commands::inventory::tests::{packwiz_binary, registered_pack, test_packwiz};
+    use crate::error::ErrorCode;
     use crate::state::tests::test_state;
 
     async fn refresh(root: &Path, cli: &Packwiz) {
@@ -985,6 +988,43 @@ mod tests {
             .unwrap();
         assert!(!root.join(BAR).exists());
         assert_eq!(fs::read_to_string(game.join(BAR)).unwrap(), "b = 1\n");
+    }
+
+    /// A lista só mostra do teste as pastas de configs. O que o pack tem fora delas sumiria da tela
+    /// ao sair: não sai por aqui, com ou sem teste local.
+    #[tokio::test]
+    async fn dono_2612_8_o_que_sumiria_da_lista_nao_sai_do_pack() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = pack_with_configs(&state, dir.path(), &cli).await;
+        let outside = ["servers.dat", "openloader/data/a.json"];
+        fs::create_dir_all(root.join("openloader/data")).unwrap();
+        for path in outside {
+            fs::write(root.join(path), "{}").unwrap();
+        }
+        refresh(&root, &cli).await;
+        let before = index(&root);
+        for tested in [false, true] {
+            if tested {
+                copy_to_test(&state, id, &root).await;
+            }
+            for path in outside {
+                let result = take_out_impl(&state, &cli, id, owned(&[FOO, path]), !tested).await;
+                let list = places_overview(&state, id).await.unwrap();
+                assert!(
+                    list.files.iter().any(|file| file.path == path),
+                    "{path} sumiu da lista"
+                );
+                let refused = ErrorCode::Project(ProjectErrorCode::InvalidInput);
+                assert_eq!(result.unwrap_err().code, refused, "{path}");
+                assert!(root.join(path).exists() && root.join(FOO).exists());
+                assert_eq!(index(&root), before);
+            }
+        }
     }
 
     #[tokio::test]

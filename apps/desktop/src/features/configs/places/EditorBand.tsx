@@ -62,7 +62,9 @@ export function EditorBand({
   }
 
   const count = file.differences;
-  const takeOut = <TakeOutButton file={file} dirty={dirty} actions={actions} />;
+  const takeOut = file.removable ? (
+    <TakeOutButton file={file} dirty={dirty} actions={actions} />
+  ) : null;
   if (view === 'pack' || !file.inTest) {
     if (view !== 'pack' && !file.inTest) {
       return (
@@ -71,10 +73,11 @@ export function EditorBand({
           <span className="band__t">
             <b>{t('faixa.naoNoTeste')}</b> {t('faixa.naoNoTesteTexto')}
           </span>
-          <span className="band__acts">{takeOut}</span>
+          {takeOut ? <span className="band__acts">{takeOut}</span> : null}
         </div>
       );
     }
+    const showTest = file.differs && testAvailable;
     return (
       <div className="band band--pack" role="note">
         <Users className="icon" aria-hidden="true" />
@@ -87,14 +90,16 @@ export function EditorBand({
             </>
           ) : null}
         </span>
-        <span className="band__acts">
-          {file.differs && testAvailable ? (
-            <Button size="sm" icon={Monitor} onClick={onShowTest}>
-              {t('grupos.verNoTeste')}
-            </Button>
-          ) : null}
-          {takeOut}
-        </span>
+        {showTest || takeOut ? (
+          <span className="band__acts">
+            {showTest ? (
+              <Button size="sm" icon={Monitor} onClick={onShowTest}>
+                {t('grupos.verNoTeste')}
+              </Button>
+            ) : null}
+            {takeOut}
+          </span>
+        ) : null}
       </div>
     );
   }
@@ -141,7 +146,7 @@ export function EditorBand({
         <span className="band__t">
           <b>{t('faixa.teste')}</b> {t('faixa.testeIgual')}
         </span>
-        <span className="band__acts">{takeOut}</span>
+        {takeOut ? <span className="band__acts">{takeOut}</span> : null}
       </div>
     );
   }
