@@ -95,6 +95,10 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.93em; }
 .tile--sm { width: 24px; height: 24px; }
 .tile--lg { width: 40px; height: 40px; }
 .tile--xl { width: 56px; height: 56px; }
+/* Com o ícone oficial: o desenho gerado fica à vista na mesma caixa até a imagem terminar de carregar. */
+.tile--image { position: relative; }
+.tile__image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: auto; opacity: 0; }
+.tile__image.is-loaded { opacity: 1; }
 
 /* Texto em fonte pixel: só títulos curtos, menu de seções, Testar e números. */
 .pixel { font-family: var(--font-display); font-weight: var(--font-weight-medium); letter-spacing: var(--tracking-display); text-shadow: var(--shadow-pixel-text); }

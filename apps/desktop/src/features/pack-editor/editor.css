@@ -188,9 +188,6 @@
   align-items: center;
   gap: var(--space-3);
 }
-.itemhead__icon {
-  object-fit: cover;
-}
 .itemhead__titles {
   min-width: 0;
 }

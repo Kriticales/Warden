@@ -8,7 +8,7 @@ import { FileCode } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { NameTile } from '../../../components/common/PixelArt';
+import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { cn } from '../../../lib/cn';
@@ -88,7 +88,7 @@ export const ModRow = memo(function ModRow({
               <Icon icon={FileCode} />
             </span>
           ) : (
-            <NameTile seed={item.name} />
+            <ItemIcon url={item.iconUrl} name={item.name} />
           )}
           <div className="modrow__titles">
             <span className="modrow__line">

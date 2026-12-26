@@ -3,10 +3,9 @@
  * "Abrir página" (no navegador do sistema, só `https:`).
  */
 import { ExternalLink } from 'lucide-react';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { NameTile } from '../../../../components/common/PixelArt';
+import { ItemIcon } from '../../../../components/common/ItemIcon';
 import { Button } from '../../../../components/ui/button';
 import { openExternal } from '../../../../lib/external';
 import { SourceTag } from '../../mods/marks';
@@ -18,23 +17,9 @@ export function HeadBlock({ item, details }: DetailBlockProps) {
   const icon = details?.iconUrl ?? item.iconUrl;
   const authors = details?.authors ?? [];
   const page = details?.pageUrl;
-  // Sem internet (ou imagem quebrada), o ícone vira o desenho gerado do nome.
-  const [broken, setBroken] = useState<string | null>(null);
   return (
     <div className="itemhead">
-      {icon && broken !== icon ? (
-        <img
-          className="tile tile--xl itemhead__icon"
-          src={icon}
-          alt=""
-          loading="lazy"
-          onError={() => {
-            setBroken(icon);
-          }}
-        />
-      ) : (
-        <NameTile seed={item.name} size="xl" />
-      )}
+      <ItemIcon url={icon} name={item.name} size="xl" />
       <div className="itemhead__titles">
         <div className="t-display-lg itemhead__name">{title}</div>
         <div className="t-xs t-3 row row--wrap itemhead__meta">

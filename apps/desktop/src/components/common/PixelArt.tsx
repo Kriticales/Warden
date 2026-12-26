@@ -168,13 +168,20 @@ export function tilePixels(seed: string): Pixel[] {
 /** Tamanho do ícone: 32 px (padrão), 24, 40 ou 56 px. */
 export type TileSize = 'sm' | 'md' | 'lg' | 'xl';
 
+/** O desenho gerado do nome, sem a caixa (`.tile`). */
+export function TileDrawing({ seed }: { seed: string }) {
+  return (
+    <svg viewBox="0 0 8 8" shapeRendering="crispEdges" focusable="false">
+      <Pixels pixels={tilePixels(seed)} />
+    </svg>
+  );
+}
+
 /** Ícone de pack ou mod sem imagem própria: o desenho gerado do nome, decorativo. */
 export function NameTile({ seed, size = 'md' }: { seed: string; size?: TileSize }) {
   return (
     <span className={size === 'md' ? 'tile' : `tile tile--${size}`} aria-hidden="true">
-      <svg viewBox="0 0 8 8" shapeRendering="crispEdges" focusable="false">
-        <Pixels pixels={tilePixels(seed)} />
-      </svg>
+      <TileDrawing seed={seed} />
     </span>
   );
 }

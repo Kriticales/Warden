@@ -369,7 +369,7 @@ Seção **Mods**: uma lista única, agrupada por tipo (Mods, Resource packs, Sha
 
 | Coluna | Conteúdo |
 |---|---|
-| Ícone e nome | Nome do projeto (do `.pw.toml`); ícone do cache de metadados. |
+| Ícone e nome | Nome do projeto (do `.pw.toml`); ícone do cache de metadados: a imagem do projeto, pedida ao servidor de imagens da fonte só para as linhas à vista ou perto delas, com o desenho gerado do nome enquanto ela não chega, sem internet ou quando a lista não tem a imagem (CurseForge, link e arquivo local). |
 | Versão | Versão legível (ex.: `0.6.0+mc1.21.1`). Modrinth: número da versão do cache local. CurseForge: nome do arquivo. Link/arquivo local: nome do arquivo. Nunca um ID interno. |
 | Fonte | Modrinth, CurseForge, Link direto, Arquivo local. |
 | Lado | Cliente e servidor / Só cliente / Só servidor. Editável na linha. |
