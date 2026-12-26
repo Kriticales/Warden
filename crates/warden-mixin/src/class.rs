@@ -115,7 +115,7 @@ fn read_class(
     for method in &class.methods {
         let descriptor = method.descriptor.to_string();
         for part in descriptor.split(';') {
-            if let Some(start) = part.rfind('L') {
+            if let Some(start) = part.find('L') {
                 refs.insert(part[start + 1..].to_owned());
             }
         }

@@ -478,3 +478,23 @@ fn config_que_o_gson_aceita_e_lida() {
         assert_eq!(module.classes.len(), 1);
     }
 }
+
+#[test]
+fn classes_do_descritor_com_l_maiusculo_no_nome() {
+    let mixin = MixinClass::new("x/a/A", TARGET).method(
+        "h",
+        "(I[[Lcom/outro/LevelLight;JLcom/outro/api/Local;)[Lcom/outro/LootList;",
+        injector("Inject", "tick", at("HEAD", "")),
+    );
+    let jar = jar_with_config(mixin_config("x.a", &["A"], None), &[mixin]);
+    let scanned = scan(&jar, Loader::Fabric);
+    let refs = &scanned.mods[0].classes[0].refs;
+    for expected in [
+        "com/outro/LevelLight",
+        "com/outro/api/Local",
+        "com/outro/LootList",
+    ] {
+        assert!(refs.iter().any(|r| r == expected), "{expected}: {refs:?}");
+    }
+    assert!(refs.iter().all(|r| r.contains('/')), "{refs:?}");
+}
