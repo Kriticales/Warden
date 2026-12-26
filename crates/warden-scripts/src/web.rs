@@ -325,25 +325,40 @@ fn live_problem(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::io::Write as _;
+    use std::net::TcpListener as StdListener;
     use std::sync::{Arc, Mutex};
 
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::Barrier;
+    use tokio::sync::watch;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
     const TOKEN: &str = "c2VncmVkby1kby1rdWJlanMtcGFyYS10ZXN0ZXM_";
+    /// Página inicial de quem não é o KubeJS.
+    const OTHER_PROGRAM: &str = "outro programa";
 
     fn port_of(server: &MockServer) -> u16 {
         server.address().port()
     }
 
+    /// Servidor simulado na primeira das portas que o cliente sonda. As outras também são do
+    /// teste e respondem como outro programa: a sondagem não alcança os testes vizinhos.
+    async fn mock_server() -> MockServer {
+        let (_, mut listeners) = consecutive_listeners();
+        let first = listeners.remove(0);
+        for listener in listeners {
+            serve(listener, OTHER_PROGRAM);
+        }
+        MockServer::builder().listener(first).start().await
+    }
+
     async fn kubejs_server() -> MockServer {
-        let server = MockServer::start().await;
+        let server = mock_server().await;
         Mock::given(method("GET"))
             .and(path("/"))
             .respond_with(
@@ -364,16 +379,16 @@ mod tests {
     }
 
     /// Ouvintes nas [`PORT_ATTEMPTS`] portas seguidas que o cliente sonda.
-    async fn consecutive_listeners() -> (u16, Vec<TcpListener>) {
+    fn consecutive_listeners() -> (u16, Vec<StdListener>) {
         for _ in 0..200 {
-            let first = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let first = StdListener::bind(("127.0.0.1", 0)).unwrap();
             let port = first.local_addr().unwrap().port();
             let mut listeners = vec![first];
             for offset in 1..PORT_ATTEMPTS {
                 let Some(next) = port.checked_add(offset) else {
                     break;
                 };
-                let Ok(listener) = TcpListener::bind(("127.0.0.1", next)).await else {
+                let Ok(listener) = StdListener::bind(("127.0.0.1", next)) else {
                     break;
                 };
                 listeners.push(listener);
@@ -385,34 +400,69 @@ mod tests {
         panic!("sem {PORT_ATTEMPTS} portas seguidas livres");
     }
 
-    async fn answer(stream: &mut TcpStream, body: &str) {
+    fn into_async(listener: StdListener) -> TcpListener {
+        listener.set_nonblocking(true).unwrap();
+        TcpListener::from_std(listener).unwrap()
+    }
+
+    /// Responde `body` a toda conexão da porta, até o teste acabar: a de um estranho não gasta a
+    /// resposta que o cliente espera.
+    fn serve(listener: StdListener, body: &'static str) {
+        let listener = into_async(listener);
+        tokio::spawn(async move {
+            loop {
+                // A conexão desfeita pelo outro lado não fecha a porta para as próximas.
+                if let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(answer(stream, body));
+                }
+            }
+        });
+    }
+
+    /// Quem conectou pode ter desistido (a sondagem cancela o que sobra): não é erro da porta.
+    async fn answer(mut stream: TcpStream, body: &str) {
         let mut request = [0; 1024];
-        let _ = stream.read(&mut request).await.unwrap();
+        let _ = stream.read(&mut request).await;
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
-        stream.write_all(response.as_bytes()).await.unwrap();
+        let _ = stream.write_all(response.as_bytes()).await;
     }
 
     /// Cada porta só responde depois que todas receberam a sua conexão: em série, a primeira
     /// nunca responderia. O KubeJS está na última.
     #[tokio::test]
     async fn sonda_todas_as_portas_ao_mesmo_tempo() {
-        let (first, listeners) = consecutive_listeners().await;
+        let (first, listeners) = consecutive_listeners();
         let last = first + PORT_ATTEMPTS - 1;
-        let everyone = Arc::new(Barrier::new(listeners.len()));
+        // As portas que já receberam uma conexão. Quem chega depois de todas não espera.
+        let reached = Arc::new(watch::Sender::new(BTreeSet::new()));
         for (listener, port) in listeners.into_iter().zip(first..) {
-            let everyone = Arc::clone(&everyone);
+            let listener = into_async(listener);
+            let reached = Arc::clone(&reached);
+            let body = if port == last {
+                HOMEPAGE_PREFIX
+            } else {
+                OTHER_PROGRAM
+            };
             tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                everyone.wait().await;
-                let body = if port == last {
-                    HOMEPAGE_PREFIX
-                } else {
-                    "outro programa"
-                };
-                answer(&mut stream, body).await;
+                loop {
+                    let Ok((stream, _)) = listener.accept().await else {
+                        continue;
+                    };
+                    reached.send_modify(|ports| {
+                        ports.insert(port);
+                    });
+                    let mut everyone = reached.subscribe();
+                    tokio::spawn(async move {
+                        everyone
+                            .wait_for(|ports| ports.len() == usize::from(PORT_ATTEMPTS))
+                            .await
+                            .unwrap();
+                        answer(stream, body).await;
+                    });
+                }
             });
         }
         let found = tokio::time::timeout(Duration::from_secs(8), client(first).port())
@@ -425,12 +475,9 @@ mod tests {
     /// nunca respondem.
     #[tokio::test]
     async fn fica_com_a_menor_porta_sem_esperar_as_outras() {
-        let (first, mut listeners) = consecutive_listeners().await;
+        let (first, mut listeners) = consecutive_listeners();
         for listener in [listeners.remove(2), listeners.remove(0)] {
-            tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                answer(&mut stream, HOMEPAGE_PREFIX).await;
-            });
+            serve(listener, HOMEPAGE_PREFIX);
         }
         let mut web = client(first);
         web.probe_timeout = Duration::from_secs(60);
@@ -445,7 +492,7 @@ mod tests {
     /// de leitura das rotas.
     #[tokio::test]
     async fn portas_caladas_param_no_limite_da_sondagem() {
-        let (first, listeners) = consecutive_listeners().await;
+        let (first, listeners) = consecutive_listeners();
         let mut web = client(first);
         web.probe_timeout = Duration::from_millis(50);
         let found = tokio::time::timeout(Duration::from_secs(8), web.port())
@@ -557,10 +604,10 @@ mod tests {
 
     #[tokio::test]
     async fn outro_programa_na_porta_nao_recebe_o_token() {
-        let server = MockServer::start().await;
+        let server = mock_server().await;
         Mock::given(method("GET"))
             .and(path("/"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("outro programa"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(OTHER_PROGRAM))
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -568,7 +615,7 @@ mod tests {
             .expect(0)
             .mount(&server)
             .await;
-        // Só a porta do servidor simulado e as seguintes (fechadas ou de outros programas).
+        // Nas portas seguintes também responde outro programa.
         let error = client(port_of(&server))
             .reload(KubejsScriptType::Server)
             .await
@@ -647,5 +694,54 @@ mod tests {
         assert_eq!(ids.item_tags, ["c:ingots/copper"]);
         assert!(ids.fluid_tags.is_empty());
         let _ = std::io::stderr().flush();
+    }
+
+    /// Outro processo da máquina pode bater numa porta falsa antes do cliente do teste: ele não
+    /// gasta a resposta que o cliente espera.
+    #[tokio::test]
+    async fn um_estranho_na_menor_porta_nao_atrapalha_a_sondagem() {
+        let (first, mut listeners) = consecutive_listeners();
+        serve(listeners.remove(0), HOMEPAGE_PREFIX);
+        let stranger = tokio::time::timeout(Duration::from_secs(8), home_page(first))
+            .await
+            .expect("o ouvinte falso não respondeu ao estranho");
+        assert_eq!(stranger, HOMEPAGE_PREFIX);
+
+        let mut web = client(first);
+        web.probe_timeout = Duration::from_secs(60);
+        let found = tokio::time::timeout(Duration::from_secs(8), web.port())
+            .await
+            .expect("a sondagem esperou as portas maiores");
+        assert_eq!(found.unwrap(), first);
+        drop(listeners);
+    }
+
+    /// O cliente sonda também as portas seguintes à do servidor simulado: todas são do teste, que
+    /// responde nelas como outro programa.
+    #[tokio::test]
+    async fn o_servidor_simulado_e_dono_das_portas_que_o_cliente_sonda() {
+        let server = kubejs_server().await;
+        let first = port_of(&server);
+        for port in first + 1..first + PORT_ATTEMPTS {
+            let page = tokio::time::timeout(Duration::from_secs(8), home_page(port))
+                .await
+                .expect("a porta vizinha não respondeu");
+            assert_eq!(page, OTHER_PROGRAM, "porta {port}");
+        }
+    }
+
+    /// O corpo da página inicial de uma porta, sem usar o cliente do Warden.
+    async fn home_page(port: u16) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap_or_else(|error| panic!("a porta {port} não é do teste: {error}"));
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        body.to_owned()
     }
 }

@@ -4,6 +4,7 @@
 //! ([`NetGate::answer`]). No portão, o Modrinth responde em `/v2/`, a CurseForge em `/v1/` e o
 //! catálogo em `/catalog/`.
 
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -143,4 +144,13 @@ pub(crate) fn pack_with_mods(state: &AppState, dir: &Path, count: usize) -> Pack
 pub(crate) fn packwiz(state: &AppState) -> Packwiz {
     let binary = packwiz_binary().expect("falta o packwiz: rode `cargo xtask build-packwiz`");
     test_packwiz(state, binary)
+}
+
+/// Ocupa as `count` portas seguintes à do portão, para o comando que também as sonda não
+/// alcançar outro programa (`None`: alguma já está ocupada, e o caso pede outro portão).
+pub(crate) fn hold_next_ports(gate: &NetGate, count: u16) -> Option<Vec<TcpListener>> {
+    let port = warden_http::parse_url(&gate.url("/")).unwrap().port()?;
+    (1..=count)
+        .map(|offset| TcpListener::bind(("127.0.0.1", port.checked_add(offset)?)).ok())
+        .collect()
 }

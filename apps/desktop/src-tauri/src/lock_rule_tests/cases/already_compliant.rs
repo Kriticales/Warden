@@ -16,6 +16,7 @@ use warden_export::{ExportFormat, ExportSource};
 use warden_instance::{BOOTSTRAP, InstanceDirs, capture_after_exit_with, take_baseline};
 use warden_packwiz::{CurseForgeFile, HashFormat, IndexEntry, Metafile, PackIndex, Side};
 use warden_project::search::{ProjectKind, SearchRequest, SourceId};
+use warden_scripts::web::PORT_ATTEMPTS;
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion, Snapshot};
 
 use super::setup;
@@ -29,7 +30,7 @@ use crate::error::AppError;
 use crate::events::{GamePhase, GameState};
 use crate::lock_rule_tests::gate::{Answer, NetGate};
 use crate::lock_rule_tests::support::{
-    case_state, java_on_gate, pack_with_mods, packwiz, save_curseforge_key,
+    case_state, hold_next_ports, java_on_gate, pack_with_mods, packwiz, save_curseforge_key,
 };
 use crate::lock_rule_tests::templates::{
     Failure, no_network, to_the_end, uses_network, waits_unlocked,
@@ -291,7 +292,16 @@ pub(crate) async fn identify_curseforge() -> Result<(), Failure> {
 
 /// O jogo aberto com o KubeJS 7: os IDs vêm do servidor dele, neste computador.
 pub(crate) async fn script_ids() -> Result<(), Failure> {
-    let setup = setup(0).await;
+    // O cliente sonda também as portas seguintes à do portão. Elas ficam com o caso até o fim: a
+    // sondagem não alcança os testes de outros processos.
+    let mut attempts = 0..200;
+    let (setup, _next_ports) = loop {
+        attempts.next().expect("sem portas seguidas livres");
+        let setup = setup(0).await;
+        if let Some(ports) = hold_next_ports(&setup.1, PORT_ATTEMPTS - 1) {
+            break (setup, ports);
+        }
+    };
     let (_, gate, state, pack) = &setup;
     let kubejs = Metafile::url(
         "KubeJS",
