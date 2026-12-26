@@ -1,6 +1,6 @@
 # ADR-0067 — Configs pessoais só neste computador e a seção Configs com três origens
 
-- **Status:** aceita · **Data:** 2026-10-25 · **Origem:** decisão do dono (esboço `design/bug-01/configs.html`, opção 1 "Três colunas" com o seletor "Comparar" da opção 3; tarefa T3-CONFIGS) · **Complementa:** [ADR-0013](0013-editor-de-configs.md) e [ADR-0009](0009-exportacao-nativa-e-separacao.md) · **Muda trechos de:** SPEC T12 e T15
+- **Status:** aceita · **Data:** 2026-10-25 · **Origem:** decisão do dono (esboço `design/bug-01/configs.html`, opção 1 "Três colunas" com o seletor "Comparar" da opção 3; tarefa T3-CONFIGS) · **Complementa:** [ADR-0013](0013-editor-de-configs.md) e [ADR-0009](0009-exportacao-nativa-e-separacao.md) · **Muda trechos de:** SPEC T12 e T15 · **Complementada por:** [ADR-0171](0171-configs-pessoais-antes-do-primeiro-teste.md)
 
 ## Contexto
 
@@ -22,7 +22,7 @@ Dois defeitos visuais do print antigo ficaram explicados: a borda branca grossa 
 
 - O backend junta a pasta do pack e a instância de teste (`crates/warden-project/src/config_places.rs`, comando `config_overview`). A diferença teste × pack vem por chave (`config_compare`, que usa `warden_configs::compare`; formatos sem leitura por chave contam linhas).
 - A árvore tem três grupos: **No pack** (vai para os jogadores), **Só no teste** (o jogo criou na instância de teste e nunca foi para o pack) e **Só neste computador** (preferências pessoais, com cadeado).
-- O seletor **Do pack | Do teste local | Comparar** escolhe o que ver. "Do pack" mostra só o que está no pack, com o aviso "N configs estão só no teste" e **Ver no teste local**. Antes do primeiro teste não há instância e só "Do pack" tem arquivos.
+- O seletor **Do pack | Do teste local | Comparar** escolhe o que ver. "Do pack" mostra só o que está no pack, com o aviso "N configs estão só no teste" e **Ver no teste local**. Antes do primeiro teste não há instância e só "Do pack" tem arquivos; enquanto for assim, ela mostra também as pessoais (ADR-0171).
 - Layout em três colunas: árvore (uma busca só, por nome e conteúdo; filtros "Mudou do padrão" e "Diferente do pack" como botões, sem caixa de seleção), editor (Formulário | Texto, com faixa colorida dizendo para onde o arquivo vai) e painel **Detalhes** (recolhível).
 - Quando o teste difere do pack, o editor mostra "no pack: X" e **Trazer para o pack** por chave; no Texto, as linhas diferentes do pack ficam marcadas. **Comparar** põe teste e pack lado a lado, com → (trazer o valor do teste para o pack) e ← (voltar ao do pack) por chave.
 - Comandos novos: `config_overview`, `config_compare`, `config_bring` (arquivo inteiro ou chaves, pela `PackTransaction` com `packwiz refresh`), `config_revert` (grava na instância), `config_mark_personal`, `config_unmark_personal`, `config_keep_personal_out`.

@@ -1,7 +1,8 @@
 /**
  * A árvore da seção Configs em três grupos (esboço aprovado `design/bug-01/configs.html`,
  * opção 1): **No pack**, **Só no teste** e **Só neste computador**. Cada grupo é uma árvore de
- * pastas (as preferências pessoais, uma lista com nomes amigáveis e cadeado).
+ * pastas (as preferências pessoais, uma lista com nomes amigáveis e cadeado). "Do pack" mostra só o
+ * primeiro e, enquanto não há teste local, também as pessoais (`groupFiles`).
  *
  * Teclado: só um item por vez fica na ordem do Tab (o último que recebeu o foco; senão o
  * escolhido, ou a pasta fechada que o esconde; senão o primeiro); as setas para cima e para baixo
@@ -121,9 +122,8 @@ export function PlacesTree({
   const testTree = useMemo(() => buildTree(groups.test), [groups.test]);
   const visible = [
     ...visibleKeys(packTree, PACK, isOpen),
-    ...(view === 'pack'
-      ? []
-      : [...visibleKeys(testTree, TEST, isOpen), ...groups.personal.map((file) => file.path)]),
+    ...visibleKeys(testTree, TEST, isOpen),
+    ...groups.personal.map((file) => file.path),
   ];
   const place = selected === null ? undefined : byPath.get(selected)?.place;
   const selectedPrefix = place === 'pack' ? PACK : TEST;
@@ -283,6 +283,66 @@ export function PlacesTree({
     }
   };
 
+  const personalGroup = (
+    <>
+      <div className="tgroup tgroup--own">
+        <Lock className="icon" aria-hidden="true" />
+        {t('grupos.pessoal')}
+        <span className="tgroup__n">{groups.personal.length}</span>
+      </div>
+      <p className="ctree__note">{t('grupos.pessoalNota')}</p>
+      {groups.personal.length > 0 ? (
+        <div
+          role="tree"
+          aria-label={t('grupos.pessoalArvore')}
+          className="ctree"
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
+          onFocus={onFocus}
+        >
+          {groups.personal.map((file) => {
+            const key = friendlyKey(file.path);
+            const Icon = friendlyIcon(file.path);
+            return (
+              <button
+                key={file.path}
+                type="button"
+                role="treeitem"
+                aria-level={1}
+                aria-selected={selected === file.path}
+                tabIndex={tabFor(file.path)}
+                data-item={file.path}
+                className="ctree__item ctree__item--file ctree__item--friendly"
+                title={file.path}
+                onClick={() => {
+                  onSelect(file.path);
+                }}
+              >
+                <span aria-hidden="true" />
+                <Icon className="icon" aria-hidden="true" />
+                <span className="ctree__name">
+                  {key ? t(`pessoal.nomes.${key}`) : baseName(file.path)}
+                  {key ? <span className="ctree__sub">{baseName(file.path)}</span> : null}
+                </span>
+                <span className="ctree__end">
+                  {dirty === file.path ? (
+                    <span className="mk mk--dirty" title={t('arvore.naoSalvo')}>
+                      <span className="sr-only">{t('arvore.naoSalvo')}</span>
+                    </span>
+                  ) : null}
+                  <span className="mk mk--own" title={t('pessoal.marca')}>
+                    <Lock className="icon" aria-hidden="true" />
+                    <span className="sr-only">{t('pessoal.marca')}</span>
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
     <div ref={root} className="ctrees">
       {view === 'pack' ? (
@@ -304,6 +364,7 @@ export function PlacesTree({
               </button>
             </div>
           ) : null}
+          {groups.personal.length > 0 ? personalGroup : null}
         </>
       ) : (
         <>
@@ -324,61 +385,7 @@ export function PlacesTree({
           </div>
           <p className="ctree__note">{t('grupos.testeNota')}</p>
           {groups.test.length > 0 ? folderTree(TEST, testTree, t('grupos.testeArvore')) : null}
-          <div className="tgroup tgroup--own">
-            <Lock className="icon" aria-hidden="true" />
-            {t('grupos.pessoal')}
-            <span className="tgroup__n">{groups.personal.length}</span>
-          </div>
-          <p className="ctree__note">{t('grupos.pessoalNota')}</p>
-          {groups.personal.length > 0 ? (
-            <div
-              role="tree"
-              aria-label={t('grupos.pessoalArvore')}
-              className="ctree"
-              tabIndex={-1}
-              onKeyDown={onKeyDown}
-              onFocus={onFocus}
-            >
-              {groups.personal.map((file) => {
-                const key = friendlyKey(file.path);
-                const Icon = friendlyIcon(file.path);
-                return (
-                  <button
-                    key={file.path}
-                    type="button"
-                    role="treeitem"
-                    aria-level={1}
-                    aria-selected={selected === file.path}
-                    tabIndex={tabFor(file.path)}
-                    data-item={file.path}
-                    className="ctree__item ctree__item--file ctree__item--friendly"
-                    title={file.path}
-                    onClick={() => {
-                      onSelect(file.path);
-                    }}
-                  >
-                    <span aria-hidden="true" />
-                    <Icon className="icon" aria-hidden="true" />
-                    <span className="ctree__name">
-                      {key ? t(`pessoal.nomes.${key}`) : baseName(file.path)}
-                      {key ? <span className="ctree__sub">{baseName(file.path)}</span> : null}
-                    </span>
-                    <span className="ctree__end">
-                      {dirty === file.path ? (
-                        <span className="mk mk--dirty" title={t('arvore.naoSalvo')}>
-                          <span className="sr-only">{t('arvore.naoSalvo')}</span>
-                        </span>
-                      ) : null}
-                      <span className="mk mk--own" title={t('pessoal.marca')}>
-                        <Lock className="icon" aria-hidden="true" />
-                        <span className="sr-only">{t('pessoal.marca')}</span>
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+          {personalGroup}
         </>
       )}
     </div>

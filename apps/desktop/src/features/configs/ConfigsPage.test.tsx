@@ -13,6 +13,7 @@
  * - voltar para a janela com Alt+Tab relê o arquivo e a comparação abertos, sem reler a lista;
  * - mover o cursor (ou trazer um arquivo no Comparar) não compara os textos de novo;
  * - Salvar termina com o arquivo gravado, sem esperar a releitura da lista;
+ * - a config pessoal que só tem a cópia guardada aparece e pode deixar de ser pessoal;
  * - avisos contextuais e arquivos só de leitura.
  */
 import { EditorView } from '@codemirror/view';
@@ -74,6 +75,8 @@ function listed(path: string, binary = false): ConfigFile {
 interface Options {
   pack?: Disk;
   instance?: Disk | null;
+  /** As cópias guardadas das configs pessoais (os dados do Warden, fora do pack e do teste). */
+  stored?: Disk;
   loader?: string;
   minecraft?: string;
   diff?: boolean;
@@ -107,10 +110,15 @@ function openConfigs(path: string, options: Options = {}) {
     'pack' | 'instance',
     Disk | null
   >;
-  const personal = ['options.txt'];
+  const stored: Disk = { ...options.stored };
+  const personal = ['options.txt', ...Object.keys(stored).map((path) => path.toLowerCase())];
   const outOfPack = (paths: string[]) => {
     const before = Object.entries(disks.pack ?? {});
     const left = before.filter(([path]) => !paths.includes(path));
+    // A cópia guardada é a do teste ou, sem ela, a do pack.
+    for (const [path, file] of before) {
+      if (paths.includes(path)) stored[path] = disks.instance?.[path] ?? file;
+    }
     disks.pack = Object.fromEntries(left);
     return before.length - left.length;
   };
@@ -141,10 +149,24 @@ function openConfigs(path: string, options: Options = {}) {
         const overview = await overviewFromTree(tree, args.packId, personal);
         return {
           ...overview,
-          files: overview.files.map((file) => {
-            const keys = options.differences?.[file.path];
-            return keys ? { ...file, differs: true, differences: keys.length } : file;
-          }),
+          files: [
+            ...overview.files.map((file) => {
+              const keys = options.differences?.[file.path];
+              return keys ? { ...file, differs: true, differences: keys.length } : file;
+            }),
+            ...Object.keys(stored)
+              .filter((path) => !overview.files.some((file) => file.path === path))
+              .map((path): PlacedConfig => ({
+                ...listed(path),
+                place: 'personal',
+                inPack: false,
+                inTest: false,
+                differs: false,
+                differences: 0,
+                byKey: true,
+                bringable: false,
+              })),
+          ],
         };
       },
       config_compare: (args) =>
@@ -164,7 +186,18 @@ function openConfigs(path: string, options: Options = {}) {
         personal.push((args.path as string).toLowerCase());
         return outOfPack([args.path as string]);
       },
-      config_unmark_personal: () => (options.placesFail ? placesError() : true),
+      config_unmark_personal: (args) => {
+        if (options.placesFail) return placesError();
+        const path = args.path as string;
+        personal.splice(personal.indexOf(path.toLowerCase()), 1);
+        const copy = stored[path];
+        // Era o único exemplar: vai para o teste local antes de a cópia guardada ser apagada.
+        if (copy && !disks.pack?.[path] && !disks.instance?.[path]) {
+          disks.instance = { ...disks.instance, [path]: copy };
+        }
+        Reflect.deleteProperty(stored, path);
+        return true;
+      },
       config_keep_personal_out: (args) => outOfPack(args.paths as string[]),
       config_tree: tree,
       config_read: async (args) => {
@@ -1613,6 +1646,63 @@ describe('Configs em três grupos (P9, P7; ADR-0067)', () => {
       if (!main) throw new Error('sem a coluna do meio');
       await user.click(within(main).getByRole('button', { name: 'Ver no teste local' }));
       expect((await editorText()).textContent).toContain('fov:90');
+    });
+  });
+
+  describe('app-configs-versoes-7: a pessoal que só tem a cópia guardada', () => {
+    const personalTree = () => screen.findByRole('tree', { name: 'Preferências pessoais' });
+
+    it('antes do primeiro teste, aparece em Do pack e dali deixa de ser pessoal; axe', async () => {
+      const user = userEvent.setup();
+      const { backend } = openConfigs(`?origem=pack&arquivo=${CREATE}`, {
+        pack: { [CREATE]: entry(CREATE_TEXT), 'config/outro.toml': entry('b = 1\n') },
+      });
+      await editorText();
+      expect(screen.queryByText('Só neste computador')).toBeNull();
+      await markFromDetails(user);
+
+      const item = within(await personalTree()).getByRole('treeitem', {
+        name: /create-common\.toml/,
+      });
+      expect(within(item).getByText('Preferência pessoal: só neste computador')).toBeDefined();
+      expect(screen.getByText('Só neste computador')).toBeDefined();
+      const reads = backend.callsOf('config_read').length;
+      await user.click(item);
+      await screen.findByText('create-common.toml está guardado neste computador');
+      // Não há de onde ler o arquivo: nem erro, nem tentativa.
+      expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
+      expect(backend.callsOf('config_read')).toHaveLength(reads);
+      expect(await axePage(document.body)).toHaveNoViolations();
+
+      const main = document.querySelector<HTMLElement>('.cfgx__main');
+      if (!main) throw new Error('sem a coluna do meio');
+      await user.click(within(main).getByRole('button', { name: 'Deixar de ser pessoal…' }));
+      const ask = await screen.findByRole('alertdialog');
+      expect(within(ask).getByText(/^A cópia guardada vai para o teste local/)).toBeDefined();
+      await user.click(within(ask).getByRole('button', { name: 'Deixar de ser pessoal' }));
+
+      // Fica no teste local, de onde dá para trazer de volta para o pack.
+      await screen.findByText('Só no teste local.');
+      expect(
+        screen.getByRole('radio', { name: 'Do teste local' }).getAttribute('aria-checked'),
+      ).toBe('true');
+      expect((await editorText()).textContent).toContain('maxRotationSpeed = 256');
+      expect(
+        within(bandOf('Só no teste local.')).getByRole('button', { name: 'Trazer para o pack' }),
+      ).toBeDefined();
+    });
+
+    it('com teste local, só o teste e o Comparar a mostram, com a mesma explicação', async () => {
+      const user = userEvent.setup();
+      tested('?origem=pack', { stored: { 'config/hud.toml': entry('x = 1\n') } });
+      await screen.findByRole('tree', { name: 'Configs que estão no pack' }, { timeout: 10_000 });
+      expect(screen.queryByRole('tree', { name: 'Preferências pessoais' })).toBeNull();
+      await user.click(screen.getByRole('radio', { name: 'Do teste local' }));
+      await user.click(within(await personalTree()).getByRole('treeitem', { name: /hud\.toml/ }));
+      await screen.findByText('hud.toml está guardado neste computador');
+      await user.click(screen.getByRole('radio', { name: 'Comparar' }));
+      await screen.findByText('hud.toml está guardado neste computador');
+      expect(screen.queryByText(/^Não foi possível abrir/)).toBeNull();
     });
   });
 

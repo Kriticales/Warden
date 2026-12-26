@@ -65,6 +65,14 @@ export function initiallyOpen(selected: string | null): ReadonlySet<string> {
   return selected ? openPathTo(open, selected, undefined) : open;
 }
 
+/**
+ * Config pessoal que só tem a cópia guardada nos dados do Warden: saiu do pack e ainda não voltou
+ * para o teste local (volta no próximo teste). Não há de onde o editor ler.
+ */
+export function isStoredOnly(file: PlacedConfig | undefined): boolean {
+  return file !== undefined && !file.inPack && !file.inTest;
+}
+
 /** De onde o editor lê o arquivo na vista: o pack, ou o teste quando o arquivo existe lá. */
 export function editorOrigin(view: View, file: PlacedConfig | undefined): ConfigOrigin {
   if (view === 'pack' || !file) return 'pack';
@@ -73,15 +81,15 @@ export function editorOrigin(view: View, file: PlacedConfig | undefined): Config
 
 /**
  * O que a vista mostra para o arquivo: o editor, pela origem de onde ele lê, ou os dois lados do
- * Comparar. `null`: não dá para saber (o arquivo não está na lista, ou ela ainda não chegou) ou
- * a vista não abre arquivo nenhum (sem teste local).
+ * Comparar. `null`: não dá para saber (o arquivo não está na lista, ou ela ainda não chegou),
+ * a vista não abre arquivo nenhum (sem teste local) ou só há a cópia guardada ([`isStoredOnly`]).
  */
 export function paneOf(
   view: View,
   file: PlacedConfig | undefined,
   testAvailable: boolean,
 ): ConfigOrigin | 'sideBySide' | null {
-  if (!file || (view !== 'pack' && !testAvailable)) return null;
+  if (!file || isStoredOnly(file) || (view !== 'pack' && !testAvailable)) return null;
   if (view === 'compare' && file.place === 'pack' && file.inTest) return 'sideBySide';
   return editorOrigin(view, file);
 }
@@ -98,19 +106,22 @@ export interface Groups {
 
 /**
  * Os grupos da vista. "Do pack" mostra só o que vai para os jogadores (o que está no pack e não
- * é pessoal); o teste e o Comparar mostram os três grupos, com as pessoais que existem no
- * teste (ou guardadas e ainda no pack, à espera da migração).
+ * é pessoal) e, enquanto não há teste local, também as pessoais: sem ele, não há outra vista onde
+ * vê-las (ADR-0171). O teste e o Comparar mostram os três grupos, com as pessoais que existem no
+ * teste, as que só têm a cópia guardada e as que ainda estão no pack, à espera da migração.
  */
-export function groupFiles(files: readonly PlacedConfig[], view: View): Groups {
+export function groupFiles(
+  files: readonly PlacedConfig[],
+  view: View,
+  testAvailable: boolean,
+): Groups {
   const groups: Groups = { pack: [], test: [], personal: [] };
   for (const file of files) {
     if (file.place === 'pack') {
       groups.pack.push(file);
-    } else if (view === 'pack') {
-      continue;
     } else if (file.place === 'test') {
-      groups.test.push(file);
-    } else {
+      if (view !== 'pack') groups.test.push(file);
+    } else if (view !== 'pack' || !testAvailable) {
       groups.personal.push(file);
     }
   }

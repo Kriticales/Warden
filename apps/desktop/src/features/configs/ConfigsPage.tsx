@@ -25,7 +25,7 @@
  * ser relidos (uma faixa avisa) ou que o arquivo passe a existir em outro lugar.
  */
 import { useBlocker } from '@tanstack/react-router';
-import { Monitor, PanelRight, RotateCcw } from 'lucide-react';
+import { Lock, Monitor, PanelRight, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -70,6 +70,7 @@ import {
   friendlyKey,
   groupFiles,
   initiallyOpen,
+  isStoredOnly,
   openPathTo,
   paneOf,
   paramOf,
@@ -181,7 +182,9 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       : null;
   const view = held?.view ?? viewOf(search.origem, testAvailable, search.arquivo !== undefined);
   const origin: ConfigOrigin = held?.origin ?? editorOrigin(view, placed);
-  const file = useConfigFile(packId, origin, path);
+  // Só com a cópia guardada não há o que ler. O texto não salvo, se houver, continua na tela.
+  const storedOnly = held === null && isStoredOnly(placed);
+  const file = useConfigFile(packId, origin, storedOnly ? null : path);
   const compareWanted = placed?.place === 'pack' && placed.inTest && placed.differs;
   const comparison = useConfigCompare(packId, path, compareWanted);
   // Desligada, a consulta ainda guarda as diferenças da última vez, que podem já não existir.
@@ -193,10 +196,17 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
       ...(line === undefined ? {} : { linha: line }),
     });
   };
-  const actions = usePlaceActions(packId, (file) => {
-    // O editor que lia do pack ficou sem arquivo; o que lê do teste continua como está.
-    if (origin === 'pack') go(file.inTest ? 'test' : view, file.inTest ? path : null);
-  });
+  const actions = usePlaceActions(
+    packId,
+    (file) => {
+      // O editor que lia do pack ficou sem arquivo; o que lê do teste continua como está.
+      if (origin === 'pack') go(file.inTest ? 'test' : view, file.inTest ? path : null);
+    },
+    (file) => {
+      // O pack não tem o arquivo: ele agora é uma config comum do teste local.
+      if (view === 'pack' && !file.inPack) go('test');
+    },
+  );
   const [searchText, setSearchText] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
   const [onlyChanged, setOnlyChanged] = useState(false);
@@ -334,7 +344,7 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
     changed: onlyChanged ? changedPaths : null,
     differs: onlyDiffers && view !== 'pack',
   });
-  const groups = groupFiles(filtered, view);
+  const groups = groupFiles(filtered, view, testAvailable);
   const onlyTestCount = files.filter((entry) => entry.place === 'test').length;
   const changedCount = changedPaths
     ? files.filter((entry) => changedPaths.has(entry.path)).length
@@ -484,6 +494,26 @@ export function ConfigsPage({ packId, search, onNavigate }: ConfigsPageProps) {
         onRetry={() => {
           void overview.refetch();
         }}
+      />
+    );
+  } else if (storedOnly && placed) {
+    main = (
+      <EmptyState
+        compact
+        glyph="box"
+        title={t('vazio.guardadaTitulo', { arquivo: baseName(placed.path) })}
+        text={t('vazio.guardadaTexto')}
+        actions={
+          <Button
+            size="sm"
+            icon={Lock}
+            onClick={() => {
+              actions.unmarkPersonal(placed);
+            }}
+          >
+            {t('pessoal.desmarcar')}
+          </Button>
+        }
       />
     );
   } else if (view !== 'pack' && !testAvailable) {

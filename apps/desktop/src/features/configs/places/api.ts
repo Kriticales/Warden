@@ -16,6 +16,7 @@ import { READ_ON_WINDOW_FOCUS } from '../../../app/window-focus';
 import { commands, type PackId } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
+import { editorKeys } from '../../pack-editor/api';
 import { packsKeys } from '../../packs/api';
 import { configsKeys } from '../api';
 
@@ -93,10 +94,13 @@ export function useMarkPersonal(packId: PackId) {
   });
 }
 
-/** "Deixar de ser pessoal". */
+/**
+ * "Deixar de ser pessoal". A cópia guardada pode criar a pasta do teste local, e o menu do Testar
+ * mostra se ela existe (`instanceExists`, nos ajustes do teste).
+ */
 export function useUnmarkPersonal(packId: PackId) {
   return useCommandMutation((path: string) => commands.configUnmarkPersonal(packId, path), {
-    invalidates: configsWide(packId),
+    invalidates: [...configsWide(packId), editorKeys.testSettings(packId)],
   });
 }
 

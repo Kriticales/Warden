@@ -2,7 +2,8 @@
 //! instância de teste e as configs pessoais.
 //!
 //! - `config_overview`: a lista juntada, com o grupo de cada arquivo (No pack, Só no teste, Só
-//!   neste computador) e quantas chaves o teste tem diferentes do pack.
+//!   neste computador) e quantas chaves o teste tem diferentes do pack. Inclui as pessoais que só
+//!   têm a cópia guardada (ADR-0171).
 //! - `config_personal_in_pack`: só as configs pessoais que ainda estão no pack, para o aviso da
 //!   migração, sem montar a lista.
 //! - `config_compare`: as diferenças de um arquivo, chave a chave, e os dois textos.
@@ -21,10 +22,11 @@ use std::io;
 use std::path::Path;
 
 use tauri::{AppHandle, State};
-use warden_core::{PackId, atomic_write};
-use warden_instance::{InstanceDirs, PersonalConfigs};
+use warden_core::{PackId, atomic_write, resolve_inside};
+use warden_instance::{InstanceDirs, PERSONAL_FILES_DIR, PersonalConfigs};
 use warden_project::config_places::{
-    ConfigComparison, ConfigOverview, bring_bytes, compare_places, overview, personal_in_pack, revert_bytes,
+    ConfigComparison, ConfigOverview, ConfigPlace, PlacedConfig, bring_bytes, compare_places,
+    overview, personal_in_pack, revert_bytes,
 };
 use warden_project::configs::{ConfigSaved, hash_bytes};
 use warden_project::transaction::PackTransaction;
@@ -89,12 +91,73 @@ pub(crate) async fn config_overview(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<ConfigOverview, AppError> {
+    places_overview(&state, pack_id).await
+}
+
+/// O [`config_overview`], sem o Tauri.
+async fn places_overview(state: &AppState, pack_id: PackId) -> Result<ConfigOverview, AppError> {
     let _lock = state.locks.read(pack_id).await;
-    let root = pack_root(&state, pack_id)?;
-    let game = game_dir(&state, pack_id);
-    let personal = personal_of(&state, pack_id)?.paths();
-    joined(tauri::async_runtime::spawn_blocking(move || overview(&root, &game, &personal)).await)?
-        .map_err(domain)
+    let root = pack_root(state, pack_id)?;
+    let game = game_dir(state, pack_id);
+    let personal = personal_of(state, pack_id)?;
+    let copies = state.paths.personal_dir(pack_id).join(PERSONAL_FILES_DIR);
+    joined(
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut list = overview(&root, &game, &personal.paths()).map_err(domain)?;
+            add_stored_only(&mut list, &personal, &copies, [&root, &game]);
+            Ok(list)
+        })
+        .await,
+    )?
+}
+
+/// Põe na lista as configs pessoais que só têm a cópia guardada (`copies`): marcadas antes do
+/// primeiro teste, ou com a instância recriada (ADR-0171). Sem isso, elas sumiriam da tela até o
+/// próximo teste. Uma cópia que não se lê fica de fora, sem derrubar a lista.
+fn add_stored_only(
+    list: &mut ConfigOverview,
+    personal: &PersonalConfigs,
+    copies: &Path,
+    places: [&Path; 2],
+) {
+    for path in personal.paths() {
+        if list.files.iter().any(|file| file.path == path)
+            || places.iter().any(|place| place.join(&path).is_file())
+        {
+            continue;
+        }
+        let bytes = match personal.stored(&path) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, path, "cópia de config pessoal ilegível; fora da lista");
+                continue;
+            }
+        };
+        list.files.push(PlacedConfig {
+            place: ConfigPlace::Personal,
+            in_pack: false,
+            in_test: false,
+            size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+            modified_at_ms: modified_ms(&copies.join(&path)),
+            binary: bytes.contains(&0),
+            differs: false,
+            differences: 0,
+            by_key: true,
+            bringable: false,
+            path,
+        });
+    }
+    list.files
+        .sort_by_cached_key(|file| file.path.to_lowercase());
+}
+
+/// A última alteração, em milissegundos Unix. `None` se o sistema não diz.
+fn modified_ms(path: &Path) -> Option<f64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    #[allow(clippy::cast_precision_loss)] // milissegundos Unix cabem folgados em f64
+    Some(elapsed.as_millis() as f64)
 }
 
 /// As configs pessoais que ainda estão no pack (o aviso ao abrir o pack, ADR-0067). O mesmo que
@@ -282,7 +345,8 @@ pub(crate) async fn config_mark_personal(
 }
 
 /// "Deixar de ser pessoal": `path` volta a ser uma config comum (fica na instância de teste;
-/// para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada.
+/// para ir aos jogadores, "Trazer para o pack"). A cópia guardada é apagada; se era o único
+/// exemplar, vai antes para a instância (ADR-0171).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn config_unmark_personal(
@@ -298,7 +362,37 @@ pub(crate) async fn config_unmark_personal(
 async fn unmark_personal(state: &AppState, pack_id: PackId, path: &str) -> Result<bool, AppError> {
     let _lock = state.locks.write(pack_id).await;
     let mut personal = personal_of(state, pack_id)?;
+    let slashed = path.replace('\\', "/");
+    let known = slashed.trim_start_matches("./");
+    if personal.contains(known) {
+        let root = pack_root(state, pack_id)?;
+        rescue_only_copy(&personal, &root, &game_dir(state, pack_id), known)?;
+    }
     personal.unmark(path).map_err(instance)
+}
+
+/// Antes de a cópia guardada ser apagada: se ela é o único exemplar de `path` (o arquivo não está
+/// no pack nem na instância), põe o arquivo na instância, onde ele vira "Só no teste" (ADR-0171).
+fn rescue_only_copy(
+    personal: &PersonalConfigs,
+    root: &Path,
+    game: &Path,
+    path: &str,
+) -> Result<(), AppError> {
+    let Some(copy) = personal.stored(path).map_err(instance)? else {
+        return Ok(());
+    };
+    let inside =
+        |place: &Path| resolve_inside(place, path).map_err(|error| AppError::from_domain(&error));
+    let target = inside(game)?;
+    if read_optional(&inside(root)?)?.is_some() || read_optional(&target)?.is_some() {
+        return Ok(());
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| AppError::internal(format!("criar a pasta da config: {error}")))?;
+    }
+    atomic_write(&target, &copy).map_err(|error| AppError::from_domain(&error))
 }
 
 /// Migração do ADR-0067: as configs pessoais que o pack ainda leva (`options.txt`) saem dele,
@@ -458,5 +552,101 @@ mod tests {
         }
         let paths = personal_of(&state, id).unwrap().paths();
         assert!(!paths.contains("options.txt") && !paths.contains("optionsof.txt"));
+    }
+
+    const FOO: &str = "config/foo.toml";
+
+    /// Um pack nunca testado com `config/foo.toml` já marcado como pessoal.
+    async fn untested_with_personal(
+        state: &AppState,
+        dir: &Path,
+        cli: &warden_packwiz_cli::Packwiz,
+    ) -> (PackId, std::path::PathBuf) {
+        let (id, root) = registered_pack(state, dir, cli, 0).await;
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join(FOO), "a = 1\n").unwrap();
+        fs::write(root.join("config/zeta.toml"), "z = 1\n").unwrap();
+        refresh(&root, cli).await;
+        let mut personal = personal_of(state, id).unwrap();
+        personal.mark(FOO).unwrap();
+        let handle = state.operations.start(CONFIG_PERSONAL, Some(id), false);
+        take_out_of_pack(state, id, &personal, &[FOO.to_owned()], cli, &handle)
+            .await
+            .unwrap();
+        handle.finish::<()>(Ok(())).unwrap();
+        assert!(!root.join(FOO).exists());
+        (id, root)
+    }
+
+    #[tokio::test]
+    async fn app_configs_versoes_7_a_pessoal_guardada_aparece_e_desmarcar_nao_a_apaga() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = untested_with_personal(&state, dir.path(), &cli).await;
+
+        let list = places_overview(&state, id).await.unwrap();
+        assert!(!list.test_available);
+        let paths: Vec<&str> = list.files.iter().map(|file| file.path.as_str()).collect();
+        // Em ordem de caminho, e só as que têm cópia guardada (nenhum padrão tem).
+        assert_eq!(paths, [FOO, "config/zeta.toml"]);
+        let foo = &list.files[0];
+        assert_eq!(foo.place, ConfigPlace::Personal);
+        assert!(!foo.in_pack && !foo.in_test && !foo.bringable && !foo.differs);
+        assert_eq!(foo.size, 6);
+        assert!(foo.modified_at_ms.is_some());
+
+        assert!(unmark_personal(&state, id, FOO).await.unwrap());
+        // Era o único exemplar: fica no teste local, e não volta sozinho para os jogadores.
+        assert_eq!(
+            fs::read_to_string(game_dir(&state, id).join(FOO)).unwrap(),
+            "a = 1\n"
+        );
+        assert!(!root.join(FOO).exists());
+        assert_eq!(personal_of(&state, id).unwrap().stored(FOO).unwrap(), None);
+        let list = places_overview(&state, id).await.unwrap();
+        assert!(list.test_available);
+        assert_eq!(list.files[0].path, FOO);
+        assert_eq!(list.files[0].place, ConfigPlace::Test);
+        assert!(list.files[0].bringable);
+    }
+
+    #[tokio::test]
+    async fn app_configs_versoes_7_se_a_copia_nao_volta_continua_pessoal() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, _root) = untested_with_personal(&state, dir.path(), &cli).await;
+        // Um arquivo no lugar da pasta `config/` do teste: a cópia não tem como ser gravada.
+        let game = game_dir(&state, id);
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("config"), "").unwrap();
+
+        unmark_personal(&state, id, FOO).await.unwrap_err();
+        let personal = personal_of(&state, id).unwrap();
+        assert!(personal.contains(FOO));
+        assert_eq!(
+            personal.stored(FOO).unwrap().as_deref(),
+            Some(&b"a = 1\n"[..])
+        );
+    }
+
+    #[tokio::test]
+    async fn desmarcar_um_padrao_sem_copia_nao_cria_a_instancia() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, _root) = registered_pack(&state, dir.path(), &cli, 0).await;
+        assert!(unmark_personal(&state, id, "options.txt").await.unwrap());
+        assert!(!game_dir(&state, id).exists());
     }
 }

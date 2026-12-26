@@ -284,9 +284,9 @@ pub(super) const ROWS: &[Row] = &[
     (
         "config_unmark_personal",
         Rule::NoNetwork {
-            reason: "só disco, nos dados do Warden",
+            reason: "só disco, nos dados do Warden e na instância",
             proof: Proof::Reading(
-                "commands/configs_places.rs, config_unmark_personal: PersonalConfigs::load e unmark",
+                "commands/configs_places.rs, config_unmark_personal: PersonalConfigs::load e unmark; antes, atomic_write da cópia única na instância",
             ),
         },
     ),

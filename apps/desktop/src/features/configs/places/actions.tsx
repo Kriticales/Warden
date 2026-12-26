@@ -11,6 +11,7 @@ import { showToast } from '../../../components/ui/toast';
 import type { PackId, PlacedConfig } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { baseName } from '../model';
+import { isStoredOnly } from './model';
 import { useBring, useMarkPersonal, useRevert, useUnmarkPersonal } from './api';
 
 export interface PlaceActions {
@@ -34,6 +35,8 @@ export function usePlaceActions(
   packId: PackId,
   /** Depois de marcar como pessoal: o arquivo já não está no pack. */
   onMarked: (file: PlacedConfig) => void,
+  /** Depois de deixar de ser pessoal: o arquivo ficou no teste local (ou no pack, se estava lá). */
+  onUnmarked: (file: PlacedConfig) => void,
 ): PlaceActions {
   const { t } = useTranslation('configs');
   const bringMutation = useBring(packId);
@@ -113,7 +116,11 @@ export function usePlaceActions(
         title={t('pessoal.desmarcarTitulo', {
           arquivo: unmarking ? baseName(unmarking.path) : '',
         })}
-        description={t('pessoal.desmarcarTexto')}
+        description={
+          isStoredOnly(unmarking ?? undefined)
+            ? t('pessoal.desmarcarTextoGuardado')
+            : t('pessoal.desmarcarTexto')
+        }
         confirmLabel={t('pessoal.desmarcarConfirmar')}
         destructive={false}
         onConfirm={async () => {
@@ -125,6 +132,7 @@ export function usePlaceActions(
             kind: 'ok',
             title: t('pessoal.desmarcadoToast', { arquivo: baseName(file.path) }),
           });
+          onUnmarked(file);
         }}
       />
     </>
