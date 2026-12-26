@@ -373,7 +373,7 @@ fn domain(error: &BisectError) -> AppError {
 }
 
 /// Roda trabalho de disco fora da thread do IPC.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
     tokio::task::spawn_blocking(work)

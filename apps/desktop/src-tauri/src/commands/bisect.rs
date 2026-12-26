@@ -18,7 +18,7 @@ use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_specta::Event as _;
-use warden_core::PackId;
+use warden_core::{AppPaths, PackId};
 
 use crate::bisect_session::{
     self, AssistedAnswer, BisectPlan, BisectRequest, BisectSink, BisectView, RunMode,
@@ -120,20 +120,85 @@ pub(crate) fn bisect_answer(pack_id: PackId, answer: AssistedAnswer) -> Result<(
 /// A busca guardada do pack, se houver.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn bisect_get(
+pub(crate) async fn bisect_get(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<Option<BisectView>, AppError> {
-    bisect_session::get(&state.paths, pack_id)
+    stored_search(&state.paths, pack_id).await
+}
+
+/// O disco é lido fora da thread do comando, como em [`stored_log`].
+async fn stored_search(
+    paths: &AppPaths,
+    pack_id: PackId,
+) -> Result<Option<BisectView>, AppError> {
+    let paths = paths.clone();
+    bisect_session::blocking(move || bisect_session::get(&paths, pack_id)).await
 }
 
 /// O log gravado de uma rodada. Erros: `bisect.NOT_FOUND`.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn bisect_round_log(
+pub(crate) async fn bisect_round_log(
     state: State<'_, AppState>,
     pack_id: PackId,
     round: u32,
 ) -> Result<Vec<ConsoleLine>, AppError> {
-    bisect_session::round_log(&state.paths, pack_id, round)
+    stored_log(&state.paths, pack_id, round).await
+}
+
+/// Um registro tem até alguns megabytes por lado: lê-lo na thread do comando atrasaria os outros.
+async fn stored_log(
+    paths: &AppPaths,
+    pack_id: PackId,
+    round: u32,
+) -> Result<Vec<ConsoleLine>, AppError> {
+    let paths = paths.clone();
+    bisect_session::blocking(move || bisect_session::round_log(&paths, pack_id, round)).await
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use warden_bisect::BisectState;
+    use warden_instance::InstanceDirs;
+
+    use super::*;
+
+    /// `bisect_get` e `bisect_round_log` leem o disco fora da thread do comando. O `bisect.json`
+    /// é um canal que só entrega o texto quando outra tarefa da mesma thread o escreve: uma
+    /// leitura na thread do comando esperaria por ela para sempre.
+    #[test]
+    fn ler_a_busca_guardada_nao_prende_a_thread_do_comando() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_dev_root(dir.path()).unwrap();
+        let pack = PackId::new();
+        let state_dir = InstanceDirs::for_pack(&paths, pack).state_dir;
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let channel = BisectState::path_in(&state_dir);
+        let made = std::process::Command::new("mkfifo").arg(&channel).status();
+        assert!(made.unwrap().success());
+
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let write = async || std::fs::write(&channel, "{ nao").unwrap();
+                let (view, ()) = tokio::join!(stored_search(&paths, pack), write());
+                let (log, ()) = tokio::join!(stored_log(&paths, pack, 0), write());
+                done.send([view.unwrap_err(), log.unwrap_err()]).unwrap();
+            });
+        });
+        let errors = finished
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a leitura prendeu a thread do comando");
+        for error in errors {
+            assert_eq!(error.code.to_string(), "bisect.STATE_UNREADABLE");
+        }
+    }
 }
