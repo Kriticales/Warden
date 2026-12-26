@@ -414,7 +414,6 @@ async fn ca_t24_01_mrpack_real_do_create_plus() {
     )
     .await
     .unwrap();
-    plan.discard();
     let root = created.path.clone();
     assert_eq!(registry.get(created.id).unwrap().name, "Create+ importado");
 
@@ -1395,7 +1394,9 @@ async fn ca_t24_03_zip_da_curseforge_pelo_packwiz_com_o_lado_do_modrinth() {
     )
     .await
     .unwrap();
-    plan.discard();
+    // A cópia fica até o plano ser solto, e sai com ele.
+    assert_eq!(staging.read_dir().unwrap().count(), 1);
+    drop(plan);
     assert_eq!(staging.read_dir().unwrap().count(), 0);
     let jei = Metafile::parse(&fs::read_to_string(created.path.join("mods/jei.pw.toml")).unwrap())
         .unwrap()

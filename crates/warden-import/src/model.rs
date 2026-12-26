@@ -234,6 +234,9 @@ pub(crate) struct LocalJar {
 
 /// O plano completo, guardado pelo app até "Importar como pack novo" ou "Cancelar". Nada foi
 /// gravado no destino.
+///
+/// A cópia de staging (zip da CurseForge) é do plano e some com ele: quem ainda a lê segura o
+/// plano, e esquecê-lo no meio da importação não tira os arquivos de baixo dela.
 #[derive(Debug)]
 pub struct ImportPlan {
     /// O resumo para a tela.
@@ -249,9 +252,8 @@ pub struct ImportPlan {
     pub(crate) local_jars: Vec<LocalJar>,
 }
 
-impl ImportPlan {
-    /// Apaga a cópia de staging (zip da CurseForge), se houver. Chamado ao esquecer o plano.
-    pub fn discard(&self) {
+impl Drop for ImportPlan {
+    fn drop(&mut self) {
         if let Some(staging) = &self.staging
             && let Err(error) = std::fs::remove_dir_all(staging)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -259,7 +261,9 @@ impl ImportPlan {
             tracing::warn!(error = %error.kind(), "cópia de staging da importação não apagada");
         }
     }
+}
 
+impl ImportPlan {
     /// Quantos itens o pack novo terá para revisar.
     #[must_use]
     pub fn review_count(&self) -> usize {

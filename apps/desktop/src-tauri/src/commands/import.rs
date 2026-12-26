@@ -74,16 +74,10 @@ fn plans() -> std::sync::MutexGuard<'static, HashMap<String, Stored>> {
 fn remember(plan: ImportPlan) -> String {
     let token = OperationId::new().to_string();
     let mut map = plans();
-    let expired: Vec<String> = map
-        .iter()
-        .filter(|(_, stored)| stored.used.elapsed() > PLAN_TTL)
-        .map(|(token, _)| token.clone())
+    let expired: Vec<Stored> = map
+        .extract_if(|_, stored| stored.used.elapsed() > PLAN_TTL)
+        .map(|(_, stored)| stored)
         .collect();
-    for old in expired {
-        if let Some(stored) = map.remove(&old) {
-            stored.plan.discard();
-        }
-    }
     map.insert(
         token.clone(),
         Stored {
@@ -91,6 +85,9 @@ fn remember(plan: ImportPlan) -> String {
             used: Instant::now(),
         },
     );
+    // Soltar um plano pode apagar a cópia de staging dele: fora da trava do mapa.
+    drop(map);
+    drop(expired);
     token
 }
 
@@ -106,10 +103,12 @@ fn lookup(token: &str) -> Result<Arc<ImportPlan>, AppError> {
     Ok(Arc::clone(&stored.plan))
 }
 
+/// Tira o plano do mapa. A cópia de staging some quando o último uso terminar: a importação em
+/// andamento segura o plano até o fim.
 fn forget(token: &str) {
-    if let Some(stored) = plans().remove(token) {
-        stored.plan.discard();
-    }
+    // Numa linha própria: a trava do mapa já foi solta quando o plano é solto.
+    let forgotten = plans().remove(token);
+    drop(forgotten);
 }
 
 fn domain(error: &warden_import::Error) -> AppError {
@@ -297,7 +296,7 @@ pub(crate) async fn import_apply(
     operation.finish(result)
 }
 
-/// Esquece o plano (e apaga a cópia de staging do zip da CurseForge).
+/// Esquece o plano (e apaga a cópia de staging do zip da CurseForge, quando ninguém a lê mais).
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn import_discard(token: String) {
@@ -458,6 +457,76 @@ mod tests {
                 .unwrap()
                 .contains("caseiro.jar")
         );
+    }
+
+    /// O plano de um zip da CurseForge, com a cópia de staging feita pelo packwiz real.
+    async fn curseforge_plan(root: &Path, binary: PathBuf) -> ImportPlan {
+        use std::io::Write as _;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+        let origin = root.join("modpack.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&origin).unwrap());
+        for (name, text) in [
+            (
+                "manifest.json",
+                r#"{"minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.3.0","primary":true}]},"manifestType":"minecraftModpack","manifestVersion":1,"name":"Vale","version":"1.0.0","author":"Autora","files":[],"overrides":"overrides"}"#,
+            ),
+            ("overrides/config/vale.toml", "a = 1\n"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [] })),
+            )
+            .mount(&server)
+            .await;
+        let base = format!("{}/v1", server.uri());
+        let key = secrecy::SecretString::from("chave-de-teste".to_owned());
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let curseforge =
+            warden_curseforge::CurseforgeClient::with_base_url(http, &base, Some(key.clone()))
+                .unwrap();
+        let state = test_state(root);
+        let packwiz =
+            crate::commands::inventory::tests::test_packwiz(&state, binary).with_curseforge_api(base);
+        let services = ImportServices {
+            stores: Stores {
+                modrinth: None,
+                curseforge: Some(&curseforge),
+            },
+            curseforge: CurseforgeTools {
+                packwiz: &packwiz,
+                key: Some(&key),
+                staging_parent: &root.join("staging"),
+            },
+        };
+        warden_import::analyze(&origin, &services, &warden_core::CancellationToken::new())
+            .await
+            .unwrap()
+    }
+
+    /// Sair da página durante a cópia dos arquivos esquece o plano, mas a importação em
+    /// andamento ainda lê a cópia de staging: ela só sai com o último uso.
+    #[tokio::test]
+    async fn esquecer_o_plano_em_uso_nao_apaga_a_copia_de_staging() {
+        let Some(binary) = crate::commands::inventory::tests::packwiz_binary() else {
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let token = remember(curseforge_plan(temp.path(), binary).await);
+        let copies = || std::fs::read_dir(temp.path().join("staging")).unwrap().count();
+        let in_use = lookup(&token).unwrap();
+        forget(&token);
+        assert!(lookup(&token).is_err());
+        assert_eq!(copies(), 1, "a importação em andamento ainda lê a cópia");
+        drop(in_use);
+        assert_eq!(copies(), 0);
     }
 
     #[test]

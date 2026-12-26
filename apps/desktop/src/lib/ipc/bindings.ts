@@ -602,7 +602,7 @@ export const commands = {
 	importAnalyze: (path: string) => typedError<ImportAnalysis, AppError>(__TAURI_INVOKE("import_analyze", { path })),
 	/**  Grava o pack novo, registra e cria o perfil do teste do modpack. */
 	importApply: (token: string, request: ImportApply) => typedError<ImportResult, AppError>(__TAURI_INVOKE("import_apply", { token, request })),
-	/**  Esquece o plano (e apaga a cópia de staging do zip da CurseForge). */
+	/**  Esquece o plano (e apaga a cópia de staging do zip da CurseForge, quando ninguém a lê mais). */
 	importDiscard: (token: string) => __TAURI_INVOKE<void>("import_discard", { token }),
 	/**
 	 *  Os itens que a importação marcou para revisar (`null`: pack não importado, nada a revisar
