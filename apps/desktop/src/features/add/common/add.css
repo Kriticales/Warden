@@ -867,10 +867,10 @@
     min-height: var(--size-control-sm);
     white-space: normal;
   }
-  .drow--nobox {
+  .add-main .drow--nobox {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  .drow--nobox .drow__end {
+  .add-main .drow--nobox .drow__end {
     grid-column: 2;
   }
 }
