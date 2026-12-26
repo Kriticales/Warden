@@ -10,7 +10,8 @@
 //! 3. pelo link: roda o packwiz-installer-bootstrap fixado com `--bootstrap-no-update` e
 //!    `-s server` (se falhar com os mods já instalados, avisa e abre com eles) e copia o
 //!    `server-overrides/` por cima; o que o servidor muda sozinho ([`SERVER_STATE_FILES`] e o
-//!    mundo, uma pasta de primeiro nível com `level.dat`) só se ainda não existir;
+//!    mundo, uma pasta de primeiro nível com `level.dat` ou `level.dat_old`, a cópia por onde o
+//!    Minecraft abre o mundo quando o outro falta) só se ainda não existir;
 //! 4. instala o loader na primeira vez (ou quando a versão do pacote muda): o `server.jar`, o
 //!    lançador do Fabric ou o instalador do Forge/NeoForge com `--installServer`, conferindo o
 //!    SHA-1 quando a fonte publica um;
@@ -509,13 +510,19 @@ if ! "$JAVA" -jar {BOOTSTRAP_JAR} --bootstrap-no-update --bootstrap-main-jar {IN
     fi
 fi
 if [ -d server-overrides ]; then
-    # O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat) só é copiado se
-    # ainda não existir; o resto, sempre. O level.dat do mundo vai por último: se a cópia parar no
-    # meio, a próxima vez começa de novo.
+    # O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat ou level.dat_old)
+    # só é copiado se ainda não existir; o resto, sempre. O level.dat e o level.dat_old do mundo vão
+    # por último: se a cópia parar no meio, a próxima vez começa de novo.
+    # Os mundos que já existem são vistos antes da cópia: os arquivos que ela traz não contam.
+    MUNDOS=''
+    for PASTA in ./*/ ./.*/; do
+        if [ -f "${{PASTA}}level.dat" ] || [ -f "${{PASTA}}level.dat_old" ]; then MUNDOS="$MUNDOS$PASTA"; fi
+    done
     (
         cd server-overrides || exit 1
-        find . -type f ! \( -path './*/level.dat' ! -path './*/*/level.dat' \)
-        find . -type f -path './*/level.dat' ! -path './*/*/level.dat'
+        find . -type f ! \( \( -path './*/level.dat' -o -path './*/level.dat_old' \) ! -path './*/*/*' \)
+        find . -type f -path './*/level.dat' ! -path './*/*/*'
+        find . -type f -path './*/level.dat_old' ! -path './*/*/*'
     ) | while IFS= read -r ARQUIVO; do
         DESTINO=${{ARQUIVO#./}}
         PASTA=${{DESTINO%%/*}}
@@ -524,7 +531,11 @@ if [ -d server-overrides ]; then
                 if [ -f "$ARQUIVO" ]; then continue; fi
                 ;;
             */*)
-                if [ -f "server-overrides/$PASTA/level.dat" ] && [ -f "$PASTA/level.dat" ]; then continue; fi
+                case "$MUNDOS" in
+                    *"./$PASTA/"*)
+                        if [ -f "server-overrides/$PASTA/level.dat" ] || [ -f "server-overrides/$PASTA/level.dat_old" ]; then continue; fi
+                        ;;
+                esac
                 ;;
         esac
         mkdir -p "$(dirname "$ARQUIVO")" || exit 1
@@ -718,20 +729,28 @@ if not exist packwiz.json goto sem_mods
 echo AVISO: não foi possível atualizar os mods agora; o servidor abre com os mods que já estão aqui.
 :mods_ok
 if not exist "server-overrides\" goto overrides_ok
-rem O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat) só é copiado se
-rem ainda não existir; o resto, sempre. O level.dat do mundo vai por último: se a cópia parar no
-rem meio, a próxima vez começa de novo.
+rem O que o servidor muda sozinho (as listas e o mundo, uma pasta com level.dat ou level.dat_old)
+rem só é copiado se ainda não existir; o resto, sempre. O level.dat e o level.dat_old do mundo vão
+rem por último: se a cópia parar no meio, a próxima vez começa de novo.
 robocopy "server-overrides" "." /XF {state} /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto sem_overrides
 for %%f in ({state}) do if not exist "%%f" if exist "server-overrides\%%f" copy /y "server-overrides\%%f" "%%f" >nul || goto sem_overrides
 for /d %%d in ("server-overrides\*") do (
-    if not exist "%%d\level.dat" (
+    set "MUNDO="
+    if exist "%%d\level.dat" set "MUNDO=1"
+    if exist "%%d\level.dat_old" set "MUNDO=1"
+    set "JA_EXISTE="
+    if exist "%%~nxd\level.dat" set "JA_EXISTE=1"
+    if exist "%%~nxd\level.dat_old" set "JA_EXISTE=1"
+    if not defined MUNDO (
         robocopy "%%d" "%%~nxd" /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
-    ) else if not exist "%%~nxd\level.dat" (
-        robocopy "%%d" "%%~nxd" /E /XF "%%~fd\level.dat" /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+    ) else if not defined JA_EXISTE (
+        robocopy "%%d" "%%~nxd" /E /XF "%%~fd\level.dat" "%%~fd\level.dat_old" /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
         robocopy "%%d" "%%~nxd" level.dat /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+        if errorlevel 8 goto sem_overrides
+        robocopy "%%d" "%%~nxd" level.dat_old /R:3 /W:2 /NFL /NDL /NJH /NJS /NP >nul
         if errorlevel 8 goto sem_overrides
     )
 )
@@ -1417,6 +1436,87 @@ mod tests {
         server.open();
         for path in ["world/level.dat", "world/region/r.0.0.mca"] {
             assert_eq!(server.read(path).as_deref(), Some("do pacote"), "{path}");
+        }
+    }
+
+    /// Um mundo de `server-overrides/` com o `level.dat` e a cópia que o Minecraft faz dele.
+    #[cfg(unix)]
+    const WORLD_FILES: [(&str, &str); 3] = [
+        ("world/level.dat", "do pacote"),
+        ("world/level.dat_old", "cópia do pacote"),
+        ("world/region/r.0.0.mca", "do pacote"),
+    ];
+
+    /// pb-4: sem o `level.dat`, o Minecraft abre o mundo pelo `level.dat_old`: o mundo existe.
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_nao_troca_o_mundo_jogado_que_so_tem_o_level_dat_old() {
+        let server = LinkServer::new(&[WORLD_FILES[0], WORLD_FILES[2]]);
+        server.write("world/level.dat_old", "do servidor");
+        server.write("world/region/r.0.0.mca", "jogada");
+        server.open();
+        assert_eq!(
+            server.read("world/region/r.0.0.mca").as_deref(),
+            Some("jogada")
+        );
+        assert_eq!(
+            server.read("world/level.dat_old").as_deref(),
+            Some("do servidor")
+        );
+        assert_eq!(server.read("world/level.dat"), None);
+    }
+
+    /// pb-4: um mundo que já veio no pacote só com o `level.dat_old` também é do servidor.
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_copia_uma_vez_so_o_mundo_do_pacote_que_so_tem_o_level_dat_old() {
+        let server = LinkServer::new(&WORLD_FILES[1..]);
+        server.open();
+        for (path, text) in &WORLD_FILES[1..] {
+            assert_eq!(server.read(path).as_deref(), Some(*text), "{path}");
+            server.write(path, "jogado");
+        }
+        server.open();
+        for (path, _) in &WORLD_FILES[1..] {
+            assert_eq!(server.read(path).as_deref(), Some("jogado"), "{path}");
+        }
+    }
+
+    /// pb-4: o arquivo do mundo que chega primeiro não faz a cópia pular os outros, e o mundo que
+    /// já existe não impede a cópia de um novo.
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_copia_o_level_dat_e_o_level_dat_old_do_mundo_novo() {
+        let mut files = WORLD_FILES.to_vec();
+        files.extend([
+            ("jogado/level.dat", "do pacote"),
+            ("jogado/region/r.0.0.mca", "do pacote"),
+        ]);
+        let server = LinkServer::new(&files);
+        server.write("jogado/level.dat_old", "do servidor");
+        server.open();
+        for (path, text) in WORLD_FILES {
+            assert_eq!(server.read(path).as_deref(), Some(text), "{path}");
+        }
+        assert_eq!(server.read("jogado/level.dat"), None);
+        assert_eq!(server.read("jogado/region/r.0.0.mca"), None);
+    }
+
+    /// pb-4: como o `level.dat`, o `level.dat_old` só vai depois do resto do mundo.
+    #[cfg(unix)]
+    #[test]
+    fn start_sh_termina_depois_a_copia_interrompida_do_mundo_com_level_dat_old() {
+        let server = LinkServer::new(&WORLD_FILES);
+        server.write("world/region", "no caminho");
+        let (ok, output) = server.run();
+        assert!(!ok, "{output}");
+        assert_eq!(server.read("world/level.dat"), None);
+        assert_eq!(server.read("world/level.dat_old"), None);
+
+        std::fs::remove_file(server.0.path().join("world/region")).unwrap();
+        server.open();
+        for (path, text) in WORLD_FILES {
+            assert_eq!(server.read(path).as_deref(), Some(text), "{path}");
         }
     }
 }

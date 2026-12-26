@@ -32,12 +32,18 @@ const CLIENTE: &[u8] = b"MOD-SO-DO-CLIENTE-DO-LINK";
 
 /// De `server-overrides/`, o que o servidor muda sozinho: o mundo (com um nome que o `cmd.exe`
 /// interpretaria) e as listas.
-const SERVER_STATE: [&str; 4] = [
+const SERVER_STATE: [&str; 7] = [
     "meu mundo 100% & cia!/level.dat",
     "meu mundo 100% & cia!/region/r.0.0.mca",
+    LOST_LEVEL,
+    "mundo 50% & sem level!/level.dat_old",
+    "mundo 50% & sem level!/region/r.0.0.mca",
     "ops.json",
     "whitelist.json",
 ];
+/// pb-4: o `level.dat` que some entre as duas aberturas. Sobra o `level.dat_old`, por onde o
+/// Minecraft abre o mundo: ele ainda existe.
+const LOST_LEVEL: &str = "mundo 50% & sem level!/level.dat";
 /// De `server-overrides/`, o que volta a cada abertura: as configs e uma pasta de mundo sem
 /// `level.dat`.
 const REAPPLIED: [&str; 3] = [
@@ -378,6 +384,7 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         assert_eq!(fs::read(dir.join(path)).unwrap(), b"do pacote", "{path}");
         write(&dir, path, b"mudou no servidor");
     }
+    fs::remove_file(dir.join(LOST_LEVEL)).unwrap();
 
     // De novo: sem a pergunta da EULA, sem baixar o loader e sem repor o mundo nem as listas.
     let java_for_script = java.clone();
@@ -390,7 +397,8 @@ async fn ca_t19_06_conformidade_o_script_instala_os_mods_do_servidor_e_chega_a_d
         !again.contains("Baixando fabric-server-launch.jar"),
         "{again}"
     );
-    for path in SERVER_STATE {
+    assert!(!dir.join(LOST_LEVEL).exists(), "o mundo não é reposto");
+    for path in SERVER_STATE.into_iter().filter(|path| *path != LOST_LEVEL) {
         assert_eq!(
             fs::read(dir.join(path)).unwrap(),
             b"mudou no servidor",
