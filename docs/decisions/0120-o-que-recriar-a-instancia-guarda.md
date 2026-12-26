@@ -31,4 +31,5 @@ O próximo teste depois de recriar continua marcado como **primeira abertura**, 
 
 - Recriar não libera o espaço das sessões. A retenção delas não muda: 30 que não travaram e até 500 MB das que travaram.
 - As mudanças do teste ainda não trazidas para o pack se perdem, como antes; agora o diálogo diz isso.
+- As capturas de tela feitas no teste (`minecraft/screenshots/`) também se perdem, sem passar pela Lixeira. Nota de 2026-12-26 (achado pa-36): o diálogo passou a dizer isso.
 - Se uma sessão guardada citou um crash report, `minecraft/` continua existindo com ele, e o Warden trata a instância como existente.

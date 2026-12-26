@@ -296,7 +296,7 @@ export const editor = {
     recriar: 'Recriar instância de teste…',
     recriarTitulo: 'Recriar a instância de teste?',
     recriarTexto:
-      'A instância deste pack é apagada e refeita no próximo teste. O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam. Somem as mudanças do teste que você não trouxe para o pack e a busca do culpado pausada, se houver. Os arquivos do pack não mudam.',
+      'A instância deste pack é apagada e refeita no próximo teste. O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam. Somem as mudanças do teste que você não trouxe para o pack, as capturas de tela feitas no teste e a busca do culpado pausada, se houver. Os arquivos do pack não mudam.',
     manterMundos: 'Manter os mundos de teste',
     manterMundosDica: 'Vale também para o mundo do teste com servidor.',
     recriarConfirmar: 'Recriar instância',

@@ -458,7 +458,7 @@ describe('menu ▾ e instância de teste', () => {
       'O histórico de testes, travamentos e buscas do culpado e a escolha dos mods opcionais ficam.',
     );
     expect(dialog.textContent).toContain(
-      'Somem as mudanças do teste que você não trouxe para o pack e a busca do culpado pausada',
+      'Somem as mudanças do teste que você não trouxe para o pack, as capturas de tela feitas no teste e a busca do culpado pausada, se houver.',
     );
     const keep = await within(dialog).findByRole<HTMLInputElement>('checkbox', {
       name: /Manter os mundos de teste/,
