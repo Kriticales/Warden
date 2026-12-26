@@ -607,7 +607,8 @@ pub(super) const ROWS: &[Row] = &[
     (
         "pack_relocate",
         Rule::NoLock(
-            "confere o identificador da pasta nova e muda só packs.json (ADR-0078, item 6)",
+            "confere a pasta nova, ainda não registrada, grava nela o identificador que faltar e \
+             muda packs.json (ADR-0078, item 6)",
         ),
     ),
     (

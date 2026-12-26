@@ -214,24 +214,19 @@ pub(crate) async fn pack_import(
 /// Localiza a nova pasta de um pack perdido sem trocar seu histórico local.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn pack_relocate(
+pub(crate) async fn pack_relocate(
     state: State<'_, AppState>,
     pack_id: PackId,
     path: PathBuf,
 ) -> Result<(), AppError> {
-    relocate_impl(&state, pack_id, path)
+    relocate_impl(&state, pack_id, path).await
 }
 
-fn relocate_impl(state: &AppState, pack_id: PackId, path: PathBuf) -> Result<(), AppError> {
+async fn relocate_impl(state: &AppState, pack_id: PackId, path: PathBuf) -> Result<(), AppError> {
     ensure_directory(&path)?;
-    warden_project::open::preview(&path).map_err(domain)?;
-    state.packs.get(pack_id).map_err(domain)?;
-    if warden_project::open::project_id(&path).map_err(domain)? != Some(pack_id) {
-        return Err(AppError::new(ProjectErrorCode::InvalidPack)
-            .with_param("reason", "otherPack")
-            .with_detail("identificador da pasta não corresponde ao registro"));
-    }
-    state.packs.relocate(pack_id, path).map_err(domain)
+    warden_project::open::relocate(&state.packs, pack_id, &path)
+        .await
+        .map_err(domain)
 }
 
 /// Retira apenas do registro local.
@@ -645,8 +640,8 @@ mod tests {
         assert_eq!(packs[0].name, "Vale");
     }
 
-    #[test]
-    fn localizar_com_a_pasta_de_outro_pack_diz_o_motivo() {
+    #[tokio::test]
+    async fn localizar_com_a_pasta_de_outro_pack_diz_o_motivo() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
         let pack = dir.path().join("pack");
@@ -662,7 +657,7 @@ mod tests {
         let rec = record(pack, "Vale");
         let id = rec.id;
         state.packs.insert(rec).unwrap();
-        let error = relocate_impl(&state, id, other).unwrap_err();
+        let error = relocate_impl(&state, id, other).await.unwrap_err();
         assert_eq!(
             error.code,
             ErrorCode::Project(ProjectErrorCode::InvalidPack)
@@ -679,5 +674,32 @@ mod tests {
         );
         let purpose: FolderPurpose = serde_json::from_str("\"createDestination\"").unwrap();
         assert_eq!(purpose, FolderPurpose::CreateDestination);
+    }
+
+    // CA-T02-02: um pack aberto só para leitura entrou na lista sem ganhar o `project.toml`.
+    #[tokio::test]
+    async fn localizar_aceita_a_pasta_sem_identificador_pelo_nome_do_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let moved = dir.path().join("movido");
+        write_pack(&moved, "Vale", "1.20.1", None);
+        let mut lost = record(dir.path().join("pack"), "Vale");
+        lost.last_test = Some("ok".into());
+        let id = lost.id;
+        state.packs.insert(lost).unwrap();
+        let other = dir.path().join("outro");
+        write_pack(&other, "Outro", "1.20.1", None);
+        let error = relocate_impl(&state, id, other).await.unwrap_err();
+        assert_eq!(error.params["reason"], "otherPack");
+
+        relocate_impl(&state, id, moved.clone()).await.unwrap();
+
+        let found = state.packs.get(id).unwrap();
+        assert_eq!(found.path, moved);
+        assert_eq!(found.last_test.as_deref(), Some("ok"));
+        assert_eq!(
+            warden_project::open::project_id(&moved).unwrap(),
+            Some(id)
+        );
     }
 }

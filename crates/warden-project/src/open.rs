@@ -1,6 +1,5 @@
 //! Inspeção e entrada de packs packwiz existentes.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -20,9 +19,15 @@ use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
 
 use crate::create::project_toml;
 use crate::hygiene::{HygieneFinding, findings};
-use crate::registry::{PackRecord, Registry};
+use crate::registry::{PackRecord, Registry, same_path};
 use crate::transaction::PackTransaction;
 use crate::{Error, ProjectErrorCode as Code, Result};
+
+const PROJECT_FILE: &str = ".warden/project.toml";
+
+/// Preferência local de uma cópia aberta só para leitura: o identificador que ficou na pasta,
+/// que é o do pack original. É com ele que [`relocate`] reconhece a pasta depois.
+const FOLDER_ID_KEY: &str = "folderId";
 
 /// Diagnóstico de uma pasta antes de importar, sem alterações no disco.
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -77,23 +82,46 @@ pub struct ImportedPack {
     pub read_only_reason: Option<String>,
 }
 
-/// Lê o identificador de `.warden/project.toml` sem descartar tabelas futuras.
+/// Lê o identificador de `.warden/project.toml`. `None`: o arquivo não existe ou não tem a chave
+/// (quem grava as outras tabelas pode criá-lo sem ela).
 pub fn project_id(path: &Path) -> Result<Option<PackId>> {
-    let text = match fs::read_to_string(path.join(".warden/project.toml")) {
+    let text = match fs::read_to_string(path.join(PROJECT_FILE)) {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(Error::new(Code::InvalidPack, e.to_string())),
     };
     let doc = text
         .parse::<DocumentMut>()
-        .map_err(|e| Error::new(Code::InvalidPack, format!(".warden/project.toml: {e}")))?;
-    let id = doc
-        .get("id")
-        .and_then(|value| value.as_str())
-        .ok_or_else(|| Error::new(Code::InvalidPack, ".warden/project.toml sem id"))?
+        .map_err(|e| Error::new(Code::InvalidPack, format!("{PROJECT_FILE}: {e}")))?;
+    let Some(id) = doc.get("id") else {
+        return Ok(None);
+    };
+    let id = id
+        .as_str()
+        .ok_or_else(|| Error::new(Code::InvalidPack, format!("{PROJECT_FILE}: id inválido")))?
         .parse()
         .map_err(|e| Error::new(Code::InvalidPack, format!("id inválido: {e}")))?;
     Ok(Some(id))
+}
+
+/// O texto de `.warden/project.toml` com o identificador `id`, sem mexer no resto.
+fn with_project_id(text: Option<&str>, id: PackId) -> Result<String> {
+    let Some(text) = text else {
+        return Ok(project_toml(id));
+    };
+    let mut doc = text
+        .parse::<DocumentMut>()
+        .map_err(|e| Error::new(Code::InvalidPack, format!("{PROJECT_FILE}: {e}")))?;
+    doc["id"] = value(id.to_string());
+    Ok(doc.to_string())
+}
+
+fn read_project_file(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path.join(PROJECT_FILE)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::new(Code::Internal, e.to_string())),
+    }
 }
 
 /// Confere o manifesto e o loader antes de qualquer escrita.
@@ -263,12 +291,14 @@ fn identify(original_id: Option<PackId>, registry: &Registry) -> (Origin, PackId
 }
 
 /// Grava a pasta no registro. Um pack movido guarda o último teste e as preferências locais.
+/// `folder_id` é o identificador que fica na pasta, quando não é o do registro.
 fn register(
     registry: &Registry,
     origin: Origin,
     id: PackId,
     name: &str,
     path: &Path,
+    folder_id: Option<PackId>,
 ) -> Result<()> {
     if origin == Origin::Moved {
         return registry.relocate(id, path.to_path_buf());
@@ -278,7 +308,10 @@ fn register(
         name: name.to_owned(),
         path: path.to_path_buf(),
         last_test: None,
-        extra: BTreeMap::new(),
+        extra: folder_id
+            .map(|folder_id| (FOLDER_ID_KEY.to_owned(), folder_id.to_string().into()))
+            .into_iter()
+            .collect(),
     })
 }
 
@@ -296,19 +329,15 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
             path.display().to_string(),
         ));
     }
-    let project_path = path.join(".warden/project.toml");
-    let old_project = match fs::read_to_string(&project_path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(Error::new(Code::Internal, e.to_string())),
-    };
+    let old_project = read_project_file(path)?;
     let original_id = old_project
         .as_deref()
         .and_then(|text| text.parse::<DocumentMut>().ok())
         .and_then(|doc| doc.get("id")?.as_str()?.parse::<PackId>().ok());
     let (origin, id) = identify(original_id, registry);
     if inspection.read_only_reason.is_some() {
-        register(registry, origin, id, &inspection.name, path)?;
+        let folder_id = original_id.filter(|original| *original != id);
+        register(registry, origin, id, &inspection.name, path, folder_id)?;
         return Ok(ImportedPack {
             id,
             path: path.to_path_buf(),
@@ -320,15 +349,12 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
     }
     cleanup_temp_files(path)?;
     let mut tx = PackTransaction::new(path.to_path_buf());
-    if old_project.is_none() {
-        tx.write(".warden/project.toml", project_toml(id).into_bytes())?;
-    } else if origin == Origin::Copy {
-        let mut doc = old_project
-            .unwrap_or_default()
-            .parse::<DocumentMut>()
-            .map_err(|e| Error::new(Code::InvalidPack, format!(".warden/project.toml: {e}")))?;
-        doc["id"] = value(id.to_string());
-        tx.write(".warden/project.toml", doc.to_string().into_bytes())?;
+    if original_id != Some(id) {
+        match with_project_id(old_project.as_deref(), id) {
+            Ok(text) => tx.write(PROJECT_FILE, text.into_bytes())?,
+            // O arquivo pode ter outros dados da pessoa: ilegível, fica como está.
+            Err(error) => tracing::warn!(%error, "pack aberto sem gravar o identificador"),
+        }
     }
     if add_controls {
         for change in control_changes(path)? {
@@ -357,7 +383,7 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
         )
         .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
     }
-    register(registry, origin, id, &inspection.name, path)?;
+    register(registry, origin, id, &inspection.name, path, None)?;
     Ok(ImportedPack {
         id,
         path: path.to_path_buf(),
@@ -366,6 +392,89 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
         required_ignore_added,
         read_only_reason: inspection.read_only_reason,
     })
+}
+
+/// Aponta um pack perdido para a pasta nova ("Localizar…"), mantendo os dados locais dele. Se a
+/// pasta não tem o identificador dele e o git deixa escrever, grava.
+///
+/// Erros: [`Code::InvalidPack`] com `reason = otherPack` se a pasta não é a deste pack;
+/// [`Code::AlreadyRegistered`] se é a de outro pack da lista.
+pub async fn relocate(registry: &Registry, id: PackId, path: &Path) -> Result<()> {
+    let inspection = preview(path)?;
+    let record = registry.get(id)?;
+    let folder_id = project_id(path)?;
+    if !is_folder_of(&record, folder_id, &inspection.name, registry) {
+        return Err(Error::new(
+            Code::InvalidPack,
+            "identificador da pasta não corresponde ao registro",
+        )
+        .param("reason", "otherPack"));
+    }
+    let mut identified = folder_id == Some(id);
+    // A gravação vem antes do registro: até aqui a pasta não é de nenhum pack da lista, e nada
+    // mais escreve nela (ADR-0078, item 20). Se já é a deste pack, não há o que gravar agora.
+    if !same_path(&record.path, path) {
+        registry.ensure_path_free(path)?;
+        if !identified && inspection.read_only_reason.is_none() {
+            match write_project_id(path, id).await {
+                Ok(()) => identified = true,
+                Err(error) => {
+                    tracing::warn!(%id, %error, "pack localizado sem gravar o identificador");
+                }
+            }
+        }
+    }
+    registry.relocate(id, path.to_path_buf())?;
+    if identified && record.extra.contains_key(FOLDER_ID_KEY) {
+        // O pack já está localizado: um erro aqui não desfaz nem repete isso.
+        if let Err(error) = registry.set_extra(id, FOLDER_ID_KEY, None) {
+            tracing::warn!(%id, %error, "o identificador antigo da cópia ficou no registro");
+        }
+    }
+    Ok(())
+}
+
+/// Diz se a pasta com o identificador `folder_id` e o nome `name` é a do pack `record`.
+fn is_folder_of(
+    record: &PackRecord,
+    folder_id: Option<PackId>,
+    name: &str,
+    registry: &Registry,
+) -> bool {
+    let Some(folder_id) = folder_id else {
+        // Aberta só para leitura, a pasta entrou na lista sem ganhar o identificador: resta o
+        // último nome conhecido.
+        return record.name == name;
+    };
+    if folder_id == record.id {
+        return true;
+    }
+    // Uma cópia aberta só para leitura guarda o identificador do original. A pasta só é a dela
+    // se a do original, e as de outras cópias dele, continuam no lugar.
+    kept_folder_id(record) == Some(folder_id)
+        && registry
+            .records()
+            .iter()
+            .filter(|other| other.id != record.id)
+            .filter(|other| other.id == folder_id || kept_folder_id(other) == Some(folder_id))
+            .all(|other| {
+                matches!(
+                    project_id(&other.path),
+                    Ok(Some(found)) if found == folder_id || found == other.id
+                )
+            })
+}
+
+fn kept_folder_id(record: &PackRecord) -> Option<PackId> {
+    record.extra.get(FOLDER_ID_KEY)?.as_str()?.parse().ok()
+}
+
+async fn write_project_id(path: &Path, id: PackId) -> Result<()> {
+    let text = with_project_id(read_project_file(path)?.as_deref(), id)?;
+    let mut tx = PackTransaction::new(path.to_path_buf());
+    tx.write(PROJECT_FILE, text.into_bytes())?;
+    tx.commit_without_refresh().await?;
+    Ok(())
 }
 
 /// Apaga os `.warden-tmp` que sobraram na pasta do pack. A pasta precisa existir.

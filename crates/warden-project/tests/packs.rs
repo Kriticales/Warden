@@ -12,7 +12,7 @@ use warden_packwiz_cli::{Packwiz, RunContext};
 use warden_project::ProjectErrorCode as Code;
 use warden_project::create::{CreatePack, create, project_toml, validate};
 use warden_project::hygiene;
-use warden_project::open::{import, preview};
+use warden_project::open::{import, preview, project_id, relocate};
 use warden_project::registry::{PackRecord, PackStatus, Registry};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo};
 
@@ -735,4 +735,225 @@ fn packwizignore_em_utf16_diz_o_arquivo_e_a_codificacao() {
     assert_eq!(error.code, Code::InvalidPack);
     assert!(error.detail.contains(".packwizignore"), "{}", error.detail);
     assert!(error.detail.contains("UTF-16"), "{}", error.detail);
+}
+
+// SPEC T04, passo 4: o `project.toml` que existe sem um identificador válido é completado.
+#[tokio::test]
+async fn importar_completa_o_project_toml_sem_identificador() {
+    for original in [
+        "# meu\nschemaVersion = 1\n\n[diagnostics]\nignored = [\"H1\"]\n",
+        "# meu\nschemaVersion = 1\nid = \"lixo\"\n\n[diagnostics]\nignored = [\"H1\"]\n",
+        "[diagnostics]\nignored = [\"H1\"]\n",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (registry, path) = external_pack(temp.path(), b"", b"");
+        fs::create_dir(path.join(".warden")).unwrap();
+        let project = path.join(".warden/project.toml");
+        fs::write(&project, original).unwrap();
+
+        let result = import(&path, false, &registry).await.unwrap();
+
+        let text = fs::read_to_string(&project).unwrap();
+        assert_eq!(project_id(&path).unwrap(), Some(result.id), "{text}");
+        assert!(
+            text.ends_with("[diagnostics]\nignored = [\"H1\"]\n"),
+            "{text}"
+        );
+        assert_eq!(text.contains("# meu\n"), original.contains("# meu\n"));
+    }
+}
+
+#[tokio::test]
+async fn importar_nao_sobrescreve_project_toml_ilegivel() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, path) = external_pack(temp.path(), b"", b"");
+    fs::create_dir(path.join(".warden")).unwrap();
+    fs::write(path.join(".warden/project.toml"), "id = ").unwrap();
+    import(&path, false, &registry).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(path.join(".warden/project.toml")).unwrap(),
+        "id = "
+    );
+}
+
+/// Cria o git da pasta e o deixa fora de uma branch: o Warden só abre para leitura.
+fn detach(path: &Path) {
+    PackRepo::init(
+        path,
+        InitialPoint::Imported,
+        &Identity::for_pack("Vale", None),
+        Moment::now_utc(),
+    )
+    .unwrap();
+    let repo = git2::Repository::open(path).unwrap();
+    let commit = repo.head().unwrap().target().unwrap();
+    repo.set_head_detached(commit).unwrap();
+}
+
+/// Volta para a branch: o git deixa escrever de novo.
+fn reattach(path: &Path) {
+    let repo = git2::Repository::open(path).unwrap();
+    let branch = repo.branches(Some(git2::BranchType::Local)).unwrap();
+    let (branch, _) = branch.into_iter().next().unwrap().unwrap();
+    repo.set_head(branch.get().name().unwrap()).unwrap();
+}
+
+/// Um pack de fora aberto só para leitura, já testado, com a pasta movida para `movido`.
+async fn moved_read_only_pack(root: &Path) -> (Registry, PackId, PathBuf) {
+    let (registry, path) = external_pack(root, b"", b"");
+    detach(&path);
+    let result = import(&path, false, &registry).await.unwrap();
+    assert!(result.read_only_reason.is_some());
+    assert!(!path.join(".warden").exists());
+    registry.set_last_test(result.id, Some("ok")).unwrap();
+    let moved = root.join("movido");
+    rename_with_retry(&path, &moved).unwrap();
+    (registry, result.id, moved)
+}
+
+fn assert_other_pack(error: &warden_project::Error) {
+    assert_eq!(error.code, Code::InvalidPack);
+    assert_eq!(error.params["reason"], "otherPack");
+}
+
+// CA-T02-02.
+#[tokio::test]
+async fn localizar_aceita_o_pack_aberto_so_para_leitura_e_grava_o_identificador() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, moved) = moved_read_only_pack(temp.path()).await;
+
+    // Ainda só para leitura: localiza, sem escrever na pasta.
+    relocate(&registry, id, &moved).await.unwrap();
+    let record = registry.get(id).unwrap();
+    assert_eq!(record.path, moved);
+    assert_eq!(record.last_test.as_deref(), Some("ok"));
+    assert!(!moved.join(".warden").exists());
+
+    // Com o git de volta ao normal, a próxima vez deixa o identificador na pasta.
+    reattach(&moved);
+    let again = temp.path().join("de-novo");
+    rename_with_retry(&moved, &again).unwrap();
+    relocate(&registry, id, &again).await.unwrap();
+    assert_eq!(registry.get(id).unwrap().path, again);
+    assert_eq!(project_id(&again).unwrap(), Some(id));
+}
+
+#[tokio::test]
+async fn localizar_completa_o_project_toml_que_so_tem_outras_tabelas() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, moved) = moved_read_only_pack(temp.path()).await;
+    reattach(&moved);
+    fs::create_dir(moved.join(".warden")).unwrap();
+    let project = moved.join(".warden/project.toml");
+    fs::write(&project, "[diagnostics]\nignored = [\"H1\"]\n").unwrap();
+
+    relocate(&registry, id, &moved).await.unwrap();
+
+    assert_eq!(project_id(&moved).unwrap(), Some(id));
+    let text = fs::read_to_string(&project).unwrap();
+    assert!(
+        text.ends_with("[diagnostics]\nignored = [\"H1\"]\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn localizar_sem_identificador_recusa_outro_nome_e_a_pasta_de_outro_pack_da_lista() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, moved) = moved_read_only_pack(temp.path()).await;
+    reattach(&moved);
+    let old = registry.get(id).unwrap().path;
+
+    // A pasta certa, mas de um pack da lista com o mesmo nome.
+    let homonym = PackId::new();
+    registry
+        .insert(PackRecord {
+            id: homonym,
+            name: "Externo".into(),
+            path: moved.clone(),
+            last_test: None,
+            extra: BTreeMap::new(),
+        })
+        .unwrap();
+    let error = relocate(&registry, id, &moved).await.unwrap_err();
+    assert_eq!(error.code, Code::AlreadyRegistered);
+    assert!(!moved.join(".warden").exists());
+    registry.forget(homonym).unwrap();
+
+    registry.rename(id, "Outro nome").unwrap();
+    assert_other_pack(&relocate(&registry, id, &moved).await.unwrap_err());
+    assert!(!moved.join(".warden").exists());
+    assert_eq!(registry.get(id).unwrap().path, old);
+}
+
+/// Uma cópia de `original` aberta só para leitura: o registro ganha outro identificador e a
+/// pasta fica com o do original.
+async fn read_only_copy(registry: &Registry, original: &Path, copy: &Path) -> PackId {
+    copy_dir(original, copy);
+    detach(copy);
+    let result = import(copy, false, registry).await.unwrap();
+    assert!(result.read_only_reason.is_some() && result.copied_id_replaced);
+    result.id
+}
+
+#[tokio::test]
+async fn localizar_aceita_a_copia_aberta_so_para_leitura() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, original_id, original) = registered_pack(temp.path());
+    let copy = temp.path().join("copia");
+    let id = read_only_copy(&registry, &original, &copy).await;
+    let moved = temp.path().join("copia-movida");
+    rename_with_retry(&copy, &moved).unwrap();
+
+    relocate(&registry, id, &moved).await.unwrap();
+    assert_eq!(registry.get(id).unwrap().path, moved);
+    assert_eq!(project_id(&moved).unwrap(), Some(original_id));
+
+    reattach(&moved);
+    let again = temp.path().join("copia-de-novo");
+    rename_with_retry(&moved, &again).unwrap();
+    relocate(&registry, id, &again).await.unwrap();
+    assert_eq!(project_id(&again).unwrap(), Some(id));
+    // O identificador antigo não serve mais para este pack.
+    let record = registry.get(id).unwrap();
+    assert!(record.extra.is_empty(), "{:?}", record.extra);
+    assert_eq!(project_id(&original).unwrap(), Some(original_id));
+}
+
+#[tokio::test]
+async fn localizar_a_copia_nao_aceita_a_pasta_do_original() {
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, original_id, original) = registered_pack(temp.path());
+    let copy = temp.path().join("copia");
+    let id = read_only_copy(&registry, &original, &copy).await;
+    fs::remove_dir_all(&copy).unwrap();
+
+    let error = relocate(&registry, id, &original).await.unwrap_err();
+    assert_eq!(error.code, Code::AlreadyRegistered);
+
+    // Com o original também perdido, a pasta pode ser a dele.
+    let moved = temp.path().join("original-movido");
+    rename_with_retry(&original, &moved).unwrap();
+    assert_other_pack(&relocate(&registry, id, &moved).await.unwrap_err());
+    assert_eq!(project_id(&moved).unwrap(), Some(original_id));
+    assert_eq!(registry.get(id).unwrap().path, copy);
+}
+
+// Gravar o identificador é um complemento: sem conseguir, o pack é localizado do mesmo jeito.
+#[cfg(unix)]
+#[tokio::test]
+async fn localizar_vale_mesmo_sem_conseguir_gravar_o_identificador() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let (registry, id, moved) = moved_read_only_pack(temp.path()).await;
+    reattach(&moved);
+    let warden = moved.join(".warden");
+    fs::create_dir(&warden).unwrap();
+    fs::set_permissions(&warden, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = relocate(&registry, id, &moved).await;
+
+    fs::set_permissions(&warden, fs::Permissions::from_mode(0o755)).unwrap();
+    result.unwrap();
+    assert_eq!(registry.get(id).unwrap().path, moved);
 }
