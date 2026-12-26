@@ -115,3 +115,25 @@ limpo = 'webhookUrl = "<segredo>"'
 texto = 'POST {valor}?wait=true'
 valor = 'https://canary.discordapp.com/api/v10/webhooks/123456789012345678/AbCdEf_0123456789-AbCdEf0123456789'
 limpo = 'POST <segredo>?wait=true'
+
+# YAML: a aspa simples dobrada faz parte do valor.
+[[valores_inteiros]]
+texto = "password: '{valor}' # fim"
+valor = "it''s a b"
+limpo = "password: '<segredo>' # fim"
+
+# TOML literal: a barra invertida não escapa a aspa que fecha.
+[[valores_inteiros]]
+texto = "password = '{valor}'"
+valor = 'a b\'
+limpo = "password = '<segredo>'"
+
+[[valores_inteiros]]
+texto = "password = '{valor}', user = 'x'"
+valor = "it''s a b"
+limpo = "password = '<segredo>', user = 'x'"
+
+[[valores_inteiros]]
+texto = "password = '{valor}'\nx = 1"
+valor = "it''s \\"
+limpo = "password = '<segredo>'\nx = 1"

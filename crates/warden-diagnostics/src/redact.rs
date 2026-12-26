@@ -432,16 +432,19 @@ static SECRET_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
 const KEY_SEPARATOR: &str = r#"(?:\\?["'])?[^\S\r\n]*[:=][^\S\r\n]*"#;
 
 /// Valor entre aspas, até a aspa que fecha na mesma linha: com aspas escapadas (JSON dentro de
-/// texto), duplas e simples.
+/// texto), duplas e simples. Entre aspas simples, `\'` e `''` (YAML) são uma aspa do valor; por
+/// isso a que fecha não tem outra em seguida.
 const QUOTED_VALUE: &str = concat!(
     r#"\\"(?P<escaped>(?:[^"\\\r\n]|\\\\(?:\\[^\r\n]|[^"\\\r\n]))+)\\""#,
     r#"|"(?P<double>(?:[^"\\\r\n]|\\[^\r\n])+)""#,
-    r#"|'(?P<single>(?:[^'\\\r\n]|\\[^\r\n])+)'"#,
+    r#"|'(?P<single>(?:[^'\\\r\n]|\\[^\r\n]|'')+)'(?:[^']|$)"#,
+    // Sem fechar assim, a barra não escapa a aspa (TOML literal, YAML): `'a b\'`.
+    r#"|'(?P<literal>(?:[^'\r\n]|'')+)'"#,
 );
 
 /// Os grupos com o valor em [`SECRET_VALUES`] e [`AUTHORIZATION`] (a crate `regex` não aceita
 /// dois grupos com o mesmo nome).
-const VALUE_GROUPS: [&str; 4] = ["escaped", "double", "single", "value"];
+const VALUE_GROUPS: [&str; 5] = ["escaped", "double", "single", "literal", "value"];
 
 /// Valores depois de nomes de chave (`token=…`, `"accessToken": "…"`, `x-api-key: …`). Sem
 /// aspas, ou sem a aspa que fecha, o valor vai até o primeiro separador.
@@ -1782,7 +1785,7 @@ mod tests {
                 wrong.push(output);
             }
         }
-        assert!(cases.len() >= 12);
+        assert!(cases.len() >= 16);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
