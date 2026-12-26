@@ -8,7 +8,8 @@
 //! - [`PersonalConfigs::sync`] põe a cópia guardada na instância de teste em todo teste, mesmo
 //!   depois de a instância ser apagada. Se a instância mudou desde a última vez (a pessoa colou
 //!   o arquivo dela, ou o Warden caiu com o jogo aberto), é a cópia que se atualiza;
-//! - [`PersonalConfigs::save_from`] guarda o que o jogo deixou na instância quando ele fecha;
+//! - [`PersonalConfigs::save_from`] guarda o que o jogo deixou na instância quando ele fecha,
+//!   menos o arquivo vazio ou cortado (o jogo parou no meio da gravação);
 //! - a materialização nunca escreve, apaga nem pede revisão desses caminhos
 //!   ([`crate::MaterializeOptions::personal`]) e a captura nunca os mostra como candidatos ao
 //!   pack.
@@ -148,9 +149,10 @@ pub struct PersonalSync {
     pub saved: Vec<String>,
 }
 
-/// Se o arquivo da instância pode substituir a cópia guardada: uma queda do computador deixa
-/// arquivos vazios, com bytes zero ou cortados, e o Quick Play cria um `options.txt` só com a
-/// linha dele. Não exige UTF-8: o Minecraft antigo grava na codificação do Windows.
+/// Se o arquivo da instância pode substituir a cópia guardada: uma queda do computador, ou o jogo
+/// parado enquanto grava, deixa arquivos vazios, com bytes zero ou cortados, e o Quick Play cria
+/// um `options.txt` só com a linha dele. Não exige UTF-8: o Minecraft antigo grava na codificação
+/// do Windows.
 fn is_intact(path: &str, current: &[u8], copy: &[u8]) -> bool {
     if current
         .iter()
@@ -343,7 +345,9 @@ impl PersonalConfigs {
     }
 
     /// Guarda as configs pessoais que estão na `instance`, quando o jogo fecha. Devolve os
-    /// caminhos que mudaram na cópia guardada.
+    /// caminhos que mudaram na cópia guardada. Um arquivo que o jogo deixou vazio ou
+    /// cortado não substitui a cópia nem entra no registro: a [`Self::sync`] do teste seguinte a
+    /// devolve.
     pub fn save_from(&self, instance: &InstanceDirs) -> Result<Vec<String>, Error> {
         let mut synced = Synced::load(&instance.state_dir)?;
         let mut saved = Vec::new();
@@ -352,6 +356,16 @@ impl PersonalConfigs {
             let Some(bytes) = read_optional(&full, &format!("instância/{path}"))? else {
                 continue;
             };
+            if let Some(copy) = self.stored(&path)?
+                && copy != bytes
+                && !is_intact(&path, &bytes, &copy)
+            {
+                tracing::warn!(
+                    caminho = %path,
+                    "config pessoal vazia ou cortada no fim do jogo; vale a cópia guardada"
+                );
+                continue;
+            }
             synced.set(&path, &bytes);
             if self.store(&path, &bytes)? {
                 saved.push(path);
@@ -596,5 +610,59 @@ mod tests {
             personal.stored("options.txt").unwrap().as_deref(),
             Some(&old[..])
         );
+    }
+
+    /// `pa-24`: o jogo parado no meio da gravação deixa o arquivo vazio ou cortado. O fim do teste
+    /// não o guarda por cima da cópia boa, e o teste seguinte a devolve.
+    #[test]
+    fn arquivo_cortado_no_fim_do_jogo_nao_vira_a_copia() {
+        const GOOD: &str = "version:3955\nlang:pt_br\nkey_key.jump:key.keyboard.j\n";
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), GOOD);
+        for cut in ["", "version:3955\nlang:pt"] {
+            fs::write(dirs.game_dir.join("options.txt"), cut).unwrap();
+            assert!(personal.save_from(&dirs).unwrap().is_empty(), "{cut:?}");
+            assert_eq!(kept(&personal), GOOD, "{cut:?}");
+
+            let report = personal.sync(&dirs).unwrap();
+            assert_eq!(report.restored, ["options.txt"], "{cut:?}");
+            assert_eq!(in_test(&dirs), GOOD, "{cut:?}");
+            assert_eq!(kept(&personal), GOOD, "{cut:?}");
+        }
+        // As teclas mudadas no teste seguinte continuam sendo guardadas.
+        let newer = GOOD.replace("keyboard.j", "keyboard.k");
+        fs::write(dirs.game_dir.join("options.txt"), &newer).unwrap();
+        assert_eq!(personal.save_from(&dirs).unwrap(), ["options.txt"]);
+        assert_eq!(kept(&personal), newer);
+    }
+
+    /// Um arquivo recusado não impede os outros de serem guardados no mesmo fim de teste.
+    #[test]
+    fn arquivo_recusado_no_fim_do_jogo_nao_segura_os_outros() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "lang:pt_br\n");
+        let map = dirs.game_dir.join("config/xaerominimap.txt");
+        fs::create_dir_all(dirs.game_dir.join("config")).unwrap();
+        fs::write(&map, "zoom:2\n").unwrap();
+        save(&personal, &dirs);
+
+        fs::write(&map, "").unwrap();
+        fs::write(dirs.game_dir.join("options.txt"), "lang:en_us\n").unwrap();
+        assert_eq!(personal.save_from(&dirs).unwrap(), ["options.txt"]);
+        assert_eq!(kept(&personal), "lang:en_us\n");
+        sync(&personal, &dirs);
+        assert_eq!(fs::read_to_string(&map).unwrap(), "zoom:2\n");
+    }
+
+    /// Sem cópia guardada não há o que proteger: o fim do teste guarda o que o jogo deixou.
+    #[test]
+    fn sem_copia_o_fim_do_jogo_guarda_o_que_houver() {
+        let dir = temp_dir();
+        let (personal, dirs) = played(dir.path(), "version:3955\nlang:pt");
+        assert_eq!(kept(&personal), "version:3955\nlang:pt");
+        // O arquivo inteiro do teste seguinte toma o lugar dele.
+        fs::write(dirs.game_dir.join("options.txt"), "lang:pt_br\n").unwrap();
+        save(&personal, &dirs);
+        assert_eq!(kept(&personal), "lang:pt_br\n");
     }
 }
