@@ -23,7 +23,7 @@ use super::{
 use crate::ai_tools::tests::{
     CUT_MARK, MARKER_CLEAN, MARKER_LOG, MARKER_NOTE, OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG,
     OTHER_PLAYER_NOTE, PERSONAL_QUESTION, Setup, assert_clean, assert_markers, calls, giant_line,
-    last_user_text, no_conclusion, sent_bytes, set_player, set_player_name, setup,
+    last_user_text, no_conclusion, save_compact, sent_bytes, set_player, set_player_name, setup,
     two_sends_at_once,
 };
 use crate::commands::ai::{
@@ -860,4 +860,38 @@ async fn log_avulso_com_uma_linha_gigante_chega_cortado() {
         assert!(output.items[0].text.contains(CUT_MARK));
     }
     assert!(found.items[0].text.contains("java.lang.NoSuchMethodError"));
+}
+
+/// pa-17 (e pa-16) sem pack: abrir tira o nome do arquivo e deixa de reenviar o raciocínio de
+/// antes da troca; ocupada, a conversa abre limpa e o arquivo não muda.
+#[tokio::test]
+async fn abrir_a_conversa_sem_pack_tira_os_nomes_das_perguntas_guardadas() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let preview = standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+        .await
+        .unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    let run = || standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {}));
+    run().await.unwrap();
+    standalone_send_impl(&setup.state, &id, "O Steve_42 trava", None).unwrap();
+    run().await.unwrap();
+    set_player(&setup.state);
+
+    let store = super::store(&setup.state);
+    let file = store.dir().join(format!("{id}.json"));
+    let bytes = save_compact(&store, &store.load(&id).unwrap());
+    let busy = crate::commands::ai::Busy::begin(&setup.state, &id).unwrap();
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    assert_eq!(view.turns[1].question, "O <jogador> trava");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    drop(busy);
+
+    let view = standalone_get_impl(&setup.state, &id).unwrap();
+    assert_eq!(view.turns[1].question, "O <jogador> trava");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("Steve_42"));
+    let after = store.load(&id).unwrap();
+    assert_eq!(after.prefix_from, after.messages.len());
 }

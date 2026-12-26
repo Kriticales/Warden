@@ -263,12 +263,16 @@ pub(crate) struct Busy<'a> {
 impl<'a> Busy<'a> {
     /// Marca a conversa. Erro `CONVERSATION_BUSY` se a IA está respondendo nela.
     pub(crate) fn begin(state: &'a AppState, id: &str) -> Result<Self, AppError> {
-        let cancel = state.ai.begin(id)?;
+        Self::begin_in(&state.ai, id)
+    }
+
+    fn begin_in(hub: &'a AiHub, id: &str) -> Result<Self, AppError> {
+        let cancel = hub.begin(id)?;
         Ok(Self {
-            hub: &state.ai,
+            hub,
             cancel,
             _guard: RunGuard {
-                hub: &state.ai,
+                hub,
                 id: id.to_owned(),
             },
         })
@@ -1198,16 +1202,18 @@ fn redactor(state: &AppState) -> Redactor {
 
 /// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
 /// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
-/// juntas: a tela mostra o que é enviado. A primeira fica como está (é o texto do
-/// consentimento, já redigido).
+/// juntas: a tela mostra o que é enviado. Ela muda também nos corpos dos pedidos antigos, que
+/// só ficam no arquivo. A primeira fica como está (é o texto do consentimento, já redigido).
+/// Devolve se alguma pergunta mudou.
 ///
 /// O raciocínio do Claude só vale com o histórico igual ao de quando nasceu: se já havia resposta
 /// depois de uma pergunta que mudou, ele deixa de ser reenviado.
-fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) {
+fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) -> bool {
     let last_answer = conversation
         .messages
         .iter()
         .rposition(|message| message.role == Role::Assistant);
+    let mut changed = false;
     let mut outdated = false;
     for turn in conversation.turns.iter_mut().skip(1) {
         let clean = redactor.redact_again(&turn.question);
@@ -1220,11 +1226,59 @@ fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) {
                 outdated |= last_answer.is_some_and(|last| position < last);
             }
         }
+        // Como texto JSON, com as aspas: é assim que a pergunta aparece no corpo.
+        let typed = serde_json::Value::from(turn.question.as_str()).to_string();
+        let hidden = serde_json::Value::from(clean.as_str()).to_string();
+        for round in &mut conversation.rounds {
+            round.body = round.body.replace(&typed, &hidden);
+        }
         turn.question = clean;
+        changed = true;
     }
     if outdated {
         conversation.forget_reasoning();
     }
+    changed
+}
+
+/// Lê uma conversa para a tela, com as perguntas já redigidas, e deixa o arquivo igual ao que a
+/// tela mostra. Quase nunca há o que mudar, e então nada é gravado. `redactor` lê o cofre: só é
+/// chamado se houver pergunta de seguimento.
+fn open_conversation(
+    hub: &AiHub,
+    store: &ConversationStore,
+    redactor: impl FnOnce() -> Redactor,
+    id: &str,
+) -> Result<Conversation, AppError> {
+    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
+    if conversation.turns.len() < 2 {
+        return Ok(conversation);
+    }
+    let redactor = redactor();
+    // Com uma pergunta esperando a resposta, quem grava é a execução dela.
+    if redact_questions(&mut conversation, &redactor)
+        && !pending(&conversation)
+        && let Err(error) = save_redacted(hub, store, &redactor, id)
+    {
+        tracing::info!(%error, "conversa aberta sem regravar as perguntas redigidas");
+    }
+    Ok(conversation)
+}
+
+/// Regrava uma conversa com as perguntas redigidas. Lê de novo com ela marcada como ocupada: uma
+/// pergunta ou uma decisão de proposta pode ter entrado desde a leitura da tela.
+fn save_redacted(
+    hub: &AiHub,
+    store: &ConversationStore,
+    redactor: &Redactor,
+    id: &str,
+) -> Result<(), AppError> {
+    let busy = Busy::begin_in(hub, id)?;
+    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
+    if pending(&conversation) || !redact_questions(&mut conversation, redactor) {
+        return Ok(());
+    }
+    busy.save(store, &conversation)
 }
 
 pub(crate) fn send_impl(
@@ -1472,13 +1526,16 @@ pub(crate) async fn get_impl(
     let root = pack_root(state, pack_id)?;
     let store = store(state, pack_id);
     let wanted = id.to_owned();
+    let hub = Arc::clone(&state.ai);
+    let player = state.settings.get().player_name;
+    let secrets = Arc::clone(&state.secrets);
     let (conversation, now) = tauri::async_runtime::spawn_blocking(move || {
-        let conversation = store.load(&wanted)?;
-        Ok((conversation, initial::snapshot(&root)))
+        let redactor = || crate::commands::report::redactor(&player, &secrets);
+        let conversation = open_conversation(&hub, &store, redactor, &wanted)?;
+        Ok::<_, AppError>((conversation, initial::snapshot(&root)))
     })
     .await
-    .map_err(|error| AppError::internal(format!("abrir a conversa: {error}")))?
-    .map_err(|error: warden_ai::Error| domain(&error))?;
+    .map_err(|error| AppError::internal(format!("abrir a conversa: {error}")))??;
     Ok(AiConversationView {
         summary: summary_of(&state.ai, &ConversationSummary::from(&conversation)),
         provider: conversation.provider,
@@ -1952,9 +2009,8 @@ pub(crate) async fn ai_standalone_list(
 }
 
 pub(crate) fn standalone_get_impl(state: &AppState, id: &str) -> Result<AiConversationView, AppError> {
-    let conversation = crate::ai_tools::standalone::store(state)
-        .load(id)
-        .map_err(|error| domain(&error))?;
+    let store = crate::ai_tools::standalone::store(state);
+    let conversation = open_conversation(&state.ai, &store, || redactor(state), id)?;
     Ok(AiConversationView {
         summary: summary_of(&state.ai, &ConversationSummary::from(&conversation)),
         provider: conversation.provider,

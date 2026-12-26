@@ -10,7 +10,10 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         "ai_conversation_get",
-        Rule::NoLock("lê a conversa e o retrato do pack sem a trava (ADR-0078, item 6)"),
+        Rule::NoLock(
+            "lê a conversa e o retrato do pack sem a trava (ADR-0078, item 6); pode regravar a \
+             conversa, nos dados do Warden",
+        ),
     ),
     (
         "ai_conversation_preview",
