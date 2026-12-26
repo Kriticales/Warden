@@ -36,9 +36,9 @@ use warden_project::search::SourceId;
 use self::crash::CrashDiagnosis;
 use self::input::{CheckTarget, PackSnapshot, build_input, read_snapshot};
 use self::report::{
-    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, StoredReport, apply_ignored, load_stored,
-    modrinth_dependency_ids, read_ignored, report_finding, sort_findings, store_report, with_quick,
-    write_ignored,
+    CheckPass, CheckSetup, DiagnosticsReport, ItemNames, StoredReport, apply_ignored,
+    ignored_entry, load_report, load_stored, modrinth_dependency_ids, read_ignored, report_finding,
+    sort_findings, store_report, with_quick, write_ignored,
 };
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
@@ -108,10 +108,13 @@ pub(crate) async fn diagnostics_ignore(
         return Err(AppError::new(warden_project::ProjectErrorCode::InvalidInput)
             .with_param("field", "findingId"));
     }
+    // A gravidade é a do relatório que a pessoa vê ao clicar, não a de depois de esperar a trava.
+    let report = load_report(state.paths.data_dir(), pack_id);
+    let entry = ignored_entry(report.as_ref(), &finding_id);
     let changed = {
         let _lock = state.locks.write(pack_id).await;
         let root = pack_root(&state, pack_id)?;
-        write_ignored(&root, &finding_id, ignored)?
+        write_ignored(&root, &entry, ignored)?
     };
     if changed {
         notify_changed(&app, pack_id, vec![PackArea::Meta]);
