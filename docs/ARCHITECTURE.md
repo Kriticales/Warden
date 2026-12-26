@@ -1138,6 +1138,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
 - Nível padrão `info`; "detalhado" em Configurações liga `debug` para `warden_*`.
 - Registros do frontend chegam pelo `tauri-plugin-log` ao mesmo arquivo.
 - Pânicos: gancho registra a mensagem e a pilha e mostra erro amigável.
+- Falha ao abrir o app (`startup_failure`): registra o código e o detalhe, grava os registros no arquivo e só então mostra o motivo e a pasta dos registros (caixa de mensagem nativa no Windows, terminal no Linux) e encerra com código 1.
 - Proibido registrar: chaves, tokens, cabeçalhos de autorização, ambiente de processos filhos, corpo de respostas da CurseForge (termos). Permitido: caminhos locais (o arquivo é local; a redação acontece antes de qualquer envio).
 - Logs do jogo não vão para o registro do app; ficam na sessão (§7.4).
 

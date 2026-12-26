@@ -13,7 +13,7 @@
 //! cabeçalhos de autorização, ambiente de processos filhos e corpo de respostas da CurseForge.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -41,7 +41,7 @@ fn filter_for(level: LogLevel) -> EnvFilter {
 pub struct Logging {
     reload: reload::Handle<EnvFilter, Registry>,
     logs_dir: PathBuf,
-    _guard: WorkerGuard,
+    guard: Mutex<Option<WorkerGuard>>,
 }
 
 impl std::fmt::Debug for Logging {
@@ -58,6 +58,22 @@ impl Logging {
         if let Err(error) = self.reload.reload(filter_for(level)) {
             tracing::warn!(%error, "não foi possível trocar o nível dos registros");
         }
+    }
+
+    /// Pasta dos registros.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.logs_dir
+    }
+
+    /// Grava no arquivo tudo o que está na fila e encerra os registros. Para antes de
+    /// `std::process::exit`, que não solta nada.
+    pub(crate) fn finish(&self) {
+        drop(
+            self.guard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
     }
 }
 
@@ -93,7 +109,7 @@ fn build(
         Logging {
             reload,
             logs_dir: logs_dir.to_path_buf(),
-            _guard: guard,
+            guard: Mutex::new(Some(guard)),
         },
     ))
 }
@@ -121,6 +137,13 @@ pub(crate) fn with_file_logging<T>(
     // Soltar a guarda grava o que ainda está na fila.
     drop(logging);
     result
+}
+
+/// Entrega os registros ligados a `work`, que decide quando soltá-los (testes).
+#[cfg(test)]
+pub(crate) fn with_logging<T>(logs_dir: &Path, work: impl FnOnce(Logging) -> T) -> T {
+    let (subscriber, logging) = build(logs_dir, LogLevel::Normal).unwrap();
+    tracing::subscriber::with_default(subscriber, || work(logging))
 }
 
 /// Handle do app para o aviso de pânico.
