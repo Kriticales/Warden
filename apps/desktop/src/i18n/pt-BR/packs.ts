@@ -110,7 +110,7 @@ export const packs = {
   apagar: {
     titulo: 'Apagar “{{name}}”?',
     texto:
-      'A pasta do pack vai para a Lixeira do Windows, com o histórico de versões junto. Dá para restaurar pela Lixeira.',
+      'A pasta do pack vai para a Lixeira do Windows, com o histórico de versões junto. Dá para restaurar por lá. Se não houver Lixeira ali (pendrive, pasta de rede) ou o pack não couber nela, a pasta pode ser apagada de vez.',
     confirmar: 'Apagar pack',
     confirmando: 'Apagando…',
     feito: '“{{name}}” foi para a Lixeira.',
@@ -260,7 +260,7 @@ export const packs = {
       pessoais:
         'Mundos (saves) e capturas de tela (screenshots) vêm desmarcados, porque são arquivos seus. Marque se quiser limpar também.',
       seguranca:
-        'Antes de limpar, o Warden guarda um ponto de segurança. O que o histórico do pack não guarda, como mundos e capturas de tela, vai para a Lixeira do sistema.',
+        'Antes de limpar, o Warden guarda um ponto de segurança. O que o histórico do pack não guarda, como mundos e capturas de tela, vai para a Lixeira do sistema, se este disco tiver uma e o arquivo couber nela.',
       agoraNao: 'Agora não',
       limparEAbrir_one: 'Limpar {{count}} arquivo e abrir',
       limparEAbrir_other: 'Limpar {{count}} arquivos e abrir',
