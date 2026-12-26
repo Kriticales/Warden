@@ -126,6 +126,8 @@ pub struct MixinClass {
     /// Sem `@Mixin` (classe comum, como um plugin).
     pub plain: bool,
     pub raw: Vec<RawAttribute>,
+    /// Entradas do constant pool escritas à mão; são as primeiras, a partir do índice 1.
+    pub pool: Vec<Vec<u8>>,
 }
 
 impl MixinClass {
@@ -184,6 +186,12 @@ impl MixinClass {
         self
     }
 
+    /// As primeiras entradas do constant pool (tipo e conteúdo de cada uma), a partir do índice 1.
+    pub fn pool(mut self, entries: Vec<Vec<u8>>) -> Self {
+        self.pool = entries;
+        self
+    }
+
     /// Campo ou método com os atributos escritos à mão daquele lugar.
     fn raw_member(&self, pool: &mut Pool, place: Place, descriptor: &str) -> Option<Vec<u8>> {
         let attributes = self.raw_attributes(pool, place);
@@ -222,7 +230,10 @@ impl MixinClass {
 
     /// Os bytes do `.class`.
     pub fn bytes(&self) -> Vec<u8> {
-        let mut pool = Pool::default();
+        let mut pool = Pool {
+            entries: self.pool.clone(),
+            ..Pool::default()
+        };
         let this_class = pool.class(&self.name);
         let super_class = pool.class("java/lang/Object");
         for r in &self.refs {

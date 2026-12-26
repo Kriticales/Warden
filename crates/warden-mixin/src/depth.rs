@@ -1,4 +1,5 @@
-//! Conferência de aninhamento de um `.class`, feita antes de entregá-lo ao `cafebabe`.
+//! Conferência do que, num `.class`, faria o `cafebabe` estourar a pilha. Vem antes de entregar a
+//! classe a ele.
 //!
 //! O `cafebabe` 0.9 lê por recursão, sem limite, tudo o que pode conter a si mesmo: anotação e
 //! lista dentro de anotação, e atributos dentro de `Code` e de `Record`. Uma classe feita de
@@ -6,8 +7,14 @@
 //! pilha maior não resolve: 3 bytes por nível dão mais de um milhão de níveis numa classe do
 //! tamanho aceito.
 //!
-//! [`too_deep`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as mesmas
-//! contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
+//! O constant pool tem o mesmo problema na hora de soltar a memória: o `cafebabe` liga cada entrada
+//! à que ela aponta antes de conferir o tipo do alvo, e 65 mil entradas encadeadas são soltas uma
+//! dentro da outra. No formato, as referências descem no máximo quatro níveis (ponteiro de método,
+//! método, classe, texto); basta então conferir o tipo do alvo de cada uma. O `cafebabe`
+//! recusa pelo mesmo motivo, só que tarde demais; nenhuma classe que ele aceita fica de fora aqui.
+//!
+//! [`may_overflow`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as
+//! mesmas contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
 //! tamanho que não bate) também é erro lá, no mesmo ponto e sem descer mais; por isso ela para e
 //! deixa o `cafebabe` recusar. Ao atualizar o `cafebabe`, confira se ele passou a descer em mais
 //! algum atributo.
@@ -18,14 +25,19 @@
 /// deles próprios.
 const MAX_OPEN: usize = 32;
 
-/// `true` se ler a classe pediria mais recursão do que a pilha de uma thread aguenta com folga.
-pub(crate) fn too_deep(bytes: &[u8]) -> bool {
-    matches!(Walker::new(bytes).class(), Err(Stop::TooDeep))
+/// `true` se ler a classe pode pedir mais recursão do que a pilha de uma thread aguenta com folga.
+pub(crate) fn may_overflow(bytes: &[u8]) -> bool {
+    matches!(
+        Walker::new(bytes).class(),
+        Err(Stop::TooDeep | Stop::WrongReference)
+    )
 }
 
 /// Por que a conferência parou antes do fim.
 enum Stop {
     TooDeep,
+    /// Entrada do constant pool que aponta para um tipo que o formato não permite ali.
+    WrongReference,
     /// Classe malformada: quem decide é o `cafebabe`.
     NotUnderstood,
 }
@@ -86,6 +98,23 @@ struct Open {
     left: u16,
 }
 
+/// Tipos de entrada do constant pool (JVMS §4.4) que outra entrada aponta.
+mod tag {
+    pub(super) const UTF8: u8 = 1;
+    pub(super) const CLASS: u8 = 7;
+    pub(super) const FIELD: u8 = 9;
+    pub(super) const METHOD: u8 = 10;
+    pub(super) const INTERFACE_METHOD: u8 = 11;
+    pub(super) const NAME_AND_TYPE: u8 = 12;
+}
+
+/// Referência de uma entrada do constant pool a outra.
+struct Reference {
+    target: u16,
+    /// Tipos que o formato permite no alvo.
+    allowed: &'static [u8],
+}
+
 struct Walker<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -119,26 +148,54 @@ impl<'a> Walker<'a> {
 
     fn constant_pool(&mut self) -> Result<(), Stop> {
         let count = usize::from(self.u16()?);
+        // Por índice, o tipo da entrada; `None` nos que não têm entrada (o zero e o segundo de
+        // `long` e `double`).
+        let mut tags = vec![None];
+        // Podem apontar para a frente: só dá para conferir depois de ler tudo.
+        let mut references = Vec::new();
         self.names.push(None);
-        while self.names.len() < count {
-            let name = match self.u8()? {
-                1 => {
+        while tags.len() < count {
+            let tag = self.u8()?;
+            let mut name = None;
+            // O que vem antes das referências e os tipos permitidos em cada uma.
+            let (before, allowed): (usize, &[&'static [u8]]) = match tag {
+                tag::UTF8 => {
                     let length = usize::from(self.u16()?);
-                    Nesting::from_name(self.take(length)?)
+                    name = Nesting::from_name(self.take(length)?);
+                    (0, &[])
                 }
-                7 | 8 | 16 | 19 | 20 => self.skip(2).map(|()| None)?,
-                15 => self.skip(3).map(|()| None)?,
-                3 | 4 | 9..=12 | 17 | 18 => self.skip(4).map(|()| None)?,
-                5 | 6 => {
-                    self.skip(8)?;
-                    self.names.push(None); // `long` e `double` ocupam dois índices
-                    None
+                3 | 4 => (4, &[]),
+                5 | 6 => (8, &[]),
+                tag::CLASS | 8 | 16 | 19 | 20 => (0, &[&[tag::UTF8]]),
+                tag::FIELD | tag::METHOD | tag::INTERFACE_METHOD => {
+                    (0, &[&[tag::CLASS], &[tag::NAME_AND_TYPE]])
                 }
+                tag::NAME_AND_TYPE => (0, &[&[tag::UTF8], &[tag::UTF8]]),
+                15 => (1, &[&[tag::FIELD, tag::METHOD, tag::INTERFACE_METHOD]]),
+                17 | 18 => (2, &[&[tag::NAME_AND_TYPE]]),
                 _ => return Err(Stop::NotUnderstood),
             };
+            self.skip(before)?;
+            for allowed in allowed {
+                let target = self.u16()?;
+                references.push(Reference { target, allowed });
+            }
             self.names.push(name);
+            tags.push(Some(tag));
+            if matches!(tag, 5 | 6) {
+                self.names.push(None);
+                tags.push(None);
+            }
         }
-        Ok(())
+        let right = |reference: &Reference| {
+            let target = tags.get(usize::from(reference.target)).copied().flatten();
+            target.is_some_and(|tag| reference.allowed.contains(&tag))
+        };
+        if references.iter().all(right) {
+            Ok(())
+        } else {
+            Err(Stop::WrongReference)
+        }
     }
 
     /// Percorre o que está aberto até o fim.

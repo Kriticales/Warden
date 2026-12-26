@@ -657,6 +657,100 @@ fn aninhamento_normal_e_lido_e_o_limite_cabe_na_pilha() {
     }
 }
 
+/// Entrada do constant pool: o tipo, o que vem antes das referências e os índices apontados.
+fn pool_entry(tag: u8, before: &[u8], targets: &[u16]) -> Vec<u8> {
+    let mut out = vec![tag];
+    out.extend(before);
+    out.extend(targets.iter().flat_map(|target| target.to_be_bytes()));
+    out
+}
+
+/// 65 mil entradas do tipo dado, cada uma apontando para a anterior. Soltar a última solta todas,
+/// uma dentro da outra.
+fn pool_chain(tag: u8) -> Vec<Vec<u8>> {
+    (0..65_000)
+        .map(|previous| match tag {
+            9..=12 => pool_entry(tag, &[], &[previous, previous]),
+            15 => pool_entry(tag, &[1], &[previous]),
+            17 | 18 => pool_entry(tag, &[0, 0], &[previous]),
+            _ => pool_entry(tag, &[], &[previous]),
+        })
+        .collect()
+}
+
+#[test]
+fn constant_pool_encadeado_nao_estoura_a_pilha() {
+    for tag in [7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20] {
+        let jar = jar_with_config(
+            mixin_config("x.a", &["Funda", "Boa"], None),
+            &[
+                class("x/a/Funda").pool(pool_chain(tag)),
+                class("x/a/Boa"),
+                // O outro caminho de leitura: só os textos.
+                MixinClass::plain("x/RuimConfig")
+                    .string("texto ruim")
+                    .pool(pool_chain(tag)),
+            ],
+        );
+        let scanned = scan(&jar, Loader::Fabric);
+        let module = &scanned.mods[0];
+        assert_eq!(module.classes.len(), 1, "tipo {tag}");
+        assert_eq!(module.classes[0].name, "x/a/Boa");
+        assert_eq!(module.issues.len(), 1, "tipo {tag}");
+        assert_eq!(module.issues[0].kind, IssueKind::UnreadableClass);
+        assert_eq!(module.issues[0].file, "x/a/Funda.class");
+        assert!(!module.plugin_strings.iter().any(|s| s == "texto ruim"));
+    }
+}
+
+#[test]
+fn constant_pool_com_todas_as_referencias_do_formato_e_lido() {
+    let text = |text: &str| {
+        let mut out = vec![1, 0, u8::try_from(text.len()).expect("texto curto")];
+        out.extend(text.as_bytes());
+        out
+    };
+    let entries = vec![
+        text("com/outro/Citada"),          // 1
+        text("nome"),                      // 2
+        text("()V"),                       // 3
+        text("I"),                         // 4
+        pool_entry(7, &[], &[1]),          // 5: classe
+        pool_entry(8, &[], &[2]),          // 6: texto
+        pool_entry(12, &[], &[2, 3]),      // 7: nome e tipo de método
+        pool_entry(12, &[], &[2, 4]),      // 8: nome e tipo de campo
+        pool_entry(9, &[], &[5, 8]),       // 9: campo
+        pool_entry(10, &[], &[5, 7]),      // 10: método
+        pool_entry(11, &[], &[5, 7]),      // 11: método de interface
+        vec![5, 0, 0, 0, 0, 0, 0, 0, 1],   // 12: `long`, que ocupa dois índices
+        Vec::new(),                        // 13
+        pool_entry(15, &[1], &[9]),        // 14: ponteiro de campo
+        pool_entry(15, &[5], &[10]),       // 15: de método
+        pool_entry(15, &[9], &[11]),       // 16: de método de interface
+        pool_entry(16, &[], &[3]),         // 17: tipo de método
+        pool_entry(17, &[0, 0], &[8]),     // 18: constante dinâmica
+        pool_entry(18, &[0, 0], &[7]),     // 19: `invokedynamic`
+        pool_entry(19, &[], &[2]),         // 20: módulo
+        pool_entry(20, &[], &[1]),         // 21: pacote
+        pool_entry(7, &[], &[23]),         // 22: aponta para a frente
+        text("com/outro/DeclaradaDepois"), // 23
+    ];
+    // Um método de bootstrap (o ponteiro 15, sem argumentos), que as entradas 18 e 19 usam.
+    let bootstrap = vec![Part::Bytes(vec![0, 1, 0, 15, 0, 0])];
+    let mixin =
+        class("x/a/A")
+            .pool(entries)
+            .raw_attribute(Place::Class, "BootstrapMethods", bootstrap);
+    let jar = jar_with_config(mixin_config("x.a", &["A"], None), &[mixin]);
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    assert!(module.issues.is_empty(), "{:?}", module.issues);
+    let refs = &module.classes[0].refs;
+    for expected in ["com/outro/Citada", "com/outro/DeclaradaDepois"] {
+        assert!(refs.iter().any(|r| r == expected), "{expected}: {refs:?}");
+    }
+}
+
 #[test]
 fn textos_de_classe_aninhada_demais_ficam_de_fora() {
     // Os plugins e as classes `*Config*` passam pelo outro caminho de leitura (só os textos).

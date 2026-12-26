@@ -11,7 +11,7 @@ use cafebabe::constant_pool::{ConstantPoolItem, LiteralConstant};
 use cafebabe::descriptors::FieldType;
 use cafebabe::{ClassFile, ParseOptions, parse_class_with_options};
 
-use crate::depth::too_deep;
+use crate::depth::may_overflow;
 use crate::model::{At, Change, ChangeKind, IssueKind, MixinClass};
 use crate::refmap::{Refmap, method_name};
 
@@ -51,10 +51,10 @@ pub(crate) fn parse_mixin_class(
     Ok(parsed)
 }
 
-/// Abre a classe, sem decodificar o bytecode. É a única porta para o `cafebabe`: a conferência de
-/// aninhamento vem antes, porque estouro de pilha encerra o app e o `catch_unwind` não o segura.
+/// Abre a classe, sem decodificar o bytecode. É a única porta para o `cafebabe`: a conferência da
+/// pilha vem antes, porque estouro de pilha encerra o app e o `catch_unwind` não o segura.
 fn open_class(bytes: &[u8]) -> Result<ClassFile<'_>, IssueKind> {
-    if too_deep(bytes) {
+    if may_overflow(bytes) {
         return Err(IssueKind::UnreadableClass);
     }
     let mut options = ParseOptions::default();
