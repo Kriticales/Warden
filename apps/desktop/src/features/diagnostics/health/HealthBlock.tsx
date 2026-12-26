@@ -2,9 +2,8 @@
  * Saúde do pack na coluna da direita da seção Problemas (SPEC T14 item 1; ROADMAP D-08;
  * ADR-0034; esboço aprovado do bug-01, "Separadas"): a nota de 0 a 100 em fonte pixel, a faixa,
  * a barra de 20 blocos, "O que tirou pontos" com os links e **Ignorar**, os ignorados e o texto
- * fixo, calculada
- * com o último relatório, os testes gravados e o último "Verificar atualizações". Bloco
- * registrado em `problems-blocks.ts` (ordem 100, coluna `side`).
+ * fixo, calculada com o último relatório, os testes gravados e o último "Verificar atualizações".
+ * Bloco registrado em `problems-blocks.ts` (ordem 100, coluna `side`).
  *
  * A nota acompanha o relatório e os travamentos que a tela já lê (veja `api.ts`): "Verificar
  * agora", "Ignorar neste pack" e o fim de um teste a recalculam sem clique, e a mesma nota vai
