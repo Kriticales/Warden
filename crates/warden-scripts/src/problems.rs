@@ -113,11 +113,17 @@ fn bracket_prefix() -> &'static Regex {
     })
 }
 
+/// O nome do script aceita letras, marcas (acento separado da letra) e números de qualquer
+/// língua, espaços e as duas barras; parênteses e colchetes ficam de fora porque costumam
+/// cercar a posição no texto do log.
 fn zs_location() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"([A-Za-z0-9_./ -]*?[A-Za-z0-9_.-]+\.zs):(\d+)(?::(\d+))?(?::|\s*>)?\s*(.*)$")
-            .unwrap_or_else(|error| unreachable!("expressão fixa: {error}"))
+        Regex::new(concat!(
+            r"([\p{L}\p{M}\p{N}_./\\ -]*?[\p{L}\p{M}\p{N}_.-]+\.zs)",
+            r":(\d+)(?::(\d+))?(?::|\s*>)?\s*(.*)$",
+        ))
+        .unwrap_or_else(|error| unreachable!("expressão fixa: {error}"))
     })
 }
 
@@ -282,8 +288,17 @@ pub fn parse_crafttweaker_log(text: &str, log_file: &str) -> Vec<ScriptProblem> 
     problems
 }
 
+/// O script do pack a partir do que o CraftTweaker escreveu (`receitas.zs`, `sub/a.zs` ou
+/// `sub\a.zs`, com ou sem `scripts/` na frente, ou o caminho completo no disco).
 fn crafttweaker_file(name: &str) -> Option<String> {
-    let name = name.trim().trim_start_matches("./");
+    let name = name.trim().replace('\\', "/");
+    let name = name.trim_start_matches("./");
+    // Caminho completo: vale o que vem depois da pasta `scripts` (a letra do disco e os
+    // dois-pontos já ficaram fora da captura).
+    let name = match name.rsplit_once("/scripts/") {
+        Some((_, inside)) if name.starts_with('/') => inside,
+        _ => name,
+    };
     let name = name.strip_prefix("scripts/").unwrap_or(name);
     if name.is_empty() || name.split('/').any(|part| part == ".." || part.is_empty()) {
         return None;
@@ -587,5 +602,51 @@ org.openzen.zenscript.lexer.ParseException: receitas.zs:2:107: Invalid parameter
         assert_eq!(problems.len(), MAX_PROBLEMS);
         assert_eq!(problems[0].message, "aviso");
         assert_eq!(problems[1].message, "erro sem arquivo");
+    }
+
+    #[test]
+    fn crafttweaker_com_acento_e_subpasta_no_nome() {
+        let cases = [
+            (
+                "receitas_básicas.zs:5 > x",
+                "scripts/receitas_básicas.zs",
+                5,
+            ),
+            // Acento decomposto (letra e marca separadas), como o macOS grava.
+            (
+                "poc\u{327}o\u{303}es.zs:4 > x",
+                "scripts/poc\u{327}o\u{303}es.zs",
+                4,
+            ),
+            (
+                "scripts/poções/água 2.zs:6 > x",
+                "scripts/poções/água 2.zs",
+                6,
+            ),
+            (r"poções\cura.zs:7 > x", "scripts/poções/cura.zs", 7),
+            (r"C:\jogo\scripts\sub\a.zs:8 > x", "scripts/sub/a.zs", 8),
+            ("(receitas.zs:3) x", "scripts/receitas.zs", 3),
+        ];
+        for (message, file, line) in cases {
+            let log = format!("[INITIALIZATION][CLIENT][ERROR] {message}\n");
+            let problems = parse_crafttweaker_log(&log, "crafttweaker.log");
+            assert_eq!(problems.len(), 1, "{message}");
+            assert_eq!(
+                position(&problems[0]),
+                (Some(file), Some(line)),
+                "{message}"
+            );
+        }
+        for message in [r"..\fora.zs:1 > x", r"a\..\..\fora.zs:1 > x"] {
+            let log = format!("[INITIALIZATION][CLIENT][ERROR] {message}\n");
+            let problems = parse_crafttweaker_log(&log, "crafttweaker.log");
+            assert_eq!(position(&problems[0]), (None, None), "{message}");
+        }
+
+        let modern = "org.openzen.zenscript.lexer.ParseException: poções.zs:2:107: y\n";
+        let problems = parse_crafttweaker_log(modern, "logs/crafttweaker.log");
+        assert_eq!(position(&problems[0]), (Some("scripts/poções.zs"), Some(2)));
+        assert_eq!(problems[0].column, Some(108));
+        assert_eq!(problems[0].message, "y");
     }
 }
