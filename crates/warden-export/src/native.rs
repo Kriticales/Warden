@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use warden_core::{CancellationToken, resolve_inside};
+use warden_packwiz::hash::hash_bytes;
 use warden_packwiz::{
-    PACK_FILE, PACKWIZIGNORE_FILE, PackIndex, PackManifest, appended_lines, check_relative_path,
-    ignore_text, line_ending, read_ignore_file,
+    HashFormat, PACK_FILE, PACKWIZIGNORE_FILE, PackIndex, PackManifest, appended_lines,
+    check_relative_path, ignore_text, line_ending, read_ignore_file,
 };
 use warden_packwiz_cli::{Packwiz, RunContext, snapshot};
 use warden_project::hygiene::{self, HygieneCause, HygieneFinding};
@@ -470,16 +471,17 @@ pub(crate) async fn prepare_stage(
         .tempdir_in(staging_parent)
         .map_err(err)?;
     let reader = SourceReader::open(root, source)?;
-    let original = indexed_files(&reader)?;
-    for (path, bytes) in &original {
+    let mut original = Original::default();
+    for (path, bytes) in indexed_files(&reader)? {
         if cancel.is_cancelled() {
             return Err(Error::internal("exportação cancelada"));
         }
-        let target = resolve_inside(stage.path(), path).map_err(err)?;
+        let target = resolve_inside(stage.path(), &path).map_err(err)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(err)?;
         }
-        fs::write(target, bytes).map_err(err)?;
+        fs::write(target, &bytes).map_err(err)?;
+        original.add(path, bytes);
     }
     packwiz
         .refresh(stage.path(), true, RunContext::new(cancel))
@@ -507,6 +509,32 @@ pub(crate) async fn prepare_stage(
         dir: stage,
         files: refreshed,
     })
+}
+
+/// O que a conferência do refresh precisa saber do pack antes dele. Guardar os bytes de tudo
+/// seria uma segunda cópia do pack na memória.
+#[derive(Default)]
+struct Original {
+    /// `pack.toml` e `index.toml`, comparados pelo conteúdo interpretado.
+    control: BTreeMap<String, Vec<u8>>,
+    /// SHA-256 dos outros arquivos, por caminho relativo.
+    hashes: BTreeMap<String, String>,
+}
+
+impl Original {
+    fn add(&mut self, path: String, bytes: Vec<u8>) {
+        if is_control(&path) {
+            self.control.insert(path, bytes);
+        } else {
+            let hash = hash_bytes(HashFormat::Sha256, &bytes);
+            self.hashes.insert(path, hash);
+        }
+    }
+}
+
+/// `pack.toml` ou `index.toml`.
+fn is_control(path: &str) -> bool {
+    matches!(path, PACK_FILE | "index.toml")
 }
 
 /// O destino precisa ser novo (ou, para pasta, uma pasta vazia), não ser link simbólico e ficar
@@ -577,18 +605,19 @@ pub async fn export(
     })
 }
 
-fn verify_refresh(
-    original: &BTreeMap<String, Vec<u8>>,
-    refreshed: &BTreeMap<String, Vec<u8>>,
-) -> Result<()> {
-    if original.keys().ne(refreshed.keys()) {
+fn verify_refresh(original: &Original, refreshed: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    // O pack.toml e o índice estão sempre nos dois lados: `indexed_files` não termina sem eles.
+    let listed = refreshed.keys().filter(|path| !is_control(path));
+    if original.hashes.keys().ne(listed) {
         return Err(Error::new(
             ExportErrorCode::PackOutOfDate,
             "o refresh mudou a lista de arquivos; atualize o pack antes de exportar",
         ));
     }
-    if original.iter().any(|(path, bytes)| {
-        !matches!(path.as_str(), PACK_FILE | "index.toml") && refreshed.get(path) != Some(bytes)
+    if original.hashes.iter().any(|(path, hash)| {
+        refreshed
+            .get(path)
+            .is_none_or(|bytes| hash_bytes(HashFormat::Sha256, bytes) != *hash)
     }) {
         return Err(Error::new(
             ExportErrorCode::PackOutOfDate,
@@ -602,7 +631,7 @@ fn verify_refresh(
                 .value,
         )
     };
-    let mut old_manifest = parse_manifest(original)?;
+    let mut old_manifest = parse_manifest(&original.control)?;
     let new_manifest = parse_manifest(refreshed)?;
     old_manifest.index.hash.clone_from(&new_manifest.index.hash);
     if old_manifest != new_manifest {
@@ -618,7 +647,7 @@ fn verify_refresh(
                 .value,
         )
     };
-    let mut old_entries = parse_index(original)?.normalized_entries();
+    let mut old_entries = parse_index(&original.control)?.normalized_entries();
     let mut new_entries = parse_index(refreshed)?.normalized_entries();
     for entry in &mut old_entries {
         entry.hash.clear();
