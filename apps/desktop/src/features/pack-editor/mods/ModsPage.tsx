@@ -205,6 +205,13 @@ function ModsList({
   const items = inventory.items;
   const counts = useMemo(() => countByKind(items), [items]);
   const updatable = useMemo(() => updatableItems(updates.data, items), [updates.data, items]);
+  // A imagem de um mod pode chegar com a revisão aberta: ela recebe os itens de agora. O que saiu da
+  // lista fica como estava no clique, porque outro conjunto de caminhos recomeçaria a revisão.
+  const reviewing = useMemo(() => {
+    if (!updating) return null;
+    const current = new Map(items.map((item) => [item.path, item]));
+    return updating.map((item) => current.get(item.path) ?? item);
+  }, [updating, items]);
   const updatablePaths = useMemo(() => new Set(updatable.map((item) => item.path)), [updatable]);
   const groups = useMemo(
     () =>
@@ -480,7 +487,7 @@ function ModsList({
       />
       <ReviewDialog
         packId={packId}
-        items={updating}
+        items={reviewing}
         onClose={() => {
           setUpdating(null);
         }}

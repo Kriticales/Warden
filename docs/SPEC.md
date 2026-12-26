@@ -542,7 +542,7 @@ Diálogo **Adicionar itens**: aparece antes de gravar qualquer coisa no pack, pa
 
 **Atualizar um item (P0):** mostra versão atual → nova, changelog das versões no meio (Modrinth) ou da nova (CurseForge), novas dependências obrigatórias. **Atualizar** grava a nova referência e atualiza o índice.
 
-**Atualizar todos (P1):** tela de revisão com cada item (atual → nova, canal, changelog recolhível que só é buscado ao abrir, caixa marcada), novas dependências e incompatibilidades novas. Cria ponto de segurança antes. Depois de aplicar, roda o diagnóstico rápido.
+**Atualizar todos (P1):** tela de revisão com cada item (imagem e nome, atual → nova, canal, changelog recolhível que só é buscado ao abrir, caixa marcada), novas dependências e incompatibilidades novas. Cria ponto de segurança antes. Depois de aplicar, roda o diagnóstico rápido.
 
 | CA | Critério |
 |---|---|
