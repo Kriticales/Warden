@@ -15,9 +15,11 @@
 //! - O jogador e a pasta de jogo usados na instalação são provisórios; a linha de comando
 //!   troca pelos de verdade ([`crate::command`]).
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use portablemc::download::EntryErrorKind;
@@ -29,6 +31,7 @@ use zip::result::ZipError;
 
 use super::logging;
 use super::{EngineDirs, LauncherEngine, stages};
+use crate::decode::{decode_line, trim_line_end};
 use crate::error::{Error, Result};
 use crate::range::is_release_time;
 use crate::spec::{GameSpec, InstalledGame, JavaRuntime, LoaderSpec};
@@ -444,6 +447,11 @@ enum FailureKind {
     VersionNotFound,
     LoaderVersionNotFound,
     LoaderInstall,
+    /// Um passo do instalador do loader terminou com erro. A saída dele vai na cadeia, então o
+    /// texto não serve para decidir se foi a rede: é [`ended_offline`] quem diz.
+    LoaderProcessor {
+        offline: bool,
+    },
     Download,
     Jvm,
     Files,
@@ -605,8 +613,115 @@ fn forge_failure(error: &forge::Error) -> RawError {
         forge::Error::InstallerNotFound { .. } | forge::Error::LatestVersionNotFound { .. } => {
             failure(FailureKind::LoaderVersionNotFound, error)
         }
+        forge::Error::InstallerProcessorFailed { name, output } => {
+            RawError::Engine(EngineFailure {
+                kind: FailureKind::LoaderProcessor {
+                    offline: ended_offline(output),
+                },
+                chain: format!(
+                    "{}\n{}",
+                    error_chain(error),
+                    processor_report(name.as_str(), output)
+                ),
+                missing: Vec::new(),
+            })
+        }
         _ => failure(FailureKind::LoaderInstall, error),
     }
+}
+
+/// Até quantos bytes do fim de cada saída do processor vão para os detalhes técnicos.
+const PROCESSOR_OUTPUT_TAIL: usize = 4 * 1024;
+
+/// O processor que falhou, o código de saída e o fim do que ele escreveu, sem a pasta do usuário
+/// (vai para "Detalhes técnicos", que a pessoa pode copiar e mandar).
+fn processor_report(name: &str, output: &Output) -> String {
+    let code = output
+        .status
+        .code()
+        .map_or_else(|| "nenhum".to_owned(), |code| code.to_string());
+    let mut report = format!("processor: {name}\ncódigo de saída: {code}");
+    for (title, bytes) in [("erros", &output.stderr), ("saída", &output.stdout)] {
+        let text = tail_text(bytes, PROCESSOR_OUTPUT_TAIL);
+        if !text.is_empty() {
+            // Escrever numa `String` não falha.
+            let _ = write!(report, "\n{title}:\n{text}");
+        }
+    }
+    for home in ["USERPROFILE", "HOME"] {
+        if let Some(home) = std::env::var_os(home) {
+            let home = Path::new(&home).display().to_string();
+            // Uma pasta curta demais (`/`, `C:\`) estragaria o texto.
+            if home.len() > 3 {
+                report = report.replace(&home, "<usuário>");
+            }
+        }
+    }
+    report
+}
+
+/// O fim da saída, até `max` bytes, começando numa linha inteira.
+fn tail_text(bytes: &[u8], max: usize) -> String {
+    let start = bytes.len().saturating_sub(max);
+    let mut lines = bytes[start..].split(|byte| *byte == b'\n');
+    if start > 0 {
+        // O corte caiu no meio desta.
+        lines.next();
+    }
+    let lines: Vec<String> = lines.map(|line| decode_line(trim_line_end(line))).collect();
+    lines.join("\n").trim_end().to_owned()
+}
+
+/// As exceções do Java que indicam falta de conexão.
+const OFFLINE_EXCEPTIONS: [&str; 7] = [
+    "java.net.UnknownHostException",
+    "java.net.ConnectException",
+    "java.net.NoRouteToHostException",
+    "java.net.SocketException",
+    "java.net.SocketTimeoutException",
+    "java.net.http.HttpConnectTimeoutException",
+    "java.net.http.HttpTimeoutException",
+];
+
+/// Se o processor terminou por falta de conexão. Só conta a última exceção que ele escreveu, com
+/// as causas dela: uma queda anterior pode ter sido superada por outra tentativa.
+fn ended_offline(output: &Output) -> bool {
+    // O Java escreve nos erros a exceção que o encerra.
+    [&output.stderr, &output.stdout]
+        .into_iter()
+        .find_map(|bytes| last_exception_is_offline(bytes))
+        .unwrap_or(false)
+}
+
+/// `None` se não houver exceção nenhuma no texto.
+fn last_exception_is_offline(bytes: &[u8]) -> Option<bool> {
+    let mut found = None;
+    for line in bytes.split(|byte| *byte == b'\n').rev() {
+        let line = decode_line(line);
+        let line = line.trim();
+        let cause = line.strip_prefix("Caused by: ");
+        let Some(name) = exception_name(cause.unwrap_or(line)) else {
+            continue;
+        };
+        let offline = found.unwrap_or(false) || OFFLINE_EXCEPTIONS.contains(&name);
+        found = Some(offline);
+        // As causas vêm depois da exceção: a primeira linha sem "Caused by" é o começo dela.
+        if cause.is_none() {
+            break;
+        }
+    }
+    found
+}
+
+/// O nome da exceção numa linha do Java (`Exception in thread "main" <nome>: <mensagem>`).
+fn exception_name(line: &str) -> Option<&str> {
+    let line = line
+        .strip_prefix("Exception in thread \"main\" ")
+        .unwrap_or(line);
+    let name = line.split([':', ' ']).next()?;
+    let is_exception =
+        name.contains('.') && (name.ends_with("Exception") || name.ends_with("Error"));
+    is_exception.then_some(name)
 }
 
 /// O nome da versão do loader em `versions/`, como o motor a chama. `None` no vanilla.
@@ -778,6 +893,14 @@ fn translate(error: RawError, spec: &GameSpec, java: &Path) -> Error {
         FailureKind::Jvm => Error::JavaUnusable {
             path: java.to_path_buf(),
             message: chain,
+        },
+        FailureKind::LoaderProcessor { offline: true } => Error::NetworkUnavailable {
+            engine: chain,
+            missing,
+        },
+        FailureKind::LoaderProcessor { offline: false } => Error::LoaderInstallFailed {
+            loader,
+            engine: chain,
         },
         _ if looks_like_network(&chain) => Error::NetworkUnavailable {
             engine: chain,
@@ -1591,5 +1714,91 @@ mod tests {
             ],
         );
         assert_disk(&error, &file);
+    }
+
+    /// Um processor do instalador que terminou com erro, com estas duas saídas.
+    fn processor_failed(stdout: &str, stderr: &[u8]) -> Error {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt as _;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt as _;
+
+        // O código de saída 1.
+        let status = std::process::ExitStatus::from_raw(if cfg!(windows) { 1 } else { 1 << 8 });
+        translated(forge_failure(&forge::Error::InstallerProcessorFailed {
+            name: "net.minecraftforge:installertools:1.4.1:fatjar"
+                .parse()
+                .unwrap(),
+            output: Box::new(Output {
+                status,
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            }),
+        }))
+    }
+
+    #[test]
+    fn processor_sem_internet_e_falta_de_conexao() {
+        for stderr in [
+            "Exception in thread \"main\" java.net.UnknownHostException: piston-meta.mojang.com\n\
+             \tat java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)\n",
+            "Exception in thread \"main\" java.lang.RuntimeException: falhou\r\n\
+             \tat net.minecraftforge.installertools.ConsoleTool.main(ConsoleTool.java:51)\r\n\
+             Caused by: java.net.SocketTimeoutException: Read timed out\r\n\
+             \t... 12 more\r\n",
+        ] {
+            let error = processor_failed("Task: DOWNLOAD_MOJMAPS\n", stderr.as_bytes());
+            assert!(
+                matches!(error, Error::NetworkUnavailable { .. }),
+                "{error:?}"
+            );
+            assert!(error.detail().unwrap().contains("DOWNLOAD_MOJMAPS"));
+        }
+    }
+
+    #[test]
+    fn processor_que_falha_por_outro_motivo_diz_qual_nos_detalhes() {
+        // A queda de rede do começo foi superada: não é ela que encerrou o instalador.
+        let stderr = b"java.net.ConnectException: Connection timed out\n\
+            \tat java.net.Socket.connect(Socket.java:633)\n\
+            tentando de novo: mem\xF3ria\n\
+            Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n\
+            \tat net.minecraftforge.binarypatcher.Patcher.process(Patcher.java:120)\n";
+        let error = processor_failed("Patching client.jar\n", stderr);
+        assert!(
+            matches!(error, Error::LoaderInstallFailed { .. }),
+            "{error:?}"
+        );
+        let detail = error.detail().unwrap();
+        for expected in [
+            "net.minecraftforge:installertools:1.4.1:fatjar",
+            "código de saída: 1",
+            "java.lang.OutOfMemoryError: Java heap space",
+            "tentando de novo: memória",
+            "Patching client.jar",
+        ] {
+            assert!(detail.contains(expected), "falta {expected:?} em {detail}");
+        }
+    }
+
+    #[test]
+    fn saida_do_processor_vai_cortada_e_sem_a_pasta_do_usuario() {
+        let home = ["USERPROFILE", "HOME"]
+            .into_iter()
+            .find_map(std::env::var_os)
+            .unwrap();
+        let home = Path::new(&home).display().to_string();
+        let mut stdout = "linha antiga\n".repeat(100_000);
+        writeln!(stdout, "Output: {home}/shared/client.txt").unwrap();
+        let detail = processor_failed(&stdout, b"").detail().unwrap();
+        assert!(detail.len() < 5_000, "{} bytes", detail.len());
+        assert!(
+            detail.contains("Output: <usuário>/shared/client.txt"),
+            "{detail}"
+        );
+        assert!(!detail.contains(&home), "{detail}");
+        // O corte cai numa linha inteira.
+        let mut old = detail.lines().filter(|line| line.ends_with("antiga"));
+        assert!(old.all(|line| line == "linha antiga"), "{detail}");
     }
 }
