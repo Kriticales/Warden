@@ -28,6 +28,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_opener::OpenerExt as _;
 use warden_core::PackId;
 use warden_diagnostics::{RedactionProfile, Redactor};
+use warden_project::meta::{PackMeta, read_meta};
 use warden_secrets::{SecretKind, Secrets};
 
 use crate::commands::app::{AppInfo, Platform, app_info};
@@ -169,25 +170,25 @@ async fn preview_impl(
     let pack = match input.pack_id {
         Some(pack_id) => {
             let _lock = state.locks.read(pack_id).await;
-            Some(pack_text(state, pack_id))
+            Some(pack_meta(state, pack_id))
         }
         None => None,
     };
-    let root = input.pack_id.and_then(|pack_id| pack_root(state, pack_id).ok());
     let player = state.settings.get().player_name;
     let secrets = Arc::clone(&state.secrets);
     let logs_dir = state.paths.logs_dir();
     let info = app_info()?;
     // O cofre do sistema e o disco ficam fora da thread do IPC.
     tauri::async_runtime::spawn_blocking(move || {
-        let redactor = with_pack_versions(redactor(&player, &secrets), root.as_deref());
+        let meta = pack.as_ref().and_then(|pack| pack.as_ref().ok());
+        let redactor = with_versions_of(redactor(&player, &secrets), meta);
         let log = input
             .include_log
             .then(|| read_log_tail(&logs_dir, LOG_LINES));
         let collected = Collected {
             system: system_text(info.platform),
             info,
-            pack,
+            pack: pack.as_ref().map(pack_text),
             log,
         };
         Ok(preview(&input, collected, &redactor))
@@ -286,17 +287,22 @@ pub(crate) fn redactor(player: &str, secrets: &Secrets) -> Redactor {
 }
 
 /// `redactor` com a versão do pack em `root` e a do loader dele, para o que sai do computador (a
-/// IA e o relato). Só lê o `pack.toml`, sem a trava. Sem pack, ou com um que não abre, nenhuma
-/// versão é conhecida: na dúvida, quatro números depois do nome do loader são um endereço.
+/// IA; o relato usa [`with_versions_of`]). Só lê o `pack.toml`, sem a trava (ADR-0078, item 6).
+/// Sem pack, ou com um que não abre, nenhuma versão é conhecida: na dúvida, quatro números depois
+/// do nome do loader são um endereço.
 pub(crate) fn with_pack_versions(redactor: Redactor, root: Option<&Path>) -> Redactor {
-    match root.map(warden_project::meta::read_meta) {
-        Some(Ok(meta)) => {
-            redactor.with_known_versions(&meta.version, meta.loader_version.as_deref())
-        }
-        Some(Err(error)) => {
-            tracing::warn!(%error, "redação sem as versões do pack");
-            redactor.with_known_versions("", None)
-        }
+    let meta = root.and_then(|root| {
+        read_meta(root)
+            .inspect_err(|error| tracing::warn!(%error, "redação sem as versões do pack"))
+            .ok()
+    });
+    with_versions_of(redactor, meta.as_ref())
+}
+
+/// `redactor` com as versões de um `pack.toml` já lido (`None`: nenhuma é conhecida).
+fn with_versions_of(redactor: Redactor, meta: Option<&PackMeta>) -> Redactor {
+    match meta {
+        Some(meta) => redactor.with_known_versions(&meta.version, meta.loader_version.as_deref()),
         None => redactor.with_known_versions("", None),
     }
 }
@@ -401,19 +407,23 @@ fn version_text(info: &AppInfo) -> String {
     }
 }
 
+/// O `pack.toml` do pack do relato. Quem chama tem a trava de leitura.
+fn pack_meta(state: &AppState, pack_id: PackId) -> Result<PackMeta, AppError> {
+    let root = pack_root(state, pack_id)?;
+    read_meta(&root).map_err(|error| AppError::from_domain(&error))
+}
+
 /// "Nome · Minecraft 1.20.1 · Fabric 0.16.5" ou o motivo de não ter lido.
-fn pack_text(state: &AppState, pack_id: PackId) -> String {
-    let meta = pack_root(state, pack_id)
-        .and_then(|root| warden_project::meta::read_meta(&root).map_err(|e| AppError::from_domain(&e)));
+fn pack_text(meta: &Result<PackMeta, AppError>) -> String {
     match meta {
         Ok(meta) => {
-            let mut text = meta.name;
-            if let Some(minecraft) = meta.minecraft {
+            let mut text = meta.name.clone();
+            if let Some(minecraft) = &meta.minecraft {
                 let _ = write!(text, " · Minecraft {minecraft}");
             }
-            if let Some(loader) = meta.loader {
-                let _ = write!(text, " · {}", loader_name(&loader));
-                if let Some(version) = meta.loader_version {
+            if let Some(loader) = &meta.loader {
+                let _ = write!(text, " · {}", loader_name(loader));
+                if let Some(version) = &meta.loader_version {
                     let _ = write!(text, " {version}");
                 }
             }
@@ -948,10 +958,10 @@ mod tests {
         let id = record.id;
         state.packs.insert(record).unwrap();
         assert_eq!(
-            pack_text(&state, id),
+            pack_text(&pack_meta(&state, id)),
             "Vale Sereno · Minecraft 1.20.1 · NeoForge 21.1.77"
         );
-        let missing = pack_text(&state, PackId::new());
+        let missing = pack_text(&pack_meta(&state, PackId::new()));
         assert!(missing.starts_with("não foi possível ler o pack ("), "{missing}");
     }
 
