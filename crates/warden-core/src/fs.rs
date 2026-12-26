@@ -24,6 +24,11 @@ use crate::fault;
 /// Sufixo dos arquivos temporários do Warden.
 pub const TEMP_SUFFIX: &str = ".warden-tmp";
 
+/// Começo do nome dos arquivos que a `PackTransaction` da `warden-project` tira do lugar
+/// (ARCHITECTURE §6.5): se a volta falhar, ali está a única cópia do que havia no pack. Um teste
+/// de lá confere que os dois lados usam o mesmo nome.
+const SET_ASIDE_PREFIX: &str = ".warden-delete-";
+
 /// Contador para nomes temporários únicos dentro do processo.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -210,7 +215,8 @@ fn sync_parent(_path: &Path) -> io::Result<()> {
 /// Apaga os `.warden-tmp` que sobraram em `dir` (não desce em subpastas). Devolve quantos
 /// apagou. Pasta inexistente não é erro, nem um temporário que sumiu entre a listagem e a
 /// remoção (outro processo, como o antivírus, o apagou antes): ele já está limpo. Um temporário
-/// preso por outro programa tem as novas tentativas de [`remove_file_with_retry`].
+/// preso por outro programa tem as novas tentativas de [`remove_file_with_retry`]. Os que começam
+/// com `.warden-delete-` ficam: o nome não diz se o conteúdo ainda faz falta.
 pub fn remove_temp_files(dir: &Path) -> Result<usize, CoreError> {
     remove_temp_files_with(dir, remove_file_with_retry)
 }
@@ -232,7 +238,7 @@ fn remove_temp_files_with(
         let is_temp = entry
             .file_name()
             .to_str()
-            .is_some_and(|name| name.ends_with(TEMP_SUFFIX));
+            .is_some_and(|name| name.ends_with(TEMP_SUFFIX) && !name.starts_with(SET_ASIDE_PREFIX));
         let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
         if is_temp && is_file {
             let path = entry.path();
@@ -659,5 +665,22 @@ mod tests {
         assert_eq!(remove_temp_files(dir.path()).unwrap(), 1);
         holder.join().unwrap();
         assert!(!target.exists());
+    }
+
+    /// O arquivo que uma transação tirou do lugar pode ser a única cópia: a limpeza o poupa e
+    /// apaga só o temporário comum ao lado.
+    #[test]
+    fn limpeza_poupa_o_arquivo_que_a_transacao_tirou_do_lugar() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join(".warden-delete-x.warden-tmp");
+        let leftover = dir.path().join("a.toml.1-0.warden-tmp");
+        fs::write(&kept, b"unica copia").unwrap();
+        fs::write(&leftover, b"pela metade").unwrap();
+
+        let removed = remove_temp_files(dir.path()).unwrap();
+
+        assert!(kept.exists(), "a limpeza apagou a única cópia");
+        assert!(!leftover.exists());
+        assert_eq!(removed, 1);
     }
 }

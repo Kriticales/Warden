@@ -463,6 +463,8 @@ Quem adiciona um item (`add_apply`, `add_local_apply`, os mods iniciais e a prop
 
 Sobras `*.warden-tmp` (encerramento à força) são apagadas ao abrir o pack. A exceção é a pasta de preparação de uma restauração (`.warden-restore-*.warden-tmp`), que só sai na próxima restauração que der certo (§11).
 
+A limpeza também nunca apaga um `.warden-delete-*.warden-tmp` (item 3): quando o arquivo grande não voltou ao lugar, ele é a única cópia. O nome não diz de onde o conteúdo veio, e a mesma sobra aparece quando a exclusão deu certo e só o descarte final falhou; por isso o Warden também não o devolve sozinho. Ele fica no disco, fora do índice, até o usuário decidir.
+
 Exceções (ADR-0081): no Limpar e no Remover, o que o Histórico não guarda vai para a Lixeira do sistema depois da transação; no Limpar, os atalhos saem antes dela e as pastas que ficaram vazias são removidas depois, com `remove_dir`. Nada disso entra na reversão do item 6.
 
 ## 7. Launcher e Java
