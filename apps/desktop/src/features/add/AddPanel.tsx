@@ -164,6 +164,9 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
   const [local, setLocal] = useState<LocalFilesDropped | null>(() => takePendingDrop());
   // O que entrou pelo diálogo com a lista de arquivos (ou o link direto) aberta: chave → caminho.
   const [references, setReferences] = useState<ReadonlyMap<string, string>>(new Map());
+  // O tipo do último desenho e o que `changeKind` pediu: a rota leva um instante para trocar.
+  const [lastKind, setLastKind] = useState(kind);
+  const [requestedKind, setRequestedKind] = useState<ProjectKind | null>(null);
   const chooseFiles = useChooseFiles(packId);
   const categories = useDiscoverCategories(kind);
   const id = useId();
@@ -218,14 +221,28 @@ export function AddPanel({ packId, kind, onKindChange }: AddPanelProps) {
     setRequest({ choices: choicesOf(items), titles: items.map((result) => result.title) });
   };
 
-  const changeKind = (next: ProjectKind) => {
+  // O que estava aberto era do tipo anterior; o texto da busca continua.
+  const clearForKind = () => {
     setSelected(new Map());
     setCurrent(null);
     // As categorias são de cada tipo: trocar o tipo volta os filtros ao começo.
     setFilters(NO_FILTERS);
     setLocal(null);
+  };
+
+  const changeKind = (next: ProjectKind) => {
+    clearForKind();
+    setRequestedKind(next);
     onKindChange(next);
   };
+
+  // O tipo também muda por fora, pela rota (a Loja de mods no menu do pack). O que `changeKind`
+  // pediu já foi limpo lá, e o link colado pode ter aberto o detalhe dele em seguida.
+  if (kind !== lastKind) {
+    setLastKind(kind);
+    setRequestedKind(null);
+    if (kind !== requestedKind) clearForKind();
+  }
 
   const changeFilters = (next: UserFilters) => {
     setFilters(next);

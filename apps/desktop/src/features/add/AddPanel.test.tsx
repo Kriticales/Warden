@@ -634,3 +634,131 @@ describe('rolagem infinita', () => {
     expect(backend.callsOf('search_projects')).toHaveLength(2);
   });
 });
+
+describe('"Loja de mods" no menu com a loja já aberta em outro tipo', () => {
+  const PACK_ICONS = makeResult({
+    title: 'Fresh Icons',
+    author: 'artista',
+    summary: 'Ícones novos.',
+    sources: [ref('RPicons1', { slug: 'fresh-icons' })],
+  });
+
+  /** Cada tipo com as suas categorias; categoria de outro tipo é recusada, como no backend. */
+  function setupKinds(handlers: Record<string, Handler> = {}) {
+    return setup({
+      discover_categories: (args) =>
+        args.kind === 'resourcePack'
+          ? [{ id: 'rp-combate', name: 'Combate', sources: ['modrinth', 'curseforge'] }]
+          : CATEGORIES,
+      search_projects: (args) => {
+        const { kind, category } = args.request as { kind: string; category: string | null };
+        if (kind !== 'resourcePack' && category === 'rp-combate') {
+          return ipcError(makeAppError({ domain: 'project', code: 'INVALID_INPUT' }));
+        }
+        return makePage([PACK_ICONS]);
+      },
+      ...handlers,
+    });
+  }
+
+  async function openKind(url: string, tipo: string) {
+    renderApp(`${url}/adicionar?tipo=${tipo}`);
+    await screen.findByRole(
+      'heading',
+      { level: 1, name: 'Adicionar ao pack' },
+      { timeout: 10_000 },
+    );
+  }
+
+  async function clickStore() {
+    const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+    await userEvent.click(within(menu).getByRole('link', { name: 'Loja de mods' }));
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Mods' }).getAttribute('aria-checked')).toBe('true');
+    });
+    await settle();
+  }
+
+  it('sem a categoria e os marcados do tipo anterior: volta ao início, sem erro', async () => {
+    const { url, backend } = setupKinds();
+    await openKind(url, 'resourcePack');
+    await userEvent.click(await screen.findByRole('button', { name: 'Combate' }));
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: 'Marcar Fresh Icons para adicionar' }),
+    );
+    expect(screen.getByRole('region', { name: 'Itens marcados' })).toBeDefined();
+    await clickStore();
+    expect(await screen.findByRole('rowgroup', { name: 'Populares' })).toBeDefined();
+    expect(screen.queryByRole('region', { name: 'Itens marcados' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Todas' }).getAttribute('aria-pressed')).toBe('true');
+    // Nem um pedido passageiro com a categoria do outro tipo.
+    expect(
+      backend
+        .callsOf('search_projects')
+        .every((call) => (call.args.request as { kind: string }).kind === 'resourcePack'),
+    ).toBe(true);
+  });
+
+  it('com um modpack aberto: ele fecha, sem virar o detalhe de um mod', async () => {
+    const { url, backend } = setupKinds();
+    await openKind(url, 'modpack');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Ver os mods de Fresh Icons' }),
+    );
+    expect(screen.queryByRole('complementary', { name: 'Filtros' })).toBeNull();
+    await clickStore();
+    expect(screen.getByRole('complementary', { name: 'Filtros' })).toBeDefined();
+    expect(screen.queryByRole('region', { name: 'Detalhes do mod' })).toBeNull();
+    expect(backend.callsOf('project_details')).toHaveLength(0);
+  });
+
+  it('com arquivos do computador abertos: a lista fecha e o início aparece', async () => {
+    const { url, backend } = setupKinds({
+      add_local_inspect: () => [],
+      add_local_discard: () => null,
+    });
+    await openKind(url, 'shader');
+    await act(() =>
+      backend.emit('local-files-dropped', {
+        files: [{ token: 'D1', fileName: 'luz.zip' }],
+        ignored: 0,
+      }),
+    );
+    await screen.findByRole('button', { name: 'Voltar para a busca' });
+    await clickStore();
+    expect(screen.queryByRole('button', { name: 'Voltar para a busca' })).toBeNull();
+    expect(await screen.findByRole('rowgroup', { name: 'Populares' })).toBeDefined();
+  });
+
+  it('o link colado de outro tipo mantém o detalhe aberto; a Loja de mods o fecha', async () => {
+    const { url } = setupKinds({
+      add_link_modrinth: () => ({
+        projectId: 'R6NEzAwj',
+        title: 'Complementary',
+        kind: 'shader',
+        versionId: null,
+      }),
+    });
+    await openAdd(url);
+    const field = screen.getByRole<HTMLInputElement>('searchbox', {
+      name: 'Buscar pelo nome ou colar um link',
+    });
+    const link = 'https://modrinth.com/shader/complementary-reimagined';
+    await userEvent.click(field);
+    await userEvent.paste(link);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('radio', { name: 'Shaders' }).getAttribute('aria-checked')).toBe(
+          'true',
+        );
+      },
+      { timeout: 5000 },
+    );
+    await settle();
+    expect(screen.getByRole('complementary', { name: /^Pré-visualização/ })).toBeDefined();
+    await clickStore();
+    expect(screen.queryByRole('complementary', { name: /^Pré-visualização/ })).toBeNull();
+    // O texto do campo fica, como ao trocar o tipo pelo seletor.
+    expect(field.value).toBe(link);
+  });
+});
