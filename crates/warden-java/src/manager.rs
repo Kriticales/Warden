@@ -9,6 +9,8 @@
 //!   nova do mesmo major (respeitando o teto, como o "8 ≤ u312"), instala e marca o antigo
 //!   como substituído; o antigo é removido quando nenhum jogo o usa
 //!   ([`JavaRuntimes::remove_superseded_unused`]).
+//! - [`JavaRuntimes::check_updates_in_background`]: a mesma procura, feita pelo app sem ninguém
+//!   pedir: não remove nada e cede a vez a quem precisa instalar (ADR-0121).
 //! - [`JavaRuntimes::lease`]: o jogo segura o Java enquanto roda; um Java segurado não é
 //!   removido.
 //! - [`JavaRuntimes::overview`]: a tabela de Configurações → Teste → Java (cada Java, os packs
@@ -210,6 +212,70 @@ impl Drop for RuntimeLease {
     }
 }
 
+/// De quem é a vez de instalar: quem pediu (um teste, o botão) passa na frente da atualização em
+/// segundo plano.
+#[derive(Debug, Default)]
+struct InstallTurns {
+    state: Mutex<TurnsState>,
+}
+
+#[derive(Debug, Default)]
+struct TurnsState {
+    /// Instalações pedidas, esperando a trava ou em andamento.
+    requested: usize,
+    /// O que interrompe a atualização em segundo plano, se houver uma.
+    background: Option<CancellationToken>,
+}
+
+impl InstallTurns {
+    fn lock(&self) -> std::sync::MutexGuard<'_, TurnsState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A vez de quem pediu: interrompe a atualização em segundo plano.
+    fn request(&self) -> RequestedTurn<'_> {
+        let mut state = self.lock();
+        state.requested += 1;
+        if let Some(background) = &state.background {
+            background.cancel();
+        }
+        RequestedTurn(self)
+    }
+
+    /// A vez da atualização em segundo plano, se ninguém instala nem espera para instalar.
+    fn background(&self, round: &CancellationToken) -> Option<BackgroundTurn<'_>> {
+        let mut state = self.lock();
+        if state.requested > 0 || state.background.is_some() {
+            return None;
+        }
+        state.background = Some(round.clone());
+        Some(BackgroundTurn(self))
+    }
+}
+
+struct RequestedTurn<'a>(&'a InstallTurns);
+
+impl Drop for RequestedTurn<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.requested = state.requested.saturating_sub(1);
+    }
+}
+
+struct BackgroundTurn<'a>(&'a InstallTurns);
+
+impl Drop for BackgroundTurn<'_> {
+    fn drop(&mut self) {
+        self.0.lock().background = None;
+    }
+}
+
+/// A trava de instalação de quem pediu, com a vez dele.
+struct InstallGuard<'a> {
+    _lock: tokio::sync::MutexGuard<'a, ()>,
+    _turn: RequestedTurn<'a>,
+}
+
 /// O serviço de Java. Barato de clonar.
 #[derive(Debug, Clone)]
 pub struct JavaRuntimes {
@@ -231,6 +297,7 @@ struct Inner {
     /// ([`JavaRuntimes::ensure`]).
     capped_tried: Mutex<HashSet<u32>>,
     install_lock: tokio::sync::Mutex<()>,
+    turns: InstallTurns,
 }
 
 impl JavaRuntimes {
@@ -266,6 +333,7 @@ impl JavaRuntimes {
                 leases: Arc::default(),
                 capped_tried: Mutex::default(),
                 install_lock: tokio::sync::Mutex::new(()),
+                turns: InstallTurns::default(),
             }),
         })
     }
@@ -324,8 +392,17 @@ impl JavaRuntimes {
             .await
     }
 
-    /// A trava de instalação. Cancelar vale também durante a espera por outra instalação.
-    async fn install_guard(
+    /// A trava de instalação de quem pediu; a atualização em segundo plano cede a vez. Cancelar
+    /// vale também durante a espera por outra instalação.
+    async fn install_guard(&self, cancel: &CancellationToken) -> Result<InstallGuard<'_>> {
+        let turn = self.inner.turns.request();
+        Ok(InstallGuard {
+            _lock: self.lock_install(cancel).await?,
+            _turn: turn,
+        })
+    }
+
+    async fn lock_install(
         &self,
         cancel: &CancellationToken,
     ) -> Result<tokio::sync::MutexGuard<'_, ()>> {
@@ -715,6 +792,42 @@ impl JavaRuntimes {
         cancel: &CancellationToken,
     ) -> Result<UpdateReport> {
         let _guard = self.install_guard(cancel).await?;
+        let mut report = self.install_updates(progress, cancel).await?;
+        let removed = self.remove_superseded_unused()?;
+        for update in &mut report.updated {
+            update.old_removed = removed.contains(&update.from);
+        }
+        report.removed = removed;
+        Ok(report)
+    }
+
+    /// A procura de atualizações que o app faz sozinho: como [`Self::check_updates`], mas não
+    /// remove nenhum Java, porque um teste pode ter acabado de escolher o antigo e ainda não o
+    /// ter segurado ([`Self::lease`]); [`Self::startup_cleanup`] remove na próxima abertura.
+    ///
+    /// Quem precisa instalar um Java não espera por ela: a procura não começa se há uma
+    /// instalação pedida e é interrompida se uma chega, com [`Error::Cancelled`] nos dois casos
+    /// (o download recomeça de onde parou).
+    pub async fn check_updates_in_background(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<UpdateReport> {
+        let round = cancel.child_token();
+        let _turn = self
+            .inner
+            .turns
+            .background(&round)
+            .ok_or(Error::Cancelled)?;
+        let _lock = self.lock_install(&round).await?;
+        self.install_updates(&NoProgress, &round).await
+    }
+
+    /// Instala as atualizações e marca os antigos, sem remover. Precisa da trava de instalação.
+    async fn install_updates(
+        &self,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<UpdateReport> {
         let mut report = UpdateReport::default();
         let installed = self.installed()?;
         let current: Vec<&InstalledRuntime> = installed
@@ -778,11 +891,6 @@ impl JavaRuntimes {
                 Err(error) => return Err(error),
             }
         }
-        let removed = self.remove_superseded_unused()?;
-        for update in &mut report.updated {
-            update.old_removed = removed.contains(&update.from);
-        }
-        report.removed = removed;
         Ok(report)
     }
 

@@ -85,6 +85,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0100](0100-teto-de-tokens-por-pergunta.md) | O teto de tokens do Sculk conta de novo a cada pergunta, e a resposta guarda qual limite foi atingido (complementa a 0055 e a 0060) | dono |
 | [0110](0110-instalacao-do-motor-com-prazo.md) | A instalação do motor sempre termina: limites de rede, 10 minutos por processor do Forge e JSON do loader gravado por inteiro; o Java do jogo e dos instaladores não herda `_JAVA_OPTIONS` (complementa a 0057, a 0062 e a 0140) | técnica |
 | [0120](0120-o-que-recriar-a-instancia-guarda.md) | "Recriar instância de teste" guarda sempre o histórico e a escolha dos opcionais e, com os mundos mantidos, também o do teste com servidor | dono |
+| [0121](0121-java-se-atualiza-em-segundo-plano.md) | O Java instalado se atualiza sozinho em segundo plano, no intervalo de Configurações: o teste não espera, e o antigo sai na próxima abertura (complementa a 0029) | técnica |
 | [0130](0130-projetos-vencidos-do-modrinth.md) | Projetos vencidos do cache do Modrinth são renovados à parte: quem pediu espera no máximo 1 segundo | técnica |
 | [0140](0140-download-do-motor-com-nome-provisorio.md) | Emenda do portablemc: o download grava em `.part` e só o arquivo inteiro ganha o nome final; biblioteca truncada de antes é baixada de novo (complementa a 0057 e a 0062) | técnica |
 | [0150](0150-aviso-durante-a-primeira-leitura.md) | Aviso de mudança que chega durante a primeira leitura de uma tela é repetido quando ela termina (`WardenQueryClient`) | técnica |

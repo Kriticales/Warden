@@ -68,6 +68,8 @@ pub struct AppState {
     /// memória, mostrado uma vez em Configurações → Chaves e contas).
     pub(crate) env_migration:
         std::sync::Mutex<Option<crate::commands::secrets::EnvMigrationNotice>>,
+    /// A verificação automática das atualizações do Java (só o app aberto a dispara).
+    pub(crate) java_updates: crate::commands::java::JavaAutoUpdates,
     /// Endereços do GitHub num teste (`None`: os oficiais).
     #[cfg(test)]
     pub(crate) github_endpoints: Option<warden_versioning::github::GithubEndpoints>,
@@ -124,6 +126,7 @@ impl AppState {
         );
         let catalog = crate::commands::catalog::open_catalog(&paths)?;
         let java = open_java(&paths)?;
+        let java_updates = crate::commands::java::JavaAutoUpdates::new(paths.config_dir());
         let packs = warden_project::registry::Registry::open(paths.packs_registry_file())
             .map_err(|error| AppError::from_domain(&error))?;
         let packs = Arc::new(packs);
@@ -158,6 +161,7 @@ impl AppState {
                 ai: crate::commands::ai::AiHub::default(),
                 key_checks,
                 env_migration: std::sync::Mutex::new(env_migration),
+                java_updates,
                 #[cfg(test)]
                 github_endpoints: None,
             },

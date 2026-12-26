@@ -157,19 +157,22 @@ pub(crate) enum CheckTrigger {
 /// bastante para voltar à tela não repetir a consulta com o serviço fora do ar.
 const RETRY_WAIT: Duration = Duration::from_mins(5);
 
-/// Se a verificação automática deve consultar agora: intervalo 0 = só quando o usuário pedir;
-/// senão, quando nunca houve verificação ou a última já passou do intervalo ([`RETRY_WAIT`], se
-/// ela falhou por causa da rede).
-fn auto_check_due(interval_hours: u32, last: Option<LastCheck>, now: Instant) -> bool {
-    let wait = |last: LastCheck| {
-        if last.failed {
-            RETRY_WAIT
-        } else {
-            Duration::from_secs(u64::from(interval_hours) * 3600)
-        }
-    };
+/// Se o intervalo das Configurações venceu: 0 = só quando o usuário pedir; senão, quando nunca
+/// houve verificação ou a última (`age`) já passou dele. Vale também para o Java.
+pub(super) fn interval_due(interval_hours: u32, age: Option<Duration>) -> bool {
     interval_hours != 0
-        && last.is_none_or(|last| now.saturating_duration_since(last.at) >= wait(last))
+        && age.is_none_or(|age| age >= Duration::from_secs(u64::from(interval_hours) * 3600))
+}
+
+/// Se a verificação automática deve consultar agora: segue o intervalo das Configurações
+/// ([`interval_due`]), mas espera só [`RETRY_WAIT`] se a última falhou por causa da rede.
+fn auto_check_due(interval_hours: u32, last: Option<LastCheck>, now: Instant) -> bool {
+    let age = last.map(|last| now.saturating_duration_since(last.at));
+    if last.is_some_and(|last| last.failed) {
+        interval_hours != 0 && age.is_some_and(|age| age >= RETRY_WAIT)
+    } else {
+        interval_due(interval_hours, age)
+    }
 }
 
 /// Se algum item ficou sem resposta por causa da rede ou do serviço. Chave, arquivo desconhecido

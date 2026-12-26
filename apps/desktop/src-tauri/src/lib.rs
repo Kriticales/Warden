@@ -12,7 +12,8 @@
 //! 3. liga os registros, o gancho de pânico, as configurações, o cofre e o registro de
 //!    operações;
 //! 4. cria a janela principal com o perfil do WebView dentro dos dados locais e, no Windows,
-//!    com a barra de título própria (`window_chrome`).
+//!    com a barra de título própria (`window_chrome`);
+//! 5. começa a procurar atualizações do Java em segundo plano (ADR-0121), até o app fechar.
 
 mod ai_tools;
 mod bisect_server;
@@ -101,7 +102,15 @@ pub fn run() -> Result<(), tauri::Error> {
             setup(app, dev_root.as_deref())?;
             Ok(())
         })
-        .run(context)
+        .build(context)?
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                state.java_updates.stop();
+            }
+        });
+    Ok(())
 }
 
 /// Pastas, registros, estado e janela.
@@ -155,6 +164,8 @@ fn setup(app: &mut tauri::App, dev_root: Option<&Path>) -> Result<(), Box<dyn st
     #[cfg(debug_assertions)]
     commands::report::grant_e2e_capability(app)?;
     create_main_window(app, webview_dir)?;
+    // Atualizações do Java em segundo plano (ADR-0121).
+    commands::java::start_auto_updates(app.handle());
     Ok(())
 }
 

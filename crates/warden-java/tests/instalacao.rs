@@ -1313,3 +1313,111 @@ async fn cancelar_as_atualizacoes_na_espera_da_trava_vale_na_hora() {
         RuntimeSource::Mojang
     );
 }
+
+/// Um Java 17 instalado e a atualização dele publicada.
+async fn with_outdated_17(server: &MockServer) -> (Env, InstalledRuntime) {
+    publish_latest(server, 17, "17.0.15", "jdk-17.0.15+6").await;
+    let env = env(&base(server), &no_mojang(server));
+    let old = env
+        .runtimes
+        .ensure(req(17), &NoProgress, &CancellationToken::new())
+        .await
+        .unwrap();
+    server.reset().await;
+    publish_latest(server, 17, "17.0.20.1+1", "jdk-17.0.20.1+1").await;
+    (env, old)
+}
+
+/// java-5: entre escolher e segurar o Java, um teste não pode perder a pasta dele.
+#[tokio::test]
+async fn atualizacao_em_segundo_plano_instala_o_novo_e_deixa_o_antigo_para_a_proxima_abertura() {
+    let server = MockServer::start().await;
+    let (env, old) = with_outdated_17(&server).await;
+    let request = JavaChoiceRequest::automatic("1.20.1", LoaderKind::Forge, Some("47.4.0"));
+    let before = env.runtimes.choose(&request).unwrap();
+    assert_eq!(before.runtime.as_ref().unwrap().id, old.id);
+
+    let report = env
+        .runtimes
+        .check_updates_in_background(&CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(report.updated.len(), 1);
+    assert_eq!(report.updated[0].from, old.id);
+    assert!(!report.updated[0].old_removed);
+    assert!(report.removed.is_empty());
+    // Quem já tinha escolhido segue com o antigo; a escolha seguinte já é a do novo.
+    assert!(old.java.is_file(), "o Java escolhido sumiu");
+    let after = env.runtimes.choose(&request).unwrap().runtime.unwrap();
+    assert_eq!(after.version, JavaVersion::new(17, 0, 20, 1, 1));
+
+    env.runtimes.startup_cleanup().unwrap();
+    assert_eq!(env.runtimes.installed().unwrap(), vec![after]);
+}
+
+/// java-5: o teste que precisa baixar um Java não espera o download em segundo plano.
+#[tokio::test]
+async fn atualizacao_em_segundo_plano_cede_a_vez_a_quem_precisa_instalar() {
+    let server = MockServer::start().await;
+    let (env, old) = with_outdated_17(&server).await;
+    server.reset().await;
+    let slow = ResponseTemplate::new(503).set_delay(Duration::from_secs(600));
+    latest_answers(&server, 17, slow).await;
+    publish_latest(&server, 21, "21.0.12.1+1", "jdk-21.0.12.1+1").await;
+    let service = env.runtimes.clone();
+    let background = tokio::spawn(async move {
+        service
+            .check_updates_in_background(&CancellationToken::new())
+            .await
+    });
+    while latest_lookups(&server, 17).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let cancel = CancellationToken::new();
+    // O limite só separa "cedeu" dos 30 s por tentativa do cliente HTTP.
+    let java21 = tokio::time::timeout(
+        Duration::from_secs(20),
+        env.runtimes.ensure(req(21), &NoProgress, &cancel),
+    )
+    .await
+    .expect("o teste esperou a atualização em segundo plano")
+    .unwrap();
+    assert_eq!(java21.version.major, 21);
+    let error = background.await.unwrap().unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert!(old.java.is_file());
+    assert_eq!(env.runtimes.installed().unwrap().len(), 2);
+}
+
+/// java-5: com uma instalação em andamento, a rodada automática nem começa.
+#[tokio::test]
+async fn atualizacao_em_segundo_plano_nao_entra_na_fila_de_uma_instalacao() {
+    let server = MockServer::start().await;
+    let (env, _) = with_outdated_17(&server).await;
+    let slow = ResponseTemplate::new(503).set_delay(Duration::from_secs(600));
+    latest_answers(&server, 21, slow).await;
+    let cancel = CancellationToken::new();
+    let install = tokio::spawn({
+        let (service, cancel) = (env.runtimes.clone(), cancel.clone());
+        async move { service.ensure(req(21), &NoProgress, &cancel).await }
+    });
+    while latest_lookups(&server, 21).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let never = CancellationToken::new();
+    let round = env.runtimes.check_updates_in_background(&never);
+    let error = tokio::time::timeout(Duration::from_secs(20), round)
+        .await
+        .expect("a rodada automática entrou na fila")
+        .unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert_eq!(latest_lookups(&server, 17).await, 0);
+    cancel.cancel();
+    install.await.unwrap().unwrap_err();
+
+    // Com a vez livre, a rodada seguinte acontece.
+    let report = env.runtimes.check_updates_in_background(&never).await;
+    assert_eq!(report.unwrap().updated.len(), 1);
+}
