@@ -984,7 +984,9 @@ fn pending_capture(dirs: &InstanceDirs, session_id: &str) -> Result<Capture, Cap
 /// Configs do pack (que voltam com a próxima cópia) que mudaram na instância: com "Descartar"
 /// ou depois de "Trazer", voltam à versão do pack se ainda forem diferentes dela. A que saiu do
 /// manifesto da instância depois da captura ("Tirar do pack", ADR-0172) fica como está: não há
-/// mais versão do pack para onde voltar, e a da instância é a que resta.
+/// mais versão do pack para onde voltar, e a da instância é a que resta. O mesmo vale para a que
+/// ainda está no manifesto e o pack não copia mais (desmarcada como pessoal na versão 1.1.2, ou
+/// apagada por fora). O que vem de um metafile não está em `layout`.
 fn managed_changes(
     dirs: &InstanceDirs,
     capture: &Capture,
@@ -997,7 +999,11 @@ fn managed_changes(
         .filter(|file| file.managed && file.change != CaptureChange::Added)
         .filter(|file| matches!(file.group, CaptureGroup::PackConfig | CaptureGroup::Options))
         .filter(|file| !layout.preserved.contains(&file.path))
-        .filter(|file| manifest.files.contains_key(&file.path))
+        .filter(|file| {
+            manifest.files.get(&file.path).is_some_and(|entry| {
+                entry.origin != EntryOrigin::Pack || layout.files.contains_key(&file.path)
+            })
+        })
         .map(|file| file.path.clone())
         .collect())
 }

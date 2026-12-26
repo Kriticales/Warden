@@ -2526,3 +2526,41 @@ async fn pack_que_nao_para_de_mudar_para_o_teste_depois_de_3_buscas() {
     assert_eq!(gate.requests().len(), 3, "{}", gate.summary());
     assert!(sessions_of(&state.paths, pack).unwrap().is_empty());
 }
+
+/// pa-28: a config marcada e desmarcada como pessoal na versão 1.1.2 saiu do pack e continua no
+/// manifesto da instância. O primeiro teste depois de atualizar não a apaga.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_desmarcada_na_1_1_2_continua_na_instancia_depois_do_teste() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    let kept: (&str, &[u8]) = ("config/a.toml", b"x = 1");
+    write_pack(&root, &[kept, ("config/create.toml", b"y = 1")], "acentos");
+    let pack = register(&state, &root);
+    let (sink, _) = sink();
+    run_test(&state, pack, TestRequest::default(), sink.clone())
+        .await
+        .unwrap();
+    // O manifesto que a 1.1.2 gravava não tem a conferência.
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    let mut manifest = warden_instance::Manifest::load(&dirs.state_dir).unwrap();
+    manifest.unmarked_checked = false;
+    manifest.save_if_changed(&dirs.state_dir).unwrap();
+    let mut personal =
+        warden_instance::PersonalConfigs::load(&state.paths.personal_dir(pack)).unwrap();
+    personal.mark("config/create.toml").unwrap();
+    personal.store("config/create.toml", b"y = 1").unwrap();
+    personal.unmark("config/create.toml").unwrap();
+    std::fs::remove_file(root.join("config/create.toml")).unwrap();
+    write_pack(&root, &[kept], "acentos");
+
+    run_test(&state, pack, TestRequest::default(), sink)
+        .await
+        .unwrap();
+    let config = dirs.game_dir.join("config/create.toml");
+    assert_eq!(std::fs::read(config).unwrap(), b"y = 1");
+    let manifest = warden_instance::Manifest::load(&dirs.state_dir).unwrap();
+    assert!(!manifest.files.contains_key("config/create.toml"));
+}

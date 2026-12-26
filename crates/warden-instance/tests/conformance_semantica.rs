@@ -31,8 +31,8 @@ use warden_http::{DownloadRequest, ExpectedHash, Url};
 use warden_instance::{
     CopyOutcome, EntryOrigin, Error, FailureReason, FetchedFiles, FileOrigin, InstanceDirs,
     MANIFEST_FILE, Manifest, MaterializeOptions, MissingFiles, ModifiedAction, OnModified,
-    OptionalChoices, OriginSource, Outcome, Report, Sources, accept_manual_file, fetch_missing,
-    materialize, materialize_cached,
+    OptionalChoices, OriginSource, Outcome, PersonalConfigs, Report, Sources, accept_manual_file,
+    fetch_missing, materialize, materialize_cached,
 };
 use warden_packwiz::HashFormat;
 use warden_packwiz::hash::hash_bytes;
@@ -2025,4 +2025,120 @@ async fn cancelar_no_meio_da_copia_deixa_o_manifesto_igual_a_instancia() {
     let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
     assert_eq!(report.unchanged as usize, files.len(), "{report:?}");
     assert!(report.is_complete());
+}
+
+/// O que a versão 1.1.2 deixava ao marcar `path` como pessoal e desmarcar: a cópia guardada saía,
+/// a pasta dela e o `personal.json` ficavam, e o manifesto da instância não mudava.
+fn unmarked_in_1_1_2(personal_dir: &Path, path: &str) -> PersonalConfigs {
+    let mut personal = PersonalConfigs::load(personal_dir).unwrap();
+    personal.mark(path).unwrap();
+    personal.store(path, b"a = 1\n").unwrap();
+    personal.unmark(path).unwrap();
+    personal
+}
+
+/// pa-28: a config desmarcada na 1.1.2 está no manifesto e fora do pack. O primeiro teste a deixa na
+/// instância; o que não tem rastro, e o que sai do pack depois, é apagado como sempre.
+#[tokio::test]
+async fn config_desmarcada_na_1_1_2_fica_no_primeiro_teste() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    let write_pack = |files: &[&str]| {
+        let _ = fs::remove_dir_all(&pack_dir);
+        files
+            .iter()
+            .fold(TestPack::default(), |pack, file| {
+                pack.with_file(file, "a = 1\n")
+            })
+            .write_to(&pack_dir, "http://sem-rede.invalid");
+    };
+    write_pack(&["config/create.toml", "config/outra.toml", "kubejs/velho.js"]);
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    let without = MaterializeOptions::default();
+    materialize_ok(&sources, &pack_dir, &instance, &without).await;
+    // Quem não informa as configs pessoais não gasta a conferência.
+    assert!(
+        !Manifest::load(&instance.state_dir)
+            .unwrap()
+            .unmarked_checked
+    );
+
+    let personal = unmarked_in_1_1_2(&dir.path().join("personal"), "config/create.toml");
+    write_pack(&["config/outra.toml"]);
+    let options = MaterializeOptions {
+        unmarked: Some(personal),
+        ..MaterializeOptions::default()
+    };
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    let game = |path: &str| instance.game_dir.join(path);
+    assert!(game("config/create.toml").is_file(), "{report:?}");
+    assert_eq!(report.kept_unmarked, ["config/create.toml"]);
+    assert!(!game("kubejs/velho.js").exists());
+    assert_eq!(report.removed, 1);
+    let manifest = Manifest::load(&instance.state_dir).unwrap();
+    assert!(manifest.unmarked_checked);
+    assert_eq!(manifest.schema_version, 1);
+    assert_eq!(
+        manifest.files.keys().collect::<Vec<_>>(),
+        ["config/outra.toml"]
+    );
+
+    // Uma vez só: a que sai do pack agora está na mesma pasta e é apagada.
+    write_pack(&[]);
+    let report = materialize_ok(&sources, &pack_dir, &instance, &options).await;
+    assert!(!game("config/outra.toml").exists());
+    assert_eq!((report.removed, report.kept_unmarked), (1, Vec::new()));
+    assert!(game("config/create.toml").is_file());
+}
+
+/// pa-28: a cópia que para e pede revisão de outro arquivo não gasta a conferência, e a config
+/// desmarcada que mudou no teste não entra na pergunta.
+#[tokio::test]
+async fn revisao_pendente_nao_gasta_a_conferencia_da_config_desmarcada() {
+    let dir = temp_dir();
+    let pack_dir = dir.path().join("pack");
+    TestPack::default()
+        .with_file("config/create.toml", "a = 1\n")
+        .with_file("config/outra.toml", "a = 1\n")
+        .write_to(&pack_dir, "http://sem-rede.invalid");
+    let sources = sources(&dir.path().join("cache"), None);
+    let instance = dirs(&dir.path().join("instancia"));
+    materialize_ok(
+        &sources,
+        &pack_dir,
+        &instance,
+        &MaterializeOptions::default(),
+    )
+    .await;
+    let personal = unmarked_in_1_1_2(&dir.path().join("personal"), "config/create.toml");
+    fs::remove_file(pack_dir.join("config/create.toml")).unwrap();
+    TestPack::default()
+        .with_file("config/outra.toml", "a = 20\n")
+        .write_to(&pack_dir, "http://sem-rede.invalid");
+    for path in ["config/create.toml", "config/outra.toml"] {
+        fs::write(instance.game_dir.join(path), "a = 300\n").unwrap();
+    }
+
+    let mut options = MaterializeOptions {
+        unmarked: Some(personal),
+        ..MaterializeOptions::default()
+    };
+    let fetched = FetchedFiles::default();
+    let outcome = copy_cached(&sources, &pack_dir, &instance, &options, &fetched).await;
+    let CopyOutcome::NeedsReview(modified) = outcome else {
+        panic!("devia pedir revisão: {outcome:?}");
+    };
+    let asked: Vec<&str> = modified.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(asked, ["config/outra.toml"]);
+
+    options.on_modified = OnModified::Overwrite;
+    let outcome = copy_cached(&sources, &pack_dir, &instance, &options, &fetched).await;
+    assert!(
+        matches!(&outcome, CopyOutcome::Done(report) if report.kept_unmarked.len() == 1),
+        "{outcome:?}"
+    );
+    let read = |path: &str| fs::read_to_string(instance.game_dir.join(path)).unwrap();
+    assert_eq!(read("config/create.toml"), "a = 300\n");
+    assert_eq!(read("config/outra.toml"), "a = 20\n");
 }

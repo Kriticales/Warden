@@ -1689,3 +1689,41 @@ async fn descartar_fica_com_a_do_pack_no_destino_de_um_alias() {
     assert!(!lab.materialize_needs_review().await);
     assert_eq!(fs::read(lab.game(CREATED)).unwrap(), b"a = 5\n");
 }
+
+/// pa-28: a config saiu do pack sem sair do manifesto (marcada e desmarcada como pessoal na versão
+/// 1.1.2). Não há versão do pack para onde voltar: nem "Descartar" nem "Trazer" outra a apagam.
+#[tokio::test]
+async fn config_que_o_pack_nao_tem_mais_nao_e_apagada_da_instancia() {
+    const GONE: &str = "config/sodium-options.json";
+    const SCRIPT: &str = "kubejs/server_scripts/receitas.js";
+    for take_another in [false, true] {
+        let mut pack = base_pack();
+        let lab = Lab::new(&pack).await;
+        lab.baseline();
+        let played = SODIUM.replace("DEFAULT", "FANCY");
+        lab.play_write(GONE, played.as_bytes());
+        lab.play_write(SCRIPT, b"// mudou\n");
+        lab.capture();
+        pack.files.remove(GONE).unwrap();
+        fs::remove_file(lab.pack.join(GONE)).unwrap();
+        pack.write_to(&lab.pack, "http://127.0.0.1:1");
+        assert!(
+            Manifest::load(&lab.instance.state_dir)
+                .unwrap()
+                .files
+                .contains_key(GONE)
+        );
+
+        let restored = if take_another {
+            let plan = plan_apply(&lab.instance, &lab.pack, &take_all(&lab, &[SCRIPT])).unwrap();
+            lab.write_plan(&pack, &plan);
+            finish_apply(&lab.instance, &lab.pack, "sessao-1", &plan).unwrap()
+        } else {
+            discard(&lab.instance, &lab.pack, "sessao-1").unwrap()
+        };
+        assert!(!restored.contains(&GONE.to_owned()), "{restored:?}");
+        // A outra config do pack segue a regra de sempre.
+        assert_eq!(restored.contains(&SCRIPT.to_owned()), !take_another);
+        assert_eq!(fs::read_to_string(lab.game(GONE)).unwrap(), played);
+    }
+}
