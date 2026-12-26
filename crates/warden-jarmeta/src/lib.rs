@@ -59,3 +59,12 @@ pub use range::{LoaderTolerance, RangeDialect, RangeError, VersionRange};
 pub use read::{read_jar_bytes, read_jar_file};
 pub use version::maven::MavenFlavor;
 pub use version::mod_annotation::{ModAnnotationDependencies, parse_mod_dependencies};
+
+/// Lê um JSON de dentro de um jar com a mesma tolerância dos descritores: BOM, comentários,
+/// vírgula sobrando e quebra de linha dentro de texto. `None` se nem assim for JSON.
+#[must_use]
+pub fn parse_lenient_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    lenient_json::parse(&text::decode(bytes).text)
+        .ok()
+        .map(|parsed| parsed.value)
+}

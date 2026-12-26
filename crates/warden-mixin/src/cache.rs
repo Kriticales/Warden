@@ -24,7 +24,7 @@ use crate::model::{
 };
 
 /// Versão do formato. Mudou o que se lê de um jar (regras de leitura, campos), sobe.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 const MAGIC: &[u8; 5] = b"WXRAY";
 /// Nome da pasta do cache dentro de `cache/`.
 pub const CACHE_DIR_NAME: &str = "xray";
@@ -637,9 +637,12 @@ mod tests {
         #[test]
         fn bytes_quaisquer_nao_derrubam(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
             let _ = decode(&bytes, Loader::Fabric);
-            let mut with_header = b"WXRAY\x01\x00".to_vec();
-            with_header.extend(&bytes);
-            let _ = decode(&with_header, Loader::Fabric);
+            let mut header = Writer::default();
+            header.out.extend_from_slice(MAGIC);
+            header.u32(FORMAT);
+            header.out.push(loader_code(Loader::Fabric));
+            header.out.extend(&bytes);
+            let _ = decode(&header.out, Loader::Fabric);
         }
 
         #[test]

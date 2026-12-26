@@ -21,7 +21,9 @@ use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
 
-use warden_jarmeta::{DependencyKind, DescriptorKind, JarMetadata, Limits, Loader};
+use warden_jarmeta::{
+    DependencyKind, DescriptorKind, JarMetadata, Limits, Loader, parse_lenient_json,
+};
 use zip::ZipArchive;
 
 use crate::class::{ConfigDefaults, parse_mixin_class, string_constants};
@@ -193,15 +195,6 @@ fn read_small<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Small {
     read_entry(zip, name, MAX_ENTRY_BYTES).map_or(Small::TooLarge, Small::Bytes)
 }
 
-/// JSON tolerante: alguns autores deixam quebras de linha cruas dentro de textos.
-fn lenient_json(bytes: &[u8]) -> Option<serde_json::Value> {
-    if let Ok(value) = serde_json::from_slice(bytes) {
-        return Some(value);
-    }
-    let text = String::from_utf8_lossy(bytes).replace(['\n', '\r', '\t'], " ");
-    serde_json::from_str(&text).ok()
-}
-
 /// Ids que não são mods (dependência do jogo, do loader ou do Java).
 fn is_platform(id: &str) -> bool {
     matches!(
@@ -320,7 +313,8 @@ fn scan_one<R: Read + Seek>(
             }
             Small::Bytes(bytes) => bytes,
         };
-        let Some(json) = lenient_json(&bytes) else {
+        // O Mixin lê a config com o `Gson`, que aceita comentários e vírgula sobrando em lista.
+        let Some(json) = parse_lenient_json(&bytes) else {
             scanned.issues.push(issue(IssueKind::InvalidConfig, file));
             continue;
         };
@@ -469,7 +463,7 @@ fn fabric_environments<R: Read + Seek>(zip: &mut ZipArchive<R>) -> BTreeMap<Stri
     let Small::Bytes(bytes) = read_small(zip, "fabric.mod.json") else {
         return out;
     };
-    let Some(json) = lenient_json(&bytes) else {
+    let Some(json) = parse_lenient_json(&bytes) else {
         return out;
     };
     if let Some(list) = json.get("mixins").and_then(serde_json::Value::as_array) {

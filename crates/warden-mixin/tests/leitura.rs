@@ -442,3 +442,39 @@ fn le_do_disco_igual_a_memoria() {
         IssueKind::UnreadableJar
     );
 }
+
+/// Um mod Fabric com a config dada (texto cru) e as classes.
+fn jar_with_config(config: impl AsRef<[u8]>, classes: &[MixinClass]) -> Vec<u8> {
+    let mut jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("a", "1", &["a.mixins.json"], &[], &[]),
+        )
+        .file("a.mixins.json", config);
+    for class in classes {
+        jar = jar.class(class);
+    }
+    jar.build()
+}
+
+#[test]
+fn config_que_o_gson_aceita_e_lida() {
+    // O Mixin lê a config com o `Gson`, que aceita comentários e vírgula sobrando em lista. O caso
+    // real é o Carry On (NeoForge 1.21.1), com a linha do refmap comentada.
+    let config = r#"{
+  "required": true,
+  "package": "x.a", // pacote
+  //"refmap": "a.refmap.json",
+  /* as classes */
+  "mixins": ["A",],
+  "client": []
+}"#;
+    let with_bom = [b"\xEF\xBB\xBF".as_slice(), config.as_bytes()].concat();
+    for text in [config.as_bytes(), &with_bom] {
+        let scanned = scan(&jar_with_config(text, &[class("x/a/A")]), Loader::Fabric);
+        let module = &scanned.mods[0];
+        assert!(module.issues.is_empty(), "{:?}", module.issues);
+        assert_eq!(module.configs, vec!["a.mixins.json"]);
+        assert_eq!(module.classes.len(), 1);
+    }
+}
