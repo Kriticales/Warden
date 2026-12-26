@@ -194,6 +194,17 @@ pub enum Error {
         #[source]
         source: rusqlite::Error,
     },
+    /// Um arquivo do cache de downloads não serve para a cópia: foi baixado, mas estragou ou
+    /// sumiu. A tentativa seguinte o baixa de novo. Na materialização, vira uma falha do item.
+    #[error(
+        "o arquivo do cache de downloads {problem} ({expected}); tente de novo para baixá-lo outra vez"
+    )]
+    CachedFileUnusable {
+        /// O que houve com ele.
+        problem: &'static str,
+        /// Hash esperado (`formato:valor`).
+        expected: String,
+    },
     /// Falha no download de um arquivo para o cache (fora da materialização).
     #[error(transparent)]
     Http(#[from] warden_http::Error),
@@ -266,7 +277,9 @@ impl DomainError for Error {
             Self::Incomplete { items } if only_removals(items) => {
                 InstanceErrorCode::FilesNotRemoved
             }
-            Self::Incomplete { .. } => InstanceErrorCode::SyncIncomplete,
+            Self::Incomplete { .. } | Self::CachedFileUnusable { .. } => {
+                InstanceErrorCode::SyncIncomplete
+            }
             Self::ManualFileMismatch { .. } => InstanceErrorCode::ManualFileMismatch,
             Self::Cache { .. } => InstanceErrorCode::CacheUnavailable,
             Self::InstallerUnavailable { .. } => InstanceErrorCode::InstallerUnavailable,
@@ -332,6 +345,7 @@ impl DomainError for Error {
             Self::Http(error) => error.retryable(),
             Self::InstallerUnavailable { source, .. } => source.retryable(),
             Self::Core(error) => error.retryable(),
+            Self::CachedFileUnusable { .. } => true,
             Self::Incomplete { items } => {
                 !items.is_empty() && items.iter().all(|item| item.reason.retryable())
             }
