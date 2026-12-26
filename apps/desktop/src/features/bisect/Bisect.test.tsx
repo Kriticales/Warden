@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BisectRequest, BisectView, OperationEvent } from '../../lib/ipc/bindings';
 import { queryKeys } from '../../lib/ipc/keys';
 import { axePage } from '../../test/axe';
-import { deferred, type Handler } from '../../test/backend';
+import { deferred, ipcError, type Handler } from '../../test/backend';
+import { makeAppError } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { crashesKeys } from '../diagnostics/crashes/api';
 import { makeCrashList, makeGroup } from '../diagnostics/crashes/crashes.fixtures';
@@ -739,5 +740,46 @@ describe('entradas pelo travamento', () => {
       }),
     ).toBeDefined();
     expect(screen.getByRole('button', { name: 'Encontrar o mod culpado…' })).toBeDefined();
+  });
+});
+
+describe('busca guardada que não deu para ler', () => {
+  const unreadable = () =>
+    ipcError(
+      makeAppError(
+        { domain: 'bisect', code: 'STATE_UNREADABLE' },
+        { params: { path: 'bisect.json' } },
+      ),
+    );
+
+  it('explica e oferece começar uma busca nova ali mesmo', async () => {
+    const { backend, url } = setup({
+      bisect_get: unreadable,
+      bisect_start: () => deferred<BisectView>().promise,
+    });
+    renderApp(`${url}/teste?modo=busca`);
+    expect(
+      await screen.findByText(
+        'Não foi possível ler a busca do culpado guardada (bisect.json). Comece uma busca nova.',
+        undefined,
+        { timeout: 10_000 },
+      ),
+    ).toBeDefined();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Encontrar o mod culpado…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Encontrar o mod culpado' });
+    await within(dialog).findByText('11 a 19 rodadas · cerca de 15 a 26 minutos');
+    await user.click(within(dialog).getByRole('button', { name: 'Começar a busca' }));
+    await waitFor(() => {
+      expect(backend.callsOf('bisect_start')).toHaveLength(1);
+    });
+  });
+
+  it('com a busca nova já começando, mostra o preparo e não o erro da antiga', async () => {
+    const { row, url } = setup({ bisect_get: unreadable });
+    useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    expect(await screen.findByText('Preparando a busca do culpado')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Encontrar o mod culpado…' })).toBeNull();
   });
 });

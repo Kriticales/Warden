@@ -2,14 +2,15 @@
 //! 10) e os resultados terminados (`state/bisect-results/<id>.json`), que Problemas →
 //! Travamentos liga ao travamento de origem.
 //!
-//! Gravado depois de **cada** rodada (num temporário ao lado, trocado de uma vez): pausar e
-//! reabrir o app continua da rodada seguinte.
+//! Gravado depois de **cada** rodada com [`atomic_write`] (que espera o antivírus soltar o arquivo
+//! e resiste à queda de energia): pausar e reabrir o app continua da rodada seguinte.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use warden_core::{CoreError, atomic_write};
 
 use crate::error::{BisectError, Result};
 use crate::judge::{Symptom, Target};
@@ -155,9 +156,10 @@ fn write(path: &Path, state: &BisectState) -> Result<()> {
     }
     let text = serde_json::to_string_pretty(state)
         .map_err(|error| BisectError::Internal(error.to_string()))?;
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, text).map_err(|error| BisectError::io(&temp, error))?;
-    fs::rename(&temp, path).map_err(|error| BisectError::io(path, error))
+    atomic_write(path, text.as_bytes()).map_err(|error| match error {
+        CoreError::Io { source, .. } => BisectError::io(path, source),
+        other => BisectError::Internal(other.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -206,7 +208,7 @@ mod tests {
             Some(current.clone())
         );
         assert!(results(dir.path()).unwrap().is_empty());
-        assert!(!dir.path().join("bisect.json.tmp").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
         current.search.cancel();
         current.save(dir.path()).unwrap();

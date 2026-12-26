@@ -44,14 +44,30 @@ export function BisectPage({ packId }: { packId: PackId }) {
   useRefreshOnGameState(packId);
   const [dialog, setDialog] = useState(false);
   const game = useGame();
+  // O arquivo da busca guardada estragou: só uma busca nova resolve, e ela o substitui.
+  const unreadable = bisect.isError && isStateUnreadable(bisect.error);
   // A busca nova começou e ainda não gravou o estado (copiando o pack, lendo os mods): nem a
-  // tela vazia nem o resultado de uma busca terminada antes desta começar.
+  // tela vazia, nem o resultado de uma busca terminada antes desta começar, nem o erro da
+  // guardada que não deu para ler.
   const starting =
     game?.packId === packId &&
     game.state === 'bisecting' &&
-    bisect.isSuccess &&
-    (!bisect.data ||
-      (bisect.data.status === 'finished' && (bisect.data.finishedAtMs ?? 0) < game.startedAtMs));
+    (unreadable ||
+      (bisect.isSuccess &&
+        (!bisect.data ||
+          (bisect.data.status === 'finished' &&
+            (bisect.data.finishedAtMs ?? 0) < game.startedAtMs))));
+  const find = (
+    <Button
+      variant="primary"
+      icon={Target}
+      onClick={() => {
+        setDialog(true);
+      }}
+    >
+      {t('tela.encontrar')}
+    </Button>
+  );
 
   let body;
   if (starting) {
@@ -66,26 +82,12 @@ export function BisectPage({ packId }: { packId: PackId }) {
   } else if (bisect.isPending) {
     body = <LoadingState label={t('tela.carregando')} />;
   } else if (bisect.isError) {
-    body = <ErrorPanel error={bisect.error} />;
+    body = <ErrorPanel error={bisect.error} actions={unreadable ? find : undefined} />;
   } else if (!bisect.data) {
     body = (
       <>
         <PageHead title={t('tela.titulo')} sans />
-        <EmptyState
-          title={t('tela.vazioTitulo')}
-          text={t('tela.vazioTexto')}
-          actions={
-            <Button
-              variant="primary"
-              icon={Target}
-              onClick={() => {
-                setDialog(true);
-              }}
-            >
-              {t('tela.encontrar')}
-            </Button>
-          }
-        />
+        <EmptyState title={t('tela.vazioTitulo')} text={t('tela.vazioTexto')} actions={find} />
       </>
     );
   } else if (bisect.data.status === 'finished') {
@@ -107,6 +109,11 @@ export function BisectPage({ packId }: { packId: PackId }) {
       <BisectDialog packId={packId} open={dialog} onOpenChange={setDialog} />
     </div>
   );
+}
+
+function isStateUnreadable(error: unknown): boolean {
+  const { code } = toAppError(error);
+  return code.domain === 'bisect' && code.code === 'STATE_UNREADABLE';
 }
 
 /** Quando a busca começa ou termina noutro lugar (outra janela do app), a tela acompanha. */

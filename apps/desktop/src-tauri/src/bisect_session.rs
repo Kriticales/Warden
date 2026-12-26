@@ -1105,6 +1105,28 @@ struct BaseRead {
     tools: Vec<String>,
 }
 
+/// O que o [`Runner`] vai rodar.
+enum Work {
+    /// Uma busca nova.
+    New(BisectRequest),
+    /// A guardada, já pronta para seguir.
+    Continued(Box<BisectState>),
+}
+
+/// A busca guardada que "Continuar a busca" ou (`without`) "Continuar a busca sem" retoma.
+fn continued(state_dir: &Path, without: bool) -> Result<BisectState, BisectError> {
+    let mut saved = BisectState::load(state_dir)?.ok_or(BisectError::NotFound)?;
+    if without {
+        if !saved.search.continue_without() {
+            return Err(BisectError::NotResumable);
+        }
+        saved.finished_at_ms = None;
+    } else if saved.search.outcome().is_some() {
+        return Err(BisectError::NotResumable);
+    }
+    Ok(saved)
+}
+
 struct Runner<'a> {
     state: &'a AppState,
     pack_id: PackId,
@@ -1124,18 +1146,14 @@ impl Runner<'_> {
                 .read_cancellable(self.pack_id, self.handle)
                 .await?,
         );
-        let state_dir = self.dirs.state_dir.clone();
-        let saved =
-            blocking(move || BisectState::load(&state_dir).map_err(|error| domain(&error))).await?;
+        let work = self.work(mode).await?;
         self.handle.stage(STAGE_PREPARE, STAGE_PREPARE_LABEL);
-        let server = match &mode {
-            RunMode::Start(request) => request.server,
-            RunMode::Resume | RunMode::ContinueWithout => saved
-                .as_ref()
-                .is_some_and(|saved| saved.goal == Goal::Server),
+        let server = match &work {
+            Work::New(request) => request.server,
+            Work::Continued(saved) => saved.goal == Goal::Server,
         };
         if server
-            && matches!(mode, RunMode::Start(_))
+            && matches!(work, Work::New(_))
             && crate::server_session::eula_accepted_at(self.state).is_none()
         {
             // O servidor só abre com a EULA: antes de copiar qualquer coisa.
@@ -1147,27 +1165,13 @@ impl Runner<'_> {
         let root = info.root.clone();
         let base_dir = &self.dirs.base.game_dir;
         let input = graph_input(self.state, self.pack_id, &root, base_dir, graph).await?;
-        let new_search = matches!(mode, RunMode::Start(_));
-        let mut saved = match mode {
-            RunMode::Start(request) => {
+        let new_search = matches!(work, Work::New(_));
+        let mut saved = match work {
+            Work::New(request) => {
                 let facts = PackFacts::of(&info.requirement);
                 self.new_state(facts, &tools, &input, request)?
             }
-            RunMode::Resume => {
-                let saved = saved.ok_or_else(|| domain(&BisectError::NotFound))?;
-                if saved.search.outcome().is_some() {
-                    return Err(domain(&BisectError::NotResumable));
-                }
-                saved
-            }
-            RunMode::ContinueWithout => {
-                let mut saved = saved.ok_or_else(|| domain(&BisectError::NotFound))?;
-                if !saved.search.continue_without() {
-                    return Err(domain(&BisectError::NotResumable));
-                }
-                saved.finished_at_ms = None;
-                saved
-            }
+            Work::Continued(saved) => *saved,
         };
         saved.paused = false;
         self.take_over(&saved, new_search).await?;
@@ -1216,6 +1220,26 @@ impl Runner<'_> {
             .await?;
         self.finish(&mut saved).await?;
         Ok(view_of(&saved, None))
+    }
+
+    /// O que o pedido começa ou continua. O que não dá para continuar é recusado aqui, antes de
+    /// copiar o pack. A busca nova nem lê a guardada, que ela substitui: estragada, a guardada
+    /// não pode impedir a saída que a própria mensagem dela oferece.
+    ///
+    /// Erros: `bisect.NOT_FOUND`, `bisect.NOT_RESUMABLE`, `bisect.STATE_UNREADABLE`.
+    async fn work(&self, mode: RunMode) -> Result<Work, AppError> {
+        let without = match mode {
+            RunMode::Start(request) => return Ok(Work::New(request)),
+            RunMode::Resume => false,
+            RunMode::ContinueWithout => true,
+        };
+        let state_dir = self.dirs.state_dir.clone();
+        blocking(move || {
+            continued(&state_dir, without)
+                .map(|saved| Work::Continued(Box::new(saved)))
+                .map_err(|error| domain(&error))
+        })
+        .await
     }
 
     /// O mundo de teste modelo (gerado agora, se ainda não existe para esta versão), com a
