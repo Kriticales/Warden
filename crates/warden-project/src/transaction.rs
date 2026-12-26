@@ -769,4 +769,25 @@ mod tests {
         assert_eq!(temporaries(root), kept, "a limpeza apagou a única cópia");
         assert!(has_bytes(&root.join(&kept[0]), &bytes));
     }
+
+    #[tokio::test]
+    async fn cancelar_com_arquivo_que_nao_voltou_sai_como_erro_com_o_caminho() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let cli = packwiz_at(std::env::current_exe().unwrap(), root);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let tx = change_a_txt(root);
+        // Duas gravações e duas restaurações de três arquivos, mais o arquivo de opções do
+        // packwiz, criado no primeiro `refresh`: a última é a volta do `a.txt`.
+        let _armed = fault::arm_after("atomic_write.before_write", 8);
+        let error = tx.commit(&cli, &cancel).await.unwrap_err();
+        assert_eq!(fault::hits("atomic_write.before_write"), 9);
+        assert_eq!(error.code(), DomainCode::Domain(Code::Internal));
+        let detail = error.detail().unwrap();
+        assert!(
+            detail.starts_with("não foi possível desfazer: a.txt\n"),
+            "{detail}"
+        );
+    }
 }
