@@ -36,6 +36,11 @@ pub const BASE_URL_ENV: &str = "WARDEN_API_BASE_MODRINTH";
 /// IDs por requisição em `/projects?ids=` e `/versions?ids=` (a URL fica com menos de 2 KB).
 pub const ID_BATCH: usize = 100;
 
+/// IDs por requisição em [`ModrinthClient::projects_now`]: a meta da manutenção é no máximo três
+/// consultas para 300 mods (SPEC §8), e com 150 (URL de uns 2,6 KB, aceita pela API) os projetos
+/// cabem em duas.
+const PROJECTS_NOW_BATCH: usize = 150;
+
 /// Hashes por requisição em `/version_files` e `/version_files/update`. A API não documenta
 /// limite; 1000 cobre um pack grande numa requisição só.
 pub const HASH_BATCH: usize = 1000;
@@ -277,6 +282,20 @@ impl ModrinthClient {
             );
         }
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    }
+
+    /// Como [`Self::projects`], mas sempre pela rede, sem a cópia de 24 h nem a vencida: quem
+    /// pergunta precisa saber se a API respondeu agora (manutenção dos mods, ADR-0042). Os IDs
+    /// que a API omitiu ficam fora do mapa.
+    pub async fn projects_now(&self, ids: &[String]) -> Result<HashMap<String, Project>> {
+        if !ids.is_empty() {
+            lock_watch::waiting(Wait::Network, "modrinth.projects");
+        }
+        let mut found = HashMap::new();
+        for batch in unique(ids).chunks(PROJECTS_NOW_BATCH) {
+            found.extend(self.fetch_projects(batch, None).await?);
+        }
+        Ok(found)
     }
 
     /// Pede um lote de projetos e guarda a resposta: cada ID pedido com o seu projeto, sem os
