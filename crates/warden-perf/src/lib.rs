@@ -11,12 +11,12 @@
 //! - [`heavier`]: o critério de "versão mais pesada" da T33, pelas medianas;
 //! - [`SessionPerf`]: o que cada sessão de teste grava no `session.json` (campo `perf`).
 //!
-//! O resto (tempo por mod, spark, histórico entre versões) vem das tarefas que o
-//! `docs/ROADMAP.md` atribui a esta crate.
+//! O histórico por versão salva fica em [`history`] (SPEC T33).
 
 mod error;
 pub mod findings;
 pub mod heavier;
+pub mod history;
 pub mod hsperf;
 pub mod load_time;
 pub mod mod_timing;
