@@ -16,7 +16,7 @@
 //! Nada aqui bloqueia o teste: a interface diz "alteram o mesmo ponto do jogo", nunca "são
 //! incompatíveis". Entrada não confiável: jar malformado ou ofuscado vira um problema de
 //! leitura daquele jar, nunca um erro do pack inteiro nem um pânico. O leitor de classes desce por
-//! recursão, então `warden_jarmeta::class_may_overflow` confere o aninhamento antes.
+//! recursão, então `depth` confere o aninhamento antes.
 //!
 //! ```no_run
 //! use std::path::PathBuf;
@@ -34,6 +34,7 @@
 
 pub mod cache;
 mod class;
+mod depth;
 mod error;
 pub mod model;
 pub mod options;

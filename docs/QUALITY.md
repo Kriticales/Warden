@@ -118,7 +118,7 @@ missing_errors_doc = "allow"
 | Desempenho | `crates/*/benches/`, `apps/desktop/e2e/perf/` | `criterion`, medições E2E | marcos e tarefa A-04 |
 | Servidor local real (D4) | `crates/warden-server/tests/server_*.rs` | instaladores oficiais + Java, marcados `#[ignore = "servidor"]` | sob demanda e antes do marco M4 |
 | IA com servidor simulado (D4) | `crates/warden-ai/tests/` | servidor que imita o Gemini, inclusive a recusa de histórico com *thought signatures* alteradas, e o GitHub | toda mudança; chave real só no teste de rede |
-| Segurança dos mods (1.2) | `crates/warden-security/tests/` | jars **sintéticos** montados na memória (um por alternativa de cada regra da lista de sinais, mais jars limpos; `cargo xtask fixtures-security` os grava em `target/`) e jars reais do corpus da P1-06 para falso positivo (rede); respostas reais gravadas do Modrinth e da CurseForge | toda mudança; `cargo xtask check-signatures` na CI |
+| Segurança dos mods (1.2) | `crates/warden-security/tests/` | jars **sintéticos** montados na memória (um por alternativa de cada regra da lista de sinais, mais jars limpos; `cargo xtask fixtures-security` os grava em `target/`), os valores de cada sinal copiados de novo da fonte, com casos quase iguais (`casos.rs`), jars que o Java aceita feitos para enganar ou travar a leitura (`hostil.rs`) e jars reais do corpus da P1-06 para falso positivo (rede); respostas reais gravadas do Modrinth e da CurseForge | toda mudança; `cargo xtask check-signatures` na CI |
 | Logs de jogadores (1.2) | `crates/warden-diagnostics/tests/corpus-player/` | logs reais públicos, já redigidos, com a origem (URL da issue) anotada, por formato (Forge 1.7.10, 1.12.2 e moderno, NeoForge, Fabric, Prism, `packwiz.json`) | toda mudança |
 
 Regras:

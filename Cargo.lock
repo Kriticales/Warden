@@ -7207,7 +7207,7 @@ name = "warden-security"
 version = "1.1.4"
 dependencies = [
  "base64 0.23.1",
- "cafebabe",
+ "flate2",
  "proptest",
  "regex",
  "serde",

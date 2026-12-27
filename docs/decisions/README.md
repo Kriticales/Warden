@@ -104,6 +104,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0201](0201-menu-do-pack-sempre-aberto-e-loja-de-mods.md) | Menu do pack sempre aberto e a entrada "Loja de mods" (muda a N6 da 0036 e o menu recolhido da 0160) | dono |
 | [0202](0202-localizar-pasta-sem-identificador.md) | "Localizar…" aceita pelo nome a pasta sem identificador, e a cópia aberta só para leitura pelo identificador do original (`folderId`) | técnica |
 | [0300](0300-formato-e-limites-da-lista-de-sinais.md) | Formato da lista de sinais, leitura das classes com o `cafebabe` protegido, os dois níveis sempre guardados e jars sintéticos fora do repositório | técnica |
+| [0301](0301-ler-o-jar-como-o-java-le.md) | Ler o jar como o Java lê: leitores próprios do zip e das instruções, orçamento de trabalho por jar e leitura incompleta separada de "nada encontrado" (substitui parte da 0300) | técnica |
 
 A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.
 

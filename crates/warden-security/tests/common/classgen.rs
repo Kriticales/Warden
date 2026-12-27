@@ -22,11 +22,23 @@ impl Pool {
     }
 
     fn utf8(&mut self, text: &str) -> u16 {
+        self.raw_utf8(text.as_bytes())
+    }
+
+    fn raw_utf8(&mut self, text: &[u8]) -> u16 {
         let length = u16::try_from(text.len()).expect("texto curto");
         let mut entry = vec![1];
         entry.extend(length.to_be_bytes());
-        entry.extend(text.as_bytes());
+        entry.extend(text);
         self.push(entry)
+    }
+
+    /// Acrescenta a entrada mesmo que já exista uma igual.
+    fn force(&mut self, tag: &[u8], indexes: &[u16]) {
+        self.count += 1;
+        self.bytes.extend(tag);
+        let indexes = indexes.iter().flat_map(|index| index.to_be_bytes());
+        self.bytes.extend(indexes);
     }
 
     fn pair(&mut self, tag: u8, indexes: &[u16]) -> u16 {
@@ -54,11 +66,23 @@ impl Pool {
     }
 }
 
+/// Um atributo: nome e conteúdo.
+type Attribute = (String, Vec<u8>);
+
+struct Method {
+    name: String,
+    /// Vêm antes do `Code`.
+    attributes: Vec<Attribute>,
+    code: Vec<u8>,
+}
+
 /// Uma classe com métodos estáticos, montados um depois do outro.
 pub struct ClassGen {
     name: String,
+    /// Menor e maior, como no arquivo.
+    version: (u16, u16),
     pool: Pool,
-    methods: Vec<(String, Vec<u8>)>,
+    methods: Vec<Method>,
 }
 
 impl ClassGen {
@@ -66,19 +90,72 @@ impl ClassGen {
     pub fn new(name: &str) -> Self {
         Self {
             name: name.to_owned(),
+            version: (0, 52),
             pool: Pool::default(),
             methods: Vec::new(),
         }
     }
 
-    /// Começa um método; as instruções seguintes são dele.
-    pub fn method(mut self, name: &str) -> Self {
-        self.methods.push((name.to_owned(), Vec::new()));
+    pub fn version(mut self, major: u16, minor: u16) -> Self {
+        self.version = (minor, major);
         self
     }
 
+    /// Começa um método; as instruções seguintes são dele.
+    pub fn method(mut self, name: &str) -> Self {
+        self.methods.push(Method {
+            name: name.to_owned(),
+            attributes: Vec::new(),
+            code: Vec::new(),
+        });
+        self
+    }
+
+    /// Põe um atributo no método aberto, antes das instruções.
+    pub fn attribute(mut self, name: &str, body: &[u8]) -> Self {
+        let method = self.methods.last_mut().expect("um método aberto");
+        method.attributes.push((name.to_owned(), body.to_vec()));
+        self
+    }
+
+    /// Acrescenta textos que o código não usa.
+    pub fn unused_texts(mut self, texts: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        for text in texts {
+            self.pool.raw_utf8(&text);
+        }
+        self
+    }
+
+    /// Acrescenta `count` constantes de texto, todas com o mesmo conteúdo.
+    pub fn same_text(mut self, text: &str, count: usize) -> Self {
+        let text = self.pool.utf8(text);
+        for _ in 0..count {
+            self.pool.force(&[8], &[text]);
+        }
+        self
+    }
+
+    /// Acrescenta `count` citações do mesmo método.
+    pub fn same_call(mut self, owner: &str, name: &str, count: usize) -> Self {
+        let owner = self.pool.class(owner);
+        let name = self.pool.utf8(name);
+        let descriptor = self.pool.utf8("()V");
+        let signature = self.pool.pair(12, &[name, descriptor]);
+        for _ in 0..count {
+            self.pool.force(&[10], &[owner, signature]);
+        }
+        self
+    }
+
+    /// Empilha um texto com os bytes dados, que podem não ser UTF-8 comum.
+    pub fn raw_text(mut self, text: &[u8]) -> Self {
+        let text = self.pool.raw_utf8(text);
+        let index = self.pool.pair(8, &[text]);
+        self.with_index(0x13, index)
+    }
+
     fn code(&mut self) -> &mut Vec<u8> {
-        &mut self.methods.last_mut().expect("um método aberto").1
+        &mut self.methods.last_mut().expect("um método aberto").code
     }
 
     pub fn raw(mut self, bytes: &[u8]) -> Self {
@@ -164,22 +241,48 @@ impl ClassGen {
         let code_name = self.pool.utf8("Code");
         let descriptor = self.pool.utf8("()V");
         let count = u16::try_from(self.methods.len()).expect("poucos métodos");
+        // Antes da versão 45.3, a pilha e as variáveis tinham 1 byte, e o tamanho do código, 2.
+        let old_layout = self.version.1 == 45 && self.version.0 < 3;
         let mut methods = Vec::new();
-        for (name, mut code) in std::mem::take(&mut self.methods) {
+        for method in std::mem::take(&mut self.methods) {
+            let mut code = method.code;
             code.push(0xB1); // return
-            let name = self.pool.utf8(&name);
-            for value in [0x0009, name, descriptor, 1, code_name] {
+            let mut body = Vec::new();
+            if old_layout {
+                body.extend([16, 8]);
+                let length = u16::try_from(code.len()).expect("método curto");
+                body.extend(length.to_be_bytes());
+            } else {
+                body.extend(16u16.to_be_bytes()); // pilha
+                body.extend(8u16.to_be_bytes()); // variáveis
+                let length = u32::try_from(code.len()).expect("método curto");
+                body.extend(length.to_be_bytes());
+            }
+            body.extend(code);
+            body.extend([0; 4]); // sem exceções nem atributos
+            let mut attributes: Vec<(u16, Vec<u8>)> = Vec::new();
+            for (name, content) in method.attributes {
+                attributes.push((self.pool.utf8(&name), content));
+            }
+            // Um `Code` montado pelo teste entra no lugar do comum.
+            if attributes.iter().all(|(name, _)| *name != code_name) {
+                attributes.push((code_name, body));
+            }
+            let name = self.pool.utf8(&method.name);
+            let attribute_count = u16::try_from(attributes.len()).expect("poucos atributos");
+            for value in [0x0009, name, descriptor, attribute_count] {
                 methods.extend(value.to_be_bytes());
             }
-            let length = u32::try_from(code.len()).expect("método curto");
-            methods.extend((length + 12).to_be_bytes());
-            methods.extend(16u16.to_be_bytes()); // pilha
-            methods.extend(8u16.to_be_bytes()); // variáveis
-            methods.extend(length.to_be_bytes());
-            methods.extend(code);
-            methods.extend([0; 4]); // sem exceções nem atributos
+            for (name, body) in attributes {
+                methods.extend(name.to_be_bytes());
+                let length = u32::try_from(body.len()).expect("atributo curto");
+                methods.extend(length.to_be_bytes());
+                methods.extend(body);
+            }
         }
-        let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 52];
+        let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE];
+        out.extend(self.version.0.to_be_bytes());
+        out.extend(self.version.1.to_be_bytes());
         out.extend((self.pool.count + 1).to_be_bytes());
         out.extend(&self.pool.bytes);
         for value in [0x0021, this, parent, 0, 0, count] {

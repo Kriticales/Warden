@@ -223,7 +223,7 @@ fn rede_corpus_sem_sinal_conhecido() {
                 continue;
             }
         };
-        for finding in &report.findings {
+        for finding in report.all_findings() {
             let line = format!(
                 "{}!/{} {}.{} [{}]: {}",
                 jar.item,
@@ -239,7 +239,7 @@ fn rede_corpus_sem_sinal_conhecido() {
                 attention.entry(&finding.rule).or_default().push(line);
             }
         }
-        let of_jar = report.issues.iter();
+        let of_jar = report.reading.issues().iter();
         issues.extend(of_jar.map(|issue| format!("{}: {issue:?}", jar.item)));
     }
     let summary = json!({

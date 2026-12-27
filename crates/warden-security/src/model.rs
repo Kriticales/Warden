@@ -51,8 +51,8 @@ pub struct Finding {
     pub hidden: bool,
 }
 
-/// O que não deu para ler num jar. Não diz nada sobre ele ser malicioso, só que a leitura não foi
-/// completa.
+/// O que não deu para ler num jar. Sozinho não quer dizer que ele seja malicioso, mas quer dizer que
+/// a leitura não foi completa.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanIssue {
@@ -70,9 +70,9 @@ pub struct ScanIssue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IssueKind {
-    /// Classe malformada: só o que dá para ver sem as instruções foi conferido, ou nem isso.
+    /// Classe malformada, no todo ou em algum método. O que deu para ler foi conferido.
     UnreadableClass,
-    /// Arquivo que o zip não deixa abrir (compressão desconhecida, marcado como cifrado...).
+    /// Arquivo que não abre, ou não até o fim (compressão desconhecida ou quebrada, jar cortado...).
     UnreadableFile,
     /// Jar embutido ilegível.
     UnreadableJar,
@@ -82,6 +82,68 @@ pub enum IssueKind {
     SizeLimit,
     /// A leitura parou no limite de arquivos.
     EntryLimit,
+    /// A leitura parou no limite de trabalho: o jar dá trabalho demais para o tamanho dele.
+    WorkLimit,
+}
+
+/// Se o jar foi lido até o fim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Reading {
+    /// Tudo o que podia ser código foi lido.
+    Complete,
+    /// Ficou parte sem ler: não ter achado nada não quer dizer que não há nada.
+    Partial {
+        /// O que não deu para ler. Nunca vazio.
+        issues: Vec<ScanIssue>,
+        /// Quantos outros problemas ficaram fora da lista.
+        more: u32,
+    },
+}
+
+impl Reading {
+    pub(crate) fn new(issues: Vec<ScanIssue>, more: u32) -> Self {
+        if issues.is_empty() {
+            Self::Complete
+        } else {
+            Self::Partial { issues, more }
+        }
+    }
+
+    /// Os problemas; vazio só na leitura completa.
+    #[must_use]
+    pub fn issues(&self) -> &[ScanIssue] {
+        match self {
+            Self::Complete => &[],
+            Self::Partial { issues, .. } => issues,
+        }
+    }
+}
+
+/// O que dizer de um jar. São casos separados para "não achei nada" e "não consegui olhar tudo"
+/// nunca se confundirem: uma leitura incompleta nunca é [`Self::NothingFound`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Outcome {
+    /// O jar foi lido até o fim e nada da lista apareceu.
+    NothingFound,
+    /// Nada apareceu no que deu para ler, mas ficou parte sem ler.
+    NotFullyRead,
+    /// Algo da lista apareceu.
+    Found {
+        /// O que apareceu, os sinais conhecidos primeiro.
+        findings: Vec<Finding>,
+        /// O jar foi lido até o fim. Se não, pode haver mais.
+        fully_read: bool,
+    },
 }
 
 /// Hashes do arquivo, já calculados para a conferência com as plataformas.
@@ -99,6 +161,8 @@ pub struct JarHashes {
 }
 
 /// Resultado da leitura de um jar e dos embutidos nele. Só depende dos bytes do jar e da lista.
+///
+/// Para decidir o que mostrar, use [`Self::outcome`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JarReport {
@@ -106,29 +170,55 @@ pub struct JarReport {
     pub list_version: String,
     /// Hashes do jar de cima.
     pub hashes: JarHashes,
-    /// Tudo o que foi visto, dos dois níveis, os sinais conhecidos primeiro. Para mostrar, use
-    /// [`Self::findings_for`].
-    pub findings: Vec<Finding>,
+    /// Se o jar foi lido até o fim, e o que faltou.
+    pub reading: Reading,
+    /// Não é público de propósito: uma lista vazia parece "nada encontrado", o que só é verdade numa
+    /// leitura completa.
+    findings: Vec<Finding>,
     /// Quantos achados ficaram de fora por repetirem demais a mesma regra.
     pub omitted: u32,
-    /// O que não deu para ler.
-    pub issues: Vec<ScanIssue>,
 }
 
 impl JarReport {
-    /// Os achados que valem para um jar desta origem: num arquivo oficial, só os sinais
-    /// conhecidos (ADR-0040: mods legítimos fazem o que os pontos de atenção descrevem).
-    pub fn findings_for(&self, origin: Origin) -> impl Iterator<Item = &Finding> {
-        self.findings.iter().filter(move |finding| {
-            finding.level == Level::KnownSignal || origin == Origin::Unofficial
-        })
+    pub(crate) fn new(
+        list_version: String,
+        hashes: JarHashes,
+        reading: Reading,
+        findings: Vec<Finding>,
+        omitted: u32,
+    ) -> Self {
+        Self {
+            list_version,
+            hashes,
+            reading,
+            findings,
+            omitted,
+        }
     }
 
-    /// Há algum sinal de programa malicioso conhecido.
+    /// O que vale para um jar desta origem: num arquivo oficial, só os sinais conhecidos (ADR-0040:
+    /// mods legítimos fazem o que os pontos de atenção descrevem).
     #[must_use]
-    pub fn has_known_signal(&self) -> bool {
-        self.findings
-            .iter()
-            .any(|finding| finding.level == Level::KnownSignal)
+    pub fn outcome(&self, origin: Origin) -> Outcome {
+        let counts = |finding: &&Finding| {
+            finding.level == Level::KnownSignal || origin == Origin::Unofficial
+        };
+        let findings: Vec<Finding> = self.findings.iter().filter(counts).cloned().collect();
+        let fully_read = self.reading == Reading::Complete;
+        match (findings.is_empty(), fully_read) {
+            (false, _) => Outcome::Found {
+                findings,
+                fully_read,
+            },
+            (true, true) => Outcome::NothingFound,
+            (true, false) => Outcome::NotFullyRead,
+        }
+    }
+
+    /// Tudo o que apareceu, dos dois níveis e sem olhar a origem, para testes e diagnóstico. Vazio
+    /// não quer dizer que o jar foi lido inteiro.
+    #[must_use]
+    pub fn all_findings(&self) -> &[Finding] {
+        &self.findings
     }
 }

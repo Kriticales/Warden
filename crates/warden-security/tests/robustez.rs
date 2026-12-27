@@ -6,17 +6,23 @@
 mod common;
 
 use common::classgen::ClassGen;
-use common::{MOD_CLASS, clean_class, jar, mod_jar, nested, rule_ids, scan, stage0_class};
+use common::{
+    MOD_CLASS, clean_class, found, has_known_signal, jar, mod_jar, nested, rule_ids, scan,
+    scan_with, stage0_class,
+};
 use proptest::prelude::*;
+use warden_core::CancellationToken;
 use warden_security::{
-    Error, IssueKind, JarReport, ScanIssue, ScanLimits, SignatureList, scan_jar_bytes,
+    Error, IssueKind, JarReport, Reading, ScanIssue, ScanLimits, SignatureList, scan_jar_bytes,
 };
 
 const SIGNAL: &str = "fractureiser-estagio0-sequencia";
 
-fn scan_with(jar: &[u8], limits: ScanLimits) -> JarReport {
+/// Lê com os limites padrão, sem exigir que seja um jar.
+fn try_scan(bytes: &[u8]) -> Result<JarReport, Error> {
     let list = SignatureList::builtin().expect("lista");
-    scan_jar_bytes(jar, list, &limits).expect("jar")
+    let limits = ScanLimits::default();
+    scan_jar_bytes(bytes, list, &limits, &CancellationToken::new())
 }
 
 fn issue(kind: IssueKind, nested_jar: Option<&str>, file: &str) -> ScanIssue {
@@ -29,10 +35,8 @@ fn issue(kind: IssueKind, nested_jar: Option<&str>, file: &str) -> ScanIssue {
 
 #[test]
 fn nao_e_um_zip() {
-    let list = SignatureList::builtin().expect("lista");
     for bytes in [&b""[..], b"PK\x03\x04", b"nada aqui"] {
-        let result = scan_jar_bytes(bytes, list, &ScanLimits::default());
-        assert!(matches!(result, Err(Error::InvalidArchive { .. })));
+        assert!(matches!(try_scan(bytes), Err(Error::InvalidArchive { .. })));
     }
 }
 
@@ -44,10 +48,10 @@ fn embutido_fundo_demais_nao_e_aberto_e_e_avisado() {
     }
     assert!(rule_ids(&scan(&inner)).contains(&SIGNAL));
     let report = scan(&nested(&inner));
-    assert!(!report.has_known_signal());
+    assert!(!has_known_signal(&report));
     let at = ["META-INF/jars/dentro.jar"; 3].join("!/");
     assert_eq!(
-        report.issues,
+        report.reading.issues(),
         [issue(
             IssueKind::TooDeep,
             Some(&at),
@@ -60,31 +64,26 @@ fn embutido_fundo_demais_nao_e_aberto_e_e_avisado() {
 fn zip_bomb_para_no_limite() {
     // 40 MB de zeros comprimem para uns 40 KB; o que o zip declara não importa.
     let zeros = vec![0u8; 40 * 1024 * 1024];
-    let bomb = jar(&[("dados.jar.class", &zeros), ("depois.class", b"x")]);
-    let report = scan(&bomb);
-    assert_eq!(
-        report.issues,
-        [
-            issue(IssueKind::UnreadableFile, None, "dados.jar.class"),
-            issue(IssueKind::UnreadableClass, None, "depois.class"),
-        ],
-        "uma classe não tem 40 MB"
-    );
-
     let mut hidden = b"PK\x03\x04".to_vec();
     hidden.extend(&zeros);
-    let report = scan_with(
-        &jar(&[("interno", &hidden), ("depois.class", b"x")]),
-        ScanLimits {
-            max_unpacked_bytes: 1024 * 1024,
-            ..ScanLimits::default()
-        },
-    );
-    assert_eq!(
-        report.issues,
-        [issue(IssueKind::SizeLimit, None, "interno")],
-        "parou ali"
-    );
+    for (name, content) in [("grande.class", &zeros), ("interno", &hidden)] {
+        let bomb = jar(&[(name, content), ("depois.class", b"x")]);
+        let report = scan_with(
+            &bomb,
+            ScanLimits {
+                max_unpacked_bytes: 1024 * 1024,
+                ..ScanLimits::default()
+            },
+        );
+        let issues = report.reading.issues();
+        assert_eq!(
+            issues.last(),
+            Some(&issue(IssueKind::SizeLimit, None, name)),
+            "parou ali: {issues:?}"
+        );
+        // Do que saiu antes do limite, só uma classe pode ser olhada.
+        assert_eq!(issues.len(), if name.contains(".class") { 2 } else { 1 });
+    }
 }
 
 #[test]
@@ -101,8 +100,8 @@ fn a_soma_dos_embutidos_conta_para_o_limite() {
             ..ScanLimits::default()
         },
     );
-    assert_eq!(report.issues.len(), 1);
-    assert_eq!(report.issues[0].kind, IssueKind::SizeLimit);
+    assert_eq!(report.reading.issues().len(), 1);
+    assert_eq!(report.reading.issues()[0].kind, IssueKind::SizeLimit);
 }
 
 #[test]
@@ -119,9 +118,9 @@ fn limite_de_arquivos_conta_so_o_que_e_lido() {
         max_entries,
         ..ScanLimits::default()
     };
-    assert_eq!(scan_with(&jar(&files), limits(3)).issues, []);
+    assert_eq!(scan_with(&jar(&files), limits(3)).reading.issues(), []);
     assert_eq!(
-        scan_with(&jar(&files), limits(2)).issues,
+        scan_with(&jar(&files), limits(2)).reading.issues(),
         [issue(IssueKind::EntryLimit, None, "C.class")]
     );
 }
@@ -135,7 +134,7 @@ fn regra_repetida_e_contada_sem_encher_o_resultado() {
     let names: Vec<String> = (0..50).map(|i| format!("c/C{i}.class")).collect();
     let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &class[..])).collect();
     let report = scan(&jar(&files));
-    assert_eq!(report.findings.len(), 20);
+    assert_eq!(found(&report).len(), 20);
     assert_eq!(report.omitted, 30);
 }
 
@@ -153,10 +152,10 @@ fn classe_e_jar_escondidos_no_nome() {
     for file in files {
         let report = scan(&jar(&[file]));
         assert!(rule_ids(&report).contains(&SIGNAL), "{}", file.0);
-        assert_eq!(report.issues, [], "{}", file.0);
+        assert_eq!(report.reading.issues(), [], "{}", file.0);
     }
     // Uma pasta com nome de classe não é um problema.
-    assert_eq!(scan(&jar(&[("x.class/", b"")])).issues, []);
+    assert_eq!(scan(&jar(&[("x.class/", b"")])).reading.issues(), []);
 }
 
 #[test]
@@ -169,7 +168,7 @@ fn embutido_e_classe_ilegiveis_viram_aviso() {
         ("Outra.class", b"texto"),
     ]));
     assert_eq!(
-        report.issues,
+        report.reading.issues(),
         [
             issue(IssueKind::UnreadableJar, None, "META-INF/jars/ruim.jar"),
             issue(IssueKind::UnreadableClass, None, "Cortada.class"),
@@ -189,12 +188,15 @@ fn avisos_demais_sao_cortados_mas_o_do_limite_fica() {
             ..ScanLimits::default()
         },
     );
-    assert_eq!(report.issues.len(), 51);
-    assert_eq!(report.issues[50].kind, IssueKind::EntryLimit);
+    let Reading::Partial { issues, more } = &report.reading else {
+        panic!("a leitura não foi completa");
+    };
+    assert_eq!(issues.len(), 51);
+    assert_eq!(issues[50].kind, IssueKind::EntryLimit);
+    assert_eq!(*more, 20, "o que não coube é contado");
 }
 
-/// Classe com um `tableswitch` ou `lookupswitch` que declara dois bilhões de casos: o `cafebabe`
-/// reservaria a memória antes de ler.
+/// Classe com um `tableswitch` ou `lookupswitch` que declara dois bilhões de casos.
 #[test]
 fn switch_gigante_nao_pede_memoria() {
     for table in [
@@ -213,11 +215,14 @@ fn switch_gigante_nao_pede_memoria() {
             .hidden_text("https://exemplo.invalid/")
             .build();
         let report = scan(&mod_jar(&class));
-        // O que está no constant pool é visto do mesmo jeito; só o método não se sabe.
-        assert!(rule_ids(&report).contains(&"fractureiser-enderecos"));
-        assert_eq!(report.findings[0].method, None);
+        // O outro método é lido do mesmo jeito.
         assert_eq!(
-            report.issues,
+            rule_ids(&report),
+            ["fractureiser-enderecos", "texto-escondido", "ip-fixo"]
+        );
+        assert_eq!(found(&report)[0].method.as_deref(), Some("b"));
+        assert_eq!(
+            report.reading.issues(),
             [issue(
                 IssueKind::UnreadableClass,
                 None,
@@ -236,10 +241,24 @@ fn trecho_com_quebras_e_lixo_fica_em_uma_linha() {
     );
     let class = ClassGen::new(MOD_CLASS).method("a").text(&text).build();
     let report = scan(&mod_jar(&class));
-    let excerpt = &report.findings[0].excerpt;
+    let excerpt = &found(&report)[0].excerpt;
     assert!(excerpt.contains("85.217.144.130"));
     assert!(excerpt.chars().count() < 200);
     assert!(!excerpt.chars().any(char::is_control));
+}
+
+#[test]
+fn cancelado_antes_de_comecar() {
+    let list = SignatureList::builtin().expect("lista");
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let result = scan_jar_bytes(
+        &mod_jar(&clean_class()),
+        list,
+        &ScanLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
 }
 
 proptest! {
@@ -273,9 +292,7 @@ proptest! {
             let at = at.index(bytes.len());
             bytes[at] = value;
         }
-        let list = SignatureList::builtin().expect("lista");
-        let result = scan_jar_bytes(&bytes, list, &ScanLimits::default());
-        let expected = matches!(result, Ok(_) | Err(Error::InvalidArchive { .. }));
+        let expected = matches!(try_scan(&bytes), Ok(_) | Err(Error::InvalidArchive { .. }));
         prop_assert!(expected);
     }
 }

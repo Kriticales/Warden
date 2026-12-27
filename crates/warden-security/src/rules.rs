@@ -26,7 +26,7 @@ use crate::pool::Call;
 const LIST_FORMAT: u32 = 1;
 /// Sobe quando a leitura dos jars muda de um jeito que muda o resultado: invalida o cache, como uma
 /// lista nova.
-const SCANNER: u32 = 1;
+const SCANNER: u32 = 2;
 
 static BUILTIN: LazyLock<Result<SignatureList, String>> = LazyLock::new(|| {
     SignatureList::parse(include_str!("../data/signatures.toml")).map_err(|e| match e {
@@ -478,10 +478,15 @@ pub(crate) enum CallUse {
 pub(crate) struct CallIndex {
     by_owner: HashMap<Vec<u8>, Vec<(CallPattern, CallUse)>>,
     any_owner: Vec<(CallPattern, CallUse)>,
+    /// Maior dono da lista. Um nome maior nem é procurado: a tabela leria até 64 KB dele a cada
+    /// citação.
+    longest_name: usize,
 }
 
 impl CallIndex {
     fn add(&mut self, pattern: CallPattern, usage: CallUse) {
+        let owner = pattern.owner.as_ref().map_or(0, String::len);
+        self.longest_name = self.longest_name.max(owner);
         match &pattern.owner {
             Some(owner) => self
                 .by_owner
@@ -493,8 +498,9 @@ impl CallIndex {
     }
 
     pub(crate) fn matches(&self, call: &Call<'_>) -> impl Iterator<Item = CallUse> {
-        self.by_owner
-            .get(call.owner)
+        Some(call.owner)
+            .filter(|owner| owner.len() <= self.longest_name)
+            .and_then(|owner| self.by_owner.get(owner))
             .into_iter()
             .flatten()
             .chain(&self.any_owner)

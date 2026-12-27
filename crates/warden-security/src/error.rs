@@ -43,7 +43,7 @@ pub enum Error {
     /// Não é um zip válido.
     #[error("o arquivo não é um jar válido: {detail}")]
     InvalidArchive {
-        /// Mensagem técnica da biblioteca de zip.
+        /// O que há de errado, para o suporte técnico.
         detail: String,
     },
     /// O arquivo é maior do que o limite.
@@ -57,6 +57,9 @@ pub enum Error {
     /// A lista de sinais não é válida.
     #[error("a lista de sinais não é válida: {0}")]
     InvalidList(String),
+    /// O usuário cancelou no meio da leitura.
+    #[error("operação cancelada")]
+    Cancelled,
     /// Uma leitura em paralelo parou antes do fim.
     #[error("a leitura parou antes do fim")]
     Interrupted,
@@ -70,6 +73,7 @@ impl DomainError for Error {
             Self::Read { .. } => DomainCode::Core(CoreErrorCode::Io),
             Self::InvalidArchive { .. } => DomainCode::Domain(SecurityErrorCode::InvalidArchive),
             Self::FileTooLarge { .. } => DomainCode::Domain(SecurityErrorCode::LimitExceeded),
+            Self::Cancelled => DomainCode::Core(CoreErrorCode::Cancelled),
             Self::InvalidList(_) | Self::Interrupted => {
                 DomainCode::Domain(SecurityErrorCode::Internal)
             }
@@ -87,7 +91,10 @@ impl DomainError for Error {
                 params.insert("limit".to_owned(), limit.to_string());
                 params.insert("actual".to_owned(), actual.to_string());
             }
-            Self::InvalidArchive { .. } | Self::InvalidList(_) | Self::Interrupted => {}
+            Self::InvalidArchive { .. }
+            | Self::InvalidList(_)
+            | Self::Cancelled
+            | Self::Interrupted => {}
         }
         params
     }
@@ -135,6 +142,10 @@ mod tests {
             DomainCode::Domain(SecurityErrorCode::InvalidArchive)
         );
         assert!(!invalid.retryable());
+
+        let cancelled = Error::Cancelled;
+        assert_eq!(cancelled.code(), DomainCode::Core(CoreErrorCode::Cancelled));
+        assert!(!cancelled.retryable());
 
         for bug in [Error::InvalidList("x".into()), Error::Interrupted] {
             assert_eq!(bug.code(), DomainCode::Domain(SecurityErrorCode::Internal));

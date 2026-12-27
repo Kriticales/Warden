@@ -3,6 +3,8 @@
 //! Só o que dá texto legível conta: qualquer sequência de letras é um Base64 válido, mas quase
 //! nenhuma vira texto.
 
+use std::collections::BTreeMap;
+
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -49,10 +51,11 @@ fn is_readable(text: &str) -> bool {
         .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
 }
 
-/// Vetor de `byte` ou `char` sendo preenchido com valores fixos.
+/// Vetor de `byte` ou `char` sendo preenchido com valores fixos. Só as posições preenchidas são
+/// guardadas: terminar um vetor custa o que ele tem, não a posição mais alta dele.
 #[derive(Debug, Default)]
 pub(crate) struct ArrayText {
-    cells: Vec<Option<u16>>,
+    cells: BTreeMap<usize, u16>,
 }
 
 impl ArrayText {
@@ -61,22 +64,14 @@ impl ArrayText {
         let Some(index) = usize::try_from(index).ok().filter(|i| *i < MAX_LENGTH) else {
             return;
         };
-        if self.cells.len() <= index {
-            self.cells.resize(index + 1, None);
-        }
         // Truncar é o que o `bastore` e o `castore` fazem.
-        let bytes = value.to_be_bytes();
-        if let Some(cell) = self.cells.get_mut(index) {
-            *cell = Some(u16::from_be_bytes([bytes[2], bytes[3]]));
-        }
+        let [_, _, high, low] = value.to_be_bytes();
+        self.cells.insert(index, u16::from_be_bytes([high, low]));
     }
 
     /// Termina o vetor e devolve o texto que ele guardava, se for um.
     pub(crate) fn finish(&mut self, wide: bool) -> Option<String> {
-        let cells: Vec<u16> = std::mem::take(&mut self.cells)
-            .into_iter()
-            .flatten()
-            .collect();
+        let cells: Vec<u16> = std::mem::take(&mut self.cells).into_values().collect();
         if cells.len() < MIN_CELLS {
             return None;
         }

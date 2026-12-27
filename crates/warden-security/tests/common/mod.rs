@@ -6,12 +6,19 @@
 #![allow(dead_code, unreachable_pub, clippy::expect_used, clippy::panic)]
 
 pub mod classgen;
+pub mod zipgen;
 
 use std::io::{Cursor, Write};
 
 use classgen::ClassGen;
+use flate2::Compression;
+use flate2::write::DeflateEncoder;
+use warden_core::CancellationToken;
 use warden_security::rules::{Pattern, Rule};
-use warden_security::{JarReport, Level, ScanLimits, SignatureList, scan_jar_bytes};
+use warden_security::{
+    Finding, IssueKind, JarReport, Level, Origin, Outcome, Reading, ScanLimits, SignatureList,
+    scan_jar_bytes,
+};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -116,14 +123,66 @@ pub fn attention_class() -> Vec<u8> {
         .build()
 }
 
+/// Um jar sem compressão, para quando o teste monta os bytes comprimidos.
+pub fn stored_jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in entries {
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(*name, options).expect("entrada");
+        zip.write_all(content).expect("conteúdo");
+    }
+    zip.finish().expect("zip").into_inner()
+}
+
+/// `content` comprimido e sem fim: o que vier depois ainda é lido como parte dele.
+pub fn deflate_open(content: &[u8]) -> Vec<u8> {
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(content).expect("comprimir");
+    encoder.flush().expect("comprimir");
+    encoder.get_ref().clone()
+}
+
 pub fn scan(jar: &[u8]) -> JarReport {
+    scan_with(jar, ScanLimits::default())
+}
+
+pub fn scan_with(jar: &[u8], limits: ScanLimits) -> JarReport {
     let list = SignatureList::builtin().expect("lista embutida");
-    scan_jar_bytes(jar, list, &ScanLimits::default()).expect("jar")
+    scan_with_list(jar, list, &limits)
+}
+
+pub fn scan_with_list(jar: &[u8], list: &SignatureList, limits: &ScanLimits) -> JarReport {
+    scan_jar_bytes(jar, list, limits, &CancellationToken::new()).expect("jar")
+}
+
+pub fn found(report: &JarReport) -> &[Finding] {
+    report.all_findings()
+}
+
+/// O que se mostra de um jar desta origem.
+pub fn shown(report: &JarReport, origin: Origin) -> Vec<Finding> {
+    match report.outcome(origin) {
+        Outcome::Found { findings, .. } => findings,
+        Outcome::NothingFound | Outcome::NotFullyRead => Vec::new(),
+    }
+}
+
+pub fn has_known_signal(report: &JarReport) -> bool {
+    let mut findings = found(report).iter();
+    findings.any(|finding| finding.level == Level::KnownSignal)
+}
+
+/// O que não deu para ler: o tipo e o arquivo.
+pub fn issues(report: &JarReport) -> Vec<(IssueKind, String)> {
+    let issues = report.reading.issues().iter();
+    issues
+        .map(|issue| (issue.kind, issue.file.clone().unwrap_or_default()))
+        .collect()
 }
 
 /// IDs das regras vistas, na ordem dos achados.
 pub fn rule_ids(report: &JarReport) -> Vec<&str> {
-    report.findings.iter().map(|f| f.rule.as_str()).collect()
+    found(report).iter().map(|f| f.rule.as_str()).collect()
 }
 
 /// Um jar sintético de uma regra da lista.
@@ -233,7 +292,7 @@ fn class_with(rule: &Rule, texts: &[Pattern], hidden: &[Pattern], calls: &[Strin
 pub fn check_list(list: &SignatureList) -> (Vec<String>, usize) {
     let mut problems = Vec::new();
     let mut tested = 0;
-    let read = |jar: &[u8]| scan_jar_bytes(jar, list, &ScanLimits::default()).expect("jar");
+    let read = |jar: &[u8]| scan_with_list(jar, list, &ScanLimits::default());
     for rule in list.rules() {
         let samples = samples_of(rule);
         tested += usize::from(!samples.is_empty());
@@ -246,18 +305,18 @@ pub fn check_list(list: &SignatureList) -> (Vec<String>, usize) {
                 ));
             }
             // Um ponto de atenção sozinho nunca pode parecer um programa malicioso conhecido.
-            if rule.level == Level::Attention && report.has_known_signal() {
+            if rule.level == Level::Attention && has_known_signal(&report) {
                 problems.push(format!("{}: gera sinal conhecido", sample.name));
             }
-            if !report.issues.is_empty() {
-                problems.push(format!("{}: {:?}", sample.name, report.issues));
+            if report.reading != Reading::Complete {
+                problems.push(format!("{}: {:?}", sample.name, report.reading));
             }
         }
     }
     for (name, jar) in clean_samples() {
-        let found = read(&jar);
-        if !found.findings.is_empty() {
-            problems.push(format!("{name}: {:?}", rule_ids(&found)));
+        let report = read(&jar);
+        if report.outcome(Origin::Unofficial) != Outcome::NothingFound {
+            problems.push(format!("{name}: {report:?}"));
         }
     }
     (problems, tested)

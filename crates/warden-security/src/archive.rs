@@ -1,0 +1,255 @@
+//! O diretório de um jar, lido como o Java lê.
+//!
+//! A crate `zip` acredita no que o fim do arquivo declara: onde o diretório começa e quantos
+//! arquivos tem. O Java ignora os dois: o diretório é o que vem logo antes do fim, e a contagem é
+//! refeita. Trocar 2 bytes bastava para um arquivo existir para o Java e não para nós (ADR-0301).
+//!
+//! Também não se confere o que o Java não confere: CRC, tamanho declarado e a marca de cifrado
+//! (um jar com essa marca nem abre no Java).
+
+use std::borrow::Cow;
+
+const LOCAL: &[u8] = b"PK\x03\x04";
+const CENTRAL: &[u8] = b"PK\x01\x02";
+const END: &[u8] = b"PK\x05\x06";
+const END_64: &[u8] = b"PK\x06\x06";
+const END_64_LOCATOR: &[u8] = b"PK\x06\x07";
+
+const LOCAL_SIZE: usize = 30;
+const CENTRAL_SIZE: usize = 46;
+const END_SIZE: usize = 22;
+const LOCATOR_SIZE: usize = 20;
+/// Valor de 32 bits que manda procurar o de 64.
+const SEE_64: u64 = 0xFFFF_FFFF;
+
+/// O diretório central.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Directory<'a> {
+    bytes: &'a [u8],
+    central: &'a [u8],
+    /// Onde o zip começa: pode haver outra coisa antes dele.
+    start: u64,
+}
+
+/// Um arquivo do jar.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Entry<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) method: u16,
+    compressed_size: u64,
+    local: u64,
+}
+
+impl Entry<'_> {
+    pub(crate) fn name(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(self.name)
+    }
+}
+
+/// O que está guardado de um arquivo.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Data<'a> {
+    pub(crate) bytes: &'a [u8],
+    /// O jar acaba antes do fim declarado.
+    pub(crate) truncated: bool,
+}
+
+impl<'a> Directory<'a> {
+    /// `Err` com o motivo se o Java também não abriria.
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
+        let end = End::find(bytes).ok_or("sem o fim do diretório do zip")?;
+        let central = end
+            .at
+            .checked_sub(end.size)
+            .ok_or("tamanho do diretório inválido")?;
+        let start = central
+            .checked_sub(end.offset)
+            .ok_or("posição do diretório inválida")?;
+        let directory = Self {
+            bytes,
+            central: slice(bytes, central, end.size).ok_or("diretório fora do arquivo")?,
+            start,
+        };
+        let mut entries = directory.entries();
+        entries.by_ref().for_each(drop);
+        if entries.rest.is_empty() {
+            Ok(directory)
+        } else {
+            Err("diretório do zip malformado")
+        }
+    }
+
+    pub(crate) fn entries(&self) -> Entries<'a> {
+        Entries {
+            rest: self.central,
+            start: self.start,
+        }
+    }
+
+    /// O conteúdo guardado; `None` se o cabeçalho do arquivo não está onde o diretório diz.
+    pub(crate) fn data(&self, entry: &Entry<'_>) -> Option<Data<'a>> {
+        let header = slice(self.bytes, entry.local, size(LOCAL_SIZE))?;
+        if !header.starts_with(LOCAL) {
+            return None;
+        }
+        let names = u64::from(u16_at(header, 26)?) + u64::from(u16_at(header, 28)?);
+        let from = usize::try_from(entry.local + size(LOCAL_SIZE) + names).ok()?;
+        let rest = self.bytes.get(from..)?;
+        let wanted = usize::try_from(entry.compressed_size).unwrap_or(usize::MAX);
+        Some(Data {
+            bytes: rest.get(..wanted).unwrap_or(rest),
+            truncated: wanted > rest.len(),
+        })
+    }
+}
+
+/// Os arquivos do diretório, inclusive os de nome repetido.
+pub(crate) struct Entries<'a> {
+    rest: &'a [u8],
+    start: u64,
+}
+
+impl<'a> Iterator for Entries<'a> {
+    type Item = Entry<'a>;
+
+    /// Para no primeiro malformado, sem consumi-lo.
+    fn next(&mut self) -> Option<Entry<'a>> {
+        let header = self.rest;
+        if !header.starts_with(CENTRAL) {
+            return None;
+        }
+        let name = CENTRAL_SIZE + usize::from(u16_at(header, 28)?);
+        let extra = name + usize::from(u16_at(header, 30)?);
+        let end = extra + usize::from(u16_at(header, 32)?);
+        let rest = header.get(end..)?;
+        let sizes = [24, 20, 42].map(|at| u32_at(header, at).map_or(0, u64::from));
+        let [_, compressed_size, offset] = with_64_bits(sizes, header.get(name..extra)?);
+        let entry = Entry {
+            name: header.get(CENTRAL_SIZE..name)?,
+            method: u16_at(header, 10)?,
+            compressed_size,
+            local: self.start.saturating_add(offset),
+        };
+        self.rest = rest;
+        Some(entry)
+    }
+}
+
+/// Troca pelos de 64 bits os valores que não couberam em 32: tamanho, tamanho comprimido e posição,
+/// nesta ordem no campo extra 1.
+fn with_64_bits(mut values: [u64; 3], mut extra: &[u8]) -> [u64; 3] {
+    while let (Some(tag), Some(length)) = (u16_at(extra, 0), u16_at(extra, 2)) {
+        let end = 4 + usize::from(length);
+        let Some(field) = extra.get(4..end) else {
+            break;
+        };
+        if tag == 1 {
+            let mut wide = (0..).step_by(8).map_while(|at| u64_at(field, at));
+            for value in values.iter_mut().filter(|value| **value == SEE_64) {
+                *value = wide.next().unwrap_or(*value);
+            }
+            break;
+        }
+        extra = extra.get(end..).unwrap_or_default();
+    }
+    values
+}
+
+/// O registro que fecha o zip.
+#[derive(Debug, Clone, Copy)]
+struct End {
+    /// Onde ele está; o diretório acaba aqui.
+    at: u64,
+    /// Tamanho do diretório.
+    size: u64,
+    /// Onde o diretório estaria se o zip começasse no byte zero.
+    offset: u64,
+}
+
+impl End {
+    /// O último que o comentário leva exatamente até o fim do arquivo; ou, com lixo depois do zip,
+    /// o último que aponta para um diretório de verdade.
+    fn find(bytes: &[u8]) -> Option<Self> {
+        let last = bytes.len().checked_sub(END_SIZE)?;
+        let first = last.saturating_sub(usize::from(u16::MAX));
+        (first..=last).rev().find_map(|at| {
+            let end = bytes.get(at..)?;
+            if !end.starts_with(END) {
+                return None;
+            }
+            let found = Self {
+                at: size(at),
+                size: u32_at(end, 12)?.into(),
+                offset: u32_at(end, 16)?.into(),
+            };
+            let comment = usize::from(u16_at(end, 20)?);
+            (END_SIZE + comment == end.len() || found.leads_to_directory(bytes))
+                .then(|| found.widen(bytes))
+        })
+    }
+
+    fn leads_to_directory(&self, bytes: &[u8]) -> bool {
+        let starts = |at: Option<u64>, mark: &[u8]| {
+            at.and_then(|at| slice(bytes, at, 4))
+                .is_some_and(|found| found == mark)
+        };
+        let central = self.at.checked_sub(self.size);
+        let start = central.and_then(|at| at.checked_sub(self.offset));
+        starts(central, CENTRAL) && starts(start, LOCAL)
+    }
+
+    /// O registro de 64 bits, se houver um que não contradiga este.
+    fn widen(self, bytes: &[u8]) -> Self {
+        self.wide(bytes).unwrap_or(self)
+    }
+
+    fn wide(&self, bytes: &[u8]) -> Option<Self> {
+        let locator = slice(
+            bytes,
+            self.at.checked_sub(size(LOCATOR_SIZE))?,
+            size(LOCATOR_SIZE),
+        )?;
+        if !locator.starts_with(END_64_LOCATOR) {
+            return None;
+        }
+        let at = u64_at(locator, 8)?;
+        let end = slice(bytes, at, 56)?;
+        let wide = Self {
+            at,
+            size: u64_at(end, 40)?,
+            offset: u64_at(end, 48)?,
+        };
+        let agrees = |narrow: u64, wide: u64| narrow == SEE_64 || narrow == wide;
+        (end.starts_with(END_64)
+            && agrees(self.size, wide.size)
+            && agrees(self.offset, wide.offset))
+        .then_some(wide)
+    }
+}
+
+fn size(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+fn slice(bytes: &[u8], at: u64, length: u64) -> Option<&[u8]> {
+    let from = usize::try_from(at).ok()?;
+    let to = usize::try_from(at.checked_add(length)?).ok()?;
+    bytes.get(from..to)
+}
+
+// O zip grava os números do byte menos para o mais significativo.
+fn read<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+    bytes.get(at..at.checked_add(N)?)?.try_into().ok()
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    read(bytes, at).map(u16::from_le_bytes)
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    read(bytes, at).map(u32::from_le_bytes)
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    read(bytes, at).map(u64::from_le_bytes)
+}

@@ -1,0 +1,129 @@
+//! Zips mexidos à mão: o que um programa de zip não grava, mas o Java aceita.
+
+/// Assinatura de um arquivo no diretório central.
+const CENTRAL: [u8; 4] = *b"PK\x01\x02";
+const END: [u8; 4] = *b"PK\x05\x06";
+
+fn u16_at(bytes: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> usize {
+    let raw: [u8; 4] = bytes[at..at + 4].try_into().expect("4 bytes");
+    usize::try_from(u32::from_le_bytes(raw)).expect("tamanho")
+}
+
+fn set_u32(bytes: &mut [u8], at: usize, value: usize) {
+    let value = u32::try_from(value).expect("32 bits");
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Onde está o fim do diretório de um zip sem comentário.
+fn end_of(zip: &[u8]) -> usize {
+    let at = zip.len() - 22;
+    assert!(zip[at..].starts_with(&END));
+    at
+}
+
+/// Onde começa cada arquivo no diretório central.
+fn central_entries(zip: &[u8]) -> Vec<usize> {
+    let end = end_of(zip);
+    let mut at = u32_at(zip, end + 16);
+    let mut out = Vec::new();
+    while at < end {
+        assert!(zip[at..].starts_with(&CENTRAL));
+        out.push(at);
+        at += 46 + u16_at(zip, at + 28) + u16_at(zip, at + 30) + u16_at(zip, at + 32);
+    }
+    out
+}
+
+fn entry_named(zip: &[u8], name: &str) -> usize {
+    central_entries(zip)
+        .into_iter()
+        .find(|at| &zip[at + 46..at + 46 + u16_at(zip, at + 28)] == name.as_bytes())
+        .expect("arquivo no zip")
+}
+
+/// Estraga o CRC de um arquivo, no diretório e no cabeçalho dele.
+pub fn wrong_crc(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    zip[at + 16] ^= 0xFF;
+    let local = u32_at(&zip, at + 42);
+    zip[local + 14] ^= 0xFF;
+    zip
+}
+
+/// Declara outro tamanho descompactado.
+pub fn declared_size(mut zip: Vec<u8>, name: &str, size: usize) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    set_u32(&mut zip, at + 24, size);
+    zip
+}
+
+/// Declara outro método de compressão.
+pub fn method(mut zip: Vec<u8>, name: &str, method: u8) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    zip[at + 10] = method;
+    zip
+}
+
+/// Diz que há menos arquivos do que o diretório tem.
+pub fn declared_count(mut zip: Vec<u8>, count: u8) -> Vec<u8> {
+    let end = end_of(&zip);
+    zip[end + 8] = count;
+    zip[end + 10] = count;
+    zip
+}
+
+/// O mesmo arquivo repetido `count` vezes no diretório, com um conteúdo só.
+pub fn repeated(zip: &[u8], name: &str, count: usize) -> Vec<u8> {
+    let at = entry_named(zip, name);
+    let end = end_of(zip);
+    let start = u32_at(zip, end + 16);
+    let name_length = u16_at(zip, at + 28);
+    let header = &zip[at..at + 46 + name_length];
+    let mut out = zip[..start].to_vec();
+    for index in 0..count {
+        let mut header = header.to_vec();
+        // Nome diferente e do mesmo tamanho.
+        let number = format!("{index:05}");
+        header[46..51].copy_from_slice(number.as_bytes());
+        header[30..34].fill(0);
+        out.extend(header);
+    }
+    let length = out.len() - start;
+    let mut tail = zip[end..].to_vec();
+    let short = u16::try_from(count).expect("16 bits").to_le_bytes();
+    tail[8..10].copy_from_slice(&short);
+    tail[10..12].copy_from_slice(&short);
+    set_u32(&mut tail, 12, length);
+    out.extend(tail);
+    out
+}
+
+/// `real` com um segundo diretório, o de `decoy`, no lugar que o fim do zip aponta. O Java ignora o
+/// lugar declarado e usa o diretório que vem logo antes do fim.
+pub fn decoy_directory(real: &[u8], decoy: &[u8]) -> Vec<u8> {
+    let (real_end, decoy_end) = (end_of(real), end_of(decoy));
+    let real_start = u32_at(real, real_end + 16);
+    let decoy_start = u32_at(decoy, decoy_end + 16);
+    let mut out = decoy[..decoy_end].to_vec();
+    let base = out.len();
+    out.extend(&real[..real_start]);
+    let directory = out.len();
+    out.extend(&real[real_start..real_end]);
+    // O Java soma a cada posição a diferença entre o lugar real e o declarado do diretório.
+    let shift = directory - decoy_start;
+    for at in central_entries(real) {
+        let at = directory + at - real_start;
+        let offset = u32_at(&out, at + 42) + base;
+        let moved = offset.checked_sub(shift).expect("isca grande o bastante");
+        set_u32(&mut out, at + 42, moved);
+    }
+    let mut tail = real[real_end..].to_vec();
+    set_u32(&mut tail, 16, decoy_start);
+    tail[8..12].copy_from_slice(&decoy[decoy_end + 8..decoy_end + 12]);
+    out.extend(tail);
+    out
+}

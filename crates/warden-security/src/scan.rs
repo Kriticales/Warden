@@ -1,44 +1,57 @@
-//! A leitura de um jar: função pura dos bytes dele e da lista.
+//! A leitura de um jar: só depende dos bytes dele e da lista.
 //!
-//! Nada é extraído nem executado. Toda classe tem o constant pool lido; as instruções, só as das
-//! classes em que algo da lista apareceu ou que montam textos a partir de vetores. Os jars
-//! embutidos são reconhecidos pelo conteúdo, não só pelo nome ou pela pasta, e as classes também:
-//! a JVM aceita `Mod.class/`, que os programas de zip mostram como pasta.
+//! Nada é extraído nem executado, e o jar é lido como o Java o lê ([`crate::archive`]). Todo arquivo
+//! tem o começo olhado: jars embutidos e classes são reconhecidos pelo conteúdo, com qualquer nome.
+//! Toda classe tem o constant pool lido; as instruções, só as das classes em que algo da lista
+//! apareceu ou que montam textos a partir de vetores.
+//!
+//! Tudo o que se lê é descontado de um orçamento do jar ([`ScanLimits`]), dê certo ou não.
 
 mod class;
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
 use std::ops::Range;
+use std::sync::Mutex;
 
+use warden_core::CancellationToken;
 use warden_jarmeta::index::sha256_hex;
 use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
-use zip::ZipArchive;
 
 use crate::Error;
-use crate::model::{Finding, IssueKind, JarHashes, JarReport, ScanIssue};
+use crate::archive::{Directory, Entry};
+use crate::budget::{Budget, Stop, Turn};
+use crate::inflate::{Inflater, Trouble};
+use crate::model::{Finding, IssueKind, JarHashes, JarReport, Reading, ScanIssue};
 use crate::rules::SignatureList;
 
-/// Maior classe aceita. A JVM não chega perto: um método tem no máximo 64 KiB.
-const MAX_CLASS_BYTES: u64 = 16 * 1024 * 1024;
 /// Quantas vezes a mesma regra aparece no resultado de um jar; as demais só são contadas.
 const MAX_PER_RULE: u32 = 20;
-/// Quantos problemas de leitura entram no resultado de um jar.
+/// Quantos problemas de leitura entram no resultado de um jar; os demais só são contados.
 const MAX_ISSUES: usize = 50;
 /// Tamanho de um trecho mostrado, em bytes.
 const EXCERPT: usize = 160;
+/// Tamanho de um caminho no resultado, em bytes. Um nome dentro de um zip pode ter 64 KB.
+const MAX_PATH: usize = 1024;
+/// Quantos bytes bastam para saber o que um arquivo é.
+const SNIFF: usize = 8;
+/// O que custa abrir um arquivo do jar, em bytes olhados.
+const WORK_PER_ENTRY: usize = 2 * 1024;
+/// Maior área de descompactação guardada para o arquivo seguinte.
+const KEPT_BUFFER: usize = 4 * 1024 * 1024;
 
 /// Limites da leitura de um jar, com os embutidos (ARCHITECTURE §21.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScanLimits {
     /// Tamanho do arquivo no disco.
     pub max_file_bytes: u64,
-    /// Soma do que é descompactado: classes e jars embutidos.
+    /// Soma do que é descompactado, inclusive o que não serviu para nada.
     pub max_unpacked_bytes: u64,
     /// Quantas classes e jars embutidos são lidos.
     pub max_entries: usize,
     /// Profundidade dos jars embutidos (o de cima é 0).
     pub max_depth: usize,
+    /// Trabalho total, mais ou menos em bytes olhados: é o que limita o tempo.
+    pub max_work: u64,
 }
 
 impl Default for ScanLimits {
@@ -48,6 +61,7 @@ impl Default for ScanLimits {
             max_unpacked_bytes: 512 * 1024 * 1024,
             max_entries: 50_000,
             max_depth: 3,
+            max_work: 4 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -56,12 +70,29 @@ impl Default for ScanLimits {
 ///
 /// # Errors
 ///
-/// [`Error::InvalidArchive`] se os bytes não são um zip.
+/// [`Error::InvalidArchive`] se os bytes não são um jar que o Java abriria; [`Error::Cancelled`] se
+/// `cancel` foi acionado no meio.
 pub fn scan_jar_bytes(
     bytes: &[u8],
     list: &SignatureList,
     limits: &ScanLimits,
+    cancel: &CancellationToken,
 ) -> Result<JarReport, Error> {
+    let heavy = Mutex::new(());
+    scan_in_turn(bytes, list, limits, cancel, Turn::new(&heavy))
+}
+
+/// Como [`scan_jar_bytes`], quando há outras leituras ao mesmo tempo.
+pub(crate) fn scan_in_turn(
+    bytes: &[u8],
+    list: &SignatureList,
+    limits: &ScanLimits,
+    cancel: &CancellationToken,
+    turn: Turn<'_>,
+) -> Result<JarReport, Error> {
+    let directory = Directory::open(bytes).map_err(|detail| Error::InvalidArchive {
+        detail: detail.to_owned(),
+    })?;
     let hashes = JarHashes {
         sha1: hash_bytes(HashFormat::Sha1, bytes),
         sha256: sha256_hex(bytes),
@@ -71,84 +102,55 @@ pub fn scan_jar_bytes(
     let mut scanner = Scanner {
         list,
         max_depth: limits.max_depth,
-        bytes_left: limits.max_unpacked_bytes,
-        entries_left: limits.max_entries,
-        stopped: false,
+        budget: Budget::new(limits, cancel, turn),
+        inflater: Inflater::new(),
         findings: Vec::new(),
         per_rule: HashMap::new(),
         omitted: 0,
         issues: Vec::new(),
+        more_issues: 0,
     };
     scanner.file_hashes([&hashes.sha256, &hashes.sha1], None);
-    scanner
-        .archive(bytes, None, 0)
-        .map_err(|detail| Error::InvalidArchive { detail })?;
+    if scanner.archive(directory, None, 0) == Err(Stop::Cancelled) {
+        return Err(Error::Cancelled);
+    }
     let mut findings = scanner.findings;
     findings.sort_by_key(|finding| finding.level);
-    Ok(JarReport {
-        list_version: list.version().to_owned(),
+    Ok(JarReport::new(
+        list.version().to_owned(),
         hashes,
+        Reading::new(scanner.issues, scanner.more_issues),
         findings,
-        omitted: scanner.omitted,
-        issues: scanner.issues,
-    })
+        scanner.omitted,
+    ))
 }
 
 /// O que fazer com um arquivo do jar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Class,
     Jar,
-    /// Recurso comum: não é aberto.
+    /// Não é aberto.
     Resource,
-    /// Nome que não diz o que é: decide-se pelos primeiros bytes.
-    Unknown,
 }
 
 impl Kind {
-    fn of(name: &str) -> Self {
-        /// Quase todos os arquivos de um mod que não são classes. Abrir milhares de texturas só
-        /// para olhar 8 bytes custaria mais que o resto da leitura.
-        const RESOURCES: [&str; 20] = [
-            "png",
-            "json",
-            "ogg",
-            "mcmeta",
-            "lang",
-            "nbt",
-            "txt",
-            "md",
-            "toml",
-            "cfg",
-            "obj",
-            "mtl",
-            "fsh",
-            "vsh",
-            "glsl",
-            "xml",
-            "html",
-            "properties",
-            "java",
-            "kotlin_module",
-        ];
-        // `Mod.class/` é uma classe para a JVM.
+    /// O conteúdo decide. O nome vale quando ele não diz nada: uma classe ou um jar estragado tem
+    /// de virar aviso, e um jar pode ter outra coisa antes do zip.
+    fn of(name: &str, start: &[u8]) -> Self {
+        // `Mod.class/` é uma classe para a JVM, e os programas de zip a mostram como pasta.
         let file = name.trim_end_matches('/');
-        let extension = file
-            .rsplit_once('.')
-            .map(|(_, ext)| ext.to_ascii_lowercase());
-        match extension.as_deref() {
-            Some("class") => Self::Class,
-            Some("jar") => Self::Jar,
-            Some(ext) if RESOURCES.contains(&ext) => Self::Resource,
-            _ => Self::Unknown,
-        }
-    }
-
-    fn sniff(start: &[u8]) -> Self {
+        let extension = file.rsplit_once('.').map_or("", |(_, extension)| extension);
+        let named = |wanted: &str| extension.eq_ignore_ascii_case(wanted);
         match start {
+            [b'P', b'K', 3, 4, ..] => Self::Jar,
+            _ if named("jar") => Self::Jar,
             // Um programa universal do macOS começa igual; depois vem quantas arquiteturas tem, um
             // número menor que a versão de qualquer classe (45).
             [0xCA, 0xFE, 0xBA, 0xBE, _, _, high, low] if [*high, *low] >= [0, 45] => Self::Class,
-            [b'P', b'K', 3, 4, ..] => Self::Jar,
+            // Uma pasta chamada `x.class/` não tem conteúdo.
+            [] if name.ends_with('/') => Self::Resource,
+            _ if named("class") => Self::Class,
             _ => Self::Resource,
         }
     }
@@ -157,85 +159,124 @@ impl Kind {
 struct Scanner<'a> {
     list: &'a SignatureList,
     max_depth: usize,
-    bytes_left: u64,
-    entries_left: usize,
-    /// Um limite foi atingido: nada mais é lido.
-    stopped: bool,
+    budget: Budget<'a>,
+    inflater: Inflater,
     findings: Vec<Finding>,
     per_rule: HashMap<usize, u32>,
     omitted: u32,
     issues: Vec<ScanIssue>,
+    more_issues: u32,
 }
 
 impl Scanner<'_> {
-    /// Lê um jar. `Err`: não é um zip.
-    fn archive(&mut self, bytes: &[u8], jar: Option<&str>, depth: usize) -> Result<(), String> {
-        let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        self.paths(&zip, jar);
+    /// Lê um jar. `Err`: nada mais deve ser lido.
+    fn archive(
+        &mut self,
+        directory: Directory<'_>,
+        jar: Option<&str>,
+        depth: usize,
+    ) -> Result<(), Stop> {
+        let result = self.paths(directory, jar);
+        result.map_err(|stop| self.stop(stop, jar, None))?;
         let mut buffer = Vec::new();
-        for index in 0..zip.len() {
-            if self.stopped {
-                break;
+        for entry in directory.entries() {
+            let held = self.budget.held();
+            self.entry(directory, &entry, jar, depth, &mut buffer)
+                .map_err(|stop| self.stop(stop, jar, Some(&entry.name())))?;
+            if buffer.capacity() > KEPT_BUFFER {
+                buffer = Vec::new();
             }
-            let (name, kind) = match read_entry(&mut zip, index, self.bytes_left, &mut buffer) {
-                Ok(Entry { name, kind }) => (name, kind),
-                Err(Unread { name, too_large }) => {
-                    let kind = if too_large {
-                        self.stopped = true;
-                        IssueKind::SizeLimit
-                    } else {
-                        IssueKind::UnreadableFile
-                    };
-                    self.issue(kind, jar, name);
-                    continue;
-                }
-            };
-            if matches!(kind, Kind::Resource | Kind::Unknown) {
-                continue;
-            }
-            let Some(left) = self.entries_left.checked_sub(1) else {
-                self.stopped = true;
-                self.issue(IssueKind::EntryLimit, jar, Some(name));
-                break;
-            };
-            self.entries_left = left;
-            self.bytes_left = self
-                .bytes_left
-                .saturating_sub(u64::try_from(buffer.len()).unwrap_or(u64::MAX));
-            if matches!(kind, Kind::Class) {
-                self.class(&buffer, &name, jar);
-            } else {
-                self.nested(&buffer, &name, jar, depth + 1);
-            }
+            self.budget.release_to(held);
         }
         Ok(())
     }
 
-    fn nested(&mut self, bytes: &[u8], name: &str, parent: Option<&str>, depth: usize) {
-        if depth > self.max_depth {
-            self.issue(IssueKind::TooDeep, parent, Some(name.to_owned()));
-            return;
+    /// Lê um arquivo do jar, se for classe ou jar.
+    fn entry(
+        &mut self,
+        directory: Directory<'_>,
+        entry: &Entry<'_>,
+        jar: Option<&str>,
+        depth: usize,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), Stop> {
+        self.budget.work(WORK_PER_ENTRY + entry.name.len())?;
+        let name = entry.name();
+        let Some(data) = directory.data(entry) else {
+            self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+            return Ok(());
+        };
+        let start = self
+            .inflater
+            .start(data, entry.method, SNIFF, &mut self.budget);
+        let kind = match start {
+            Ok(start) => Kind::of(&name, &start),
+            Err(Trouble::Stop(stop)) => return Err(stop),
+            Err(Trouble::Broken) => {
+                self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+                return Ok(());
+            }
+        };
+        if kind == Kind::Resource {
+            return Ok(());
         }
-        let path = parent.map_or_else(|| name.to_owned(), |parent| format!("{parent}!/{name}"));
-        let sha256 = sha256_hex(bytes);
-        self.file_hashes([&sha256, &hash_bytes(HashFormat::Sha1, bytes)], Some(&path));
-        if self.archive(bytes, Some(&path), depth).is_err() {
-            self.issue(IssueKind::UnreadableJar, parent, Some(name.to_owned()));
+        self.budget.entry()?;
+        let (bytes, trouble) = self
+            .inflater
+            .all(data, entry.method, &mut self.budget, buffer);
+        // O que saiu é lido mesmo que falte o resto.
+        if kind == Kind::Class {
+            self.class(bytes, &name, jar)?;
+        } else if trouble.is_none() {
+            self.nested(bytes, &name, jar, depth + 1)?;
+        }
+        match trouble {
+            None => Ok(()),
+            Some(Trouble::Stop(stop)) => Err(stop),
+            Some(Trouble::Broken) => {
+                self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+                Ok(())
+            }
         }
     }
 
-    fn class(&mut self, bytes: &[u8], file: &str, jar: Option<&str>) {
+    fn nested(
+        &mut self,
+        bytes: &[u8],
+        name: &str,
+        parent: Option<&str>,
+        depth: usize,
+    ) -> Result<(), Stop> {
+        if depth > self.max_depth {
+            self.issue(IssueKind::TooDeep, parent, Some(name));
+            return Ok(());
+        }
+        // Os dois hashes.
+        self.budget.work(bytes.len() * 2)?;
+        let path = parent.map_or_else(|| name.to_owned(), |parent| format!("{parent}!/{name}"));
+        let path = shortened(&path);
+        let sha256 = sha256_hex(bytes);
+        self.file_hashes([&sha256, &hash_bytes(HashFormat::Sha1, bytes)], Some(&path));
+        let Ok(directory) = Directory::open(bytes) else {
+            self.issue(IssueKind::UnreadableJar, parent, Some(name));
+            return Ok(());
+        };
+        self.archive(directory, Some(&path), depth)
+    }
+
+    fn class(&mut self, bytes: &[u8], file: &str, jar: Option<&str>) -> Result<(), Stop> {
         if !self.list.class_hashes.is_empty() {
+            self.budget.work(bytes.len())?;
             let hash = sha256_hex(bytes);
             if let Some(rule) = self.list.class_hashes.get(&hash) {
                 let class = file.trim_end_matches('/').trim_end_matches(".class");
-                let class = Some(class.replace('/', "."));
+                let class = Some(shortened(class).replace('/', "."));
                 self.finding(*rule, jar, class, None, (hash, false));
             }
         }
-        let scan = class::scan(bytes, self.list);
+        let scan = class::scan(bytes, self.list, &mut self.budget)?;
         for seen in scan.found {
-            let class = Some(seen.class.unwrap_or_else(|| file.to_owned()));
+            let class = Some(seen.class.unwrap_or_else(|| shortened(file)));
             self.finding(
                 seen.rule,
                 jar,
@@ -245,19 +286,21 @@ impl Scanner<'_> {
             );
         }
         if !scan.complete {
-            self.issue(IssueKind::UnreadableClass, jar, Some(file.to_owned()));
+            self.issue(IssueKind::UnreadableClass, jar, Some(file));
         }
+        Ok(())
     }
 
     /// Regras por caminho: valem para o jar inteiro, então a evidência é o primeiro arquivo.
-    fn paths(&mut self, zip: &ZipArchive<Cursor<&[u8]>>, jar: Option<&str>) {
+    fn paths(&mut self, directory: Directory<'_>, jar: Option<&str>) -> Result<(), Stop> {
         let mut seen: HashMap<usize, HashMap<usize, String>> = HashMap::new();
-        for name in zip.file_names().flatten() {
-            for (target, _) in self.list.paths.matches(name.as_bytes(), false) {
+        for entry in directory.entries() {
+            self.budget.work(entry.name.len())?;
+            for (target, _) in self.list.paths.matches(entry.name, false) {
                 seen.entry(target.rule)
                     .or_default()
                     .entry(target.condition)
-                    .or_insert_with(|| name.clone().into_owned());
+                    .or_insert_with(|| excerpt(entry.name, &(0..0)));
             }
         }
         for (index, rule) in self.list.rules().iter().enumerate() {
@@ -267,10 +310,16 @@ impl Scanner<'_> {
             if conditions.len() == rule.paths.len()
                 && let Some(first) = conditions.get(&0)
             {
-                let excerpt = excerpt(first.as_bytes(), &(0..0));
-                self.finding(index, jar, Some(excerpt.clone()), None, (excerpt, false));
+                self.finding(
+                    index,
+                    jar,
+                    Some(first.clone()),
+                    None,
+                    (first.clone(), false),
+                );
             }
         }
+        Ok(())
     }
 
     fn file_hashes(&mut self, hashes: [&String; 2], jar: Option<&str>) {
@@ -309,79 +358,39 @@ impl Scanner<'_> {
         });
     }
 
-    fn issue(&mut self, kind: IssueKind, jar: Option<&str>, file: Option<String>) {
-        // Os limites param a leitura: entram mesmo depois de muitos problemas menores.
-        let limit = matches!(kind, IssueKind::SizeLimit | IssueKind::EntryLimit);
-        if limit || self.issues.len() < MAX_ISSUES {
-            self.issues.push(ScanIssue {
-                kind,
-                nested_jar: jar.map(str::to_owned),
-                file,
-            });
+    /// Põe no relatório o limite que parou a leitura, com o lugar em que foi.
+    fn stop(&mut self, stop: Stop, jar: Option<&str>, file: Option<&str>) -> Stop {
+        let Stop::Limit(kind) = stop else {
+            return stop;
+        };
+        self.push_issue(kind, jar, file);
+        Stop::Reported
+    }
+
+    fn issue(&mut self, kind: IssueKind, jar: Option<&str>, file: Option<&str>) {
+        if self.issues.len() < MAX_ISSUES {
+            self.push_issue(kind, jar, file);
+        } else {
+            self.more_issues += 1;
         }
     }
-}
 
-struct Entry {
-    name: String,
-    kind: Kind,
-}
-
-struct Unread {
-    name: Option<String>,
-    /// Não coube no que falta do limite.
-    too_large: bool,
-}
-
-/// Lê um arquivo do jar para `buffer`, se for classe ou jar.
-fn read_entry(
-    zip: &mut ZipArchive<Cursor<&[u8]>>,
-    index: usize,
-    bytes_left: u64,
-    buffer: &mut Vec<u8>,
-) -> Result<Entry, Unread> {
-    let unread = |name: Option<&String>| Unread {
-        name: name.cloned(),
-        too_large: false,
-    };
-    buffer.clear();
-    let mut file = zip.by_index(index).map_err(|_| unread(None))?;
-    let name = file.name().map_err(|_| unread(None))?.into_owned();
-    let mut kind = Kind::of(&name);
-    if matches!(kind, Kind::Resource) {
-        return Ok(Entry { name, kind });
-    }
-    if matches!(kind, Kind::Unknown) {
-        file.by_ref()
-            .take(8)
-            .read_to_end(buffer)
-            .map_err(|_| unread(Some(&name)))?;
-        kind = Kind::sniff(buffer);
-        if matches!(kind, Kind::Resource) {
-            return Ok(Entry { name, kind });
-        }
-    }
-    // O tamanho que o zip declara não é confiável: conta-se o que sai de verdade.
-    let limit = if matches!(kind, Kind::Class) {
-        bytes_left.min(MAX_CLASS_BYTES)
-    } else {
-        bytes_left
-    };
-    file.take(limit.saturating_add(1))
-        .read_to_end(buffer)
-        .map_err(|_| unread(Some(&name)))?;
-    let size = u64::try_from(buffer.len()).unwrap_or(u64::MAX);
-    if size > limit {
-        return Err(Unread {
-            name: Some(name),
-            too_large: size > bytes_left,
+    fn push_issue(&mut self, kind: IssueKind, jar: Option<&str>, file: Option<&str>) {
+        self.issues.push(ScanIssue {
+            kind,
+            nested_jar: jar.map(str::to_owned),
+            file: file.map(shortened),
         });
     }
-    // Uma pasta chamada `x.class/` não tem conteúdo.
-    if buffer.is_empty() && name.ends_with('/') {
-        kind = Kind::Resource;
+}
+
+/// O caminho, cortado no começo se for longo demais: o fim diz qual é o arquivo.
+fn shortened(path: &str) -> String {
+    if path.len() <= MAX_PATH {
+        return path.to_owned();
     }
-    Ok(Entry { name, kind })
+    let from = path.ceil_char_boundary(path.len() - MAX_PATH);
+    format!("…{}", path.get(from..).unwrap_or_default())
 }
 
 /// Um pedaço de `text` em volta de `at`, em uma linha, sem caracteres de controle.
@@ -423,16 +432,31 @@ mod tests {
     }
 
     #[test]
-    fn tipo_pelo_nome_e_pelo_conteudo() {
-        assert!(matches!(Kind::of("a/Mod.class"), Kind::Class));
-        assert!(matches!(Kind::of("a/Mod.class/"), Kind::Class));
-        assert!(matches!(Kind::of("META-INF/jars/x.JAR"), Kind::Jar));
-        assert!(matches!(Kind::of("assets/a.png"), Kind::Resource));
-        assert!(matches!(Kind::of("a.b/dados"), Kind::Unknown));
-        assert!(matches!(Kind::sniff(b"PK\x03\x04"), Kind::Jar));
-        assert!(matches!(Kind::sniff(b"PK"), Kind::Resource));
+    fn caminho_longo_e_cortado_no_comeco() {
+        assert_eq!(shortened("a/b.jar"), "a/b.jar");
+        let cut = shortened(&format!("{}/fim.jar", "á".repeat(5000)));
+        assert!(cut.starts_with("…á") && cut.ends_with("á/fim.jar"));
+        assert!(cut.len() <= MAX_PATH + 4);
+    }
+
+    #[test]
+    fn o_conteudo_decide_e_o_nome_desempata() {
+        const ZIP: &[u8] = b"PK\x03\x04\0\0\0\0";
         let magic = |version| [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, version];
-        assert!(matches!(Kind::sniff(&magic(52)), Kind::Class));
-        assert!(matches!(Kind::sniff(&magic(2)), Kind::Resource), "Mach-O");
+        for (name, start, kind) in [
+            ("assets/a.png", ZIP, Kind::Jar),
+            ("Mod.class", ZIP, Kind::Jar),
+            ("x.JAR", b"lixo", Kind::Jar),
+            ("dados/config", &magic(52), Kind::Class),
+            ("programa", &magic(2), Kind::Resource), // Mach-O
+            ("a/Mod.class", b"lixo", Kind::Class),
+            ("a/Mod.class/", b"lixo", Kind::Class),
+            ("a/Mod.class", b"", Kind::Class),
+            ("a/pasta.class/", b"", Kind::Resource),
+            ("a/pasta/", b"", Kind::Resource),
+            ("a.b/dados", b"PK", Kind::Resource),
+        ] {
+            assert_eq!(Kind::of(name, start), kind, "{name} {start:?}");
+        }
     }
 }

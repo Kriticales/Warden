@@ -1,0 +1,275 @@
+//! Jars feitos para enganar ou travar a leitura, mas que o Java aceita. Cada caso veio da revisão
+//! da W-01 ou foi conferido no Java 21 com uma classe que só imprime um texto (ADR-0301).
+
+// Auxiliares de teste fora de funções #[test]: falhar com mensagem é o comportamento certo.
+#![allow(clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use common::classgen::ClassGen;
+use common::{
+    MOD_CLASS, clean_class, issues, jar, mod_jar, nested, rule_ids, scan, scan_with, stage0_class,
+    zipgen,
+};
+use warden_security::{IssueKind, ScanLimits};
+
+const CLASS_FILE: &str = "com/exemplo/Mod.class";
+const SEQUENCE: &str = "fractureiser-estagio0-sequencia";
+const ADDRESS: &str = "fractureiser-enderecos";
+const HOST: &str = "85.217.144.130";
+
+/// Uma anotação com etiqueta de valor inválida. A JVM ignora o atributo inteiro.
+const BROKEN_ANNOTATION: [u8; 9] = [0, 1, 0, 1, 0, 1, 0, 1, b'!'];
+
+/// O jar é lido até o fim e o endereço conhecido aparece.
+#[track_caller]
+fn sees_address(jar: &[u8]) {
+    let report = scan(jar);
+    assert_eq!(issues(&report), []);
+    assert!(rule_ids(&report).contains(&ADDRESS), "{report:?}");
+}
+
+fn address_class() -> ClassGen {
+    ClassGen::new(MOD_CLASS).method("a").text(HOST)
+}
+
+// Achado 1: a leitura não desce por recursão.
+#[test]
+fn code_dentro_de_code_nao_estoura_a_pilha() {
+    // De dentro para fora: pilha, variáveis, uma instrução, sem exceções e um atributo.
+    let mut levels = Vec::new();
+    let level = 8 + 1 + 4;
+    let depth: u32 = 200_000;
+    let name = [0, 1]; // o primeiro texto do pool é "Code"
+    for index in (0..depth).rev() {
+        levels.extend([0, 1, 0, 1, 0, 0, 0, 1, 0xB1, 0, 0]);
+        levels.extend(u16::from(index > 0).to_be_bytes());
+        if index > 0 {
+            levels.extend(name);
+            levels.extend((index * level + (index - 1) * 6).to_be_bytes());
+        }
+    }
+    let class = ClassGen::new(MOD_CLASS)
+        .unused_texts([b"Code".to_vec()])
+        .method("a")
+        .attribute("RuntimeVisibleAnnotations", &BROKEN_ANNOTATION)
+        .attribute("Code", &levels)
+        .method("b")
+        .hidden_text(HOST)
+        .build();
+    sees_address(&mod_jar(&class));
+}
+
+// Achado 2: a JVM não confere o CRC, nem o tamanho declarado.
+#[test]
+fn crc_errado_nao_esconde_a_classe() {
+    let jar = mod_jar(&address_class().build());
+    sees_address(&zipgen::wrong_crc(jar.clone(), CLASS_FILE));
+    let inner = zipgen::wrong_crc(nested(&jar), "META-INF/jars/dentro.jar");
+    sees_address(&inner);
+}
+
+#[test]
+fn tamanho_declarado_errado_nao_esconde_a_classe() {
+    let jar = mod_jar(&address_class().build());
+    sees_address(&zipgen::declared_size(jar.clone(), CLASS_FILE, 10));
+    sees_address(&zipgen::declared_size(jar, CLASS_FILE, 1 << 30));
+}
+
+#[test]
+fn compressao_quebrada_depois_da_classe_nao_a_esconde() {
+    // O Java 21 recusa este arquivo; olhar o que saiu é precaução com outros leitores.
+    let class = address_class().build();
+    let mut broken = common::deflate_open(&class);
+    broken.extend([0xFF; 4]);
+    let stored = common::stored_jar(&[(CLASS_FILE, &broken)]);
+    let report = scan(&zipgen::method(stored, CLASS_FILE, 8));
+    assert!(rule_ids(&report).contains(&ADDRESS));
+    assert_eq!(
+        issues(&report),
+        [(IssueKind::UnreadableFile, CLASS_FILE.to_owned())]
+    );
+}
+
+#[test]
+fn diretorio_do_zip_e_lido_como_o_java_le() {
+    let class = address_class().build();
+    let real = jar(&[("a.txt", b"nada"), (CLASS_FILE, &class)]);
+    sees_address(&zipgen::declared_count(real.clone(), 1));
+
+    let noise: Vec<u8> = (0..8192u32)
+        .map(|i| i.wrapping_mul(2_654_435_761).to_be_bytes()[0])
+        .collect();
+    let decoy = jar(&[("isca.png", &noise)]);
+    sees_address(&zipgen::decoy_directory(&real, &decoy));
+}
+
+// Achado 3: nenhuma classe fica sem ser olhada só pelo tamanho.
+#[test]
+fn classe_com_mais_de_16_mb_e_lida() {
+    let padding = (0..300u32).map(|index| {
+        let mut text = vec![b'a'; 60_000];
+        text.extend(index.to_string().as_bytes());
+        text
+    });
+    let class = ClassGen::new(MOD_CLASS)
+        .unused_texts(padding)
+        .method("a")
+        .hidden_text(HOST)
+        .build();
+    assert!(class.len() > 17 * 1024 * 1024);
+    sees_address(&mod_jar(&class));
+}
+
+// Achado 5: a JVM recusa método com mais de 65.535 bytes de código.
+#[test]
+fn metodo_grande_demais_e_recusado_e_avisado() {
+    let method = |size: usize| {
+        let class = ClassGen::new(MOD_CLASS)
+            .method("a")
+            .raw(&vec![0; size - 1]) // `nop`; o `return` vem depois
+            .method("b")
+            .hidden_text(HOST)
+            .build();
+        scan(&mod_jar(&class))
+    };
+    let largest = method(65_535);
+    assert_eq!(issues(&largest), []);
+    let too_large = method(65_536);
+    assert_eq!(
+        issues(&too_large),
+        [(IssueKind::UnreadableClass, CLASS_FILE.to_owned())]
+    );
+    // Os outros métodos continuam sendo lidos.
+    for report in [&largest, &too_large] {
+        assert!(rule_ids(report).contains(&ADDRESS));
+    }
+}
+
+// Achado 6: o que a JVM ignora não desliga a leitura das instruções.
+#[test]
+fn atributo_que_a_jvm_ignora_nao_desliga_a_leitura() {
+    for name in [
+        "RuntimeVisibleAnnotations",
+        "RuntimeInvisibleTypeAnnotations",
+        "AnnotationDefault",
+        "Record",
+        "QualquerCoisa",
+    ] {
+        let class = ClassGen::new(MOD_CLASS)
+            .method("a")
+            .attribute(name, &BROKEN_ANNOTATION)
+            .hidden_text(HOST)
+            .build();
+        sees_address(&mod_jar(&class));
+    }
+}
+
+// Textos com letras comuns gravadas em 2 ou 3 bytes: a JVM aceita até a versão 47.
+#[test]
+fn texto_com_letras_alongadas_e_visto() {
+    let two: Vec<u8> = HOST
+        .bytes()
+        .flat_map(|b| [0xC0 | (b >> 6), 0x80 | (b & 0x3F)])
+        .collect();
+    let three: Vec<u8> = HOST
+        .bytes()
+        .flat_map(|b| [0xE0, 0x80 | (b >> 6), 0x80 | (b & 0x3F)])
+        .collect();
+    for text in [two, three] {
+        let class = ClassGen::new(MOD_CLASS).version(47, 0);
+        let report = scan(&mod_jar(&class.method("a").raw_text(&text).build()));
+        assert!(rule_ids(&report).contains(&ADDRESS));
+        assert_eq!(common::found(&report)[0].excerpt, HOST);
+    }
+}
+
+// Achado 4: o trabalho é proporcional ao que o jar tem.
+#[test]
+fn texto_e_chamada_repetidos_sao_olhados_uma_vez() {
+    let long = "a".repeat(65_000);
+    for class in [
+        ClassGen::new(MOD_CLASS).same_text(&long, 60_000),
+        ClassGen::new(MOD_CLASS).same_call(&long, "metodo", 60_000),
+    ] {
+        let jar = mod_jar(&class.method("a").text(HOST).build());
+        let report = scan_with(
+            &jar,
+            ScanLimits {
+                max_work: 8 * 1024 * 1024,
+                ..ScanLimits::default()
+            },
+        );
+        assert_eq!(issues(&report), []);
+        assert!(rule_ids(&report).contains(&ADDRESS));
+    }
+}
+
+#[test]
+fn muitos_vetores_custam_so_o_que_foi_preenchido() {
+    // Uma posição lá no fim, e um vetor novo em seguida, dez mil vezes.
+    let mut class = ClassGen::new(MOD_CLASS);
+    for method in 0..5 {
+        class = class.method(&format!("m{method}"));
+        for _ in 0..6_000 {
+            class = class.int(16_383).int(65).raw(&[0x54, 0xBC, 8]);
+        }
+    }
+    let class = class.method("fim").hidden_text(HOST).build();
+    sees_address(&mod_jar(&class));
+}
+
+#[test]
+fn leitura_que_falha_e_entradas_sobrepostas_descontam_do_limite() {
+    // Vinte arquivos com o mesmo conteúdo de 10 MB que não é um zip, com o CRC errado.
+    let zeros = vec![0u8; 10 * 1024 * 1024];
+    let one = zipgen::wrong_crc(jar(&[("00000x.class", &zeros)]), "00000x.class");
+    let many = zipgen::repeated(&one, "00000x.class", 20);
+    let limits = ScanLimits {
+        max_unpacked_bytes: 35 * 1024 * 1024,
+        ..ScanLimits::default()
+    };
+    let kinds: Vec<IssueKind> = issues(&scan_with(&many, limits))
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            IssueKind::UnreadableClass,
+            IssueKind::UnreadableClass,
+            IssueKind::UnreadableClass,
+            // Do quarto saíram 5 MB, e o que saiu é olhado.
+            IssueKind::UnreadableClass,
+            IssueKind::SizeLimit,
+        ]
+    );
+}
+
+#[test]
+fn o_teto_de_trabalho_para_a_leitura_e_e_avisado() {
+    let report = scan_with(
+        &nested(&mod_jar(&stage0_class(HOST))),
+        ScanLimits {
+            max_work: 5_000,
+            ..ScanLimits::default()
+        },
+    );
+    let kinds: Vec<IssueKind> = issues(&report).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(kinds, [IssueKind::WorkLimit]);
+}
+
+// Achado 9: o conteúdo diz o que é, não o nome.
+#[test]
+fn jar_e_classe_com_nome_de_recurso_sao_lidos() {
+    let class = stage0_class(HOST);
+    let inner = mod_jar(&class);
+    for name in ["assets/x.png", "dados/x.json", "LICENSE", "x.class"] {
+        let report = scan(&jar(&[(name, &inner), ("Limpa.class", &clean_class())]));
+        assert!(rule_ids(&report).contains(&SEQUENCE), "{name}");
+        assert_eq!(issues(&report), [], "{name}");
+    }
+    for name in ["assets/x.png", "x.ogg"] {
+        assert!(rule_ids(&scan(&jar(&[(name, &class)]))).contains(&SEQUENCE));
+    }
+}

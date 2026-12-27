@@ -7,13 +7,16 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use warden_core::CancellationToken;
 use warden_jarmeta::index::{JarIndexCache, PackJar, file_identity};
 
+use crate::budget::Turn;
 use crate::cache::SecurityCache;
-use crate::{Error, JarReport, ScanLimits, SignatureList, scan_jar_bytes};
+use crate::scan::scan_in_turn;
+use crate::{Error, JarReport, ScanLimits, SignatureList};
 
 /// Onde guardar o que já foi lido.
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +34,7 @@ pub struct PackOptions<'a> {
     pub caches: Option<Caches<'a>>,
     /// Limites de cada jar.
     pub limits: ScanLimits,
-    /// Parar no meio: os jars que faltam ficam de fora do resultado.
+    /// Parar no meio, inclusive de um jar: os que faltam ficam de fora do resultado.
     pub cancel: &'a CancellationToken,
     /// Chamada a cada jar terminado, com quantos já foram. Vem de várias threads, e os números
     /// podem chegar fora de ordem.
@@ -63,7 +66,7 @@ pub struct PackScan {
 }
 
 /// Lê os jars, até 8 ao mesmo tempo. Um jar grande não segura os outros: cada leitor pega o
-/// próximo da fila.
+/// próximo da fila. Só os que ocupam muita memória esperam um pelo outro.
 #[must_use]
 pub fn scan_pack(jars: &[PackJar], list: &SignatureList, options: &PackOptions<'_>) -> PackScan {
     let workers = std::thread::available_parallelism()
@@ -73,6 +76,7 @@ pub fn scan_pack(jars: &[PackJar], list: &SignatureList, options: &PackOptions<'
     let next = AtomicUsize::new(0);
     let finished = AtomicUsize::new(0);
     let write_failures = AtomicUsize::new(0);
+    let heavy = Mutex::new(());
     let worker = || {
         let mut done = Vec::new();
         while !options.cancel.is_cancelled() {
@@ -80,7 +84,10 @@ pub fn scan_pack(jars: &[PackJar], list: &SignatureList, options: &PackOptions<'
             let Some(jar) = jars.get(position) else {
                 break;
             };
-            let (scanned, failures) = scan_one(jar, list, options);
+            let (scanned, failures) = scan_one(jar, list, options, &heavy);
+            if matches!(scanned.result, Err(Error::Cancelled)) {
+                break;
+            }
             write_failures.fetch_add(failures, Ordering::Relaxed);
             done.push((position, scanned));
             (options.on_progress)(finished.fetch_add(1, Ordering::Relaxed) + 1);
@@ -122,7 +129,12 @@ pub fn scan_pack(jars: &[PackJar], list: &SignatureList, options: &PackOptions<'
 }
 
 /// Um jar, e quantas gravações do cache falharam.
-fn scan_one(jar: &PackJar, list: &SignatureList, options: &PackOptions<'_>) -> (ScannedJar, usize) {
+fn scan_one(
+    jar: &PackJar,
+    list: &SignatureList,
+    options: &PackOptions<'_>,
+    heavy: &Mutex<()>,
+) -> (ScannedJar, usize) {
     let scanned = |result, from_cache, read| ScannedJar {
         item: jar.item.clone(),
         result,
@@ -141,8 +153,9 @@ fn scan_one(jar: &PackJar, list: &SignatureList, options: &PackOptions<'_>) -> (
             return (scanned(Ok(report), true, false), 0);
         }
     }
-    let result = read_file(&jar.path, options.limits.max_file_bytes)
-        .and_then(|bytes| scan_jar_bytes(&bytes, list, &options.limits));
+    let mut turn = Turn::new(heavy);
+    let result = read_file(&jar.path, options.limits.max_file_bytes, &mut turn)
+        .and_then(|bytes| scan_in_turn(&bytes, list, &options.limits, options.cancel, turn));
     let mut failures = 0;
     if let (Ok(report), Some(caches)) = (&result, &options.caches) {
         failures += usize::from(caches.reports.store(report).is_err());
@@ -157,7 +170,7 @@ fn scan_one(jar: &PackJar, list: &SignatureList, options: &PackOptions<'_>) -> (
 }
 
 /// Lê o arquivo inteiro, recusando o que passa do limite.
-fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+fn read_file(path: &Path, limit: u64, turn: &mut Turn<'_>) -> Result<Vec<u8>, Error> {
     let failed = |source| Error::Read {
         path: path.to_owned(),
         source,
@@ -168,7 +181,9 @@ fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
     if size > limit {
         return Err(too_large(size));
     }
-    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let capacity = usize::try_from(size).unwrap_or(0);
+    turn.wait_if_heavy(capacity);
+    let mut bytes = Vec::with_capacity(capacity);
     // O arquivo pode crescer entre a medida e a leitura.
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)

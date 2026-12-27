@@ -79,7 +79,7 @@ fn read_count(scan: &PackScan) -> usize {
 fn findings(scan: &PackScan) -> Vec<usize> {
     let count = |jar: &warden_security::pack::ScannedJar| {
         let report = jar.result.as_ref().expect("lido");
-        report.findings_for(Origin::Unofficial).count()
+        common::shown(report, Origin::Unofficial).len()
     };
     scan.jars.iter().map(count).collect()
 }
@@ -202,6 +202,41 @@ fn falha_ao_gravar_o_cache_nao_perde_o_resultado() {
     let scan = pack.scan();
     assert_eq!(scan.cache_write_failures, 3);
     assert_eq!(findings(&scan)[1], 3);
+}
+
+/// Um jar que levaria horas para em pouco tempo quando o usuário cancela, e não vai para o cache.
+#[test]
+fn cancelar_no_meio_de_um_jar() {
+    let zeros = vec![0u8; 10 * 1024 * 1024];
+    let one = jar(&[("00000x.class", &zeros)]);
+    let endless = common::zipgen::repeated(&one, "00000x.class", 60_000);
+    let mut pack = Pack::new();
+    pack.jars.clear();
+    pack.add("sem-fim", &endless);
+    let cancel = CancellationToken::new();
+    let options = PackOptions {
+        caches: Some(Caches {
+            reports: &pack.reports,
+            files: &pack.files,
+        }),
+        limits: ScanLimits {
+            max_unpacked_bytes: u64::MAX,
+            max_entries: usize::MAX,
+            max_work: u64::MAX,
+            ..ScanLimits::default()
+        },
+        cancel: &cancel,
+        on_progress: &|_| {},
+    };
+    let scan = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| scan_pack(&pack.jars, builtin(), &options));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cancel.cancel();
+        reading.join().expect("leitura")
+    });
+    assert!(scan.cancelled);
+    assert!(scan.jars.is_empty());
+    assert!(!pack.dir.path().join("cache/security").exists());
 }
 
 #[test]

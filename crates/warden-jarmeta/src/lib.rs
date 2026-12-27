@@ -36,7 +36,6 @@
 //! ```
 
 pub mod assets;
-mod class_depth;
 mod descriptor;
 mod error;
 pub mod index;
@@ -49,7 +48,6 @@ mod read;
 mod text;
 pub mod version;
 
-pub use class_depth::class_may_overflow;
 pub use error::{Error, JarmetaErrorCode, LimitKind};
 pub use limits::Limits;
 pub use model::{

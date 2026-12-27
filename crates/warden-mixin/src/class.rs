@@ -10,8 +10,8 @@ use cafebabe::attributes::{Annotation, AnnotationElementValue, AttributeData, At
 use cafebabe::constant_pool::{ConstantPoolItem, LiteralConstant};
 use cafebabe::descriptors::FieldType;
 use cafebabe::{ClassFile, ParseOptions, parse_class_with_options};
-use warden_jarmeta::class_may_overflow;
 
+use crate::depth::may_overflow;
 use crate::model::{At, Change, ChangeKind, IssueKind, MixinClass};
 use crate::refmap::{Refmap, method_name};
 
@@ -54,7 +54,7 @@ pub(crate) fn parse_mixin_class(
 /// Abre a classe, sem decodificar o bytecode. É a única porta para o `cafebabe`: a conferência da
 /// pilha vem antes, porque estouro de pilha encerra o app e o `catch_unwind` não o segura.
 fn open_class(bytes: &[u8]) -> Result<ClassFile<'_>, IssueKind> {
-    if class_may_overflow(bytes) {
+    if may_overflow(bytes) {
         return Err(IssueKind::UnreadableClass);
     }
     let mut options = ParseOptions::default();
