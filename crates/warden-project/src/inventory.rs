@@ -194,6 +194,26 @@ pub fn read_inventory(root: &Path) -> Result<Inventory> {
     Ok(inventory)
 }
 
+/// Mods indexados e seus metafiles válidos, inclusive os fixados. A manutenção precisa
+/// do hash exato sem reler os arquivos ou enviar o hash de um link direto à plataforma.
+pub fn read_mod_files(root: &Path) -> Result<Vec<(InventoryItem, Option<Metafile>)>> {
+    let mut scan = scan(root)?;
+    if let Some(error) = scan.inventory.index_error {
+        return Err(Error::new(Code::InvalidPack, error));
+    }
+    Ok(scan
+        .inventory
+        .items
+        .into_iter()
+        .filter(|item| item.kind == ItemKind::Mod && item.state == ItemState::Ok)
+        .map(|mut item| {
+            let meta = scan.metafiles.remove(&item.path);
+            item.version = item.file_name.as_deref().map(readable_file_version);
+            (item, meta)
+        })
+        .collect())
+}
+
 /// Lê o pack do disco: índice, metafiles e arquivos fora do índice.
 pub(crate) fn scan(root: &Path) -> Result<Scan> {
     let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
