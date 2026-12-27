@@ -8,7 +8,7 @@ use warden_jarmeta::index::{JarIndex, JarIndexCache, sha256_hex};
 use warden_packwiz::{HashFormat, Metafile, PackIndex, PackManifest, check_relative_path};
 use warden_versioning::{PackRepo, SavedVersion, Snapshot};
 
-use super::{LIMIT, ListedMod, ModList};
+use super::{LIMIT, ListedMod, ModList, is_hidden, may_be};
 use crate::LogLoader;
 
 /// Uma versão salva do pack.
@@ -79,7 +79,10 @@ impl Embedded {
             .filename
             .as_ref()
             .is_some_and(|file| self.files.contains(&file.to_lowercase()))
-            || listed.id.as_ref().is_some_and(|id| self.ids.contains(id))
+            || listed.id.as_ref().is_some_and(|id| {
+                self.ids.contains(id)
+                    || (is_hidden(id) && self.ids.iter().any(|known| may_be(id, known, false)))
+            })
     }
 }
 

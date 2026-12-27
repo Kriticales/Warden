@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{ListOrigin, ListedMod, ModList, is_hidden};
+use super::{ListOrigin, ListedMod, ModList, hides_version, is_hidden};
 use crate::postcrash::{detect_lines, strip_formatting, text_fixed_regex as fixed_regex};
 use crate::{LogLoader, Placeholder};
 
@@ -244,7 +244,7 @@ impl Inventory {
         }
         self.seen.insert(key.to_ascii_lowercase(), self.mods.len());
         let text = |value: &str| (!value.is_empty()).then(|| value.to_owned());
-        let hidden = is_hidden(row.version) || is_hidden(file);
+        let hidden = is_hidden(row.version) || hides_version(file);
         self.mods.push(ListedMod {
             filename: text(file),
             id: text(row.id),

@@ -7,22 +7,20 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::Captures;
 use serde::{Deserialize, Serialize};
 
-use super::{Candidate, History, JarMods, ListOrigin, ListedMod, ModList, Release, SavedMod};
+use super::{
+    Candidate, History, JarMods, ListOrigin, ListedMod, MASK, ModList, Release, SavedMod,
+    hides_version, is_hidden, may_be,
+};
 use crate::LogLoader;
-use crate::postcrash::text_fixed_regex as fixed_regex;
 
 /// Larguras das colunas de id e de versão do crash report do Forge e do NeoForge desde o 1.16: o
 /// que não cabe é cortado. Um texto com exatamente este tamanho pode ser só o começo.
 const ID_COLUMN: usize = 30;
 const VERSION_COLUMN: usize = 20;
-
-/// Um pedaço escondido de um nome: a máscara do mclo.gs ou um marcador da redação.
-static MASK: LazyLock<Regex> = LazyLock::new(|| fixed_regex(r"\*\*(?:\.\*\*)*|<[^<>]*>"));
 
 /// Um mod que o jogador tem com outra versão.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -286,9 +284,10 @@ fn against(list: &ModList, candidate: &Candidate) -> Comparison {
         .partition(|player| player.listed.nested);
 
     // Um arquivo com o nome exato vale antes de qualquer outra pista.
-    for rule in [by_exact_file, by_id, by_part_of_file] {
-        settle(&mut players, &mut slots, &mut result, rule);
-    }
+    settle(&mut players, &mut slots, &mut result, by_exact_file);
+    settle(&mut players, &mut slots, &mut result, by_id);
+    by_part_of_id(&mut players, &mut slots, &mut result);
+    settle(&mut players, &mut slots, &mut result, by_part_of_file);
     by_stem(&mut players, &mut slots, &mut result);
     for player in players {
         if !candidate.embedded.has(player.listed) {
@@ -297,6 +296,7 @@ fn against(list: &ModList, candidate: &Candidate) -> Comparison {
     }
     // Os embutidos só valem para um mod do pack que ninguém mais explicou.
     settle(&mut nested, &mut slots, &mut result, by_id);
+    by_part_of_id(&mut nested, &mut slots, &mut result);
 
     let ids_only = list.mods.iter().all(|listed| listed.filename.is_none());
     for saved in slots.into_iter().filter_map(|slot| slot.saved) {
@@ -363,41 +363,25 @@ fn is_whole(file: &str) -> bool {
         .any(|suffix| file.ends_with(suffix))
 }
 
-/// Nome cortado pela coluna do Forge ou com um pedaço escondido.
+/// O nome cortado pela coluna do Forge ou com um pedaço escondido.
 fn by_part_of_file(player: &Player<'_>, _: &SavedMod, file: &str) -> Option<Found> {
-    let seen = player.file.as_deref()?;
-    if super::is_hidden(seen) {
-        return hidden_file_matches(seen, file).then_some(Found::Hidden);
-    }
-    (!is_whole(seen) && file.starts_with(seen)).then_some(Found::Same)
+    file_matches(player.file.as_deref()?, file)
 }
 
-/// O nome escondido pode ser este: os pedaços à vista aparecem nele, na mesma ordem, e sobra
-/// alguma coisa no lugar do que foi escondido.
-fn hidden_file_matches(hidden: &str, whole: &str) -> bool {
-    let hidden = hidden.replace('∙', ".");
-    let pieces: Vec<&str> = MASK.split(&hidden).collect();
-    let [first, middle @ .., last] = pieces.as_slice() else {
-        return hidden == whole; // só os pontos estavam trocados
-    };
-    let Some(mut rest) = whole.strip_prefix(first) else {
-        return false;
-    };
-    if is_whole(&hidden) {
-        let Some(before) = rest.strip_suffix(last) else {
-            return false;
-        };
-        rest = before;
-    } else if !rest.contains(last) {
-        return false;
+/// O nome de arquivo do log é este, inteiro, cortado pela coluna do Forge ou com um pedaço
+/// escondido. Os dois já passaram por [`plain_file`].
+fn file_matches(seen: &str, file: &str) -> Option<Found> {
+    let cut = !is_whole(seen);
+    if !is_hidden(seen) {
+        return (seen == file || (cut && file.starts_with(seen))).then_some(Found::Same);
     }
-    for piece in middle {
-        let Some(at) = rest.find(piece) else {
-            return false;
-        };
-        rest = &rest[at + piece.len()..];
-    }
-    !rest.is_empty()
+    may_be(seen, file, cut).then(|| {
+        if hides_version(seen) {
+            Found::Hidden
+        } else {
+            Found::Same
+        }
+    })
 }
 
 /// O texto do log é o do mod, inteiro ou cortado na largura da coluna.
@@ -415,10 +399,15 @@ fn by_id(player: &Player<'_>, saved: &SavedMod, _: &str) -> Option<Found> {
         .iter()
         .find(|(known, _)| column_matches(id, known, ID_COLUMN))
         .map(|(_, version)| version.as_deref())?;
+    Some(same_version(listed, pack))
+}
+
+/// O mod é o mesmo: falta comparar a versão.
+fn same_version(listed: &ListedMod, pack: Option<&str>) -> Found {
     let (Some(version), Some(pack)) = (listed.version.as_deref(), pack) else {
-        return Some(Found::Hidden);
+        return Found::Hidden;
     };
-    Some(if column_matches(version, pack, VERSION_COLUMN) {
+    if column_matches(version, pack, VERSION_COLUMN) {
         Found::Same
     } else if pack.contains("${") {
         Found::Hidden
@@ -427,14 +416,57 @@ fn by_id(player: &Player<'_>, saved: &SavedMod, _: &str) -> Option<Found> {
             player: version.to_owned(),
             pack: pack.to_owned(),
         }
-    })
+    }
 }
 
-/// O nome (já em minúsculas) sem versões e sem o loader: `create-1.20.1-6.0.8.jar` → `create`.
+/// Um nome de pessoa dentro do id (`<jogador>smobs`): vale o mod do pack que tem o resto do id.
+/// Se mais de um tem, o de mesma versão; sem ele, só dá para dizer que um deles está lá.
+fn by_part_of_id(players: &mut Vec<Player<'_>>, slots: &mut [Slot<'_>], result: &mut Comparison) {
+    players.retain(|player| {
+        let listed = player.listed;
+        let Some(id) = listed.id.as_deref().filter(|id| is_hidden(id)) else {
+            return true;
+        };
+        let mut fitting: Vec<(usize, Found)> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(position, slot)| {
+                let JarMods::Listed(modules) = &slot.saved?.jar else {
+                    return None;
+                };
+                let (_, version) = modules.iter().find(|(known, _)| may_be(id, known, false))?;
+                Some((position, same_version(listed, version.as_deref())))
+            })
+            .collect();
+        let same = fitting
+            .iter()
+            .position(|(_, found)| matches!(found, Found::Same));
+        let (position, found) = match (same, fitting.as_slice()) {
+            (Some(same), _) => fitting.swap_remove(same),
+            (None, []) => return true,
+            (None, [_]) => fitting.swap_remove(0),
+            (None, [(first, _), ..]) => (*first, Found::Hidden),
+        };
+        let Some(saved) = slots.get_mut(position).and_then(|slot| slot.saved.take()) else {
+            return true;
+        };
+        record(result, saved, found);
+        false
+    });
+}
+
+/// O lugar do nome de uma pessoa, em [`stem`].
+const SOMEONE: &str = "<jogador>";
+
+/// O nome (já em minúsculas) sem versões e sem o loader: `create-1.20.1-6.0.8.jar` → `create`. O
+/// nome de uma pessoa fica como [`SOMEONE`].
 fn stem(file: &str) -> Option<String> {
     let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
+    let name = MASK.replace_all(name, |mask: &Captures<'_>| {
+        mask.name("name").map_or("", |_| SOMEONE)
+    });
     let words: Vec<&str> = name
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '<' | '>'))
         .filter(|word| {
             !word.is_empty()
                 && !word.contains(|c: char| c.is_ascii_digit())
@@ -467,7 +499,13 @@ fn by_stem(players: &mut Vec<Player<'_>>, slots: &mut [Slot<'_>], result: &mut C
         let Some(stem) = stem_of(player).filter(|stem| wanted.get(stem) == Some(&1)) else {
             return true;
         };
-        let Some(&[position]) = left.get(&stem).map(Vec::as_slice) else {
+        let fitting: Vec<usize> = if stem.contains(SOMEONE) {
+            let fits = left.iter().filter(|(known, _)| may_be(&stem, known, false));
+            fits.flat_map(|(_, positions)| positions).copied().collect()
+        } else {
+            left.get(&stem).cloned().unwrap_or_default()
+        };
+        let &[position] = fitting.as_slice() else {
             return true;
         };
         let Some(saved) = slots.get_mut(position).and_then(|slot| slot.saved.take()) else {

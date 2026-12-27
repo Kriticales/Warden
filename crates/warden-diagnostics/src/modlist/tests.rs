@@ -475,3 +475,71 @@ fn versao_de_quatro_numeros_diferente_e_diferenca() {
     assert_eq!(comparison.changed[0].player, "15.2.0.20");
     assert_eq!(comparison.changed[0].pack, "15.2.0.27");
 }
+
+/// Revisão, achado 2: o nome do jogador dentro do id de um mod.
+#[test]
+fn nome_do_jogador_dentro_do_id_de_um_mod() {
+    let mods = [
+        ("alexsmobs", "1.22.9"),
+        ("alexscaves", "2.0.2"),
+        ("stevescarts", "3.1"),
+    ];
+    for player in ["Alex", "Steve", "Inventada"] {
+        let text = format!("Setting user: {player}\n{}", fabric_log(&mods));
+        let list = from_player(&text);
+        let verdict = compare(&list, &fabric_pack(&mods));
+        let Verdict::Identified { comparison } = &verdict else {
+            panic!("{player}: {verdict:?}");
+        };
+        assert_eq!((comparison.matched, comparison.total), (3, 3), "{player}");
+        assert!(comparison.hidden.is_empty(), "a versão está à vista");
+
+        // Outra versão do mesmo mod continua sendo diferença.
+        let mut newer = mods;
+        newer[0].1 = "1.23.0";
+        newer[2].1 = "3.2";
+        let verdict = compare(&list, &fabric_pack(&newer));
+        let Verdict::OtherPack { closest } = &verdict else {
+            panic!("{player}: {verdict:?}");
+        };
+        assert_eq!(closest.changed.len(), 2, "{player}: {closest:?}");
+        assert!(closest.extra.is_empty() && closest.missing.is_empty());
+    }
+}
+
+/// O mesmo no Forge, em que o nome do arquivo também perde um pedaço, com e sem o jar no cache.
+#[test]
+fn nome_do_jogador_dentro_do_arquivo_de_um_mod() {
+    let text = format!(
+        "Setting user: Steve\n{TABLE}{}{}{END}",
+        row("stevescarts-1.20.1-3.1.jar", "stevescarts", "3.1"),
+        row("a-1.jar", "a", "1"),
+    );
+    let list = from_player(&text);
+    let modules: [&[(&str, &str)]; 2] = [&[], &[("stevescarts", "3.1")]];
+    for modules in modules {
+        let pack = |file: &str, modules: &[(&str, &str)]| {
+            history(vec![candidate(
+                "1.0.0",
+                vec![saved(file, modules), saved("a-1.jar", &[])],
+            )])
+        };
+        let versions = pack("stevescarts-1.20.1-3.1.jar", modules);
+        let Verdict::Identified { comparison } = compare(&list, &versions) else {
+            panic!("{:?}", compare(&list, &versions));
+        };
+        assert_eq!((comparison.matched, comparison.total), (2, 2));
+    }
+    let versions = history(vec![candidate(
+        "1.0.0",
+        vec![
+            saved("StevesCarts-1.20.1-3.2.jar", &[]),
+            saved("a-1.jar", &[]),
+        ],
+    )]);
+    let Verdict::Unsure { comparison } = compare(&list, &versions) else {
+        panic!("{:?}", compare(&list, &versions));
+    };
+    assert_eq!(comparison.changed.len(), 1);
+    assert!(comparison.extra.is_empty() && comparison.missing.is_empty());
+}

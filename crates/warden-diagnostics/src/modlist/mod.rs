@@ -11,9 +11,13 @@ mod compare;
 mod extract;
 mod history;
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::LogLoader;
+use crate::postcrash::text_fixed_regex as fixed_regex;
 
 pub use compare::{Changed, Comparison, Verdict, compare};
 pub use extract::extract;
@@ -38,7 +42,8 @@ pub struct ListedMod {
     pub name: Option<String>,
     /// Versão, quando dá para ler. O crash report do Forge corta em 20 letras.
     pub version: Option<String>,
-    /// O site de colagem ou a redação escondeu a versão.
+    /// O site de colagem ou a redação escondeu a versão. Um nome escondido no id ou no arquivo
+    /// (`<jogador>smobs-1.22.jar`) não conta: a versão está à vista.
     pub hidden: bool,
     /// Veio dentro de outro jar (o Fabric diz): nunca conta como mod a mais.
     pub nested: bool,
@@ -111,6 +116,48 @@ impl ModList {
 /// pelo Crash Assistant (`1∙20∙1`) ou um marcador da redação (`<ip>`, `<instância>`…).
 fn is_hidden(text: &str) -> bool {
     text.contains("**") || text.contains('∙') || text.contains('<')
+}
+
+/// Um pedaço escondido de um nome. O grupo `name` é um marcador que esconde o nome de alguém ou
+/// da instância; os outros podem esconder uma versão.
+static MASK: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(r"(?P<name><(?:jogador|usuário|computador|instância)>)|\*\*(?:\.\*\*)*|<[^<>]*>")
+});
+
+/// O que está escondido no nome de arquivo pode ser a versão, e não só o nome de alguém.
+fn hides_version(file: &str) -> bool {
+    file.contains('∙')
+        || MASK
+            .captures_iter(file)
+            .any(|mask| mask.name("name").is_none())
+}
+
+/// O texto com pedaços escondidos pode ser este: o que está à vista aparece nele, na mesma ordem,
+/// e sobra alguma coisa no lugar do que foi escondido. `cut`: o fim do texto pode faltar.
+fn may_be(hidden: &str, whole: &str, cut: bool) -> bool {
+    let hidden = hidden.replace('∙', ".");
+    let pieces: Vec<&str> = MASK.split(&hidden).collect();
+    let [first, middle @ .., last] = pieces.as_slice() else {
+        return hidden == whole; // só os pontos estavam trocados
+    };
+    let Some(mut rest) = whole.strip_prefix(first) else {
+        return false;
+    };
+    if !cut {
+        let Some(before) = rest.strip_suffix(last) else {
+            return false;
+        };
+        rest = before;
+    } else if !rest.contains(last) {
+        return false;
+    }
+    for piece in middle {
+        let Some(at) = rest.find(piece) else {
+            return false;
+        };
+        rest = &rest[at + piece.len()..];
+    }
+    !rest.is_empty()
 }
 
 #[cfg(test)]
