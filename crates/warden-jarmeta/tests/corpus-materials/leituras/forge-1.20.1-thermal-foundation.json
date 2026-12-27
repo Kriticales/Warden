@@ -1,7 +1,17 @@
 {
-  "format": 1,
+  "format": 2,
   "sha256": "8cb610abb3c835b47f9b4ec19be6a54104d1f61230b67a9d5bfd097c5ac45823",
-  "namespaces": [
+  "mods": [
+    {
+      "id": "thermal",
+      "version": "11.0.6"
+    },
+    {
+      "id": "thermal_foundation",
+      "version": "11.0.6"
+    }
+  ],
+  "assets": [
     "thermal",
     "thermal_foundation"
   ],
@@ -1238,15 +1248,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:apatite_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:apatite_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/apatite_dust.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:apatite_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:apple_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/apple_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:apple_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1268,6 +1296,12 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:beetroot_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:bell_pepper_block",
       "source": "lang",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
@@ -1280,9 +1314,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:bitumen_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:carrot_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/carrot_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:carrot_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1292,9 +1338,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:charcoal_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:cinnabar_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/cinnabar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:cinnabar_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1304,9 +1362,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:cinnabar_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:coal_coke_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/coal_coke_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:coal_coke_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1322,15 +1392,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:copper_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:copper_nugget",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/copper_nugget.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:copper_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:copper_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/copper_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:copper_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1346,9 +1434,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:cured_rubber_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:diamond_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/diamond_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:diamond_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1358,9 +1458,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:diamond_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:diamond_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/diamond_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:diamond_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1376,9 +1488,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:emerald_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:emerald_nugget",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/emerald_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:emerald_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1388,9 +1512,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:emerald_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:ender_pearl_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/ender_pearl_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ender_pearl_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1400,9 +1536,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:enderium_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:enderium_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1412,15 +1560,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:enderium_ingot",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:enderium_nugget",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_nugget.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:enderium_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:enderium_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1436,9 +1602,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:gold_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:gold_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/gold_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:gold_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1454,6 +1632,12 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:gunpowder_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:hops_block",
       "source": "lang",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
@@ -1466,15 +1650,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:iron_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:iron_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/iron_plate.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:iron_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lapis_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lapis_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lapis_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1496,9 +1698,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lumium_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lumium_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1508,9 +1722,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lumium_ingot",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lumium_nugget",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1520,9 +1746,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lumium_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:netherite_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/netherite_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:netherite_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1532,9 +1770,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:netherite_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:netherite_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/netherite_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:netherite_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1544,9 +1794,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:niter_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:niter_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/niter_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:niter_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1568,9 +1830,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:potato_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:quartz_dust",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/quartz_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:quartz_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1628,15 +1902,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:rich_slag_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:rosin_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/rosin_block.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:rosin_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:rubber_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/rubber_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rubber_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1652,9 +1944,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:sawdust_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:signalum_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1664,9 +1968,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:signalum_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:signalum_ingot",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_ingot",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1676,15 +1992,33 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:signalum_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:signalum_plate",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_plate.json"
     },
     {
       "namespace": "thermal",
+      "text": "thermal:signalum_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:slag_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/slag_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:slag_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1706,9 +2040,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:sugar_cane_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:sulfur_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sulfur_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sulfur_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1718,9 +2064,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:sulfur_dust",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:tar_block",
       "source": "model",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/tar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tar_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },
     {
       "namespace": "thermal",

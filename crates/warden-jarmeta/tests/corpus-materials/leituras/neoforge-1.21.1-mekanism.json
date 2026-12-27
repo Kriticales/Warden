@@ -1,7 +1,13 @@
 {
-  "format": 1,
+  "format": 2,
   "sha256": "004dbc9f3106f4d192aeaa1ee1190dd16ec9ca8059ed3d093b80034f4c574f43",
-  "namespaces": [
+  "mods": [
+    {
+      "id": "mekanism",
+      "version": "10.7.19"
+    }
+  ],
+  "assets": [
     "mekanism"
   ],
   "tags": [
@@ -452,9 +458,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_bio_fuel",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_bronze",
       "source": "model",
       "file": "assets/mekanism/models/item/block_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_bronze",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -464,9 +482,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_charcoal",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_fluorite",
       "source": "model",
       "file": "assets/mekanism/models/item/block_fluorite.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_fluorite",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -476,9 +506,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_osmium",
       "source": "model",
       "file": "assets/mekanism/models/item/block_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -488,9 +530,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_raw_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_raw_osmium",
       "source": "model",
       "file": "assets/mekanism/models/item/block_raw_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -500,9 +554,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_raw_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_raw_uranium",
       "source": "model",
       "file": "assets/mekanism/models/item/block_raw_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -512,9 +578,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_refined_glowstone",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_refined_obsidian",
       "source": "model",
       "file": "assets/mekanism/models/item/block_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_refined_obsidian",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -524,9 +602,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_salt",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_steel",
       "source": "model",
       "file": "assets/mekanism/models/item/block_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_steel",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -536,9 +626,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:block_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:block_uranium",
       "source": "model",
       "file": "assets/mekanism/models/item/block_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -548,9 +650,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:bounding_block",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:deepslate_fluorite_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/deepslate_fluorite_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_fluorite_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -560,9 +674,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:deepslate_lead_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:deepslate_osmium_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/deepslate_osmium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_osmium_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -572,9 +698,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:deepslate_tin_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:deepslate_uranium_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/deepslate_uranium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_uranium_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -584,9 +722,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_bronze",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_charcoal",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_charcoal.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_charcoal",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -596,9 +746,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_coal",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_copper",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_copper.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_copper",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -608,9 +770,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_diamond",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_emerald",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_emerald.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_emerald",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -620,9 +794,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_fluorite",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_gold",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_gold.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_gold",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -632,9 +818,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_iron",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_lapis_lazuli",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_lapis_lazuli.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_lapis_lazuli",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -644,9 +842,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_lithium",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_lithium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_lithium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -656,9 +866,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_netherite",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_obsidian",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_obsidian",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -668,9 +890,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_quartz",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_quartz.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_quartz",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -680,9 +914,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_refined_obsidian",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_steel",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_steel",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -692,9 +938,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_sulfur",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:dust_tin",
       "source": "model",
       "file": "assets/mekanism/models/item/dust_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -704,9 +962,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:dust_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:fluorite_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/fluorite_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:fluorite_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -716,9 +986,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:ingot_bronze",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:ingot_lead",
       "source": "model",
       "file": "assets/mekanism/models/item/ingot_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -728,9 +1010,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:ingot_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:ingot_refined_glowstone",
       "source": "model",
       "file": "assets/mekanism/models/item/ingot_refined_glowstone.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_refined_glowstone",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -740,9 +1034,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:ingot_refined_obsidian",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:ingot_steel",
       "source": "model",
       "file": "assets/mekanism/models/item/ingot_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_steel",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -752,9 +1058,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:ingot_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:ingot_uranium",
       "source": "model",
       "file": "assets/mekanism/models/item/ingot_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -764,9 +1082,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:lead_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:nugget_bronze",
       "source": "model",
       "file": "assets/mekanism/models/item/nugget_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_bronze",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -776,9 +1106,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:nugget_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:nugget_osmium",
       "source": "model",
       "file": "assets/mekanism/models/item/nugget_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -788,9 +1130,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:nugget_refined_glowstone",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:nugget_refined_obsidian",
       "source": "model",
       "file": "assets/mekanism/models/item/nugget_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_refined_obsidian",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -800,9 +1154,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:nugget_steel",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:nugget_tin",
       "source": "model",
       "file": "assets/mekanism/models/item/nugget_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -812,9 +1178,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:nugget_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:osmium_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/osmium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:osmium_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -824,9 +1202,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:raw_lead",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:raw_osmium",
       "source": "model",
       "file": "assets/mekanism/models/item/raw_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_osmium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -836,9 +1226,21 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:raw_tin",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:raw_uranium",
       "source": "model",
       "file": "assets/mekanism/models/item/raw_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     },
     {
       "namespace": "mekanism",
@@ -848,15 +1250,33 @@
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:thermal_evaporation_block",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:tin_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/tin_ore.json"
     },
     {
       "namespace": "mekanism",
+      "text": "mekanism:tin_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
       "text": "mekanism:uranium_ore",
       "source": "model",
       "file": "assets/mekanism/models/item/uranium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:uranium_ore",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
     }
   ],
   "ores": [

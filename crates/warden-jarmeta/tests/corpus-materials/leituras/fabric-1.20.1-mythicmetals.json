@@ -1,15 +1,44 @@
 {
-  "format": 1,
+  "format": 2,
   "sha256": "1cfee92a3d65ab26e0b1292d27d0386cdb813b9a3e07f7cdff0314ec31c290d7",
-  "namespaces": [
+  "mods": [
+    {
+      "id": "additionalentityattributes",
+      "version": "1.7.3+1.20.0"
+    },
+    {
+      "id": "cardinal-components-base",
+      "version": "5.2.1"
+    },
+    {
+      "id": "cardinal-components-entity",
+      "version": "5.2.1"
+    },
+    {
+      "id": "com_github_llamalad7_mixinextras",
+      "version": "0.2.0-beta.6"
+    },
+    {
+      "id": "common-protection-api",
+      "version": "1.0.0"
+    },
+    {
+      "id": "mythicmetals",
+      "version": "0.19.12+1.20.1"
+    },
+    {
+      "id": "owo-sentinel",
+      "version": "0.11.2+1.20"
+    },
+    {
+      "id": "reach-entity-attributes",
+      "version": "2.4.0"
+    }
+  ],
+  "assets": [
     "additionalentityattributes",
     "alloy_forgery",
-    "cardinal-components-base",
-    "cardinal-components-entity",
-    "com_github_llamalad7_mixinextras",
-    "common-protection-api",
     "mythicmetals",
-    "owo-sentinel",
     "reach-entity-attributes"
   ],
   "tags": [
@@ -961,9 +990,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:adamantite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:adamantite_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/adamantite_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:adamantite_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -973,9 +1014,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:adamantite_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:adamantite_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/adamantite_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:adamantite_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -985,9 +1038,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:adamantite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:aquarium_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/aquarium_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:aquarium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -997,9 +1062,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:aquarium_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:aquarium_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/aquarium_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:aquarium_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1009,9 +1086,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:aquarium_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:aquarium_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/aquarium_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:aquarium_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1021,9 +1110,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:banglum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:banglum_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/banglum_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:banglum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1033,9 +1134,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:banglum_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:banglum_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/banglum_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:banglum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1045,9 +1158,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:banglum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:blackstone_stormyx_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/blackstone_stormyx_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:blackstone_stormyx_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1057,9 +1182,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:bronze_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:bronze_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/bronze_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:bronze_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1069,9 +1206,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:bronze_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:bronze_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/bronze_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:bronze_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1081,9 +1230,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:calcite_kyber_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:calcite_starrite_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/calcite_starrite_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:calcite_starrite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1093,9 +1254,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:carmot_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:carmot_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/carmot_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:carmot_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1105,9 +1278,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:carmot_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:carmot_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/carmot_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:carmot_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1117,9 +1302,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:carmot_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:celestium_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/celestium_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:celestium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1129,15 +1326,33 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:celestium_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:celestium_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/celestium_ingot.json"
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:celestium_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:celestium_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/celestium_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:celestium_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1153,6 +1368,12 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:copper_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:copper_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/copper_ingot.json"
@@ -1165,9 +1386,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:copper_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:deepslate_adamantite_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/deepslate_adamantite_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_adamantite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1177,9 +1410,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_carmot_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:deepslate_morkite_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/deepslate_morkite_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_morkite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1189,9 +1434,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_mythril_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:deepslate_orichalcum_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/deepslate_orichalcum_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_orichalcum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1201,9 +1458,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_prometheum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:deepslate_runite_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/deepslate_runite_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_runite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1213,9 +1482,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:deepslate_unobtainium_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:durasteel_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/durasteel_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:durasteel_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1225,9 +1506,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:durasteel_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:durasteel_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/durasteel_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:durasteel_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1237,9 +1530,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:durasteel_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:enchanted_midas_gold_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/enchanted_midas_gold_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:enchanted_midas_gold_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1249,9 +1554,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:end_stone_starrite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:gold_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/gold_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:gold_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1261,9 +1578,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:hallowed_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:hallowed_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/hallowed_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:hallowed_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1273,9 +1602,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:hallowed_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:hallowed_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/hallowed_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:hallowed_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1285,9 +1626,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:kyber_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:kyber_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/kyber_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:kyber_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1297,9 +1650,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:kyber_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:kyber_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/kyber_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:kyber_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1309,9 +1674,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:kyber_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:manganese_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/manganese_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:manganese_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1321,9 +1698,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:manganese_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:manganese_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/manganese_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:manganese_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1333,9 +1722,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:manganese_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:manganese_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/manganese_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:manganese_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1345,9 +1746,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:metallurgium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:metallurgium_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/metallurgium_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:metallurgium_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1357,9 +1770,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:metallurgium_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:metallurgium_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/metallurgium_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:metallurgium_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1369,9 +1794,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:midas_gold_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:midas_gold_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/midas_gold_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:midas_gold_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1381,9 +1818,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:midas_gold_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:midas_gold_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/midas_gold_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:midas_gold_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1393,9 +1842,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:midas_gold_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:morkite_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/morkite_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:morkite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1405,9 +1866,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:morkite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:mythril_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/mythril_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:mythril_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1417,9 +1890,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:mythril_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:mythril_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/mythril_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:mythril_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1429,9 +1914,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:mythril_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:mythril_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/mythril_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:mythril_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1441,9 +1938,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:nether_banglum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:orichalcum_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/orichalcum_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:orichalcum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1453,9 +1962,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:orichalcum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:orichalcum_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/orichalcum_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:orichalcum_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1465,9 +1986,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:orichalcum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:orichalcum_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/orichalcum_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:orichalcum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1477,9 +2010,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:osmium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:osmium_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/osmium_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:osmium_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1489,9 +2034,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:osmium_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:osmium_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/osmium_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:osmium_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1501,9 +2058,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:osmium_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:palladium_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/palladium_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:palladium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1513,9 +2082,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:palladium_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:palladium_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/palladium_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:palladium_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1525,9 +2106,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:palladium_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:palladium_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/palladium_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:palladium_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1537,9 +2130,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:platinum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:platinum_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/platinum_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:platinum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1549,9 +2154,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:platinum_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:platinum_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/platinum_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:platinum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1561,9 +2178,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:platinum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:prometheum_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/prometheum_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:prometheum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1573,9 +2202,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:prometheum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:prometheum_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/prometheum_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:prometheum_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1585,9 +2226,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:prometheum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:prometheum_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/prometheum_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:prometheum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1597,9 +2250,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:quadrillum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:quadrillum_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/quadrillum_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:quadrillum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1609,9 +2274,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:quadrillum_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:quadrillum_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/quadrillum_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:quadrillum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1621,9 +2298,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:quadrillum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_adamantite",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_adamantite.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_adamantite",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1633,9 +2322,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_adamantite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_aquarium",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_aquarium.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_aquarium",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1645,9 +2346,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_aquarium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_banglum",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_banglum.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_banglum",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1657,9 +2370,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_banglum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_carmot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_carmot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_carmot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1669,9 +2394,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_carmot_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_kyber",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_kyber.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_kyber",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1681,9 +2418,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_kyber_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_manganese",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_manganese.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_manganese",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1693,9 +2442,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_manganese_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_midas_gold",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_midas_gold.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_midas_gold",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1705,9 +2466,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_midas_gold_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_mythril",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_mythril.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_mythril",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1717,9 +2490,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_mythril_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_orichalcum",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_orichalcum.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_orichalcum",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1729,9 +2514,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_orichalcum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_osmium",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_osmium.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_osmium",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1741,9 +2538,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_osmium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_palladium",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_palladium.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_palladium",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1753,9 +2562,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_palladium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_platinum",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_platinum.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_platinum",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1765,9 +2586,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_platinum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_prometheum",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_prometheum.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_prometheum",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1777,9 +2610,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_prometheum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_quadrillum",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_quadrillum.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_quadrillum",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1789,9 +2634,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_quadrillum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_runite",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_runite.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_runite",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1801,9 +2658,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_runite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_silver",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_silver",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1813,9 +2682,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_silver_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_stormyx",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_stormyx.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_stormyx",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1825,9 +2706,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_stormyx_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:raw_tin",
       "source": "model",
       "file": "assets/mythicmetals/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_tin",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1837,9 +2730,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:raw_tin_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:runite_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/runite_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:runite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1849,9 +2754,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:runite_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:runite_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/runite_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:runite_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1861,9 +2778,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:runite_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:runite_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/runite_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:runite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1873,9 +2802,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:silver_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:silver_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/silver_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:silver_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1885,9 +2826,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:silver_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:silver_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/silver_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:silver_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1897,9 +2850,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:silver_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:smooth_basalt_orichalcum_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/smooth_basalt_orichalcum_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:smooth_basalt_orichalcum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1909,9 +2874,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:star_platinum_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:star_platinum_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/star_platinum_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:star_platinum_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1921,9 +2898,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:star_platinum_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:starrite_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/starrite_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:starrite_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1933,9 +2922,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:starrite_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:steel_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/steel_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:steel_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1945,9 +2946,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:steel_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:steel_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/steel_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:steel_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1957,9 +2970,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:steel_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:stormyx_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/stormyx_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:stormyx_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1969,9 +2994,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:stormyx_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:stormyx_ingot",
       "source": "model",
       "file": "assets/mythicmetals/models/item/stormyx_ingot.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:stormyx_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1981,9 +3018,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:stormyx_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:stormyx_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/stormyx_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:stormyx_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -1993,9 +3042,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:tin_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:tin_dust",
       "source": "model",
       "file": "assets/mythicmetals/models/item/tin_dust.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:tin_dust",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -2005,9 +3066,21 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:tin_ingot",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:tin_nugget",
       "source": "model",
       "file": "assets/mythicmetals/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:tin_nugget",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -2017,15 +3090,33 @@
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:tin_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:tuff_orichalcum_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/tuff_orichalcum_ore.json"
     },
     {
       "namespace": "mythicmetals",
+      "text": "mythicmetals:tuff_orichalcum_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
+    },
+    {
+      "namespace": "mythicmetals",
       "text": "mythicmetals:unobtainium_block",
       "source": "model",
       "file": "assets/mythicmetals/models/item/unobtainium_block.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:unobtainium_block",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     },
     {
       "namespace": "mythicmetals",
@@ -2038,6 +3129,12 @@
       "text": "mythicmetals:unobtainium_ore",
       "source": "model",
       "file": "assets/mythicmetals/models/item/unobtainium_ore.json"
+    },
+    {
+      "namespace": "mythicmetals",
+      "text": "mythicmetals:unobtainium_ore",
+      "source": "lang",
+      "file": "assets/mythicmetals/lang/en_us.json"
     }
   ],
   "ores": [

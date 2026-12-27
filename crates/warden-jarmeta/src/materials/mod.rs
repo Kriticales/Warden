@@ -13,8 +13,12 @@
 //!   outros, ligado ao bioma por `worldgen/placed_feature` e `forge/biome_modifier` ou
 //!   `neoforge/biome_modifier`; no 1.7.10 e no 1.12.2, o JSON de geração da `CoFH`
 //!   (`assets/<mod>/world/*.json`);
-//! - **nomes** ([`ItemName`]): modelos de item e chaves do arquivo de idioma em inglês
-//!   (`item.mekanism.ingot_tin`; no 1.12.2, `item.thermalfoundation.material.ingotTin.name`).
+//! - **nomes** ([`ItemName`]): modelos de item, estados de bloco e chaves do arquivo de idioma em
+//!   inglês (`item.mekanism.ingot_tin`; no 1.12.2,
+//!   `item.thermalfoundation.material.ingotTin.name`). Um deles sozinho pode ser sobra de um item
+//!   que o mod tirou;
+//! - **quem é quem**: os mods declarados ([`DeclaredMod`]) e as pastas de `assets/`, que podem ser
+//!   de outro mod.
 //!
 //! [`naming`] entende as convenções: de `forge:ingots/tin`, `c:tin_ingots`, `ingot_tin` ou
 //! `ingotTin` tira o tipo (lingote) e o material (`tin`).
@@ -36,7 +40,7 @@ pub use pack::{MaterialsStats, PackMaterials, read_pack_materials};
 pub use read::read_materials;
 
 /// Versão do formato serializado de [`JarMaterials`]. Um cache de outra versão é refeito.
-pub const MATERIALS_FORMAT: u32 = 1;
+pub const MATERIALS_FORMAT: u32 = 2;
 
 /// O que um jar (com os embutidos) declara sobre materiais. Só depende dos bytes do arquivo.
 ///
@@ -49,9 +53,12 @@ pub struct JarMaterials {
     pub format: u32,
     /// SHA-256 do arquivo do jar, em hexadecimal minúsculo.
     pub sha256: String,
-    /// Espaços de nomes que o jar define: os ids dos mods e as pastas de `assets/` com modelos
-    /// de item, estados de bloco ou idioma. Em minúsculas, em ordem.
-    pub namespaces: Vec<String>,
+    /// Mods declarados pelo jar e pelos embutidos, por ID.
+    pub mods: Vec<DeclaredMod>,
+    /// Pastas de `assets/` com modelos de item, estados de bloco ou idioma, em minúsculas e em
+    /// ordem. Nem todas são de um mod do jar: há traduções e modelos para outros mods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<String>,
     /// Tags de material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<ItemTag>,
@@ -61,6 +68,25 @@ pub struct JarMaterials {
     /// Minério gerado no mundo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ores: Vec<OreFeature>,
+}
+
+impl JarMaterials {
+    /// O jar, ou um embutido, declara este mod? O ID é em minúsculas.
+    #[must_use]
+    pub fn declares(&self, id: &str) -> bool {
+        self.mods.iter().any(|module| module.id == id)
+    }
+}
+
+/// Um mod que o jar declara.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclaredMod {
+    /// O ID, em minúsculas.
+    pub id: String,
+    /// A versão escrita no descritor; `None` se falta ou ficou com um marcador (`${version}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Uma tag de material e os itens que o jar põe nela.
@@ -77,10 +103,11 @@ pub struct ItemTag {
 }
 
 /// De onde veio o nome de um item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NameSource {
-    /// `assets/<ns>/models/item/<nome>.json`: o texto é o ID do item.
+    /// `assets/<ns>/models/item/<nome>.json`, `blockstates/<nome>.json` ou `items/<nome>.json`
+    /// (1.21.4 em diante): o texto é o ID do item.
     Model,
     /// Chave `item.<ns>.<nome>` ou `block.<ns>.<nome>` do idioma: o texto é o ID do item.
     Lang,
@@ -89,7 +116,7 @@ pub enum NameSource {
     LegacyLang,
 }
 
-/// Um item com nome de material.
+/// Um item com nome de material. O mesmo item aparece uma vez para cada [`NameSource`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemName {

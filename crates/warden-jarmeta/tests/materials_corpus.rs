@@ -70,7 +70,8 @@ fn tin_only(mut all: JarMaterials) -> JarMaterials {
     all.names
         .retain(|name| tin(&name.text) && !name.file.contains("/lang/"));
     all.ores.retain(|ore| tin(&ore.id));
-    all.namespaces.clear();
+    all.mods.clear();
+    all.assets.clear();
     all.sha256.clear();
     all
 }
@@ -78,6 +79,10 @@ fn tin_only(mut all: JarMaterials) -> JarMaterials {
 /// Arquivos do jar de onde a leitura do estanho saiu, com os que ligam a geração ao bioma.
 fn tin_files(all: &JarMaterials, zip_names: &BTreeSet<String>) -> BTreeSet<String> {
     let found = tin_only(all.clone());
+    // Até a 1.12.2 não há tags: do jar, só a leitura fica versionada.
+    if found.tags.is_empty() {
+        return BTreeSet::new();
+    }
     let mut files: BTreeSet<String> = found.tags.iter().map(|tag| tag.file.clone()).collect();
     files.extend(found.names.iter().map(|name| name.file.clone()));
     for ore in &found.ores {

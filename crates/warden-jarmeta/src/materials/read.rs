@@ -8,7 +8,7 @@ use zip::ZipArchive;
 
 use super::naming;
 use super::ores;
-use super::{ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, NameSource};
+use super::{DeclaredMod, ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, NameSource};
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::model::JarMetadata;
@@ -49,11 +49,13 @@ pub fn read_materials(
         limits,
         nested_budget: limits.max_total_nested_bytes,
         budget: MAX_TOTAL_BYTES,
-        namespaces: BTreeSet::new(),
+        mods: BTreeMap::new(),
+        assets: BTreeSet::new(),
         out: JarMaterials {
             format: MATERIALS_FORMAT,
             sha256,
-            namespaces: Vec::new(),
+            mods: Vec::new(),
+            assets: Vec::new(),
             tags: Vec::new(),
             names: Vec::new(),
             ores: Vec::new(),
@@ -62,10 +64,15 @@ pub fn read_materials(
     walk.visit(&mut zip, &meta, "");
     let Walk {
         mut out,
-        namespaces,
+        mods,
+        assets,
         ..
     } = walk;
-    out.namespaces = namespaces.into_iter().collect();
+    out.mods = mods
+        .into_iter()
+        .map(|(id, version)| DeclaredMod { id, version })
+        .collect();
+    out.assets = assets.into_iter().collect();
     Ok(out)
 }
 
@@ -73,17 +80,19 @@ struct Walk<'l> {
     limits: &'l Limits,
     nested_budget: u64,
     budget: u64,
-    namespaces: BTreeSet<String>,
+    mods: BTreeMap<String, Option<String>>,
+    assets: BTreeSet<String>,
     out: JarMaterials,
 }
 
 impl Walk<'_> {
     fn visit<R: Read + Seek>(&mut self, zip: &mut ZipArchive<R>, meta: &JarMetadata, prefix: &str) {
-        self.namespaces.extend(
-            meta.mods
-                .iter()
-                .map(|module| module.id.to_ascii_lowercase()),
-        );
+        for module in &meta.mods {
+            // Um marcador que o empacotamento não trocou não é uma versão.
+            let version = module.version.clone().filter(|text| !text.contains("${"));
+            let known = self.mods.entry(module.id.to_ascii_lowercase()).or_default();
+            *known = known.take().or(version);
+        }
         let mut jar = JarFiles {
             names: zip
                 .file_names()
@@ -93,7 +102,7 @@ impl Walk<'_> {
             zip,
             budget: &mut self.budget,
         };
-        self.namespaces.extend(
+        self.assets.extend(
             jar.names
                 .iter()
                 .filter_map(|name| asset_namespace(name))
@@ -204,13 +213,13 @@ pub(super) fn resource_id(text: &str) -> Option<String> {
         .then(|| format!("{namespace}:{path}").to_ascii_lowercase())
 }
 
-/// A pasta de `assets/` de um mod com conteúdo próprio (modelo de item, bloco ou idioma).
+/// A pasta de `assets/` com modelo de item, bloco ou idioma.
 fn asset_namespace(name: &str) -> Option<&str> {
     let (namespace, rest) = name.strip_prefix("assets/")?.split_once('/')?;
-    let own = ["models/item/", "blockstates/", "lang/"]
+    let content = ["models/item/", "blockstates/", "items/", "lang/"]
         .iter()
         .any(|folder| rest.len() > folder.len() && rest.starts_with(folder));
-    own.then_some(namespace)
+    content.then_some(namespace)
 }
 
 /// As tags de material de `forge` e `c`, com as tags do próprio jar abertas.
@@ -294,14 +303,14 @@ pub(super) fn tag_values<R: Read + Seek>(jar: &mut JarFiles<'_, R>, file: &str) 
         .collect()
 }
 
-/// Itens com nome de material: pelos modelos e pelo arquivo de idioma em inglês, que todo mod
-/// traz.
+/// Itens com nome de material: pelos modelos e estados de bloco e pelo arquivo de idioma em
+/// inglês, que todo mod traz.
 fn names<R: Read + Seek>(
     jar: &mut JarFiles<'_, R>,
     prefix: &str,
     limits: &Limits,
 ) -> Vec<ItemName> {
-    let mut modern: BTreeMap<String, (NameSource, String)> = BTreeMap::new();
+    let mut modern: BTreeMap<(String, NameSource), String> = BTreeMap::new();
     let mut legacy: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut langs = Vec::new();
     for name in &jar.names {
@@ -314,14 +323,16 @@ fn names<R: Read + Seek>(
         if namespace == "minecraft" {
             continue;
         }
-        if let Some(path) = rest
-            .strip_prefix("models/item/")
+        if let Some(path) = ["blockstates/", "items/", "models/item/"]
+            .iter()
+            .find_map(|folder| rest.strip_prefix(folder))
             .and_then(|path| path.strip_suffix(".json"))
         {
             if naming::of_item(path).is_some()
                 && let Some(id) = resource_id(&format!("{namespace}:{path}"))
             {
-                modern.insert(id, (NameSource::Model, name.clone()));
+                // Em ordem alfabética, o modelo é o último: é o arquivo que fica.
+                modern.insert((id, NameSource::Model), name.clone());
             }
         } else if rest.eq_ignore_ascii_case("lang/en_us.json")
             || rest.eq_ignore_ascii_case("lang/en_us.lang")
@@ -341,8 +352,8 @@ fn names<R: Read + Seek>(
                 };
                 if let Some(id) = resource_id(&format!("{namespace}:{item}")) {
                     modern
-                        .entry(id)
-                        .or_insert_with(|| (NameSource::Lang, file.clone()));
+                        .entry((id, NameSource::Lang))
+                        .or_insert_with(|| file.clone());
                 }
             }
         } else if let Some(text) = jar.text(&file, limits.max_descriptor_bytes) {
@@ -353,7 +364,7 @@ fn names<R: Read + Seek>(
             }
         }
     }
-    let modern = modern.into_iter().filter_map(|(id, (source, file))| {
+    let modern = modern.into_iter().filter_map(|((id, source), file)| {
         Some(ItemName {
             namespace: id.split_once(':')?.0.to_owned(),
             text: id,
@@ -372,14 +383,18 @@ fn names<R: Read + Seek>(
     modern.chain(legacy).take(MAX_ITEMS).collect()
 }
 
-/// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material.
-/// Sufixos (`item.mekanism.ingot_tin.desc`) são de outro texto.
-fn modern_key<'k>(key: &'k str, namespace: &str) -> Option<&'k str> {
+/// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material. O
+/// jogo troca por pontos as barras do ID (`item.a.parts.tin_dust` é o `a:parts/tin_dust`); um
+/// sufixo (`item.mekanism.ingot_tin.desc`) é de outro texto.
+fn modern_key(key: &str, namespace: &str) -> Option<String> {
     let rest = key
         .strip_prefix("item.")
         .or_else(|| key.strip_prefix("block."))?;
-    let item = rest.strip_prefix(namespace)?.strip_prefix('.')?;
-    (!item.contains('.') && naming::of_item(item).is_some()).then_some(item)
+    let item = rest
+        .strip_prefix(namespace)?
+        .strip_prefix('.')?
+        .replace('.', "/");
+    naming::of_item(&item).is_some().then_some(item)
 }
 
 /// A chave de uma linha de `.lang`, sem o `.name`, se é de um item ou bloco com nome de

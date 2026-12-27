@@ -15,8 +15,8 @@ use warden_diagnostics::duplicates::{
 };
 use warden_jarmeta::Loader;
 use warden_jarmeta::materials::{
-    ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, MaterialKind, NameSource, OreFeature,
-    OreSource,
+    DeclaredMod, ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, MaterialKind, NameSource,
+    OreFeature, OreSource,
 };
 
 fn reading(name: &str) -> JarMaterials {
@@ -156,6 +156,57 @@ fn ca_t32_01_estanho_repetido_no_forge_1_20_1() {
     );
 }
 
+/// Chaves velhas no arquivo de idioma (`ingot_copper` e `nugget_iron` do Immersive Engineering,
+/// `copper_ore` e `iron_nugget` do Tech Reborn) e um modelo sem nome (`copper_ingot` do Mythic
+/// Metals) não são itens: um mod sozinho não repete os materiais do jogo com eles.
+#[test]
+fn ca_t32_01_sobras_de_idioma_e_de_modelo_nao_sao_itens() {
+    for (minecraft, loader, jar, ghosts) in [
+        (
+            "1.20.1",
+            Loader::Forge,
+            IE_120,
+            ["ingot_copper", "nugget_iron"],
+        ),
+        (
+            "1.21.1",
+            Loader::NeoForge,
+            IE_121,
+            ["ingot_copper", "nugget_iron"],
+        ),
+        (
+            "1.20.1",
+            Loader::Fabric,
+            TECH_REBORN,
+            ["copper_ore", "iron_nugget"],
+        ),
+        (
+            "1.20.1",
+            Loader::Fabric,
+            ("Mythic Metals", "fabric-1.20.1-mythicmetals"),
+            ["copper_ingot", "copper_block"],
+        ),
+    ] {
+        let report = run(minecraft, loader, &real(&[jar]));
+        let shown: Vec<&str> = report
+            .materials
+            .iter()
+            .flat_map(|material| &material.mods)
+            .filter_map(|m| m.item_id.split_once(':'))
+            .filter(|(_, path)| ghosts.contains(path))
+            .map(|(namespace, _)| namespace)
+            .filter(|namespace| *namespace != "minecraft")
+            .collect();
+        assert_eq!(shown, Vec::<&str>::new(), "{jar:?}");
+    }
+    let alone = run("1.20.1", Loader::Forge, &real(&[IE_120]));
+    let ids: Vec<&str> = alone.materials.iter().map(|m| m.id.as_str()).collect();
+    assert!(
+        !ids.contains(&"copper") && !ids.contains(&"iron"),
+        "{ids:?}"
+    );
+}
+
 /// O Minecraft conta como um mod: o cobre do jogo mais o de um mod já é repetição.
 #[test]
 fn ca_t32_01_o_minecraft_conta_como_um_mod() {
@@ -249,7 +300,11 @@ fn empty(namespace: &str) -> JarMaterials {
     JarMaterials {
         format: MATERIALS_FORMAT,
         sha256: String::new(),
-        namespaces: vec![namespace.to_owned()],
+        mods: vec![DeclaredMod {
+            id: namespace.to_owned(),
+            version: None,
+        }],
+        assets: Vec::new(),
         tags: Vec::new(),
         names: Vec::new(),
         ores: Vec::new(),
@@ -315,17 +370,26 @@ fn sinonimos_e_itens_que_nao_sao_de_mais_ninguem() {
 #[test]
 fn pelo_nome_do_item_e_provavel() {
     let mut named = empty("b");
-    named.names.push(ItemName {
+    let name = |source, file: &str| ItemName {
         namespace: "b".to_owned(),
         text: "b:tin_ingot".to_owned(),
-        source: NameSource::Model,
-        file: "assets/b/models/item/tin_ingot.json".to_owned(),
-    });
+        source,
+        file: format!("assets/b/{file}.json"),
+    };
+    let model = name(NameSource::Model, "models/item/tin_ingot");
+    let lang = name(NameSource::Lang, "lang/en_us");
+    named.names = vec![model.clone(), lang.clone()];
     let mods: Mods = vec![
         ("A", tagged("a", "c:ingots/tin", "tin_ingot")),
         ("B", named),
     ];
     let report = run("1.21.1", Loader::NeoForge, &mods);
+    // Só o modelo ou só o nome não provam que o item existe.
+    for alone in [model, lang] {
+        let mut mods = mods.clone();
+        mods[1].1.names = vec![alone];
+        assert_eq!(run("1.21.1", Loader::NeoForge, &mods).materials, []);
+    }
     let tin = material(&report, "tin");
     assert_eq!(tin.confidence, MaterialConfidence::Probable);
     assert_eq!(

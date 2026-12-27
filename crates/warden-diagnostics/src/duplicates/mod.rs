@@ -10,8 +10,9 @@
 //! - **Repetido** é o material com o mesmo tipo de item (lingote, minério, minério bruto, pó,
 //!   placa, pepita ou bloco) em dois ou mais mods, ou com minério gerado por dois ou mais. O mod
 //!   é o espaço de nomes do ID, e o Minecraft conta como um.
-//! - **Certo ou provável**: uma tag é certa; o nome de um item é provável. Até a 1.12.2 tudo é
-//!   provável, porque os mods registram os materiais em código. O minério é certo quando um
+//! - **Certo ou provável**: uma tag é certa; o nome de um item é provável, e só conta se o item tem
+//!   nome no idioma e modelo. Até a 1.12.2 tudo é provável, porque os mods registram os materiais
+//!   em código. O minério é certo quando um
 //!   `biome_modifier` do loader do pack o liga a um bioma.
 //! - A lista de materiais e a de unificadores são dados: `data/materials.toml` e
 //!   `data/unifiers.toml`.
@@ -26,7 +27,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use warden_jarmeta::Loader;
 use warden_jarmeta::materials::{
-    JarMaterials, MaterialKind, NameSource, OreFeature, OreSource, naming,
+    ItemName, JarMaterials, MaterialKind, NameSource, OreFeature, OreSource, naming,
 };
 
 pub use config::UnifierConfig;
@@ -268,8 +269,8 @@ pub fn analyze(input: &DuplicatesInput<'_>) -> Result<DuplicatesReport> {
     found.vanilla();
     for position in 0..input.mods.len() {
         found.tags(position);
-        found.names(position);
     }
+    found.names();
     for position in 0..input.mods.len() {
         found.ores(position);
     }
@@ -319,9 +320,9 @@ fn installed<'a>(
     projects: &[&str],
 ) -> Option<&'a PackMod<'a>> {
     input.mods.iter().find(|module| {
-        let namespaces = module.materials.map(|m| m.namespaces.as_slice());
-        let mut namespaces = namespaces.into_iter().flatten();
-        namespaces.any(|namespace| mod_ids.contains(namespace))
+        module
+            .materials
+            .is_some_and(|materials| mod_ids.iter().any(|id| materials.declares(id)))
             || module.project_id.is_some_and(|id| projects.contains(&id))
     })
 }
@@ -396,6 +397,17 @@ impl ItemClaim {
     }
 }
 
+/// Um item achado só pelo nome, com os sinais de que ele existe.
+#[derive(Debug, Default)]
+struct NamedItem<'a> {
+    /// Tem modelo ou estado de bloco.
+    model: bool,
+    /// Tem nome no arquivo de idioma.
+    lang: bool,
+    /// O jar dele e o arquivo de onde saiu.
+    owner: Option<(usize, &'a str)>,
+}
+
 /// A geração de minério de um mod para um material.
 #[derive(Debug, Clone)]
 struct OreClaim {
@@ -436,8 +448,8 @@ impl<'a> Collected<'a> {
             let Some(materials) = module.materials else {
                 continue;
             };
-            for namespace in &materials.namespaces {
-                owners.entry(namespace.as_str()).or_insert(position);
+            for namespace in namespaces(materials) {
+                owners.entry(namespace).or_insert(position);
             }
             for tag in &materials.tags {
                 let Some((MaterialKind::Ore, material)) = known_tag(data, &tag.id) else {
@@ -499,12 +511,7 @@ impl<'a> Collected<'a> {
     /// primeiro que o declara. `None` para o que não é de nenhum mod do pack (tags citam itens
     /// de mods opcionais).
     fn owner(&self, namespace: &str, position: usize) -> Option<usize> {
-        if self
-            .materials_of(position)?
-            .namespaces
-            .iter()
-            .any(|n| n == namespace)
-        {
+        if namespaces(self.materials_of(position)?).any(|own| own == namespace) {
             return Some(position);
         }
         self.owners.get(namespace).copied()
@@ -544,42 +551,88 @@ impl<'a> Collected<'a> {
     }
 
     /// Pelos nomes, só o que as tags do pack não disseram.
-    fn names(&mut self, position: usize) {
-        let Some(materials) = self.materials_of(position) else {
+    fn names(&mut self) {
+        // Os modelos de um jar antigo têm nomes de textura, não de itens.
+        if self.legacy {
+            self.legacy_names();
+        } else {
+            self.modern_names();
+        }
+    }
+
+    /// Um item da 1.13 em diante tem nome no idioma **e** modelo ou estado de bloco. Um só dos
+    /// dois é sobra de um item que o mod tirou (o `ingot_copper` do Immersive Engineering, o
+    /// `iron_nugget` do Tech Reborn). Os dois podem estar em jars diferentes: o Thermal Foundation
+    /// traz os modelos, e o núcleo dele, os nomes.
+    fn modern_names(&mut self) {
+        let mut items: BTreeMap<&'a str, NamedItem<'a>> = BTreeMap::new();
+        for position in 0..self.input.mods.len() {
+            for item in self.names_of(position) {
+                let known = items.entry(&item.text).or_default();
+                match item.source {
+                    NameSource::Model => known.model = true,
+                    NameSource::Lang => known.lang = true,
+                    NameSource::LegacyLang => continue,
+                }
+                known.owner.get_or_insert((position, item.file.as_str()));
+            }
+        }
+        for (id, item) in items {
+            let Some((owner, file)) = item.owner.filter(|_| item.model && item.lang) else {
+                continue;
+            };
+            let Some((namespace, path)) = id.split_once(':') else {
+                continue;
+            };
+            if let Some(named) = naming::of_item(path) {
+                self.claim_name(owner, namespace, (id, file), (path, &named));
+            }
+        }
+    }
+
+    /// Até a 1.12.2, o arquivo de idioma é a única pista.
+    fn legacy_names(&mut self) {
+        for position in 0..self.input.mods.len() {
+            for item in self.names_of(position) {
+                if item.source != NameSource::LegacyLang {
+                    continue;
+                }
+                if let Some((part, named)) = naming::of_legacy_key(&item.text) {
+                    let source = (item.text.as_str(), item.file.as_str());
+                    self.claim_name(position, &item.namespace, source, (part, &named));
+                }
+            }
+        }
+    }
+
+    fn names_of(&self, position: usize) -> &'a [ItemName] {
+        self.materials_of(position)
+            .map_or(&[][..], |materials| materials.names.as_slice())
+    }
+
+    fn claim_name(
+        &mut self,
+        owner: usize,
+        namespace: &str,
+        (id, file): (&str, &str),
+        (name, named): (&str, &naming::Named),
+    ) {
+        let Some(material) = self.data.find(&named.material) else {
             return;
         };
-        for item in &materials.names {
-            // Os modelos de um jar antigo têm nomes de textura, não de itens.
-            let is_legacy = item.source == NameSource::LegacyLang;
-            if is_legacy != self.legacy {
-                continue;
-            }
-            let named = if is_legacy {
-                naming::of_legacy_key(&item.text).map(|(part, named)| (part.to_owned(), named))
-            } else {
-                let (_, path) = item.text.split_once(':').unwrap_or(("", &item.text));
-                naming::of_item(path).map(|named| (path.to_owned(), named))
-            };
-            let Some((name, named)) = named else {
-                continue;
-            };
-            let Some(material) = self.data.find(&named.material) else {
-                continue;
-            };
-            self.materials
-                .entry(material)
-                .or_default()
-                .items
-                .entry(named.kind)
-                .or_default()
-                .entry(item.namespace.clone())
-                .or_insert_with(|| ItemClaim {
-                    owner: Some(position),
-                    id: item.text.clone(),
-                    file: Some(item.file.clone()),
-                    name: Some(name),
-                });
-        }
+        self.materials
+            .entry(material)
+            .or_default()
+            .items
+            .entry(named.kind)
+            .or_default()
+            .entry(namespace.to_owned())
+            .or_insert_with(|| ItemClaim {
+                owner: Some(owner),
+                id: id.to_owned(),
+                file: Some(file.to_owned()),
+                name: Some(name.to_owned()),
+            });
     }
 
     fn ores(&mut self, position: usize) {
@@ -795,6 +848,12 @@ impl<'a> Collected<'a> {
             ore_file: ore.and_then(|ore| ore.file.clone()),
         })
     }
+}
+
+/// Os espaços de nomes de um jar: os mods declarados e as pastas de `assets/`.
+fn namespaces(materials: &JarMaterials) -> impl Iterator<Item = &str> {
+    let mods = materials.mods.iter().map(|module| module.id.as_str());
+    mods.chain(materials.assets.iter().map(String::as_str))
 }
 
 /// O tipo e o material de uma tag, se está na lista.

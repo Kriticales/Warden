@@ -271,10 +271,15 @@ fn nomes_de_modelos_e_de_idioma() {
         JarBuilder::new()
             .file("assets/a/models/item/tin_ingot.json", "{}")
             .file("assets/a/models/item/wrench.json", "{}")
+            // Bloco sem modelo de item, item da 1.21.4 e item numa subpasta.
+            .file("assets/a/blockstates/tin_ore.json", "{}")
+            .file("assets/a/items/tin_dust.json", "{}")
+            .file("assets/a/models/item/parts/tin_plate.json", "{}")
             .file("assets/minecraft/models/item/iron_ingot.json", "{}")
             .file(
                 "assets/a/lang/en_us.json",
                 r#"{"item.a.tin_ingot": "x", "item.a.tin_ingot.desc": "x", "block.a.tin_ore": "x",
+                    "item.a.parts.tin_plate": "x",
                     "item.b.lead_ingot": "x", "gui.a.tin_ingot": "x"}"#,
             )
             .file("assets/a/lang/pt_br.json", r#"{"item.a.zinc_ingot": "x"}"#)
@@ -292,13 +297,18 @@ fn nomes_de_modelos_e_de_idioma() {
     assert_eq!(
         names,
         [
+            ("a", "a:parts/tin_plate", NameSource::Model),
+            ("a", "a:parts/tin_plate", NameSource::Lang),
+            ("a", "a:tin_dust", NameSource::Model),
             ("a", "a:tin_ingot", NameSource::Model),
+            ("a", "a:tin_ingot", NameSource::Lang),
+            ("a", "a:tin_ore", NameSource::Model),
             ("a", "a:tin_ore", NameSource::Lang),
             ("old", "item.old.ingotTin", NameSource::LegacyLang),
             ("old", "tile.OreBlock.LeadOre", NameSource::LegacyLang),
         ]
     );
-    assert_eq!(found.namespaces, ["a", "old"]);
+    assert_eq!(found.assets, ["a", "old"]);
 }
 
 #[test]
@@ -317,7 +327,12 @@ fn os_jars_embutidos_entram_com_o_caminho_deles() {
             )
             .stored("META-INF/jars/inner.jar", inner.build()),
     );
-    assert_eq!(found.namespaces, ["inner", "outer"]);
+    let mods: Vec<_> = found
+        .mods
+        .iter()
+        .map(|module| (module.id.as_str(), module.version.as_deref()))
+        .collect();
+    assert_eq!(mods, [("inner", Some("1")), ("outer", Some("1"))]);
     let files: Vec<&str> = found.tags.iter().map(|tag| tag.file.as_str()).collect();
     assert_eq!(
         files,

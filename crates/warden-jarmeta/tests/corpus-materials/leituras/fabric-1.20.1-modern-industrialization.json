@@ -1,15 +1,45 @@
 {
-  "format": 1,
+  "format": 2,
   "sha256": "a82a4e2bd76f9625cf398e555f4c6b6aea696e7d40d2422ba1a7d3909476370b",
-  "namespaces": [
-    "fiber",
+  "mods": [
+    {
+      "id": "fiber",
+      "version": "0.23.0-2"
+    },
+    {
+      "id": "magna",
+      "version": "1.10.1+1.20.1"
+    },
+    {
+      "id": "modern_industrialization",
+      "version": "1.8.6"
+    },
+    {
+      "id": "noindium",
+      "version": "1.1.0+1.20"
+    },
+    {
+      "id": "omega-config",
+      "version": "1.0.8"
+    },
+    {
+      "id": "patchouli",
+      "version": "1.20.1-81-FABRIC"
+    },
+    {
+      "id": "playerabilitylib",
+      "version": "1.8.0"
+    },
+    {
+      "id": "team_reborn_energy",
+      "version": "3.0.0"
+    }
+  ],
+  "assets": [
     "magna",
     "modern_industrialization",
     "noindium",
-    "omega-config",
-    "patchouli",
-    "playerabilitylib",
-    "team_reborn_energy"
+    "patchouli"
   ],
   "tags": [
     {
@@ -2070,9 +2100,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:aluminum_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/aluminum_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2082,9 +2124,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:aluminum_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/aluminum_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2094,9 +2148,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:aluminum_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/aluminum_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2106,9 +2172,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:aluminum_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/aluminum_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2118,9 +2196,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:annealed_copper_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/annealed_copper_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2130,9 +2220,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:annealed_copper_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/annealed_copper_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2142,9 +2244,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:annealed_copper_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/annealed_copper_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2154,9 +2268,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:annealed_copper_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/annealed_copper_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2166,9 +2292,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:antimony_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/antimony_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2178,9 +2316,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:antimony_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/antimony_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2190,9 +2340,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:antimony_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/antimony_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2202,9 +2364,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:battery_alloy_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/battery_alloy_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2214,9 +2388,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:battery_alloy_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/battery_alloy_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2226,9 +2412,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:battery_alloy_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/battery_alloy_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2238,9 +2436,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:battery_alloy_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/battery_alloy_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2250,9 +2460,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:battery_alloy_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/battery_alloy_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2262,9 +2484,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bauxite_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bauxite_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2274,9 +2508,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bauxite_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bauxite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2286,9 +2532,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:beryllium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/beryllium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2298,9 +2556,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:beryllium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/beryllium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2310,9 +2580,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:beryllium_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/beryllium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2322,9 +2604,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:beryllium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/beryllium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2334,9 +2628,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:blastproof_alloy_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/blastproof_alloy_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2346,9 +2652,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:blastproof_alloy_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/blastproof_alloy_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2358,9 +2676,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:brick_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:brick_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/brick_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:brick_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2370,9 +2700,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bronze_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bronze_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2382,9 +2724,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bronze_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bronze_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2394,9 +2748,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bronze_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bronze_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2406,9 +2772,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:bronze_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/bronze_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2418,9 +2796,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cadmium_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cadmium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2430,9 +2820,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cadmium_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cadmium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2442,9 +2844,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cadmium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cadmium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2454,9 +2868,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:carbon_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/carbon_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2466,9 +2892,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:carbon_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/carbon_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2478,9 +2916,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:chromium_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/chromium_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2490,9 +2940,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:chromium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/chromium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2502,9 +2964,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:chromium_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/chromium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2514,9 +2988,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:chromium_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/chromium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2526,9 +3012,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:chromium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/chromium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2538,9 +3036,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:coal_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/coal_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2550,9 +3060,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:coke_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/coke_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coke_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2562,9 +3084,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coke_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:copper_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/copper_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2574,9 +3108,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:copper_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/copper_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2586,9 +3132,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:copper_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/copper_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2598,9 +3156,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:copper_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/copper_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2610,9 +3180,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cupronickel_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cupronickel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2622,9 +3204,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cupronickel_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cupronickel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2634,9 +3228,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:cupronickel_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/cupronickel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2646,9 +3252,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_antimony_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_antimony_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_antimony_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2658,9 +3276,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_bauxite_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_iridium_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_iridium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_iridium_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2670,9 +3300,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_lead_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_lignite_coal_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_lignite_coal_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_lignite_coal_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2682,9 +3324,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_monazite_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_nickel_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_nickel_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_nickel_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2694,9 +3348,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_salt_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_tin_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_tin_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2706,9 +3372,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_tungsten_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:deepslate_uranium_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/deepslate_uranium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_uranium_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2718,9 +3396,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:diamond_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/diamond_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2730,9 +3420,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:diamond_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/diamond_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2742,9 +3444,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:electrum_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/electrum_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2754,9 +3468,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:electrum_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/electrum_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2766,9 +3492,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:electrum_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/electrum_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2778,9 +3516,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:electrum_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/electrum_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2790,9 +3540,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:emerald_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/emerald_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2802,9 +3564,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:emerald_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/emerald_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2814,9 +3588,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:fire_clay_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:gold_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/gold_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2826,9 +3612,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:gold_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/gold_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2838,9 +3636,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:gold_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/gold_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2850,9 +3660,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:he_mox_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/he_mox_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2862,9 +3684,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:he_mox_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/he_mox_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2874,9 +3708,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:he_mox_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/he_mox_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2886,9 +3732,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:he_uranium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/he_uranium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2898,9 +3756,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:he_uranium_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/he_uranium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2910,9 +3780,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:invar_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/invar_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2922,9 +3804,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:invar_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/invar_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2934,9 +3828,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:invar_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/invar_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2946,9 +3852,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:invar_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/invar_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2958,9 +3876,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iridium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iridium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2970,9 +3900,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iridium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iridium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2982,9 +3924,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iridium_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iridium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -2994,9 +3948,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iridium_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iridium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3006,9 +3972,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iron_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iron_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3018,9 +3996,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iron_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iron_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3030,9 +4020,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:iron_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/iron_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3042,9 +4044,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:kanthal_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/kanthal_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3054,9 +4068,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:kanthal_hot_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/kanthal_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3066,9 +4092,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:kanthal_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/kanthal_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3078,9 +4116,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:kanthal_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/kanthal_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3090,9 +4140,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lapis_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lapis_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3102,9 +4164,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lapis_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lapis_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3114,9 +4188,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:le_mox_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/le_mox_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3126,9 +4212,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:le_mox_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/le_mox_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3138,9 +4236,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:le_uranium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/le_uranium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3150,9 +4260,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:le_uranium_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/le_uranium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3162,9 +4284,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:le_uranium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/le_uranium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3174,9 +4308,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lead_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lead_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3186,9 +4332,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lead_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lead_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3198,9 +4356,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lead_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lead_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3210,9 +4380,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lead_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lead_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3222,9 +4404,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lignite_coal_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lignite_coal_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3234,9 +4428,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:lignite_coal_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/lignite_coal_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3246,9 +4452,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:manganese_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/manganese_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3258,9 +4476,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:manganese_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/manganese_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3270,9 +4500,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:monazite_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/monazite_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3282,9 +4524,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:monazite_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/monazite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3294,9 +4548,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:neodymium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/neodymium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3306,9 +4572,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:neodymium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/neodymium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3318,9 +4596,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:nickel_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/nickel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3330,9 +4620,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:nickel_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/nickel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3342,9 +4644,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:nickel_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/nickel_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3354,9 +4668,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:nickel_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/nickel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3366,9 +4692,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nuclear_alloy_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:nuclear_alloy_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/nuclear_alloy_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nuclear_alloy_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3378,9 +4716,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:platinum_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/platinum_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3390,9 +4740,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:platinum_hot_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/platinum_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3402,9 +4764,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:platinum_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/platinum_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3414,9 +4788,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:platinum_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/platinum_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3426,9 +4812,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:plutonium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/plutonium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3438,9 +4836,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:plutonium_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/plutonium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3450,9 +4860,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:plutonium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/plutonium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3462,9 +4884,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:quartz_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/quartz_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3474,9 +4908,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:quartz_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/quartz_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3486,9 +4932,27 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_antimony",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_antimony_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_antimony_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_antimony_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_biodiesel",
+      "source": "model",
+      "file": "assets/modern_industrialization/blockstates/raw_biodiesel.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3504,9 +4968,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_biodiesel_bucket",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_iridium",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_iridium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_iridium",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3516,9 +4992,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_iridium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_lead",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_lead",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3528,9 +5016,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_lead_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_nickel",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_nickel.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_nickel",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3540,9 +5040,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_nickel_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_platinum",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_platinum.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_platinum",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3552,15 +5064,39 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_platinum_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_silver",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_silver.json"
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_silver",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_silver_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_silver_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_silver_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_synthetic_oil",
+      "source": "model",
+      "file": "assets/modern_industrialization/blockstates/raw_synthetic_oil.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3576,9 +5112,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_synthetic_oil_bucket",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_tin",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tin",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3588,9 +5136,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tin_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_titanium",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_titanium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_titanium",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3600,9 +5160,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_titanium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_tungsten",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_tungsten.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tungsten",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3612,9 +5184,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tungsten_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:raw_uranium",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/raw_uranium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_uranium",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3624,9 +5208,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_uranium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:redstone_crushed_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/redstone_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:redstone_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3636,9 +5232,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:redstone_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:ruby_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/ruby_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:ruby_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3648,9 +5256,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:ruby_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:salt_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/salt_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3660,9 +5280,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_crushed_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:salt_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/salt_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3672,9 +5304,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:salt_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/salt_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3684,9 +5328,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silicon_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silicon_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3696,9 +5352,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silicon_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silicon_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3708,9 +5376,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_n_doped_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silicon_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silicon_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3720,9 +5400,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_p_doped_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silicon_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silicon_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3732,9 +5424,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silver_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silver_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3744,9 +5448,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silver_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silver_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3756,9 +5472,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silver_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silver_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3768,9 +5496,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:silver_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/silver_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3780,9 +5520,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:sodium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/sodium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3792,9 +5544,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:soldering_alloy_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/soldering_alloy_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3804,9 +5568,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:soldering_alloy_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/soldering_alloy_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3816,9 +5592,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:stainless_steel_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/stainless_steel_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3828,9 +5616,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:stainless_steel_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/stainless_steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3840,9 +5640,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:stainless_steel_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/stainless_steel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3852,9 +5664,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:stainless_steel_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/stainless_steel_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3864,9 +5688,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:stainless_steel_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/stainless_steel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3876,9 +5712,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:steel_curved_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/steel_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3888,9 +5736,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:steel_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3900,9 +5760,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:steel_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/steel_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3912,9 +5784,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:steel_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/steel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3924,9 +5808,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:sulfur_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/sulfur_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3936,9 +5832,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:sulfur_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/sulfur_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3948,9 +5856,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:superconductor_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/superconductor_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3960,9 +5880,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:superconductor_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/superconductor_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3972,9 +5904,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:superconductor_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/superconductor_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3984,9 +5928,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tin_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tin_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -3996,9 +5952,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tin_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tin_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4008,9 +5976,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tin_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tin_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4020,9 +6000,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tin_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4032,9 +6024,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tin_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tin_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4044,9 +6048,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4056,9 +6072,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_curved_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4068,9 +6096,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_hot_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_hot_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4080,9 +6120,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_large_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4092,9 +6144,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_ore",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4104,9 +6168,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:titanium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/titanium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4116,9 +6192,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tungsten_double_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tungsten_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_double_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4128,9 +6216,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tungsten_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tungsten_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4140,9 +6240,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_large_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tungsten_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tungsten_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4152,9 +6264,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:tungsten_plate",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/tungsten_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_plate",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4164,9 +6288,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uncooked_steel_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uncooked_steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uncooked_steel_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4176,9 +6312,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_235_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_235_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4188,9 +6336,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_235_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_235_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4200,9 +6360,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_238_block",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_238_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4212,9 +6384,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_238_ingot",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_238_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4224,9 +6408,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_238_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_238_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4236,9 +6432,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4248,9 +6456,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_ingot",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_nugget",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_nugget",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4260,9 +6480,21 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_ore",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:uranium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/uranium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     },
     {
       "namespace": "modern_industrialization",
@@ -4272,15 +6504,33 @@
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_block",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:yttrium_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/yttrium_dust.json"
     },
     {
       "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
       "text": "modern_industrialization:yttrium_tiny_dust",
       "source": "model",
       "file": "assets/modern_industrialization/models/item/yttrium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_tiny_dust",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
     }
   ],
   "ores": [

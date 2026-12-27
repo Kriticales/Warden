@@ -1,10 +1,64 @@
 {
-  "format": 1,
+  "format": 2,
   "sha256": "17573e0c3b2ff9d071a719a06a84c8cd89ca26d1ea3bd7f6e9f3842c4df88ea1",
-  "namespaces": [
+  "mods": [
+    {
+      "id": "mekanism",
+      "version": "1.12.2-9.8.3.390"
+    }
+  ],
+  "assets": [
     "mekanism"
   ],
   "names": [
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:bronze_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/bronze_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:coal_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/coal_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:copper_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/copper_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:osmium_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/osmium_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:plastic_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/plastic_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:steel_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/steel_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:thermal_evaporation_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/thermal_evaporation_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:tin_block",
+      "source": "model",
+      "file": "assets/mekanism/blockstates/tin_block.json"
+    },
     {
       "namespace": "mekanism",
       "text": "item.bronzeIngot",
