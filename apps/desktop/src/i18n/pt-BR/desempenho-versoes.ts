@@ -36,6 +36,8 @@ export const desempenhoVersoes = {
   diferenca: 'Diferença para a anterior',
   primeira: 'primeira com testes',
   semTestes: 'sem testes comparáveis',
+  // Em português o i18next usa o singular para zero; o design system diz "0 testes".
+  quantidade_zero: '{{count}} testes',
   quantidade_one: '{{count}} teste',
   quantidade_other: '{{count}} testes',
   dica: '{{versao}}: mediana {{valor}}, {{testes}}',
