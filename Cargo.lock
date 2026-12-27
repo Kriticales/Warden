@@ -6766,6 +6766,7 @@ dependencies = [
 name = "warden-diagnostics"
 version = "1.1.4"
 dependencies = [
+ "chrono",
  "criterion",
  "encoding_rs",
  "md-5",

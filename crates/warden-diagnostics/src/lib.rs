@@ -23,6 +23,7 @@ pub mod crash_history;
 mod error;
 pub mod graph;
 pub mod health;
+pub mod maintenance;
 pub mod model;
 pub mod postcrash;
 pub mod pretest;
