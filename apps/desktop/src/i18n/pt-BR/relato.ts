@@ -135,6 +135,7 @@ export const relato = {
     adicionar: 'Pack › Adicionar ao pack',
     configs: 'Pack › Configs',
     problemas: 'Pack › Problemas',
+    manutencao: 'Pack › Problemas › Manutenção dos mods',
     sculk: 'Pack › Sensor Sculk',
     historico: 'Pack › Histórico',
     exportar: 'Pack › Exportar',
