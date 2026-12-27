@@ -18,6 +18,13 @@ import {
   makeInitialResult,
 } from '../create/initial-mods/initial-mods.fixtures';
 
+// A tela do pack, para onde o assistente vai no fim, é um pedaço que a rota só carrega na primeira
+// navegação (`autoCodeSplitting`). Sem estes imports, o Vite transforma o pedaço no meio da espera
+// pelo título do pack aberto: numa máquina lenta passa de 6 s e o teste reprova sem defeito. Aqui
+// ele é transformado antes de os testes começarem. No app instalado o pedaço já vem pronto.
+import '../../pack-editor/layout/PackLayout';
+import '../../pack-editor/mods/ModsPage';
+
 const PACKS_DIR = 'C:/Users/jogador/Documents/Warden';
 
 /** Loaders que existem para cada versão do Minecraft (como o catálogo real). */
