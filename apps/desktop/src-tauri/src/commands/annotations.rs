@@ -16,6 +16,7 @@ use crate::state::AppState;
 const EDIT: OperationKind = OperationKind::new("inventory.annotations");
 
 /// Notas e grupos do pack. Um arquivo ilegível vem em `error`, sem falhar.
+// pendente-na-ui: W-08 a lista de Mods recebe notas e grupos junto do inventário (ARCHITECTURE §21.4)
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn annotations_get(
@@ -74,6 +75,7 @@ pub(crate) async fn groups_create(
 }
 
 /// Renomeia um grupo.
+// pendente-na-ui: W-08 falta o desenho do que o clique em Renomear abre
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn groups_rename(
@@ -87,6 +89,7 @@ pub(crate) async fn groups_rename(
 }
 
 /// Apaga um grupo; os mods continuam no pack.
+// pendente-na-ui: W-08 falta o desenho da confirmação de Apagar
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn groups_delete(
