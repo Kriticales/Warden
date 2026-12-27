@@ -92,8 +92,8 @@ pub struct MaterialMod {
     pub name: String,
     /// Chave do item no pack; `None` para o próprio Minecraft.
     pub item: Option<String>,
-    /// O ID do item (`mekanism:ingot_tin`). Até a 1.12.2, a chave dele no arquivo de idioma,
-    /// que é o que o jar traz.
+    /// O ID do item (`mekanism:ingot_tin`) ou, de quem só gera o minério, o do bloco dele. Até a
+    /// 1.12.2, a chave do item no arquivo de idioma, que é o que o jar traz.
     pub item_id: String,
     /// O arquivo do jar de onde o ID saiu; `None` para o próprio Minecraft.
     pub file: Option<String>,
@@ -143,7 +143,7 @@ pub struct RepeatedMaterial {
     pub item_mods: u32,
     /// Quantos mods geram o minério.
     pub ore_mods: u32,
-    /// Os mods, com quem gera minério primeiro.
+    /// Os mods que têm esse item ou geram o minério, com quem gera primeiro.
     pub mods: Vec<MaterialMod>,
     /// Como se sabe.
     pub evidence: MaterialEvidence,
@@ -735,28 +735,19 @@ impl<'a> Collected<'a> {
         config: &UnifierConfig,
     ) -> Option<RepeatedMaterial> {
         let info = self.data.materials.get(material)?;
-        let kinds: Vec<MaterialKind> = claims
-            .items
-            .iter()
-            .filter(|(_, mods)| mods.len() >= 2)
-            .map(|(kind, _)| *kind)
-            .collect();
-        if kinds.is_empty() && claims.ores.len() < 2 {
+        let repeated = claims.items.iter().find(|(_, mods)| mods.len() >= 2);
+        if repeated.is_none() && claims.ores.len() < 2 {
             return None;
         }
-        let kind = kinds.first().copied().unwrap_or(MaterialKind::Ore);
+        let kind = repeated.map_or(MaterialKind::Ore, |(kind, _)| *kind);
         let nothing = BTreeMap::new();
         let main = claims.items.get(&kind).unwrap_or(&nothing);
 
-        let namespaces: BTreeSet<&String> = kinds
-            .iter()
-            .filter_map(|kind| claims.items.get(kind))
-            .flat_map(BTreeMap::keys)
-            .chain(claims.ores.keys())
-            .collect();
+        // Só quem tem o tipo de que o resumo fala ou gera o minério.
+        let namespaces: BTreeSet<&String> = main.keys().chain(claims.ores.keys()).collect();
         let mut mods: Vec<MaterialMod> = namespaces
             .into_iter()
-            .filter_map(|namespace| self.material_mod(namespace, &kinds, claims))
+            .filter_map(|namespace| self.material_mod(namespace, main, &claims.ores))
             .collect();
         mods.sort_by_cached_key(|m| {
             (
@@ -841,18 +832,15 @@ impl<'a> Collected<'a> {
         })
     }
 
-    /// Um mod da lista, com o ID do primeiro tipo repetido que ele tem (ou o do minério).
+    /// Um mod da lista, com o item do tipo do cartão; quem só gera o minério mostra o bloco dele.
     fn material_mod(
         &self,
         namespace: &str,
-        kinds: &[MaterialKind],
-        claims: &Claims,
+        items: &BTreeMap<String, ItemClaim>,
+        ores: &BTreeMap<String, OreClaim>,
     ) -> Option<MaterialMod> {
-        let ore = claims.ores.get(namespace);
-        let item = kinds
-            .iter()
-            .find_map(|kind| claims.items.get(kind)?.get(namespace));
-        let (owner, item_id, file) = match (item, ore) {
+        let ore = ores.get(namespace);
+        let (owner, item_id, file) = match (items.get(namespace), ore) {
             (Some(item), _) => (item.owner, &item.id, &item.file),
             (None, Some(ore)) => (ore.owner, &ore.block, &ore.file),
             (None, None) => return None,

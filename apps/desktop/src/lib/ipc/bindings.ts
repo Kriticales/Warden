@@ -6478,8 +6478,8 @@ export type MaterialMod = {
 	/**  Chave do item no pack; `None` para o próprio Minecraft. */
 	item: string | null,
 	/**
-	 *  O ID do item (`mekanism:ingot_tin`). Até a 1.12.2, a chave dele no arquivo de idioma,
-	 *  que é o que o jar traz.
+	 *  O ID do item (`mekanism:ingot_tin`) ou, de quem só gera o minério, o do bloco dele. Até a
+	 *  1.12.2, a chave do item no arquivo de idioma, que é o que o jar traz.
 	 */
 	itemId: string,
 	/**  O arquivo do jar de onde o ID saiu; `None` para o próprio Minecraft. */
@@ -8422,7 +8422,7 @@ export type RepeatedMaterial = {
 	itemMods: number,
 	/**  Quantos mods geram o minério. */
 	oreMods: number,
-	/**  Os mods, com quem gera minério primeiro. */
+	/**  Os mods que têm esse item ou geram o minério, com quem gera primeiro. */
 	mods: MaterialMod[],
 	/**  Como se sabe. */
 	evidence: MaterialEvidence,

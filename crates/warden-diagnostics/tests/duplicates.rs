@@ -225,6 +225,41 @@ fn ca_t32_01_sobras_de_idioma_e_de_modelo_nao_sao_itens() {
     );
 }
 
+/// O cartão fala de um tipo de item: a lista é de quem tem esse tipo ou gera o minério, e quem só
+/// gera mostra o minério.
+#[test]
+fn ca_t32_01_a_lista_e_do_tipo_de_que_o_resumo_fala() {
+    let report = run(
+        "1.20.1",
+        Loader::Forge,
+        &real(&[MEKANISM_120, THERMAL_120, IE_120]),
+    );
+    assert_eq!(
+        lines(material(&report, "copper")),
+        [
+            "Minecraft: minecraft:copper_ore (gera minério)",
+            "Immersive Engineering: immersiveengineering:dust_copper (só item)",
+            "Mekanism: mekanism:dust_copper (só item)",
+            "Thermal Foundation: thermal:copper_dust (só item)",
+        ]
+    );
+    assert_eq!(
+        lines(material(&report, "iron")),
+        [
+            "Minecraft: minecraft:iron_ore (gera minério)",
+            "Immersive Engineering: immersiveengineering:dust_iron (só item)",
+            "Mekanism: mekanism:dust_iron (só item)",
+            "Thermal Foundation: thermal:iron_dust (só item)",
+        ]
+    );
+    for material in &report.materials {
+        let ores = material.mods.iter().filter(|m| m.ore.is_some()).count();
+        assert_eq!(ores, material.ore_mods as usize, "{}", material.id);
+        let only_ore = material.mods.len() - material.item_mods as usize;
+        assert!(only_ore <= ores, "{}: {:?}", material.id, lines(material));
+    }
+}
+
 /// Um mod que traz tradução ou modelo de outro que não está no pack não vira dois.
 #[test]
 fn arquivos_de_um_mod_ausente_nao_contam() {
