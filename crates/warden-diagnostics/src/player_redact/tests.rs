@@ -422,6 +422,20 @@ fn muitos_jogadores_e_muitas_linhas_em_pouco_tempo() {
     assert!(elapsed.as_secs() < 30, "{elapsed:?}");
 }
 
+/// Revisão, achado 8: um nome feito de letras hexadecimais não estraga o hash do `packwiz.json`.
+#[test]
+fn nome_hexadecimal_nao_estraga_o_hash() {
+    let hash = format!("cafe{}CAFE{}", "0".repeat(28), "1".repeat(28));
+    let manifest = format!(
+        "{{\"packFileHash\":{{\"type\":\"sha256\",\"value\":\"{hash}\"}},\"nota\":\"Cafe\"}}"
+    );
+    let redactor = learned(&["Setting user: Cafe\n", &manifest]);
+    let safe = redact(&manifest, &redactor).unwrap();
+    assert_eq!(safe, manifest.replace("\"Cafe\"", "\"<jogador>\""));
+    // Fora do manifesto, a troca vale como sempre.
+    assert_eq!(redact("0cafe0", &redactor).unwrap(), "0<jogador>0");
+}
+
 /// Revisão, achado 6: o que não dá para redigir falha, e nada sai com o dado.
 #[test]
 fn sem_redacao_segura_nao_ha_copia() {

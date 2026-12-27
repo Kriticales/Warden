@@ -585,3 +585,20 @@ fn optifine_no_fabric_nao_faz_o_jar_nao_lido_faltar() {
     }
     assert_eq!(compare(&list, &versions), Verdict::Incomplete);
 }
+
+/// Revisão, achado 8: até o Fabric Loader 0.11 a lista é uma linha só, por maior que seja.
+#[test]
+fn lista_de_uma_linha_muito_comprida() {
+    let mods: Vec<String> = (0..900)
+        .map(|n| format!("um-mod-de-nome-comprido-{n}@1.{n}.0"))
+        .collect();
+    let list = extract(&format!(
+        "[10:00:00] [main/INFO]: [FabricLoader] Loading 900 mods: {}\n",
+        mods.join(", ")
+    ));
+    assert_eq!(list.mods.len(), 900);
+    assert!(!list.truncated);
+    // Outra linha comprida continua fora.
+    let noise = format!("Mods:\n[x] {}\n", "a".repeat(20_000));
+    assert!(extract(&noise).mods.is_empty());
+}

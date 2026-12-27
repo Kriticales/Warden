@@ -485,7 +485,7 @@ fn instances<'a>(text: &'a str, names: &mut BTreeSet<String>, in_paths: &mut InP
 /// Cada linha esconde o que o texto inteiro e ela sozinha mandam esconder
 /// ([`Redactor::redact_lines`]): no texto inteiro, uma chave sem valor no fim da linha
 /// (`token: Bearer`) pode tomar o nome da chave de baixo pelo valor. As versões das listas de mods
-/// ficam, mesmo com quatro números.
+/// ficam, mesmo com quatro números, e o hash do `packwiz.json` também.
 ///
 /// # Errors
 ///

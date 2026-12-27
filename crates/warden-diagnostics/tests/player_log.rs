@@ -357,28 +357,115 @@ fn with_end(file: String) -> String {
     }
 }
 
-/// Os jars que o log mostra, com os nomes escondidos ou cortados completados.
-fn jars_of(list: &ModList) -> Vec<Jar> {
-    list.mods
-        .iter()
-        .filter(|listed| !listed.nested)
-        .map(|listed| {
-            let id = listed
-                .id
-                .clone()
-                .unwrap_or_else(|| listed.label().to_owned());
-            let whole = |text: &str| text.replace("**.**.**.**", "15.20.0.106").replace('∙', ".");
-            let file = listed
-                .filename
-                .clone()
-                .unwrap_or_else(|| format!("{id}.jar"));
-            Jar {
-                filename: with_end(whole(&file)),
-                version: whole(listed.version.as_deref().unwrap_or("15.20.0.106")),
-                id,
-            }
-        })
-        .collect()
+/// Um log real e a lista de mods dele, lida por `corpus-player/gabarito.py`, que não usa o Warden.
+struct Real {
+    log: &'static str,
+    gabarito: &'static str,
+    minecraft: &'static str,
+    loader: LogLoader,
+}
+
+const REAL: [Real; 7] = [
+    real(FORGE_1_20, "forge-1.20.1", "1.20.1", LogLoader::Forge),
+    real(FABRIC_LOG, "fabric-1.21.1-log", "1.21.1", LogLoader::Fabric),
+    real(FORGE_1_12, "forge-1.12.2", "1.12.2", LogLoader::Forge),
+    real(FORGE_1_7, "forge-1.7.10", "1.7.10", LogLoader::Forge),
+    real(NEOFORGE, "neoforge-1.21.1", "1.21.1", LogLoader::NeoForge),
+    real(
+        FABRIC_CRASH,
+        "fabric-1.21.1-crash",
+        "1.21.1",
+        LogLoader::Fabric,
+    ),
+    real(PRISM, "prism-26.2", "26.2", LogLoader::Fabric),
+];
+
+const fn real(
+    log: &'static str,
+    gabarito: &'static str,
+    minecraft: &'static str,
+    loader: LogLoader,
+) -> Real {
+    Real {
+        log,
+        gabarito,
+        minecraft,
+        loader,
+    }
+}
+
+impl Real {
+    /// Arquivo, id, versão e se veio dentro de outro jar.
+    fn mods(&self) -> Vec<[String; 4]> {
+        log(&format!("corpus-player/mods/{}.tsv", self.gabarito))
+            .lines()
+            .map(|line| {
+                let cells: Vec<String> = line.split('\t').map(str::to_owned).collect();
+                cells.try_into().unwrap()
+            })
+            .collect()
+    }
+
+    /// Os jars da pasta do jogador, com os nomes escondidos ou cortados completados.
+    fn jars(&self) -> Vec<Jar> {
+        let whole = |text: &str| text.replace("**.**.**.**", "15.20.0.106").replace('∙', ".");
+        self.mods()
+            .into_iter()
+            .filter(|[.., nested]| nested.is_empty())
+            .map(|[file, id, version, _]| {
+                let id = if id.is_empty() { file.clone() } else { id };
+                let file = if file.is_empty() {
+                    format!("{id}.jar")
+                } else {
+                    file
+                };
+                Jar {
+                    filename: with_end(whole(&file)),
+                    version: whole(if version.is_empty() { "1.0" } else { &version }),
+                    id,
+                }
+            })
+            .collect()
+    }
+}
+
+/// O que o Warden lê de cada log real é o que o script à parte leu, linha por linha.
+#[test]
+fn listas_reais_iguais_as_do_script_a_parte() {
+    for real in &REAL {
+        let read: Vec<[String; 4]> = extract(&log(real.log))
+            .mods
+            .into_iter()
+            // A linha do OptiFine não é da lista do Forge.
+            .filter(|listed| listed.id.as_deref() != Some("optifine"))
+            .map(|listed| {
+                assert_eq!(
+                    listed.version.is_none(),
+                    listed.hidden || listed.id.is_none()
+                );
+                [
+                    listed.filename.unwrap_or_default(),
+                    listed.id.unwrap_or_default(),
+                    listed.version.unwrap_or_default(),
+                    if listed.nested { "embutido" } else { "" }.to_owned(),
+                ]
+            })
+            .collect();
+        let expected: Vec<[String; 4]> = real
+            .mods()
+            .into_iter()
+            .map(|[file, id, version, nested]| {
+                let hidden = version.contains("**") || version.contains('∙');
+                [
+                    file,
+                    id,
+                    if hidden { String::new() } else { version },
+                    nested,
+                ]
+            })
+            .collect();
+        assert_eq!(read, expected, "{}", real.gabarito);
+    }
 }
 
 fn older(jar: &Jar) -> Jar {
@@ -391,9 +478,9 @@ fn older(jar: &Jar) -> Jar {
 
 /// 5 versões em que só a 1.2.0 é a do log: antes, faltam mods e há outras versões; depois, há
 /// mods novos e outros que saíram.
-fn pack_with_five_versions(list: &ModList) -> Pack {
-    let pack = Pack::new(list.minecraft.as_deref().unwrap(), list.loader.unwrap());
-    let jars = jars_of(list);
+fn pack_with_five_versions(real: &Real) -> Pack {
+    let pack = Pack::new(real.minecraft, real.loader);
+    let jars = real.jars();
     let end = jars.len() - 1;
     let extra = |name: &str| Jar {
         filename: format!("{name}-1.0.jar"),
@@ -420,17 +507,15 @@ fn pack_with_five_versions(list: &ModList) -> Pack {
 /// entre as 5 versões salvas. CA-T30-03: ela é antiga, porque a atual é a 1.4.0.
 #[test]
 fn ca_t30_02_log_real_identifica_a_versao_entre_cinco() {
-    for path in [
-        FORGE_1_20,
-        FABRIC_LOG,
-        FORGE_1_12,
-        FORGE_1_7,
-        NEOFORGE,
-        FABRIC_CRASH,
-        PRISM,
-    ] {
-        let list = extract(&log(path));
-        let pack = pack_with_five_versions(&list);
+    for real in &REAL {
+        let path = real.gabarito;
+        // Como no Warden: a lista sai da cópia redigida.
+        let text = log(real.log);
+        let redactor = redactor(&[&text], RedactionProfile::new()).unwrap();
+        let mut list = extract(&redact(&text, &redactor).unwrap());
+        list.mods
+            .retain(|listed| listed.id.as_deref() != Some("optifine"));
+        let pack = pack_with_five_versions(real);
         let history = pack.history(&list);
         assert_eq!(history.candidates.len(), 5, "{path}");
         assert_eq!(history.current.as_ref().unwrap().version, "1.4.0");
@@ -457,9 +542,8 @@ fn ca_t30_02_log_real_identifica_a_versao_entre_cinco() {
 #[test]
 fn ca_t30_03_diferencas_com_um_log_real() {
     let mut list = extract(&log(FORGE_1_20));
-    let jars = jars_of(&list);
     let pack = Pack::new("1.20.1", LogLoader::Forge);
-    let mut newer = jars.clone();
+    let mut newer = REAL[0].jars();
     newer[0] = Jar {
         filename: "saturn-mc1.20.1-0.2.0.jar".to_owned(),
         id: "saturn".to_owned(),
@@ -551,7 +635,7 @@ fn ca_t30_02_packwiz_json_e_exato() {
 #[test]
 fn ca_t30_03_outro_contexto_e_log_cortado() {
     let text = log(FORGE_1_20);
-    let pack = pack_with_five_versions(&extract(&text));
+    let pack = pack_with_five_versions(&REAL[0]);
     let verdict = pack.verdict(&extract(&log(NEOFORGE)));
     assert_eq!(
         verdict,
@@ -649,16 +733,7 @@ fn ca_t30_04_log_real_redigido_da_a_mesma_lista() {
         let text = log(path);
         let redactor = redactor(&[&text], RedactionProfile::new()).unwrap();
         let safe = redact(&text, &redactor).unwrap();
-        let (read, original) = (extract(&safe).mods, extract(&text).mods);
-        assert_eq!(read.len(), original.len(), "{path}");
-        for (read, mut original) in read.into_iter().zip(original) {
-            // A D-02 lê uma versão de quatro números como endereço (`coretweaks-<ip>-GTNH.jar`);
-            // o marcador vale como pedaço escondido (ADR-0310).
-            if read.filename.as_ref().is_some_and(|f| f.contains("<ip>")) {
-                original.filename.clone_from(&read.filename);
-            }
-            assert_eq!(read, original, "{path}");
-        }
+        assert_eq!(extract(&safe).mods, extract(&text).mods, "{path}");
         assert_eq!(safe.lines().count(), text.lines().count(), "{path}");
         for name in ["JogadorX", "JogadorY", "Aternos"] {
             assert!(!safe.contains(name), "{path}: {name}");

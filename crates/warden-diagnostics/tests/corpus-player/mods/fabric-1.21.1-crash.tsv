@@ -1,0 +1,381 @@
+	accelerateddecay	21.0.0	
+	accessories	1.1.0-beta.53+1.21.1	
+	accessories_compat_layer	0.1.12	
+	mixinsquared	0.3.4	embutido
+	advancementdisable	1.0.0	
+	advancementplaques	1.6.8	
+	another_furniture	4.0.2	
+	architectury	13.0.8	
+	athena	4.0.2	
+	bakery	2.1.6	
+	balm	21.0.56	
+	kuma_api	21.0.7	embutido
+	beachparty	2.1.4	
+	beautify	2.0.0+1.21.1	
+	betterbeds	1.4.0	
+	betterf1	1.1	
+	betterf3	11.0.3	
+	betterthirdperson	1.9.0	
+	biome_replacer	2.1-hippo	
+	bookshelf	21.1.81	
+	botanypots	21.1.41	
+	botanytrees	21.1.3	
+	brb	1.10.0-rc5+1.21	
+	brewery	2.1.9	
+	candlelight	2.1.12	
+	capture_xp	1.7.3-fabric-1.3.0	
+	carryon	2.2.4	
+	carved_wood	1.8.2	
+	cardinal-components-block	6.1.0	embutido
+	catchindicator	1.4.1	
+	catchrate-display	2.7.8	
+	chipped	4.0.2	
+	cloth-config	15.0.140	
+	cloth-basic-math	0.6.1	embutido
+	cobblecuisine	2.0.1	
+	cobbledgacha	3.0.3	
+	cobbledollars	2.0.0+Beta-5.1+1.21.1	
+	cobblefurnies	1.0	
+	cobblemon	1.7.3+1.21.1	
+	cobblemon-additions	4.1.6	
+	cobblemon-battle-extras	1.8.30	
+	cobblemon_furnaces	1.0.0	
+	cobblemon_smartphone	1.0.6	
+	cobblemonbattlepositions	1.1.2	
+	cobblemonraiddens	0.7.6+1.21.1	
+	cobblemonsizevariation	1.4.0	
+	cobblenav	2.2.5	
+	cobbleversebadges	1.3	
+	cobbreeding	2.2.0	
+	comforts	9.0.5+1.21.1	
+	cardinal-components-base	6.1.2	embutido
+	cardinal-components-entity	6.1.2	embutido
+	spectrelib	0.17.2+1.21	embutido
+	connectedglass	1.1.14	
+	continuity	3.0.0+1.21	
+	controlling	19.0.5	
+	cozyhome	1.1.20	
+	customsplashscreen	2.2.0	
+	dawnoftimebuilder	1.6.5	
+	debugify	1.21.1+1.0	
+	defaultoptions	21.1.5	
+	entity_model_features	3.0.12	
+	entity_texture_features	7.0.9	
+	entityculling	1.9.5	
+	trender	1.0.10	embutido
+	euphoria_patcher	1.8.6-r5.7.1-fabric	
+	fabric-api	0.116.9+1.21.1	
+	fabric-api-base	0.4.42+6573ed8c19	embutido
+	fabric-api-lookup-api-v1	1.6.72+7b3d111d19	embutido
+	fabric-biome-api-v1	13.0.31+d527f9fd19	embutido
+	fabric-block-api-v1	1.1.0+0bc3503219	embutido
+	fabric-block-view-api-v2	1.0.11+ebb2264e19	embutido
+	fabric-blockrenderlayer-v1	1.1.52+0af3f5a719	embutido
+	fabric-client-tags-api-v1	1.1.15+6573ed8c19	embutido
+	fabric-command-api-v1	1.2.49+f71b366f19	embutido
+	fabric-command-api-v2	2.2.28+6ced4dd919	embutido
+	fabric-commands-v0	0.2.66+df3654b319	embutido
+	fabric-content-registries-v0	8.0.19+b559734419	embutido
+	fabric-convention-tags-v1	2.1.6+7f945d5b19	embutido
+	fabric-convention-tags-v2	2.11.2+fa89716719	embutido
+	fabric-crash-report-info-v1	0.2.29+0af3f5a719	embutido
+	fabric-data-attachment-api-v1	1.4.6+5b36e0f719	embutido
+	fabric-data-generation-api-v1	20.2.35+37516cd619	embutido
+	fabric-dimensions-v1	4.0.1+65213ef819	embutido
+	fabric-entity-events-v1	1.8.0+2b27e0a419	embutido
+	fabric-events-interaction-v0	0.7.13+ba9dae0619	embutido
+	fabric-game-rule-api-v1	1.0.53+6ced4dd919	embutido
+	fabric-item-api-v1	11.2.0+3b3cb2e819	embutido
+	fabric-item-group-api-v1	4.1.7+def88e3a19	embutido
+	fabric-key-binding-api-v1	1.0.47+0af3f5a719	embutido
+	fabric-keybindings-v0	0.2.45+df3654b319	embutido
+	fabric-lifecycle-events-v1	2.6.0+0865547519	embutido
+	fabric-loot-api-v2	3.0.15+3f89f5a519	embutido
+	fabric-loot-api-v3	1.0.3+3f89f5a519	embutido
+	fabric-message-api-v1	6.0.14+8aaf3aca19	embutido
+	fabric-model-loading-api-v1	2.1.0+b4d813fc19	embutido
+	fabric-networking-api-v1	4.3.0+c7469b2119	embutido
+	fabric-object-builder-api-v1	15.2.1+40875a9319	embutido
+	fabric-particles-v1	4.0.2+6573ed8c19	embutido
+	fabric-recipe-api-v1	5.0.15+2475392c19	embutido
+	fabric-registry-sync-v0	5.3.1+e3eddc2119	embutido
+	fabric-renderer-api-v1	3.4.1+b4d813fc19	embutido
+	fabric-renderer-indigo	1.7.1+c705a49c19	embutido
+	fabric-renderer-registries-v1	3.2.69+df3654b319	embutido
+	fabric-rendering-data-attachment-v1	0.3.49+73761d2e19	embutido
+	fabric-rendering-fluids-v1	3.1.6+1daea21519	embutido
+	fabric-rendering-v0	1.1.72+df3654b319	embutido
+	fabric-rendering-v1	5.1.0+ab4c25a019	embutido
+	fabric-resource-conditions-api-v1	4.3.0+8dc279b119	embutido
+	fabric-resource-loader-v0	1.3.1+5b5275af19	embutido
+	fabric-screen-api-v1	2.0.25+8b68f1c719	embutido
+	fabric-screen-handler-api-v1	1.3.90+b559734419	embutido
+	fabric-sound-api-v1	1.0.23+6573ed8c19	embutido
+	fabric-transfer-api-v1	5.4.4+7b3d111d19	embutido
+	fabric-transitive-access-wideners-v1	6.2.0+45b9699719	embutido
+	fabric-language-kotlin	1.13.9+kotlin.2.3.10	
+	org_jetbrains_kotlin_kotlin-reflect	2.3.10	embutido
+	org_jetbrains_kotlin_kotlin-stdlib	2.3.10	embutido
+	org_jetbrains_kotlin_kotlin-stdlib-jdk7	2.3.10	embutido
+	org_jetbrains_kotlin_kotlin-stdlib-jdk8	2.3.10	embutido
+	org_jetbrains_kotlinx_atomicfu-jvm	0.31.0	embutido
+	org_jetbrains_kotlinx_kotlinx-coroutines-core-jvm	1.10.2	embutido
+	org_jetbrains_kotlinx_kotlinx-coroutines-jdk8	1.10.2	embutido
+	org_jetbrains_kotlinx_kotlinx-datetime-jvm	0.7.1	embutido
+	org_jetbrains_kotlinx_kotlinx-io-bytestring-jvm	0.8.2	embutido
+	org_jetbrains_kotlinx_kotlinx-io-core-jvm	0.8.2	embutido
+	org_jetbrains_kotlinx_kotlinx-serialization-cbor-jvm	1.10.0	embutido
+	org_jetbrains_kotlinx_kotlinx-serialization-core-jvm	1.10.0	embutido
+	org_jetbrains_kotlinx_kotlinx-serialization-json-jvm	1.10.0	embutido
+	mixinextras	0.5.0	embutido
+	fancymenu	3.8.1	
+	com_github_keksuccino_japng	0.5.3	embutido
+	com_github_rtyley_animated-gif-lib-for-java	animated-gif-lib-1.7	embutido
+	farm_and_charm	1.1.21	
+	ferritecore	7.0.3	
+	fightorflight	0.10.7	
+	forgeconfigapiport	21.1.6	
+	com_electronwill_night-config_core	3.8.0	embutido
+	com_electronwill_night-config_toml	3.8.0	embutido
+	forgivingvoid	21.1.6	
+	framework	0.13.11	
+	org_javassist_javassist	3.29.2-GA	embutido
+	org_reflections_reflections	0.10.2	embutido
+	ftbchunks	2101.1.14	
+	ftblibrary	2101.1.31	
+	ftbteams	2101.1.9	
+	ftbultimine	2101.1.13	
+	furniture	1.1.4	
+	fusion	1.2.12	
+	geckolib	4.8.3	
+	globalpacks	21.0.6	
+	handcrafted	4.0.3	
+	hearth_and_timber	1.0.3	
+	highlight	3.0.0	
+	hugestructureblocks	1.1.6	
+	iceberg	1.3.2	
+	immediatelyfast	1.6.10+1.21.1	
+	net_lenni0451_reflect	1.6.1+curseforge	embutido
+	immersive_optimization	0.1.4	
+	infinite-music	0.4.6	
+	interactic	0.2.3+1.21	
+	interdimensionalwirelesstransmitter	1.21.1-0.1.5	
+	inventoryessentials	21.1.13	
+	inventoryprofilesnext	2.2.4	
+	iris	1.8.8+mc1.21.1	
+	io_github_douira_glsl-transformer	2.0.1	embutido
+	org_anarres_jcpp	1.4.14	embutido
+	org_antlr_antlr4-runtime	4.13.1	embutido
+	jade	15.10.5+fabric	
+	jadeaddons	6.0.3+fabric	
+	jei	**.**.**.**	
+	kilt	21.1.0+build.72611b-nightly	
+	asmfabricloader	2.0.2-SNAPSHOT	embutido
+	net_lenni0451_classtransform_core	1.14.1	embutido
+	com_github_fabriccompatibilitylayers_cursedmixinex3b449d60b1a522	1.1.0	embutido
+	com_moulberry_mixinconstraints	1.0.8	embutido
+	commons-codec_commons-codec	1.15	embutido
+	cpw_mods_securejarhandler	fabric.0	embutido
+	kilt_create_compat	1.0.0	embutido
+	kilt_fabric_compat	1.0.0	embutido
+	kilt_forge_compat	1.0.0	embutido
+	kilt_neoforge_config	8.1.0	embutido
+	kilt_transfer_compat	1.0.0	embutido
+	knit-loader	0.1.0	embutido
+	mm	2.3	embutido
+	net_fabricmc_tiny-mappings-parser	0.3.0+build.17	embutido
+	net_fabricmc_tiny-remapper	0.11.1	embutido
+	net_jodah_typetools	0.6.3	embutido
+	net_minecraftforge_unsafe	0.2.0	embutido
+	net_minecrell_terminalconsoleappender	1.3.0	embutido
+	net_neoforged_bus	8.0.5	embutido
+	net_neoforged_mergetool	2.0.0	embutido
+	org_apache_maven_maven-artifact	3.8.5	embutido
+	org_jline_jline-reader	3.12.1	embutido
+	org_openjdk_nashorn_nashorn-core	15.4	embutido
+	porting_lib_attributes	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_base	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_blocks	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_brewing	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_chunk_loading	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_client_events	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_client_extensions	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_common	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_config	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_core	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_data	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_entity	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_entity_data_serializers	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_fluids	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_gametest	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_gui_utils	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_item_abilities	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_items	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_level_events	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_loot	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_milk	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_mixin_extensions	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_model_data	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_model_loader	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_models	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_obj_loader	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_recipe_book_categories	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_registry	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_render_types	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_resources	3.1.0-beta.85+1.21.1	embutido
+	porting_lib_tags	3.0	embutido
+	porting_lib_transfer	3.1.0-beta.85+1.21.1	embutido
+	team_reborn_energy	4.1.0	embutido
+	xyz_bluspring_autorenamingtool	0.1.52	embutido
+	xyz_bluspring_srgutils	0.5.15	embutido
+	kiwi	15.8.3+fabric	
+	konkrete	1.9.9	
+	krypton	0.2.8	
+	com_velocitypowered_velocity-native	3.3.0-SNAPSHOT	embutido
+	legendarymonuments	Cobbleverse	
+	lenientdeath	1.2.5+1.21.1	
+	jackfredlib-base	1.4.0+1.21	embutido
+	jackfredlib-colour	1.1.0+1.21	embutido
+	jackfredlib-config	0.2.3+1.21	embutido
+	blue_endless_jankson	1.2.3	embutido
+	commons-io_commons-io	2.15.1	embutido
+	jackfredlib-lying	0.5.5+1.21	embutido
+	server_translations_api	2.3.1+1.21-pre2	embutido
+	packet_tweaker	0.5.1+24w03b	embutido
+	libipn	6.6.2	
+	libjf	3.17.3	
+	libjf-base	3.17.3	embutido
+	libjf-config-commands	3.17.3	embutido
+	libjf-config-core-v2	3.17.3	embutido
+	libjf-config-network-v0	3.17.3	embutido
+	libjf-config-ui-tiny	3.17.3	embutido
+	libjf-data-manipulation-v0	3.17.3	embutido
+	libjf-data-v0	3.17.3	embutido
+	libjf-mainhttp-v0	3.17.3	embutido
+	libjf-resource-pack-entry-widgets-v0	3.17.3	embutido
+	libjf-translate-v1	3.17.3	embutido
+	libjf-unsafe-v0	3.17.3	embutido
+	libjf-web-v1	3.17.3	embutido
+	lithium	0.15.2+mc1.21.1	
+	luminax	1.3.1	
+	lumymon	0.6.2	
+	fabric-permissions-api-v0	0.3.1	embutido
+	lumyrei	1.1.2	
+	mca	7.7.6+1.21.1	
+	mca_cobblemon	1.0.0	
+	mcwdoors	1.1.5	
+	mcwlights	1.1.5	
+	mcwroofs	2.3.2	
+	mcwstairs	1.0.2	
+	mcwtrpdoors	1.1.5	
+	mcwwindows	2.4.2	
+	mega_showdown	1.6.12+1.7.3+1.21.1	
+	melody	1.0.10	
+	midnightlib	1.7.5	
+	moarconcrete	1.3.1	
+	mobsbegone	0.0.7	
+	modernfix	5.25.1+mc1.21.1	
+	modmenu	11.0.3	
+	placeholder-api	2.4.0-pre.2+1.21	embutido
+	more_cobblemon_tweaks	1.3.3	
+	more_slabs_stairs_and_walls	4.1.1	
+	moreculling	1.0.6	
+	conditional-mixin	0.6.3	embutido
+	mousetweaks	2.26	
+	movingelevators	1.4.12	
+	mr_cobblemon_journeymounts	1.7.2	
+	musicnotification	2.1.0	
+	nethermap	4.0.0-1.21.1	
+	netherportalfix	21.1.3	
+	notenoughanimations	1.11.3	
+	transition	1.0.12	embutido
+	notenoughcrashes	4.4.9+1.21.1	
+	obc	1.3.0	
+	owo	**.**.**.**+1.21	
+	io_wispforest_endec	**.**.**.**	embutido
+	io_wispforest_endec_gson	**.**.**.**	embutido
+	io_wispforest_endec_jankson	**.**.**.**	embutido
+	io_wispforest_endec_netty	0.1.2	embutido
+	packetfixer	3.3.1	
+	paginatedadvancements	2.5.1	
+	particlerain	4.0.0-beta.5	
+	particular	1.1.2+1.21	
+	pasture-loot	1.0.5+1.21.1	
+	pingwheel	1.12.1	
+	platform	**.**.**.**	
+	playerxp	1.0.6+1.21.1	
+	pokebike	1.7	
+	pokeblocks	1.4.0-1.21.1	
+	prickle	21.1.11	
+	puzzleslib	21.1.39	
+	rctapi	0.14.8-beta	
+	rctmod	0.17.6-beta	
+	rechiseled	1.2.3	
+	rechiseledcobblemon	1.0.0	
+	reeses-sodium-options	1.8.3+mc1.21.4	
+	refinedstorage	2.0.1	
+	refinedstorage_quartz_arsenal	1.0.6	
+	refinedstorage_rei_integration	1.0.0	
+	reframed	1.6.6	
+	refurbished_furniture	1.0.22	
+	repurposed_structures	7.5.18+1.21.1-fabric	
+	resourcefullib	3.0.12	
+	com_teamresourceful_bytecodecs	1.1.2	embutido
+	com_teamresourceful_yabn	1.0.3	embutido
+	resourcepackoverrides	21.1.0	
+	respackopts	4.11.3	
+	io_gitlab_jfronny_muscript-all	2.0.0-SNAPSHOT	embutido
+	io_gitlab_jfronny_muscript-json	2.0.0-SNAPSHOT	embutido
+	roughlyenoughitems	16.0.799	
+	error_notifier	1.0.11	embutido
+	safepastures	1.1.1+1.21.1	
+	searchables	1.0.2	
+	smart_particles	1.1.10	
+	sodium	0.6.13+mc1.21.1	
+	sodium-extra	0.6.0+mc1.21.1	
+	sodiumoptionsapi	1.0.10	
+	sophisticatedbackpacks	1.21.1-3.**.**.**.**	
+	sophisticatedcore	1.21.1-1.**.**.**.**	
+	porting_lib_conditions	3.1.0-beta.47+1.21.1	embutido
+	porting_lib_lazy_registration	3.1.0-beta.47+1.21.1	embutido
+	sophisticatedstorage	1.21.1-1.**.**.**.**	
+	sound_physics_remastered	1.21.1-1.5.1	
+	soundsbegone	1.3.5	
+	com_posthog_java_posthog	1.1.0	embutido
+	stackdeobfuscator	1.4.3+08e71cc	
+	net_fabricmc_mapping-io	0.6.1	embutido
+	stackdeobfuscator-common	1.4.3+08e71cc	embutido
+	strawstatues	21.1.0	
+	statuemenus	21.1.0	embutido
+	supermartijn642configlib	1.1.8	
+	supermartijn642corelib	1.1.20	
+	tim_core	1.7.3-fabric-1.31.0	
+	tmcraft	1.4.18+1.7.3	
+	toms_storage	2.3.0	
+	tooltipfix	1.1.1-1.20	
+	trade_cycling	1.21.1-1.0.20	
+	trinkets	3.10.0	
+	trotting_wagons	21.0.2-fabric	
+	vanillabackport	**.**.**.**.2	
+	vanillin	1.1.3+1.21.1	
+	flywheel	1.0.4+1.21.1	embutido
+	villagerconfig	4.5.2	
+	fiber	0.23.0-2	embutido
+	vinery	1.5.3	
+	waystones	21.1.28	
+	wits	1.3.0+1.21-fabric	
+	xaerominimap	25.3.10	
+	xaerolib	1.1.0	embutido
+	xaeroworldmap	1.40.11	
+	yet_another_config_lib_v3	3.8.1+1.21.1-fabric	
+	com_twelvemonkeys_common_common-image	3.12.0	embutido
+	com_twelvemonkeys_common_common-io	3.12.0	embutido
+	com_twelvemonkeys_common_common-lang	3.12.0	embutido
+	com_twelvemonkeys_imageio_imageio-core	3.12.0	embutido
+	com_twelvemonkeys_imageio_imageio-metadata	3.12.0	embutido
+	com_twelvemonkeys_imageio_imageio-webp	3.12.0	embutido
+	org_quiltmc_parsers_gson	0.2.1	embutido
+	org_quiltmc_parsers_json	0.2.1	embutido
+	zamega	1.5.4	
+	zoomify	2.15.1+1.21.1	
+	com_akuleshov7_ktoml-core-jvm	0.7.1	embutido

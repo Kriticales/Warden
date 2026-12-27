@@ -67,7 +67,8 @@ const NOT_MODS: [&str; 10] = [
 static FOUR_NUMBERS: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"));
 
-/// Uma linha maior que isto não é de lista nenhuma.
+/// Uma linha maior que isto não é de lista nenhuma, a não ser a do Fabric Loader até o 0.11, que
+/// traz todos os mods.
 const MAX_LINE: usize = 16 * 1024;
 
 #[derive(Deserialize)]
@@ -97,14 +98,15 @@ struct CachedFile {
 /// O `packwiz.json` que o packwiz-installer grava na pasta do jogo.
 fn manifest(text: &str) -> Option<(ModList, Kept)> {
     let data: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-    let pack_sha256 = data
+    let hash = data
         .pack_file_hash
         .filter(|hash| {
             hash.kind.eq_ignore_ascii_case("sha256")
                 && hash.value.len() == 64
                 && hash.value.bytes().all(|b| b.is_ascii_hexdigit())
         })
-        .map(|hash| hash.value.to_ascii_lowercase());
+        .map(|hash| hash.value);
+    let pack_sha256 = hash.as_deref().map(str::to_ascii_lowercase);
     let mut files = Inventory::default();
     for (path, file) in &data.cached_files {
         if file.only_other_side || (file.is_optional && file.option_value == Some(false)) {
@@ -127,6 +129,10 @@ fn manifest(text: &str) -> Option<(ModList, Kept)> {
         ListOrigin::Installer
     };
     let kept = Kept {
+        hash: hash.and_then(|hash| {
+            let start = text.find(&hash)?;
+            Some(start..start + hash.len())
+        }),
         in_manifest: files.numbers.into_values().flatten().collect(),
         ..Kept::default()
     };
@@ -146,14 +152,17 @@ struct Kept {
     numbers: HashMap<usize, HashSet<String>>,
     /// Os dos arquivos do `packwiz.json`, que pode ser uma linha só.
     in_manifest: HashSet<String>,
+    /// Onde está o hash do `pack.toml` no `packwiz.json`.
+    hash: Option<Range<usize>>,
 }
 
 /// O que a redação de `text` deve deixar: diz, de um trecho que uma regra quer trocar (a linha e
 /// a posição no texto), se ele fica. Uma versão de quatro números (`jei 15.2.0.20`) não é um
-/// endereço na coluna da versão. Fora daí nada muda.
+/// endereço na coluna da versão, e um nome não está dentro de um hash. Fora daí nada muda.
 pub(crate) fn keeps(text: &str) -> impl Fn(usize, Range<usize>, &Placeholder) -> bool {
     let kept = read(text).1;
     move |line, range, placeholder| match placeholder {
+        Placeholder::Secret => false,
         Placeholder::Ip => {
             let number = &text[range];
             kept.in_manifest.contains(number)
@@ -162,7 +171,10 @@ pub(crate) fn keeps(text: &str) -> impl Fn(usize, Range<usize>, &Placeholder) ->
                     .get(&line)
                     .is_some_and(|numbers| numbers.contains(number))
         }
-        _ => false,
+        _ => kept
+            .hash
+            .as_ref()
+            .is_some_and(|hash| hash.start <= range.start && range.end <= hash.end),
     }
 }
 
@@ -513,6 +525,10 @@ fn read(text: &str) -> (ModList, Kept) {
         let line = raw.trim();
         if raw.len() > MAX_LINE {
             section = Section::None;
+            if lists.loading(line) {
+                section = Section::Loading;
+                result.loader.get_or_insert(LogLoader::Fabric);
+            }
             continue;
         }
         let goes_on = match &mut section {
