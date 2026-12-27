@@ -602,7 +602,16 @@ fn ca_t30_04_log_real_redigido_da_a_mesma_lista() {
         let text = log(path);
         let redactor = redactor(&[&text], RedactionProfile::new());
         let safe = redact(&text, &redactor);
-        assert_eq!(extract(&safe).mods, extract(&text).mods, "{path}");
+        let (read, original) = (extract(&safe).mods, extract(&text).mods);
+        assert_eq!(read.len(), original.len(), "{path}");
+        for (read, mut original) in read.into_iter().zip(original) {
+            // A D-02 lê uma versão de quatro números como endereço (`coretweaks-<ip>-GTNH.jar`);
+            // o marcador vale como pedaço escondido (ADR-0310).
+            if read.filename.as_ref().is_some_and(|f| f.contains("<ip>")) {
+                original.filename.clone_from(&read.filename);
+            }
+            assert_eq!(read, original, "{path}");
+        }
         assert_eq!(safe.lines().count(), text.lines().count(), "{path}");
         for name in ["JogadorX", "JogadorY", "Aternos"] {
             assert!(!safe.contains(name), "{path}: {name}");
