@@ -8,6 +8,7 @@ use warden_jarmeta::index::{JarIndex, JarIndexCache, sha256_hex};
 use warden_packwiz::{HashFormat, Metafile, PackIndex, PackManifest, check_relative_path};
 use warden_versioning::{PackRepo, SavedVersion, Snapshot};
 
+use super::compare::{file_matches, plain_file};
 use super::{LIMIT, ListedMod, ModList, is_hidden, may_be};
 use crate::LogLoader;
 
@@ -74,15 +75,20 @@ pub struct Embedded {
 }
 
 impl Embedded {
+    /// O mod da lista é um destes. Quando a lista diz o arquivo, só ele decide: um jar solto na
+    /// pasta com o id de um embutido é um mod a mais, e a cópia duplicada costuma ser a causa.
     pub(super) fn has(&self, listed: &ListedMod) -> bool {
-        listed
-            .filename
-            .as_ref()
-            .is_some_and(|file| self.files.contains(&file.to_lowercase()))
-            || listed.id.as_ref().is_some_and(|id| {
-                self.ids.contains(id)
-                    || (is_hidden(id) && self.ids.iter().any(|known| may_be(id, known, false)))
-            })
+        if let Some(file) = &listed.filename {
+            let file = plain_file(file);
+            return self
+                .files
+                .iter()
+                .any(|known| file_matches(&file, &plain_file(known)).is_some());
+        }
+        listed.id.as_ref().is_some_and(|id| {
+            self.ids.contains(id)
+                || (is_hidden(id) && self.ids.iter().any(|known| may_be(id, known, false)))
+        })
     }
 }
 

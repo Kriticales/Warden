@@ -234,7 +234,7 @@ pub fn compare(list: &ModList, history: &History) -> Verdict {
 }
 
 /// O que se achou de um mod do jogador na versão.
-enum Found {
+pub(super) enum Found {
     Same,
     Hidden,
     Other { player: String, pack: String },
@@ -344,7 +344,7 @@ fn record(result: &mut Comparison, saved: &SavedMod, found: Found) {
 }
 
 /// O nome de arquivo sem as diferenças que um download pelo navegador faz.
-fn plain_file(name: &str) -> String {
+pub(super) fn plain_file(name: &str) -> String {
     name.to_lowercase()
         .replace("%2b", "+")
         .replace("%20", "+")
@@ -370,7 +370,7 @@ fn by_part_of_file(player: &Player<'_>, _: &SavedMod, file: &str) -> Option<Foun
 
 /// O nome de arquivo do log é este, inteiro, cortado pela coluna do Forge ou com um pedaço
 /// escondido. Os dois já passaram por [`plain_file`].
-fn file_matches(seen: &str, file: &str) -> Option<Found> {
+pub(super) fn file_matches(seen: &str, file: &str) -> Option<Found> {
     let cut = !is_whole(seen);
     if !is_hidden(seen) {
         return (seen == file || (cut && file.starts_with(seen))).then_some(Found::Same);

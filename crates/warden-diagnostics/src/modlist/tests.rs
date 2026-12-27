@@ -543,3 +543,29 @@ fn nome_do_jogador_dentro_do_arquivo_de_um_mod() {
     assert_eq!(comparison.changed.len(), 1);
     assert!(comparison.extra.is_empty() && comparison.missing.is_empty());
 }
+
+/// Revisão, achado 4: o jar solto do jogador é a mais, mesmo com o id embutido num mod do pack.
+#[test]
+fn jar_solto_com_id_embutido_e_a_mais() {
+    let create = "create-1.20.1-6.0.8.jar";
+    let inner = "flywheel-forge-1.20.1-com-um-nome-comprido-de-verdade-1.0.7.jar";
+    let mut version = candidate("1.0.0", vec![saved(create, &[("create", "6.0.8")])]);
+    version.embedded.files.insert(inner.to_owned());
+    version.embedded.ids.insert("flywheel".to_owned());
+    let versions = history(vec![version]);
+    let with = |file: &str| {
+        let list = extract(&format!(
+            "{TABLE}{}{}{END}",
+            row(create, "create", "6.0.8"),
+            row(file, "flywheel", "0.6.11"),
+        ));
+        compare(&list, &versions)
+    };
+    // O embutido, com o nome que o Forge corta em 50 letras.
+    assert!(matches!(with(inner), Verdict::Identified { .. }));
+    let Verdict::Near { comparison } = with("flywheel-forge-0.6.11.jar") else {
+        panic!("{:?}", with("flywheel-forge-0.6.11.jar"));
+    };
+    assert_eq!(comparison.extra.len(), 1);
+    assert_eq!(comparison.extra[0].label(), "flywheel");
+}
