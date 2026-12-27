@@ -127,7 +127,7 @@ Executáveis publicados por cada projeto no GitHub, com o endereço e o SHA-256 
 | `jsdom` | 30.1.1 | MIT | DOM nos testes. |
 | `@types/node` | 24.19.1 | MIT | Tipos do Node 24 (arquivos de configuração). |
 | `@types/react`, `@types/react-dom` | 19.3.0 | MIT | Tipos do React. |
-| `@radix-ui/react-dropdown-menu` | 2.1.17 | MIT | Menu ⋯ dos packs (shadcn `DropdownMenu`; HANDOFF §3). |
+| `@radix-ui/react-dropdown-menu` | 2.1.24 | MIT | Menu ⋯ dos packs e "Pôr no grupo" (shadcn `DropdownMenu`; HANDOFF §3). A versão usa as mesmas camadas de foco do `react-dialog` 1.1.23: um menu dentro de um painel precisa disso. |
 | `@codemirror/state`, `@codemirror/view`, `@codemirror/commands`, `@codemirror/language`, `@codemirror/search` | 6.7.6, 6.43.13, 6.11.1, 6.12.4, 6.7.2 | MIT | Editor de texto das configs (C-01/C-02): estado, vista, atalhos, realce e busca. Registradas na A-02, que passou a conferir as dependências diretas contra este arquivo. |
 | `@codemirror/lang-javascript`, `@codemirror/lang-json`, `@codemirror/lang-yaml`, `@codemirror/legacy-modes` | 6.2.5, 6.0.2, 6.1.3, 6.5.4 | MIT | Linguagens do editor de configs: JSON, YAML, JavaScript e TypeScript; TOML e `.properties` pelos modos antigos. |
 | `@lezer/highlight` | 1.2.5 | MIT | Etiquetas de realce do editor de configs, com as cores do tema. |
