@@ -123,31 +123,38 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
   Os únicos comentários do dono, todos resolvidos, estão salvos em `mudanca-superset/pacote/paginas/`.
 
-## 8. Onde paramos (26/12/2026)
+## 8. Onde paramos (27/12/2026)
 
 **Publicado**, na página Releases do GitHub:
 
 - 1.0.0 e 1.0.1 (19/10/2026), 1.1.0 (25/10/2026) e 1.1.1 (23/12/2026, commit `d451c6d8`). A v1 (marcos M1 a M5) está pronta; a 1.1 é o lote do relatório de bugs nº 1 (ADR-0071).
 - **1.1.2** (25/12/2026, commit `1fad1163`): conserto, com os primeiros 110 pacotes da revisão completa (`docs/versoes/1.1.2.md`).
 - **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com mais 73 pacotes da revisão, entre eles os 8 pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
+- **1.1.4** (27/12/2026, o commit `chore: versão 1.1.4`, na `main`, com a tag `v1.1.4`): conserto, com mais 32 pacotes da revisão, entre eles os 14 de gravidade alta que se conheciam, um deles só em parte (`docs/versoes/1.1.4.md`).
 
-**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.3. Ela leu o código inteiro, consertou os 2 defeitos críticos e os 34 altos da primeira leitura e boa parte dos médios e leves: entraram 183 dos 196 pacotes de conserto, e 13 ficaram de fora. **Três deles estão prontos e revisados, em branches no GitHub**, faltando juntar à `main` com a CI verde (§4.1 a §4.3 do registro). O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
+**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, entraram 215 dos 289 pacotes. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
-**Parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que vai passá-la a outro agente depois da revisão. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 700 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
+**Consertos que faltam:** 74 pacotes, nenhum de gravidade alta (31 médios e 43 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). O dono decidiu em 26/12 fazê-los depois, junto com a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
+
+**Parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que ele mesmo vai iniciá-la depois da 1.1.4, com outro agente. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 800 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
+
+Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não mexer nas branches `fix/rev12-*` e `ci/rev12-*`; numerar as ADRs novas a partir de 0300 (as da revisão vão de 0078 a 0202, com lacunas); e deixar a W-03, a W-07 e a W-11 para depois dos consertos que faltam, porque mexem nas mesmas áreas.
 
 **Guardado para a 1.2:** a `git2` 0.22 (libgit2 2.0), com os testes de compatibilidade com packs da 1.1.0, na branch `chore/git2-0-22-na-1.2` (desfaz o commit `dfde2cf3`, que a tinha tirado da 1.1.1, e retira a exceção RUSTSEC-2026-0706 do `deny.toml`). Falta a CI verde.
 
-**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; juntar no `main`; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release** (`gh workflow run release.yml --ref main -f ref=<sha do commit da versão>`), que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo, salvo o acerto das notas descrito abaixo. A Release usa o instalador que a CI testou (ADR-0077).
+**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; CI completa (Linux e Windows) verde no commit exato; avançar a `main` direto até ele, num envio só; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release** (`gh workflow run release.yml --ref main -f ref=<sha do commit da versão>`), que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo, salvo o acerto das notas descrito abaixo. A Release usa o instalador que a CI testou (ADR-0077).
 
-O que se aprendeu na 1.1.2 e na 1.1.3:
+O que se aprendeu da 1.1.2 à 1.1.4:
 
 - **Notas:** o `release.yml` lê as notas da ponta da `main` e a versão, a CI e o instalador do `ref`. Dá para acertar frases com um commit só de documentação por cima do commit da versão, sem refazer a CI dele.
 - **Confira as notas duas vezes contra o código, com agentes diferentes.** Na 1.1.2, a segunda conferência derrubou 11 frases que a primeira deixou passar, 4 delas capazes de enganar quem usa.
-- **Tempos da 1.1.2:** a CI do commit da versão, 90 minutos (por causa do Windows); os Testes longos completos, perto de 55; a Release, 2.
+- **Sem pedido de mudança (PR):** desde 26/12/2026, por ordem do dono, trabalho pronto e conferido vai direto à `main`. Continua obrigatório: CI completa verde no commit exato, zero chaves reais no diff e só avanço direto, nunca à força.
+- **Tempos:** numa branch, perto de 15 minutos com o cache quente. O job do Windows, de 31 a 40 minutos com o cache da `main` e 54 sem cache; uma repetição na `main` levou 66 (medidas de 26 e 27/12). Os Testes longos completos, perto de 55 (na 1.1.2); a Release, 2. Os da 1.1.4 se veem no GitHub.
 - **Testes longos** usam as chaves reais do dono guardadas no GitHub (ADR-0075): uma vez por versão, e conte a ele.
-- **Windows na CI:** na `main` roda sempre; em push de outra branch, só com `[ci windows]` na mensagem do último commit.
+- **Windows na CI:** na `main` roda sempre; em push de outra branch, só com `[ci windows]` na mensagem do último commit. Código só de um sistema (`cfg(windows)`, `cfg(unix)`, `target_os`) precisa dela **antes** de entrar. O job roda todas as etapas mesmo quando uma falha: veja "=== Resumo do check" no fim do log.
 - **Falha à toa:** veja se é um teste instável conhecido (§6 do registro da revisão) e repita só o job (`gh run rerun --job <id>`).
 - **O repositório é público:** antes de qualquer envio, procure as chaves reais no diff e confirme zero ocorrências.
+- **Diga o tamanho ao dono antes de começar:** o total de consertos, a gravidade e onde dá para cortar. Em 26/12 ele pensava em 13 consertos, e o plano já passava de 90.
 
 **Se uma etapa cair com "The hosted runner lost communication with the server"** (aconteceu na Release da 1.1.1, aos 97 minutos): foi a máquina do GitHub, e o registro dela se perde. Confira que a tag não foi criada e repita só o que falhou (`gh run rerun <id> --failed`). Se cair duas vezes seguidas, investigue memória e disco.
 
@@ -156,13 +163,19 @@ O que se aprendeu na 1.1.2 e na 1.1.3:
    - Windows Defender como opção ligada e VirusTotal como opção desligada, consultando só o hash, com a chave grátis do dono (recomendação do orquestrador; a D5 descartou os dois por um motivo impreciso);
    - lista de sinais de malware junto com cada versão do app (recomendado, vale até ele decidir) ou baixada com assinatura (ADR-0041).
 2. **Antivírus:** excluir as pastas `target` da verificação, só se a compilação ficar lenta (QUALITY §13.4).
-3. **Conferência automática do GitHub mais rápida:** oito pedidos de mudança abertos (#2 a #9), um ganho em cada. **Ele mesmo olha e junta; nenhum agente junta.** Ordem sugerida: #5, #6, #9, #7, #3, #2, #4, #8. Foram feitos antes da 1.1.3 e podem precisar de atualização (§7 do registro da revisão).
-4. **Três perguntas de 26/12 sem resposta.** Valem os padrões, já ditos a ele:
+3. **Seis perguntas sem resposta**, com as opções, no fim do `README.md` de `docs/revisoes/2026-12-pendentes/` ("Perguntas que esperam o dono"). Até ele responder, nada disso muda no app:
+   - "Ignorar todos" na Saúde do pack;
+   - o aviso amarelo no topo do pack quando só sobram mundos e capturas de tela;
+   - atalho no lugar da pasta `mods` ou `config` no Limpar;
+   - as branches de trabalho que sobraram no GitHub;
+   - o que o **Apagar pack** faz onde a Lixeira pode não receber a pasta (perguntado cinco vezes; a 1.1.4 acertou só o texto; §4.3 do registro, item 1);
+   - com KubeJS 7 e o jogo e o servidor local abertos, recarregar os scripts pelo console do servidor (muda a SPEC e a ARCHITECTURE).
+4. **Três perguntas mais antigas sem resposta.** Valem os padrões, já ditos a ele:
    - desenho novo para Problemas e Histórico: não;
    - nome da tela que a entrada **Loja de mods** abre: continua "Adicionar ao pack";
    - o que o **Ignorar** do cartão Saúde cobre: avisos e "sem versão nova"; não cobre erros nem o resultado de testes e travamentos.
-5. **Telas no Windows:** ninguém as conferiu uma por uma. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
-6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*` (mais de cem). Ele autorizou apagar só as temporárias já juntadas; as demais precisam do sim dele. As `ci/win-*` são dos pedidos do item 3: não apague. Também não apague, até juntar, as três com conserto pronto: `fix/rev12-p-instance-copia-e-cache-r3`, `fix/rev12-p-export-copia-e-indice-r3` e `fix/rev12-p-ia-ids-sem-nomes`.
+5. **Telas no Windows:** ninguém as conferiu uma por uma, nem usou o app com o jogo de verdade para conferir a 1.1.4. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
+6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*`. Ele autorizou apagar só as temporárias já juntadas, o que o orquestrador da revisão faz depois de publicar a 1.1.4. As demais precisam do sim dele. Veja o que sobrou com `git ls-remote --heads origin`.
 
 **Histórico de tarefas:**
 
@@ -199,7 +212,7 @@ As tarefas seguintes estão no ROADMAP e no `git log`. O histórico até a onda 
   - Não roda Windows (sem `/dev/kvm`): o que é exclusivo dele fica no PC ou no GitHub.
   - Os testes da interface (Vitest) podem estourar as esperas lá, porque os núcleos são lentos: rode-os sozinhos, pela fila, e use a CI do GitHub como prova.
   - A revisão de dezembro de 2026 rodou inteira nela, com o orquestrador lá: repositório em `/home/thomas/Warden`, um worktree por frente em `/home/thomas/warden-wt/` e registros em `~/warden-logs/revisao-2026-12-24/` (caderno, achados, ondas, relatório de cada pacote, capturas e ferramentas; não estão no repositório). O checkout em `~/projects` não foi tocado.
-  - Nessa revisão, até 11 frentes dividiram os 6 núcleos: os comandos pesados (cargo, vitest, tsc, eslint) passaram por uma fila, um por vez, e o E2E local também (a porta 4444 é fixa). A prova de cada pacote foi a CI do GitHub. Cada worktree junta de 10 a 20 GB em `target`, num disco de 193 GB: foi preciso limpar sobras de compilação várias vezes por dia.
+  - Nessa revisão, até 11 frentes dividiram os 6 núcleos: os comandos pesados (cargo, vitest, tsc, eslint) passaram por uma fila, um por vez, e o E2E local também (a porta 4444 é fixa). A prova de cada pacote foi a CI do GitHub. Cada worktree junta de 10 a 20 GB em `target`, num disco de 193 GB: foi preciso limpar sobras de compilação várias vezes por dia. Com todas compilando, o espaço livre caía de 6 a 12 GB por hora; um vigia apagava as sobras da compilação incremental quando restavam menos de 35 GB. Depois da 1.1.3, a revisão usou a VPS do mesmo jeito.
   - Runner do GitHub (ADR-0076): **desconectado** enquanto o repositório for público; o programa continua em `~/actions-runner`. Só registre de novo com o repositório privado.
 - **GitHub:** repositório **público** desde a noite de 22/12/2026, por decisão do dono: máquinas de Linux com 4 núcleos e sem gastar a cota. Nunca ligue uma máquina própria a ele assim: qualquer pessoa poderia rodar código nela. O Noturno antigo está desligado e o cache do job com chaves foi apagado.
 - **Pacote da mudança:** `mudanca-superset/`, fora do git, não pode ir para commit. Contém:
