@@ -5,7 +5,8 @@
  * - Abrir o pack (com o cache): de clicar no nome em Meus packs até a lista de Mods na tela,
  *   com a página recarregada a cada medida (nada da abertura anterior na memória da
  *   interface); meta < 1 s.
- * - CA-T06-05: rolar a lista de 500 itens, medindo o ritmo de quadros contra o do WebView parado
+ * - CA-T06-05: rolar a lista de 500 itens, todos com nota e grupo (CA-T31-06), medindo o ritmo
+ *   de quadros contra o do WebView parado
  *   (60 por segundo na máquina de referência, que a CI não tem). No Windows da CI (sem GPU) o
  *   teste confere pelo menos 30 por segundo, na mediana de 3 rolagens; no Linux (WebKitGTK no
  *   Xvfb, tudo pintado na CPU), só a rolagem e a lista. Os números vão para o log.
@@ -378,6 +379,9 @@ describe('Desempenho com o pack grande (A-04; SPEC §8)', () => {
       `A-04 E2E | importar o pack grande (git do zero) | ${String(Date.now() - started)} ms\n`,
     );
     await expectRowName('tr.modrow', 'Item de Bancada mods 000');
+    // A lista medida é a mais cheia: cada linha mostra a nota e o grupo (CA-T31-06).
+    await expect($('tr.modrow .modrow__note')).toBeExisting();
+    await expect($('tr.modrow .modrow__groups')).toBeExisting();
   });
 
   it('abrir o pack de 300 mods com o cache (mediana de 5; meta de 1 s, com a folga do debug)', async () => {

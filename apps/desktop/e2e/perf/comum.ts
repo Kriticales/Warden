@@ -46,6 +46,8 @@ export interface PackOptions {
   resourcePacks: number;
   shaders: number;
   configs: number;
+  /** Uma nota e um grupo em cada item (`.warden/mods.toml`; CA-T31-06). */
+  notes?: boolean;
 }
 
 /** O pack das metas da SPEC §8 (300 mods, 500 configs) com 500 itens na lista (CA-T06-05). */
@@ -55,7 +57,35 @@ export const BIG_PACK: PackOptions = {
   resourcePacks: 150,
   shaders: 50,
   configs: 500,
+  notes: true,
 };
+
+/** Os grupos das notas geradas, um por item, em rodízio. */
+const NOTE_GROUPS = [
+  ['01JG000000000000000000000A', 'Desempenho'],
+  ['01JG000000000000000000000B', 'Geração de mundo'],
+  ['01JG000000000000000000000C', 'Qualidade de vida'],
+] as const;
+
+/** `.warden/mods.toml` (fora do índice) com nota e grupo para cada item, ligados pelo caminho. */
+function writeNotes(dir: string, items: { path: string; project: string }[]): void {
+  const lines = ['schemaVersion = 1'];
+  for (const [id, name] of NOTE_GROUPS) {
+    lines.push('', '[[groups]]', `id = "${id}"`, `name = "${name}"`);
+  }
+  items.forEach(({ path, project }, n) => {
+    const [id] = NOTE_GROUPS[n % NOTE_GROUPS.length] ?? NOTE_GROUPS[0];
+    lines.push(
+      '',
+      `[items.${JSON.stringify(path)}]`,
+      `project = "modrinth:${project}"`,
+      `note = "Nota de bancada número ${String(n)}: por que este item está no pack"`,
+      `groups = ["${id}"]`,
+    );
+  });
+  mkdirSync(join(dir, '.warden'), { recursive: true });
+  writeFileSync(join(dir, '.warden', 'mods.toml'), `${lines.join('\n')}\n`);
+}
 
 function sha256(data: string | Buffer): string {
   return createHash('sha256').update(data).digest('hex');
@@ -119,12 +149,15 @@ export function writePack(dir: string, options: PackOptions): string[] {
     ['resourcepacks', options.resourcePacks, 'zip'],
     ['shaderpacks', options.shaders, 'zip'],
   ] as const;
+  const items: { path: string; project: string }[] = [];
   for (const [folder, count, extension] of groups) {
     for (let n = 0; n < count; n += 1) {
       const { path, text } = metafile(folder, n, extension);
       write(path, text, true);
+      items.push({ path, project: perfProjectId(folder, n) });
     }
   }
+  if (options.notes) writeNotes(dir, items);
   const samples = corpus();
   const configs: string[] = [];
   for (let position = 0; position < options.configs; position += 1) {
