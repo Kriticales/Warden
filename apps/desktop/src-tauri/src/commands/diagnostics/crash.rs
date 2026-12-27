@@ -14,13 +14,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use warden_core::{AppPaths, PackId};
 use warden_diagnostics::postcrash::{AnalysisContext, SessionFiles, SessionOutcome};
-use warden_diagnostics::pretest::{attribute_mixin_owners, build_index};
+use warden_diagnostics::pretest::{attribute_mixin_owners, build_index, redirect_to_forgified};
 use warden_diagnostics::{LogLoader, SourceKind};
 use warden_instance::InstanceDirs;
 use warden_jarmeta::Loader;
 use warden_launcher::session::{SessionDir, SessionRecord, list_sessions};
 
-use super::input::{index_input, read_snapshot};
+use super::input::{checked, index_input, read_snapshot, store_of};
 use super::report::{ItemNames, ReportFinding, report_finding};
 use crate::error::AppError;
 use crate::operations::OperationHandle;
@@ -118,6 +118,12 @@ async fn analyze(
         froze: false,
     };
     let index = index_input(&snapshot);
+    let projects: Vec<_> = snapshot
+        .items
+        .iter()
+        .filter(|item| checked(item))
+        .filter_map(|item| Some((store_of(item)?, item.project_id.clone()?)))
+        .collect();
     let (analysis, mod_paths) = tokio::task::spawn_blocking(move || {
         let mut analysis =
             warden_diagnostics::analyze_session(&files, &context, Some(&outcome))
@@ -126,6 +132,11 @@ async fn analyze(
         if let Some(input) = index {
             let pass = build_index(&input, &jars_dir, &cache_dir);
             attribute_mixin_owners(&mut analysis, &pass.index);
+            redirect_to_forgified(
+                &mut analysis,
+                &pass.index,
+                projects.iter().map(|(source, id)| (*source, id.as_str())),
+            );
             for (item, jar) in pass.index.items() {
                 for indexed in &jar.jars {
                     for module in &indexed.mods {

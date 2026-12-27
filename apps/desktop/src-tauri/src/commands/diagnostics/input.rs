@@ -262,7 +262,7 @@ fn java_loader(loader: Loader) -> LoaderKind {
 }
 
 /// Itens que entram no diagnóstico: mods, resource packs e shaders com o arquivo legível.
-fn checked(item: &InventoryItem) -> bool {
+pub(super) fn checked(item: &InventoryItem) -> bool {
     item.state == ItemState::Ok
         && matches!(
             item.kind,
@@ -534,7 +534,7 @@ impl StoreData {
 }
 
 /// A loja de um item, se ele vem de uma.
-fn store_of(item: &InventoryItem) -> Option<Source> {
+pub(super) fn store_of(item: &InventoryItem) -> Option<Source> {
     match item.source {
         ItemSource::Modrinth => Some(Source::Modrinth),
         ItemSource::Curseforge => Some(Source::CurseForge),

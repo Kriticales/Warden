@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use warden_jarmeta::index::PackIndex;
 use warden_jarmeta::{
     Dependency, DependencyKind, DescriptorKind, Environment, Loader, LoaderTolerance, MavenFlavor,
     ModMetadata, Side as JarSide, VersionRange,
@@ -14,6 +15,7 @@ use crate::graph::{
     walk_kept,
 };
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
+use crate::postcrash::Analysis;
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
 use crate::pretest::{ApiRelationKind, Input, PackItem, Pass, ReleaseChannel};
@@ -995,13 +997,14 @@ fn inspect_mod(input: &Input, m: &SeenMod<'_>, ids: &Owners<'_>, out: &mut Vec<F
             DependencyKind::Required if owners.is_empty() => out.push(
                 single("E_MISSING_DEP", Severity::Error, m.item, evidence).with_fix(
                     SuggestedFix::AddDependency {
-                        mod_id: if runs_through_connector(input.pack.loader, meta)
-                            && connector_key(&dep.id) == FABRIC_API
-                        {
-                            FORGIFIED_SLUG.to_owned()
-                        } else {
-                            dep.id.clone()
-                        },
+                        // Um mod Fabric passa pelo Connector; e com ele no pack, a original não
+                        // atende nem o mod do loader.
+                        mod_id: forgified_instead_of(&dep.id)
+                            .filter(|_| {
+                                runs_through_connector(input.pack.loader, meta)
+                                    || has_connector(input)
+                            })
+                            .map_or_else(|| dep.id.clone(), str::to_owned),
                         version_range: Some(format!("{:?}", dep.range)),
                     },
                 ),
@@ -1155,7 +1158,7 @@ const CONNECTOR_PROJECTS: &[(crate::Source, &str)] = &[
 /// publicados, o mod do Connector vem embutido).
 fn has_connector(input: &Input) -> bool {
     let loader = input.pack.loader;
-    if !matches!(loader, Loader::Forge | Loader::NeoForge) {
+    if !takes_connector(loader) {
         return false;
     }
     input.items.iter().any(|item| {
@@ -1169,6 +1172,47 @@ fn has_connector(input: &Input) -> bool {
         };
         is_project(item, CONNECTOR_PROJECTS) || by_jar()
     })
+}
+
+/// Os loaders em que o Sinytra Connector existe.
+fn takes_connector(loader: Loader) -> bool {
+    matches!(loader, Loader::Forge | Loader::NeoForge)
+}
+
+/// Com o Sinytra Connector, o que atende `dependency` quando ela é a Fabric API, que o Connector
+/// não carrega: o endereço da Forgified. `None`: a dependência fica como está.
+fn forgified_instead_of(dependency: &str) -> Option<&'static str> {
+    (connector_key(dependency) == FABRIC_API).then_some(FORGIFIED_SLUG)
+}
+
+/// A mesma regra depois de um travamento: o padrão do log traz o id que o jogo disse
+/// (`fabric_api`), que levaria à original. Com o Connector no pack, reconhecido pelo projeto na
+/// loja (`projects`, os dos itens do pack) ou pelo mod de um jar de `index`, as correções
+/// "Adicionar dependência" passam à Forgified.
+pub fn redirect_to_forgified<'a>(
+    analysis: &mut Analysis,
+    index: &PackIndex,
+    projects: impl IntoIterator<Item = (crate::Source, &'a str)>,
+) {
+    let Some(loader) = index.loader().filter(|loader| takes_connector(*loader)) else {
+        return;
+    };
+    let by_jar = || {
+        index.items().iter().any(|(_, jar)| {
+            jar.jars.iter().flat_map(|jar| &jar.mods).any(|module| {
+                module.loaders.contains(&loader) && CONNECTOR_IDS.contains(&module.id.as_str())
+            })
+        })
+    };
+    let by_store = projects
+        .into_iter()
+        .any(|(source, project)| in_projects(source, project, CONNECTOR_PROJECTS));
+    if !by_store && !by_jar() {
+        return;
+    }
+    for entry in &mut analysis.findings {
+        entry.finding.redirect_dependencies(forgified_instead_of);
+    }
 }
 
 /// O projeto da Fabric API original em cada loja.
