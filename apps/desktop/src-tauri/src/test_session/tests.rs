@@ -2219,6 +2219,58 @@ async fn ca_t11_04_perfil_escolhido_vale_no_teste_e_o_pack_nao_muda() {
     assert_eq!(folder_hash(&root), before, "o pack não pode mudar");
 }
 
+/// CA-T33-01 pelo app inteiro: a linha do histórico leva o nome do perfil do teste e o tempo
+/// por tick do perfil do spark salvo com o jogo aberto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ca_t33_01_a_linha_leva_o_nome_do_perfil_e_o_tick_do_spark() {
+    const SPARK: &[u8] = include_bytes!(
+        "../../../../../crates/warden-perf/tests/spark/forge-1.20.1-servidor.sparkprofile"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let Some(state) = fake_state(dir.path()) else {
+        return;
+    };
+    let root = dir.path().join("pack");
+    write_pack(&root, &[], "marcadores 300");
+    let pack = register(&state, &root);
+    let profile = crate::test_profiles::create_profile(
+        &state,
+        pack,
+        "PC fraco",
+        crate::test_profiles::ProfileFields::default(),
+    )
+    .unwrap();
+    crate::test_profiles::select_profile(&state, pack, &profile.id).unwrap();
+
+    let (task, seen) = spawn_test(&state, pack, TestRequest::default());
+    wait_loaded_and_measured(&seen).await;
+    // Como o `/spark profiler stop --save-to-file` durante o jogo.
+    let spark = InstanceDirs::for_pack(&state.paths, pack)
+        .game_dir
+        .join("config/spark");
+    std::fs::create_dir_all(&spark).unwrap();
+    std::fs::write(spark.join("perfil.sparkprofile"), SPARK).unwrap();
+    state.tests.stop(pack).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("o teste não terminou")
+        .unwrap()
+        .unwrap();
+
+    let history = std::fs::read_to_string(state.paths.perf_file(pack)).unwrap();
+    let line: serde_json::Value = serde_json::from_str(history.trim()).unwrap();
+    assert_eq!(line["perfil"]["id"], profile.id.as_str());
+    assert_eq!(line["perfil"]["nome"], "PC fraco");
+    assert!(line["perfil"]["assinatura"].is_string(), "{line}");
+    let ticks =
+        warden_perf::spark::summarize(warden_perf::spark::SparkKind::Profile, SPARK, &|_| None)
+            .unwrap()
+            .ticks
+            .expect("o perfil de exemplo tem ticks");
+    assert_eq!(line["tick_medio_ms"].as_f64(), Some(ticks.mspt_median));
+    assert_eq!(line["tick_p95_ms"].as_f64(), ticks.mspt_p95);
+}
+
 /// CA-T11-05 pelo app inteiro (pack 1.20.1): com "Entrar direto no mundo de teste", o jogo
 /// recebe `--quickPlaySingleplayer` com a pasta do mundo jogado por último; sem mundo ainda, o
 /// teste abre no menu e avisa.
