@@ -7,9 +7,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { PerfHistory } from '../../../lib/ipc/bindings';
+import type { PerfHistory, TestRequest, TestSessionSummary } from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
-import type { Handler } from '../../../test/backend';
+import { deferred, type Handler } from '../../../test/backend';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeSession, makeSessionView } from '../../test/test.fixtures';
@@ -218,6 +218,64 @@ describe('Desempenho entre versões (T33)', () => {
   });
 });
 
+describe('"Testar" usa o perfil da tela, não o ativo (T33)', () => {
+  const START = { test_start: () => deferred<TestSessionSummary>().promise };
+  const chosen = { profile: 'fraco', replaceInstanceChanges: false };
+
+  /** A página com o "PC fraco" escolhido (o ativo é o Padrão). */
+  async function choose(weak: PerfHistory) {
+    const env = await openPage(makePerfHistory(), {
+      ...START,
+      perf_history: (args) => (args.profile === 'fraco' ? weak : makePerfHistory()),
+    });
+    await userEvent.setup().selectOptions(screen.getByLabelText('Perfil do teste'), 'fraco');
+    return env;
+  }
+
+  it('"Testar", com poucos testes', async () => {
+    const weak = makePerfHistory({ profile: 'fraco', profileName: 'PC fraco' });
+    weak.versions[3] = makePoint('1.4.2', 140_000, 1, 98_000, {
+      comparison: makeComparison({ version: '1.4.0', few: true, heavier: null, percent: null }),
+    });
+    const { backend } = await choose(weak);
+    await screen.findByText('Poucos testes para comparar. Teste de novo para confirmar.');
+    // O "Testar" da página, não o do cabeçalho do pack.
+    const page = within(screen.getByRole('main'));
+    await userEvent.setup().click(page.getByRole('button', { name: 'Testar' }));
+    expect(backend.callsOf('test_start')[0]?.args.request).toEqual({
+      ...chosen,
+      mode: 'normal',
+    } satisfies TestRequest);
+  });
+
+  it('"Testar com perfil de desempenho", na versão mais pesada', async () => {
+    const { backend } = await choose(makeHeavierHistory({ profile: 'fraco' }));
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Testar com perfil de desempenho' }));
+    expect(backend.callsOf('test_start')[0]?.args.request).toEqual({
+      ...chosen,
+      mode: 'performance',
+    } satisfies TestRequest);
+  });
+
+  it('sem testes comparáveis, com o perfil escolhido', async () => {
+    const weak = makePerfHistory({
+      profile: 'fraco',
+      versions: [makePoint('1.4.2', null, 0)],
+    });
+    const { backend } = await choose(weak);
+    await screen.findByRole('heading', { name: 'Ainda não há testes comparáveis' });
+    // O "Testar" da página, não o do cabeçalho do pack.
+    const page = within(screen.getByRole('main'));
+    await userEvent.setup().click(page.getByRole('button', { name: 'Testar' }));
+    expect(backend.callsOf('test_start')[0]?.args.request).toEqual({
+      ...chosen,
+      mode: 'normal',
+    } satisfies TestRequest);
+  });
+});
+
 describe('Bloco do Histórico (T17 e T33)', () => {
   async function openHistory(report: PerfHistory) {
     const env = setup(report);
@@ -246,7 +304,7 @@ describe('Bloco do Histórico (T17 e T33)', () => {
 });
 
 describe('Aviso no resultado do teste (T13 e T33)', () => {
-  async function openResult(report: PerfHistory) {
+  async function openResult(report: PerfHistory, handlers: Record<string, Handler> = {}) {
     const session = makeSession({
       perf: {
         peakRssMb: 5000,
@@ -260,9 +318,11 @@ describe('Aviso no resultado do teste (T13 e T33)', () => {
     const env = setup(report, {
       test_sessions_list: () => [session],
       test_session_get: () => makeSessionView(session),
+      ...handlers,
     });
     renderApp(`${env.url}/teste`);
     await screen.findByRole('heading', { level: 1, name: /O jogo fechou/ }, { timeout: 10_000 });
+    return env;
   }
 
   it('"Esta versão está mais pesada", com os números e os dois botões', async () => {
@@ -271,6 +331,20 @@ describe('Aviso no resultado do teste (T13 e T33)', () => {
     expect(screen.getByText(/^Abre em 2 min 6 s, 21% mais lenta que a 1\.4\.2/)).toBeDefined();
     expect(screen.getByRole('link', { name: 'Ver desempenho entre versões' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Testar com perfil de desempenho' })).toBeDefined();
+  });
+
+  it('o teste com perfil de desempenho usa o perfil daquele resultado', async () => {
+    const { backend } = await openResult(makeHeavierHistory({ profile: 'fraco' }), {
+      test_start: () => deferred<TestSessionSummary>().promise,
+    });
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Testar com perfil de desempenho' }));
+    expect(backend.callsOf('test_start')[0]?.args.request).toEqual({
+      mode: 'performance',
+      profile: 'fraco',
+      replaceInstanceChanges: false,
+    } satisfies TestRequest);
   });
 
   it('sem o teste numa versão mais pesada, não aparece', async () => {

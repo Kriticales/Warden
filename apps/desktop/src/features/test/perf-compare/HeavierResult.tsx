@@ -54,7 +54,8 @@ export function HeavierResult({ packId, session }: ResultBlockProps) {
             variant="ghost"
             icon={Gauge}
             onClick={() => {
-              startTest(PERF_REQUEST);
+              // O perfil daquele teste, mesmo que o ativo já seja outro.
+              startTest({ ...PERF_REQUEST, profile: report.profile });
             }}
           >
             {t('testarPerfil')}

@@ -16,7 +16,13 @@ import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { Segmented } from '../../../components/ui/segmented';
-import type { Metric, PackId, PerfHistory, TestProfile } from '../../../lib/ipc/bindings';
+import type {
+  Metric,
+  PackId,
+  PerfHistory,
+  TestProfile,
+  TestRequest,
+} from '../../../lib/ipc/bindings';
 import { PERF_REQUEST } from '../../test/perf-report/api';
 import { useTestProfiles } from '../../test/profiles/api';
 import { profileName, profileSummary } from '../../test/profiles/text';
@@ -166,6 +172,10 @@ function Report({
   const latest = latestTested(report);
   const tested = report.versions.filter((point) => point.loadTime.tests > 0);
   const profile = storedProfileName(profiles, selected, report.profileName ?? '');
+  // O teste começa com o perfil escolhido aqui, não com o ativo.
+  const startWith = (request: TestRequest) => {
+    startTest({ ...request, profile: selected });
+  };
 
   if (!latest && !report.now) {
     if (!report.profileTested && report.excluded.profiles.length > 0) {
@@ -204,7 +214,7 @@ function Report({
               variant="primary"
               icon={Play}
               onClick={() => {
-                startTest(DEFAULT_REQUEST);
+                startWith(DEFAULT_REQUEST);
               }}
             >
               {t('testar')}
@@ -221,7 +231,7 @@ function Report({
       size="sm"
       icon={Play}
       onClick={() => {
-        startTest(DEFAULT_REQUEST);
+        startWith(DEFAULT_REQUEST);
       }}
     >
       {t('testar')}
@@ -251,7 +261,7 @@ function Report({
             size="sm"
             icon={Gauge}
             onClick={() => {
-              startTest(PERF_REQUEST);
+              startWith(PERF_REQUEST);
             }}
           >
             {t('testarPerfil')}
