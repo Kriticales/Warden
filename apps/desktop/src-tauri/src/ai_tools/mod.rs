@@ -42,7 +42,7 @@ use warden_ai::tools::{
     GET_PERFORMANCE_PROFILE, GET_TEST_PERFORMANCE, KnownMods, ToolOutput, ToolRegistry, ToolSource,
 };
 use warden_core::{CancellationToken, PackId};
-use warden_diagnostics::Redactor;
+use warden_diagnostics::{Placeholder, Redactor};
 
 use crate::state::AppState;
 
@@ -69,6 +69,16 @@ pub(crate) fn redactor_of(state: &AppState, root: Option<&Path>) -> Redactor {
     let redactor =
         crate::commands::report::redactor(&state.settings.get().player_name, &state.secrets);
     crate::commands::report::with_pack_versions(redactor, root)
+}
+
+/// Redige de novo uma linha de config, que já vem redigida com o arquivo inteiro: sozinha, ela ainda
+/// esconde o que outra linha fez parecer uma versão. Os marcadores ficam como estão. O comentário de
+/// uma chave sem valor (`token: <segredo> do bot`) vira outro segredo ao lado, e os dois são um só.
+fn redacted_again(redactor: &Redactor, line: &str) -> String {
+    let marker = Placeholder::Secret.text();
+    redactor
+        .redact_again(line)
+        .replace(&marker.repeat(2), marker)
 }
 
 /// Id de sessão das ferramentas de log para o arquivo escolhido no computador.
@@ -153,12 +163,13 @@ impl<'a> PackTools<'a> {
             _ => self.redactor.clone(),
         };
         for item in &mut output.items {
-            let redacted = if read::brings_versions(name, &item.id) {
-                redactor.redact_keeping_versions(&item.text)
+            item.text = if read::brings_versions(name, &item.id) {
+                redactor.redact_keeping_versions(&item.text).text
+            } else if matches!(name, "read_config" | "search_configs") {
+                redacted_again(&redactor, &item.text)
             } else {
-                redactor.redact(&item.text)
+                redactor.redact(&item.text).text
             };
-            item.text = redacted.text;
         }
         self.aliases().hide_ids(&mut output.items);
         Ok(output)

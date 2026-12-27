@@ -2846,3 +2846,147 @@ async fn teste_antigo_mostra_a_versao_do_loader_que_tinha() {
     assert!(analyzed.contains(expected), "{analyzed}");
     assert!(preview.text.contains(LOADER_CLEAN), "{}", preview.text);
 }
+
+/// As linhas de `text` como a config `file` sai das ferramentas: o id com o número e o texto.
+fn config_lines(file: &str, text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| (format!("config:{file}#L{}", index + 1), line.to_owned()))
+        .collect()
+}
+
+/// Os itens que uma ferramenta devolveu: o id e o texto.
+async fn tool_items(tools: &PackTools<'_>, name: &str, args: Value) -> Vec<(String, String)> {
+    let output = tools.call(name, &args).await.unwrap();
+    let items = output.items.into_iter();
+    items.map(|item| (item.id, item.text)).collect()
+}
+
+/// x5-3: a config saía linha a linha, e a senha na linha de baixo da chave chegava ao redator sem
+/// ela. O número das linhas, que a IA cita, não muda.
+#[tokio::test]
+async fn senha_na_linha_de_baixo_some_da_config_lida_e_da_busca_pelo_nome() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let cases = [
+        // Linha mais recuada, também com o fim de linha do Windows.
+        (
+            "config/bot.yml",
+            "password:\n  minhasenha\nporta: 1",
+            "password:\n  <segredo>\nporta: 1",
+        ),
+        (
+            "config/windows.yml",
+            "password:\r\n\r\n  minhasenha\r\nporta: 1\r\n",
+            "password:\r\n\r\n  <segredo>\r\nporta: 1\r\n",
+        ),
+        // Lista do Forge.
+        (
+            "config/forge.cfg",
+            "S:password <\n    minhasenha\n >\nI:porta=1\n",
+            "S:password <\n    <segredo>\n >\nI:porta=1\n",
+        ),
+        // Item de lista YAML na coluna da chave.
+        (
+            "config/lista.yml",
+            "senha:\n- minhasenha\n- outra minhasenha\nporta: 1\n",
+            "senha:\n- <segredo>\n- <segredo>\nporta: 1\n",
+        ),
+        // Blocos do YAML.
+        (
+            "config/blocos.yml",
+            "token: |\n  a: minhasenha\n\n  b\nsecret: >-\n  minhasenha\nporta: 1\n",
+            "token: <segredo>\n  <segredo>\n\n  <segredo>\nsecret: >-\n  <segredo>\nporta: 1\n",
+        ),
+        // Barra invertida no fim.
+        (
+            "config/bot.properties",
+            "password=abc\\\r\nminhasenha\\\r\nfim\r\nporta=1\r\n",
+            "password=<segredo>\r\n<segredo>\r\n<segredo>\r\nporta=1\r\n",
+        ),
+        // Sem valor nenhum: a linha seguinte é de outra chave.
+        (
+            "config/rcon.properties",
+            "rcon.password=\nrcon.port=25575\n",
+            "rcon.password=\nrcon.port=25575\n",
+        ),
+    ];
+    for (file, text, _) in cases {
+        add_file(&setup.root, file, text);
+    }
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    for (file, text, expected) in cases {
+        let expected = config_lines(file, expected);
+        assert_eq!(expected.len(), text.lines().count(), "{file}");
+        let read = tool_items(&tools, "read_config", json!({ "path": file })).await;
+        assert_eq!(read, expected, "read_config {file}");
+        let found = tool_items(&tools, "search_configs", json!({ "query": file })).await;
+        assert_eq!(found, expected, "search_configs {file}");
+    }
+}
+
+/// x5-3: a busca procura no texto do arquivo e mostra a linha de mesmo número já redigida, também
+/// quando o resultado vem de mais de um arquivo.
+#[tokio::test]
+async fn busca_nas_configs_mostra_a_linha_do_arquivo_redigido_inteiro() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    for file in ["config/a.yml", "config/b.yml"] {
+        add_file(
+            &setup.root,
+            file,
+            "porta: 1\npassword:\n  minhasenha longa\n",
+        );
+    }
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    for (query, line, shown) in [
+        ("password", 2, "password:"),
+        ("PORTA", 1, "porta: 1"),
+        ("minhasenha", 3, "  <segredo>"),
+    ] {
+        let found = tool_items(&tools, "search_configs", json!({ "query": query })).await;
+        let expected = ["a", "b"].map(|name| {
+            (
+                format!("config:config/{name}.yml#L{line}"),
+                shown.to_owned(),
+            )
+        });
+        assert_eq!(found, expected, "{query}");
+    }
+}
+
+/// x5-3: cada linha de config passa duas vezes pela redação. Com o nome de jogador padrão, a
+/// segunda poria um marcador dentro do outro; numa chave só com comentário, um ao lado do outro.
+#[tokio::test]
+async fn marcadores_nao_dobram_nas_linhas_de_config() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    set_player_name(&setup.state, "Jogador");
+    let file = "config/bot.yml";
+    add_file(
+        &setup.root,
+        file,
+        "dono: Jogador\nservidor: 203.0.113.7\ntoken: # do bot\n  minhasenha\npassword: a b # do Jogador\n",
+    );
+    let expected = config_lines(
+        file,
+        "dono: <jogador>\nservidor: <ip>\ntoken: <segredo>\n  <segredo>\npassword: <segredo> # do <jogador>\n",
+    );
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    for (name, args) in [
+        ("read_config", json!({ "path": file })),
+        ("search_configs", json!({ "query": file })),
+    ] {
+        assert_eq!(tool_items(&tools, name, args).await, expected, "{name}");
+    }
+}
+
+/// x5-3: o arquivo redigido inteiro não põe à vista, na busca, o que a linha sozinha esconderia: a
+/// versão que outra linha ensina só vale na config aberta.
+#[tokio::test]
+async fn busca_nas_configs_nao_mostra_mais_do_que_a_linha_sozinha() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    write_neoforge_pack(&setup);
+    let config = "arquivo = \"neoforge-26.1.0.5.jar\"\nnota = \"NeoForge 26.1.0.5\"\n";
+    add_file(&setup.root, "config/servidor.toml", config);
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let found = tool_lines(&tools, "search_configs", json!({ "query": "nota" })).await;
+    assert_eq!(found, "nota = \"NeoForge <ip>\"");
+}

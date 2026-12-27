@@ -5,7 +5,7 @@
 //!
 //! Cada item devolvido tem o id citável da tabela da ARCHITECTURE; logs, crash reports e configs
 //! saem uma linha por item (`#L<n>`), para o selo de evidência levar à linha. Tudo passa pelo
-//! [`Redactor`](warden_diagnostics::Redactor) do pack antes de sair.
+//! [`Redactor`] do pack antes de sair.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -13,6 +13,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use warden_ai::tools::{KnownMod, KnownMods, ToolItem, ToolOutput};
+use warden_diagnostics::Redactor;
 use warden_instance::InstanceDirs;
 use warden_jarmeta::JarMetadata;
 use warden_project::configs::{ConfigOrigin, ConfigText, read_texts};
@@ -825,9 +826,11 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
     }
     let query = query.to_lowercase();
     let files = config_files(tools).await?;
-    let found: Vec<ToolItem> = files
+    // O arquivo e a linha de cada resultado, na ordem.
+    let found: Vec<(usize, usize)> = files
         .iter()
-        .flat_map(|ConfigText { path, text }| {
+        .enumerate()
+        .flat_map(|(file, ConfigText { path, text })| {
             // Só um texto com um marcador da redação pode ser parte de um apelido.
             let alias = query
                 .contains('<')
@@ -836,11 +839,11 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
             let named = path.to_lowercase().contains(&query) || contains(alias.as_ref(), &query);
             text.lines()
                 .enumerate()
-                .map(move |(index, line)| (path, named, index, line))
+                .map(move |(index, line)| (file, named, index, line))
         })
         .filter(|(_, named, _, line)| *named || line.to_lowercase().contains(&query))
         .take(SEARCH_LIMIT)
-        .map(|(path, _, index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line))
+        .map(|(file, _, index, _)| (file, index))
         .collect();
     if found.is_empty() {
         return Ok(game(vec![ToolItem::new(
@@ -848,7 +851,37 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
             format!("Nenhuma linha das {} configs contém o texto.", files.len()),
         )]));
     }
-    Ok(game(found))
+    let redactor = tools.redactor.clone();
+    let items =
+        tauri::async_runtime::spawn_blocking(move || redacted_lines(&files, &found, &redactor))
+            .await
+            .map_err(|error| error.to_string())?;
+    Ok(game(items))
+}
+
+/// As linhas `found` (o arquivo em `files` e a linha, em ordem) como saem do computador. O arquivo
+/// é redigido inteiro: a linha sozinha não mostra que é o valor da chave de cima. A redação não
+/// junta nem parte linhas. Só os arquivos com resultado são redigidos.
+fn redacted_lines(
+    files: &[ConfigText],
+    found: &[(usize, usize)],
+    redactor: &Redactor,
+) -> Vec<ToolItem> {
+    let mut items = Vec::with_capacity(found.len());
+    for hits in found.chunk_by(|(one, _), (other, _)| one == other) {
+        let Some(ConfigText { path, text }) = hits.first().and_then(|(file, _)| files.get(*file))
+        else {
+            continue;
+        };
+        let text = redactor.redact(text).text;
+        let lines = text.lines().enumerate();
+        items.extend(
+            lines
+                .filter(|(index, _)| hits.iter().any(|(_, hit)| hit == index))
+                .map(|(index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line)),
+        );
+    }
+    items
 }
 
 async fn read_config(tools: &PackTools<'_>, path: &str) -> Result<ToolOutput, String> {
@@ -863,7 +896,11 @@ async fn read_config(tools: &PackTools<'_>, path: &str) -> Result<ToolOutput, St
             pack_id,
         };
         let relative = aliases.config_path(&root, &cited)?;
-        warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)
+        let mut content = warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)?;
+        // O arquivo inteiro, antes de separar e de cortar as linhas: a linha sozinha não mostra que
+        // é o valor da chave de cima.
+        content.text = content.text.map(|text| redactor.redact(&text).text);
+        Ok::<_, warden_project::Error>(content)
     })
     .await
     .map_err(|error| error.to_string())?
