@@ -12,7 +12,6 @@
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
 use std::path::PathBuf;
-use std::sync::Once;
 
 use tauri::State;
 use tauri::ipc::Channel;
@@ -94,19 +93,14 @@ pub(crate) async fn add_link_modrinth(
 }
 
 /// Pasta dos downloads de link direto (`<cache>/links/<operação>`). Um download que a tela não
-/// adicionou nem descartou (o app fechou com a lista aberta) fica de uma sessão para outra: a
-/// pasta inteira é apagada antes do primeiro download de cada sessão.
+/// adicionou nem descartou (o app fechou com a lista aberta) é apagado na próxima abertura
+/// (`startup_cleanup`).
 fn link_staging(state: &AppState, operation: OperationId) -> PathBuf {
-    static CLEANED: Once = Once::new();
-    let base = state.paths.cache_dir().join("links");
-    CLEANED.call_once(|| {
-        if let Err(error) = std::fs::remove_dir_all(&base)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(error = %error.kind(), "downloads antigos de links não apagados");
-        }
-    });
-    base.join(operation.to_string())
+    state
+        .paths
+        .cache_dir()
+        .join("links")
+        .join(operation.to_string())
 }
 
 fn via() -> Option<warden_http::Url> {

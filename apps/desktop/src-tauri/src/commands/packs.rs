@@ -186,11 +186,23 @@ pub(crate) async fn pack_create(
         }
     }
     let cli = packwiz(&state)?;
+    write_new_pack(&state, &request, default_dir, &cli).await
+}
+
+/// A gravação do pack novo, depois das consultas ao catálogo. Fechar o Warden espera por ela
+/// (ADR-0122).
+async fn write_new_pack(
+    state: &AppState,
+    request: &CreatePack,
+    default_dir: &Path,
+    cli: &Packwiz,
+) -> Result<CreatedPack, AppError> {
+    let _writing = state.quit.hold_writing();
     warden_project::create::create(
-        &request,
+        request,
         default_dir,
         &state.packs,
-        &cli,
+        cli,
         &CancellationToken::new(),
     )
     .await
@@ -220,6 +232,8 @@ pub(crate) async fn pack_import(
     add_controls: bool,
 ) -> Result<ImportedPack, AppError> {
     ensure_directory(&path)?;
+    // Com os arquivos de controle, grava na pasta da pessoa: fechar espera (ADR-0122).
+    let _writing = state.quit.hold_writing();
     warden_project::open::import(&path, add_controls, &state.packs)
         .await
         .map_err(domain)
@@ -476,6 +490,63 @@ mod tests {
             last_test: None,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// pa-32: fechar o Warden no meio da criação espera o pack ficar pronto.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn criar_um_pack_segura_o_fechamento_ate_terminar() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Duration;
+
+        use crate::commands::inventory::tests::{packwiz_binary, test_packwiz};
+        use crate::commands::quit::is_writing;
+
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        // Um packwiz que só segue quando o teste deixa.
+        let (started, go) = (dir.path().join("comecou"), dir.path().join("pode"));
+        let slow = dir.path().join("packwiz-lento.sh");
+        let script = format!(
+            "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexec '{}' \"$@\"\n",
+            started.display(),
+            go.display(),
+            binary.display(),
+        );
+        fs::write(&slow, script).unwrap();
+        fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = test_packwiz(&state, slow);
+        let request = CreatePack {
+            name: "Vale".into(),
+            author: "Jogador".into(),
+            description: String::new(),
+            destination: None,
+            minecraft: "1.20.1".into(),
+            loader: None,
+            loader_version: None,
+        };
+        let default_dir = create_defaults(&state).packs_dir;
+
+        let (created, ()) = tokio::join!(
+            write_new_pack(&state, &request, &default_dir, &cli),
+            async {
+                tokio::time::timeout(Duration::from_secs(60), async {
+                    while !started.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("o packwiz não foi chamado");
+                let writing = is_writing(&state);
+                fs::write(&go, "").unwrap();
+                assert!(writing, "fechar agora cortaria a criação");
+            }
+        );
+        created.unwrap();
+        assert!(!is_writing(&state));
     }
 
     #[test]
