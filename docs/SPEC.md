@@ -1238,7 +1238,7 @@ As telas T28 a T33 são da **versão 1.2** do app (decisão D33; §4), construí
 | Situação | Como o Warden sabe | Gravidade |
 |---|---|---|
 | **Arquivo removido** | O arquivo exato do pack não existe mais na plataforma (Modrinth: o hash some do `POST /version_files`; CurseForge: o arquivo some do lote, fica indisponível ou com estado de removido, arquivado, rejeitado ou obsoleto) | Erro: "Os jogadores não vão conseguir baixar este mod." |
-| **Removido do Modrinth** / **Removido da CurseForge** | O projeto some do lote ou responde 404; na CurseForge, estado "deletado" ou indisponível | Erro, se o arquivo também sumiu; senão, aviso |
+| **Removido do Modrinth** / **Removido da CurseForge** | O projeto some do lote ou responde 404; na CurseForge, também o estado "deletado" (o `isAvailable` falso do projeto não conta: ADR-0306) | Erro, se o arquivo também sumiu; senão, aviso |
 | **Arquivado pelo autor** / **Marcado como abandonado** | Modrinth `status = archived`; CurseForge estado "inativo" ou "abandonado" | Aviso |
 | **Sem atualização há mais de 18 meses** | Nenhuma versão nova do projeto (para qualquer Minecraft) nos últimos 18 meses, pela data da versão mais recente | Informação |
 | **Sem versão para o Minecraft mais novo** | A versão mais nova do Minecraft que o projeto suporta é mais antiga que a mais nova lançada (catálogo da Mojang) | Informação, só na página e no filtro (ajuda a planejar uma migração); não tira pontos |

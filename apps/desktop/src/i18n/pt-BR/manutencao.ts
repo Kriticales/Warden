@@ -112,7 +112,6 @@ export const manutencao = {
     projetoAusenteCurseforge:
       'A CurseForge não devolveu o projeto {{nome}} no lote de projetos pedido {{quando}}.',
     projetoApagado: 'A CurseForge informa o projeto {{nome}} como apagado.',
-    projetoIndisponivel: 'A CurseForge informa o projeto {{nome}} como indisponível.',
     arquivadoModrinth: 'O Modrinth informa o projeto {{nome}} como arquivado.',
     inativo: 'A CurseForge informa o projeto {{nome}} como inativo.',
     abandonado: 'A CurseForge informa o projeto {{nome}} como abandonado.',

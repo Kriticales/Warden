@@ -582,13 +582,51 @@ mod tests {
             "/v2/version_files",
             Answer::json(&serde_json::from_str(HASHES).unwrap()),
         );
-        gate.answer("POST", "/v1/mods", Answer::json(&json!({"data":[
-            {"id":400, "status":8, "isAvailable":true, "name":"EXCLUSIVO_CF_PROJETO",
-             "latestFiles":[{"fileDate":"2013-04-04T08:18:37Z", "gameVersions":["EXCLUSIVO_CF_VERSAO"]}]}
-        ]})));
-        gate.answer("POST", "/v1/mods/files", Answer::json(&json!({"data":[
-            {"modId":400, "id":500, "fileStatus":4, "isAvailable":true, "fileName":"EXCLUSIVO_CF_ARQUIVO"}
-        ]})));
+        // cf0: abandonado, como a API os devolve (`isAvailable` falso). cf2: aprovado e também
+        // fora da busca, com o arquivo no ar. cf1 e os demais faltam nos dois lotes.
+        gate.answer(
+            "POST",
+            "/v1/mods",
+            Answer::json(&json!({"data": [cf_project(0, 8, false), cf_project(2, 4, false)]})),
+        );
+        gate.answer(
+            "POST",
+            "/v1/mods/files",
+            Answer::json(&json!({"data": [cf_file(0), cf_file(2)]})),
+        );
+    }
+
+    /// Um arquivo no formato das respostas reais (os mesmos campos que a API manda).
+    fn cf_file(n: u32) -> Value {
+        json!({
+            "id": 500 + n, "gameId": 432, "modId": 400 + n, "isAvailable": true,
+            "displayName": "EXCLUSIVO_CF_ARQUIVO", "fileName": "EXCLUSIVO_CF_ARQUIVO.jar",
+            "releaseType": 1, "fileStatus": 4,
+            "hashes": [{"value": "ab".repeat(20), "algo": 1}],
+            "fileDate": "2013-04-04T08:18:37Z", "fileLength": 1024, "downloadCount": 7,
+            "downloadUrl": "https://edge.forgecdn.net/files/1/2/a.jar",
+            "gameVersions": ["EXCLUSIVO_CF_VERSAO", "Forge"], "sortableGameVersions": [],
+            "dependencies": [], "alternateFileId": 0, "isServerPack": false,
+            "fileFingerprint": 1, "modules": []
+        })
+    }
+
+    /// Um projeto no formato das respostas reais, no estado e com o `isAvailable` pedidos.
+    fn cf_project(n: u32, status: u32, available: bool) -> Value {
+        json!({
+            "id": 400 + n, "gameId": 432, "name": "EXCLUSIVO_CF_PROJETO", "slug": "exclusivo",
+            "links": {"websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/exclusivo",
+                "wikiUrl": null, "issuesUrl": null, "sourceUrl": null},
+            "summary": "Resumo", "status": status, "downloadCount": 10, "isFeatured": false,
+            "primaryCategoryId": 421, "categories": [], "classId": 6, "authors": [], "logo": null,
+            "screenshots": [], "mainFileId": 500 + n,
+            // Sem datas: nada aqui pode virar "sem atualização" com o passar do tempo.
+            "latestFiles": [], "latestFilesIndexes": [], "latestEarlyAccessFilesIndexes": [],
+            "dateCreated": "2016-01-01T00:00:00Z", "dateModified": "2026-10-01T00:00:00Z",
+            "dateReleased": "2026-10-01T00:00:00Z", "allowModDistribution": true,
+            "gamePopularityRank": 1, "isAvailable": available, "hasCommentsEnabled": false,
+            "thumbsUpCount": 0
+        })
     }
 
     fn requests(gate: &NetGate, prefix: &str) -> usize {
@@ -650,6 +688,7 @@ mod tests {
             assert_eq!(rule(&report, "mods/mr0.pw.toml"), Some("W_MAINT_ARCHIVED"));
             let abandoned = row(&report, "mods/cf0.pw.toml").finding.as_ref().unwrap();
             assert_eq!(abandoned.finding.title_key(), "W_MAINT_ABANDONED");
+            assert_eq!(rule(&report, "mods/cf2.pw.toml"), None);
         }
         assert_eq!(requests(&gate, "/v2/"), 3);
         assert_eq!(requests(&gate, "/v1/"), 2);
@@ -776,6 +815,7 @@ mod tests {
         let file = projects["data"][0]["mainFileId"].as_u64().unwrap();
         let files = record("mods/files", json!({"fileIds":[file]})).await;
         projects["data"][0]["status"] = json!(8);
+        projects["data"][0]["isAvailable"] = json!(false);
         let gate = NetGate::start().await;
         let dir = tempfile::tempdir().unwrap();
         let state = state_at(dir.path(), &gate);

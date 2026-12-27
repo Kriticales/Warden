@@ -68,32 +68,35 @@ fn ca_t29_01_estados_da_curseforge_e_arquivo_sem_link_de_download() {
         ..File::default()
     };
     assert!(rule(&Observation::curseforge(Some(&project), Some(&file))).is_none());
-    for status in [7, 8, 9] {
-        project.status = status;
-        let expected = if status == 9 {
-            "W_MAINT_PROJECT_REMOVED"
-        } else {
-            "W_MAINT_ARCHIVED"
-        };
-        let data = Observation::curseforge(Some(&project), Some(&file));
-        assert_eq!(rule(&data).as_deref(), Some(expected));
-        // Só o estado 8 é "Marcado como abandonado"; o 7 é "Arquivado pelo autor".
-        let finding = data
-            .classify(
+    // Na API real o `isAvailable` do projeto só diz se ele aparece na busca (ADR-0306): todo
+    // abandonado e uma parte dos aprovados vêm com `false`, com o arquivo no ar.
+    for available in [true, false] {
+        project.is_available = available;
+        for (status, expected, title) in [
+            (4, None, None),
+            (7, Some("W_MAINT_ARCHIVED"), Some("W_MAINT_ARCHIVED")),
+            (8, Some("W_MAINT_ARCHIVED"), Some("W_MAINT_ABANDONED")),
+            (
+                9,
+                Some("W_MAINT_PROJECT_REMOVED"),
+                Some("W_MAINT_PROJECT_REMOVED"),
+            ),
+        ] {
+            project.status = status;
+            let finding = Observation::curseforge(Some(&project), Some(&file)).classify(
                 "mods/a.pw.toml",
                 at("2026-10-04T00:00:00Z"),
                 &Releases::default(),
-            )
-            .unwrap();
-        let title = if status == 8 {
-            "W_MAINT_ABANDONED"
-        } else {
-            expected
-        };
-        assert_eq!(finding.title_key(), title);
+            );
+            assert_eq!(
+                finding.as_ref().map(|finding| finding.rule().as_str()),
+                expected,
+                "estado {status}, isAvailable {available}"
+            );
+            assert_eq!(finding.as_ref().map(Finding::title_key), title);
+        }
     }
-    project.is_available = false;
-    project.status = 4;
+    project.status = 9;
     for missing in [None, Some(&project)] {
         assert_eq!(
             rule(&Observation::curseforge(missing, Some(&file))).as_deref(),

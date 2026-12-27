@@ -121,10 +121,11 @@ impl Observation {
             }
             Some(_) => None,
         };
+        // O `isAvailable` do projeto não entra: ele só diz se o projeto aparece na busca, e vem
+        // falso em abandonado e em parte dos aprovados, com o arquivo no ar (ADR-0306).
         let project_problem = match project {
             None => Some("id".into()),
             Some(p) if p.status == 9 => Some("status=9".into()),
-            Some(p) if !p.is_available => Some("isAvailable=false".into()),
             Some(_) => None,
         };
         let files = project.into_iter().flat_map(|p| &p.latest_files);

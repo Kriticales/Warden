@@ -120,11 +120,7 @@ export function MaintenanceRow({
             { nome: name, quando },
           );
         }
-        return answered(
-          t(field === 'status=9' ? 'evidencia.projetoApagado' : 'evidencia.projetoIndisponivel', {
-            nome: name,
-          }),
-        );
+        return answered(t('evidencia.projetoApagado', { nome: name }));
       case 'archived':
         return answered(
           t(curseforge ? 'evidencia.inativo' : 'evidencia.arquivadoModrinth', { nome: name }),
