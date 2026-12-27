@@ -4,18 +4,24 @@
 //! `warden-jarmeta`. A origem dos logs está em `corpus-player/FIXTURES.md`.
 
 // Auxiliares de teste fora de funções #[test]: falhar com mensagem é o comportamento certo.
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::unwrap_used
+)]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use warden_diagnostics::modlist::{
     History, ListOrigin, ListedMod, ModList, Verdict, compare, extract, read_history,
 };
-use warden_diagnostics::player_redact::{redact, redactor};
+use warden_diagnostics::player_redact::{MAX_INPUT, redact, redactor};
 use warden_diagnostics::{AnalysisContext, LogLoader, RedactionProfile, analyze_text};
 use warden_jarmeta::index::{
     INDEX_FORMAT, IndexedJar, IndexedMod, JarIndex, JarIndexCache, sha256_hex,
@@ -600,8 +606,8 @@ fn versao_ilegivel_fica_de_fora() {
 fn ca_t30_04_log_real_redigido_da_a_mesma_lista() {
     for path in [FORGE_1_7, NEOFORGE, PRISM, NEOFORGE_LOG] {
         let text = log(path);
-        let redactor = redactor(&[&text], RedactionProfile::new());
-        let safe = redact(&text, &redactor);
+        let redactor = redactor(&[&text], RedactionProfile::new()).unwrap();
+        let safe = redact(&text, &redactor).unwrap();
         let (read, original) = (extract(&safe).mods, extract(&text).mods);
         assert_eq!(read.len(), original.len(), "{path}");
         for (read, mut original) in read.into_iter().zip(original) {
@@ -618,5 +624,34 @@ fn ca_t30_04_log_real_redigido_da_a_mesma_lista() {
         }
         let has_instance = path != FORGE_1_7 && text.to_lowercase().contains("instances");
         assert!(!has_instance || safe.contains("<instância>"), "{path}");
+    }
+}
+
+/// O maior arquivo aceito, com poucos e com muitos jogadores.
+/// `cargo test --release -p warden-diagnostics --test player_log -- --ignored --nocapture`
+#[test]
+#[ignore = "medição: rodar em release"]
+fn tempo_do_maior_log() {
+    for players in [1, 100, 500, 19_000] {
+        let mut text = String::new();
+        let mut number = 0;
+        while text.len() < MAX_INPUT - 200 {
+            let name = format!("Pessoa{:05}", number % players);
+            writeln!(
+                text,
+                "[10:00:00] [Server thread/INFO]: {name} joined the game\n\
+                 [10:00:01] [Render thread/WARN]: Missing sound for event: mod:entity.x.{number}"
+            )
+            .unwrap();
+            number += 1;
+        }
+        let start = Instant::now();
+        let redactor = redactor(&[&text], RedactionProfile::new()).unwrap();
+        let learned = start.elapsed();
+        let safe = redact(&text, &redactor).unwrap();
+        let total = start.elapsed();
+        eprintln!("{players} jogadores: {total:?}, {learned:?} para aprender os nomes");
+        assert!(!safe.contains("Pessoa"));
+        assert!(total < Duration::from_secs(120));
     }
 }

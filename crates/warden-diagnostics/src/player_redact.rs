@@ -16,8 +16,43 @@ use regex::Regex;
 
 use crate::modlist;
 use crate::postcrash::text_fixed_regex as fixed_regex;
-use crate::redact::percent_decoded;
+use crate::redact::{SearchFailed, batches, percent_decoded};
 use crate::{ExtraRule, Placeholder, RedactionProfile, Redactor};
+
+/// O maior arquivo aceito, o mesmo limite do download (SPEC T30). Vale também para o texto colado
+/// e para o arquivo escolhido.
+pub const MAX_INPUT: usize = 10 * 1024 * 1024;
+
+/// Quantos nomes diferentes um travamento pode trazer. O log de um servidor cheio tem centenas.
+const MAX_NAMES: usize = 20_000;
+
+/// De quantos jeitos a pasta das instâncias pode estar escrita (`instances/`, `Instances\\`): cada
+/// um é uma regra.
+const MAX_DIRS: usize = 64;
+
+/// O log não pode ser redigido, e por isso não pode ser mostrado, guardado nem enviado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PlayerRedactError {
+    /// O texto passa de [`MAX_INPUT`].
+    #[error("o log tem {bytes} bytes; o limite é {MAX_INPUT}")]
+    TooLarge {
+        /// O tamanho do texto.
+        bytes: usize,
+    },
+    /// O log traz nomes demais para procurar um por um.
+    #[error("o log traz mais de {MAX_NAMES} nomes diferentes")]
+    TooManyNames,
+    /// A busca dos nomes não compilou: a cópia sairia com eles.
+    #[error("não foi possível procurar os nomes a esconder")]
+    Search,
+}
+
+impl From<SearchFailed> for PlayerRedactError {
+    fn from(_: SearchFailed) -> Self {
+        Self::Search
+    }
+}
 
 /// O marcador do nome da pasta da instância.
 pub const INSTANCE_PLACEHOLDER: &str = "<instância>";
@@ -224,16 +259,12 @@ fn mod_names(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Quantos nomes vão numa expressão só: um log hostil, com milhares de pastas, não pode fazer
-/// cada linha passar por milhares de regras.
-const NAMES_PER_RULE: usize = 512;
-
 /// Quantos nomes com acento são procurados também nas codificações erradas do console do Windows
 /// (cada um é uma regra).
 const MAX_ACCENTED: usize = 16;
 
 /// Troca os nomes em qualquer lugar do texto.
-fn everywhere(names: &BTreeSet<String>) -> Vec<ExtraRule> {
+fn everywhere(names: &BTreeSet<String>) -> Result<Vec<ExtraRule>, PlayerRedactError> {
     let placeholder = Placeholder::Custom(INSTANCE_PLACEHOLDER.to_owned());
     let accented = names
         .iter()
@@ -249,31 +280,31 @@ fn everywhere(names: &BTreeSet<String>) -> Vec<ExtraRule> {
             regex::escape(name).replace(' ', r"(?: |%20|\+)")
         }
     });
-    accented
-        .chain(rules("", expressions.collect(), &placeholder))
-        .collect()
+    let rules = rules("", expressions.collect(), &placeholder)?;
+    Ok(accented.chain(rules).collect())
 }
 
 /// Troca os nomes só logo depois da pasta das instâncias (`dir`, com a barra).
-fn only_in_path(dir: &str, names: &BTreeSet<&str>) -> Vec<ExtraRule> {
+fn only_in_path(dir: &str, names: &BTreeSet<&str>) -> Result<Vec<ExtraRule>, PlayerRedactError> {
     let placeholder = Placeholder::Custom(format!("{dir}{INSTANCE_PLACEHOLDER}"));
     let names = names.iter().map(|name| regex::escape(name)).collect();
     rules(&regex::escape(dir), names, &placeholder)
 }
 
-fn rules(prefix: &str, mut names: Vec<String>, placeholder: &Placeholder) -> Vec<ExtraRule> {
+fn rules(
+    prefix: &str,
+    mut names: Vec<String>,
+    placeholder: &Placeholder,
+) -> Result<Vec<ExtraRule>, PlayerRedactError> {
     // A primeira alternativa que casa vence: `Pack 2` antes de `Pack`.
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-    names
-        .chunks(NAMES_PER_RULE)
-        .filter_map(|names| {
+    batches(&names)
+        .into_iter()
+        .map(|names| {
             let expression = format!("(?i){prefix}(?:{})", names.join("|"));
+            // Sem o erro da expressão, que cita os nomes.
             ExtraRule::pattern(&expression, placeholder.clone())
-                .inspect_err(|_| {
-                    // Sem o erro da expressão, que cita os nomes.
-                    tracing::warn!(names = names.len(), "redação: nomes de instância sem regra");
-                })
-                .ok()
+                .map_err(|_| PlayerRedactError::Search)
         })
         .collect()
 }
@@ -295,15 +326,35 @@ fn readings(name: &str) -> impl Iterator<Item = String> {
         .map(|name| name.trim().to_owned())
 }
 
+fn check_size(text: &str) -> Result<(), PlayerRedactError> {
+    if text.len() > MAX_INPUT {
+        return Err(PlayerRedactError::TooLarge { bytes: text.len() });
+    }
+    Ok(())
+}
+
+/// Os nomes de instância achados num caminho, por pasta das instâncias (com a barra).
+type InPaths<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+
 /// Redator que conhece os nomes escritos em `texts`, os arquivos originais do mesmo travamento.
 ///
 /// `profile` leva o que quem chama já sabe (o ambiente e as chaves do cofre). Use o mesmo
 /// redator em tudo o que sair desta análise, com [`Redactor::with_known_versions`] quando o texto
 /// for para fora do computador.
-#[must_use]
-pub fn redactor(texts: &[&str], mut profile: RedactionProfile) -> Redactor {
+///
+/// # Errors
+///
+/// Texto grande demais, nomes demais ou uma busca que não compila. Sem o redator, nada do log pode
+/// ser mostrado, guardado nem enviado.
+pub fn redactor(
+    texts: &[&str],
+    mut profile: RedactionProfile,
+) -> Result<Redactor, PlayerRedactError> {
+    for text in texts {
+        check_size(text)?;
+    }
     let mut names = BTreeSet::new();
-    let mut in_paths: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut in_paths = InPaths::new();
     let mut mods = BTreeSet::new();
     for text in texts {
         for player in players(text) {
@@ -312,44 +363,57 @@ pub fn redactor(texts: &[&str], mut profile: RedactionProfile) -> Redactor {
             }
         }
         mods.extend(mod_names(text));
-        for found in [&INSTANCE_IN_PATH, &INSTANCE_BEFORE_GAME_DIR]
-            .into_iter()
-            .flat_map(|regex| regex.captures_iter(text))
-        {
-            let name = found.name("name").or_else(|| found.name("last"));
-            if let (Some(dir), Some(name)) = (found.name("dir"), name) {
-                let name = before_next_argument(name.as_str());
-                if !is_placeholder(name) {
-                    in_paths.entry(dir.as_str()).or_default().insert(name);
-                    names.extend(readings(name));
-                }
-            }
-        }
-        for found in GAME_DIR.captures_iter(text) {
-            let path = found.name("quoted").or_else(|| found.name("bare"));
-            if let Some(name) = path.and_then(|path| instance_of_game_dir(path.as_str())) {
-                names.extend(readings(name));
-            }
-        }
-        for found in INSTANCE_TITLE.captures_iter(text) {
-            names.extend(readings(&found["name"]));
-        }
+        instances(text, &mut names, &mut in_paths);
     }
     names.retain(|name| {
         !is_placeholder(name) && !is_common(name) && !mods.contains(&letters_and_digits(name))
     });
-    for rule in everywhere(&names) {
+    // Os sinais da D-02 num arquivo valem também para os outros.
+    let learned = texts.iter().fold(Redactor::new(profile), |redactor, text| {
+        redactor.learning_from(text)
+    });
+    let in_path: usize = in_paths.values().map(BTreeSet::len).sum();
+    if learned.profile().names() + names.len() + in_path > MAX_NAMES || in_paths.len() > MAX_DIRS {
+        return Err(PlayerRedactError::TooManyNames);
+    }
+    let mut profile = learned.profile().clone();
+    for rule in everywhere(&names)? {
         profile = profile.with_rule(rule);
     }
     for (dir, names) in &in_paths {
-        for rule in only_in_path(dir, names) {
+        for rule in only_in_path(dir, names)? {
             profile = profile.with_rule(rule);
         }
     }
-    // Os sinais da D-02 num arquivo valem também para os outros.
-    texts.iter().fold(Redactor::new(profile), |redactor, text| {
-        redactor.learning_from(text)
-    })
+    let redactor = Redactor::new(profile);
+    redactor.prepare()?;
+    Ok(redactor)
+}
+
+/// Os nomes das pastas das instâncias que `text` escreve.
+fn instances<'a>(text: &'a str, names: &mut BTreeSet<String>, in_paths: &mut InPaths<'a>) {
+    for found in [&INSTANCE_IN_PATH, &INSTANCE_BEFORE_GAME_DIR]
+        .into_iter()
+        .flat_map(|regex| regex.captures_iter(text))
+    {
+        let name = found.name("name").or_else(|| found.name("last"));
+        if let (Some(dir), Some(name)) = (found.name("dir"), name) {
+            let name = before_next_argument(name.as_str());
+            if !is_placeholder(name) {
+                in_paths.entry(dir.as_str()).or_default().insert(name);
+                names.extend(readings(name));
+            }
+        }
+    }
+    for found in GAME_DIR.captures_iter(text) {
+        let path = found.name("quoted").or_else(|| found.name("bare"));
+        if let Some(name) = path.and_then(|path| instance_of_game_dir(path.as_str())) {
+            names.extend(readings(name));
+        }
+    }
+    for found in INSTANCE_TITLE.captures_iter(text) {
+        names.extend(readings(&found["name"]));
+    }
 }
 
 /// A cópia sem dados pessoais: a única que o Warden mostra, guarda ou envia. Mantém as linhas (e
@@ -358,10 +422,14 @@ pub fn redactor(texts: &[&str], mut profile: RedactionProfile) -> Redactor {
 /// Cada linha esconde o que o texto inteiro e ela sozinha mandam esconder
 /// ([`Redactor::redact_lines`]): no texto inteiro, uma chave sem valor no fim da linha
 /// (`token: Bearer`) pode tomar o nome da chave de baixo pelo valor.
-#[must_use]
-pub fn redact(text: &str, redactor: &Redactor) -> String {
+///
+/// # Errors
+///
+/// Texto grande demais ou uma busca que não compila: nunca devolve um texto com o dado.
+pub fn redact(text: &str, redactor: &Redactor) -> Result<String, PlayerRedactError> {
+    check_size(text)?;
+    let lines = redactor.try_redact_lines(text, &|_| true, &|_, _, _| false)?;
     let mut output = String::with_capacity(text.len());
-    let lines = redactor.redact_lines(text, |_| true);
     for ((_, line), original) in lines.into_iter().zip(text.split_inclusive('\n')) {
         output.push_str(&line);
         if original.ends_with("\r\n") {
@@ -370,7 +438,7 @@ pub fn redact(text: &str, redactor: &Redactor) -> String {
             output.push('\n');
         }
     }
-    output
+    Ok(output)
 }
 
 #[cfg(test)]

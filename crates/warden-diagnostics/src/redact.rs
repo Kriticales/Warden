@@ -30,12 +30,13 @@
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::ops::Range;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use md5::{Digest, Md5};
 use regex::Regex;
@@ -166,13 +167,44 @@ impl ExtraRule {
     }
 }
 
+/// Nomes sem repetidos (sem diferenciar maiúsculas), na ordem em que chegaram. Um log de servidor
+/// traz milhares.
+#[derive(Clone, Default)]
+struct Names {
+    list: Vec<String>,
+    /// Os mesmos, em minúsculas.
+    seen: HashSet<String>,
+}
+
+impl Names {
+    fn add(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() && self.seen.insert(name.to_ascii_lowercase()) {
+            self.list.push(name.to_owned());
+        }
+    }
+
+    fn extend(&mut self, other: &Self) {
+        for name in &other.list {
+            self.add(name);
+        }
+    }
+
+    /// Só os que não estão em `known`.
+    fn retain_new(&mut self, known: &Self) {
+        self.list
+            .retain(|name| !known.seen.contains(&name.to_ascii_lowercase()));
+    }
+}
+
 /// O que a redação precisa saber além do próprio texto.
 #[derive(Clone, Default)]
 pub struct RedactionProfile {
-    usernames: Vec<String>,
-    players: Vec<String>,
-    player_uuids: Vec<String>,
-    computers: Vec<String>,
+    usernames: Names,
+    players: Names,
+    /// Sem hífens, em minúsculas.
+    player_uuids: BTreeSet<String>,
+    computers: Names,
     secrets: Vec<SecretString>,
     rules: Vec<ExtraRule>,
     /// `None`: quem redige não informou versões.
@@ -183,10 +215,10 @@ impl fmt::Debug for RedactionProfile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Nunca mostra os valores: o perfil inteiro é dado pessoal.
         f.debug_struct("RedactionProfile")
-            .field("usernames", &self.usernames.len())
-            .field("players", &self.players.len())
+            .field("usernames", &self.usernames.list.len())
+            .field("players", &self.players.list.len())
             .field("player_uuids", &self.player_uuids.len())
-            .field("computers", &self.computers.len())
+            .field("computers", &self.computers.list.len())
             .field("secrets", &self.secrets.len())
             .field("rules", &self.rules.len())
             .field("versions", &self.versions.is_some())
@@ -293,32 +325,28 @@ impl RedactionProfile {
     /// Acrescenta um nome de usuário do sistema.
     #[must_use]
     pub fn with_username(mut self, name: &str) -> Self {
-        push_name(&mut self.usernames, name);
+        self.usernames.add(name);
         self
     }
 
     /// Acrescenta o nome de um jogador (o UUID offline dele também é redigido).
     #[must_use]
     pub fn with_player(mut self, name: &str) -> Self {
-        push_name(&mut self.players, name);
+        self.players.add(name);
         self
     }
 
     /// Acrescenta o UUID de um jogador (com ou sem hífens).
     #[must_use]
     pub fn with_player_uuid(mut self, uuid: &str) -> Self {
-        if let Some(compact) = compact_uuid(uuid)
-            && !self.player_uuids.contains(&compact)
-        {
-            self.player_uuids.push(compact);
-        }
+        self.player_uuids.extend(compact_uuid(uuid));
         self
     }
 
     /// Acrescenta um nome de computador.
     #[must_use]
     pub fn with_computer_name(mut self, name: &str) -> Self {
-        push_name(&mut self.computers, name);
+        self.computers.add(name);
         self
     }
 
@@ -338,12 +366,23 @@ impl RedactionProfile {
         self.rules.push(rule);
         self
     }
-}
 
-fn push_name(list: &mut Vec<String>, name: &str) {
-    let name = name.trim();
-    if !name.is_empty() && !list.iter().any(|known| known.eq_ignore_ascii_case(name)) {
-        list.push(name.to_owned());
+    /// Quantos nomes o perfil tem.
+    pub(crate) fn names(&self) -> usize {
+        [&self.usernames, &self.players, &self.computers]
+            .iter()
+            .map(|names| names.list.len())
+            .sum()
+    }
+
+    /// Tira os nomes e UUIDs que `known` já tem.
+    fn without(mut self, known: &Self) -> Self {
+        self.usernames.retain_new(&known.usernames);
+        self.players.retain_new(&known.players);
+        self.computers.retain_new(&known.computers);
+        self.player_uuids
+            .retain(|uuid| !known.player_uuids.contains(uuid));
+        self
     }
 }
 
@@ -361,6 +400,8 @@ pub struct Redacted {
 pub struct Redactor {
     profile: RedactionProfile,
     finders: Arc<NameFinders>,
+    /// As buscas dos nomes do perfil, montadas uma vez, no primeiro uso.
+    searches: Arc<OnceLock<Result<NameSearches, SearchFailed>>>,
 }
 
 impl fmt::Debug for Redactor {
@@ -433,6 +474,13 @@ static UUID_SIGNALS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)(?:--uuid[,=\s]+|UUID of player \S+ is |player[_ ]?uuid[=:\s]+)",
         r"(?P<uuid>[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})",
     ))
+});
+
+/// Um UUID, com ou sem hífens.
+static UUID: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(
+        r"(?i)(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+    )
 });
 
 static COMPUTER_SIGNALS: LazyLock<Regex> = LazyLock::new(|| {
@@ -830,70 +878,180 @@ impl NameFinders {
     }
 }
 
-/// Procura um conjunto de textos (sem diferenciar maiúsculas). Textos curtos (menos de 4
-/// caracteres) só casam como palavra inteira.
-fn literal_spans(
-    finders: &NameFinders,
-    text: &str,
-    literals: &[String],
-    placeholder: &Placeholder,
-    out: &mut Vec<Span>,
-) {
-    let mut long: Vec<&str> = Vec::new();
-    let mut short: Vec<&str> = Vec::new();
-    for literal in literals {
-        let literal = literal.trim();
-        if literal.is_empty() {
-            continue;
-        }
-        if literal.chars().count() >= 4 {
-            long.push(literal);
-        } else {
-            short.push(literal);
-        }
-    }
-    for (group, bounded) in [(long, false), (short, true)] {
-        if group.is_empty() {
-            continue;
-        }
-        let names = group.len();
-        let mut sorted = group;
-        sorted.sort_by_key(|literal| std::cmp::Reverse(literal.len()));
-        let alternation = sorted
+/// A busca dos nomes não compilou: sem ela, a redação deixaria dados pessoais no texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a busca de {names} nomes a esconder não compilou")]
+pub(crate) struct SearchFailed {
+    /// Quantos nomes estavam nela (os nomes são dados pessoais).
+    pub(crate) names: usize,
+}
+
+/// Quantos nomes vão numa expressão só, e quantos bytes eles somam. Uma expressão tem limite de
+/// tamanho, e o log de um servidor tem milhares de jogadores.
+const BATCH_NAMES: usize = 512;
+const BATCH_BYTES: usize = 8 * 1024;
+
+/// Divide os textos de uma alternância em lotes que cabem numa expressão. Um texto maior que o
+/// lote vai sozinho.
+pub(crate) fn batches(literals: &[String]) -> Vec<&[String]> {
+    let mut batches = Vec::new();
+    let mut rest = literals;
+    while !rest.is_empty() {
+        let mut bytes = 0;
+        let size = rest
             .iter()
-            .map(|literal| regex::escape(literal))
-            .collect::<Vec<_>>()
-            .join("|");
-        let Ok(regex) = finders.get(alternation) else {
-            // Sem o erro da expressão, que pode citar os nomes.
-            tracing::warn!(
-                names,
-                "redação: a busca de nomes não compilou; eles não somem"
-            );
-            continue;
-        };
+            .take(BATCH_NAMES)
+            .take_while(|literal| {
+                bytes += literal.len();
+                bytes <= BATCH_BYTES
+            })
+            .count();
+        let (batch, next) = rest.split_at(size.max(1));
+        batches.push(batch);
+        rest = next;
+    }
+    batches
+}
+
+/// A busca de um lote de nomes.
+struct NameSearch {
+    regex: Arc<Regex>,
+    /// Só como palavra inteira.
+    bounded: bool,
+    placeholder: Placeholder,
+}
+
+impl NameSearch {
+    /// Marca **todas** as ocorrências, até as que se cruzam: assim o resultado não depende de como
+    /// os nomes foram divididos em lotes.
+    fn spans(&self, text: &str, out: &mut Vec<Span>) {
+        let first = out.len();
         let mut position = 0;
-        while let Some(found) = regex.find_at(text, position) {
+        while let Some(found) = self.regex.find_at(text, position) {
+            let mut after = text[found.start()..].chars();
+            position = found.start() + after.next().map_or(1, char::len_utf8);
             let before = text[..found.start()].chars().next_back();
-            let after = text[found.end()..].chars().next();
-            let ok =
-                !bounded || (!before.is_some_and(is_word_char) && !after.is_some_and(is_word_char));
-            if ok {
-                out.push(Span {
-                    start: found.start(),
-                    end: found.end(),
-                    placeholder: placeholder.clone(),
-                });
-                position = found.end();
-            } else {
-                position = found.start()
-                    + text[found.start()..]
-                        .chars()
-                        .next()
-                        .map_or(1, char::len_utf8);
+            let next = text[found.end()..].chars().next();
+            if !self.bounded
+                || (!before.is_some_and(is_word_char) && !next.is_some_and(is_word_char))
+            {
+                match out[first..].last_mut() {
+                    // `aaaa` em `aaaaaaaa`: um trecho só.
+                    Some(last) if found.start() < last.end => last.end = last.end.max(found.end()),
+                    _ => out.push(Span {
+                        start: found.start(),
+                        end: found.end(),
+                        placeholder: self.placeholder.clone(),
+                    }),
+                }
             }
             if position >= text.len() {
                 break;
+            }
+        }
+    }
+}
+
+/// As buscas de um conjunto de nomes, prontas para muitos textos.
+struct NameSearches {
+    names: Vec<NameSearch>,
+    /// Sem hífens, em minúsculas, com os UUIDs offline dos jogadores. São achados pela forma e
+    /// conferidos aqui: nenhuma expressão cresce com eles.
+    uuids: HashSet<String>,
+}
+
+impl NameSearches {
+    fn new(profile: &RedactionProfile, finders: &NameFinders) -> Result<Self, SearchFailed> {
+        let variants = |names: &Names| -> Vec<String> {
+            names
+                .list
+                .iter()
+                .flat_map(|name| name_variants(name))
+                .collect()
+        };
+        let usernames: Vec<String> = profile
+            .usernames
+            .list
+            .iter()
+            .filter(|name| !is_shared_profile(name))
+            .flat_map(|name| name_variants(name))
+            .collect();
+        let offline = profile.players.list.iter();
+        let offline = offline.filter_map(|player| compact_uuid(&offline_uuid(player)));
+        let mut searches = Self {
+            names: Vec::new(),
+            uuids: profile
+                .player_uuids
+                .iter()
+                .cloned()
+                .chain(offline)
+                .collect(),
+        };
+        searches.add(finders, &usernames, &Placeholder::User)?;
+        searches.add(finders, &variants(&profile.players), &Placeholder::Player)?;
+        searches.add(
+            finders,
+            &variants(&profile.computers),
+            &Placeholder::Computer,
+        )?;
+        for rule in &profile.rules {
+            if let ExtraKind::Literal(literal) = &rule.kind {
+                searches.add(finders, &name_variants(literal), &rule.placeholder)?;
+            }
+        }
+        Ok(searches)
+    }
+
+    /// Textos curtos (menos de 4 caracteres) só casam como palavra inteira.
+    fn add(
+        &mut self,
+        finders: &NameFinders,
+        literals: &[String],
+        placeholder: &Placeholder,
+    ) -> Result<(), SearchFailed> {
+        let (long, short): (Vec<String>, Vec<String>) = literals
+            .iter()
+            .map(|literal| literal.trim())
+            .filter(|literal| !literal.is_empty())
+            .map(str::to_owned)
+            .partition(|literal| literal.chars().count() >= 4);
+        for (mut group, bounded) in [(long, false), (short, true)] {
+            // A primeira alternativa que casa vence: o nome mais comprido.
+            group.sort_by_key(|literal| std::cmp::Reverse(literal.len()));
+            for batch in batches(&group) {
+                let escaped: Vec<String> = batch.iter().map(|name| regex::escape(name)).collect();
+                let regex = finders
+                    .get(escaped.join("|"))
+                    // Sem o erro da expressão, que pode citar os nomes.
+                    .map_err(|_| SearchFailed { names: batch.len() })?;
+                self.names.push(NameSearch {
+                    regex,
+                    bounded,
+                    placeholder: placeholder.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn spans(&self, text: &str, out: &mut Vec<Span>) {
+        for search in &self.names {
+            search.spans(text, out);
+        }
+        if self.uuids.is_empty() {
+            return;
+        }
+        let mut position = 0;
+        while let Some(found) = UUID.find_at(text, position) {
+            // Só ASCII: o byte seguinte começa um caractere.
+            position = found.start() + 1;
+            if compact_uuid(found.as_str()).is_some_and(|uuid| self.uuids.contains(&uuid)) {
+                out.push(Span {
+                    start: found.start(),
+                    end: found.end(),
+                    placeholder: Placeholder::Uuid,
+                });
+                position = found.end();
             }
         }
     }
@@ -1391,6 +1549,49 @@ fn apply(text: &str, mut spans: Vec<Span>) -> Redacted {
     }
 }
 
+/// Nomes e UUIDs que o próprio texto revela (caminhos, `Setting user:`, `--uuid`…).
+fn revealed(text: &str) -> RedactionProfile {
+    let mut found = RedactionProfile::new();
+    for captures in USER_PATH.captures_iter(text) {
+        if let Some(name) = captures.name("name") {
+            let name = name.as_str().trim();
+            if !is_shared_profile(name) {
+                found = found.with_username(name);
+                if let Some(decoded) = percent_decoded(name) {
+                    found = found.with_username(&decoded);
+                }
+            }
+        }
+    }
+    for captures in USER_PROPERTY.captures_iter(text) {
+        if let Some(name) = captures.name("name") {
+            found = found.with_username(name.as_str());
+        }
+    }
+    for captures in PLAYER_SIGNALS.captures_iter(text) {
+        if let Some(name) = ["a", "b", "c", "d", "e"]
+            .iter()
+            .find_map(|group| captures.name(group))
+        {
+            let name = name.as_str();
+            if !name.starts_with('<') && !name.starts_with("${") {
+                found = found.with_player(name);
+            }
+        }
+    }
+    for captures in UUID_SIGNALS.captures_iter(text) {
+        if let Some(uuid) = captures.name("uuid") {
+            found = found.with_player_uuid(uuid.as_str());
+        }
+    }
+    for captures in COMPUTER_SIGNALS.captures_iter(text) {
+        if let Some(name) = captures.name("name") {
+            found = found.with_computer_name(name.as_str());
+        }
+    }
+    found
+}
+
 impl Redactor {
     /// Monta o redator.
     #[must_use]
@@ -1398,6 +1599,7 @@ impl Redactor {
         Self {
             profile,
             finders: Arc::default(),
+            searches: Arc::default(),
         }
     }
 
@@ -1434,62 +1636,42 @@ impl Redactor {
         learned
     }
 
-    /// Nomes e UUIDs que o próprio texto revela (caminhos, `Setting user:`, `--uuid`…), e as
-    /// versões do loader, quando quem redige informou as do pack.
-    fn discover(&self, text: &str) -> RedactionProfile {
-        let mut found = self.profile.clone();
-        for captures in USER_PATH.captures_iter(text) {
-            if let Some(name) = captures.name("name") {
-                let name = name.as_str().trim();
-                if !is_shared_profile(name) {
-                    found = found.with_username(name);
-                    if let Some(decoded) = percent_decoded(name) {
-                        found = found.with_username(&decoded);
-                    }
-                }
-            }
-        }
-        for captures in USER_PROPERTY.captures_iter(text) {
-            if let Some(name) = captures.name("name") {
-                found = found.with_username(name.as_str());
-            }
-        }
-        for captures in PLAYER_SIGNALS.captures_iter(text) {
-            if let Some(name) = ["a", "b", "c", "d", "e"]
-                .iter()
-                .find_map(|group| captures.name(group))
-            {
-                let name = name.as_str();
-                if !name.starts_with('<') && !name.starts_with("${") {
-                    found = found.with_player(name);
-                }
-            }
-        }
-        for captures in UUID_SIGNALS.captures_iter(text) {
-            if let Some(uuid) = captures.name("uuid") {
-                found = found.with_player_uuid(uuid.as_str());
-            }
-        }
-        for captures in COMPUTER_SIGNALS.captures_iter(text) {
-            if let Some(name) = captures.name("name") {
-                found = found.with_computer_name(name.as_str());
-            }
-        }
-        if let Some(known) = &mut found.versions {
-            known.learn(text);
-        }
-        found
-    }
-
     /// Redator que também conhece os nomes e UUIDs que `text` revela. Serve para redigir em
     /// pedaços um texto maior (o relato de problema, UI-02) sem perder um nome que só aparece
     /// num pedaço que nem chega a sair (uma linha antiga cortada do registro).
     #[must_use]
     pub fn learning_from(&self, text: &str) -> Self {
-        Self {
-            profile: self.discover(text),
-            finders: Arc::clone(&self.finders),
+        let revealed = revealed(text);
+        let mut profile = self.profile.clone();
+        profile.usernames.extend(&revealed.usernames);
+        profile.players.extend(&revealed.players);
+        profile.computers.extend(&revealed.computers);
+        profile.player_uuids.extend(revealed.player_uuids);
+        if let Some(known) = &mut profile.versions {
+            known.learn(text);
         }
+        Self {
+            profile,
+            finders: Arc::clone(&self.finders),
+            searches: Arc::default(),
+        }
+    }
+
+    /// Monta já as buscas dos nomes do perfil, para saber antes de redigir se elas compilam.
+    pub(crate) fn prepare(&self) -> Result<(), SearchFailed> {
+        self.searches().map(|_| ())
+    }
+
+    fn searches(&self) -> Result<&NameSearches, SearchFailed> {
+        self.searches
+            .get_or_init(|| NameSearches::new(&self.profile, &self.finders))
+            .as_ref()
+            .map_err(|error| *error)
+    }
+
+    /// O que o redator sabe.
+    pub(crate) fn profile(&self) -> &RedactionProfile {
+        &self.profile
     }
 
     /// Redige o texto. Nunca falha: entrada qualquer, saída sem os dados da tabela.
@@ -1510,10 +1692,41 @@ impl Redactor {
         apply(text, self.spans(text, four_numbers))
     }
 
-    /// Os trechos a trocar, na ordem das regras (podem se sobrepor).
+    /// Os trechos a trocar (podem se sobrepor). Sem a busca dos nomes, o texto inteiro some:
+    /// mostrar menos é melhor que mostrar o nome de alguém.
     fn spans(&self, text: &str, four_numbers: FourNumbers) -> Vec<Span> {
-        let profile = self.discover(text);
+        match self.name_spans(text) {
+            Ok((mut spans, _)) => {
+                self.rule_spans(text, four_numbers, &mut spans);
+                spans
+            }
+            Err(error) => {
+                tracing::error!(%error, "redação: o texto inteiro foi escondido");
+                vec![Span {
+                    start: 0,
+                    end: text.len(),
+                    placeholder: Placeholder::Secret,
+                }]
+            }
+        }
+    }
+
+    /// Os nomes e UUIDs do perfil e os que só `text` revela, que também são devolvidos.
+    fn name_spans(&self, text: &str) -> Result<(Vec<Span>, RedactionProfile), SearchFailed> {
         let mut spans = Vec::new();
+        self.searches()?.spans(text, &mut spans);
+        let new = revealed(text).without(&self.profile);
+        NameSearches::new(&new, &self.finders)?.spans(text, &mut spans);
+        Ok((spans, new))
+    }
+
+    /// Os trechos das regras que não dependem dos nomes.
+    fn rule_spans(&self, text: &str, four_numbers: FourNumbers, spans: &mut Vec<Span>) {
+        let profile = &self.profile;
+        let mut versions = profile.versions.clone();
+        if let Some(known) = &mut versions {
+            known.learn(text);
+        }
 
         // Segredos.
         let secrets: Vec<String> = profile
@@ -1521,108 +1734,38 @@ impl Redactor {
             .iter()
             .map(|secret| secret.expose_secret().trim().to_owned())
             .collect();
-        exact_spans(text, &secrets, &mut spans);
-        match_spans(&SECRET_SHAPES, text, &Placeholder::Secret, &mut spans);
+        exact_spans(text, &secrets, spans);
+        match_spans(&SECRET_SHAPES, text, &Placeholder::Secret, spans);
         for regex in [&SECRET_VALUES, &AUTHORIZATION] {
-            group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
+            group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, spans);
         }
-        secret_line_spans(text, &mut spans);
+        secret_line_spans(text, spans);
         group_spans(
             &LAUNCH_SECRETS,
             &["value"],
             text,
             &Placeholder::Secret,
-            &mut spans,
+            spans,
         );
 
         // E-mails e endereços.
-        match_spans(&EMAIL, text, &Placeholder::Email, &mut spans);
-        ip_spans(text, four_numbers, profile.versions.as_ref(), &mut spans);
+        match_spans(&EMAIL, text, &Placeholder::Email, spans);
+        ip_spans(text, four_numbers, versions.as_ref(), spans);
 
         // Usuário do sistema.
-        user_path_spans(text, &mut spans);
-        match_spans(&WINDOWS_SID, text, &Placeholder::User, &mut spans);
-        let usernames: Vec<String> = profile
-            .usernames
-            .iter()
-            .filter(|name| !is_shared_profile(name))
-            .flat_map(|name| name_variants(name))
-            .collect();
-        literal_spans(
-            &self.finders,
-            text,
-            &usernames,
-            &Placeholder::User,
-            &mut spans,
-        );
-
-        // Jogador e UUID (o UUID offline sai do nome).
-        let players: Vec<String> = profile
-            .players
-            .iter()
-            .flat_map(|name| name_variants(name))
-            .collect();
-        literal_spans(
-            &self.finders,
-            text,
-            &players,
-            &Placeholder::Player,
-            &mut spans,
-        );
-        let mut uuids: Vec<String> = profile.player_uuids.clone();
-        uuids.extend(
-            profile
-                .players
-                .iter()
-                .filter_map(|player| compact_uuid(&offline_uuid(player))),
-        );
-        let uuid_forms: Vec<String> = uuids
-            .iter()
-            .flat_map(|compact| [compact.clone(), dashed_uuid(compact)])
-            .collect();
-        literal_spans(
-            &self.finders,
-            text,
-            &uuid_forms,
-            &Placeholder::Uuid,
-            &mut spans,
-        );
+        user_path_spans(text, spans);
+        match_spans(&WINDOWS_SID, text, &Placeholder::User, spans);
 
         // Computador.
-        let computers: Vec<String> = profile
-            .computers
-            .iter()
-            .flat_map(|name| name_variants(name))
-            .collect();
-        literal_spans(
-            &self.finders,
-            text,
-            &computers,
-            &Placeholder::Computer,
-            &mut spans,
-        );
-        match_spans(&DEFAULT_COMPUTER, text, &Placeholder::Computer, &mut spans);
-        unc_server_spans(text, &mut spans);
+        match_spans(&DEFAULT_COMPUTER, text, &Placeholder::Computer, spans);
+        unc_server_spans(text, spans);
 
-        // Regras extras.
+        // Regras extras (as de texto fixo estão com os nomes).
         for rule in &profile.rules {
-            match &rule.kind {
-                ExtraKind::Pattern(regex) => {
-                    match_spans(regex, text, &rule.placeholder, &mut spans);
-                }
-                ExtraKind::Literal(literal) => {
-                    literal_spans(
-                        &self.finders,
-                        text,
-                        &name_variants(literal),
-                        &rule.placeholder,
-                        &mut spans,
-                    );
-                }
+            if let ExtraKind::Pattern(regex) = &rule.kind {
+                match_spans(regex, text, &rule.placeholder, spans);
             }
         }
-
-        spans
     }
 
     /// Redige um texto que pode já ter saído redigido: os marcadores de texto fixo ficam como
@@ -1644,14 +1787,37 @@ impl Redactor {
     /// texto escreve, use antes [`Redactor::learning_versions_from`].
     #[must_use]
     pub fn redact_lines(&self, text: &str, wanted: impl Fn(usize) -> bool) -> Vec<(usize, String)> {
-        let mut lines: Vec<OutputLine<'_>> = output_lines(text)
-            .filter(|line| wanted(line.index))
-            .map(|line| OutputLine {
-                spans: self.spans(line.text, FourNumbers::Address),
-                ..line
+        self.try_redact_lines(text, &wanted, &|_, _, _| false)
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "redação: as linhas inteiras foram escondidas");
+                output_lines(text)
+                    .filter(|line| wanted(line.index))
+                    .map(|line| (line.index, Placeholder::Secret.text().to_owned()))
+                    .collect()
             })
-            .collect();
-        for span in self.spans(text, FourNumbers::Address) {
+    }
+
+    /// [`Redactor::redact_lines`], que falha se a busca dos nomes não compilar. `keeps` recebe a
+    /// linha e o trecho (no texto inteiro) que uma regra quer trocar e diz se ele fica.
+    pub(crate) fn try_redact_lines(
+        &self,
+        text: &str,
+        wanted: &dyn Fn(usize) -> bool,
+        keeps: &dyn Fn(usize, Range<usize>, &Placeholder) -> bool,
+    ) -> Result<Vec<(usize, String)>, SearchFailed> {
+        // Um nome vale no texto inteiro; por linha, só falta procurar os que ela sozinha revela.
+        let (mut whole, revealed_by_text) = self.name_spans(text)?;
+        self.rule_spans(text, FourNumbers::Address, &mut whole);
+        let mut lines = Vec::new();
+        for mut line in output_lines(text).filter(|line| wanted(line.index)) {
+            self.rule_spans(line.text, FourNumbers::Address, &mut line.spans);
+            let new = revealed(line.text)
+                .without(&self.profile)
+                .without(&revealed_by_text);
+            NameSearches::new(&new, &self.finders)?.spans(line.text, &mut line.spans);
+            lines.push(line);
+        }
+        for span in whole {
             // As linhas estão em ordem: pula as que terminam antes do trecho.
             let first = lines.partition_point(|line| line.end() <= span.start);
             let touched = lines.iter_mut().skip(first);
@@ -1663,10 +1829,17 @@ impl Redactor {
                 });
             }
         }
-        lines
+        Ok(lines
             .into_iter()
-            .map(|line| (line.index, apply(line.text, line.spans).text))
-            .collect()
+            .map(|mut line| {
+                let start = line.start;
+                line.spans.retain(|span| {
+                    let range = start + span.start..start + span.end;
+                    !keeps(line.index, range, &span.placeholder)
+                });
+                (line.index, apply(line.text, line.spans).text)
+            })
+            .collect())
     }
 }
 
@@ -2236,7 +2409,7 @@ mod tests {
         let line = "maria e Steve_BR no PC-DA-SALA";
         let expected = redactor.redact(line);
         let first = compilations();
-        assert_eq!(first, 4, "usuário, jogador, UUID e computador");
+        assert_eq!(first, 3, "usuário, jogador e computador");
         for _ in 0..1000 {
             assert_eq!(redactor.redact(line), expected);
         }
@@ -2262,6 +2435,33 @@ mod tests {
             let _ = redactor.redact(&format!(r"C:\Users\pessoa{number}\x"));
         }
         assert!(redactor.finders.lock().len() <= MAX_FINDERS);
+    }
+
+    /// W-06, revisão: sem a busca, o nome não pode ficar no texto.
+    #[test]
+    fn busca_que_nao_compila_esconde_o_texto_inteiro() {
+        let huge = "nome".repeat(200_000);
+        let redactor = Redactor::new(profile().with_player(&huge).with_username("Maria"));
+        assert_eq!(redactor.prepare().err(), Some(SearchFailed { names: 1 }));
+        assert_eq!(redactor.redact("oi, Maria").text, "<segredo>");
+        assert_eq!(
+            redactor.redact_lines("oi\nMaria\nfim", |line| line > 0),
+            [(1, "<segredo>".to_owned()), (2, "<segredo>".to_owned())]
+        );
+    }
+
+    /// A divisão em lotes não muda o resultado: um nome de um lote que cruza o de outro some.
+    #[test]
+    fn nomes_que_se_cruzam_somem_inteiros() {
+        let crossed = profile().with_player("bcde").with_player("cdefgh");
+        assert_eq!(clean("zabcdefghz", &crossed), "za<jogador>z");
+        let many = (0..2000).fold(profile(), |profile, n| {
+            profile.with_player(&format!("pessoa{n:04}"))
+        });
+        assert_eq!(clean("Pessoa0003pessoa1999x", &many), "<jogador><jogador>x");
+        let literals = vec!["a".repeat(BATCH_BYTES + 1), "b".to_owned(), "c".to_owned()];
+        let sizes: Vec<usize> = batches(&literals).iter().map(|batch| batch.len()).collect();
+        assert_eq!(sizes, [1, 2]);
     }
 
     #[test]

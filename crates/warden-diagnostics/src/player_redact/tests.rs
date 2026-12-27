@@ -2,8 +2,12 @@ use super::*;
 
 const PERSONAL: &str = include_str!("../../tests/corpus-player/dados-pessoais.log");
 
+fn learned(texts: &[&str]) -> Redactor {
+    redactor(texts, RedactionProfile::new()).unwrap()
+}
+
 fn redacted(text: &str) -> String {
-    redact(text, &redactor(&[text], RedactionProfile::new()))
+    redact(text, &learned(&[text])).unwrap()
 }
 
 /// CA-T30-04 (domínio): nada do que identifica alguém fica, e o que o diagnóstico usa fica.
@@ -51,9 +55,9 @@ fn ca_t30_04_nome_de_um_arquivo_some_dos_outros() {
     let log = "[10:00:00] [Render thread/INFO]: Setting user: Fulano_123\n";
     let crash = "\tEntity Name: Fulano_123\n\tNote: Aldeia do Sol\n";
     let launcher = "Instance name: Aldeia do Sol\n";
-    let redactor = redactor(&[log, crash, launcher], RedactionProfile::new());
+    let redactor = learned(&[log, crash, launcher]);
     assert_eq!(
-        redact(crash, &redactor),
+        redact(crash, &redactor).unwrap(),
         "\tEntity Name: <jogador>\n\tNote: <instância>\n"
     );
 }
@@ -192,4 +196,56 @@ fn muitas_instancias() {
         .collect();
     let safe = redacted(&lines.concat());
     assert!(!safe.contains("Aventura"));
+}
+
+fn crowd(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("Pessoa{n:05}")).collect()
+}
+
+/// Revisão, achado 6: com milhares de jogadores, a busca dos UUIDs não compilava e eles ficavam.
+#[test]
+fn uuid_some_com_milhares_de_jogadores() {
+    let names = crowd(6000);
+    let text = format!(
+        "There are 6000 of a max of 9999 players online: {}\nuuid de alguém: {}\n",
+        names.join(", "),
+        crate::redact::offline_uuid(&names[4321]),
+    );
+    let safe = redacted(&text);
+    assert!(safe.ends_with("\nuuid de alguém: <uuid>\n"));
+    assert!(!safe.contains("Pessoa"));
+}
+
+/// Revisão, achado 6: o tempo não cresce com linhas × jogadores (antes, minutos em debug).
+#[test]
+fn muitos_jogadores_e_muitas_linhas_em_pouco_tempo() {
+    let names = crowd(500);
+    let lines: Vec<String> = (0..4000)
+        .map(|n| {
+            let name = &names[n % names.len()];
+            format!("[10:00:00] [Server thread/INFO]: {name} joined the game\n")
+        })
+        .collect();
+    let text = lines.concat();
+    let start = std::time::Instant::now();
+    let safe = redacted(&text);
+    let elapsed = start.elapsed();
+    assert!(!safe.contains("Pessoa"));
+    assert!(elapsed.as_secs() < 30, "{elapsed:?}");
+}
+
+/// Revisão, achado 6: o que não dá para redigir falha, e nada sai com o dado.
+#[test]
+fn sem_redacao_segura_nao_ha_copia() {
+    let big = "a".repeat(MAX_INPUT + 1);
+    let too_large = PlayerRedactError::TooLarge { bytes: big.len() };
+    let load = |texts: &[&str]| redactor(texts, RedactionProfile::new()).map(|_| ());
+    assert_eq!(load(&["x", &big]), Err(too_large));
+    assert_eq!(redact(&big, &learned(&[])), Err(too_large));
+    let crowd = crowd(MAX_NAMES + 2).join(" joined the game\n: ");
+    assert_eq!(load(&[&crowd]), Err(PlayerRedactError::TooManyNames));
+    // Um nome que não cabe em nenhuma expressão, conhecido antes ou só na hora de redigir.
+    let huge = format!("Setting user: {}\n", "nome".repeat(200_000));
+    assert_eq!(load(&[&huge]), Err(PlayerRedactError::Search));
+    assert_eq!(redact(&huge, &learned(&[])), Err(PlayerRedactError::Search));
 }
