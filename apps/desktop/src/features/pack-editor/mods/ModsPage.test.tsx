@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, createQueryClient } from '../../../app/App';
 import { MAIN_ID } from '../../../app/layout/focus';
 import type * as PixelArt from '../../../components/common/PixelArt';
+import { queryKeys } from '../../../lib/ipc/keys';
 import { deferred, ipcError, type Deferred } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
@@ -298,5 +299,56 @@ describe('T06: imagens dos mods da CurseForge', () => {
     icons = [ICON];
     await act(() => queryClient.invalidateQueries({ queryKey: ['pack'] }));
     await showsImage();
+  });
+
+  /** A lista com dois mods da CurseForge; `icons` responde pelos IDs pedidos. */
+  async function openTwo(icons: (ids: string[]) => (typeof ICON)[]) {
+    const other = makeItem({ name: 'Do Forge 2', source: 'curseforge', projectId: '32274' });
+    let inventory = makeInventory([curseforge, other]);
+    const { url, row } = editorBackend({
+      handlers: {
+        inventory_list: () => inventory,
+        curseforge_icons: (args) => icons(args.projectIds as string[]),
+      },
+    });
+    const queryClient = createQueryClient();
+    render(
+      <App history={createMemoryHistory({ initialEntries: [url] })} queryClient={queryClient} />,
+    );
+    await screen.findByRole('searchbox', { name: 'Buscar no pack' }, { timeout: 10_000 });
+    await showsImage();
+    return {
+      queryClient,
+      row,
+      removeOther: async () => {
+        inventory = makeInventory([curseforge]);
+        const queryKey = queryKeys.packArea(row.id, 'inventory');
+        await act(() => queryClient.invalidateQueries({ queryKey }));
+      },
+    };
+  }
+
+  it('se o pedido seguinte falha, as imagens que já chegaram ficam', async () => {
+    const { queryClient, row, removeOther } = await openTwo((ids) =>
+      ids.length === 2
+        ? [ICON]
+        : ipcError(makeAppError({ domain: 'curseforge', code: 'CURSEFORGE_KEY_INVALID' })),
+    );
+    await removeOther();
+    const queryKey = [...queryKeys.pack(row.id), 'curseforgeIcons'];
+    await waitFor(() => {
+      const queries = queryClient.getQueryCache().findAll({ queryKey });
+      expect(queries.map((query) => query.state.status)).toContain('error');
+    });
+    expect(screen.queryByRole('checkbox', { name: 'Selecionar Do Forge 2' })).toBeNull();
+    expect(rowImage('Do Forge')?.getAttribute('src')).toContain(TOKEN);
+  });
+
+  it('a resposta vazia do pedido seguinte (sem chave) tira as imagens', async () => {
+    const { removeOther } = await openTwo((ids) => (ids.length === 2 ? [ICON] : []));
+    await removeOther();
+    await waitFor(() => {
+      expect(rowImage('Do Forge')).toBeNull();
+    });
   });
 });

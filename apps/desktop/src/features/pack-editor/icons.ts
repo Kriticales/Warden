@@ -4,7 +4,7 @@
  * pack. Sem chave ou sem resposta, a linha fica com o desenho gerado, sem aviso.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { commands, type InventoryItem, type PackId } from '../../lib/ipc/bindings';
 import { queryKeys } from '../../lib/ipc/keys';
@@ -34,14 +34,19 @@ export function useItemsWithIcons(packId: PackId, items: InventoryItem[]): Inven
     // Adicionar um mod muda a consulta: as imagens que já estão à vista não podem piscar.
     placeholderData: keepPreviousData,
   });
+  // A consulta seguinte pode falhar, e aí a `useQuery` não tem dados: ficam os que já chegaram.
+  // Uma resposta vazia (chave removida) é resposta, e tira as imagens.
+  const [arrived, setArrived] = useState(data);
+  if (data !== undefined && data !== arrived) setArrived(data);
+  const icons = data ?? arrived;
   return useMemo(() => {
-    if (!data?.length) return items;
-    const urls = new Map(data.map((icon) => [icon.projectId, icon.iconUrl]));
+    if (!icons?.length) return items;
+    const urls = new Map(icons.map((icon) => [icon.projectId, icon.iconUrl]));
     // Quem não ganha imagem continua o mesmo objeto, e a linha dele não é redesenhada.
     return items.map((item) => {
       const project = wantedProject(item);
       const iconUrl = project === null ? undefined : urls.get(project);
       return iconUrl === undefined ? item : { ...item, iconUrl };
     });
-  }, [items, data]);
+  }, [items, icons]);
 }
