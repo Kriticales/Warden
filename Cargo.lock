@@ -6766,7 +6766,6 @@ dependencies = [
 name = "warden-diagnostics"
 version = "1.1.4"
 dependencies = [
- "chrono",
  "criterion",
  "encoding_rs",
  "md-5",
@@ -6779,6 +6778,7 @@ dependencies = [
  "specta",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "toml 1.1.6+spec-1.1.0",
  "tracing",
  "unicode-normalization",

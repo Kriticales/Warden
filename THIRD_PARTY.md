@@ -70,7 +70,7 @@ Uma seção por origem (registro acréscimo-apenas, ROADMAP §1). As versões ex
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | `warden-versioning` | Números de versão `SemVer` do pack: validação, ordem e sugestão (SPEC T16). Mesma versão que o Tauri já usa. |
 | `encoding_rs` | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | `warden-diagnostics` | Recuo para Windows-1252 nas linhas de log que não são UTF-8 (ARCHITECTURE §7.4) e variantes de codificação dos nomes na redação (D-02). |
 | `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | `warden-diagnostics` | Formas NFC/NFD dos nomes com acento na redação de dados pessoais (D-02). |
-| `chrono` | 0.4.45 | MIT OR Apache-2.0 | `warden-diagnostics` | Datas RFC 3339 e meses de calendário na manutenção dos mods. |
+| `time` | 0.3.55 | MIT OR Apache-2.0 | `warden-diagnostics` | Datas RFC 3339 e meses de calendário na manutenção dos mods. Mesma versão que já vinha pelos plugins do Tauri. |
 | `quick-xml` | 0.42.0 | MIT | `warden-catalog` | Leitura do `maven-metadata.xml` do Forge (lista de versões). Mesma versão que já vinha pelo `plist` do Tauri. |
 | `flate2` | 1.1.10 | MIT OR Apache-2.0 | `warden-java`, `warden-http` | Descompressão do `.tar.gz` do Temurin no Linux e das respostas gzip das APIs (já vinha como dependência do `zip`). |
 | `tar` | 0.4.46 | MIT OR Apache-2.0 | `warden-java` | Leitura do `.tar.gz` do Temurin no Linux, sem os atributos estendidos (`xattr`). |

@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Months, Utc};
 use serde::{Deserialize, Serialize};
+use time::format_description::well_known::Rfc3339;
+use time::{Date, Month, OffsetDateTime, UtcOffset};
 use warden_catalog::MinecraftVersions;
 use warden_curseforge::{File, Mod};
 use warden_modrinth::{Project, ProjectStatus};
@@ -130,7 +131,7 @@ impl Observation {
         let latest_file = files
             .clone()
             .filter_map(|f| f.file_date.as_ref())
-            .filter_map(|date| Some((DateTime::parse_from_rfc3339(date).ok()?, date)))
+            .filter_map(|date| Some((parse_date(date)?, date)))
             .max_by_key(|(time, _)| *time)
             .map(|(_, date)| date.clone());
         let versions = project
@@ -220,10 +221,26 @@ impl Observation {
 
     fn stale(&self, now: SystemTime) -> Option<&str> {
         let date = self.latest_file()?;
-        let last = DateTime::parse_from_rfc3339(date).ok()?.to_utc();
-        let limit = last.checked_add_months(Months::new(POLICY.meses_sem_atualizacao))?;
-        (DateTime::<Utc>::from(now) > limit).then_some(date)
+        let last = parse_date(date)?.checked_to_offset(UtcOffset::UTC)?;
+        let limit = add_months(last, POLICY.meses_sem_atualizacao)?;
+        (OffsetDateTime::from(now) > limit).then_some(date)
     }
+}
+
+/// Uma data RFC 3339, como as duas plataformas as mandam.
+fn parse_date(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, &Rfc3339).ok()
+}
+
+/// A mesma hora, `months` meses de calendário depois. O dia que o mês de chegada não tem vira o
+/// último dele (31 de agosto + 18 meses é o último dia de fevereiro).
+fn add_months(date: OffsetDateTime, months: u32) -> Option<OffsetDateTime> {
+    let month0 = i64::from(u8::from(date.month())) - 1;
+    let total = i64::from(date.year()) * 12 + month0 + i64::from(months);
+    let year = i32::try_from(total.div_euclid(12)).ok()?;
+    let month = Month::try_from(u8::try_from(total.rem_euclid(12)).ok()? + 1).ok()?;
+    let day = date.day().min(month.length(year));
+    Some(date.replace_date(Date::from_calendar_date(year, month, day).ok()?))
 }
 
 #[cfg(test)]

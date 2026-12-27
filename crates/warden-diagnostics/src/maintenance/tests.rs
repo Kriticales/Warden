@@ -3,7 +3,7 @@
 use super::*;
 
 fn at(date: &str) -> SystemTime {
-    DateTime::parse_from_rfc3339(date).unwrap().into()
+    parse_date(date).unwrap().into()
 }
 
 fn rule(data: &Observation) -> Option<String> {
