@@ -10,6 +10,7 @@ publish.workspace = true
 warden-core.workspace = true
 warden-packwiz.workspace = true
 warden-jarmeta.workspace = true
+warden-versioning.workspace = true
 warden-catalog.workspace = true
 warden-modrinth.workspace = true
 warden-curseforge.workspace = true

@@ -25,6 +25,8 @@ pub mod graph;
 pub mod health;
 pub mod logsource;
 pub mod model;
+pub mod modlist;
+pub mod player_redact;
 pub mod postcrash;
 pub mod pretest;
 pub mod redact;

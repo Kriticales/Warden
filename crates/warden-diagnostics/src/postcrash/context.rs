@@ -91,9 +91,13 @@ pub(crate) struct Detected {
 
 /// Procura o loader e a versão nas linhas; a primeira linha que identifica vence.
 pub(crate) fn detect<'a>(lines: impl IntoIterator<Item = &'a CleanLine>) -> Detected {
+    detect_lines(lines.into_iter().map(|line| line.text.as_str()))
+}
+
+/// A mesma detecção para a leitura do inventário, sem montar uma segunda cópia do log.
+pub(crate) fn detect_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Detected {
     let mut detected = Detected::default();
-    for line in lines {
-        let text = line.text.as_str();
+    for text in lines {
         for (loader, regex) in SIGNATURES.iter() {
             if detected.loader.is_some_and(|known| known != *loader) {
                 continue;

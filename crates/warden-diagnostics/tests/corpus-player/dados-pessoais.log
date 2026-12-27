@@ -1,0 +1,21 @@
+[11:02:01] [main/INFO]: ModLauncher running: args [--username, Fulano_123, --version, forge-47.3.0, --gameDir, C:\Users\Maria\curseforge\minecraft\Instances\Vale Sereno do Fulano, --assetsDir, C:\Users\Maria\curseforge\minecraft\Install\assets, --uuid, 0e5bd7d8-1b0c-4a3e-9d3f-0123456789ab, --accessToken, eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2VncmVkbw]
+[11:02:02] [main/INFO]: Loading Minecraft 1.20.1 with Forge 47.3.0
+[11:02:09] [Render thread/INFO]: Setting user: Fulano_123
+[11:02:31] [main/INFO]: Found mod file create-1.20.1-6.0.8.jar of type MOD with provider {mods folder locator at C:\Users\Maria\curseforge\minecraft\Instances\Vale Sereno do Fulano\mods}
+[11:04:10] [Render thread/INFO]: Connecting to 203.0.113.7, 25565
+[11:04:12] [Render thread/INFO]: [CHAT] There are 3 of a max of 20 players online: Fulano_123, Beltrana9, Sicrano_X
+[11:04:40] [Render thread/INFO]: [CHAT] <OutraPessoa> oi, vou pegar o portal
+[11:05:02] [Server thread/INFO]: UmaVisita left the game
+---- Minecraft Crash Report ----
+Description: Ticking entity
+java.lang.NullPointerException: null
+	at com.example.Mod.tick(Mod.java:10) ~[create-1.20.1-6.0.8.jar%23180!/:6.0.8]
+	Entity Name: Fulano_123
+	Player Count: 2 / 8; [ServerPlayer['Fulano_123'/312, l='ServerLevel[Mundo]', x=0.50, y=64.00, z=0.50], ServerPlayer['Terceira_1'/313, l='ServerLevel[Mundo]', x=1.50, y=64.00, z=0.50]]
+	Entity being ticked: Zombie['Zombie'/400, l='ServerLevel[Mundo]', x=2.50, y=64.00, z=0.50]
+	Minecraft Version: 1.20.1
+	Mod List: 
+		create-1.20.1-6.0.8.jar                           |Create                        |create                        |6.0.8               |DONE      |Manifest: NOSIGNATURE
+	Crash Report UUID: 11111111-2222-3333-4444-555555555555
+	FML: 47.3
+	Forge: net.minecraftforge:47.3.0

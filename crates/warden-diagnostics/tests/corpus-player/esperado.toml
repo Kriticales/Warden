@@ -1,0 +1,338 @@
+# Gabarito da leitura das listas de mods (T30, W-06), contado por um script à parte, que não usa
+# nada do Warden. Caminhos a partir de `tests/`. `arquivos`: jars da lista, sem o jogo e o loader;
+# `ids` e `embutidos`: mods do Fabric de cima e dentro de outros jars. O OptiFine dos logs do Forge
+# 1.12.2 não está na tabela: vem da linha `FML:` (`optifine = true`).
+# `cortado`: o próprio log acaba no meio da lista.
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.20.1-autotag-lambda/crash-reports/crash.txt"
+arquivos = 0
+ids = 203
+embutidos = 241
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.20.1-configsync-desconectar-a/crash-reports/crash.txt"
+arquivos = 0
+ids = 269
+embutidos = 236
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.20.1-configsync-desconectar-b/crash-reports/crash.txt"
+arquivos = 0
+ids = 264
+embutidos = 234
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.20.1-mixin-vcc/crash-reports/crash.txt"
+arquivos = 0
+ids = 503
+embutidos = 260
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.20.1-registros-mouseclicked/crash-reports/crash.txt"
+arquivos = 0
+ids = 40
+embutidos = 163
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-bootstrap-injection/crash-reports/crash.txt"
+arquivos = 0
+ids = 458
+embutidos = 254
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-entrypoint-beachparty/crash-reports/crash.txt"
+arquivos = 0
+ids = 191
+embutidos = 190
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-entrypoint-cerulean-suppressed/crash-reports/crash.txt"
+arquivos = 0
+ids = 182
+embutidos = 211
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-entrypoint-cobblefurnies/crash-reports/crash.txt"
+arquivos = 0
+ids = 117
+embutidos = 138
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-log-mixin-flywheel/latest.log"
+arquivos = 0
+ids = 5
+embutidos = 134
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-mixin-cobblemon-ui-tweaks/crash-reports/crash.txt"
+arquivos = 0
+ids = 118
+embutidos = 117
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-owo-network/crash-reports/crash.txt"
+arquivos = 0
+ids = 188
+embutidos = 159
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-registros-mouseclicked/crash-reports/crash.txt"
+arquivos = 0
+ids = 160
+embutidos = 142
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.1-registrysync-desconectar/crash-reports/crash.txt"
+arquivos = 0
+ids = 154
+embutidos = 147
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-1.21.11-mixin-sodium/crash-reports/crash.txt"
+arquivos = 0
+ids = 111
+embutidos = 150
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-26.1.1-mixin-flashback-iris/crash-reports/crash.txt"
+arquivos = 0
+ids = 27
+embutidos = 71
+
+[[log]]
+arquivo = "corpus-assinatura/fabric-26.2-servidor-log-mixin-arcade-replay/latest.log"
+arquivos = 0
+ids = 11
+embutidos = 69
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.12.2-abstractmethod-ae2/crash-reports/crash.txt"
+arquivos = 201
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.12.2-jei-rendering-ingredient/crash-reports/crash.txt"
+arquivos = 261
+ids = 0
+embutidos = 0
+optifine = true
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.12.2-memoria/crash-reports/crash.txt"
+arquivos = 20
+ids = 0
+embutidos = 0
+optifine = true
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-overlay-classcast-sem-pilha/crash-reports/crash.txt"
+arquivos = 132
+ids = 0
+embutidos = 0
+cortado = true
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-overlay-emf-init/crash-reports/crash.txt"
+arquivos = 340
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-servidor-concurrent/crash-reports/crash.txt"
+arquivos = 131
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-servidor-config/crash-reports/crash.txt"
+arquivos = 260
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-servidor-fastutil/crash-reports/crash.txt"
+arquivos = 261
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-servidor-powergrid/crash-reports/crash.txt"
+arquivos = 81
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.20.1-ticking-block-entity-epicfight/crash-reports/crash.txt"
+arquivos = 279
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/forge-1.7.10-ticking-block-entity-thaumic/crash-reports/crash.txt"
+arquivos = 238
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-config-allthecompatibility/crash-reports/crash.txt"
+arquivos = 356
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-config-minecolonies/crash-reports/crash.txt"
+arquivos = 79
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-create-colisao/crash-reports/crash.txt"
+arquivos = 10
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-levelrenderer-indice/crash-reports/crash.txt"
+arquivos = 136
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-moonlight-rendertarget/crash-reports/crash.txt"
+arquivos = 3
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-simulated-mola/crash-reports/crash.txt"
+arquivos = 18
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-simulated-tecla/crash-reports/crash.txt"
+arquivos = 340
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-voxy-sem-sodium/crash-reports/crash.txt"
+arquivos = 163
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus-assinatura/neoforge-1.21.1-zume-indice/crash-reports/crash.txt"
+arquivos = 42
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-fabric-26-2-client/latest.log"
+arquivos = 2
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-fabric-conflicting-mods/latest.log"
+arquivos = 0
+ids = 2
+embutidos = 49
+
+[[log]]
+arquivo = "corpus/codex-fabric-entrypoint-error/latest.log"
+arquivos = 0
+ids = 3
+embutidos = 30
+
+[[log]]
+arquivo = "corpus/codex-fabric-java11/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-fabric-java8/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-fabric-mixin-error/latest.log"
+arquivos = 0
+ids = 38
+embutidos = 108
+
+[[log]]
+arquivo = "corpus/codex-forge-1-7-10-crash-report/crash-reports/crash.txt"
+arquivos = 226
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-forge-crash-report/crash-reports/crash.txt"
+arquivos = 18
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-forge-mod-exception/latest.log"
+arquivos = 4
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-forge-mod-fatal/latest.log"
+arquivos = 31
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-forge-ticking-block-entity-crash-report/crash-reports/crash.txt"
+arquivos = 125
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-forge-ticking-entity-1-18-2/crash-reports/crash.txt"
+arquivos = 159
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-neoforge-1-20-4-client-report/crash-reports/crash.txt"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-neoforge-1-21-1-server-mod-loading-crash-report/crash-reports/crash.txt"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-neoforge-1-21-3-client/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-neoforge-26-1-client/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/codex-quilt-client-1-19-2/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0
+
+[[log]]
+arquivo = "corpus/warden-neoforge-1.21.1-servidor-config-corrigida/latest.log"
+arquivos = 0
+ids = 0
+embutidos = 0

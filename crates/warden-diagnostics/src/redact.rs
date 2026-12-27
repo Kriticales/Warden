@@ -656,7 +656,7 @@ fn cp850_as_cp1252(name: &str) -> Option<String> {
 }
 
 /// O texto sem a porcentagem de URL; `None` quando não há nenhuma.
-fn percent_decoded(text: &str) -> Option<String> {
+pub(crate) fn percent_decoded(text: &str) -> Option<String> {
     let mut decoded = Vec::with_capacity(text.len());
     let mut rest = text;
     let mut changed = false;

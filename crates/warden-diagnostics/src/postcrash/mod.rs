@@ -34,6 +34,7 @@ pub use analyze::{FROZE_PATTERN, MAX_EVIDENCE, analyze, analyze_text};
 pub use collect::{MTIME_TOLERANCE, SessionFiles, analyze_session, collect_session};
 pub use text::{HEAD_BYTES, TAIL_BYTES, strip_formatting};
 
+pub(crate) use context::detect_lines;
 pub(crate) use text::fixed_regex as text_fixed_regex;
 // D-06: a assinatura do travamento (`crate::signature`) lê a pilha do achado principal.
 pub(crate) use stack::{crash_blocks, deepest_cause, is_library_jar, mods_in, stack_range};

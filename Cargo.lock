@@ -6789,6 +6789,7 @@ dependencies = [
  "warden-mixin",
  "warden-modrinth",
  "warden-packwiz",
+ "warden-versioning",
  "zip",
 ]
 
