@@ -42,6 +42,7 @@ import { useIncludeOutside, useInventory, useOpenItemFile, useSetSide } from '..
 import { ItemDrawer } from '../details/ItemDrawer';
 import { GraphView } from '../graph/GraphView';
 import type { ModsView } from '../graph/ViewAs';
+import { useItemsWithIcons } from '../icons';
 import { ItemGroupTable } from './ItemGroupTable';
 import {
   countByKind,
@@ -202,7 +203,8 @@ function ModsList({
   const include = useIncludeOutside(packId);
   const { mutate: openFile } = useOpenItemFile(packId);
 
-  const items = inventory.items;
+  // As imagens da CurseForge chegam depois da lista (T06).
+  const items = useItemsWithIcons(packId, inventory.items);
   const counts = useMemo(() => countByKind(items), [items]);
   const updatable = useMemo(() => updatableItems(updates.data, items), [updates.data, items]);
   // A imagem de um mod pode chegar com a revisão aberta: ela recebe os itens de agora. O que saiu da

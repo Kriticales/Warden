@@ -95,7 +95,8 @@ impl CurseforgeSession {
         *self.rejected() == Some(fingerprint(key))
     }
 
-    fn remember_rejected(&self, key: &SecretString) {
+    /// A API recusou `key`: as fontes a deixam de fora sem pedir nada.
+    pub(crate) fn remember_rejected(&self, key: &SecretString) {
         *self.rejected() = Some(fingerprint(key));
     }
 
@@ -215,11 +216,18 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
 /// O cliente da CurseForge para quem só usa a fonte com chave que a API não recusou (plano,
 /// gravação e detalhes da pré-visualização).
 pub(crate) fn ready_client(state: &AppState) -> Option<CurseforgeClient> {
+    ready_client_with_key(state).map(|(client, _)| client)
+}
+
+/// [`ready_client`] e a chave que ele usa, para quem lembra uma recusa
+/// ([`CurseforgeSession::remember_rejected`]).
+pub(crate) fn ready_client_with_key(state: &AppState) -> Option<(CurseforgeClient, SecretString)> {
     let key = stored_key(state).ok().flatten()?;
     if state.curseforge.is_rejected(&key) {
         return None;
     }
-    client(state, key).ok()
+    let client = client(state, key.clone()).ok()?;
+    Some((client, key))
 }
 
 /// A CurseForge no plano e na gravação: ligada só com chave que a API não recusou.

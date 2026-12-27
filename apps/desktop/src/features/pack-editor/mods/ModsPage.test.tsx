@@ -3,13 +3,15 @@
  * virtualizados quando algo acima deles muda de altura; e a espera pela conferência do aviso das
  * configs pessoais (CA-T12-15). No app inteiro, com o backend simulado.
  */
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { App, createQueryClient } from '../../../app/App';
 import { MAIN_ID } from '../../../app/layout/focus';
 import type * as PixelArt from '../../../components/common/PixelArt';
-import { deferred, type Deferred } from '../../../test/backend';
+import { deferred, ipcError, type Deferred } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { makeHistory } from '../../versioning/versioning.fixtures';
@@ -205,5 +207,96 @@ describe('CA-T12-15 (acab-68): Mods espera a conferência do aviso do options.tx
     await openMods(url);
     expect(banner()).toBeNull();
     expect(backend.callsOf('config_personal_in_pack')).toHaveLength(asked);
+  });
+});
+
+describe('T06: imagens dos mods da CurseForge', () => {
+  const TOKEN = 'aHR0cHM6Ly9tZWRpYS5mb3JnZWNkbi5uZXQvYS5wbmc';
+  const ICON = { projectId: '238222', iconUrl: `warden-img://localhost/${TOKEN}` };
+  const curseforge = makeItem({ name: 'Do Forge', source: 'curseforge', projectId: '238222' });
+
+  /** A imagem da linha do item; `null` enquanto a linha mostra só o desenho. */
+  const rowImage = (name: string) =>
+    screen
+      .getByRole('checkbox', { name: `Selecionar ${name}` })
+      .closest('tr')
+      ?.querySelector<HTMLImageElement>('img.tile__image') ?? null;
+
+  async function showsImage() {
+    await waitFor(() => {
+      expect(rowImage('Do Forge')?.getAttribute('src')).toContain(TOKEN);
+    });
+  }
+
+  it('a linha ganha a imagem, pedida uma vez por projeto', async () => {
+    const twin = makeItem({ name: 'Do Forge extra', source: 'curseforge', projectId: '238222' });
+    const { backend, url } = editorBackend({
+      inventory: makeInventory([curseforge, twin, makeItem({ name: 'Do Modrinth' })]),
+      handlers: { curseforge_icons: () => [ICON] },
+    });
+    await openMods(url);
+    await showsImage();
+    expect(rowImage('Do Modrinth')).toBeNull();
+    expect(backend.callsOf('curseforge_icons').map((call) => call.args)).toEqual([
+      { projectIds: ['238222'] },
+    ]);
+  });
+
+  it('a lista aparece antes da resposta', async () => {
+    const answer = deferred<(typeof ICON)[]>();
+    const { url } = editorBackend({
+      inventory: makeInventory([curseforge]),
+      handlers: { curseforge_icons: () => answer.promise },
+    });
+    await openMods(url);
+    expect(rowImage('Do Forge')).toBeNull();
+    answer.resolve([ICON]);
+    await showsImage();
+  });
+
+  it('sem a resposta, fica o desenho e nada avisa', async () => {
+    const { backend, url } = editorBackend({
+      inventory: makeInventory([curseforge]),
+      handlers: {
+        curseforge_icons: () =>
+          ipcError(makeAppError({ domain: 'curseforge', code: 'CURSEFORGE_KEY_INVALID' })),
+      },
+    });
+    await openMods(url);
+    await waitFor(() => {
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(1);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(rowImage('Do Forge')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('sem mods da CurseForge, não há pedido', async () => {
+    const { backend, url } = editorBackend({
+      inventory: makeInventory([makeItem({ name: 'Do Modrinth', projectId: 'AANobbMI' })]),
+    });
+    await openMods(url);
+    expect(backend.callsOf('curseforge_icons')).toHaveLength(0);
+  });
+
+  it('trocar a chave (que invalida o pack) pede as imagens de novo', async () => {
+    let icons: (typeof ICON)[] = [];
+    const { backend, url } = editorBackend({
+      inventory: makeInventory([curseforge]),
+      handlers: { curseforge_icons: () => icons },
+    });
+    const queryClient = createQueryClient();
+    render(
+      <App history={createMemoryHistory({ initialEntries: [url] })} queryClient={queryClient} />,
+    );
+    await screen.findByRole('searchbox', { name: 'Buscar no pack' }, { timeout: 10_000 });
+    await waitFor(() => {
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(1);
+    });
+    icons = [ICON];
+    await act(() => queryClient.invalidateQueries({ queryKey: ['pack'] }));
+    await showsImage();
   });
 });
