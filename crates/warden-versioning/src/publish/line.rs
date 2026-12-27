@@ -142,6 +142,17 @@ impl PackRepo {
         Ok(Some(blob.content().to_vec()))
     }
 
+    /// Bytes que o instalador recebeu naquela publicação, mesmo depois de uma
+    /// publicação mais nova. A exportação pode ter refeito o índice da versão salva.
+    /// Retorna `None` sem a publicação ou sem o manifesto.
+    pub fn published_manifest(&self, version: &str) -> Result<Option<Vec<u8>>> {
+        let tag = tag_name(&parse_version(version)?);
+        let Some(commit) = self.reference_commit(&format!("{PUBLISH_TAG_PREFIX}{tag}"))? else {
+            return Ok(None);
+        };
+        self.blob_at(commit, "pack.toml")
+    }
+
     /// Versões publicadas, da maior para a menor.
     ///
     /// Erros: leitura do histórico.

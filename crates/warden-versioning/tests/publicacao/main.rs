@@ -972,6 +972,12 @@ async fn arquivo_da_ultima_publicacao_lido_da_linha_local() {
         ctx.repo().published_file("pack.toml").unwrap().as_deref(),
         Some(files["pack.toml"].as_slice())
     );
+    // W-06: o de uma publicação pelo número continua o mesmo.
+    assert_eq!(
+        ctx.repo().published_manifest("1.0.0").unwrap().as_deref(),
+        Some(files["pack.toml"].as_slice())
+    );
+    assert_eq!(ctx.repo().published_manifest("0.9.0").unwrap(), None);
     assert_eq!(ctx.repo().published_file("nada.toml").unwrap(), None);
     assert_eq!(ctx.repo().published_file("config").unwrap(), None);
 }
