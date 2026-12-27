@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::RedactionProfile;
+use crate::player_redact::{redact, redactor};
 
 const TABLE: &str = "\tMinecraft Version: 1.20.1\n\tMod List: \n";
 const END: &str = "\tForge: net.minecraftforge:47.4.0\n";
@@ -420,4 +422,56 @@ fn hash_do_packwiz_json_e_exato() {
     };
     assert_eq!(release.version, "1.0.0");
     assert_eq!(comparison.map(|comparison| comparison.extra.len()), Some(1));
+}
+
+/// A lista como o Warden a lê de verdade: da cópia redigida.
+fn from_player(text: &str) -> ModList {
+    let redactor = redactor(&[text], RedactionProfile::new()).unwrap();
+    extract(&redact(text, &redactor).unwrap())
+}
+
+fn fabric_log(mods: &[(&str, &str)]) -> String {
+    let rows: Vec<String> = mods
+        .iter()
+        .map(|(id, version)| format!("\t- {id} {version}\n"))
+        .collect();
+    format!(
+        "[10:00:00] [main/INFO]: Loading {} mods:\n{}[10:00:01] [main/INFO]: x\n",
+        mods.len(),
+        rows.concat()
+    )
+}
+
+fn fabric_pack(mods: &[(&str, &str)]) -> History {
+    let mods = mods
+        .iter()
+        .map(|(id, version)| saved(&format!("{id}-{version}.jar"), &[(id, version)]))
+        .collect();
+    let mut history = history(vec![candidate("1.0.0", mods)]);
+    for release in history
+        .current
+        .iter_mut()
+        .chain(history.candidates.iter_mut().map(|c| &mut c.release))
+    {
+        release.loader = Some(LogLoader::Fabric);
+    }
+    history
+}
+
+/// Revisão, achado 1: o `jei` do jogador tem outra versão, e isso é uma diferença.
+#[test]
+fn versao_de_quatro_numeros_diferente_e_diferenca() {
+    let list = from_player(&fabric_log(&[
+        ("jei", "15.2.0.20"),
+        ("a", "1"),
+        ("b", "1"),
+        ("c", "1"),
+    ]));
+    let versions = fabric_pack(&[("jei", "15.2.0.27"), ("a", "1"), ("b", "1"), ("c", "1")]);
+    let Verdict::Unsure { comparison } = compare(&list, &versions) else {
+        panic!("{:?}", compare(&list, &versions));
+    };
+    assert_eq!(comparison.changed.len(), 1);
+    assert_eq!(comparison.changed[0].player, "15.2.0.20");
+    assert_eq!(comparison.changed[0].pack, "15.2.0.27");
 }

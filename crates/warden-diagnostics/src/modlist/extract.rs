@@ -2,15 +2,16 @@
 //! conhecidas: pilhas, dependências, bibliotecas e texto livre citam jars que não são mods da
 //! pasta do jogador.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Deserialize;
 
 use super::{ListOrigin, ListedMod, ModList, is_hidden};
-use crate::LogLoader;
 use crate::postcrash::{detect_lines, strip_formatting, text_fixed_regex as fixed_regex};
+use crate::{LogLoader, Placeholder};
 
 /// Forge até o 1.12.1: `UCHIJAAAA  id{versão} [Nome] (arquivo.jar)`.
 static LEGACY_ROW: LazyLock<Regex> = LazyLock::new(|| {
@@ -62,6 +63,10 @@ const NOT_MODS: [&str; 10] = [
     "javafml",
 ];
 
+/// Quatro números: a redação os lê como um endereço IP.
+static FOUR_NUMBERS: LazyLock<Regex> =
+    LazyLock::new(|| fixed_regex(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"));
+
 /// Uma linha maior que isto não é de lista nenhuma.
 const MAX_LINE: usize = 16 * 1024;
 
@@ -90,8 +95,8 @@ struct CachedFile {
 }
 
 /// O `packwiz.json` que o packwiz-installer grava na pasta do jogo.
-fn manifest(text: &str) -> Option<ModList> {
-    let data: Manifest = serde_json::from_str(text).ok()?;
+fn manifest(text: &str) -> Option<(ModList, Kept)> {
+    let data: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let pack_sha256 = data
         .pack_file_hash
         .filter(|hash| {
@@ -121,12 +126,44 @@ fn manifest(text: &str) -> Option<ModList> {
     } else {
         ListOrigin::Installer
     };
-    Some(ModList {
+    let kept = Kept {
+        in_manifest: files.numbers.into_values().flatten().collect(),
+        ..Kept::default()
+    };
+    let list = ModList {
         pack_sha256,
         mods: files.mods,
         origin,
         ..ModList::default()
-    })
+    };
+    Some((list, kept))
+}
+
+/// O que as listas de um arquivo provam não ser dado pessoal, para a redação não estragar.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Por linha, os números da coluna da versão ou do nome do jar que têm a forma de um IP.
+    numbers: HashMap<usize, HashSet<String>>,
+    /// Os dos arquivos do `packwiz.json`, que pode ser uma linha só.
+    in_manifest: HashSet<String>,
+}
+
+/// O que a redação de `text` deve deixar: diz, de um trecho que uma regra quer trocar (a linha e
+/// a posição no texto), se ele fica. Uma versão de quatro números (`jei 15.2.0.20`) não é um
+/// endereço na coluna da versão. Fora daí nada muda.
+pub(crate) fn keeps(text: &str) -> impl Fn(usize, Range<usize>, &Placeholder) -> bool {
+    let kept = read(text).1;
+    move |line, range, placeholder| match placeholder {
+        Placeholder::Ip => {
+            let number = &text[range];
+            kept.in_manifest.contains(number)
+                || kept
+                    .numbers
+                    .get(&line)
+                    .is_some_and(|numbers| numbers.contains(number))
+        }
+        _ => false,
+    }
 }
 
 /// Uma linha de lista, como o log a escreve (campo vazio: o formato não o traz).
@@ -149,12 +186,45 @@ struct Inventory {
     rows: usize,
     /// Quantas o log disse que teria.
     announced: Option<usize>,
+    /// A linha do arquivo que está sendo lida.
+    line: usize,
+    /// Os números de [`Kept`], de todas as listas do arquivo.
+    numbers: HashMap<usize, HashSet<String>>,
 }
 
 impl Inventory {
+    /// Outra lista do mesmo arquivo: vale a última.
+    fn restart(&mut self, announced: Option<usize>) {
+        *self = Self {
+            announced,
+            line: self.line,
+            numbers: std::mem::take(&mut self.numbers),
+            ..Self::default()
+        };
+    }
+
+    /// Guarda os quatro números de uma versão. Com porta, barra, arroba ou outra palavra, a
+    /// coluna não é só uma versão, e o número continua sendo um endereço.
+    fn keep_numbers(&mut self, file: &str, version: &str) {
+        let version = Some(version)
+            .filter(|version| !version.contains(|c: char| c.is_whitespace() || "/\\".contains(c)));
+        for cell in [Some(file), version].into_iter().flatten() {
+            if cell.contains([':', '@']) {
+                continue;
+            }
+            for found in FOUR_NUMBERS.find_iter(cell) {
+                self.numbers
+                    .entry(self.line)
+                    .or_default()
+                    .insert(found.as_str().to_owned());
+            }
+        }
+    }
+
     fn add(&mut self, row: &Row<'_>) {
         self.rows += 1;
         let file = row.file.rsplit(['/', '\\']).next().unwrap_or_default();
+        self.keep_numbers(file, row.version);
         let key = if file.is_empty() { row.id } else { file };
         if key.is_empty()
             || file.len() > 512
@@ -267,16 +337,42 @@ struct Lists {
 }
 
 impl Lists {
+    fn all(&mut self) -> [&mut Inventory; 4] {
+        [
+            &mut self.tables,
+            &mut self.launcher,
+            &mut self.found,
+            &mut self.fabric,
+        ]
+    }
+
+    /// O começo da lista do Fabric. Até o Fabric Loader 0.11, ela vem toda na mesma linha
+    /// (`id@versão, id@versão`).
+    fn loading(&mut self, line: &str) -> bool {
+        let Some(header) = LOADING.captures(line) else {
+            return false;
+        };
+        self.fabric.restart(header[1].parse().ok());
+        let start = header.get(0).map_or(line.len(), |all| all.end());
+        for item in line[start..].split(',') {
+            if let Some((id, version)) = item.trim().split_once('@') {
+                self.fabric.add(&Row {
+                    id,
+                    version,
+                    ..Row::default()
+                });
+            }
+        }
+        true
+    }
+
     /// Uma linha que se reconhece sozinha, fora de seção.
     fn standalone(&mut self, line: &str) -> bool {
         if let Some(captures) = OPTIFINE.captures(line) {
             self.optifine = Some((captures["file"].to_owned(), captures["version"].to_owned()));
         }
         if let Some(captures) = MODS_LOADED.captures(line) {
-            self.tables = Inventory {
-                announced: captures[1].parse().ok(),
-                ..Inventory::default()
-            };
+            self.tables.restart(captures[1].parse().ok());
             return true;
         }
         if let Some(row) = LEGACY_ROW.captures(line) {
@@ -389,13 +485,19 @@ impl Lists {
 /// ([`crate::analyze_text`]) não depende dela.
 #[must_use]
 pub fn extract(text: &str) -> ModList {
-    let text = text.trim_start_matches('\u{feff}');
-    if text.trim_start().starts_with('{')
-        && let Some(list) = manifest(text)
+    read(text).0
+}
+
+fn read(text: &str) -> (ModList, Kept) {
+    if text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('{')
+        && let Some(read) = manifest(text)
     {
-        return list;
+        return read;
     }
-    let text = strip_formatting(text);
+    let text = strip_formatting(text.trim_start_matches('\u{feff}'));
     let context = detect_lines(text.lines());
     let mut result = ModList {
         minecraft: context.minecraft,
@@ -404,12 +506,15 @@ pub fn extract(text: &str) -> ModList {
     };
     let mut lists = Lists::default();
     let mut section = Section::None;
-    for raw in text.lines() {
+    for (number, raw) in text.lines().enumerate() {
+        for list in lists.all() {
+            list.line = number;
+        }
+        let line = raw.trim();
         if raw.len() > MAX_LINE {
             section = Section::None;
             continue;
         }
-        let line = raw.trim();
         let goes_on = match &mut section {
             Section::None => false,
             Section::Modern => lists.modern(raw),
@@ -429,25 +534,15 @@ pub fn extract(text: &str) -> ModList {
         if section != Section::None || lists.standalone(line) {
             continue;
         }
-        if let Some(header) = LOADING.captures(line)
-            && let Some(all) = header.get(0)
-        {
+        if lists.loading(line) {
             section = Section::Loading;
-            lists.fabric = Inventory {
-                announced: header[1].parse().ok(),
-                ..Inventory::default()
-            };
             result.loader.get_or_insert(LogLoader::Fabric);
-            // Até o Fabric Loader 0.11: tudo na mesma linha, `id@versão, id@versão`.
-            for item in line[all.end()..].split(',') {
-                if let Some((id, version)) = item.trim().split_once('@') {
-                    lists.fabric.add(&Row {
-                        id,
-                        version,
-                        ..Row::default()
-                    });
-                }
-            }
+        }
+    }
+    let mut kept = Kept::default();
+    for list in lists.all() {
+        for (line, numbers) in list.numbers.drain() {
+            kept.numbers.entry(line).or_default().extend(numbers);
         }
     }
     // As tabelas do crash report nunca são a última coisa dele.
@@ -472,5 +567,5 @@ pub fn extract(text: &str) -> ModList {
         result.mods = best.mods;
         result.origin = ListOrigin::Game;
     }
-    result
+    (result, kept)
 }

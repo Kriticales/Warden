@@ -421,14 +421,15 @@ fn instances<'a>(text: &'a str, names: &mut BTreeSet<String>, in_paths: &mut InP
 ///
 /// Cada linha esconde o que o texto inteiro e ela sozinha mandam esconder
 /// ([`Redactor::redact_lines`]): no texto inteiro, uma chave sem valor no fim da linha
-/// (`token: Bearer`) pode tomar o nome da chave de baixo pelo valor.
+/// (`token: Bearer`) pode tomar o nome da chave de baixo pelo valor. As versões das listas de mods
+/// ficam, mesmo com quatro números.
 ///
 /// # Errors
 ///
 /// Texto grande demais ou uma busca que não compila: nunca devolve um texto com o dado.
 pub fn redact(text: &str, redactor: &Redactor) -> Result<String, PlayerRedactError> {
     check_size(text)?;
-    let lines = redactor.try_redact_lines(text, &|_| true, &|_, _, _| false)?;
+    let lines = redactor.try_redact_lines(text, &|_| true, &modlist::keeps(text))?;
     let mut output = String::with_capacity(text.len());
     for ((_, line), original) in lines.into_iter().zip(text.split_inclusive('\n')) {
         output.push_str(&line);

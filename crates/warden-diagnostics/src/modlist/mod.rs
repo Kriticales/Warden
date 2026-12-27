@@ -17,6 +17,7 @@ use crate::LogLoader;
 
 pub use compare::{Changed, Comparison, Verdict, compare};
 pub use extract::extract;
+pub(crate) use extract::keeps;
 pub use history::{
     Candidate, Embedded, History, JarMods, ReadError, Release, SavedMod, read_history,
 };

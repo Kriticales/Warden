@@ -198,6 +198,58 @@ fn muitas_instancias() {
     assert!(!safe.contains("Aventura"));
 }
 
+/// Revisão, achado 1: na coluna de versão das listas de mods, quatro números são uma versão.
+#[test]
+fn versao_de_quatro_numeros_das_listas_fica() {
+    for text in [
+        "[10:00:00] [main/INFO]: Loading 2 mods:\n\t- jei 15.2.0.20\n\t   \\-- mekanism 10.4.2.16\n[10:00:01] [main/INFO]: x\n",
+        "[10:00:00] [main/INFO]: [FabricLoader] Loading 2 mods: jei@7.6.1.71, mekanism@10.4.2.16\n",
+        "\tFabric Mods: \n\t\tjei: Just Enough Items 15.2.0.20\n\t\t\tmekanism: Mekanism 10.4.2.16\n\tShaders: x\n",
+        "\tMod List: \n\t\tcoretweaks-15.3.3.2-GTNH.jar |JEI |jei |15.2.0.20 |DONE |x\n\t\tnome-comprido-que-o-forge-corta-1.20.1x-15.2.0.20.j|JEI |jei2 |15.2.0.20 |DONE |x\n\tForge: x\n",
+        "\tMod List: \n\t\tjei.jar Just Enough Items {jei@7.7.1.110 DONE}\n\tForge: x\n",
+        "\t| LCHIJA | jei | 4.16.1.30 | jei_1.12.2-4.16.1.30-x.jar | None |\n",
+        "\tUCHIJAAAA\tCoFH{15.2.0.20} [CoFH] (CoFH-15.2.0.20-329.jar) \n",
+        "Mods:\n  [✔] mekanism-10.4.2.16\n",
+        "{\"cachedFiles\":{\"mods/a\":{\"cachedLocation\":\"mods/coretweaks-15.3.3.2-GTNH.jar\"}}}",
+    ] {
+        assert_eq!(redacted(text), text);
+    }
+}
+
+/// O outro lado do achado 1: fora da coluna da versão, e com forma de endereço, é um IP.
+#[test]
+fn endereco_perto_da_lista_de_mods_some() {
+    let table = "\tMod List: \n\t\tjei.jar |JEI |jei |15.2.0.20 |DONE |x\n";
+    for (text, expected) in [
+        // O mesmo número, fora da lista.
+        (
+            format!("{table}\tForge: x\nConnecting to 15.2.0.20, 25565\n"),
+            format!("{table}\tForge: x\nConnecting to <ip>, 25565\n"),
+        ),
+        (
+            format!("{table}\tServer 203.0.113.7\n- a 203.0.113.7\n"),
+            format!("{table}\tServer <ip>\n- a <ip>\n"),
+        ),
+        // Outra coluna, e a da versão com porta, barra ou arroba.
+        (
+            "\tMod List: \n\t\ta.jar |Em 203.0.113.7 |a |1.0 |DONE |203.0.113.8\n".to_owned(),
+            "\tMod List: \n\t\ta.jar |Em <ip> |a |1.0 |DONE |<ip>\n".to_owned(),
+        ),
+        (
+            "\tMod List: \n\t\ta.jar |A |a |203.0.113.7:25565 |DONE |x\n\t\tb.jar |B |b |/203.0.113.8 |DONE |x\n"
+                .to_owned(),
+            "\tMod List: \n\t\ta.jar |A |a |<ip>:25565 |DONE |x\n\t\tb.jar |B |b |/<ip> |DONE |x\n"
+                .to_owned(),
+        ),
+        (
+            "[10:00:00] [main/INFO]: Loading 1 mods:\n\t- jei 15.2.0.20\n[10:00:00] [Server thread/INFO]: x[/203.0.113.7:51234] entrou\n\t- depois 203.0.113.9\n".to_owned(),
+            "[10:00:00] [main/INFO]: Loading 1 mods:\n\t- jei 15.2.0.20\n[10:00:00] [Server thread/INFO]: x[/<ip>:51234] entrou\n\t- depois <ip>\n".to_owned(),
+        ),
+    ] {
+        assert_eq!(redacted(&text), expected);
+    }
+}
+
 fn crowd(count: usize) -> Vec<String> {
     (0..count).map(|n| format!("Pessoa{n:05}")).collect()
 }
