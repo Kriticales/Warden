@@ -474,12 +474,7 @@ fn scan_one<R: Read + Seek>(
 }
 
 /// Anota o problema, se o jar ainda pode guardar o texto dele.
-fn report(
-    issues: &mut Vec<ScanIssue>,
-    jar: &mut TextBudget,
-    kind: IssueKind,
-    file: &str,
-) -> bool {
+fn report(issues: &mut Vec<ScanIssue>, jar: &mut TextBudget, kind: IssueKind, file: &str) -> bool {
     let fits = jar.keep(file.len()).is_ok();
     if fits {
         issues.push(issue(kind, file));

@@ -978,7 +978,11 @@ fn classes_que_faltam_num_pacote_enorme_param_no_teto_do_jar() {
     let scanned = scan(&jar, Loader::Fabric);
     let issues = &scanned.mods[0].issues;
     let kept: usize = issues.iter().map(|issue| issue.file.len()).sum();
-    assert!(kept <= JAR_LIMIT, "{kept} bytes em {} problemas", issues.len());
+    assert!(
+        kept <= JAR_LIMIT,
+        "{kept} bytes em {} problemas",
+        issues.len()
+    );
     // Para ali, e diz isso uma vez, com o nome da config.
     let last = issues.last().expect("há problemas");
     assert_eq!(
@@ -1062,9 +1066,11 @@ fn nomes_aprendidos_dos_refmaps_contam_no_teto_do_jar() {
 fn textos_das_classes_de_config_contam_no_teto_do_jar() {
     let mut classes = vec![class("x/a/A")];
     for i in 0..30 {
-        classes.push((0..15_000).fold(MixinClass::plain(&format!("x/C{i}Config")), |class, j| {
-            class.string(&format!("{i:02}-{j:05}-{}", "t".repeat(180)))
-        }));
+        classes.push(
+            (0..15_000).fold(MixinClass::plain(&format!("x/C{i}Config")), |class, j| {
+                class.string(&format!("{i:02}-{j:05}-{}", "t".repeat(180)))
+            }),
+        );
     }
     let jar = jar_with_config(mixin_config("x.a", &["A"], None), &classes);
     let scanned = scan(&jar, Loader::Fabric);
@@ -1147,5 +1153,9 @@ fn descritor_com_mais_de_255_parametros_e_recusado() {
 /// Dentro dos 255, muitos métodos ainda somam: cada parâmetro conta no teto da classe.
 #[test]
 fn muitos_metodos_com_descritor_comprido_viram_too_large() {
-    assert_too_large("descritores compridos", &with_plain_methods(2000, 255), None);
+    assert_too_large(
+        "descritores compridos",
+        &with_plain_methods(2000, 255),
+        None,
+    );
 }
