@@ -16,19 +16,33 @@ A ADR-0043 fixou as fontes, a ordem de confiança e os limiares (100%, 90% e 50%
 4. **Entre 50% e 90%** o resultado é `Unsure`: a versão mais parecida e as diferenças, sem afirmar que é ela.
 5. **Contas:** opcionais que o jogador não tem ficam fora do total. Versão escondida conta como mod presente; se só os escondidos levam a versão aos 50%, o resultado é "log incompleto". Uma lista cortada no meio também é "log incompleto", e não "outro pack".
 6. **Versão atual** é a publicada mais nova (a que o jogador pode ter) ou, sem nenhuma publicada, a salva mais nova.
-7. **Sem o jar no cache**, um mod do Fabric não é dado como faltando: sai em `unverified`, e a leitura devolve os hashes para quem chama baixar.
+7. **Sem o jar no cache**, um mod do Fabric não é dado como faltando: sai em `unverified`, e a leitura devolve os hashes para quem chama baixar. A linha do OptiFine tem nome de arquivo, mas não muda isso.
+8. **Jar solto do jogador:** quando a lista diz o arquivo, só o nome do arquivo mostra que ele é um dos embutidos do pack. O id não basta: uma cópia solta de um mod embutido é "a mais", e costuma ser a causa.
+9. **Versão exata com um arquivo quebrado:** o hash diz qual é, mas não há comparação (`comparison: None`).
 
 **O que some do log**
 
 1. Os nomes são aprendidos em todos os arquivos do travamento antes de redigir o primeiro.
 2. O nome da pasta da instância some do texto inteiro. Se ele é só versão, loader ou palavra comum do log (`1.20.1`, `Forge`, `Test`), ou o nome de um mod da lista, some só do caminho.
-3. A lista de mods é lida da **cópia redigida**: um marcador num nome de arquivo (`<ip>`, `<instância>`) vale como pedaço escondido, igual à máscara do mclo.gs. Assim nada do que é mostrado ou guardado vem do texto original.
+3. A lista de mods é lida da **cópia redigida**, e assim nada do que é mostrado ou guardado vem do texto original. Um marcador no nome do arquivo ou no id (`<jogador>smobs`, para um jogador chamado `Alex`) casa por partes. Só um marcador que pode ser a versão (`<ip>`, `**.**`) conta como "versão escondida".
+4. **Versão não é endereço:** nas linhas das listas de mods que a leitura reconhece, quatro números na coluna da versão ou no nome do jar ficam (`jei 15.2.0.20`). Com porta, barra ou arroba, em outra coluna ou em outra linha, somem como sempre. O hash do `pack.toml` no `packwiz.json` também fica inteiro.
+5. **UUID da conta** (`GameProfile`, `UUID …`, `playerdata/…`) some, porque leva ao nome numa consulta pública.
+6. **Códigos de cor** (`§a`, ANSI) saem da cópia: eles podem separar as letras de um nome.
+7. **Nome que o texto não prova** some só do lugar: o autor em `[CHAT] [VIP] Nome: oi` (um mod também escreve `[CHAT] [Mapa] Press: J`) e a pasta de `/media/<nome>/` (pode ser um disco). O de `/run/media/<nome>/` é sempre o usuário, e some do texto inteiro.
+8. **Na dúvida, falha.** Um arquivo passa de 10 MB, um travamento traz mais de 20 mil nomes ou uma busca não compila: a redação devolve erro e não há cópia. Nas outras telas, que usam o redator da D-02 sem erro, o texto inteiro vira `<segredo>`.
+
+**Limites conhecidos**
+
+- `Nome was slain by Zombie`, sem nenhum outro sinal do nome no log, continua à vista. As mensagens de morte são dezenas, mudam com o idioma e com os mods, e valem também para animais e monstros com nome. O nome só some dali quando outra linha o apresenta.
+- Um cargo sem colchetes (`<VIP | Nome>`) e um apelido com outros caracteres não são reconhecidos.
 
 ## Alternativas consideradas
 
 - Ler a lista do texto original e redigir depois cada nome mostrado: um esquecimento bastaria para guardar um dado pessoal.
 - Esconder sempre o nome da instância em todo lugar: com o nome padrão do Prism (`1.20.1`), o diagnóstico perderia a versão do Minecraft.
 - Escolher pela cobertura: ver o item 2.
+- Não trocar o nome do jogador dentro do id de um mod: a cópia mostraria o nome em ids como `alexsmobs`, que podem ser do próprio jogador.
+- Esconder no log inteiro qualquer nome de `[CHAT] [X] Nome: …`: palavras comuns sumiriam de pilhas e de nomes de classe.
 
 ## Consequências
 
