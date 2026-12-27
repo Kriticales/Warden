@@ -18,6 +18,7 @@ pub(super) mod exports;
 pub(super) mod graph;
 pub(super) mod initial_mods_and_link;
 pub(super) mod list_and_details;
+pub(super) mod maintenance;
 pub(super) mod no_network;
 pub(super) mod publish;
 pub(super) mod server_pack;

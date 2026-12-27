@@ -59,6 +59,14 @@ const DEFAULTS: Record<string, Handler> = {
   // Atualizações (P1-12): sem relatório e sem verificação automática.
   updates_report: () => null,
   updates_check: () => null,
+  // Manutenção dos mods (W-04): nada a dizer.
+  maintenance_check: () => ({
+    items: [],
+    local: 0,
+    latestRelease: null,
+    modrinth: null,
+    curseforge: null,
+  }),
   // A tela inicial é Meus packs (P1-07): sem packs, a lista vem vazia.
   packs_list: () => [],
   // O arquivo da lista foi lido por inteiro ao abrir o app.

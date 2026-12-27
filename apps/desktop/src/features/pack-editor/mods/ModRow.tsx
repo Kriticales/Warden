@@ -12,7 +12,14 @@ import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { cn } from '../../../lib/cn';
-import type { InventoryItem, ItemSide, SideChoice, UpdateItem } from '../../../lib/ipc/bindings';
+import type {
+  InventoryItem,
+  ItemSide,
+  MaintenanceItem,
+  SideChoice,
+  UpdateItem,
+} from '../../../lib/ipc/bindings';
+import { MaintenanceTag } from '../../maintenance/MaintenanceTag';
 import { RowUpdate } from '../../updates/RowUpdate';
 import { ProblemMark } from '../../diagnostics/components/ProblemMark';
 import { ItemMarks, SourceTag } from './marks';
@@ -36,6 +43,8 @@ export interface ModRowProps {
   /** O resultado da verificação de atualizações para este item (P1-12). */
   update?: UpdateItem | null | undefined;
   onUpdate?: ((item: InventoryItem) => void) | undefined;
+  /** A situação de manutenção que pede a marca ao lado do nome (W-04). */
+  maintenance?: MaintenanceItem | undefined;
 }
 
 export const ModRow = memo(function ModRow({
@@ -50,6 +59,7 @@ export const ModRow = memo(function ModRow({
   onOpenFile,
   update = null,
   onUpdate,
+  maintenance,
 }: ModRowProps) {
   const { t } = useTranslation('editor');
   const invalid = item.state === 'invalid';
@@ -104,6 +114,7 @@ export const ModRow = memo(function ModRow({
               </button>
               <ItemMarks item={item} />
               <ProblemMark path={item.path} />
+              {maintenance ? <MaintenanceTag item={maintenance} compact /> : null}
               {invalid ? (
                 <span className="modrow__actions">
                   <Button

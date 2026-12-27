@@ -1,0 +1,151 @@
+/*
+ * Página "Manutenção dos mods" (protótipo aprovado, `prototipo.css`, bloco `pro-p-*`): a linha
+ * "quando foi verificado" e a lista de mods, com a barra de gravidade à esquerda.
+ */
+
+.mtn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.mtn-meta__text {
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}
+
+.mtn-support {
+  max-width: 80ch;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.mtn-narrow {
+  max-width: 760px;
+}
+
+.mtn-files {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--color-surface-1);
+  border: var(--border-thin) solid var(--color-border);
+}
+
+.mtn-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-bottom: var(--border-thin) solid var(--color-border);
+  box-shadow: inset var(--border-bar) 0 0 var(--mtn-bar, transparent);
+}
+
+.mtn-file:last-child {
+  border-bottom: 0;
+}
+
+.mtn-file--danger {
+  --mtn-bar: var(--color-danger);
+}
+
+.mtn-file--warn {
+  --mtn-bar: var(--color-warn);
+}
+
+.mtn-file__mod {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mtn-file__titles {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mtn-file__name {
+  font-weight: var(--font-weight-bold);
+}
+
+.mtn-file__ver {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+}
+
+.mtn-file__sub {
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.mtn-file__src {
+  justify-self: end;
+}
+
+.mtn-file__res {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  justify-self: end;
+}
+
+.mtn-file__note,
+.mtn-file__ev,
+.mtn-file__acts {
+  grid-column: 1 / -1;
+  padding-left: calc(var(--space-6) + var(--space-3));
+}
+
+.mtn-file__note {
+  max-width: 80ch;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.mtn-file__ev summary {
+  font-size: var(--text-xs);
+}
+
+.mtn-file__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.mtn-collapsed {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-1);
+  border: var(--border-thin) solid var(--color-border);
+}
+
+.mtn-mini {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mtn-mini li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mtn-ignored {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}

@@ -752,6 +752,8 @@ export const commands = {
 	javaRuntimeRemove: (id: RuntimeId) => typedError<JavaOverview, AppError>(__TAURI_INVOKE("java_runtime_remove", { id })),
 	/**  "Remover Javas sem uso" e devolve a tabela atualizada. */
 	javaRuntimesRemoveUnused: () => typedError<JavaOverview, AppError>(__TAURI_INVOKE("java_runtimes_remove_unused")),
+	/**  A manutenção dos mods. `force` é o "Verificar agora": ignora o que está guardado. */
+	maintenanceCheck: (packId: PackId, force: boolean) => typedError<MaintenanceReport, AppError>(__TAURI_INVOKE("maintenance_check", { packId, force })),
 	/**
 	 *  Os mods de um modpack, com "Já no seu pack", "Compatível", "Sem versão para o seu pack" e
 	 *  "Arquivo fora das lojas". Cancelável pelo ID que chega no canal.
@@ -6301,6 +6303,33 @@ export type LossKind =
 /**  Configs vão sempre para todos os lados. */
 "configsEverywhere";
 
+/**  Um mod do Modrinth ou da CurseForge. */
+export type MaintenanceItem = {
+	/**  Caminho do metafile (a chave do item no inventário). */
+	path: string,
+	source: ItemSource,
+	/**  De quando é a resposta (`None`: não verificado). */
+	checkedAtMs: number | null,
+	/**
+	 *  Data (RFC 3339) do arquivo mais novo do projeto (CurseForge) ou da última atualização
+	 *  dele (Modrinth).
+	 */
+	latestFile: string | null,
+	/**  A situação (`None`: nada a dizer, ou não verificado). */
+	finding: ReportFinding | null,
+};
+
+/**  A manutenção dos mods de um pack. */
+export type MaintenanceReport = {
+	items: MaintenanceItem[],
+	/**  Arquivos do computador e links diretos. */
+	local: number,
+	/**  A versão final mais nova do Minecraft (`None`: sem o catálogo). */
+	latestRelease: string | null,
+	modrinth: SourceProblem | null,
+	curseforge: SourceProblem | null,
+};
+
 /**  Um item da lista, como a interface mostra. */
 export type ManualDownloadItem = {
 	/**  Caminho do metafile no pack (identifica o item). */
@@ -9323,6 +9352,17 @@ export type SourceOffset = {
 	/**  A fonte não tem mais resultados. */
 	done: boolean,
 };
+
+/**  Por que uma plataforma não respondeu nesta verificação. */
+export type SourceProblem = 
+/**  Falta a chave da CurseForge. */
+{ kind: "missingKey" } | 
+/**  Sem conexão, tempo esgotado, limite ou serviço fora do ar. */
+{ kind: "offline" } | 
+/**  Outra falha (chave recusada, resposta que não deu para ler). */
+{ kind: "failed"; 
+/**  O erro, para a interface mostrar. */
+error: AppError };
 
 /**  Referência de um resultado numa fonte. */
 export type SourceRef = {

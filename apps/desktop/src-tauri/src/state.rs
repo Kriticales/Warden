@@ -49,6 +49,8 @@ pub struct AppState {
     pub(crate) tests: Arc<crate::test_session::TestSessions>,
     /// Último relatório de atualizações de cada pack (P1-12; só memória).
     pub update_reports: crate::commands::updates::UpdateReports,
+    /// Manutenção dos mods: o que a CurseForge respondeu nesta execução (T29; só memória).
+    pub(crate) maintenance: crate::commands::maintenance::Session,
     /// Downloads manuais da CurseForge em espera, por pack (L-06; só memória).
     pub(crate) manual_downloads: Arc<crate::commands::cf_blocked::ManualDownloadsHub>,
     /// Vigias de mudanças externas dos packs abertos (A-05).
@@ -161,6 +163,7 @@ impl AppState {
                 modrinth,
                 tests,
                 update_reports: crate::commands::updates::UpdateReports::default(),
+                maintenance: crate::commands::maintenance::Session::default(),
                 manual_downloads: Arc::default(),
                 watchers: PackWatchers::new(),
                 config_search: Arc::default(),

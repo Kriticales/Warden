@@ -14,10 +14,10 @@ export interface ModsFilters {
   kind: ItemKind | null;
   source: ItemSource | null;
   side: ItemSide | null;
-  show: 'all' | 'problems' | 'updates' | 'pinned' | 'optional';
+  show: 'all' | 'problems' | 'updates' | 'pinned' | 'optional' | 'maintenance';
 }
 
-const NO_UPDATES: ReadonlySet<string> = new Set();
+const NO_PATHS: ReadonlySet<string> = new Set();
 
 export const NO_FILTERS: ModsFilters = {
   search: '',
@@ -55,11 +55,15 @@ export function normalize(text: string): string {
     .toLowerCase();
 }
 
-/** `updatable`: caminhos dos itens com atualização disponível (do relatório da P1-12). */
+/**
+ * `updatable`: caminhos dos itens com atualização disponível (do relatório da P1-12).
+ * `unmaintained`: caminhos dos mods com situação de manutenção (W-04).
+ */
 export function matches(
   item: InventoryItem,
   filters: ModsFilters,
-  updatable: ReadonlySet<string> = NO_UPDATES,
+  updatable: ReadonlySet<string> = NO_PATHS,
+  unmaintained: ReadonlySet<string> = NO_PATHS,
 ): boolean {
   const search = normalize(filters.search.trim());
   if (
@@ -83,6 +87,8 @@ export function matches(
       return item.pinned;
     case 'optional':
       return item.optional;
+    case 'maintenance':
+      return unmaintained.has(item.path);
   }
 }
 

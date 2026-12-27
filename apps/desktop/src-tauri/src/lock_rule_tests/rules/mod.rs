@@ -9,6 +9,7 @@ mod exports;
 mod graph;
 mod initial_mods_and_link;
 mod list_and_details;
+mod maintenance;
 mod no_network;
 mod publish;
 mod server_pack;
@@ -27,6 +28,7 @@ pub(super) const FILES: &[(&str, &[Row])] = &[
     ("graph", graph::ROWS),
     ("initial_mods_and_link", initial_mods_and_link::ROWS),
     ("list_and_details", list_and_details::ROWS),
+    ("maintenance", maintenance::ROWS),
     ("no_network", no_network::ROWS),
     ("publish", publish::ROWS),
     ("server_pack", server_pack::ROWS),

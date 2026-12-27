@@ -21,6 +21,8 @@ export interface ModsToolbarProps {
   onChange: (filters: ModsFilters) => void;
   items: readonly InventoryItem[];
   updatableCount: number;
+  /** Mods removidos, arquivados ou parados (W-04). */
+  unmaintainedCount: number;
   onView: (view: ModsView) => void;
 }
 
@@ -29,10 +31,12 @@ export function ModsToolbar({
   onChange,
   items,
   updatableCount,
+  unmaintainedCount,
   onView,
 }: ModsToolbarProps) {
   const { t } = useTranslation('editor');
   const { t: tUpdates } = useTranslation('atualizacoes');
+  const { t: tMaintenance } = useTranslation('manutencao');
   const problems = items.filter((item) => item.state !== 'ok').length;
   const pinned = items.filter((item) => item.pinned).length;
   const optional = items.filter((item) => item.optional).length;
@@ -97,6 +101,7 @@ export function ModsToolbar({
             ['updates', tUpdates('filtro', { count: updatableCount })],
             ['pinned', t('mods.filtros.mostrarFixados', { count: pinned })],
             ['optional', t('mods.filtros.mostrarOpcionais', { count: optional })],
+            ['maintenance', tMaintenance('filtro', { count: unmaintainedCount })],
           ]}
         />
         {hasFilters(filters) ? (

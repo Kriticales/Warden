@@ -32,6 +32,8 @@ import type {
 import { usePersonalNoticeReady } from '../../configs/places/personal-notice';
 import { usePack } from '../../packs/api';
 import { useDropToAdd } from '../../add/local/dropped';
+import { useMaintenance } from '../../maintenance/api';
+import { markedItems, unmaintainedPaths } from '../../maintenance/model';
 import { useAutoCheckUpdates, useUpdatesReport } from '../../updates/api';
 import { CheckButton } from '../../updates/CheckButton';
 import { reportItem, updatableItems } from '../../updates/model';
@@ -196,6 +198,8 @@ function ModsList({
   const [errorOf, setErrorOf] = useState<InventoryItem | null>(null);
   const [updating, setUpdating] = useState<InventoryItem[] | null>(null);
   const updates = useUpdatesReport(packId);
+  // A primeira leitura é a verificação de manutenção ao abrir o pack (W-04).
+  const maintenance = useMaintenance(packId);
   // Só as funções `mutate` são estáveis (o objeto da mutation é novo a cada renderização): as linhas
   // dependem delas para não serem redesenhadas todas a cada tecla ou caixa marcada.
   const { mutate: setSide, isPending: sideBusy } = useSetSide(packId);
@@ -213,15 +217,17 @@ function ModsList({
     return updating.map((item) => current.get(item.path) ?? item);
   }, [updating, items]);
   const updatablePaths = useMemo(() => new Set(updatable.map((item) => item.path)), [updatable]);
+  const unmaintained = useMemo(() => unmaintainedPaths(maintenance.data), [maintenance.data]);
+  const marked = useMemo(() => markedItems(maintenance.data), [maintenance.data]);
   const groups = useMemo(
     () =>
       groupByKind(
         sortItems(
-          items.filter((item) => matches(item, filters, updatablePaths)),
+          items.filter((item) => matches(item, filters, updatablePaths, unmaintained)),
           sort,
         ),
       ),
-    [items, filters, sort, updatablePaths],
+    [items, filters, sort, updatablePaths, unmaintained],
   );
   const invalid = items.filter((item) => item.state === 'invalid').length;
   const outside = items.filter((item) => item.state === 'outsideIndex').length;
@@ -363,6 +369,7 @@ function ModsList({
         onChange={setFilters}
         items={items}
         updatableCount={updatable.length}
+        unmaintainedCount={unmaintained.size}
         onView={onView}
       />
       {chosen.length > 0 ? (
@@ -449,6 +456,7 @@ function ModsList({
                   onOpenFile={onOpenFile}
                   update={reportItem(updates.data, item)}
                   onUpdate={onUpdateItem}
+                  maintenance={marked.get(item.path)}
                 />
               )}
             />
