@@ -250,6 +250,142 @@ fn endereco_perto_da_lista_de_mods_some() {
     }
 }
 
+const ACCOUNT: &str = "0e5bd7d8-1b0c-4a3e-9d3f-0123456789ab";
+
+/// Revisão, achado 3: o UUID da conta leva ao nome dela numa consulta pública.
+#[test]
+fn uuid_da_conta_some() {
+    let compact = ACCOUNT.replace('-', "");
+    for text in [
+        format!("com.mojang.authlib.GameProfile@1f[id={ACCOUNT},name=Inventado_1,properties={{}}]"),
+        format!("GameProfile[id={ACCOUNT}, name=Inventado_1, properties={{}}]"),
+        format!("GameProfile@1f[id={ACCOUNT},name=<null>,properties={{}}]"),
+        format!("Disconnecting UUID {ACCOUNT}"),
+        format!("ServerPlayer['Inventado_1'/12, uuid='{ACCOUNT}', l='x']"),
+        format!("world/playerdata/{ACCOUNT}.dat"),
+        format!(r"world\stats\{ACCOUNT}.json"),
+        format!("https://sessionserver.mojang.com/session/minecraft/profile/{compact}"),
+    ] {
+        let safe = redacted(&format!("{text}\nde novo {ACCOUNT} e {compact}\n"));
+        assert!(!safe.contains("0e5bd7d8"), "{safe}");
+        assert!(!safe.contains("Inventado"), "{safe}");
+    }
+    // O do relatório não é de ninguém.
+    let report = format!("\tCrash Report UUID: {ACCOUNT}\n");
+    assert_eq!(redacted(&report), report);
+}
+
+/// Revisão, achado 3: cargos entre colchetes, códigos de cor e jogadores do Bedrock.
+#[test]
+fn nome_com_cargo_ou_cor_some() {
+    let chat = "[10:00:00] [Render thread/INFO]: [System] [CHAT]";
+    for line in [
+        "<[VIP] Inventado_1> oi",
+        "<[VIP][Dono] Inventado_1> oi",
+        "<Inventado_1 [Clã]> oi",
+        "<§aInventado_1§r> oi",
+        "§7[§6VIP§7] §r<§aInventado_1§r> oi",
+        "<§aInven§btado_1§r> oi",
+        "<\u{1b}[31mInventado_1\u{1b}[0m> oi",
+        "§eInventado_1 joined the game",
+        "§e[VIP] Inventado_1 left the game",
+        "[VIP]Inventado_1 left the game",
+        "[VIP] Inventado_1: oi",
+        "§7[VIP] §fInventado_1§7 » oi",
+        ".Inventado_1 joined the game",
+        ".Inventado_1 left the game",
+        "<.Inventado_1> oi",
+        "There are 2 of a max of 20 players online: .Inventado_1, Outra_2",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let safe = redacted(&format!("{chat} {line}{newline}fim{newline}"));
+            assert!(
+                !safe.contains("nventado") && !safe.contains("Inven") && !safe.contains("Outra_2"),
+                "{line} → {safe}"
+            );
+            assert!(safe.contains("<jogador>"), "{line} → {safe}");
+            assert!(
+                safe.ends_with(&format!("{newline}fim{newline}")),
+                "{safe:?}"
+            );
+        }
+    }
+    // Um nome curto encostado num código de cor.
+    let safe = redacted(&format!("{chat} <§aAna§r> oi\n§bAna caiu\n"));
+    assert!(!safe.contains("Ana"), "{safe}");
+    // O cargo pode ser outro nome, e continua sumindo.
+    let safe = redacted(&format!(
+        "Setting user: Outra_2\n{chat} [Outra_2] Inventado_1: oi\n"
+    ));
+    assert!(
+        safe.ends_with("[CHAT] [<jogador>] <jogador>: oi\n"),
+        "{safe}"
+    );
+    // Um mod que escreve no chat não vira jogador no resto do log.
+    let safe = redacted(&format!(
+        "{chat} [Mapa] Press: J\nat com.example.Compressor\n"
+    ));
+    assert!(safe.ends_with("\nat com.example.Compressor\n"), "{safe}");
+}
+
+/// Revisão, achado 3: o crash report de um jogador sem a lista "All players".
+#[test]
+fn entity_name_de_jogador_some() {
+    for (kind, hidden) in [
+        (
+            "minecraft:player (net.minecraft.server.level.ServerPlayer)",
+            true,
+        ),
+        ("minecraft:player (net.minecraft.class_3222)", true),
+        ("null (net.minecraft.entity.player.EntityPlayerMP)", true),
+        (
+            "minecraft:zombie (net.minecraft.world.entity.monster.Zombie)",
+            false,
+        ),
+        ("minecraft:player (com.example.DeployerFakePlayer)", false),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let text = [
+                &format!("\tEntity Type: {kind}"),
+                "\tEntity ID: 12",
+                "\tEntity Name: Inventado_1",
+                "Inventado_1",
+                "",
+            ]
+            .join(newline);
+            let expected = if hidden {
+                text.replace("Inventado_1", "<jogador>")
+            } else {
+                text.clone()
+            };
+            assert_eq!(redacted(&text), expected);
+        }
+    }
+}
+
+/// Revisão, achado 3: os discos montados pelo Linux trazem o usuário no caminho.
+#[test]
+fn usuario_dos_discos_do_linux_some() {
+    for (text, expected) in [
+        (
+            "em /run/media/inventada/Disco/x e inventada",
+            "em /run/media/<usuário>/Disco/x e <usuário>",
+        ),
+        (
+            "file:///media/inventada/Disco/x",
+            "file:///media/<usuário>/Disco/x",
+        ),
+        // Pode ser o nome de um disco: some só do caminho.
+        (
+            "-Dx=/media/jogos/x com jogos",
+            "-Dx=/media/<usuário>/x com jogos",
+        ),
+        ("assets/media/cube/x.png", "assets/media/cube/x.png"),
+    ] {
+        assert_eq!(redacted(text), expected);
+    }
+}
+
 fn crowd(count: usize) -> Vec<String> {
     (0..count).map(|n| format!("Pessoa{n:05}")).collect()
 }

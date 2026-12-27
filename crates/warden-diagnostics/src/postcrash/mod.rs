@@ -38,7 +38,7 @@ pub(crate) use context::detect_lines;
 pub(crate) use text::fixed_regex as text_fixed_regex;
 // D-06: a assinatura do travamento (`crate::signature`) lê a pilha do achado principal.
 pub(crate) use stack::{crash_blocks, deepest_cause, is_library_jar, mods_in, stack_range};
-pub(crate) use text::CleanLine;
+pub(crate) use text::{CleanLine, strip_codes};
 
 /// O que identifica o achado de um padrão do catálogo (D-06: o sujeito da assinatura do
 /// travamento): os parâmetros da `key`, na ordem do catálogo, e se o padrão é genérico

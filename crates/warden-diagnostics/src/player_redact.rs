@@ -9,13 +9,14 @@
 //! depois cada um é redigido ([`redact`]), porque o crash report costuma repetir o nome que só o
 //! `latest.log` apresenta.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use crate::modlist;
-use crate::postcrash::text_fixed_regex as fixed_regex;
+use crate::postcrash::{strip_codes, text_fixed_regex as fixed_regex};
 use crate::redact::{SearchFailed, batches, percent_decoded};
 use crate::{ExtraRule, Placeholder, RedactionProfile, Redactor};
 
@@ -58,16 +59,26 @@ impl From<SearchFailed> for PlayerRedactError {
 pub const INSTANCE_PLACEHOLDER: &str = "<instância>";
 
 /// Frases em que o jogo escreve o nome de um jogador, além das que a D-02 já lê. O nome é o
-/// grupo que participou.
+/// grupo que participou. Antes dele pode vir o cargo entre colchetes (`[VIP] Nome`) e o ponto dos
+/// jogadores do Bedrock (`.Nome`).
 static PLAYER_PHRASES: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
         r"(?m)(?:",
         // Entre aspas, a D-02 aprende o nome com a aspa junto.
         r#"(?:Setting user:[ \t]*|--username[,= \t]+)["'](?P<a>[A-Za-z0-9_]{1,16})["']"#,
-        r"|\]:? (?P<b>[A-Za-z0-9_]{3,16}) (?:left the game|lost connection: |has made the advancement \[|has completed the challenge \[|has reached the goal \[)",
-        r"|\]:? <(?P<c>[A-Za-z0-9_]{3,16})> \S",
-        r"|\bGameProfile\S*\[id=[^,\]\r\n]*,[ ]?name=(?P<d>[A-Za-z0-9_]{1,16}),",
+        r"|\]:?[ ]?\.?(?P<b>[A-Za-z0-9_]{3,16}) (?:joined the game|left the game|lost connection: |has made the advancement \[|has completed the challenge \[|has reached the goal \[)",
+        r"|\]:? <(?:\[[^\[\]\r\n]{1,64}\][ ]?)*\.?(?P<c>[A-Za-z0-9_]{3,16})(?:[ ]?\[[^\[\]\r\n]{1,64}\])*> \S",
+        r"|\bGameProfile\S*\[id=[^,\]\r\n]*,[ ]?name=(?P<d>[A-Za-z0-9_]{1,16})[,\]]",
         r")",
+    ))
+});
+
+/// O chat dos plugins de servidor: `[CHAT] [VIP] Nome: oi`. Um mod também escreve assim
+/// (`[CHAT] [Mapa] Press: J`), por isso o nome some só dali, e não do log inteiro.
+static RANKED_CHAT: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r"\[CHAT\] (?:\[[^\[\]\r\n]{1,64}\][ ]?)+\.?",
+        r"(?P<name>[A-Za-z0-9_]{3,16})[ ]?[:»>›] ?\S",
     ))
 });
 
@@ -79,12 +90,43 @@ static PLAYER_ENTITY: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// O jogador nos detalhes do crash report, que pode vir sem a lista "All players".
+static CRASHED_PLAYER: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r"(?m)Entity Type:[ \t]*(?P<class>minecraft:player\b[^\r\n]*",
+        r"|[^\r\n]*(?:Player(?:Entity|MP|SP)?|class_(?:742|745|746|1657|3222))\)[^\r\n]*)\r?\n",
+        r"(?:[^\r\n]*\r?\n)?[ \t]*Entity Name:[ \t]*\.?(?P<name>[A-Za-z0-9_]{1,16})[ \t]*\r?$",
+    ))
+});
+
+/// Onde o jogo escreve o UUID da conta, além do que a D-02 já lê. Uma consulta pública leva dele
+/// ao nome. O UUID do próprio crash report (grupo `report`) não é de ninguém.
+static ACCOUNT_UUID: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r"(?i)(?:\bGameProfile\S*\[id=",
+        r#"|(?P<report>\bReport )?\bUUID(?:[ \t]*[:=])?[ \t]*["']?"#,
+        r"|\b(?:playerdata|stats|advancements|profile)[/\\]+)",
+        r"(?P<uuid>[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})",
+    ))
+});
+
+/// Onde o Linux monta os discos de cada usuário: `/run/media/<usuário>/Disco` e, no Ubuntu,
+/// `/media/<usuário>/Disco`. Sem o `run`, o nome pode ser o do próprio disco, e some só dali.
+static RUN_MEDIA: LazyLock<Regex> =
+    LazyLock::new(|| fixed_regex(r#"/run/media/(?P<name>[^/\\\r\n"'*?<>|:]{1,64})/"#));
+static MEDIA: LazyLock<Regex> = LazyLock::new(|| {
+    fixed_regex(concat!(
+        r"(?m)(?:^|[^\w/\\.-]|file://)/media/",
+        r#"(?P<name>[^/\\\r\n"'*?<>|:]{1,64})/"#,
+    ))
+});
+
 /// A resposta do `/list`: na mesma linha ou, até o Minecraft 1.12, na linha seguinte.
 static PLAYER_LIST: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
         r"(?m)There are [1-9]\d*(?:/\d+| of a max(?: of)? \d+) players online:[ \t]*",
         r"(?:\r?\n[^\r\n]*\]:[ \t]+)?",
-        r"(?P<names>[A-Za-z0-9_]{1,16}(?:,[ \t]*[A-Za-z0-9_]{1,16})*)[ \t]*\r?$",
+        r"(?P<names>\.?[A-Za-z0-9_]{1,16}(?:,[ \t]*\.?[A-Za-z0-9_]{1,16})*)[ \t]*\r?$",
     ))
 });
 
@@ -206,14 +248,16 @@ fn players(text: &str) -> BTreeSet<&str> {
         })
         .map(|name| name.as_str());
     // Os jogadores falsos das máquinas (`DeployerFakePlayer`) têm nome de mod.
-    let entities = PLAYER_ENTITY
-        .captures_iter(text)
+    let entities = [&PLAYER_ENTITY, &CRASHED_PLAYER]
+        .into_iter()
+        .flat_map(|regex| regex.captures_iter(text))
         .filter(|found| !found["class"].contains("Fake"))
         .filter_map(|found| found.name("name").map(|name| name.as_str()));
     let lists = PLAYER_LIST
         .captures_iter(text)
         .filter_map(|found| found.name("names").map(|names| names.as_str()))
-        .flat_map(|names| names.split(',').map(str::trim));
+        .flat_map(|names| names.split(','))
+        .map(|name| name.trim().trim_start_matches('.'));
     phrases.chain(entities).chain(lists).collect()
 }
 
@@ -326,11 +370,17 @@ fn readings(name: &str) -> impl Iterator<Item = String> {
         .map(|name| name.trim().to_owned())
 }
 
-fn check_size(text: &str) -> Result<(), PlayerRedactError> {
+/// O texto sem os códigos de cor (`§a`, ANSI), que separariam as letras de um nome. Mantém as
+/// linhas.
+fn without_codes(text: &str) -> Result<Cow<'_, str>, PlayerRedactError> {
     if text.len() > MAX_INPUT {
         return Err(PlayerRedactError::TooLarge { bytes: text.len() });
     }
-    Ok(())
+    Ok(if text.contains(['§', '\u{1b}']) {
+        Cow::Owned(text.split_inclusive('\n').map(strip_codes).collect())
+    } else {
+        Cow::Borrowed(text)
+    })
 }
 
 /// Os nomes de instância achados num caminho, por pasta das instâncias (com a barra).
@@ -350,17 +400,26 @@ pub fn redactor(
     texts: &[&str],
     mut profile: RedactionProfile,
 ) -> Result<Redactor, PlayerRedactError> {
-    for text in texts {
-        check_size(text)?;
-    }
+    let texts: Vec<Cow<'_, str>> = texts
+        .iter()
+        .map(|text| without_codes(text))
+        .collect::<Result<_, _>>()?;
     let mut names = BTreeSet::new();
     let mut in_paths = InPaths::new();
     let mut mods = BTreeSet::new();
-    for text in texts {
+    for text in &texts {
         for player in players(text) {
             if !NOT_PLAYERS.contains(&player) {
                 profile = profile.with_player(player);
             }
+        }
+        for found in ACCOUNT_UUID.captures_iter(text) {
+            if found.name("report").is_none() {
+                profile = profile.with_player_uuid(&found["uuid"]);
+            }
+        }
+        for found in RUN_MEDIA.captures_iter(text) {
+            profile = profile.with_username(&found["name"]);
         }
         mods.extend(mod_names(text));
         instances(text, &mut names, &mut in_paths);
@@ -376,7 +435,11 @@ pub fn redactor(
     if learned.profile().names() + names.len() + in_path > MAX_NAMES || in_paths.len() > MAX_DIRS {
         return Err(PlayerRedactError::TooManyNames);
     }
-    let mut profile = learned.profile().clone();
+    let mut profile = learned
+        .profile()
+        .clone()
+        .with_rule(ExtraRule::only_name(&RANKED_CHAT, Placeholder::Player))
+        .with_rule(ExtraRule::only_name(&MEDIA, Placeholder::User));
     for rule in everywhere(&names)? {
         profile = profile.with_rule(rule);
     }
@@ -417,7 +480,7 @@ fn instances<'a>(text: &'a str, names: &mut BTreeSet<String>, in_paths: &mut InP
 }
 
 /// A cópia sem dados pessoais: a única que o Warden mostra, guarda ou envia. Mantém as linhas (e
-/// o número delas), inclusive com CRLF.
+/// o número delas), inclusive com CRLF, e sai sem os códigos de cor.
 ///
 /// Cada linha esconde o que o texto inteiro e ela sozinha mandam esconder
 /// ([`Redactor::redact_lines`]): no texto inteiro, uma chave sem valor no fim da linha
@@ -428,8 +491,8 @@ fn instances<'a>(text: &'a str, names: &mut BTreeSet<String>, in_paths: &mut InP
 ///
 /// Texto grande demais ou uma busca que não compila: nunca devolve um texto com o dado.
 pub fn redact(text: &str, redactor: &Redactor) -> Result<String, PlayerRedactError> {
-    check_size(text)?;
-    let lines = redactor.try_redact_lines(text, &|_| true, &modlist::keeps(text))?;
+    let text = without_codes(text)?;
+    let lines = redactor.try_redact_lines(&text, &|_| true, &modlist::keeps(&text))?;
     let mut output = String::with_capacity(text.len());
     for ((_, line), original) in lines.into_iter().zip(text.split_inclusive('\n')) {
         output.push_str(&line);

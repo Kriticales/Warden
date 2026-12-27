@@ -184,9 +184,13 @@ pub(crate) fn fixed_regex(pattern: &str) -> Regex {
 /// Tira códigos ANSI e `§x`, `\r` e `\u{0}`.
 #[must_use]
 pub fn strip_formatting(text: &str) -> String {
+    strip_codes(text).replace(['\r', '\u{0}'], "")
+}
+
+/// Tira só os códigos ANSI e `§x`.
+pub(crate) fn strip_codes(text: &str) -> String {
     let without_ansi = ANSI.replace_all(text, "");
-    let without_codes = FORMATTING_CODE.replace_all(&without_ansi, "");
-    without_codes.replace(['\r', '\u{0}'], "")
+    FORMATTING_CODE.replace_all(&without_ansi, "").into_owned()
 }
 
 /// Tira as marcas XML do log4j de uma linha, mantendo o texto.

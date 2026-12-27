@@ -120,13 +120,15 @@ pub struct ExtraRule {
 #[derive(Clone)]
 enum ExtraKind {
     Pattern(Regex),
+    /// Some só o grupo `name` do trecho casado.
+    Name(Regex),
     Literal(String),
 }
 
 impl fmt::Debug for ExtraRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match &self.kind {
-            ExtraKind::Pattern(_) => "expressão",
+            ExtraKind::Pattern(_) | ExtraKind::Name(_) => "expressão",
             ExtraKind::Literal(_) => "texto fixo",
         };
         f.debug_struct("ExtraRule")
@@ -154,6 +156,15 @@ impl ExtraRule {
             kind: ExtraKind::Pattern(regex),
             placeholder,
         })
+    }
+
+    /// Regra por expressão que troca só o grupo `name`: o texto em volta mostra o que ele é, mas
+    /// não prova que seja um nome no resto do texto.
+    pub(crate) fn only_name(regex: &Regex, placeholder: Placeholder) -> Self {
+        Self {
+            kind: ExtraKind::Name(regex.clone()),
+            placeholder,
+        }
     }
 
     /// Regra por texto fixo, tratado como um nome (sem diferenciar maiúsculas, com as mesmas
@@ -1762,8 +1773,12 @@ impl Redactor {
 
         // Regras extras (as de texto fixo estão com os nomes).
         for rule in &profile.rules {
-            if let ExtraKind::Pattern(regex) = &rule.kind {
-                match_spans(regex, text, &rule.placeholder, spans);
+            match &rule.kind {
+                ExtraKind::Pattern(regex) => match_spans(regex, text, &rule.placeholder, spans),
+                ExtraKind::Name(regex) => {
+                    group_spans(regex, &["name"], text, &rule.placeholder, spans);
+                }
+                ExtraKind::Literal(_) => {}
             }
         }
     }
