@@ -2990,3 +2990,56 @@ async fn busca_nas_configs_nao_mostra_mais_do_que_a_linha_sozinha() {
     let found = tool_lines(&tools, "search_configs", json!({ "query": "nota" })).await;
     assert_eq!(found, "nota = \"NeoForge <ip>\"");
 }
+
+/// x5-4: com o arquivo redigido inteiro, o fim da linha de cima tomava o nome da chave de baixo pelo
+/// valor, e a senha (ou o nome) que a linha sozinha escondia chegava à IA.
+#[tokio::test]
+async fn linha_de_cima_nao_poe_a_vista_o_valor_da_config_de_baixo() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    let pairs = [
+        ("# Tipo do token: bearer", "password: abcsenha", "abcsenha"),
+        ("auth-token: Bearer", "webhook-secret: hunter2", "hunter2"),
+        (
+            "authToken = Bearer",
+            "clientSecret = \"abc senha\"",
+            "senha",
+        ),
+        ("# Database hostname:", "hostname: db.ana.net", "db.ana.net"),
+        ("bind-hostname=", "public-hostname=pc-da-ana", "pc-da-ana"),
+        ("user.name =", "user.name = joao", "joao"),
+        ("--accessToken", "--session abc123", "abc123"),
+        ("--username", "--username joao", "joao"),
+    ];
+    let mut cases = Vec::new();
+    for (pair, (above, below, value)) in (1..).zip(pairs) {
+        for (name, end) in [("lf", "\n"), ("crlf", "\r\n")] {
+            let file = format!("config/par-{pair}-{name}.yml");
+            let text = format!("{above}{end}{below}{end}porta: 1{end}");
+            add_file(&setup.root, &file, &text);
+            cases.push((file, below, value));
+        }
+    }
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+    let mut leaks = Vec::new();
+    for (file, below, value) in cases {
+        let all = [1, 2, 3].map(|line| format!("config:{file}#L{line}"));
+        for (name, args) in [
+            ("read_config", json!({ "path": file })),
+            ("search_configs", json!({ "query": file })),
+        ] {
+            let items = tool_items(&tools, name, args).await;
+            assert!(items.iter().map(|(id, _)| id).eq(&all), "{name}: {items:?}");
+            if items.iter().any(|(_, text)| text.contains(value)) {
+                leaks.push((name, items));
+            }
+        }
+        // Pela linha de baixo: a dos dois arquivos do par.
+        let items = tool_items(&tools, "search_configs", json!({ "query": below })).await;
+        assert_eq!(items.len(), 2, "{below}: {items:?}");
+        assert!(items.iter().any(|(id, _)| *id == all[1]), "{items:?}");
+        if items.iter().any(|(_, text)| text.contains(value)) {
+            leaks.push(("search_configs pela linha", items));
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+}

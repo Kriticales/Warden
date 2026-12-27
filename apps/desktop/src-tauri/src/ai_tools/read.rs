@@ -859,9 +859,9 @@ async fn search_configs(tools: &PackTools<'_>, query: &str) -> Result<ToolOutput
     Ok(game(items))
 }
 
-/// As linhas `found` (o arquivo em `files` e a linha, em ordem) como saem do computador. O arquivo
-/// é redigido inteiro: a linha sozinha não mostra que é o valor da chave de cima. A redação não
-/// junta nem parte linhas. Só os arquivos com resultado são redigidos.
+/// As linhas `found` (o arquivo em `files` e a linha, em ordem) como saem do computador. A redação
+/// olha o arquivo inteiro: a linha sozinha não mostra que é o valor da chave de cima. Só os arquivos
+/// com resultado são redigidos.
 fn redacted_lines(
     files: &[ConfigText],
     found: &[(usize, usize)],
@@ -873,15 +873,17 @@ fn redacted_lines(
         else {
             continue;
         };
-        let text = redactor.redact(text).text;
-        let lines = text.lines().enumerate();
-        items.extend(
-            lines
-                .filter(|(index, _)| hits.iter().any(|(_, hit)| hit == index))
-                .map(|(index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line)),
-        );
+        let lines = redactor.redact_lines(text, |index| hits.iter().any(|(_, hit)| *hit == index));
+        items.extend(config_items(path, lines));
     }
     items
+}
+
+/// As linhas já redigidas da config `path`, com o número que a IA cita.
+fn config_items(path: &str, lines: Vec<(usize, String)>) -> impl Iterator<Item = ToolItem> {
+    lines
+        .into_iter()
+        .map(move |(index, line)| ToolItem::new(format!("config:{path}#L{}", index + 1), line))
 }
 
 async fn read_config(tools: &PackTools<'_>, path: &str) -> Result<ToolOutput, String> {
@@ -890,33 +892,28 @@ async fn read_config(tools: &PackTools<'_>, path: &str) -> Result<ToolOutput, St
     let redactor = tools.redactor.clone();
     let pack_id = tools.pack_id;
     let _lock = tools.state.locks.read(tools.pack_id).await;
-    let content = tauri::async_runtime::spawn_blocking(move || {
+    let items = tauri::async_runtime::spawn_blocking(move || {
         let aliases = Aliases {
             redactor: &redactor,
             pack_id,
         };
         let relative = aliases.config_path(&root, &cited)?;
-        let mut content = warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)?;
-        // O arquivo inteiro, antes de separar e de cortar as linhas: a linha sozinha não mostra que
-        // é o valor da chave de cima.
-        content.text = content.text.map(|text| redactor.redact(&text).text);
-        Ok::<_, warden_project::Error>(content)
+        let content = warden_project::configs::read_file(&root, ConfigOrigin::Pack, &relative)?;
+        // Com o arquivo inteiro, antes de cortar as linhas: a linha sozinha não mostra que é o valor
+        // da chave de cima, nem que versão do loader o arquivo escreve.
+        Ok::<_, warden_project::Error>(content.text.map(|text| {
+            let lines = redactor
+                .learning_versions_from([text.as_str()])
+                .redact_lines(&text, |index| index < FILE_LIMIT);
+            config_items(&content.path, lines).collect()
+        }))
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|_| format!("A config '{path}' não existe ou não pode ser lida."))?;
-    let text = content
-        .text
-        .ok_or_else(|| format!("A config '{path}' não é texto ou é grande demais."))?;
-    Ok(game(
-        text.lines()
-            .take(FILE_LIMIT)
-            .enumerate()
-            .map(|(index, line)| {
-                ToolItem::new(format!("config:{}#L{}", content.path, index + 1), line)
-            })
-            .collect(),
-    ))
+    let items =
+        items.ok_or_else(|| format!("A config '{path}' não é texto ou é grande demais."))?;
+    Ok(game(items))
 }
 
 async fn history(tools: &PackTools<'_>, limit: i64) -> Result<ToolOutput, String> {

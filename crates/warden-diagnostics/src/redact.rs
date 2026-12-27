@@ -1635,6 +1635,76 @@ impl Redactor {
         keep_markers(text, &mut spans);
         apply(text, spans).text
     }
+
+    /// As linhas de `text` que `wanted` escolhe (contadas do zero, como em [`str::lines`]), com o
+    /// número de cada uma. Cada linha esconde o que o texto inteiro mostra ser um segredo ou um nome
+    /// (a senha na linha de baixo da chave) e também tudo o que ela esconderia sozinha: há regras que
+    /// passam da quebra de linha, e no texto inteiro o nome de uma chave pode ser tomado pelo valor
+    /// da linha de cima. A linha sozinha só conhece as versões deste redator; para valerem as que o
+    /// texto escreve, use antes [`Redactor::learning_versions_from`].
+    #[must_use]
+    pub fn redact_lines(&self, text: &str, wanted: impl Fn(usize) -> bool) -> Vec<(usize, String)> {
+        let mut lines: Vec<OutputLine<'_>> = output_lines(text)
+            .filter(|line| wanted(line.index))
+            .map(|line| OutputLine {
+                spans: self.spans(line.text, FourNumbers::Address),
+                ..line
+            })
+            .collect();
+        for span in self.spans(text, FourNumbers::Address) {
+            // As linhas estão em ordem: pula as que terminam antes do trecho.
+            let first = lines.partition_point(|line| line.end() <= span.start);
+            let touched = lines.iter_mut().skip(first);
+            for line in touched.take_while(|line| line.start < span.end) {
+                line.spans.push(Span {
+                    start: span.start.max(line.start) - line.start,
+                    end: span.end.min(line.end()) - line.start,
+                    placeholder: span.placeholder.clone(),
+                });
+            }
+        }
+        lines
+            .into_iter()
+            .map(|line| (line.index, apply(line.text, line.spans).text))
+            .collect()
+    }
+}
+
+/// Uma linha que [`Redactor::redact_lines`] devolve: onde ela começa no texto e o que some nela.
+struct OutputLine<'a> {
+    index: usize,
+    start: usize,
+    text: &'a str,
+    /// Trechos contados do começo da linha.
+    spans: Vec<Span>,
+}
+
+impl OutputLine<'_> {
+    /// Onde a linha termina no texto, sem a quebra.
+    fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
+}
+
+/// As linhas de [`str::lines`] com a posição de cada uma, ainda sem nada a esconder.
+fn output_lines(text: &str) -> impl Iterator<Item = OutputLine<'_>> {
+    let mut next = 0;
+    text.split_inclusive('\n')
+        .enumerate()
+        .map(move |(index, line)| {
+            let start = next;
+            next += line.len();
+            // Sem o `\n`, um `\r` no fim do texto é da linha.
+            let text = line
+                .strip_suffix('\n')
+                .map_or(line, |line| line.strip_suffix('\r').unwrap_or(line));
+            OutputLine {
+                index,
+                start,
+                text,
+                spans: Vec::new(),
+            }
+        })
 }
 
 /// Valores exatos (chaves do cofre): diferenciam maiúsculas e casam em qualquer lugar.
@@ -2480,5 +2550,187 @@ mod tests {
             assert_eq!(redactor.redact(text).text, expected);
             assert_eq!(redactor.redact_again(text), expected);
         }
+    }
+
+    /// Só os textos de [`Redactor::redact_lines`], com todas as linhas.
+    fn all_lines(text: &str) -> Vec<String> {
+        let lines = Redactor::new(profile()).redact_lines(text, |_| true);
+        assert!(
+            lines
+                .iter()
+                .map(|(index, _)| *index)
+                .eq(0..text.lines().count()),
+            "{text:?}"
+        );
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// x5-4: no texto inteiro, a regra que começa na linha de cima toma o nome da chave de baixo
+    /// pelo valor, e o valor de verdade ficava à vista.
+    #[test]
+    fn linha_de_um_texto_esconde_o_que_esconderia_sozinha() {
+        let mut leaks = Vec::new();
+        for (above, below, value) in [
+            ("# Tipo do token: bearer", "password: abcsenha", "abcsenha"),
+            ("auth-token: Bearer", "webhook-secret: hunter2", "hunter2"),
+            (
+                "authToken = Bearer",
+                "clientSecret = \"abc senha\"",
+                "senha",
+            ),
+            ("# Database hostname:", "hostname: db.ana.net", "db.ana.net"),
+            ("bind-hostname=", "public-hostname=pc-da-ana", "pc-da-ana"),
+            ("user.name =", "user.name = joao", "joao"),
+            ("--accessToken", "--session abc123", "abc123"),
+            ("--username", "--username joao", "joao"),
+        ] {
+            for end in ["\n", "\r\n"] {
+                let text = format!("{above}{end}{below}{end}porta: 1{end}");
+                let lines = all_lines(&text);
+                assert_eq!(lines[2], "porta: 1");
+                if lines.iter().any(|line| line.contains(value)) {
+                    leaks.push((text, lines));
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{leaks:#?}");
+    }
+
+    /// x5-4: qualquer linha de cima com qualquer linha de baixo, sem escolher os pares.
+    #[test]
+    fn nenhuma_linha_de_cima_poe_a_vista_o_valor_da_de_baixo() {
+        let above = [
+            "token: Bearer",
+            "# Tipo do token: bearer",
+            "\"accessToken\": \"Bearer",
+            "# hostname:",
+            "hostname=",
+            "computername=",
+            "user.name =",
+            "user.name: \"",
+            "--accessToken",
+            "--session",
+            "--xuid =",
+            "--clientId,",
+            "--username",
+            "--uuid",
+            "player_uuid:",
+            "Authorization:",
+            "Authorization: Bearer",
+            "password:",
+            "password = \"abc",
+            "password=abc\\",
+            "senha: |",
+            "S:token <",
+            "Setting user: ",
+            "C:\\Users\\",
+            "porta: 1",
+        ];
+        let below = [
+            "password: xpto77",
+            "  password: xpto77",
+            "senha=xpto77",
+            "api_key: \"xpto77 xpto77\"",
+            "clientSecret = 'xpto77 xpto77'",
+            "token = xpto77",
+            "token: Bearer xpto77",
+            "S:password=xpto77",
+            "Authorization: Basic xpto77",
+            "hostname: xpto77",
+            "public-hostname=xpto77",
+            "computername = \"xpto77\"",
+            "user.name = xpto77",
+            "--session xpto77",
+            "--accessToken=xpto77",
+            "--username xpto77",
+            "--username, xpto77",
+            "Setting user: xpto77",
+            "pasta = /home/xpto77/mods",
+            "dono: xpto77@example.com",
+        ];
+        let mut leaks = Vec::new();
+        for below in below {
+            assert!(!clean(below, &profile()).contains("xpto77"), "{below}");
+            for above in above {
+                for end in ["\n", "\r\n", "\n\n"] {
+                    let text = format!("{above}{end}{below}");
+                    let lines = all_lines(&text);
+                    if lines.iter().any(|line| line.contains("xpto77")) {
+                        leaks.push((text, lines));
+                    }
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{}: {leaks:#?}", leaks.len());
+    }
+
+    /// x5-4: o valor na linha de baixo da chave (pa-13) continua escondido em cada linha.
+    #[test]
+    fn linhas_de_um_texto_escondem_o_valor_da_chave_de_cima() {
+        for (text, expected) in [
+            (
+                "password:\n  minhasenha longa\nporta: 1",
+                "password:\n  <segredo>\nporta: 1",
+            ),
+            (
+                "senha:\r\n- minhasenha\r\n- outra\r\nporta: 1\r\n",
+                "senha:\n- <segredo>\n- <segredo>\nporta: 1",
+            ),
+            (
+                "token: |\n  a: minhasenha\n\n  b\nsecret: >-\n  outra\nporta: 1\n",
+                "token: <segredo>\n  <segredo>\n\n  <segredo>\nsecret: >-\n  <segredo>\nporta: 1",
+            ),
+            (
+                "S:password <\n    minhasenha\n >\nI:porta=1",
+                "S:password <\n    <segredo>\n >\nI:porta=1",
+            ),
+            (
+                "password=abc\\\r\nminhasenha\\\r\nfim\r\nporta=1",
+                "password=<segredo>\n<segredo>\n<segredo>\nporta=1",
+            ),
+            // Um nome que outra linha revela.
+            (
+                "jogo = C:\\Users\\Mariazinha\\x\ndona: mariazinha",
+                "jogo = C:\\Users\\<usuário>\\x\ndona: <usuário>",
+            ),
+            // Uma linha só, linhas vazias e texto vazio.
+            ("password: abc", "password: <segredo>"),
+            ("\n\r\nporta: 1", "\n\nporta: 1"),
+            ("", ""),
+        ] {
+            assert_eq!(all_lines(text).join("\n"), expected, "{text:?}");
+        }
+        // As linhas são as de `str::lines`, também com um `\r` solto no fim.
+        let text = "é: 1\r\n\r\nfim\r";
+        assert!(all_lines(text).iter().map(String::as_str).eq(text.lines()));
+    }
+
+    /// x5-4: só as linhas pedidas saem, com o número delas e o que o texto inteiro mostra.
+    #[test]
+    fn linhas_pedidas_saem_com_o_numero_no_texto() {
+        let text = "porta: 1\npassword:\n  minhasenha\nsenha: outra\nfim: 1\n";
+        let redactor = Redactor::new(profile());
+        assert_eq!(
+            redactor.redact_lines(text, |index| index == 2 || index == 3),
+            [
+                (2, "  <segredo>".to_owned()),
+                (3, "senha: <segredo>".to_owned())
+            ]
+        );
+        assert!(redactor.redact_lines(text, |_| false).is_empty());
+    }
+
+    /// x5-4: a linha sozinha só conhece a versão do loader que outra linha escreve quando o redator
+    /// aprendeu com o texto.
+    #[test]
+    fn linhas_de_um_texto_com_a_versao_do_loader() {
+        let redactor = Redactor::new(profile()).with_known_versions("", None);
+        let text = "a = neoforge-26.1.0.5.jar\nb = NeoForge 26.1.0.5";
+        let second = |redactor: &Redactor| redactor.redact_lines(text, |index| index == 1);
+        assert_eq!(second(&redactor), [(1, "b = NeoForge <ip>".to_owned())]);
+        assert_eq!(
+            second(&redactor.learning_versions_from([text])),
+            [(1, "b = NeoForge 26.1.0.5".to_owned())]
+        );
     }
 }
