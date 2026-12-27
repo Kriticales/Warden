@@ -1,10 +1,11 @@
 /**
  * Linha de item da lista de Mods (`design/system/components.js` → `modRow`): seleção, ícone e
- * nome (abre os detalhes), descrição curta, versão legível, fonte e lado editável na linha.
+ * nome (abre os detalhes), grupos, a nota ou a descrição curta, versão legível, fonte e lado
+ * editável na linha.
  * Arquivo inválido: o nome do arquivo, o erro curto e as ações Ver erro e Abrir no editor de
  * texto; os outros itens não são afetados (SPEC T06).
  */
-import { FileCode } from 'lucide-react';
+import { FileCode, StickyNote } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,9 +13,17 @@ import { ItemIcon } from '../../../components/common/ItemIcon';
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { cn } from '../../../lib/cn';
-import type { InventoryItem, ItemSide, SideChoice, UpdateItem } from '../../../lib/ipc/bindings';
+import type {
+  InventoryItem,
+  ItemSide,
+  ModGroup,
+  SideChoice,
+  UpdateItem,
+} from '../../../lib/ipc/bindings';
 import { RowUpdate } from '../../updates/RowUpdate';
 import { ProblemMark } from '../../diagnostics/components/ProblemMark';
+import { GroupChips } from '../annotations/GroupChips';
+import '../annotations/annotations.css';
 import { ItemMarks, SourceTag } from './marks';
 
 export const SIDE_CHOICES: readonly SideChoice[] = ['both', 'client', 'server'];
@@ -36,6 +45,11 @@ export interface ModRowProps {
   /** O resultado da verificação de atualizações para este item (P1-12). */
   update?: UpdateItem | null | undefined;
   onUpdate?: ((item: InventoryItem) => void) | undefined;
+  /** A nota do usuário, que toma o lugar da descrição (SPEC T31). */
+  note?: string | undefined;
+  /** Os grupos do item; o da seção em que a linha está (`inGroup`) não se repete. */
+  groups?: readonly ModGroup[] | undefined;
+  inGroup?: string | undefined;
 }
 
 export const ModRow = memo(function ModRow({
@@ -50,13 +64,18 @@ export const ModRow = memo(function ModRow({
   onOpenFile,
   update = null,
   onUpdate,
+  note = '',
+  groups,
+  inGroup,
 }: ModRowProps) {
   const { t } = useTranslation('editor');
+  const { t: tNotes } = useTranslation('notasEGrupos');
   const invalid = item.state === 'invalid';
   const label = invalid ? (item.fileName ?? item.path) : item.name;
   // O que a coluna pode cortar com reticências fica inteiro na dica.
   const title = invalid ? item.path : item.name;
   const description = rowDescription(item, t);
+  const showNote = item.state === 'ok' && note !== '';
   return (
     <tr
       className={cn(
@@ -102,6 +121,11 @@ export const ModRow = memo(function ModRow({
               >
                 {title}
               </button>
+              {groups ? (
+                <GroupChips
+                  groups={inGroup ? groups.filter((group) => group.id !== inGroup) : groups}
+                />
+              ) : null}
               <ItemMarks item={item} />
               <ProblemMark path={item.path} />
               {invalid ? (
@@ -127,9 +151,17 @@ export const ModRow = memo(function ModRow({
                 </span>
               ) : null}
             </span>
-            <span className="modrow__desc" title={description}>
-              {description}
-            </span>
+            {showNote ? (
+              <span className="modrow__desc modrow__note" title={note}>
+                <Icon icon={StickyNote} size="sm" />
+                <span className="sr-only">{tNotes('linha.nota')}</span>
+                <span className="modrow__notetext">{note}</span>
+              </span>
+            ) : (
+              <span className="modrow__desc" title={description}>
+                {description}
+              </span>
+            )}
           </div>
         </div>
       </td>

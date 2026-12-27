@@ -413,6 +413,7 @@ fn save(
 ) -> impl Future<Output = Result<String, AppError>> + Send + 'static {
     let cli = packwiz(&state);
     let request = SaveRequest {
+        include_mod_notes: false,
         version: "1.1.0".into(),
         notes: String::new(),
         mark_final: false,

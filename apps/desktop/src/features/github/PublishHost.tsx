@@ -41,6 +41,7 @@ import type { HeaderSlotProps } from '../pack-editor/header/slots';
 import { useHygieneFix } from '../packs/api';
 import { startsUnchecked } from '../packs/lib/hygiene';
 import { Choice, TextField } from '../settings/components/fields';
+import { NotesOption } from '../versioning/notes-option/NotesOption';
 import {
   useGithubSetup,
   useGithubStatus,
@@ -413,6 +414,9 @@ function PlanView({
   const { t } = useTranslation('publicar');
   const notesId = useId();
   const [playerNotes, setPlayerNotes] = useState('');
+  // Desmarcada a cada publicação: as notas só saem se a pessoa marcar aqui (SPEC T31).
+  const [includeModNotes, setIncludeModNotes] = useState(false);
+  const notes = includeModNotes ? plan.notesWithModNotes : plan.notes;
   const [replacing, setReplacing] = useState(false);
   const { blocking, warnings } = splitFindings(plan.findings);
   const diverged = plan.remote !== null && !plan.remote.inSync;
@@ -429,6 +433,7 @@ function PlanView({
       {
         version,
         playerNotes,
+        includeModNotes,
         replaceRemote: replaceRemote ? { expectedMain: replaceRemote.remoteMain } : null,
       },
       {
@@ -555,9 +560,10 @@ function PlanView({
             tabIndex={0}
             aria-label={t('plano.notas')}
           >
-            {plan.notes.trim() === '' ? t('plano.notasVazias') : plan.notes.trim()}
+            {notes.trim() === '' ? t('plano.notasVazias') : notes.trim()}
           </pre>
         </div>
+        <NotesOption place="publish" checked={includeModNotes} onChange={setIncludeModNotes} />
         <div className="field">
           <label className="field__label" htmlFor={notesId}>
             {t('plano.recado')} <span className="opt">{t('plano.opcional')}</span>

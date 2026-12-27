@@ -1,10 +1,11 @@
 /**
  * Barra de ações para os itens selecionados (SPEC T06; protótipo `selbar`): aparece quando há
- * seleção. Alterar lado (um único `packwiz refresh` para todos; CA-T06-03), Atualizar (P1-12) e
+ * seleção. Pôr no grupo (T31), Alterar lado (um único `packwiz refresh` para todos; CA-T06-03), Atualizar (P1-12) e
  * Remover.
  */
 import * as MenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { ChevronDown, Layers, Monitor, RefreshCw, Server, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, buttonVariants } from '../../../components/ui/button';
@@ -24,6 +25,8 @@ export interface SelectionBarProps {
   updatable: number;
   onUpdate: () => void;
   onClear: () => void;
+  /** "Pôr no grupo ▾" (`null` quando as notas e os grupos não puderam ser lidos). */
+  groupPicker?: ReactNode;
 }
 
 export function SelectionBar({
@@ -34,6 +37,7 @@ export function SelectionBar({
   updatable,
   onUpdate,
   onClear,
+  groupPicker = null,
 }: SelectionBarProps) {
   const { t: tUpdates } = useTranslation('atualizacoes');
   const { t } = useTranslation('editor');
@@ -43,6 +47,7 @@ export function SelectionBar({
       <span className="selbar__count" aria-live="polite">
         {t('mods.selecao.contagem', { count: items.length })}
       </span>
+      {groupPicker}
       <Menu>
         <MenuPrimitive.Trigger
           className={buttonVariants({ size: 'sm' })}

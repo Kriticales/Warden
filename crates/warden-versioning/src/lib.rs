@@ -37,6 +37,7 @@
 #![cfg_attr(test, allow(linker_messages))]
 
 pub mod changelog;
+pub mod changelog_notes;
 mod changes;
 mod error;
 pub mod github;

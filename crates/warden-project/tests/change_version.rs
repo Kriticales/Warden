@@ -29,6 +29,7 @@ use warden_project::ProjectErrorCode as Code;
 use warden_project::add::AddSources;
 use warden_project::add::curseforge::CurseforgeAdd;
 use warden_project::add::modrinth::ModrinthAdd;
+use warden_project::annotations::{self, Edit};
 use warden_project::change_version::{apply, options, plan};
 use warden_project::search::SourceId;
 use wiremock::matchers::{method, path, path_regex};
@@ -304,6 +305,31 @@ async fn modrinth_rebaixar_avisa_grava_a_referencia_e_passa_na_conformidade() {
     .await;
     let cancel = CancellationToken::new();
     let path = "mods/modmenu.pw.toml";
+    // CA-T31-02: uma troca real pelo Warden preserva a nota e as ligações.
+    let group = annotations::apply(&root, Edit::Create("Visual".into()))
+        .await
+        .unwrap()
+        .groups
+        .remove(0);
+    annotations::apply(
+        &root,
+        Edit::Membership {
+            paths: vec![path.into()],
+            id: group.id,
+            checked: true,
+        },
+    )
+    .await
+    .unwrap();
+    let annotated = annotations::apply(
+        &root,
+        Edit::Note {
+            path: path.into(),
+            note: "Pessoal".into(),
+        },
+    )
+    .await
+    .unwrap();
 
     // A revisão: rebaixamento, e a Placeholder API que a versão pede e o pack não tem.
     let reviewed = plan(&root, &sources, path, MODMENU_OLD, &cancel)
@@ -366,6 +392,10 @@ async fn modrinth_rebaixar_avisa_grava_a_referencia_e_passa_na_conformidade() {
     .await
     .unwrap();
     assert!(changed.downgrade);
+    let items = warden_project::inventory::read_inventory(&root)
+        .unwrap()
+        .items;
+    assert_eq!(annotations::read(&root, &items), annotated);
     assert_eq!(changed.from.as_deref(), Some("11.0.5"));
     assert_eq!(changed.to, "11.0.4");
     let text = fs::read_to_string(root.join(path)).unwrap();

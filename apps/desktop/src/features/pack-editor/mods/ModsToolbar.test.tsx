@@ -43,13 +43,23 @@ describe('barra de filtros de Mods', () => {
     const group = within(bar).getByRole('group', { name: 'Filtros e exibição' });
     expect(controls(bar)).toEqual([
       'Buscar no pack',
+      'Agrupar por',
+      'Grupo',
       'Tipo',
       'Fonte',
       'Lado',
       'Mostrar',
       'Ver como',
     ]);
-    expect(controls(group)).toEqual(['Tipo', 'Fonte', 'Lado', 'Mostrar', 'Ver como']);
+    expect(controls(group)).toEqual([
+      'Agrupar por',
+      'Grupo',
+      'Tipo',
+      'Fonte',
+      'Lado',
+      'Mostrar',
+      'Ver como',
+    ]);
 
     // Com um filtro ligado, Limpar filtros entra antes do Ver como, que não sai do fim.
     const user = userEvent.setup();

@@ -140,7 +140,7 @@ export const ia = {
     podeConsultar: 'O que o Sculk poderá consultar',
     sempre: 'Sempre',
     pack: 'Informações do pack e a lista de mods',
-    packDesc: 'Versões do Minecraft, do loader e do Java; nome, versão e lado de cada mod.',
+    packDesc: 'Versões do Minecraft, do loader e do Java; nome, versão, lado e nota de cada mod.',
     achados: 'Os problemas que o Warden já encontrou',
     achadosDesc: 'Os achados de Problemas, com as evidências.',
     logs: 'Logs e crash reports dos seus testes',

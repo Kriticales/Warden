@@ -59,6 +59,7 @@ pub(super) struct ModEntry {
 #[derive(Debug, Clone)]
 pub(super) struct PackMods {
     entries: Vec<ModEntry>,
+    notes: HashMap<String, String>,
 }
 
 /// `mods/create.pw.toml` → `create`; `mods/foo-1.0.jar` → `foo-1.0`.
@@ -96,7 +97,7 @@ fn jars_of(items: &[InventoryItem], root: &Path, game_dir: &Path) -> Vec<Option<
 impl PackMods {
     /// Lê a lista e os jars com a trava do pack, solta e só então completa os itens no Modrinth.
     pub(super) async fn load(tools: &PackTools<'_>) -> Result<Self, String> {
-        let (mut inventory, jars) = {
+        let (mut inventory, jars, notes) = {
             let _lock = tools.state.locks.read(tools.pack_id).await;
             let root = pack_root(tools.state, tools.pack_id).map_err(|error| failed(&error))?;
             let game_dir = InstanceDirs::for_pack(&tools.state.paths, tools.pack_id).game_dir;
@@ -106,7 +107,13 @@ impl PackMods {
                     return Err(unreadable_list(error));
                 }
                 let jars = jars_of(&inventory.items, &root, &game_dir);
-                Ok((inventory, jars))
+                let notes = warden_project::annotations::read(&root, &inventory.items)
+                    .items
+                    .into_iter()
+                    .filter(|(_, entry)| !entry.note.trim().is_empty())
+                    .map(|(path, entry)| (path, entry.note))
+                    .collect();
+                Ok((inventory, jars, notes))
             })
             .await
             .map_err(unreadable_list)??
@@ -127,7 +134,7 @@ impl PackMods {
                 }
             })
             .collect();
-        Ok(Self { entries })
+        Ok(Self { entries, notes })
     }
 
     pub(super) fn known(&self) -> KnownMods {
@@ -478,7 +485,13 @@ async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, St
                     || contains(entry.alias.as_ref(), &filter)
                     || entry.item.name.to_lowercase().contains(&filter)
             })
-            .map(|entry| ToolItem::new(format!("mod:{}", entry.slug), mod_line(entry)))
+            .map(|entry| {
+                let mut line = mod_line(entry);
+                if let Some(note) = mods.notes.get(&entry.item.path) {
+                    let _ = write!(line, ", nota: {}", json!(tools.redactor.redact(note).text));
+                }
+                ToolItem::new(format!("mod:{}", entry.slug), line)
+            })
             .collect(),
     ))
 }

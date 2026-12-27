@@ -1,16 +1,23 @@
 /**
  * Barra de busca e filtros da lista de Mods (SPEC T06; ADR-0200): numa linha só, a busca, os
  * filtros (caixas de seleção, nunca abas), Limpar filtros quando há algum ligado e, no fim,
- * "Ver como: Lista · Grafo".
+ * "Ver como: Lista · Grafo". Com os grupos (T31): "Agrupar por", o filtro "Grupo" e, na visão
+ * por grupo, "Grupos do pack…".
  */
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
-import type { InventoryItem, ItemKind, ItemSide, ItemSource } from '../../../lib/ipc/bindings';
+import type {
+  InventoryItem,
+  ItemKind,
+  ItemSide,
+  ItemSource,
+  ModGroup,
+} from '../../../lib/ipc/bindings';
 import { ViewAs, type ModsView } from '../graph/ViewAs';
-import { hasFilters, NO_FILTERS, type ModsFilters } from './model';
+import { hasFilters, NO_FILTERS, NO_GROUP, type GroupBy, type ModsFilters } from './model';
 
 const KINDS: readonly ItemKind[] = ['mod', 'resourcePack', 'shader', 'other'];
 const SOURCES: readonly ItemSource[] = ['modrinth', 'curseforge', 'url', 'local'];
@@ -22,6 +29,11 @@ export interface ModsToolbarProps {
   items: readonly InventoryItem[];
   updatableCount: number;
   onView: (view: ModsView) => void;
+  /** Os grupos do usuário, ou `null` se o arquivo deles não pôde ser lido. */
+  groups: readonly ModGroup[] | null;
+  groupBy: GroupBy;
+  onGroupBy: (groupBy: GroupBy) => void;
+  onManageGroups: () => void;
 }
 
 export function ModsToolbar({
@@ -30,8 +42,15 @@ export function ModsToolbar({
   items,
   updatableCount,
   onView,
+  groups,
+  groupBy,
+  onGroupBy,
+  onManageGroups,
 }: ModsToolbarProps) {
   const { t } = useTranslation('editor');
+  const { t: tNotes } = useTranslation('notasEGrupos');
+  // Como no protótipo, a visão por grupo avisa que a busca olha também as notas.
+  const searchLabel = groupBy === 'group' ? tNotes('barra.buscar') : t('mods.filtros.buscar');
   const { t: tUpdates } = useTranslation('atualizacoes');
   const problems = items.filter((item) => item.state !== 'ok').length;
   const pinned = items.filter((item) => item.pinned).length;
@@ -44,14 +63,42 @@ export function ModsToolbar({
           className="input"
           type="search"
           value={filters.search}
-          placeholder={t('mods.filtros.buscar')}
-          aria-label={t('mods.filtros.buscar')}
+          placeholder={searchLabel}
+          aria-label={searchLabel}
           onChange={(event) => {
             onChange({ ...filters, search: event.target.value });
           }}
         />
       </div>
       <div className="modbar__group" role="group" aria-label={t('mods.filtros.grupo')}>
+        {groups ? (
+          <>
+            <FilterSelect
+              label={tNotes('barra.agrupar')}
+              value={groupBy}
+              onChange={onGroupBy}
+              options={[
+                ['kind', tNotes('barra.agruparTipo')],
+                ['group', tNotes('barra.agruparGrupo')],
+                ['none', tNotes('barra.agruparNenhum')],
+              ]}
+            />
+            <FilterSelect
+              label={tNotes('barra.grupo')}
+              value={filters.group}
+              onChange={(group) => {
+                onChange({ ...filters, group });
+              }}
+              options={[
+                [null, tNotes('barra.grupoTodos')],
+                ...groups.map(
+                  (group) => [group.id, tNotes('barra.grupoNome', { nome: group.name })] as const,
+                ),
+                [NO_GROUP, tNotes('barra.grupoNenhum')],
+              ]}
+            />
+          </>
+        ) : null}
         <FilterSelect
           label={t('mods.filtros.tipo')}
           value={filters.kind}
@@ -111,6 +158,11 @@ export function ModsToolbar({
             }}
           >
             {t('mods.filtros.limpar')}
+          </Button>
+        ) : null}
+        {groups && groupBy === 'group' ? (
+          <Button variant="link" onClick={onManageGroups}>
+            {tNotes('barra.gruposDoPack')}
           </Button>
         ) : null}
         <ViewAs view="lista" onChange={onView} />

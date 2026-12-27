@@ -229,6 +229,8 @@ struct Race {
     /// O pack logo depois da mudança e no fim.
     edited: BTreeMap<String, String>,
     end: BTreeMap<String, String>,
+    /// Os arquivos de `.warden/` no fim.
+    files_in_warden: BTreeMap<String, String>,
 }
 
 impl Race {
@@ -301,6 +303,15 @@ async fn race(
         result,
         edited,
         end: files(&root),
+        files_in_warden: fs::read_dir(root.join(".warden"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name()?.to_str()?.to_owned();
+                Some((name, fs::read_to_string(path).ok()?))
+            })
+            .collect(),
     }
 }
 
@@ -475,4 +486,30 @@ async fn item_que_o_packwizignore_exclui_e_recusado() {
     assert_eq!(param("rule"), Some("/mods/*.pw.toml"));
     assert_eq!(param("name"), Some("Alfa"));
     assert_eq!(race.end, race.edited);
+}
+
+/// CA-T31-02: trocar o mod pelo mesmo de outra fonte muda o arquivo e o projeto; a nota e os
+/// grupos vão junto, em vez de saírem com o arquivo antigo.
+#[tokio::test]
+async fn a_nota_vai_com_o_mod_trocado_de_fonte() {
+    const NOTES: &str = "schemaVersion = 1\n\
+        [[groups]]\nid = \"g\"\nname = \"Visual\"\n\
+        [items.\"mods/antigo.pw.toml\"]\n\
+        project = \"curseforge:10\"\nnote = \"Fica\"\ngroups = [\"g\"]\n";
+    let Some(binary) = binary() else { return };
+    let race = race(
+        &binary,
+        vec![(OLD, curseforge(10, "Antigo", "3333"))],
+        vec![item(SourceId::Modrinth, "ALFA", Some(OLD))],
+        |root| {
+            fs::create_dir_all(root.join(".warden")).unwrap();
+            fs::write(root.join(".warden/mods.toml"), NOTES).unwrap();
+        },
+    )
+    .await;
+    assert_eq!(race.result.as_ref().unwrap().removed, [OLD]);
+    let notes = &race.files_in_warden["mods.toml"];
+    assert!(notes.contains("mods/alfa.pw.toml"), "{notes}");
+    assert!(notes.contains("modrinth:ALFA") && notes.contains("Fica"));
+    assert!(!notes.contains("mods/antigo.pw.toml") && !notes.contains("curseforge:10"));
 }

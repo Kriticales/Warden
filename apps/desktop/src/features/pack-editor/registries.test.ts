@@ -82,9 +82,10 @@ describe('cabeçalho do pack (header/slots.ts)', () => {
 });
 
 describe('detalhes do item (details/blocks.ts)', () => {
-  it('blocos na ordem: a D-07 ocupa o 500, a D-11 o 510, o raio-x (D-10) o 600, a P1-15 o 850 e a P1-14 o 900', () => {
+  it('blocos na ordem: a W-08 ocupa o topo, a D-07 o 500, a D-11 o 510, o raio-x (D-10) o 600, a P1-15 o 850 e a P1-14 o 900', () => {
     expect(orderedBlocks().map((block) => block.id)).toEqual([
       'cabecalho',
+      'nota-e-grupos',
       'origem',
       'atualizacao',
       'descricao',
@@ -108,6 +109,7 @@ describe('detalhes do item (details/blocks.ts)', () => {
     const novo: DetailBlock = { id: 'novo', order: 700, component: Nada };
     expect(orderedBlocks([...detailBlocks, novo]).map((block) => block.id)).toEqual([
       'cabecalho',
+      'nota-e-grupos',
       'origem',
       'atualizacao',
       'descricao',

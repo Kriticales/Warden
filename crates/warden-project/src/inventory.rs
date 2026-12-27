@@ -137,6 +137,8 @@ pub struct Inventory {
     pub items: Vec<InventoryItem>,
     /// Erro do índice ilegível (a lista fica vazia).
     pub index_error: Option<String>,
+    /// Notas e grupos para a lista de Mods. Leituras internas não carregam dados pessoais.
+    pub annotations: Option<crate::annotations::Annotations>,
 }
 
 /// Pastas de conteúdo varridas atrás de arquivos fora do índice.
@@ -201,6 +203,7 @@ pub(crate) fn scan(root: &Path) -> Result<Scan> {
         inventory: Inventory {
             items: Vec::new(),
             index_error: None,
+            annotations: None,
         },
         metafiles: HashMap::new(),
         hashes: HashMap::new(),

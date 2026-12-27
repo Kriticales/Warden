@@ -7,6 +7,7 @@
 //! atribui a esta crate; a responsabilidade e os limites estão na ARCHITECTURE §3.
 
 pub mod add;
+pub mod annotations;
 pub mod change_version;
 pub mod config_places;
 pub mod configs;

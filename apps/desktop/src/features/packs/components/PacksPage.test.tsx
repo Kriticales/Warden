@@ -154,7 +154,7 @@ describe('Meus packs (T02)', () => {
     packsBackend([row], {
       pack_get: () => row,
       pack_hygiene_scan: () => [],
-      inventory_list: () => ({ items: [], indexError: null }),
+      inventory_list: () => ({ items: [], indexError: null, annotations: null }),
     });
     renderApp('/packs');
     await user.click(await screen.findByRole('button', { name: 'Abrir Vale Sereno' }));

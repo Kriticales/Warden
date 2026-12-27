@@ -2,11 +2,16 @@
  * Lógica da lista de Mods (SPEC T06), sem React: filtros, ordem, agrupamento e as linhas da
  * tabela virtualizada.
  *
- * O agrupamento é genérico (`groupItems` recebe a função que dá o grupo de cada item): a lista
- * agrupa por tipo; a W-08 (Warden 1.2) acrescenta "Agrupar por: grupo" com outra função, sem
- * mexer na tabela (gancho 1.2, ADR-0039).
+ * O agrupamento é genérico (`groupItems` recebe a função que dá o grupo de cada item, ou os
+ * grupos, quando ele está em mais de um): por tipo, pelos grupos do usuário (T31) ou nenhum.
  */
-import type { InventoryItem, ItemKind, ItemSide, ItemSource } from '../../../lib/ipc/bindings';
+import type {
+  InventoryItem,
+  ItemKind,
+  ItemSide,
+  ItemSource,
+  ModGroup,
+} from '../../../lib/ipc/bindings';
 
 /** Filtros da barra de ferramentas. `null` = todos. */
 export interface ModsFilters {
@@ -15,7 +20,23 @@ export interface ModsFilters {
   source: ItemSource | null;
   side: ItemSide | null;
   show: 'all' | 'problems' | 'updates' | 'pinned' | 'optional';
+  /** Identificador de um grupo do usuário, {@link NO_GROUP} ou todos. */
+  group: string | null;
 }
+
+/** "Sem grupo": no filtro e como grupo da lista. Não é um ULID, então não colide com um grupo. */
+export const NO_GROUP = ':sem-grupo';
+
+/** "Agrupar por" (SPEC T31). O padrão é o tipo. */
+export type GroupBy = 'kind' | 'group' | 'none';
+
+/** A nota e os grupos de cada item, pelo caminho. */
+export interface ItemAnnotations {
+  notes: ReadonlyMap<string, string>;
+  groups: ReadonlyMap<string, readonly ModGroup[]>;
+}
+
+const NO_ITEM_ANNOTATIONS: ItemAnnotations = { notes: new Map(), groups: new Map() };
 
 const NO_UPDATES: ReadonlySet<string> = new Set();
 
@@ -25,6 +46,7 @@ export const NO_FILTERS: ModsFilters = {
   source: null,
   side: null,
   show: 'all',
+  group: null,
 };
 
 export function hasFilters(filters: ModsFilters): boolean {
@@ -33,7 +55,8 @@ export function hasFilters(filters: ModsFilters): boolean {
     filters.kind !== null ||
     filters.source !== null ||
     filters.side !== null ||
-    filters.show !== 'all'
+    filters.show !== 'all' ||
+    filters.group !== null
   );
 }
 
@@ -55,23 +78,36 @@ export function normalize(text: string): string {
     .toLowerCase();
 }
 
-/** `updatable`: caminhos dos itens com atualização disponível (do relatório da P1-12). */
+/**
+ * `updatable`: caminhos dos itens com atualização disponível (do relatório da P1-12). A busca
+ * olha o nome, o arquivo e a nota.
+ */
 export function matches(
   item: InventoryItem,
   filters: ModsFilters,
   updatable: ReadonlySet<string> = NO_UPDATES,
+  annotations: ItemAnnotations = NO_ITEM_ANNOTATIONS,
 ): boolean {
   const search = normalize(filters.search.trim());
   if (
     search !== '' &&
     !normalize(item.name).includes(search) &&
-    !normalize(item.fileName ?? '').includes(search)
+    !normalize(item.fileName ?? '').includes(search) &&
+    !normalize(annotations.notes.get(item.path) ?? '').includes(search)
   ) {
     return false;
   }
   if (filters.kind !== null && item.kind !== filters.kind) return false;
   if (filters.source !== null && item.source !== filters.source) return false;
   if (filters.side !== null && item.side !== filters.side) return false;
+  if (filters.group !== null) {
+    const groups = annotations.groups.get(item.path) ?? [];
+    const wanted =
+      filters.group === NO_GROUP
+        ? groups.length === 0
+        : groups.some((group) => group.id === filters.group);
+    if (!wanted) return false;
+  }
   switch (filters.show) {
     case 'all':
       return true;
@@ -105,11 +141,12 @@ export interface ItemGroup<K extends string = string> {
 
 /**
  * Agrupa preservando a ordem dos itens. `order` dá a ordem dos grupos (os que não estão nela
- * vêm depois, na ordem em que aparecem); grupos vazios não aparecem.
+ * vêm depois, na ordem em que aparecem); grupos vazios não aparecem. Um item com vários grupos
+ * entra em cada um.
  */
 export function groupItems<K extends string>(
   items: readonly InventoryItem[],
-  groupOf: (item: InventoryItem) => K,
+  groupOf: (item: InventoryItem) => K | readonly K[],
   order: readonly K[] = [],
 ): ItemGroup<K>[] {
   const groups = new Map<K, InventoryItem[]>();
@@ -117,12 +154,14 @@ export function groupItems<K extends string>(
     groups.set(key, []);
   }
   for (const item of items) {
-    const key = groupOf(item);
-    const list = groups.get(key);
-    if (list) {
-      list.push(item);
-    } else {
-      groups.set(key, [item]);
+    const keys = groupOf(item);
+    for (const key of typeof keys === 'string' ? [keys] : keys) {
+      const list = groups.get(key);
+      if (list) {
+        list.push(item);
+      } else {
+        groups.set(key, [item]);
+      }
     }
   }
   return [...groups.entries()]
@@ -135,6 +174,27 @@ export const KIND_ORDER: readonly ItemKind[] = ['mod', 'resourcePack', 'shader',
 
 export function groupByKind(items: readonly InventoryItem[]): ItemGroup<ItemKind>[] {
   return groupItems(items, (item) => item.kind, KIND_ORDER);
+}
+
+/**
+ * "Agrupar por: grupo": na ordem em que os grupos foram criados, com "Sem grupo" no fim. Um mod
+ * de dois grupos aparece nos dois. `only` é o filtro de grupo: só a seção dele aparece.
+ */
+export function groupByUserGroups(
+  items: readonly InventoryItem[],
+  groups: readonly ModGroup[],
+  annotations: ItemAnnotations,
+  only: string | null = null,
+): ItemGroup[] {
+  return groupItems(
+    items,
+    (item) => {
+      const own = annotations.groups.get(item.path)?.map((group) => group.id) ?? [];
+      const keys = own.length > 0 ? own : [NO_GROUP];
+      return only === null ? keys : keys.filter((key) => key === only);
+    },
+    [...groups.map((group) => group.id), NO_GROUP],
+  );
 }
 
 /** Linha da tabela virtualizada: o cabeçalho de um grupo ou um item. */

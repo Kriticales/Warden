@@ -51,7 +51,8 @@ export function hasOnlyControlFiles(changes: ChangeSet): boolean {
     changes.files.length > 0 &&
     !groups.platform &&
     groups.configs.length === 0 &&
-    changes.items.length === 0
+    changes.items.length === 0 &&
+    !changes.annotations
   );
 }
 

@@ -22,6 +22,7 @@ use warden_packwiz::{
 };
 use warden_packwiz_cli::{Packwiz, RunContext};
 use warden_project::ProjectErrorCode as Code;
+use warden_project::annotations::{self, Edit};
 use warden_project::create::{CreatePack, create};
 use warden_project::registry::Registry;
 use warden_project::updates::{
@@ -880,6 +881,31 @@ async fn aplicar_grava_a_referencia_nova_mantem_lado_e_opcional_e_cria_ponto_de_
         to_version_id: "outra".into(),
     }];
     let before = fs::read_to_string(root.join("mods/mod000.pw.toml")).unwrap();
+    // CA-T31-02: uma troca real pelo Warden preserva a nota e as ligações.
+    let group = annotations::apply(&root, Edit::Create("Visual".into()))
+        .await
+        .unwrap()
+        .groups
+        .remove(0);
+    annotations::apply(
+        &root,
+        Edit::Membership {
+            paths: vec!["mods/mod000.pw.toml".into()],
+            id: group.id,
+            checked: true,
+        },
+    )
+    .await
+    .unwrap();
+    let annotated = annotations::apply(
+        &root,
+        Edit::Note {
+            path: "mods/mod000.pw.toml".into(),
+            note: "Pessoal".into(),
+        },
+    )
+    .await
+    .unwrap();
     let error = apply(
         &root,
         &report,
@@ -909,6 +935,10 @@ async fn aplicar_grava_a_referencia_nova_mantem_lado_e_opcional_e_cria_ponto_de_
     .await
     .unwrap();
     assert_eq!(applied.updated.len(), 2);
+    let items = warden_project::inventory::read_inventory(&root)
+        .unwrap()
+        .items;
+    assert_eq!(annotations::read(&root, &items), annotated);
     assert_eq!(applied.updated[0].from.as_deref(), Some("1.0"));
     assert_eq!(applied.updated[0].to, "1.1");
     assert!(applied.safety_point.is_some());

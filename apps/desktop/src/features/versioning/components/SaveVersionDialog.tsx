@@ -21,6 +21,7 @@ import { Icon } from '../../../components/ui/icon';
 import type { PackId, SavePreview, SavedVersion, SuggestReason } from '../../../lib/ipc/bindings';
 import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { Checkbox, TextField } from '../../settings/components/fields';
+import { NotesOption } from '../notes-option/NotesOption';
 import { useDebouncedValue, useSavePreview, useSaveVersion, useVersionValidation } from '../api';
 import { checklistItems } from '../checklist';
 import { nextVersions } from '../model';
@@ -211,6 +212,9 @@ function SaveFields({
   const [version, setVersion] = useState(suggested);
   const [notes, setNotes] = useState('');
   const [markFinal, setMarkFinal] = useState(false);
+  // A última escolha deste pack (SPEC T31).
+  const [includeModNotes, setIncludeModNotes] = useState(preview.includeModNotes);
+  const body = includeModNotes ? preview.bodyWithModNotes : preview.body;
 
   const trimmed = version.trim();
   const settled = useDebouncedValue(trimmed);
@@ -232,7 +236,7 @@ function SaveFields({
     if (!ready || notesTooLong || save.isPending) {
       return;
     }
-    save.mutate({ version: trimmed, notes, markFinal });
+    save.mutate({ version: trimmed, notes, markFinal, includeModNotes });
   };
 
   return (
@@ -347,6 +351,8 @@ function SaveFields({
           onChange={setMarkFinal}
         />
 
+        <NotesOption place="save" checked={includeModNotes} onChange={setIncludeModNotes} />
+
         {preview.worldWarning ? <Alert kind="warn">{t('salvar.atencao')}</Alert> : null}
 
         <div>
@@ -357,7 +363,7 @@ function SaveFields({
             tabIndex={0}
             aria-label={t('salvar.resumo')}
           >
-            {preview.body.trim() === '' ? t('salvar.resumoVazio') : preview.body.trim()}
+            {body.trim() === '' ? t('salvar.resumoVazio') : body.trim()}
           </pre>
         </div>
 

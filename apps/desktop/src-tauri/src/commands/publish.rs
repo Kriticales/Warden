@@ -155,6 +155,8 @@ impl PublishFindingKind for PublishFinding {
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PublishPlan {
+    /// As notas da versão com a nota de cada mod, para a caixa do Publicar (SPEC T31).
+    pub(crate) notes_with_mod_notes: String,
     /// Versão.
     pub(crate) version: String,
     /// Última versão publicada (base das notas).
@@ -179,6 +181,8 @@ pub(crate) struct PublishPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PublishRunRequest {
+    /// "Incluir as notas dos mods": desmarcada a cada publicação (SPEC T31).
+    pub(crate) include_mod_notes: bool,
     /// Versão final.
     pub(crate) version: String,
     /// "Recado para os jogadores" (opcional), no topo das notas.
@@ -849,12 +853,11 @@ fn read_notes(repo: &PackRepo, version: &str) -> warden_versioning::Result<Notes
     })
 }
 
-/// O texto das notas, com o recado no topo. Os nomes das versões vêm do Modrinth: chamar sem a
-/// trava do pack.
-async fn write_notes(state: &AppState, mut changes: ChangeSet, player_notes: &str) -> String {
+/// Põe nas mudanças os nomes das versões, que vêm do Modrinth: chamar sem a trava do pack.
+async fn resolve_notes(state: &AppState, mut changes: ChangeSet) -> ChangeSet {
     let names = versioning::modrinth_names(Some(&state.modrinth), &changes).await;
     changes.resolve_version_names(&names);
-    changelog::render_body(player_notes, &changes)
+    changes
 }
 
 async fn check_publishable(root: &Path, version: &str) -> Result<(), AppError> {
@@ -961,8 +964,10 @@ pub(crate) async fn plan_impl(
         diverged = Some(refs);
     };
     let last_published = base.last_published;
-    let notes = write_notes(state, base.changes, "").await;
+    let changes = resolve_notes(state, base.changes).await;
+    let notes = changelog::render_body("", &changes);
     Ok(PublishPlan {
+        notes_with_mod_notes: changelog::render_summary("", &changes, true),
         version,
         last_published,
         notes,
@@ -1065,7 +1070,18 @@ pub(crate) async fn run_impl(
         meta,
     } = read_version(state, operation, pack_id, &request.version).await?;
 
-    let notes = write_notes(state, changes, &request.player_notes).await;
+    let changes = resolve_notes(state, changes).await;
+    let notes = changelog::render_summary(&request.player_notes, &changes, request.include_mod_notes);
+    // As notas dos mods são texto livre do usuário e passam a ser publicadas: mesma conferência
+    // de segredos dos arquivos enviados.
+    if request.include_mod_notes {
+        let summary = PublishTree::from([("CHANGELOG.md".to_owned(), notes.as_bytes().to_vec())]);
+        if let Some(found) = scan_secrets(&summary, &stored_secrets(state)?).first() {
+            return Err(domain(warden_versioning::Error::PublishSecretFound {
+                path: found.path.clone(), line: found.line,
+            }));
+        }
+    }
     let client = client(state).await?;
     let login = client.user(Some(cancel)).await.map_err(domain)?;
     let remote = publish::read_remote(&client, &link.repo(), cancel)

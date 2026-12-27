@@ -4,12 +4,15 @@
  * múltipla com Alterar lado e Remover, lado editável na linha e os detalhes num painel lateral
  * (T07) sem sair da lista. Um arquivo ruim nunca derruba a lista.
  *
+ * Notas e grupos (T31, `features/pack-editor/annotations`): "Agrupar por: grupo", o filtro
+ * "Grupo", "Pôr no grupo" na seleção e o diálogo "Grupos do pack".
+ *
  * Adicionar abre a página Adicionar (P1-09); Verificar atualizações e Atualizar são da P1-12
  * (`features/updates`). "Ver como: Grafo" troca a lista pelo grafo de dependências
  * (`features/pack-editor/graph`, D-11), com o mesmo painel de detalhes e os mesmos diálogos.
  */
 import { Link } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,6 +29,7 @@ import type {
   Inventory,
   InventoryItem,
   ItemKind,
+  ModGroup,
   PackId,
   SideChoice,
 } from '../../../lib/ipc/bindings';
@@ -38,6 +42,10 @@ import { reportItem, updatableItems } from '../../updates/model';
 import { ReviewDialog } from '../../updates/ReviewDialog';
 import { UpdatesBanner } from '../../updates/UpdatesBanner';
 import { loaderName } from '../../packs/lib/pack-list';
+import { GroupPicker } from '../annotations/GroupPicker';
+import { GroupsDialog } from '../annotations/GroupsDialog';
+import { groupsByPath, membersByGroup, NO_ANNOTATIONS } from '../annotations/model';
+import { Unreadable } from '../annotations/Unreadable';
 import { useIncludeOutside, useInventory, useOpenItemFile, useSetSide } from '../api';
 import { ItemDrawer } from '../details/ItemDrawer';
 import { GraphView } from '../graph/GraphView';
@@ -46,10 +54,16 @@ import { ItemGroupTable } from './ItemGroupTable';
 import {
   countByKind,
   groupByKind,
+  groupByUserGroups,
+  hasFilters,
   matches,
   NO_FILTERS,
+  NO_GROUP,
   selectedItems,
   sortItems,
+  type GroupBy,
+  type ItemAnnotations,
+  type ItemGroup,
   type ModsFilters,
 } from './model';
 import { ModRow } from './ModRow';
@@ -71,6 +85,9 @@ export interface ModsPageProps {
 }
 
 const noop = () => undefined;
+
+/** A chave da lista sem agrupamento. */
+const ALL_ITEMS = 'all';
 
 export function ModsPage({
   packId,
@@ -187,10 +204,14 @@ function ModsList({
   onCenter,
 }: ModsListProps) {
   const { t } = useTranslation('editor');
+  const { t: tNotes } = useTranslation('notasEGrupos');
   const pack = usePack(packId);
-  const [filters, setFilters] = useState<ModsFilters>(NO_FILTERS);
+  const [chosenFilters, setFilters] = useState<ModsFilters>(NO_FILTERS);
   const [sort, setSort] = useState<'asc' | 'desc'>('asc');
-  const [collapsed, setCollapsed] = useState<ReadonlySet<ItemKind>>(new Set());
+  const [chosenGroupBy, setGroupBy] = useState<GroupBy>('kind');
+  const [managingGroups, setManagingGroups] = useState(false);
+  // Só o que a pessoa abriu ou recolheu; o resto segue o padrão de cada grupo.
+  const [collapsed, setCollapsed] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [removing, setRemoving] = useState<InventoryItem[] | null>(null);
   const [errorOf, setErrorOf] = useState<InventoryItem | null>(null);
@@ -203,6 +224,29 @@ function ModsList({
   const { mutate: openFile } = useOpenItemFile(packId);
 
   const items = inventory.items;
+  const annotations = inventory.annotations ?? NO_ANNOTATIONS;
+  const readable = annotations.error === null;
+  const userGroups = annotations.groups;
+  const itemAnnotations = useMemo<ItemAnnotations>(
+    () => ({
+      notes: new Map(
+        Object.entries(annotations.items).flatMap(([path, entry]) =>
+          entry.note ? [[path, entry.note] as const] : [],
+        ),
+      ),
+      groups: groupsByPath(annotations),
+    }),
+    [annotations],
+  );
+  const groupBy = readable ? chosenGroupBy : 'kind';
+  // Um filtro por um grupo que deixou de existir (ou por grupos ilegíveis) não esconde nada.
+  const filters = useMemo<ModsFilters>(() => {
+    const { group } = chosenFilters;
+    const exists =
+      group === null ||
+      (readable && (group === NO_GROUP || userGroups.some((g) => g.id === group)));
+    return exists ? chosenFilters : { ...chosenFilters, group: null };
+  }, [chosenFilters, readable, userGroups]);
   const counts = useMemo(() => countByKind(items), [items]);
   const updatable = useMemo(() => updatableItems(updates.data, items), [updates.data, items]);
   // A imagem de um mod pode chegar com a revisão aberta: ela recebe os itens de agora. O que saiu da
@@ -213,23 +257,30 @@ function ModsList({
     return updating.map((item) => current.get(item.path) ?? item);
   }, [updating, items]);
   const updatablePaths = useMemo(() => new Set(updatable.map((item) => item.path)), [updatable]);
-  const groups = useMemo(
-    () =>
-      groupByKind(
-        sortItems(
-          items.filter((item) => matches(item, filters, updatablePaths)),
-          sort,
-        ),
-      ),
-    [items, filters, sort, updatablePaths],
-  );
+  const groups = useMemo<ItemGroup[]>(() => {
+    const visible = sortItems(
+      items.filter((item) => matches(item, filters, updatablePaths, itemAnnotations)),
+      sort,
+    );
+    if (groupBy === 'group') {
+      return groupByUserGroups(visible, userGroups, itemAnnotations, filters.group);
+    }
+    if (groupBy === 'none') {
+      return visible.length > 0 ? [{ key: ALL_ITEMS, items: visible }] : [];
+    }
+    return groupByKind(visible);
+  }, [items, filters, sort, updatablePaths, itemAnnotations, groupBy, userGroups]);
   const invalid = items.filter((item) => item.state === 'invalid').length;
   const outside = items.filter((item) => item.state === 'outsideIndex').length;
   const chosen = selectedItems(items, selected);
   // Filtros, itens, avisos de itens e atualizações já trocam as listas de `groups`; aqui entra o
   // resto do que muda a altura acima de um grupo.
+  // "Sem grupo" começa recolhido (protótipo), a não ser que a busca ou um filtro possa estar nele.
+  const isCollapsed = (key: string) =>
+    collapsed.get(key) ?? (key === NO_GROUP && !hasFilters(filters));
   const layoutKey = [
-    ...collapsed,
+    ...groups.map((group) => isCollapsed(group.key) && group.key),
+    groupBy,
     chosen.length > 0 && 'selection',
     inventory.indexError !== null && 'indexError',
     include.isError && 'includeError',
@@ -274,6 +325,18 @@ function ModsList({
     },
     [openFile, t],
   );
+
+  const titleOf = (key: string): string | null => {
+    if (groupBy === 'none') return null;
+    if (groupBy === 'kind') return t(`mods.grupos.${key as ItemKind}`);
+    if (key === NO_GROUP) return tNotes('lista.semGrupo');
+    return userGroups.find((group) => group.id === key)?.name ?? '';
+  };
+  // O filtro num grupo que ainda não tem ninguém tem um aviso próprio (protótipo).
+  const emptyGroup: ModGroup | undefined = userGroups.find(
+    (group) => group.id === filters.group && (membersByGroup(annotations).get(group.id) ?? 0) === 0,
+  );
+  const annotatable = chosen.filter((item) => item.state === 'ok').map((item) => item.path);
 
   const detailItem = openItem ? items.find((item) => item.path === openItem) : undefined;
   const summary = summaryText(t, counts);
@@ -350,6 +413,7 @@ function ModsList({
           {include.isError ? <ErrorPanel compact error={include.error} /> : null}
         </Alert>
       ) : null}
+      {readable ? null : <Unreadable annotations={annotations} place="list" />}
       <UpdatesBanner
         packId={packId}
         report={updates.data}
@@ -364,9 +428,28 @@ function ModsList({
         items={items}
         updatableCount={updatable.length}
         onView={onView}
+        groups={readable ? userGroups : null}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
+        onManageGroups={() => {
+          setManagingGroups(true);
+        }}
       />
       {chosen.length > 0 ? (
         <SelectionBar
+          groupPicker={
+            readable ? (
+              <GroupPicker
+                packId={packId}
+                annotations={annotations}
+                paths={annotatable}
+                name={chosen.length === 1 ? chosen[0]?.name : undefined}
+                onNewGroup={() => {
+                  setManagingGroups(true);
+                }}
+              />
+            ) : null
+          }
           items={chosen}
           busy={sideBusy}
           onSide={(side) => {
@@ -387,7 +470,41 @@ function ModsList({
           }}
         />
       ) : null}
-      {groups.length === 0 ? (
+      {groupBy === 'group' && userGroups.length === 0 ? (
+        <EmptyState
+          compact
+          title={tNotes('lista.vazioTitulo')}
+          text={tNotes('lista.vazioTexto')}
+          actions={
+            <Button
+              variant="primary"
+              icon={Plus}
+              onClick={() => {
+                setManagingGroups(true);
+              }}
+            >
+              {tNotes('lista.novo')}
+            </Button>
+          }
+        />
+      ) : null}
+      {groups.length === 0 && emptyGroup ? (
+        <EmptyState
+          compact
+          title={tNotes('lista.filtroTitulo', { nome: emptyGroup.name })}
+          text={tNotes('lista.filtroTexto')}
+          actions={
+            <Button
+              icon={X}
+              onClick={() => {
+                setFilters({ ...filters, group: null });
+              }}
+            >
+              {tNotes('lista.limparFiltro')}
+            </Button>
+          }
+        />
+      ) : groups.length === 0 ? (
         <EmptyState
           compact
           title={t('mods.filtros.semResultado')}
@@ -405,20 +522,17 @@ function ModsList({
       ) : (
         groups.map((group) => {
           const inGroup = group.items.filter((item) => selected.has(item.path)).length;
+          const folded = groupBy !== 'none' && isCollapsed(group.key);
           return (
             <ItemGroupTable
               key={group.key}
-              kind={group.key}
+              groupKey={group.key}
+              title={titleOf(group.key)}
               items={group.items}
               layoutKey={layoutKey}
-              collapsed={collapsed.has(group.key)}
+              collapsed={folded}
               onToggleCollapsed={() => {
-                setCollapsed((current) => {
-                  const next = new Set(current);
-                  if (next.has(group.key)) next.delete(group.key);
-                  else next.add(group.key);
-                  return next;
-                });
+                setCollapsed((current) => new Map(current).set(group.key, !folded));
               }}
               allSelected={inGroup === 0 ? false : inGroup === group.items.length ? true : 'some'}
               onSelectAll={(value) => {
@@ -449,6 +563,9 @@ function ModsList({
                   onOpenFile={onOpenFile}
                   update={reportItem(updates.data, item)}
                   onUpdate={onUpdateItem}
+                  note={itemAnnotations.notes.get(item.path)}
+                  groups={itemAnnotations.groups.get(item.path)}
+                  inGroup={groupBy === 'group' ? group.key : undefined}
                 />
               )}
             />
@@ -495,6 +612,12 @@ function ModsList({
           const done = applied.updated.map((entry) => entry.path);
           setSelected((current) => new Set([...current].filter((path) => !done.includes(path))));
         }}
+      />
+      <GroupsDialog
+        packId={packId}
+        annotations={annotations}
+        open={managingGroups}
+        onOpenChange={setManagingGroups}
       />
       <RemoveDialog
         packId={packId}

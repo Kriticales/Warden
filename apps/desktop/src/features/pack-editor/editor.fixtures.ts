@@ -116,7 +116,7 @@ export function makeInventory(
   items: InventoryItem[] = [SODIUM, AE2, RESOURCE_PACK, SHADER],
   indexError: string | null = null,
 ): Inventory {
-  return { items, indexError };
+  return { items, indexError, annotations: null };
 }
 
 export function makeDetails(

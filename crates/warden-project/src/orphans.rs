@@ -110,6 +110,7 @@ mod tests {
         let inventory = Inventory {
             items: ["A", "Kotlin", "Velha", "Cloth"].map(item).to_vec(),
             index_error: None,
+            annotations: None,
         };
         let mut cloth = orphan("Cloth");
         cloth.optional_users = vec!["Outro".into()];

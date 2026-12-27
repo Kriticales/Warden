@@ -52,7 +52,8 @@ function renderGroup(items: InventoryItem[]) {
     move = setLayoutKey;
     return (
       <ItemGroupTable
-        kind="resourcePack"
+        groupKey="resourcePack"
+        title="Resource packs"
         items={items}
         layoutKey={layoutKey}
         collapsed={false}
@@ -188,7 +189,8 @@ describe('ItemGroupTable virtualizado', () => {
     renderWithProviders(
       <Frame>
         <ItemGroupTable
-          kind="resourcePack"
+          groupKey="resourcePack"
+          title="Resource packs"
           items={ITEMS}
           layoutKey=""
           collapsed={false}

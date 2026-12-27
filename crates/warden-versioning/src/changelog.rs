@@ -143,20 +143,8 @@ fn push_section(out: &mut String, title: &str, lines: &[String]) {
     out.push('\n');
 }
 
-/// Corpo da entrada (sem o cabeçalho `## versão — data`): notas, "Atenção" e as seções do
-/// changelog. Seções vazias não aparecem.
-#[must_use]
-pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
-    let mut out = String::new();
-    let notes = notes.trim();
-    if !notes.is_empty() {
-        out.push_str(&notes.replace("\r\n", "\n"));
-        out.push_str("\n\n");
-    }
-    if changes.removed_world_mods().next().is_some() {
-        push_section(&mut out, "Atenção", &[WORLD_REMOVAL_WARNING.to_owned()]);
-    }
-
+/// As linhas de "Minecraft e loader".
+fn platform_lines(changes: &ChangeSet) -> Vec<String> {
     let mut platform = Vec::new();
     if let Some(minecraft) = &changes.minecraft {
         platform.push(format!(
@@ -176,7 +164,39 @@ pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
             (None, None) => continue,
         });
     }
-    push_section(&mut out, "Minecraft e loader", &platform);
+    platform
+}
+
+/// Corpo da entrada (sem o cabeçalho `## versão — data`): notas, "Atenção" e as seções do
+/// changelog. Seções vazias não aparecem.
+#[must_use]
+pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
+    render_summary(notes, changes, false)
+}
+
+/// Resumo com autorização explícita para acrescentar as notas de cada item.
+#[must_use]
+pub fn render_summary(notes: &str, changes: &ChangeSet, include_notes: bool) -> String {
+    let line = |item: &ItemChange, text| {
+        if include_notes {
+            changes.notes.append(item, text)
+        } else {
+            text
+        }
+    };
+    let added = |item: &ItemChange| line(item, added_line(item));
+    let removed = |item: &ItemChange| line(item, removed_line(item));
+    let mut out = String::new();
+    let notes = notes.trim();
+    if !notes.is_empty() {
+        out.push_str(&notes.replace("\r\n", "\n"));
+        out.push_str("\n\n");
+    }
+    if changes.removed_world_mods().next().is_some() {
+        push_section(&mut out, "Atenção", &[WORLD_REMOVAL_WARNING.to_owned()]);
+    }
+
+    push_section(&mut out, "Minecraft e loader", &platform_lines(changes));
 
     let mods = |kind: ItemChangeKind| {
         changes
@@ -186,15 +206,13 @@ pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
     push_section(
         &mut out,
         "Mods adicionados",
-        &mods(ItemChangeKind::Added)
-            .map(added_line)
-            .collect::<Vec<_>>(),
+        &mods(ItemChangeKind::Added).map(added).collect::<Vec<_>>(),
     );
     push_section(
         &mut out,
         "Mods removidos",
         &mods(ItemChangeKind::Removed)
-            .map(removed_line)
+            .map(removed)
             .collect::<Vec<_>>(),
     );
     push_section(
@@ -217,8 +235,8 @@ pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
             .filter(|item| item.category != ItemCategory::Mod)
         {
             packs.push(match kind {
-                ItemChangeKind::Added => format!("Adicionado: {}", added_line(item)),
-                ItemChangeKind::Removed => format!("Removido: {}", removed_line(item)),
+                ItemChangeKind::Added => format!("Adicionado: {}", added(item)),
+                ItemChangeKind::Removed => format!("Removido: {}", removed(item)),
                 ItemChangeKind::Updated => format!("Atualizado: {}", updated_line(item)),
                 ItemChangeKind::Adjusted => format!("Ajustado: {}", adjusted_line(item)),
             });
@@ -253,7 +271,12 @@ pub fn render_body(notes: &str, changes: &ChangeSet) -> String {
 /// Entrada completa de uma versão: `## <versão> — <data>` e o corpo ([`render_body`]).
 #[must_use]
 pub fn render_entry(version: &str, date: &str, notes: &str, changes: &ChangeSet) -> String {
-    let body = render_body(notes, changes);
+    entry_from_body(version, date, &render_body(notes, changes))
+}
+
+/// Cabeçalho e o mesmo texto que vai para a tag da versão.
+#[must_use]
+pub fn entry_from_body(version: &str, date: &str, body: &str) -> String {
     if body.is_empty() {
         format!("## {version} — {date}\n")
     } else {

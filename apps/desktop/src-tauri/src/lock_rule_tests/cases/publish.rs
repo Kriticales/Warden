@@ -170,6 +170,7 @@ async fn setup() -> Setup {
 
 async fn publish(state: Arc<AppState>, pack: PackId) -> Result<Published, AppError> {
     let request = PublishRunRequest {
+        include_mod_notes: false,
         version: "1.0.0".into(),
         player_notes: String::new(),
         replace_remote: None,

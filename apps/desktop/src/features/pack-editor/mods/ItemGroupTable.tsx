@@ -1,6 +1,6 @@
 /**
- * Um grupo da lista de Mods (Mods, Resource packs, Shaders): título recolhível com a contagem e
- * a tabela (`design/system/components.js` → `group` de `screens-pack.js`).
+ * Um grupo da lista de Mods (por tipo ou pelos grupos do usuário): título recolhível com a
+ * contagem e a tabela. Sem título ("Agrupar por: nenhum"), é a lista inteira numa tabela só (`design/system/components.js` → `group` de `screens-pack.js`).
  *
  * Virtualizada (SPEC T06: fluida com 500 itens): acima de `VIRTUALIZE_FROM` linhas, só as que
  * estão na tela (mais uma folga) existem no DOM; espaçadores no começo e no fim mantêm a altura
@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
 import { Tooltip } from '../../../components/ui/tooltip';
-import type { InventoryItem, ItemKind } from '../../../lib/ipc/bindings';
+import type { InventoryItem } from '../../../lib/ipc/bindings';
 
 /**
  * A partir de quantas linhas o grupo é virtualizado: cerca de duas telas. Um grupo de 50 shaders
@@ -34,7 +34,10 @@ const HEAD_HEIGHT = 32;
 const OVERSCAN = 12;
 
 export interface ItemGroupTableProps {
-  kind: ItemKind;
+  /** Identifica o grupo nos `id`s. */
+  groupKey: string;
+  /** Nome do grupo, ou `null` para a lista sem agrupamento. */
+  title: string | null;
   items: readonly InventoryItem[];
   /**
    * O que muda a altura do conteúdo acima do grupo sem mudar `items` (grupos recolhidos, barra de
@@ -52,7 +55,8 @@ export interface ItemGroupTableProps {
 }
 
 export function ItemGroupTable({
-  kind,
+  groupKey,
+  title,
   items,
   layoutKey,
   collapsed,
@@ -64,26 +68,32 @@ export function ItemGroupTable({
   renderRow,
 }: ItemGroupTableProps) {
   const { t } = useTranslation('editor');
-  const title = t(`mods.grupos.${kind}`);
-  const headId = `grupo-${kind}`;
-  const bodyId = `grupo-${kind}-itens`;
+  const name = title ?? t('mods.titulo');
+  const headId = `grupo-${groupKey}`;
+  const bodyId = `grupo-${groupKey}-itens`;
   const virtual = items.length >= VIRTUALIZE_FROM;
   return (
-    <section className="listgroup" aria-labelledby={headId}>
-      <div className="listgroup__head">
-        <button
-          type="button"
-          className="listgroup__toggle"
-          id={headId}
-          aria-expanded={!collapsed}
-          aria-controls={bodyId}
-          onClick={onToggleCollapsed}
-        >
-          <Icon icon={ChevronDown} />
-          {title}
-        </button>
-        <span className="count">{items.length}</span>
-      </div>
+    <section
+      className="listgroup"
+      aria-labelledby={title === null ? undefined : headId}
+      aria-label={title === null ? name : undefined}
+    >
+      {title === null ? null : (
+        <div className="listgroup__head">
+          <button
+            type="button"
+            className="listgroup__toggle"
+            id={headId}
+            aria-expanded={!collapsed}
+            aria-controls={bodyId}
+            onClick={onToggleCollapsed}
+          >
+            <Icon icon={ChevronDown} />
+            {title}
+          </button>
+          <span className="count">{items.length}</span>
+        </div>
+      )}
       <div id={bodyId} hidden={collapsed}>
         {collapsed ? null : (
           // A altura mínima segura a barra de rolagem na troca das linhas: `.modlist` é um
@@ -96,7 +106,7 @@ export function ItemGroupTable({
           >
             <table
               className="table modtable"
-              aria-label={t('mods.tabela.legenda', { grupo: title })}
+              aria-label={t('mods.tabela.legenda', { grupo: name })}
               aria-rowcount={items.length + 1}
             >
               <thead>
@@ -109,7 +119,7 @@ export function ItemGroupTable({
                         ref={(input) => {
                           if (input) input.indeterminate = allSelected === 'some';
                         }}
-                        aria-label={t('mods.tabela.selecionarTodos', { grupo: title })}
+                        aria-label={t('mods.tabela.selecionarTodos', { grupo: name })}
                         onChange={(event) => {
                           onSelectAll(event.target.checked);
                         }}

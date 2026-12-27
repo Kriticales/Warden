@@ -279,6 +279,29 @@ describe('Publicar versão (T18)', () => {
     expect(opener.isConnected).toBe(true);
   });
 
+  it('CA-T31-04: as notas dos mods só vão para os jogadores se marcadas na publicação', async () => {
+    const { backend, user } = await openHistory({
+      github_status: () => publishedStatus(),
+      publish_plan: () => makePublishPlan(),
+      publish_run: () => makePublished(),
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    expect(plan.textContent).not.toContain('mochilas para o começo do jogo');
+    const box = within(plan).getByRole<HTMLInputElement>('checkbox', {
+      name: /Incluir as notas dos mods/,
+    });
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    expect(plan.textContent).toContain('mochilas para o começo do jogo');
+    await user.click(within(plan).getByRole('button', { name: /^Publicar/ }));
+    await waitFor(() => {
+      expect(backend.callsOf('publish_run')[0]?.args).toMatchObject({
+        request: { includeModNotes: true },
+      });
+    });
+  });
+
   it('usar um repositório que já existe, privado: avisa que é só backup', async () => {
     let linked = false;
     const { backend, user } = await openHistory({

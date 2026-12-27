@@ -278,6 +278,8 @@ pub async fn remove_with(
     for file in files.difference(&to_trash) {
         tx.delete(file)?;
     }
+    let deleted = files.difference(&to_trash).cloned().collect();
+    crate::annotations::follow(root, &mut tx, &scan.inventory.items, &deleted, &[])?;
     if files.len() > 1 {
         let pack = read_pack(root).map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?;
         let reason = SafetyReason::RemoveItems { count: files.len() };
@@ -470,6 +472,7 @@ mod tests {
                 item("modrinth:c", "C"),
             ],
             index_error: None,
+            annotations: None,
         };
         let way = |name: &str, way| ItemRecovery {
             path: format!("mods/{name}.pw.toml"),
@@ -504,6 +507,7 @@ mod tests {
                 item("modrinth:d", "D"),
             ],
             index_error: None,
+            annotations: None,
         };
         // A → B → C e D → C: remover C quebra B e D (nível 1) e A (nível 2), na ordem do grafo.
         let chain = [

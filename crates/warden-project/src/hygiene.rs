@@ -448,10 +448,17 @@ pub(crate) async fn trash_and_refresh(
     cancel: &CancellationToken,
     send_to_trash: impl Fn(&Path) -> std::result::Result<(), String> + Send + 'static,
 ) -> Result<()> {
+    let mut removed = items.iter().cloned().collect::<BTreeSet<_>>();
     let refused = send_all_to_trash(root, items, send_to_trash).await;
-    let refreshed = PackTransaction::new(root.to_path_buf())
-        .commit(packwiz, cancel)
-        .await;
+    let mut tx = PackTransaction::new(root.to_path_buf());
+    if let Ok(refusals) = &refused {
+        // O que a Lixeira recusou continua no pack, com a nota. A chave é o próprio caminho.
+        for refusal in refusals {
+            removed.remove(&refusal.path);
+        }
+        crate::annotations::follow(root, &mut tx, &[], &removed, &[])?;
+    }
+    let refreshed = tx.commit(packwiz, cancel).await;
     if let Some(error) = trash_error(&refused?) {
         if let Err(refresh) = refreshed {
             tracing::warn!(erro = %refresh, "índice não atualizado depois da Lixeira");

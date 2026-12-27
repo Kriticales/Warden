@@ -54,6 +54,9 @@ const RESTORE: OperationKind = OperationKind::new("versioning.restore");
 /// "Descartar" a alteração de um arquivo.
 const DISCARD: OperationKind = OperationKind::new("versioning.discard");
 
+/// Chave em `packs.json` da caixa "Incluir as notas dos mods no resumo" (SPEC T31).
+const INCLUDE_MOD_NOTES: &str = "includeModNotes";
+
 /// Maior fuso aceito (UTC+14).
 const MAX_UTC_OFFSET_MINUTES: i32 = 14 * 60;
 
@@ -348,6 +351,10 @@ pub(crate) async fn version_changes(
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SavePreview {
+    /// O resumo com a nota de cada mod, para quando a caixa está marcada (SPEC T31).
+    pub(crate) body_with_mod_notes: String,
+    /// A última escolha da caixa neste pack (`packs.json`).
+    pub(crate) include_mod_notes: bool,
     /// O que mudou desde a última versão salva.
     pub(crate) changes: ChangeSet,
     /// Versão sugerida e o motivo (`None` quando nada mudou).
@@ -370,7 +377,17 @@ pub(crate) async fn version_save_preview(
     pack_id: PackId,
 ) -> Result<SavePreview, AppError> {
     let root = pack_root(&state, pack_id)?;
-    save_preview(Some(&state.modrinth), Some((&state.locks, pack_id)), &root).await
+    let mut preview = save_preview(Some(&state.modrinth), Some((&state.locks, pack_id)), &root).await?;
+    let entry = state
+        .packs
+        .get(pack_id)
+        .map_err(|error| AppError::from_domain(&error))?;
+    preview.include_mod_notes = entry
+        .extra
+        .get(INCLUDE_MOD_NOTES)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Ok(preview)
 }
 
 /// O git numa trava de leitura só; o Modrinth (nomes e projetos de geração de mundo) depois,
@@ -410,6 +427,8 @@ pub(crate) async fn save_preview(
     let world_warning = changes.removed_world_mods().next().is_some();
     Ok(SavePreview {
         body: changelog::render_body("", &changes),
+        body_with_mod_notes: changelog::render_summary("", &changes, true),
+        include_mod_notes: false,
         world_warning,
         highest_version: highest_version.map(|version| version.to_string()),
         changes,
@@ -440,6 +459,8 @@ pub(crate) async fn version_validate(
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SaveRequest {
+    /// "Incluir as notas dos mods no resumo" (SPEC T31).
+    pub(crate) include_mod_notes: bool,
     /// Número da versão (`1.5.0`).
     pub(crate) version: String,
     /// Notas do usuário, que entram no topo do changelog.
@@ -494,7 +515,12 @@ pub(crate) async fn save_core(
         modrinth_names(Some(&state.modrinth), &unsaved).await
     };
     let _lock = state.locks.write_for(pack_id, handle).await;
-    save_impl(&names, cli, &root, request, when, handle.token()).await
+    let saved = save_impl(&names, cli, &root, request, when, handle.token()).await?;
+    let choice = Some(request.include_mod_notes.into());
+    if let Err(error) = state.packs.set_extra(pack_id, INCLUDE_MOD_NOTES, choice) {
+        handle.warn(AppError::from_domain(&error));
+    }
+    Ok(saved)
 }
 
 /// Grava a versão (disco e git, sem rede): `names` são os nomes legíveis já resolvidos.
@@ -530,8 +556,8 @@ async fn save_impl(
     }
 
     let version = parsed.to_string();
-    let entry = changelog::render_entry(&version, &when.date(), &request.notes, &changes);
-    let tag_message = changelog::render_body(&request.notes, &changes);
+    let tag_message = changelog::render_summary(&request.notes, &changes, request.include_mod_notes);
+    let entry = changelog::entry_from_body(&version, &when.date(), &tag_message);
 
     // Os arquivos de controle antes e depois, para desfazer se o histórico falhar.
     let pack_text = std::fs::read_to_string(root.join("pack.toml"))
@@ -888,6 +914,7 @@ mod tests {
 
     fn request(version: &str, notes: &str, mark_final: bool) -> SaveRequest {
         SaveRequest {
+            include_mod_notes: false,
             version: version.to_owned(),
             notes: notes.to_owned(),
             mark_final,

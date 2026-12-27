@@ -1303,3 +1303,156 @@ async fn ca_t11_01_mudar_o_nome_altera_so_a_linha_name() {
     assert_refresh_is_noop(&cli, &pack).await;
     assert_eq!(read_meta(&pack).unwrap().name, "Nome Novo");
 }
+
+#[tokio::test]
+async fn ca_t31_01_02_04_05_notas_no_pack_historico_e_resumo() {
+    use warden_project::annotations::{Edit, apply, read};
+    use warden_versioning::{FileNames, RestoreTarget, changelog, changelog_notes::PATH};
+
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (root, cli) = real_pack(temp.path(), binary, 1).await;
+    let path = "mods/mod00.pw.toml";
+    let moved = "mods/novo.pw.toml";
+    let meta = fs::read(root.join(path)).unwrap();
+    let index = fs::read(root.join("index.toml")).unwrap();
+    let note = |text: &str| Edit::Note {
+        path: path.into(),
+        note: text.into(),
+    };
+    let groups = apply(&root, Edit::Create("Visual".into()))
+        .await
+        .unwrap()
+        .groups;
+    let id = groups[0].id.clone();
+    apply(
+        &root,
+        Edit::Membership {
+            paths: vec![path.into()],
+            id: id.clone(),
+            checked: true,
+        },
+    )
+    .await
+    .unwrap();
+    apply(&root, note("Mais leve")).await.unwrap();
+    assert_eq!(meta, fs::read(root.join(path)).unwrap());
+    assert_eq!(index, fs::read(root.join("index.toml")).unwrap());
+    refresh(&cli, &root).await;
+    assert!(
+        !fs::read_to_string(root.join("index.toml"))
+            .unwrap()
+            .contains(".warden/")
+    );
+    let repo = PackRepo::open(&root).unwrap();
+    let changes = repo.changes_since_last_version(&FileNames).unwrap();
+    assert!(!changelog::render_body("", &changes).contains("Mais leve"));
+    assert!(changelog::render_summary("", &changes, true).contains("(Modrinth): Mais leve"));
+    save_version(&root, "1.0.0");
+    apply(&root, note("Mudou")).await.unwrap();
+    assert!(
+        repo.files_changed_since_last_version()
+            .unwrap()
+            .iter()
+            .any(|file| file.path == PATH)
+    );
+    repo.restore(
+        &RestoreTarget::Version("1.0.0".into()),
+        &Identity::for_pack("Autor", None),
+        Moment::now_utc(),
+    )
+    .unwrap();
+    fs::rename(root.join(path), root.join(moved)).unwrap();
+    refresh(&cli, &root).await;
+    let entries = read(&root, &inventory(&root, None).await.unwrap().items);
+    assert_eq!(entries.items[moved].note, "Mais leve");
+    assert_eq!(entries.items[moved].groups, std::slice::from_ref(&id));
+    // A próxima gravação leva a entrada para o nome novo no arquivo.
+    let result = apply(
+        &root,
+        Edit::Rename {
+            id: id.clone(),
+            name: "Performance".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.groups[0].name, "Performance");
+    let text = fs::read_to_string(root.join(PATH)).unwrap();
+    assert!(text.contains("mods/novo.pw.toml") && !text.contains("mods/mod00.pw.toml"));
+    remove(&root, &[moved.into()], &cli, &CancellationToken::new())
+        .await
+        .unwrap();
+    let text = fs::read_to_string(root.join(PATH)).unwrap();
+    assert!(!text.contains("Mais leve") && !text.contains("proj0000"));
+    assert!(text.contains("Performance"));
+    let changes = repo.changes_since_last_version(&FileNames).unwrap();
+    assert!(!changelog::render_summary("", &changes, false).contains("Mais leve"));
+    assert!(changelog::render_summary("", &changes, true).contains("(Modrinth): Mais leve"));
+    let empty = apply(&root, Edit::Delete(id)).await.unwrap();
+    assert!(empty.groups.is_empty());
+}
+
+#[tokio::test]
+async fn ca_t31_03_valida_preserva_e_nao_substitui_arquivo_ilegivel() {
+    use warden_project::annotations::{Edit, apply, read};
+    use warden_versioning::changelog_notes::PATH;
+
+    let Some(binary) = binary() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let (root, _) = real_pack(temp.path(), binary, 2).await;
+    let path = "mods/mod00.pw.toml";
+    let note = |text: &str| Edit::Note {
+        path: path.into(),
+        note: text.into(),
+    };
+    write(
+        &root,
+        PATH,
+        "schemaVersion = 1\n# preservar\n[outra]\nx = 2\n",
+    );
+    let group = apply(&root, Edit::Create("  Visual ".into()))
+        .await
+        .unwrap()
+        .groups
+        .remove(0);
+    for name in [String::new(), "VISUAL".into(), "á".repeat(33)] {
+        assert!(apply(&root, Edit::Create(name)).await.is_err());
+    }
+    assert!(apply(&root, note(&"á".repeat(201))).await.is_err());
+    apply(&root, note(&"á".repeat(200))).await.unwrap();
+    let mut paths = vec![path.to_owned(), "mods/mod01.pw.toml".into()];
+    let membership = |paths, checked| Edit::Membership {
+        paths,
+        id: group.id.clone(),
+        checked,
+    };
+    assert_eq!(
+        apply(&root, membership(paths.clone(), true))
+            .await
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    paths.push("sumiu".into());
+    assert!(apply(&root, membership(paths, false)).await.is_err());
+    let saved = apply(&root, Edit::Delete(group.id)).await.unwrap();
+    assert!(saved.items[path].groups.is_empty());
+    assert_eq!(saved.items.len(), 1);
+    assert_eq!(inventory(&root, None).await.unwrap().items.len(), 2);
+    assert!(
+        fs::read_to_string(root.join(PATH))
+            .unwrap()
+            .contains("# preservar\n[outra]\nx = 2")
+    );
+    for text in ["schemaVersion = 2", "schemaVersion = 1\n[segredo"] {
+        write(&root, PATH, text);
+        let items = inventory(&root, None).await.unwrap().items;
+        assert_eq!(items.len(), 2);
+        let warning = read(&root, &items).error.unwrap();
+        assert!(!warning.contains("segredo"));
+        assert!(apply(&root, note("nova")).await.is_err());
+        assert_eq!(fs::read_to_string(root.join(PATH)).unwrap(), text);
+    }
+}

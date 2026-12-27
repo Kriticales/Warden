@@ -2,6 +2,13 @@
 
 use crate::lock_rule_tests::{Proof, Row, Rule, case};
 
+const ANNOTATION_WRITE: Rule = Rule::NoNetwork {
+    reason: "edição local do arquivo de notas e grupos",
+    proof: Proof::Reading(
+        "commands/annotations.rs, write: sob write_for, só pack_root e annotations::apply (inventário local e commit_without_refresh)",
+    ),
+};
+
 pub(super) const ROWS: &[Row] = &[
     (
         "add_link_download",
@@ -81,6 +88,16 @@ pub(super) const ROWS: &[Row] = &[
     ),
     ("ai_standalone_send", Rule::NoLock("conversa sem pack")),
     ("ai_standalone_start", Rule::NoLock("conversa sem pack")),
+    ("annotation_set_note", ANNOTATION_WRITE),
+    (
+        "annotations_get",
+        Rule::NoNetwork {
+            reason: "só arquivos do pack",
+            proof: Proof::Reading(
+                "commands/annotations.rs, annotations_get: sob read, só pack_root, read_inventory e annotations::read",
+            ),
+        },
+    ),
     ("app_info", Rule::NoLock("só constantes do programa")),
     (
         "bisect_answer",
@@ -409,6 +426,9 @@ pub(super) const ROWS: &[Row] = &[
             proof: Proof::Case(case!(no_network::github_status)),
         },
     ),
+    ("groups_create", ANNOTATION_WRITE),
+    ("groups_delete", ANNOTATION_WRITE),
+    ("groups_rename", ANNOTATION_WRITE),
     (
         "health_get",
         Rule::NoLock("lê o pack sem a trava (ADR-0078, item 6) e grava a nota em packs.json"),
@@ -525,6 +545,7 @@ pub(super) const ROWS: &[Row] = &[
             proof: Proof::Case(case!(no_network::remove_items)),
         },
     ),
+    ("items_set_groups", ANNOTATION_WRITE),
     (
         "items_set_pinned",
         Rule::NoNetwork {

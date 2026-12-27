@@ -128,6 +128,22 @@ describe('Histórico (T17)', () => {
     expect(within(item('1.0.0')).getByText('1 ajustado')).toBeDefined();
   });
 
+  it('CA-T31-01: notas e grupos aparecem como um tipo nas alterações não salvas', async () => {
+    await openHistory(
+      makeHistory({
+        lastVersion: '1.0.0',
+        versions: [makeSavedVersion('1.0.0', { message: '' })],
+        unsaved: makeChangeSet({
+          annotations: { notes: 3, newGroups: 1 },
+          files: [{ path: '.warden/mods.toml', kind: 'modified' }],
+        }),
+      }),
+    );
+    const now = within(nowItem());
+    expect(now.getByText('Notas e grupos')).toBeDefined();
+    expect(now.getByText('3 notas e 1 grupo novo')).toBeDefined();
+  });
+
   it('o espaço da publicação explica como os jogadores recebem, sem publicar nada', async () => {
     await openHistory(threeVersions());
     const panel = screen.getByRole('region', { name: 'Publicação para os jogadores' });
@@ -612,6 +628,38 @@ describe('Salvar versão (T16)', () => {
     expect(
       screen.queryByRole('dialog', { name: 'Versão 1.5.0 salva como versão final' }),
     ).toBeNull();
+  });
+
+  it('CA-T31-04: as notas dos mods só entram no resumo com a caixa marcada', async () => {
+    const { user, dialog, backend } = await openSave(makeSavePreview(), {
+      version_save: () => makeSavedVersion('1.5.0'),
+    });
+    const summary = await within(dialog).findByLabelText('Resumo automático');
+    expect(summary.textContent).not.toContain('mochilas para o começo do jogo');
+    const box = within(dialog).getByRole<HTMLInputElement>('checkbox', {
+      name: /Incluir as notas dos mods no resumo/,
+    });
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    expect(summary.textContent).toContain('mochilas para o começo do jogo');
+    await waitSavable(dialog, '1.5.0');
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar versão 1.5.0' }));
+    await waitFor(() => {
+      expect(backend.callsOf('version_save')[0]?.args).toMatchObject({
+        request: { includeModNotes: true },
+      });
+    });
+  });
+
+  it('CA-T31-04: a caixa das notas começa com a última escolha do pack', async () => {
+    const { dialog } = await openSave(makeSavePreview({ includeModNotes: true }));
+    const summary = await within(dialog).findByLabelText('Resumo automático');
+    expect(summary.textContent).toContain('mochilas para o começo do jogo');
+    expect(
+      within(dialog).getByRole<HTMLInputElement>('checkbox', {
+        name: /Incluir as notas dos mods no resumo/,
+      }).checked,
+    ).toBe(true);
   });
 
   it('salvar sem marcar como final não oferece Publicar versão', async () => {

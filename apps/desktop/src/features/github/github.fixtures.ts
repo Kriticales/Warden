@@ -45,6 +45,8 @@ export function makePublishPlan(overrides: Partial<PublishPlan> = {}): PublishPl
     version: '1.5.0',
     lastPublished: '1.4.0',
     notes: '### Mods adicionados\n- Sophisticated Backpacks 3.20.17\n',
+    notesWithModNotes:
+      '### Mods adicionados\n- Sophisticated Backpacks 3.20.17: mochilas para o começo do jogo\n',
     findings: [],
     blocked: false,
     files: 12,

@@ -76,6 +76,7 @@ export const tarefas = {
     },
     inventory: {
       setSide: 'Alterar lado',
+      annotations: 'Notas e grupos',
       remove: 'Remover do pack',
       include: 'Incluir arquivos no pack',
       setOptional: 'Mudar "Opcional para o jogador"',

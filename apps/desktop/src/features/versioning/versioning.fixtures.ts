@@ -57,6 +57,7 @@ export function makeChangeSet(overrides: Partial<ChangeSet> = {}): ChangeSet {
     loaders: [],
     items,
     configs,
+    annotations: null,
     files: [
       ...items.map((item) => ({ path: item.path, kind: 'modified' as const })),
       ...configs.map((path) => ({ path, kind: 'modified' as const })),
@@ -107,6 +108,9 @@ export function makeSavePreview(overrides: Partial<SavePreview> = {}): SavePrevi
       reasons: [{ kind: 'addedItems', count: 2 }],
     },
     body: '### Mods adicionados\n- Sophisticated Backpacks 3.20.17\n- Sophisticated Core 3.20.17\n\n### Mods atualizados\n- Just Enough Items 15.20.0.106 → 15.20.0.112\n\n### Configs alteradas\n- config/create-common.toml\n',
+    bodyWithModNotes:
+      '### Mods adicionados\n- Sophisticated Backpacks 3.20.17: mochilas para o começo do jogo\n',
+    includeModNotes: false,
     lastVersion: '1.4.2',
     highestVersion: '1.4.2',
     worldWarning: false,

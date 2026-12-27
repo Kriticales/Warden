@@ -146,7 +146,10 @@ pub(crate) async fn inventory_list_impl(
 ) -> Result<Inventory, AppError> {
     let mut inventory = {
         let _lock = state.locks.read(pack_id).await;
-        read_inventory(&pack_root(state, pack_id)?).map_err(domain)?
+        let root = pack_root(state, pack_id)?;
+        let mut inventory = read_inventory(&root).map_err(domain)?;
+        inventory.annotations = Some(warden_project::annotations::read(&root, &inventory.items));
+        inventory
     };
     // Sem a trava: com ela na mão não há rede (ADR-0078).
     enrich_inventory(&mut inventory, &state.modrinth).await;

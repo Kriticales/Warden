@@ -1299,7 +1299,7 @@ note = "Deixa o jogo mais leve"
 groups = ["01JA2…"]
 ```
 
-- Leitura tolerante (arquivo ilegível não derruba a lista); escrita pela `PackTransaction` (§6.5), com edição mínima (`toml_edit`). A chave é o caminho do metafile; se o caminho sumir e outro metafile tiver o mesmo `project`, a entrada é religada (atualização, troca de versão, renomeação). Remover um item remove a entrada na mesma transação.
+- Leitura tolerante (arquivo ilegível não derruba a lista); escrita pela `PackTransaction` (§6.5), com edição mínima (`toml_edit`). A chave é o caminho do metafile; se o caminho sumir e outro metafile tiver o mesmo `project`, a entrada é religada (atualização, troca de versão, renomeação). Trocar o mod pelo mesmo mod de outra fonte ("Trocar pelo Modrinth") leva a entrada para o item novo. Remover um item remove a entrada na mesma transação; um arquivo ilegível fica como está.
 - A lista de Mods recebe notas e grupos junto do inventário (`inventory_list`) e agrupa pela função genérica da P1-08. O changelog (`warden-versioning::changelog_notes`) acrescenta a nota aos itens adicionados e removidos quando a opção está marcada; a escolha fica em `packs.json` (dado de máquina).
 
 ### 21.5 Itens repetidos (`warden-jarmeta::materials`, `warden-diagnostics::duplicates`; ADR-0046)

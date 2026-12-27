@@ -6,7 +6,7 @@
  * (200), versão instalada e arquivo (300), lado (400) e novidades da versão (800). A P1-14
  * acrescentou "Mais opções" (900: fixar versão e opcional). Reservados: 500 para "Depende de /
  * Usado por / Por que está no pack" (D-07) e 600 para "O que este mod altera no jogo" (raio-x,
- * D-10). Os da 1.2 (nota e grupos, segurança, manutenção) usam o mesmo registro.
+ * D-10). Da 1.2: "Nota e grupos" (110, no topo); segurança e manutenção usam o mesmo registro.
  *
  * Um bloco devolve `null` quando não tem o que mostrar para aquele item.
  */
@@ -14,6 +14,7 @@ import type { ComponentType } from 'react';
 
 import type { InventoryItem, ItemDetails, PackId } from '../../../lib/ipc/bindings';
 import { UpdateBlock } from '../../updates/UpdateBlock';
+import { NoteBlock } from '../annotations/NoteBlock';
 import { ChangeVersionBlock } from '../change-version/ChangeVersionBlock';
 import { GraphLinkBlock } from '../graph/GraphLinkBlock';
 import { ItemOptionsBlock } from '../item-options/ItemOptionsBlock';
@@ -46,6 +47,7 @@ export interface DetailBlock {
 /** Registro acréscimo-apenas: uma linha por bloco. */
 export const detailBlocks: readonly DetailBlock[] = [
   { id: 'cabecalho', order: 100, component: HeadBlock },
+  { id: 'nota-e-grupos', order: 110, component: NoteBlock },
   { id: 'origem', order: 150, component: OriginBlock },
   { id: 'atualizacao', order: 160, component: UpdateBlock },
   { id: 'descricao', order: 200, component: DescriptionBlock },

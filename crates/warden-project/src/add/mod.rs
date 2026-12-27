@@ -38,6 +38,7 @@ use warden_packwiz::{
 };
 use warden_packwiz_cli::Packwiz;
 
+use crate::annotations::{self, Replaced};
 use crate::dedup::{CrossIdentity, Identity, PackItem, same_across};
 use crate::search::{PackTarget, ProjectKind, SourceId};
 use crate::side::SideChoice;
@@ -719,6 +720,7 @@ pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
     let mut tx = PackTransaction::new(root.to_path_buf());
     let mut added = Vec::new();
     let mut removed = Vec::new();
+    let mut replaced = Vec::new();
     for item in &ready.items {
         let project = &item.project;
         let key = item.source.key(&project.id);
@@ -773,6 +775,7 @@ pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
             }
             tx.delete(&old.path)?;
             removed.push(old.path.clone());
+            replaced.push(Replaced::new(&old.path, &path, &key));
         }
         added.push(AddedItem {
             key,
@@ -780,6 +783,8 @@ pub fn check_added(root: &Path, ready: &ReadyAdd) -> Result<CheckedAdd> {
             path,
         });
     }
+    // O mod trocado de fonte continua no pack: a nota e os grupos vão com ele.
+    annotations::follow_replaced(root, &mut tx, &replaced)?;
     Ok(CheckedAdd {
         tx,
         result: AddResult {

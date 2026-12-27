@@ -167,6 +167,9 @@ pub fn classify(relative: &Path) -> &'static [Area] {
     {
         return &[];
     }
+    if parts == [".warden", "mods.toml"] {
+        return &[Area::Inventory, Area::History];
+    }
     if parts.len() == 1 {
         match name {
             "pack.toml" => return &[Area::Meta, Area::Inventory],

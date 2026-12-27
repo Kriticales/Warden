@@ -187,6 +187,10 @@ pub struct ChangeSet {
     pub configs: Vec<String>,
     /// Todos os arquivos alterados.
     pub files: Vec<FileChange>,
+    /// Notas e grupos que mudaram (`None` quando o arquivo deles não mudou).
+    pub annotations: Option<crate::changelog_notes::AnnotationChanges>,
+    #[serde(skip)]
+    pub(crate) notes: crate::changelog_notes::Notes,
 }
 
 impl ChangeSet {
@@ -462,6 +466,11 @@ impl PackRepo {
             ))
         });
         Ok(ChangeSet {
+            annotations: files
+                .iter()
+                .any(|file| file.path == crate::changelog_notes::PATH)
+                .then(|| crate::changelog_notes::AnnotationChanges::between(self, old, new)),
+            notes: crate::changelog_notes::Notes::read(self, old, new, &items),
             minecraft,
             loaders,
             items,
@@ -498,7 +507,7 @@ impl PackRepo {
 
     /// Conteúdo de um metafile ou do `pack.toml` num lado (`None` se o arquivo não existe
     /// nele). Os maiores que [`MAX_TEXT_FILE`] são tratados como ausentes do changelog.
-    fn read_side_file(&self, side: Side, path: &str) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn read_side_file(&self, side: Side, path: &str) -> Result<Option<Vec<u8>>> {
         match side {
             Side::Empty => Ok(None),
             Side::Tree(id) => {

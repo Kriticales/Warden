@@ -171,6 +171,18 @@ export const commands = {
 	aiProposalApply: (packId: PackId, conversationId: string, proposalId: string, token: string) => typedError<ProposalApplied, AppError>(__TAURI_INVOKE("ai_proposal_apply", { packId, conversationId, proposalId, token })),
 	/**  Descarta a proposta (nada muda no pack). */
 	aiProposalDiscard: (packId: PackId, conversationId: string, proposalId: string) => typedError<Proposal, AppError>(__TAURI_INVOKE("ai_proposal_discard", { packId, conversationId, proposalId })),
+	/**  Notas e grupos do pack. Um arquivo ilegível vem em `error`, sem falhar. */
+	annotationsGet: (packId: PackId) => typedError<Annotations, AppError>(__TAURI_INVOKE("annotations_get", { packId })),
+	/**  Grava a nota de um item (até 200 caracteres; vazia apaga). */
+	annotationSetNote: (packId: PackId, path: string, note: string) => typedError<Annotations, AppError>(__TAURI_INVOKE("annotation_set_note", { packId, path, note })),
+	/**  Cria um grupo vazio (nome de até 32 caracteres, sem repetir). */
+	groupsCreate: (packId: PackId, name: string) => typedError<Annotations, AppError>(__TAURI_INVOKE("groups_create", { packId, name })),
+	/**  Renomeia um grupo. */
+	groupsRename: (packId: PackId, id: string, name: string) => typedError<Annotations, AppError>(__TAURI_INVOKE("groups_rename", { packId, id, name })),
+	/**  Apaga um grupo; os mods continuam no pack. */
+	groupsDelete: (packId: PackId, id: string) => typedError<Annotations, AppError>(__TAURI_INVOKE("groups_delete", { packId, id })),
+	/**  "Pôr no grupo": põe (`checked`) ou tira os itens de um grupo, numa gravação só. */
+	itemsSetGroups: (packId: PackId, paths: string[], id: string, checked: boolean) => typedError<Annotations, AppError>(__TAURI_INVOKE("items_set_groups", { packId, paths, id, checked })),
 	/**  Informa a versão, o commit e a plataforma do app. */
 	appInfo: () => typedError<AppInfo, AppError>(__TAURI_INVOKE("app_info")),
 	/**  Configurações atuais. */
@@ -1662,6 +1674,26 @@ export type Anchor =
 /**  A linha escolhida no modo "aparece uma mensagem no log". */
 "logLine";
 
+/**  Quantas notas e grupos mudaram entre dois lados. Só números: o texto privado não sai daqui. */
+export type AnnotationChanges = {
+	/**  Itens cuja nota foi escrita, mudada ou apagada. */
+	notes: number,
+	/**  Grupos que não existiam antes. */
+	newGroups: number,
+};
+
+/**  Dados que a lista recebe, já ligados aos caminhos atuais. */
+export type Annotations = {
+	/**  Todos os grupos, inclusive os vazios. */
+	groups: ModGroup[],
+	/**  Somente as entradas do inventário atual. */
+	items: { [key in string]: ModAnnotation },
+	/**  Diagnóstico sem texto das notas, quando não foi possível ler. */
+	error: string | null,
+	/**  Linha do erro de sintaxe, quando se sabe. */
+	errorLine: number | null,
+};
+
 /**
  *  O limite que uma pergunta atingiu antes de a IA dar a resposta final: dali em diante não há
  *  mais consultas, só a requisição de reserva.
@@ -2424,6 +2456,8 @@ export type ChangeSet = {
 	configs: string[],
 	/**  Todos os arquivos alterados. */
 	files: FileChange[],
+	/**  Notas e grupos que mudaram (`None` quando o arquivo deles não mudou). */
+	annotations: AnnotationChanges | null,
 };
 
 /**  De onde o item vem. */
@@ -5274,6 +5308,8 @@ export type Inventory = {
 	items: InventoryItem[],
 	/**  Erro do índice ilegível (a lista fica vazia). */
 	indexError: string | null,
+	/**  Notas e grupos para a lista de Mods. Leituras internas não carregam dados pessoais. */
+	annotations: Annotations | null,
 };
 
 /**  Uma linha do inventário. */
@@ -6459,6 +6495,24 @@ export type MixinRisk =
 "high" | 
 /**  Médio. */
 "medium";
+
+/**  Dados de um item no arquivo de notas. */
+export type ModAnnotation = {
+	/**  Chave estável da loja, ausente para arquivos locais e links. */
+	project?: string | null,
+	/**  Texto pessoal, vazio se só houver grupos. */
+	note?: string,
+	/**  Identificadores dos grupos. */
+	groups?: string[],
+};
+
+/**  Grupo criado pelo usuário. O nome muda sem invalidar as ligações. */
+export type ModGroup = {
+	/**  ULID do grupo. */
+	id: string,
+	/**  Nome exibido. */
+	name: string,
+};
 
 /**  "O que este mod altera no jogo". */
 export type ModReport = {
@@ -8069,6 +8123,8 @@ export type PublishMod = {
 
 /**  O que o diálogo "Publicar a versão X para os jogadores" mostra. */
 export type PublishPlan = {
+	/**  As notas da versão com a nota de cada mod, para a caixa do Publicar (SPEC T31). */
+	notesWithModNotes: string,
 	/**  Versão. */
 	version: string,
 	/**  Última versão publicada (base das notas). */
@@ -8091,6 +8147,8 @@ export type PublishPlan = {
 
 /**  Pedido de `publish_run`. */
 export type PublishRunRequest = {
+	/**  "Incluir as notas dos mods": desmarcada a cada publicação (SPEC T31). */
+	includeModNotes: boolean,
 	/**  Versão final. */
 	version: string,
 	/**  "Recado para os jogadores" (opcional), no topo das notas. */
@@ -8474,6 +8532,10 @@ export type SafetyPoint = {
 
 /**  O que o diálogo Salvar versão mostra antes de salvar. */
 export type SavePreview = {
+	/**  O resumo com a nota de cada mod, para quando a caixa está marcada (SPEC T31). */
+	bodyWithModNotes: string,
+	/**  A última escolha da caixa neste pack (`packs.json`). */
+	includeModNotes: boolean,
 	/**  O que mudou desde a última versão salva. */
 	changes: ChangeSet,
 	/**  Versão sugerida e o motivo (`None` quando nada mudou). */
@@ -8490,6 +8552,8 @@ export type SavePreview = {
 
 /**  Pedido de "Salvar versão". */
 export type SaveRequest = {
+	/**  "Incluir as notas dos mods no resumo" (SPEC T31). */
+	includeModNotes: boolean,
 	/**  Número da versão (`1.5.0`). */
 	version: string,
 	/**  Notas do usuário, que entram no topo do changelog. */
