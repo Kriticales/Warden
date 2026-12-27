@@ -844,6 +844,8 @@ export const commands = {
 	 *  `app.TEST_ARTIFACT_INVALID` (arquivo que não é desta sessão ou que sumiu).
 	 */
 	perfOpenSparkViewer: (packId: PackId, sessionId: string, file: string) => typedError<null, AppError>(__TAURI_INVOKE("perf_open_spark_viewer", { packId, sessionId, file })),
+	/**  Compara o perfil selecionado (por padrão o ativo) ou o da sessão do resultado do teste. */
+	perfHistory: (packId: PackId, profile: string | null, session: string | null) => typedError<PerfHistory, AppError>(__TAURI_INVOKE("perf_history", { packId, profile, session })),
 	/**  O desempenho do último teste do pack que chegou a carregar (`null`: nenhum carregou). */
 	perfLastTest: (packId: PackId) => typedError<{
 	/**  A sessão (nome da pasta). */
@@ -3726,6 +3728,16 @@ export type EvidenceStatus =
 /**  A citação existe, mas o trecho é uma mensagem de chat de um jogador. */
 "playerMessage";
 
+/**  Testes de um perfil que não entraram por terem outros ajustes. */
+export type ExcludedProfile = {
+	/**  Id do perfil. */
+	id: string,
+	/**  Nome gravado (vazio no Padrão e quando não se sabe). */
+	name: string,
+	/**  Quantos testes. */
+	tests: number,
+};
+
 /**  Motivo de um alerta da prévia; a interface escolhe o texto exibido. */
 export type ExportAlert = 
 /**  Arquivo distribuído com mais de 20 MiB. */
@@ -4697,6 +4709,68 @@ export type HeapUnavailable =
 argument: string } | 
 /**  O Java do teste não publica a memória do jogo. */
 { kind: "notPublished" };
+
+/**  Comparação com a versão salva anterior que tem testes comparáveis. */
+export type HistoryComparison = {
+	/**  Versão de referência. */
+	version: string,
+	/**  Quantidade de testes na referência. */
+	tests: number,
+	/**  Não há dois testes de cada lado. */
+	few: boolean,
+	/**  Medida que passou do critério de "mais pesada". */
+	heavier: Metric | null,
+	/**  Quanto a mais, em % (arredondado para baixo, como no resto do app). */
+	percent: number | null,
+};
+
+/**  Os testes que ficaram de fora. Cada um conta uma única vez. */
+export type HistoryExclusions = {
+	/**  Com o registro detalhado do perfil de desempenho. */
+	performance: number,
+	/**  Como servidor ou como o jogador recebe. */
+	otherMode: number,
+	/**  Travaram antes de carregar. */
+	crashed: number,
+	/**  Fechados ou parados antes de carregar. */
+	notLoaded: number,
+	/**  Primeira abertura (caches frios). */
+	firstLaunch: number,
+	/**  Impressão diferente ou ausente. */
+	machine: number,
+	/**  Outra assinatura de perfil. */
+	profiles: ExcludedProfile[],
+	/**  Alterações não salvas que já não são as de agora. */
+	unsaved: number,
+};
+
+/**  Uma medida numa versão: quantos testes a têm e a mediana. */
+export type HistoryMeasure = {
+	/**  Só testes que têm a medida. */
+	tests: number,
+	/**  Em ms ou MB. */
+	median: number | null,
+	/**  Mediana da versão anterior que tem esta medida. */
+	previous: number | null,
+};
+
+/**  Os números de uma versão, ou das alterações não salvas. */
+export type HistoryPoint = {
+	/**  Número da versão; ausente nas alterações não salvas. */
+	version: string | null,
+	/**  Data da versão; ausente nas alterações não salvas. */
+	date: string | null,
+	/**  Tempo até carregar. */
+	loadTime: HistoryMeasure,
+	/**  Pico de RAM do processo. */
+	memory: HistoryMeasure,
+	/**  Tempo por tick do spark. */
+	tick: HistoryMeasure,
+	/**  Veredito da T33. Sempre ausente nas alterações não salvas, que nunca viram versão. */
+	comparison: HistoryComparison | null,
+	/**  O teste pedido (o do resultado na tela) entrou nesta versão. */
+	selected: boolean,
+};
 
 /**  O que a seção Histórico mostra. */
 export type HistoryView = {
@@ -7183,6 +7257,25 @@ export type PasteSite =
 export type PerfErrorCode = 
 /**  Bug: invariante quebrada sem código específico. */
 "INTERNAL";
+
+/**  A resposta para a tela. */
+export type PerfHistory = {
+	/**  Id do perfil usado como referência. */
+	profile: string,
+	/**  Nome gravado no teste de referência (vazio no Padrão). */
+	profileName: string | null,
+	/**
+	 *  Há teste do perfil que carregou neste computador (com ele, "sem testes" não é culpa do
+	 *  perfil escolhido).
+	 */
+	profileTested: boolean,
+	/**  Até doze versões, da mais antiga à mais nova. */
+	versions: HistoryPoint[],
+	/**  Testes da árvore atual, só quando ela não é a de uma versão salva. */
+	now: HistoryPoint | null,
+	/**  Testes descartados. */
+	excluded: HistoryExclusions,
+};
 
 /**  O perfil de desempenho de uma sessão. */
 export type PerfReport = {

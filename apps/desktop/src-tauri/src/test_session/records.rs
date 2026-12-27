@@ -91,6 +91,19 @@ pub(crate) fn pack_tree_hash_of(pack: &[u8], index_file: &str, index: &[u8]) -> 
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
+/// O mesmo JSON canônico usado pela L-10, inclusive a ordem das chaves do Value.
+pub(crate) fn machine_hash(machine: &serde_json::Value) -> String {
+    let canonical = serde_json::to_vec(machine).unwrap_or_default();
+    format!("sha256:{}", hex::encode(Sha256::digest(&canonical)))
+}
+
+/// Impressão local para filtrar o histórico, nunca exposta pelo IPC.
+pub(crate) fn current_machine_hash() -> Result<String, AppError> {
+    let machine = serde_json::to_value(MachineFingerprint::current())
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    Ok(machine_hash(&machine))
+}
+
 /// A assinatura do perfil do teste (gancho 1.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

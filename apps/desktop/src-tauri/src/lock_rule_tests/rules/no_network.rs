@@ -664,6 +664,13 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoLock("lê, na memória, o que houve com packs.json ao abrir; não recebe pack"),
     ),
     (
+        "perf_history",
+        Rule::NoNetwork {
+            reason: "lê somente as árvores locais e o arquivo de métricas da L-10",
+            proof: Proof::Case(case!(no_network::perf_history)),
+        },
+    ),
+    (
         "perf_last_test",
         Rule::NoLock("lê só as sessões de teste, nos dados do Warden"),
     ),

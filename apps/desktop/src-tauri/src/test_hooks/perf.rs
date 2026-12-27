@@ -29,7 +29,6 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use sha2::{Digest as _, Sha256};
 use tokio::task::JoinHandle;
 use warden_launcher::LoaderSpec;
 use warden_launcher::log::{LogLevel, LogLine};
@@ -50,6 +49,7 @@ use super::{ExitContext, GameContext, HookContext, TestHooks};
 use crate::error::AppError;
 use crate::events::OperationEvent;
 use crate::test_session::TestMode;
+use crate::test_session::records::machine_hash;
 
 /// A gravidade da linha, para os sinais de falha: o mixin opcional que falha sai como aviso.
 pub(crate) fn line_severity(line: &LogLine) -> LineSeverity {
@@ -76,6 +76,7 @@ pub(crate) struct PerfHook {
 
 /// A medição em andamento.
 struct Running {
+    started_at: SystemTime,
     live: Arc<Mutex<Live>>,
     sampler: JoinHandle<()>,
     game: GameHandle,
@@ -193,6 +194,7 @@ impl TestHooks for PerfHook {
             started_at: game.started_at,
         }));
         let previous = lock(&self.running).replace(Running {
+            started_at: game.started_at,
             live,
             sampler,
             game: game.game.clone(),
@@ -266,9 +268,22 @@ impl TestHooks for PerfHook {
             memory_findings = perf.findings.len(),
             "desempenho do teste"
         );
-        let line = history_line(&perf, exit.record, context.mode);
+        let mut line = history_line(&perf, exit.record, context.mode);
+        if !context.profile.is_default() {
+            line.perfil.nome = Some(context.profile.name.clone());
+        }
+        let game_dir = context.dirs.game_dir.clone();
         let file = context.paths.perf_file(context.pack_id);
-        let written = tokio::task::spawn_blocking(move || append_line(&file, &line)).await;
+        let written = tokio::task::spawn_blocking(move || {
+            if line.modo == TestMode::Normal
+                && let Some(tick) = super::perf_profile::saved_ticks(&game_dir, running.started_at)
+            {
+                line.tick_medio_ms = Some(tick.mspt_median);
+                line.tick_p95_ms = tick.mspt_p95;
+            }
+            append_line(&file, &line)
+        })
+        .await;
         match written {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -467,6 +482,10 @@ struct HistoryLine {
     /// leitura, teste curto, ZGC ou Shenandoah), `null`: nunca o uso bruto, que conta o que a
     /// próxima coleta ainda limpa e, gravado aqui, não teria conserto.
     heap_pico_mb: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tick_medio_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tick_p95_ms: Option<f64>,
     perfil: HistoryProfile,
     computador: Option<String>,
     arvore: Option<String>,
@@ -496,6 +515,8 @@ fn history_line(perf: &SessionPerf, record: &SessionRecord, mode: TestMode) -> H
         mundo_ms: perf.times.world_ms,
         ram_pico_mb: perf.peak_rss_mb,
         heap_pico_mb: perf.heap.as_ref().and_then(|heap| heap.peak_after_gc_mb),
+        tick_medio_ms: None,
+        tick_p95_ms: None,
         perfil: HistoryProfile {
             id: text(extra.get("profile")).unwrap_or_else(|| "default".to_owned()),
             nome: None,
@@ -507,10 +528,7 @@ fn history_line(perf: &SessionPerf, record: &SessionRecord, mode: TestMode) -> H
         },
         // A impressão do computador: SHA-256 dos campos gravados na sessão, calculado aqui e
         // nunca enviado.
-        computador: extra.get("machine").map(|machine| {
-            let canonical = serde_json::to_vec(machine).unwrap_or_default();
-            format!("sha256:{}", hex::encode(Sha256::digest(&canonical)))
-        }),
+        computador: extra.get("machine").map(machine_hash),
         arvore: text(extra.get("packTree").and_then(|tree| tree.get("hash"))),
         primeira_abertura: extra
             .get("firstLaunch")
@@ -565,6 +583,51 @@ mod tests {
             ..SessionPerf::default()
         };
         serde_json::to_value(history_line(&perf, &record(), TestMode::Normal)).unwrap()
+    }
+
+    /// CA-T33-01: a poda real das sessões não encurta o histórico da T33.
+    #[test]
+    fn ca_t33_01_quarenta_testes_sobrevivem_a_poda() {
+        use warden_launcher::session::{SessionDir, prune_closed};
+        use warden_perf::history;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        let file = dir.path().join("perf/pack.jsonl");
+        let mut perf = SessionPerf::default();
+        perf.times.loaded_ms = Some(42_000);
+        perf.times.world_ms = Some(60_000);
+        perf.peak_rss_mb = Some(4500);
+        let mut record = record();
+        let machine = serde_json::json!({"os":"linux","cpus":4});
+        for i in 0..40 {
+            let at = UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000 + i * 60);
+            let session = SessionDir::create(&sessions, at).unwrap();
+            record.extra = serde_json::from_value(serde_json::json!({
+                "sessionId":session.path().file_name().unwrap().to_string_lossy(),
+                "profile":"default", "profileSignature":{"hash":"assinatura"},
+                "machine":machine, "packTree":{"hash":"árvore"}, "firstLaunch":i == 0,
+            }))
+            .unwrap();
+            session.write_record(&record).unwrap();
+            append_line(&file, &history_line(&perf, &record, TestMode::Normal)).unwrap();
+        }
+        assert_eq!(prune_closed(&sessions, 10).unwrap().len(), 30);
+        let lines = history::read(&file).unwrap();
+        assert_eq!(lines.len(), 40);
+        let report = history::compare(
+            &lines,
+            &[],
+            Some("árvore"),
+            "default",
+            &machine_hash(&machine),
+            None,
+        );
+        assert_eq!(report.excluded.first_launch, 1);
+        let now = report.now.unwrap();
+        assert_eq!(now.load_time.tests, 39);
+        assert_eq!(now.load_time.median, Some(42_000.0));
+        assert_eq!(now.memory.median, Some(4500.0));
     }
 
     /// SPEC T33: o histórico grava o pico da memória do jogo depois das coletas, não o uso bruto;

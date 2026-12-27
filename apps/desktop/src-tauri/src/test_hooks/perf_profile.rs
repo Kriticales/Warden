@@ -303,6 +303,20 @@ fn spark_files(spark_dir: &Path, since: SystemTime) -> Vec<SparkFile> {
     files
 }
 
+/// Perfil salvo manualmente no teste normal (T33). Usa o mesmo resumo da L-12,
+/// sem ativar o registro detalhado, copiar arquivos ou montar o índice dos mods.
+pub(super) fn saved_ticks(game_dir: &Path, since: SystemTime) -> Option<spark::TickSummary> {
+    spark_files(&game_dir.join("config/spark"), since)
+        .into_iter()
+        .rev()
+        .filter(|file| file.kind == SparkKind::Profile)
+        .take(MAX_SPARK_FILES)
+        .find_map(|file| {
+            let bytes = read_spark(&file.path)?;
+            spark::summarize(file.kind, &bytes, &|_| None).ok()?.ticks
+        })
+}
+
 /// O que o fim do teste leu do disco (sem o índice, que precisa da trava do pack).
 struct Collected {
     side: PerfSide,
@@ -593,6 +607,26 @@ mod tests {
         )
         .unwrap();
         assert!(jvm_args(&fabric).is_empty());
+    }
+
+    #[test]
+    fn ca_t33_02_teste_normal_usa_so_os_ticks_salvos_durante_o_jogo() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("config/spark");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("perfil.sparkprofile");
+        std::fs::write(
+            &path,
+            include_bytes!(
+                "../../../../../crates/warden-perf/tests/spark/forge-1.20.1-servidor.sparkprofile"
+            ),
+        )
+        .unwrap();
+        let when = std::fs::metadata(path).unwrap().modified().unwrap();
+        let ticks = saved_ticks(dir.path(), when).unwrap();
+        assert!((ticks.mspt_median - 1.6).abs() < f64::EPSILON);
+        // Um arquivo de antes do teste (além da folga do relógio) não conta.
+        assert!(saved_ticks(dir.path(), when + MTIME_SLACK + Duration::from_secs(1)).is_none());
     }
 
     #[test]

@@ -420,7 +420,46 @@ pub(crate) async fn diagnose_crash() -> Result<(), Failure> {
     Ok(())
 }
 
+/// CA-T33-04: mesmo com mods sem cache, o gráfico não pede dados às lojas.
+pub(crate) async fn perf_history() -> Result<(), Failure> {
+    let setup = pack_with_history(2).await;
+    let (_, _, state, pack) = &setup;
+    let root = root(state, *pack);
+    let file = state.paths.perf_file(*pack);
+    assert!(!file.starts_with(&root));
+    let tree = crate::test_session::pack_tree_hash(&root, "index.toml").unwrap();
+    let machine = crate::test_session::records::current_machine_hash().unwrap();
+    let line = serde_json::json!({
+        "sessao":"teste", "modo":"normal", "carregou_ms":104_000,
+        "perfil":{"id":"default","assinatura":"ajustes"}, "computador":machine,
+        "arvore":tree, "primeira_abertura":false, "resultado":"closedNormally"
+    });
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("linha quebrada\n{line}\n")).unwrap();
+    let report = without_network(&setup, |state, pack| async move {
+        crate::commands::perf_history::load(&state, pack, None, None).await
+    })
+    .await?;
+    assert_eq!(report.versions[0].load_time.median, Some(104_000.0));
+    let ipc = serde_json::to_string(&report).unwrap();
+    assert!(!ipc.contains("sha256:") && !ipc.contains("ajustes"));
+    assert!(!root.join("perf").exists());
+    assert!(
+        PackRepo::open(&root)
+            .unwrap()
+            .unsaved_changes()
+            .unwrap()
+            .is_empty()
+    );
+    Ok(())
+}
+
 mod tests {
+    #[tokio::test]
+    async fn ca_t33_04_desempenho_entre_versoes_nao_usa_a_rede() {
+        super::perf_history().await.unwrap();
+    }
+
     #[tokio::test]
     async fn mudar_o_lado_nao_usa_a_rede() {
         super::set_side().await.unwrap();
