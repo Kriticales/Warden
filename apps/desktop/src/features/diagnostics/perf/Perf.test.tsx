@@ -74,6 +74,11 @@ describe('Desempenho do último teste (T14; bug-01)', () => {
         .getByRole('link', { name: /Ver o resultado do teste/ })
         .getAttribute('href'),
     ).toContain(`sessao=${PERF_SESSION_ID}`);
+    expect(
+      within(block)
+        .getByRole('link', { name: /Ver desempenho entre versões/ })
+        .getAttribute('href'),
+    ).toMatch(/\/historico\/desempenho$/);
     const ask = within(block).getByRole('link', {
       name: 'Perguntar ao Sculk por que ficou mais lento',
     });

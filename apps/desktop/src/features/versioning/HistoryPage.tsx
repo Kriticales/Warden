@@ -20,6 +20,7 @@ import { SafetyPointsDialog } from './components/SafetyPointsDialog';
 import { SaveVersionFlow } from './components/SaveVersionDialog';
 import { UnsavedItem } from './components/UnsavedItem';
 import { VersionItem } from './components/VersionItem';
+import { HistoryPerfBlock } from './perf-history/HistoryPerfBlock';
 import { publicationSlots } from './publication';
 import './versioning.css';
 
@@ -52,6 +53,7 @@ export function HistoryPage({ packId }: { packId: PackId }) {
     body = (
       <>
         <Publication packId={packId} pack={pack.data} versions={versions} />
+        <HistoryPerfBlock packId={packId} />
         <h2 className="group-title">{t('historico.versoes')}</h2>
         <ol className="timeline">
           <UnsavedItem

@@ -4,8 +4,8 @@
  * com a variação para a última versão testada, até entrar no mundo, a memória máxima (com "no
  * limite" quando o jogo ficou sem folga, `W_LOW_HEAP`) e o tempo por tick do spark quando o
  * teste salvou um perfil; o aviso de versão mais pesada quando o critério da T33 se cumpre; os
- * mods que mais usaram processamento no perfil do spark; e **✦ Perguntar ao Sculk por que
- * ficou mais lento**. Registrado em `problems-blocks.ts` (coluna `side`).
+ * mods que mais usaram processamento no perfil do spark; o link para o desempenho entre versões
+ * (T33) e **✦ Perguntar ao Sculk por que ficou mais lento**. Registrado em `problems-blocks.ts` (coluna `side`).
  */
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, Gauge } from 'lucide-react';
@@ -196,6 +196,14 @@ function Foot({ packId, perf }: { packId: PackId; perf: LastTestPerf }) {
         className="link diag-perf__link"
       >
         {t('ultimoTeste.verTeste')}
+        <Icon icon={ArrowRight} size="sm" />
+      </Link>
+      <Link
+        to="/packs/$packId/historico/desempenho"
+        params={{ packId }}
+        className="link diag-perf__link"
+      >
+        {t('ultimoTeste.verEntreVersoes')}
         <Icon icon={ArrowRight} size="sm" />
       </Link>
       {gotSlower(perf) ? (

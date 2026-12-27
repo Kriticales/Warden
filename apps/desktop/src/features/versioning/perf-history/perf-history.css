@@ -1,0 +1,32 @@
+/* Desempenho entre versões (protótipo `desempenho`, regras `pro-o-*`). */
+.perfv-page {
+  max-width: 980px;
+}
+.perfv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+}
+.perfv-controls .row > .t-sm {
+  white-space: nowrap;
+}
+.perfv-why {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.perfv-why .icon {
+  flex: none;
+  margin-top: 2px;
+}
+/* Doze versões não cabem numa janela estreita. */
+.perfv-page .vchart__plot {
+  overflow-x: auto;
+}
+.perfv-reasons {
+  margin-top: var(--space-1);
+}
+.perfv-line {
+  margin-top: var(--space-1);
+}

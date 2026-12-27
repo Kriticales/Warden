@@ -63,6 +63,7 @@ export const desempenho = {
     sparkTitulo: 'Mods que mais usaram processamento (spark)',
     semSpark: 'Sem perfil do spark neste teste.',
     verTeste: 'Ver o resultado do teste',
+    verEntreVersoes: 'Ver desempenho entre versões',
     perguntar: 'Perguntar ao Sculk por que ficou mais lento',
     /** O assunto que vai para "Contar algo" na conversa nova. */
     assunto: 'Por que o pack ficou mais lento? {{aviso}}',

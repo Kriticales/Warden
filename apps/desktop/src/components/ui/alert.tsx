@@ -30,6 +30,8 @@ const ICONS: Record<AlertKind, LucideIcon> = {
 
 export interface AlertProps {
   kind?: AlertKind;
+  /** Troca o ícone do tipo (protótipo `alert({ icon })`). */
+  icon?: LucideIcon;
   title?: ReactNode;
   children?: ReactNode;
   /** Botões à direita (ou abaixo, com `actionsBelow`). */
@@ -43,6 +45,7 @@ export interface AlertProps {
 
 export function Alert({
   kind = 'info',
+  icon,
   title,
   children,
   actions,
@@ -59,7 +62,7 @@ export function Alert({
       className={cn('alert', `alert--${kind}`, compact && 'alert--compact', className)}
       role={effectiveRole === 'none' ? undefined : effectiveRole}
     >
-      <Icon icon={ICONS[kind]} />
+      <Icon icon={icon ?? ICONS[kind]} />
       <div ref={textRef}>
         {title ? <div className="alert__title">{title}</div> : null}
         {children}

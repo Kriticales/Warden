@@ -3,7 +3,7 @@
  * acréscimo-apenas** (ROADMAP §1): a C-03 acrescenta "O que mudou durante o teste" (ordem 100);
  * a D-03 troca a linha `why-crashed` pela análise do travamento ("Por que travou" com a causa e
  * a correção); a L-10, o resumo do desempenho ("Abriu em …", ordem 50); a L-12, "Desempenho";
- * a 1.2, "Esta versão está mais pesada"; a D-12, "Encontrar o mod culpado" (ordem 205); a D-04,
+ * a W-10, "Esta versão está mais pesada" (ordem 10, logo abaixo do título); a D-12, "Encontrar o mod culpado" (ordem 205); a D-04,
  * "✦ Perguntar ao Sculk" (ordem 210). Cada
  * componente devolve `null` quando não tem nada a mostrar.
  */
@@ -15,6 +15,7 @@ import { CaptureBlock } from '../capture/CaptureBlock';
 import { AskAiBlock } from '../diagnostics/ai/AskAi';
 import { WhyCrashed } from '../diagnostics/crash/WhyCrashed';
 import { PlayerResult } from './clean/PlayerResult';
+import { HeavierResult } from './perf-compare/HeavierResult';
 import { PerfSummary } from './perf-strip/PerfStrip';
 import { PerfReport } from './perf-report/PerfReport';
 import { ServerResult } from './server/ServerResult';
@@ -47,6 +48,8 @@ export const resultBlocks: readonly ResultBlock[] = [
   { id: 'perf-profile', order: 60, component: PerfReport },
   // D-12: "Encontrar o mod culpado", logo depois de "Por que travou".
   { id: 'bisect-offer', order: 205, component: BisectOffer },
+  // W-10: "Esta versão está mais pesada".
+  { id: 'heavier', order: 10, component: HeavierResult },
 ];
 
 export function orderedBlocks(blocks: readonly ResultBlock[] = resultBlocks): ResultBlock[] {
