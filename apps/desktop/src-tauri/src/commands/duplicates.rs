@@ -429,4 +429,27 @@ mod tests {
         assert_eq!(item, "mods/mod-0.pw.toml");
         assert_eq!(version.as_deref(), Some("1.0"));
     }
+
+    /// CA-T32-05: a leitura que falha não devolve erro a quem verifica o pack nem deixa registro.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leitura_que_falha_nao_barra_quem_verifica() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, root) = registered_pack(&state, dir.path(), &cli, 1).await;
+        let game_dir = InstanceDirs::for_pack(&state.paths, id).game_dir;
+        tin_jar(&game_dir.join("mods/mod-0-1.0.0.jar"), "mod0");
+        let manifest = std::fs::read(root.join("pack.toml")).unwrap();
+        std::fs::write(root.join("pack.toml"), "nada = [").unwrap();
+
+        let failed = check(&state, id, DuplicatesOrigin::Test, None).await;
+        assert!(failed.is_err(), "{failed:?}");
+        after_full_check(&state, id, DuplicatesOrigin::Test).await;
+
+        std::fs::write(root.join("pack.toml"), manifest).unwrap();
+        assert_eq!(get_impl(&state, id).await.unwrap(), None);
+    }
 }

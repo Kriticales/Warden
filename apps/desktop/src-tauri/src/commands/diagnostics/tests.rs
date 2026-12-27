@@ -885,6 +885,37 @@ async fn como_o_jogador_confere_a_instancia_limpa_com_todos_os_opcionais() {
     assert_eq!(report.pass, CheckPass::Quick);
 }
 
+/// CA-T32-05: os itens repetidos são só um conselho. Sem conseguir guardar nada deles, a
+/// "Verificação final" do Testar passa do mesmo jeito.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn falha_nos_itens_repetidos_nao_barra_o_teste() {
+    use crate::commands::duplicates;
+    use crate::test_session::TestMode;
+
+    let Some((dir, state, cli)) = setup() else {
+        return;
+    };
+    let jar =
+        fabric_jar(&serde_json::json!({ "schemaVersion": 1, "id": "solo", "version": "1.0.0" }));
+    let (pack, root) = fabric_pack(&state, dir.path(), &cli, &[("mods/solo.jar", &jar)]).await;
+    let dirs = InstanceDirs::for_pack(&state.paths, pack);
+    fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    fs::write(dirs.game_dir.join("mods/solo.jar"), &jar).unwrap();
+    // Arquivos no lugar das duas pastas: nem o cache nem o registro da verificação se gravam.
+    let cache = warden_jarmeta::index::JarIndexCache::in_cache_dir(&state.paths.cache_dir());
+    let registry = super::report::reports_dir(state.paths.data_dir()).join("duplicates");
+    for blocked in [cache.dir().join("materiais"), registry] {
+        fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        fs::write(blocked, "").unwrap();
+    }
+
+    let report = final_check(&state, pack, &root, &dirs, TestMode::Normal, None)
+        .await
+        .unwrap();
+    assert_eq!(report.pass, CheckPass::Complete, "{report:#?}");
+    assert_eq!(duplicates::get_impl(&state, pack).await.unwrap(), None);
+}
+
 /// O teste em andamento segue com o perfil com que começou, mesmo que outro seja o ativo.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn verificacao_final_usa_o_perfil_do_teste_em_andamento() {

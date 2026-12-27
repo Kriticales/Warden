@@ -12,7 +12,7 @@ import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError, makeOperation } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
-import { makeReport } from '../diagnostics.fixtures';
+import { makeReport, WRONG_SIDE } from '../diagnostics.fixtures';
 import {
   ALMOST_UNIFIED,
   makeDuplicates,
@@ -78,16 +78,18 @@ describe('Itens repetidos entre mods', () => {
 
   it('CA-T32-05: é um conselho: sem erro nem aviso, e Problemas não o conta', async () => {
     const { container, callsOf } = open(makeDuplicates(), {
-      diagnostics_report_get: () => makeReport({ findings: [] }),
+      diagnostics_report_get: () => makeReport({ findings: [WRONG_SIDE] }),
     });
     await screen.findByRole('listitem', { name: 'Chumbo' }, FIRST_PAINT);
     expect(card('Chumbo').getByText('Conselho')).toBeDefined();
     const page = container.querySelector('.dups-page');
     expect(page?.querySelector('[class*="danger"], [class*="warn"]')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
-    // O menu continua em Problemas, sem contador.
+    // No menu, Problemas conta só o aviso do relatório: os 2 materiais repetidos não entram.
     const section = screen.getByRole('link', { name: /^Problemas/, current: 'page' });
-    expect(section.querySelector('.count')).toBeNull();
+    await waitFor(() => {
+      expect(section.querySelector('.count')?.textContent).toBe('1');
+    });
     // E o Testar continua disponível no cabeçalho.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Testar' }).disabled).toBe(false);
     expect(callsOf('duplicates_run')).toHaveLength(0);
@@ -193,7 +195,9 @@ describe('Itens repetidos entre mods', () => {
 
   it('antes da primeira verificação: explica e oferece "Verificar agora", com o progresso; axe', async () => {
     const done = deferred<DuplicatesView | null>();
+    let saved: DuplicatesView | null = null;
     const { container, user, emit, packId } = open(null, {
+      duplicates_get: () => saved,
       duplicates_run: () => done.promise,
     });
     expect(await screen.findByText('Ainda não verificado.', undefined, FIRST_PAINT)).toBeDefined();
@@ -214,17 +218,19 @@ describe('Itens repetidos entre mods', () => {
     expect(
       screen.getByText('Só os arquivos dos mods são lidos. O jogo não é aberto.'),
     ).toBeDefined();
+    saved = makeDuplicates({}, { origin: 'check' });
     await emit('operation-updated', {
       ...operation,
       state: 'succeeded',
       finishedAtMs: operation.startedAtMs + 1,
       revision: 2,
     });
-    done.resolve(makeDuplicates({}, { origin: 'check' }));
-    // `duplicates_get` ainda diz "nunca" neste teste: o que vale é a resposta da verificação.
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Verificando…' })).toBeNull();
-    });
+    done.resolve(saved);
+    // O resultado toma o lugar da explicação.
+    expect(await screen.findByRole('listitem', { name: 'Chumbo' })).toBeDefined();
+    expect(screen.getByText(/^Lido dos arquivos dos mods (hoje|ontem|\d)/)).toBeDefined();
+    expect(screen.queryByText('Ainda não verificado.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Verificar agora' })).toBeDefined();
   });
 
   it('nada repetido: diz o que foi conferido; axe', async () => {
