@@ -1,6 +1,7 @@
-//! Leitura de `perf/<pack-id>.jsonl`, gravado pelo gancho da L-10. Cada linha é independente,
-//! mesmo que a última gravação tenha sido interrompida. Linha com modo ou resultado que o app
-//! não conhece é pulada: nunca vale como teste normal.
+//! Leitura de `perf/<pack-id>.jsonl`, gravado pelo gancho da L-10. Cada linha é lida sozinha: a
+//! estragada é pulada sem levar as outras (depois de uma gravação interrompida, o gancho começa
+//! a seguinte numa linha nova). Linha com modo ou resultado que o app não conhece também é
+//! pulada: nunca vale como teste normal.
 
 use serde::Deserialize;
 use std::fs::File;

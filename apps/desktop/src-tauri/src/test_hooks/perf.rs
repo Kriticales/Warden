@@ -22,7 +22,8 @@
 //! os achados de memória) e acrescenta uma linha em `perf/<pack-id>.jsonl` nos dados locais
 //! (gancho 1.2, ARCHITECTURE §21.6; ADR-0039 e ADR-0047), que a poda das sessões não apaga.
 
-use std::io::Write as _;
+use std::fs::File;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -538,7 +539,8 @@ fn history_line(perf: &SessionPerf, record: &SessionRecord, mode: TestMode) -> H
     }
 }
 
-/// Acrescenta uma linha JSON ao arquivo (criando a pasta).
+/// Acrescenta uma linha JSON ao arquivo (criando a pasta). Se uma gravação interrompida deixou
+/// a última linha sem quebra, começa numa linha nova, para a seguinte não se perder junto.
 fn append_line(file: &Path, line: &HistoryLine) -> std::io::Result<()> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
@@ -547,9 +549,24 @@ fn append_line(file: &Path, line: &HistoryLine) -> std::io::Result<()> {
     text.push('\n');
     let mut out = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(file)?;
+    if ends_mid_line(&mut out)? {
+        text.insert(0, '\n');
+    }
     out.write_all(text.as_bytes())
+}
+
+/// Se o arquivo tem conteúdo e não termina em quebra de linha.
+fn ends_mid_line(file: &mut File) -> std::io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 #[cfg(test)]
@@ -583,6 +600,26 @@ mod tests {
             ..SessionPerf::default()
         };
         serde_json::to_value(history_line(&perf, &record(), TestMode::Normal)).unwrap()
+    }
+
+    /// Uma gravação interrompida deixa a última linha sem quebra: a seguinte começa numa linha
+    /// nova, e não se perde junto.
+    #[test]
+    fn linha_cortada_nao_leva_a_seguinte() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pack.jsonl");
+        std::fs::write(&file, r#"{"sessao":"cortada""#).unwrap();
+        let mut record = record();
+        record.extra =
+            serde_json::from_value(serde_json::json!({ "sessionId": "2026-10-01_10-00-00" }))
+                .unwrap();
+        let line = history_line(&SessionPerf::default(), &record, TestMode::Normal);
+        append_line(&file, &line).unwrap();
+        append_line(&file, &line).unwrap();
+        assert_eq!(warden_perf::history::read(&file).unwrap().len(), 2);
+        // Só a quebra que faltava: nenhuma linha em branco.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.lines().count(), 3, "{text}");
     }
 
     /// CA-T33-01: a poda real das sessões não encurta o histórico da T33.
