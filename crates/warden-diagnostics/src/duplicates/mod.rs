@@ -47,8 +47,6 @@ pub struct PackMod<'a> {
     pub item: &'a str,
     /// Nome mostrado.
     pub name: &'a str,
-    /// Versão do arquivo.
-    pub version: Option<&'a str>,
     /// ID do projeto na fonte: reconhece um unificador recém-adicionado, ainda sem o jar no
     /// computador.
     pub project_id: Option<&'a str>,
@@ -207,7 +205,7 @@ pub enum UnifierSolution {
         unifier: UnifierRef,
         /// Chave do item no pack.
         item: String,
-        /// Versão do arquivo.
+        /// A versão que o jar declara; `None` sem o jar no computador.
         version: Option<String>,
         /// Pasta da configuração.
         config_dir: String,
@@ -357,7 +355,11 @@ fn solution(input: &DuplicatesInput<'_>, data: &Data) -> (UnifierSolution, Unifi
         let solution = UnifierSolution::Installed {
             unifier: refer(unifier),
             item: module.item.to_owned(),
-            version: module.version.map(str::to_owned),
+            version: module.materials.and_then(|materials| {
+                let mut mods = materials.mods.iter();
+                let declared = mods.find(|module| unifier.mod_ids.contains(&module.id))?;
+                declared.version.clone()
+            }),
             config_dir: unifier.config_dir.clone(),
             config_file: config.file.clone(),
             ore,

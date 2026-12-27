@@ -65,7 +65,6 @@ fn run_with(minecraft: &str, loader: Loader, mods: &Mods, roots: &[PathBuf]) -> 
         .map(|((name, materials), item)| PackMod {
             item,
             name,
-            version: Some("1.0"),
             project_id: None,
             materials: Some(materials),
         })
@@ -679,7 +678,11 @@ fn ca_t32_03_com_o_almostunified_no_pack() {
         &real(&[MEKANISM_120, THERMAL_120, AU_120]),
     );
     let UnifierSolution::Installed {
-        unifier, item, ore, ..
+        unifier,
+        item,
+        version,
+        ore,
+        ..
     } = &report.solution
     else {
         panic!("{:?}", report.solution)
@@ -688,6 +691,8 @@ fn ca_t32_03_com_o_almostunified_no_pack() {
         (unifier.id.as_str(), item.as_str()),
         ("almostunified", "mods/AlmostUnified")
     );
+    // A do `mods.toml`, e não a do nome do arquivo.
+    assert_eq!(version.as_deref(), Some("1.20.1-0.11.0"));
     assert_eq!(*ore, OreUnification::Unsupported);
     let tin = material(&report, "tin");
     // As receitas usam um item só, mas os dois minérios continuam no mundo.
@@ -769,7 +774,6 @@ fn ca_t32_03_unificador_recem_adicionado() {
         let mods = [PackMod {
             item: "mods/almostunified.pw.toml",
             name: "AlmostUnified",
-            version: None,
             project_id: Some(project),
             materials: None,
         }];
@@ -782,7 +786,10 @@ fn ca_t32_03_unificador_recem_adicionado() {
         .expect("dados válidos");
         assert_eq!(report.mods, 0);
         assert!(
-            matches!(report.solution, UnifierSolution::Installed { .. }),
+            matches!(
+                report.solution,
+                UnifierSolution::Installed { version: None, .. }
+            ),
             "{project}: {:?}",
             report.solution
         );

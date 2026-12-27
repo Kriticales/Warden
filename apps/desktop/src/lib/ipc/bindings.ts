@@ -10072,7 +10072,7 @@ ore: OreUnification } |
 unifier: UnifierRef; 
 /**  Chave do item no pack. */
 item: string; 
-/**  Versão do arquivo. */
+/**  A versão que o jar declara; `None` sem o jar no computador. */
 version: string | null; 
 /**  Pasta da configuração. */
 configDir: string; 

@@ -142,7 +142,6 @@ async fn check(
 struct PackItem {
     path: String,
     name: String,
-    version: Option<String>,
     project_id: Option<String>,
     /// O jar, se está no computador.
     jar: Option<PathBuf>,
@@ -228,7 +227,6 @@ fn pack_items(items: Vec<InventoryItem>, root: &Path, game_dir: &Path) -> Vec<Pa
                 jar: existing(&places).map(|(path, _, _)| path.clone()),
                 path: item.path,
                 name: item.name,
-                version: item.version,
                 project_id: item.project_id,
             }
         })
@@ -263,7 +261,6 @@ fn analyze_jars(
         .map(|module| PackMod {
             item: &module.path,
             name: &module.name,
-            version: module.version.as_deref(),
             project_id: module.project_id.as_deref(),
             materials: materials.get(module.path.as_str()).copied(),
         })
@@ -409,5 +406,27 @@ mod tests {
             view.report.solution,
             UnifierSolution::Installed { .. }
         ));
+    }
+
+    /// A versão do quadro "O AlmostUnified ... está no pack." é a que o jar declara, e não o nome
+    /// do arquivo (`mod-0-1.0.0`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_versao_do_unificador_e_a_do_jar() {
+        let Some(binary) = packwiz_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cli = test_packwiz(&state, binary);
+        let (id, _root) = registered_pack(&state, dir.path(), &cli, 1).await;
+        let game_dir = InstanceDirs::for_pack(&state.paths, id).game_dir;
+        tin_jar(&game_dir.join("mods/mod-0-1.0.0.jar"), "almostunified");
+
+        let view = run_impl(&state, id).await.unwrap().unwrap();
+        let UnifierSolution::Installed { item, version, .. } = view.report.solution else {
+            panic!("{:?}", view.report.solution)
+        };
+        assert_eq!(item, "mods/mod-0.pw.toml");
+        assert_eq!(version.as_deref(), Some("1.0"));
     }
 }
