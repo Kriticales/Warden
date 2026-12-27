@@ -63,7 +63,7 @@ sequencia = [
 id = "fractureiser-enderecos"
 nivel = "sinal"
 descricao = "Endereço usado pelo fractureiser"
-fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 textos = [
   ['85.217.144.130', '107.189.3.101', 'files-8ie.pages.dev'],
 ]
@@ -101,7 +101,7 @@ chamadas = [
 id = "fractureiser-marca"
 nivel = "sinal"
 descricao = "Marca que o fractureiser deixa para não rodar duas vezes"
-fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 textos = [
   [{ exato = 'neko.run' }],
 ]
@@ -110,7 +110,7 @@ textos = [
 id = "fractureiser-classes"
 nivel = "sinal"
 descricao = "Classes do programa principal do fractureiser"
-fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 caminhos = [
   [
     { regex = '^dev/neko/(nekoclient|nekoinjector)/', exemplo = 'dev/neko/nekoclient/Client.class' },
@@ -122,7 +122,7 @@ caminhos = [
 id = "fractureiser-arquivos"
 nivel = "sinal"
 descricao = "Arquivo do fractureiser já identificado"
-fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 arquivos_sha1 = [
   'dc43c4685c3f47808ac207d1667cc1eb915b2d82',
   '52d08736543a240b0cbbbf2da03691ae525bb119',
@@ -145,20 +145,31 @@ arquivos_sha256 = [
 # Sinais conhecidos: outros casos
 # ----------------------------------------------------------------------------
 
+# O estágio 3b do fractureiser é o atualizador do Skyrage.
 [[regra]]
 id = "skyrage-enderecos"
 nivel = "sinal"
 descricao = "Endereço usado pelo Skyrage"
-fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 textos = [
-  ['connect.skyrage.de', 'files.skyrage.de', 't23e7v6uz8idz87ehugwq.skyrage.de', '95.214.27.172'],
+  ['connect.skyrage.de', 't23e7v6uz8idz87ehugwq.skyrage.de', '95.214.27.172'],
+]
+
+# Segundo padrão do jar-infection-scanner: `http://files.skyrage.d`, montado byte a byte.
+[[regra]]
+id = "skyrage-endereco-dos-arquivos"
+nivel = "sinal"
+descricao = "Endereço usado pelo Skyrage"
+fonte = "https://github.com/overwolf/jar-infection-scanner/tree/4d2774f142746a150c62eedb3c5fdbb4f07541e8"
+textos = [
+  ['files.skyrage.de'],
 ]
 
 [[regra]]
 id = "skyrage-servicos"
 nivel = "sinal"
 descricao = "Nome com que o Skyrage se instala no computador"
-fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 textos = [
   ['vmd-gnu', 'microsoft-vm-core', 'MicrosoftEdgeUpdateTaskMachineVM'],
 ]
@@ -279,7 +290,7 @@ arquivos_sha256 = [
 id = "silent-raven"
 nivel = "sinal"
 descricao = "Programa SilentRaven, que rouba contas"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/SilentRavenSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/SilentRavenSignature.cs"
 textos = [
   ['7516557057:AAGG', 'NzUxNjU1NzA1NzpBQUdH', '[SilentRaven]'],
 ]
@@ -288,7 +299,7 @@ textos = [
 id = "ladroes-de-conta-classes"
 nivel = "sinal"
 descricao = "Classes de um programa conhecido que rouba contas"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/tree/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants"
 caminhos = [
   [
     { regex = '^com/silentraven/', exemplo = 'com/silentraven/Main.class' },
@@ -301,7 +312,7 @@ caminhos = [
 id = "curium-textos"
 nivel = "sinal"
 descricao = "Endereço ou chave do Curium, que rouba contas e controla o computador"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/CuriumSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/CuriumSignature.cs"
 textos = [
   [
     'curium.su',
@@ -315,7 +326,7 @@ textos = [
 id = "donutsmp-enderecos"
 nivel = "sinal"
 descricao = "Endereço de um programa que rouba contas do DonutSMP"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/DonutSMPStealerSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/DonutSMPStealerSignature.cs"
 textos = [
   ['api.donutsmp.dev'],
 ]
@@ -324,7 +335,7 @@ textos = [
 id = "adamrat-enderecos"
 nivel = "sinal"
 descricao = "Endereço usado pelo AdamRAT, que controla o computador"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/AdamRATSignature.cs"
 textos = [
   ['klavs-mazins.workers.dev', 'discordapp.net/attachments/1391889957127458926'],
 ]
@@ -334,7 +345,7 @@ textos = [
 id = "adamrat-metodos"
 nivel = "sinal"
 descricao = "Código do AdamRAT, que controla o computador"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/AdamRATSignature.cs"
 chamadas = [
   ['*.vindduaptdqxujr', '*.daleoxrvhs'],
 ]
@@ -343,7 +354,7 @@ chamadas = [
 id = "adamrat-arquivo"
 nivel = "sinal"
 descricao = "Arquivo que o AdamRAT leva dentro do jar"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants/AdamRATSignature.cs"
 caminhos = [
   [{ regex = '^lk1gs64i84\.txt$', exemplo = 'lk1gs64i84.txt' }],
 ]
@@ -352,7 +363,7 @@ caminhos = [
 id = "classe-loadermod"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: uma família que carrega programas escondidos na memória"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   '8e813c246a0e9619540bc3db0dd555f6255572c3d8670059662c344cf2f38be2',
   '255f903acbbc47151727e7a0da24d5d2b1df98e63e4d34c2285c2d0ae586a59b',
@@ -365,7 +376,7 @@ classes_sha256 = [
 id = "classe-bambooware"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: Bambooware"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   '26f828bf88593230342361d99513d57c794f459617427026aa0192b5b379eaca',
   '810f98cfbd02482d24393dcbf26b1a03d6c411e6b85cf80f4d1aace44332f55b',
@@ -392,7 +403,7 @@ classes_sha256 = [
 id = "classe-silentnet"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: Silentnet"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   'e448a59bda5b1c507d6db13d57466ecf1526cd6e485f94c21144d5d633085082',
   '49a3d2f67ade4284ec8ba02ac875b79e7dce40104642df53de57dcf7729bc8c8',
@@ -406,9 +417,10 @@ classes_sha256 = [
 id = "classe-weedhack"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: Weedhack"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   'c40868122888c12b30d4e436ca7ac60af5eef098e1b2f7105aa1b681bfd8bef4',
+  # Chama-se ExampleMixin, mas não é a do modelo do Fabric: na fonte ela é um carregador de classes.
   'abc2a974fe8059c2f840b9fc2118aab6924a916fe60c5bd5d547b2fda72affbd',
   '6cb8d2c7347da8efa6dff068b46f26892360dee34aa11e78e5b3d49dc0ee2d3a',
   '118ed4b24ae6c0dcc20d4228ebcdef9271beb80f91b4c7b28d61c735a8f2b514',
@@ -418,7 +430,7 @@ classes_sha256 = [
 id = "classe-curium"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: Curium"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   'd08a2aa7ee6a3d3811ff30e0f353a9b632da5b840a8f250b2937ab21181b5b3f',
   '7b8734e70b0be76bc2385ab46aa796f72709b76eeddf01e265bd5e56eab865a4',
@@ -451,7 +463,7 @@ classes_sha256 = [
 id = "classe-adamrat"
 nivel = "sinal"
 descricao = "Classe idêntica à de um programa malicioso conhecido: AdamRAT"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Resources/KnownHashes.json"
 classes_sha256 = [
   'b3e1c14bd438002d68348d7286c8392a2072ab0307cbedbaa24862a157a24340',
   '1c4d9709164df7c612fa057349b39fef362c5aff915ca3571efba29cf16a0285',
@@ -496,7 +508,7 @@ ocultos = [
 id = "define-classe-baixada"
 nivel = "atencao"
 descricao = "Transforma em código dados que podem ter vindo da internet"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 chamadas = [
   ['*.defineClass', '*.defineAnonymousClass', '*.defineHiddenClass'],
   [
@@ -553,7 +565,7 @@ textos = [
 id = "robo-telegram"
 nivel = "atencao"
 descricao = "Manda mensagens por um robô do Telegram"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 textos = [
   [{ regex = '(?i)api\.telegram\.org/bot', exemplo = 'https://api.telegram.org/bot' }],
 ]
@@ -562,7 +574,7 @@ textos = [
 id = "site-de-colagem"
 nivel = "atencao"
 descricao = "Usa um site de colagem, de arquivos temporários ou de túnel"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 textos = [
   [
     { regex = '(?i)(pastebin\.com/raw|hastebin\.com/raw|paste\.ee/r/|rentry\.co/[^ ]+/raw|ghostbin\.|transfer\.sh|file\.io/|catbox\.moe/|gofile\.io|anonfiles\.com|ngrok\.(io|app)|ngrok-free\.app|trycloudflare\.com)', exemplo = 'https://pastebin.com/raw/exemplo' },
@@ -591,7 +603,7 @@ textos = [
 id = "dados-do-navegador"
 nivel = "atencao"
 descricao = "Procura senhas, cookies ou carteiras guardadas no computador"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 textos = [
   [
     { exato = 'Login Data' },
@@ -608,7 +620,7 @@ textos = [
 id = "contas-de-launcher"
 nivel = "atencao"
 descricao = "Procura as contas guardadas pelos launchers do Minecraft"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 textos = [
   [
     { regex = '(?i)launcher_accounts(_microsoft_store)?\.json', exemplo = 'launcher_accounts.json' },
@@ -624,7 +636,7 @@ textos = [
 id = "sessao-e-rede"
 nivel = "atencao"
 descricao = "Lê o código da sua sessão do Minecraft e acessa a internet na mesma classe"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 chamadas = [
   [
     'net/minecraft/class_320.method_1674',
@@ -681,7 +693,7 @@ chamadas = [
 id = "inicia-com-o-sistema"
 nivel = "atencao"
 descricao = "Cria algo que abre junto com o computador"
-fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/scanner/signatures.json"
 textos = [
   [
     { regex = '(?i)Windows[\\/]+CurrentVersion[\\/]+Run(Once)?\b', exemplo = 'Software/Microsoft/Windows/CurrentVersion/Run' },
@@ -697,7 +709,7 @@ textos = [
 id = "fractureiser-arquivos-no-disco"
 nivel = "atencao"
 descricao = "Cita os arquivos que o fractureiser deixa no computador"
-fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+fonte = "https://github.com/trigram-mrp/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
 textos = [
   ['libWebGL64.jar', 'systemd-utility', '.config/.data/lib.jar'],
 ]
@@ -707,7 +719,7 @@ textos = [
 id = "nomes-de-familias-conhecidas"
 nivel = "atencao"
 descricao = "Usa nomes de pacote ou textos vistos em programas maliciosos"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/tree/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants"
 caminhos = [
   [
     { regex = '^io/github/fabricutils/core/', exemplo = 'io/github/fabricutils/core/S.class' },
@@ -721,7 +733,7 @@ caminhos = [
 id = "textos-de-familias-conhecidas"
 nivel = "atencao"
 descricao = "Usa textos vistos em programas maliciosos"
-fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/tree/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/Services/Detection/Variants"
 textos = [
   ['Mod init state: M', 'Resource state: S', 'donut-clients.xyz'],
 ]
