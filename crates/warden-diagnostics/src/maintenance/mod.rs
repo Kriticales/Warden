@@ -235,8 +235,9 @@ fn parse_date(text: &str) -> Option<OffsetDateTime> {
 /// A mesma hora, `months` meses de calendário depois. O dia que o mês de chegada não tem vira o
 /// último dele (31 de agosto + 18 meses é o último dia de fevereiro).
 fn add_months(date: OffsetDateTime, months: u32) -> Option<OffsetDateTime> {
-    let month0 = i64::from(u8::from(date.month())) - 1;
-    let total = i64::from(date.year()) * 12 + month0 + i64::from(months);
+    // Meses contados desde o ano zero, com janeiro valendo 0.
+    let elapsed = i64::from(date.year()) * 12 + i64::from(u8::from(date.month())) - 1;
+    let total = elapsed + i64::from(months);
     let year = i32::try_from(total.div_euclid(12)).ok()?;
     let month = Month::try_from(u8::try_from(total.rem_euclid(12)).ok()? + 1).ok()?;
     let day = date.day().min(month.length(year));
