@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { Annotations } from '../../../lib/ipc/bindings';
 import { axeComponent } from '../../../test/axe';
+import { ipcError } from '../../../test/backend';
+import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { makeInventory, makeItem } from '../editor.fixtures';
 import { editorBackend } from '../testing';
@@ -272,6 +274,26 @@ describe('bloco "Nota e grupos" nos detalhes', () => {
     release();
     await waitFor(() => {
       expect(sent()).toEqual(['Errada', 'Deixa o jogo mais leve']);
+    });
+  });
+
+  it('gravação que falhou: sair do campo de novo não apaga o texto e tenta outra vez', async () => {
+    const { backend, user, drawer } = await openDetails('Embeddium', NOTES, {
+      annotation_set_note: () => ipcError(makeAppError({ domain: 'app', code: 'INTERNAL' })),
+    });
+    const sent = () => backend.callsOf('annotation_set_note').map((call) => call.args.note);
+    const note = await field(drawer);
+    await user.clear(note);
+    await user.type(note, 'Texto novo');
+    await user.tab();
+    await waitFor(() => {
+      expect(drawer.querySelector('.note .errpanel__details')).not.toBeNull();
+    });
+    await user.click(note);
+    await user.tab();
+    expect(note.value).toBe('Texto novo');
+    await waitFor(() => {
+      expect(sent()).toEqual(['Texto novo', 'Texto novo']);
     });
   });
 

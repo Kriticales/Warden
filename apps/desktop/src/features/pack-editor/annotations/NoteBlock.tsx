@@ -59,7 +59,8 @@ function NoteForm({
   const length = Array.from(value).length;
   const groups = groupsByPath(annotations).get(item.path) ?? [];
 
-  // O que ainda não foi enviado, para gravar também quando o painel fecha com o campo aberto.
+  // O texto digitado que ainda não está no pack. Fica até gravar: depois de uma falha, a próxima
+  // saída do campo (ou o fechar do painel) tenta de novo.
   const pending = useRef<string | null>(null);
   // O que foi enviado e ainda grava: a nota lida ainda é a anterior, então é com este texto que
   // se compara (senão, desfazer durante a gravação não seria enviado).
@@ -72,11 +73,13 @@ function NoteForm({
   useEffect(() => {
     flush.current = () => {
       const typed = pending.current;
-      pending.current = null;
       if (typed === null) return;
       const note = typed.trim();
       if (note === (sent.current ?? saved)) {
-        if (sent.current === null) setDraft(null);
+        if (sent.current === null) {
+          pending.current = null;
+          setDraft(null);
+        }
         return;
       }
       sent.current = note;
@@ -85,7 +88,9 @@ function NoteForm({
         {
           // Só solta o rascunho se ninguém voltou a digitar enquanto gravava.
           onSuccess: () => {
-            if (pending.current === null) setDraft(null);
+            if (pending.current !== typed) return;
+            pending.current = null;
+            setDraft(null);
           },
           onSettled: () => {
             sent.current = null;
