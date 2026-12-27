@@ -222,14 +222,38 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// A janela, no que é preciso para trazê-la de volta à tela.
+pub(crate) trait FrontWindow {
+    /// Se está minimizada (sem saber, não).
+    fn is_minimized(&self) -> bool;
+    /// Restaura, mostra e dá o foco. Falhas só deixam a janela onde está.
+    fn bring_to_front(&self);
+}
+
+macro_rules! front_window {
+    ($($window:ty),+) => {$(
+        impl FrontWindow for $window {
+            fn is_minimized(&self) -> bool {
+                // O método do Tauri, que o do tipo encobre o do trait.
+                <$window>::is_minimized(self).unwrap_or(false)
+            }
+
+            fn bring_to_front(&self) {
+                let _ = self.unminimize();
+                let _ = self.show();
+                let _ = self.set_focus();
+            }
+        }
+    )+};
+}
+
+front_window!(tauri::Window, tauri::WebviewWindow);
+
 /// Traz a janela principal para a frente (segunda cópia aberta).
 fn focus_main_window(app: &tauri::AppHandle) {
     tracing::info!("segunda cópia do Warden aberta; focando a janela existente");
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        // Falhas aqui só deixam a janela onde está.
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        window.bring_to_front();
     }
 }
 
