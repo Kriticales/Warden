@@ -11,7 +11,8 @@ mod common;
 use common::{TestPack, at, git_status, identity, raw};
 use warden_core::DomainError as _;
 use warden_versioning::{
-    Error, FINAL_REF_PREFIX, PUBLISH_TAG_PREFIX, PackRepo, SaveVersion, SavedVersion,
+    Error, FINAL_REF_PREFIX, InitialPoint, PUBLISH_TAG_PREFIX, PackRepo, SaveVersion, SavedVersion,
+    Snapshot,
 };
 
 fn save(repo: &PackRepo, version: &str, minutes: i64) -> Result<SavedVersion, Error> {
@@ -406,4 +407,159 @@ fn commit_without_version(pack: &TestPack, path: &str) {
     let who = git2::Signature::now("Outro", "outro@example.com").unwrap();
     git.commit(Some("HEAD"), &who, &who, "por fora", &tree, &[&head])
         .unwrap();
+}
+
+/// O `.gitignore` do Warden sem as regras dos dados do jogo, como o de um pack importado.
+fn rules_without_game_data() -> String {
+    warden_packwiz::hygiene::gitignore_template()
+        .lines()
+        .filter(|line| !["/saves/", "/screenshots/", "/logs/", "/crash-reports/"].contains(line))
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
+fn version_files(repo: &PackRepo, version: &str) -> Vec<String> {
+    repo.files_at(&Snapshot::Version(version.to_owned()))
+        .unwrap()
+}
+
+fn blob_exists(pack: &TestPack, content: &[u8]) -> bool {
+    let id = git2::Oid::hash_object(git2::ObjectType::Blob, content).unwrap();
+    raw(pack).odb().unwrap().exists(id)
+}
+
+/// pa-30: o mundo que o pack distribui (está no `index.toml`) e o que o `.gitignore` libera com
+/// `!` entram; o resto das pastas do jogo, não.
+#[test]
+fn mundo_distribuido_ou_liberado_entra_na_versao() {
+    let (pack, repo) = TestPack::versioned();
+    let mut rules = rules_without_game_data();
+    // Uma negação genérica não é sobre as pastas do jogo.
+    rules.push_str("!/saves/Liberado/\n!*.dat\n");
+    pack.write(".gitignore", rules.as_bytes());
+    pack.write(
+        "index.toml",
+        b"hash-format = \"sha256\"\n\n[[files]]\nfile = \"saves/Exemplo/level.dat\"\nhash = \"0\"\n",
+    );
+    pack.write("saves/Exemplo/level.dat", b"mundo do pack");
+    pack.write("saves/Liberado/level.dat", b"mundo liberado");
+    pack.write("saves/Teste/level.dat", b"mundo de teste");
+
+    save(&repo, "1.0.0", 1).unwrap();
+
+    let files = version_files(&repo, "1.0.0");
+    assert!(
+        files.contains(&"saves/Exemplo/level.dat".to_owned()),
+        "{files:?}"
+    );
+    assert!(
+        files.contains(&"saves/Liberado/level.dat".to_owned()),
+        "{files:?}"
+    );
+    assert!(
+        !files.contains(&"saves/Teste/level.dat".to_owned()),
+        "{files:?}"
+    );
+    assert!(!blob_exists(&pack, b"mundo de teste"));
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// pa-30: o ponto inicial de um pack importado sem as regras também não leva os mundos.
+#[test]
+fn ponto_inicial_de_pack_importado_nao_leva_os_mundos() {
+    let pack = TestPack::new();
+    pack.write(".gitignore", rules_without_game_data().as_bytes());
+    pack.write("saves/Mundo/level.dat", b"mundo do dono");
+
+    let repo = PackRepo::init(&pack.root, InitialPoint::Imported, &identity(), at(0)).unwrap();
+
+    let files = repo.files_at(&Snapshot::WorkingTree).unwrap();
+    assert!(
+        !files.iter().any(|path| path.starts_with("saves/")),
+        "{files:?}"
+    );
+    assert!(!blob_exists(&pack, b"mundo do dono"));
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// pa-30: o que já está no histórico continua sendo salvo como está.
+#[test]
+fn arquivo_de_pasta_do_jogo_ja_no_historico_continua_sendo_salvo() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", rules_without_game_data().as_bytes());
+    pack.write("saves/Antigo/level.dat", b"1");
+    commit_without_version(&pack, "saves/Antigo/level.dat");
+    pack.write("saves/Antigo/level.dat", b"22");
+
+    let pending = repo.unsaved_changes().unwrap();
+    assert!(
+        pending
+            .iter()
+            .any(|change| change.path == "saves/Antigo/level.dat"),
+        "{pending:?}"
+    );
+    save(&repo, "1.0.0", 1).unwrap();
+
+    assert_eq!(
+        repo.read_file_at(
+            &Snapshot::Version("1.0.0".to_owned()),
+            "saves/Antigo/level.dat"
+        )
+        .unwrap()
+        .as_deref(),
+        Some(b"22".as_slice())
+    );
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// pa-30: um mundo posto no índice por fora (`git add`) não aparece na lista e não entra: o
+/// índice não muda o resultado.
+#[test]
+fn mundo_posto_no_indice_por_fora_nao_entra_na_versao() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", rules_without_game_data().as_bytes());
+    pack.write("saves/Mundo/level.dat", b"mundo do dono");
+    let git = raw(&pack);
+    let mut index = git.index().unwrap();
+    index
+        .add_path(std::path::Path::new("saves/Mundo/level.dat"))
+        .unwrap();
+    index.write().unwrap();
+
+    let pending = repo.unsaved_changes().unwrap();
+    assert!(
+        !pending
+            .iter()
+            .any(|change| change.path.starts_with("saves/")),
+        "{pending:?}"
+    );
+    save(&repo, "1.0.0", 1).unwrap();
+
+    let files = version_files(&repo, "1.0.0");
+    assert!(
+        !files.iter().any(|path| path.starts_with("saves/")),
+        "{files:?}"
+    );
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// pa-30: onde o git compara sem olhar a caixa (Windows), `Saves/` também é a pasta dos mundos,
+/// como para o `.gitignore`.
+#[test]
+fn caixa_do_nome_da_pasta_segue_o_core_ignorecase() {
+    let (pack, repo) = TestPack::versioned();
+    drop(repo);
+    raw(&pack)
+        .config()
+        .unwrap()
+        .set_bool("core.ignorecase", true)
+        .unwrap();
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write(".gitignore", rules_without_game_data().as_bytes());
+    pack.write("Saves/Mundo/level.dat", b"mundo do dono");
+
+    let pending = repo.unsaved_changes().unwrap();
+
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].path, ".gitignore");
 }

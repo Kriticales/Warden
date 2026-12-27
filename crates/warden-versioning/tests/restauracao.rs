@@ -863,3 +863,49 @@ fn voltar_entre_versoes_que_so_mudam_a_caixa_do_nome() {
     assert_eq!(pack.hashes(), version_2);
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
+
+/// pa-30: a 1.0.0 é de antes da regra `/saves/`. Depois de voltar para ela, os mundos aparecem
+/// sem regra que os cubra, mas não entram nas alterações nem na próxima versão salva.
+#[test]
+fn salvar_depois_de_voltar_nao_leva_os_mundos() {
+    let (pack, repo) = TestPack::versioned();
+    let old_rules = gitignore_without(&["/saves/", "/screenshots/", "/logs/", "/crash-reports/"]);
+    pack.write(".gitignore", &old_rules);
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.write("config/a.toml", b"a = 2\n");
+    save(&repo, "1.1.0", 2);
+    let game_data = [
+        ("saves/Mundo/level.dat", "mundo do dono"),
+        ("screenshots/2026-10-01.png", "captura do dono"),
+        ("logs/latest.txt", "registro do jogo"),
+        ("crash-reports/erro.txt", "relatorio do jogo"),
+    ];
+    for (path, content) in game_data {
+        pack.write(path, content.as_bytes());
+    }
+
+    restore(&repo, "1.0.0", 3).unwrap();
+    let pending: Vec<String> = repo
+        .unsaved_changes()
+        .unwrap()
+        .into_iter()
+        .map(|change| change.path)
+        .collect();
+    assert_eq!(pending, [".gitignore", "config/a.toml"]);
+    save(&repo, "1.2.0", 4);
+
+    let saved = repo
+        .files_at(&Snapshot::Version("1.2.0".to_owned()))
+        .unwrap();
+    let odb_repo = raw(&pack);
+    let odb = odb_repo.odb().unwrap();
+    for (path, content) in game_data {
+        assert!(!saved.contains(&path.to_owned()), "{saved:?}");
+        let blob = git2::Oid::hash_object(git2::ObjectType::Blob, content.as_bytes()).unwrap();
+        assert!(!odb.exists(blob), "{path} foi copiado para dentro do .git");
+        assert_eq!(pack.read(path), content.as_bytes());
+    }
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}

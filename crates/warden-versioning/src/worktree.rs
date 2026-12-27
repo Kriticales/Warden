@@ -5,6 +5,11 @@
 //! (`HEAD`), como o `git diff HEAD` com os arquivos novos: o índice só serve de cache, então
 //! um índice deixado diferente por fora não muda o resultado. Arquivos excluídos pelo
 //! `.gitignore` não contam, a menos que já estejam no histórico.
+//!
+//! Nas pastas de dados do jogo ([`GAME_DATA_DIRS`]) um arquivo novo também não conta, mesmo sem
+//! regra no `.gitignore` (uma versão antiga, ou um pack importado, pode não ter): o mundo de teste
+//! iria para o histórico para sempre, e com a publicação, para o GitHub. Entra só o que o pack
+//! distribui (está no `index.toml`) ou o que o `.gitignore` libera com `!` (ADR-0335).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -15,12 +20,41 @@ use git2::{
     Delta, DiffOptions, FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult,
 };
 use serde::{Deserialize, Serialize};
+use warden_packwiz::{PackIndex, PackwizIgnore};
 
 use crate::error::{Error, GitContext as _, Result};
-use crate::repo::PackRepo;
+use crate::repo::{PackRepo, config_bool};
 
 /// Regras de exclusão da raiz do pack.
 const GITIGNORE: &str = ".gitignore";
+
+/// Pastas da raiz do pack com dados do jogo, das regras do modelo do `.gitignore`.
+const GAME_DATA_DIRS: [&str; 4] = ["crash-reports", "logs", "saves", "screenshots"];
+
+/// O que decide se um arquivo novo de uma pasta de dados do jogo entra no histórico. Os caminhos
+/// são comparados como o git compara: sem a caixa onde `core.ignorecase` vale.
+pub(crate) struct GameData {
+    ignore_case: bool,
+    /// Os do último commit: o que já está no histórico continua como está.
+    history: BTreeSet<String>,
+    /// Os do `index.toml`: o pack os distribui.
+    listed: BTreeSet<String>,
+    /// As linhas `!` do `.gitignore` que falam de uma das pastas.
+    released: PackwizIgnore,
+}
+
+impl GameData {
+    /// O arquivo é de uma pasta de dados do jogo e não deve entrar no histórico.
+    pub(crate) fn keeps_out(&self, path: &str) -> bool {
+        if !is_game_data(path, self.ignore_case) {
+            return false;
+        }
+        let path = fold(path, self.ignore_case);
+        !self.history.contains(&path)
+            && !self.listed.contains(&path)
+            && !self.released.is_excluded(&path)
+    }
+}
 
 /// O que aconteceu com um arquivo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
@@ -152,8 +186,72 @@ impl PackRepo {
                 kind,
             });
         }
+        if new == Side::WorkingTree {
+            self.drop_new_game_data(&mut changes)?;
+        }
         changes.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(changes)
+    }
+
+    /// Tira de `changes` (um lado é a pasta do pack) os arquivos novos das pastas de dados do
+    /// jogo que não entram no histórico ([`GameData`]).
+    fn drop_new_game_data(&self, changes: &mut Vec<FileChange>) -> Result<()> {
+        let candidate = |change: &FileChange| {
+            // Sem olhar a caixa: quem decide de vez é o [`GameData::keeps_out`].
+            change.kind == FileChangeKind::Added && is_game_data(&change.path, true)
+        };
+        // Sem candidatos (o normal) nada mais é lido: esta lista é pedida a toda hora.
+        if !changes.iter().any(candidate) {
+            return Ok(());
+        }
+        let data = self.game_data()?;
+        changes.retain(|change| !(candidate(change) && data.keeps_out(&change.path)));
+        Ok(())
+    }
+
+    fn ignore_case(&self) -> Result<bool> {
+        let config = self
+            .repo
+            .config()
+            .ctx("ler a configuração do repositório")?;
+        config_bool(&config, "core.ignorecase", false)
+    }
+
+    /// Lê o que decide a entrada dos arquivos das pastas de dados do jogo, como está agora.
+    pub(crate) fn game_data(&self) -> Result<GameData> {
+        let ignore_case = self.ignore_case()?;
+        Ok(GameData {
+            ignore_case,
+            history: self.game_data_in_head(ignore_case)?,
+            listed: listed_in_index(&self.root)
+                .into_iter()
+                .map(|path| fold(&path, ignore_case))
+                .collect(),
+            released: released_by_gitignore(&self.root, ignore_case)?,
+        })
+    }
+
+    /// Os arquivos das pastas de dados do jogo que o último commit guarda (sem a caixa onde
+    /// `ignore_case` vale). Só essas pastas são percorridas.
+    fn game_data_in_head(&self, ignore_case: bool) -> Result<BTreeSet<String>> {
+        let mut files = BTreeSet::new();
+        let Some(head) = self.head_tree_id()? else {
+            return Ok(files);
+        };
+        let head = self.repo.find_tree(head).ctx("ler a árvore do HEAD")?;
+        for entry in &head {
+            if entry.kind() != Some(ObjectType::Tree) {
+                continue;
+            }
+            let name = path_text(entry.name_bytes())?;
+            if !GAME_DATA_DIRS.contains(&fold(&name, ignore_case).as_str()) {
+                continue;
+            }
+            for path in self.tree_files(entry.id())?.into_keys() {
+                files.insert(fold(&format!("{name}/{path}"), ignore_case));
+            }
+        }
+        Ok(files)
     }
 
     /// Caminhos que mudaram entre `old` e o HEAD ou entre o HEAD e a pasta. Só diz onde procurar:
@@ -455,6 +553,83 @@ impl PackRepo {
             None => Ok(files),
         }
     }
+}
+
+/// O caminho (relativo à raiz, com `/`) está numa das [`GAME_DATA_DIRS`].
+fn is_game_data(path: &str, ignore_case: bool) -> bool {
+    path.split_once('/')
+        .is_some_and(|(top, _)| GAME_DATA_DIRS.contains(&fold(top, ignore_case).as_str()))
+}
+
+fn fold(path: &str, ignore_case: bool) -> String {
+    if ignore_case {
+        path.to_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Os caminhos (relativos à raiz) que o `index.toml` do pack lista. Sem um índice que se leia,
+/// nenhum: na dúvida o arquivo fica de fora, e continua na pasta.
+fn listed_in_index(root: &Path) -> Vec<String> {
+    let read = || -> warden_packwiz::Result<Vec<String>> {
+        let manifest = warden_packwiz::read_manifest(root)?;
+        let file = manifest.value.index.file;
+        warden_packwiz::check_relative_path(&file)?;
+        let text =
+            fs::read_to_string(root.join(&file)).map_err(|source| warden_packwiz::Error::Io {
+                action: "ler",
+                path: root.join(&file),
+                source,
+            })?;
+        let index = PackIndex::parse(&text)?;
+        // Os caminhos do índice são relativos à pasta dele.
+        let folder = file.rsplit_once('/').map(|(folder, _)| folder);
+        Ok(index
+            .value
+            .files
+            .into_iter()
+            .map(|entry| match folder {
+                Some(folder) => format!("{folder}/{}", entry.file),
+                None => entry.file,
+            })
+            .collect())
+    };
+    read().unwrap_or_else(|error| {
+        tracing::warn!(erro = %error, "índice do pack não lido ao procurar dados do jogo");
+        Vec::new()
+    })
+}
+
+/// As linhas `!` do `.gitignore` da raiz que liberam algo de uma das [`GAME_DATA_DIRS`]: só as
+/// que citam a pasta (`!/saves/`, `!saves/Exemplo/**`), porque uma negação genérica (`!*.dat`,
+/// `!*/`) não é sobre os mundos.
+fn released_by_gitignore(root: &Path, ignore_case: bool) -> Result<PackwizIgnore> {
+    let path = root.join(GITIGNORE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(Error::io("ler", path, error)),
+    };
+    // Em UTF-16 nenhuma regra vale para o git.
+    let text = warden_packwiz::ignore_text(GITIGNORE, &bytes).unwrap_or_default();
+    let patterns: Vec<String> = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| line.strip_prefix('!'))
+        .map(|pattern| fold(pattern.trim_end(), ignore_case))
+        .filter(|pattern| {
+            let mut rest = pattern.trim_start_matches('/');
+            while let Some(shorter) = rest.strip_prefix("**/") {
+                rest = shorter;
+            }
+            let first = rest.split_once('/').map_or(rest, |(first, _)| first);
+            GAME_DATA_DIRS.contains(&first)
+        })
+        .collect();
+    Ok(PackwizIgnore::from_lines(
+        patterns.iter().map(String::as_str),
+    ))
 }
 
 /// Existe e é um arquivo comum (não uma pasta nem um link simbólico).
