@@ -14,7 +14,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use crate::tasks::check_integration;
+use crate::tasks::{check_integration, check_signatures};
 use crate::util::{
     Cmd, desktop_dir, find_program, format_duration, timed, warn_long_target, workspace_root,
 };
@@ -68,6 +68,8 @@ fn full_steps() -> Vec<Step> {
             "check-integration",
             Box::new(|| check_integration::run(&check_integration::Args { compile: false })),
         ),
+        // Cada padrão da lista de sinais contra um jar sintético (W-01, ADR-0041).
+        ("check-signatures", Box::new(check_signatures::check)),
         // Avisos de terceiros de "Sobre o Warden" conferidos contra o THIRD_PARTY.md, e os
         // ícones do app e do instalador gerados do `warden.svg` atual (A-02).
         ("notices", Box::new(notices::run)),

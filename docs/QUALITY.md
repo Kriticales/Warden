@@ -118,7 +118,7 @@ missing_errors_doc = "allow"
 | Desempenho | `crates/*/benches/`, `apps/desktop/e2e/perf/` | `criterion`, medições E2E | marcos e tarefa A-04 |
 | Servidor local real (D4) | `crates/warden-server/tests/server_*.rs` | instaladores oficiais + Java, marcados `#[ignore = "servidor"]` | sob demanda e antes do marco M4 |
 | IA com servidor simulado (D4) | `crates/warden-ai/tests/` | servidor que imita o Gemini, inclusive a recusa de histórico com *thought signatures* alteradas, e o GitHub | toda mudança; chave real só no teste de rede |
-| Segurança dos mods (1.2) | `crates/warden-security/tests/` | jars **sintéticos** gerados por `cargo xtask fixtures-security` (um por regra da lista de sinais, mais jars limpos e reais do corpus da P1-06 para falso positivo); respostas reais gravadas do Modrinth e da CurseForge | toda mudança; `cargo xtask check-signatures` na CI |
+| Segurança dos mods (1.2) | `crates/warden-security/tests/` | jars **sintéticos** montados na memória (um por alternativa de cada regra da lista de sinais, mais jars limpos; `cargo xtask fixtures-security` os grava em `target/`) e jars reais do corpus da P1-06 para falso positivo (rede); respostas reais gravadas do Modrinth e da CurseForge | toda mudança; `cargo xtask check-signatures` na CI |
 | Logs de jogadores (1.2) | `crates/warden-diagnostics/tests/corpus-player/` | logs reais públicos, já redigidos, com a origem (URL da issue) anotada, por formato (Forge 1.7.10, 1.12.2 e moderno, NeoForge, Fabric, Prism, `packwiz.json`) | toda mudança |
 
 Regras:
@@ -338,7 +338,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 |---|---|
 | `cargo xtask setup` | Instala as ferramentas do cargo (executáveis prontos, com versão e SHA-256 fixados; ADR-0191) e as dependências locais do projeto (pnpm install, compila o sidecar do packwiz). Quem baixa para o cache o packwiz-installer, o bootstrap dele e o JRE dos testes de conformidade é o `cargo xtask installer`. |
 | `cargo xtask build-packwiz` | Compila o sidecar do packwiz (pula se nada mudou). Desde a F0-03, **todo worktree novo e a CI rodam `setup` ou `build-packwiz` antes do `check`**: sem o sidecar, os testes que usam o packwiz real falham. O primeiro build precisa de rede (packwiz e módulos Go). |
-| `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
+| `cargo xtask check` | Gate completo local: `cargo fmt --check`, `cargo clippy ... -D warnings`, `cargo nextest run --workspace`, `cargo test --doc`, `cargo deny check`, `cargo xtask check-deps`, `cargo xtask bindings --check`, `cargo xtask check-signatures`, `pnpm -C apps/desktop format:check`, `lint`, `typecheck`, `test`. |
 | `cargo xtask check --fast` | Formatação, clippy, testes unitários das crates alteradas, lint e typecheck. Usado a cada commit. |
 | `cargo xtask coverage` | Cobertura com os mínimos do §4.2. `--only rust` ou `--only frontend` faz só uma parte (ADR-0076). A CI do Linux roda `--only rust` e, na interface, o script que o `--only frontend` chama: `pnpm -C apps/desktop run test:coverage`. |
 | `cargo xtask test-network` | Testes contra APIs reais (carrega o `.env` do repositório principal sem imprimir valores). Compila sem as chaves e só depois roda os testes com elas, sem compilar. |
