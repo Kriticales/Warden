@@ -49,7 +49,7 @@ use warden_ai::evidence::ClaimStatus;
 use warden_ai::proposals::{Proposal, ProposalState};
 use warden_ai::providers::{self, AiProvider, Message, ModelChoices, Role, SearchMode, Provider};
 use warden_ai::tools::AiPermissions;
-use warden_core::{CancellationToken, PackId, atomic_write_private};
+use warden_core::{AppPaths, CancellationToken, PackId, atomic_write_private};
 use warden_diagnostics::Redactor;
 use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_launcher::outcome::Outcome;
@@ -163,6 +163,11 @@ pub(crate) struct AiHub {
     /// Endereço do provedor nos testes (o servidor simulado).
     #[cfg(test)]
     pub(crate) base_url: Mutex<Option<String>>,
+    /// Gancho dos testes: quem vai responder avisa que acabou de ler a conversa e espera a
+    /// ordem de seguir.
+    #[cfg(test)]
+    pub(crate) after_load:
+        Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
     /// As prévias das conversas sem pack (D-19).
     pub(crate) standalone: crate::ai_tools::standalone::StandaloneHub,
 }
@@ -172,6 +177,15 @@ impl AiHub {
     #[cfg(test)]
     pub(crate) fn hold_files(&self) -> MutexGuard<'_, ()> {
         lock(&self.files)
+    }
+
+    #[cfg(test)]
+    async fn pause_after_load(&self) {
+        let pause = lock(&self.after_load).take();
+        if let Some((loaded, resume)) = pause {
+            let _ = loaded.send(());
+            let _ = resume.await;
+        }
     }
 
     fn http(&self) -> Result<HttpClient, AppError> {
@@ -251,7 +265,7 @@ impl Drop for RunGuard<'_> {
 }
 
 /// Uma conversa marcada como ocupada fora do laço (uma pergunta nova sendo gravada; Aplicar e
-/// Descartar uma proposta, D-14):
+/// Descartar uma proposta, D-14, que só as conversas com pack têm):
 /// nenhuma pergunta nova nem resposta da IA grava por cima enquanto isso, e apagar a conversa
 /// no meio não a faz voltar.
 pub(crate) struct Busy<'a> {
@@ -1047,15 +1061,19 @@ pub(crate) async fn run_impl(
 ) -> Result<(), AppError> {
     let root = pack_root(state, pack_id)?;
     let store = store(state, pack_id);
-    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
-    if !pending(&conversation) {
-        return Ok(());
-    }
+    // Ocupada antes da leitura: apagar a conversa daqui em diante cancela esta resposta, e ela
+    // não a grava de volta.
     let cancel = state.ai.begin(id)?;
     let guard = RunGuard {
         hub: &state.ai,
         id: id.to_owned(),
     };
+    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
+    #[cfg(test)]
+    state.ai.pause_after_load().await;
+    if !pending(&conversation) {
+        return Ok(());
+    }
     forget_last_failure(&mut conversation);
     notify(pack_id, id);
     let result = async {
@@ -1066,7 +1084,15 @@ pub(crate) async fn run_impl(
             .then(|| store.local_log(id).ok())
             .flatten();
         let tools = PackTools::new(state, pack_id, root, local_log).with_cancel(cancel.clone());
-        redact_questions(&mut conversation, &tools.redactor);
+        let redactor = {
+            let paths = state.paths.clone();
+            let origin = conversation.origin.clone();
+            let base = tools.redactor.clone();
+            tokio::task::spawn_blocking(move || with_session_names(&paths, pack_id, &origin, base))
+                .await
+                .map_err(|error| AppError::internal(format!("ler o log da conversa: {error}")))?
+        };
+        redact_questions(&mut conversation, &redactor);
         let registry = registry();
         let observer = AppObserver {
             hub: &state.ai,
@@ -1195,6 +1221,28 @@ pub(crate) async fn ai_conversation_run(
     run_impl(&state, pack_id, &conversation_id, app_notify(app)).await
 }
 
+/// A redação das perguntas de seguimento: além do que o app sabe, os nomes que só o log da sessão
+/// analisada revela (o texto inicial já os esconde). Arquivo escolhido no computador e link ficam
+/// de fora: deles só se guarda a cópia já redigida, e o nome que só o texto cru revela não se
+/// recupera.
+fn with_session_names(
+    paths: &AppPaths,
+    pack_id: PackId,
+    origin: &ConversationOrigin,
+    redactor: Redactor,
+) -> Redactor {
+    let ConversationOrigin::Session { session_id, .. } = origin else {
+        return redactor;
+    };
+    let log = crate::test_session::session_dir(paths, pack_id, session_id)
+        .ok()
+        .and_then(|dir| crate::ai_tools::read_log_text(&dir.output_log()).ok());
+    match log {
+        Some(log) => redactor.learning_from(&log),
+        None => redactor,
+    }
+}
+
 /// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
 /// digitadas, e o histórico inteiro vai em cada pedido. A pergunta e a mensagem dela mudam
 /// juntas: a tela mostra o que é enviado. Ela muda também nos corpos dos pedidos antigos, que
@@ -1296,7 +1344,13 @@ pub(crate) fn send_impl(
     if pending(&conversation) {
         return Err(domain(&warden_ai::Error::ConversationBusy { id: id.to_owned() }));
     }
-    let question = redactor_of(state, Some(&root)).redact(text).text;
+    let redactor = with_session_names(
+        &state.paths,
+        pack_id,
+        &conversation.origin,
+        redactor_of(state, Some(&root)),
+    );
+    let question = redactor.redact(text).text;
     push_question(&mut conversation, question);
     let mode = mode_for(conversation.provider, mode);
     if let Some(turn) = conversation.turns.last_mut() {
@@ -1870,15 +1924,18 @@ pub(crate) async fn standalone_run_impl(
 ) -> Result<(), AppError> {
     use crate::ai_tools::standalone::{StandaloneTools, registry as standalone_registry};
     let store = crate::ai_tools::standalone::store(state);
-    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
-    if !pending(&conversation) {
-        return Ok(());
-    }
+    // Ocupada antes da leitura, como na conversa com pack.
     let cancel = state.ai.begin(id)?;
     let guard = RunGuard {
         hub: &state.ai,
         id: id.to_owned(),
     };
+    let mut conversation = store.load(id).map_err(|error| domain(&error))?;
+    #[cfg(test)]
+    state.ai.pause_after_load().await;
+    if !pending(&conversation) {
+        return Ok(());
+    }
     forget_last_failure(&mut conversation);
     notify(id);
     let result = async {
@@ -1962,7 +2019,7 @@ pub(crate) fn standalone_send_impl(
             .with_param("field", "text"));
     }
     let store = crate::ai_tools::standalone::store(state);
-    // Ocupada da leitura à gravação: outro envio ou uma decisão de proposta não se cruza com este.
+    // Ocupada da leitura à gravação: outro envio não se cruza com este.
     let busy = Busy::begin(state, id)?;
     let mut conversation = store.load(id).map_err(|error| domain(&error))?;
     if pending(&conversation) {
