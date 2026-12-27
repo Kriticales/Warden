@@ -26,7 +26,7 @@ use warden_jarmeta::{
 };
 use zip::ZipArchive;
 
-use crate::class::{ConfigDefaults, parse_mixin_class, string_constants};
+use crate::class::{ConfigDefaults, TextBudget, parse_mixin_class, string_constants};
 use crate::model::{DeclaredDep, DepKind, IssueKind, JarScan, ScanIssue, ScannedMod};
 use crate::options::declared_disables;
 use crate::refmap::Refmap;
@@ -35,6 +35,8 @@ use crate::refmap::Refmap;
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Quantas classes `*Config*`/`*Plugin*`/`*Compat*` têm os textos lidos por jar.
 const MAX_TEXT_CLASSES: usize = 60;
+/// Quanto texto as alterações de um jar (com os embutidos) podem guardar, somadas as classes.
+const MAX_JAR_TEXT: usize = 64 * 1024 * 1024;
 /// Pacote do `MixinSquared`.
 const MIXIN_SQUARED: &str = "com/bawnorton/mixinsquared";
 
@@ -62,6 +64,7 @@ pub fn scan_jar_file(path: &Path, loader: Loader, limits: &Limits) -> JarScan {
         (Ok(meta), Some(mut zip)) => {
             let mut out = Vec::new();
             let mut budget = limits.max_total_nested_bytes;
+            let mut text = TextBudget::new(MAX_JAR_TEXT);
             scan_archive(
                 &mut zip,
                 &meta,
@@ -70,6 +73,7 @@ pub fn scan_jar_file(path: &Path, loader: Loader, limits: &Limits) -> JarScan {
                 loader,
                 limits,
                 &mut budget,
+                &mut text,
                 &mut out,
             );
             JarScan { mods: out }
@@ -87,6 +91,7 @@ pub fn scan_jar_bytes(bytes: &[u8], file_name: &str, loader: Loader, limits: &Li
         (Ok(meta), Some(mut zip)) => {
             let mut out = Vec::new();
             let mut budget = limits.max_total_nested_bytes;
+            let mut text = TextBudget::new(MAX_JAR_TEXT);
             scan_archive(
                 &mut zip,
                 &meta,
@@ -95,6 +100,7 @@ pub fn scan_jar_bytes(bytes: &[u8], file_name: &str, loader: Loader, limits: &Li
                 loader,
                 limits,
                 &mut budget,
+                &mut text,
                 &mut out,
             );
             JarScan { mods: out }
@@ -132,9 +138,10 @@ fn scan_archive<R: Read + Seek>(
     loader: Loader,
     limits: &Limits,
     budget: &mut u64,
+    text: &mut TextBudget,
     out: &mut Vec<ScannedMod>,
 ) {
-    let mut scanned = scan_one(zip, meta, path, file_name, loader);
+    let mut scanned = scan_one(zip, meta, path, file_name, loader, text);
     scanned.nested_count = u32::try_from(meta.nested.len()).unwrap_or(u32::MAX);
     out.push(scanned);
 
@@ -165,6 +172,7 @@ fn scan_archive<R: Read + Seek>(
             loader,
             limits,
             budget,
+            text,
             out,
         );
     }
@@ -216,6 +224,7 @@ fn scan_one<R: Read + Seek>(
     path: &str,
     file_name: &str,
     loader: Loader,
+    text: &mut TextBudget,
 ) -> ScannedMod {
     let mods = meta.mods_for_loader(loader);
     let fabric_style = mods.first().is_some_and(|m| {
@@ -384,6 +393,7 @@ fn scan_one<R: Read + Seek>(
                     &internal,
                     &defaults,
                     &mut scanned.other_annotations,
+                    text,
                 ) {
                     Ok(class) => scanned.classes.push(class),
                     Err(kind) => scanned.issues.push(issue(kind, &class_file)),

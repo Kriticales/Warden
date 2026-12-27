@@ -808,3 +808,151 @@ fn alteracoes_demais_numa_classe_viram_too_large() {
         assert!(over.other_annotations.is_empty(), "nada pela metade");
     }
 }
+
+/// Um texto de 60 KB, quase o maior que um `.class` guarda.
+fn long_text(prefix: &str) -> String {
+    format!("{prefix}{}", "a".repeat(60_000))
+}
+
+/// Lê um jar com a classe `x/a/Boa` e a classe `x/a/Cheia` (e o refmap, se houver), e confere que
+/// só a boa foi lida: a outra é grande demais.
+fn assert_too_large(what: &str, class_under_test: MixinClass, refmap: Option<&str>) {
+    let mut config = mixin_config("x.a", &["Cheia", "Boa"], None);
+    if refmap.is_some() {
+        config = config.replace("\"required\": true", "\"refmap\": \"a.refmap.json\"");
+    }
+    let mut jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("a", "1", &["a.mixins.json"], &[], &[]),
+        )
+        .file("a.mixins.json", config)
+        .class(&class_under_test)
+        .class(&class("x/a/Boa"));
+    if let Some(refmap) = refmap {
+        jar = jar.file("a.refmap.json", refmap);
+    }
+    let scanned = scan(&jar.build(), Loader::Fabric);
+    let module = &scanned.mods[0];
+    let names: Vec<&str> = module.classes.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["x/a/Boa"], "{what}");
+    let issues: Vec<(IssueKind, &str)> = module
+        .issues
+        .iter()
+        .map(|issue| (issue.kind, issue.file.as_str()))
+        .collect();
+    assert_eq!(issues, [(IssueKind::TooLarge, "x/a/Cheia.class")], "{what}");
+}
+
+fn inject(methods: &[&str]) -> Ann {
+    Ann::new(&format!("{SPONGE}injection/Inject"))
+        .with("method", strs(methods))
+        .with("at", at("HEAD", ""))
+}
+
+/// pb-70: cada referência ao mesmo texto é uma cópia dele. Uma classe de poucos KB que aponta
+/// milhares de vezes para um texto de 60 KB pediria gigabytes, e é recusada.
+#[test]
+fn textos_repetidos_demais_numa_classe_viram_too_large() {
+    let text = long_text("m");
+    let repeated: Vec<&str> = std::iter::repeat_n(text.as_str(), 2000).collect();
+
+    let in_a_list = class("x/a/Cheia").method("h", "()V", inject(&repeated));
+    assert_too_large("lista de uma anotação", in_a_list, None);
+
+    let mut as_targets = class("x/a/Cheia");
+    as_targets.string_targets = vec![text.clone(); 2000];
+    assert_too_large("alvos por texto", as_targets, None);
+
+    let descriptor = format!("(L{text};)V");
+    let mut in_members = class("x/a/Cheia");
+    for i in 0..2000 {
+        in_members = in_members.method(&format!("h{i}"), &descriptor, inject(&["tick"]));
+    }
+    assert_too_large("descritor de muitos métodos", in_members, None);
+
+    // Um atributo que a conferência da pilha não percorre: a lista de exceções de um método.
+    let mut name = vec![1];
+    name.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+    name.extend(text.as_bytes());
+    let mut exceptions = 2000u16.to_be_bytes().to_vec();
+    exceptions.extend(std::iter::repeat_n([0, 2], 2000).flatten());
+    let in_an_attribute = class("x/a/Cheia")
+        .pool(vec![name, pool_entry(7, &[], &[1])])
+        .raw_attribute(Place::Method, "Exceptions", vec![Part::Bytes(exceptions)]);
+    assert_too_large("lista de exceções", in_an_attribute, None);
+}
+
+/// pb-70: o refmap troca um nome curto pelo que quiser, e os alvos, métodos e `@At` multiplicam.
+#[test]
+fn texto_que_so_cresce_depois_da_classe_tambem_tem_teto() {
+    let grown = "g".repeat(1024 * 1024);
+    let refmap = format!(r#"{{"mappings":{{"x/a/Cheia":{{"m":"{grown}"}}}}}}"#);
+    let mut by_refmap = class("x/a/Cheia");
+    for i in 0..200 {
+        by_refmap = by_refmap.method(&format!("h{i}"), "()V", inject(&["m"]));
+    }
+    assert_too_large("nomes do refmap", by_refmap, Some(&refmap));
+
+    let names = |prefix: &str| -> Vec<String> {
+        (0..100)
+            .map(|i| format!("{prefix}{i}{}", "n".repeat(3000)))
+            .collect()
+    };
+    let methods = names("m");
+    let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
+    let mut product = class("x/a/Cheia").method("h", "()V", inject(&methods));
+    product.targets = names("a/T");
+    assert_too_large("alvos × métodos", product, None);
+}
+
+/// Uma classe grande de verdade (um texto enorme usado uma vez, milhares de alterações com nomes
+/// compridos) continua lida.
+#[test]
+fn classe_normal_grande_continua_lida() {
+    let methods: Vec<String> = (0..200)
+        .map(|i| format!("method_{i}(Lnet/minecraft/client/render/WorldRenderer;FJZ)V"))
+        .collect();
+    let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
+    let mut big = class("x/a/A")
+        .string(&long_text("texto"))
+        .method("h", "()V", inject(&methods));
+    big.targets = (0..20)
+        .map(|i| format!("net/minecraft/server/level/ServerLevel{i}"))
+        .collect();
+    let jar = jar_with_config(mixin_config("x.a", &["A"], None), &[big]);
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    assert!(module.issues.is_empty(), "{:?}", module.issues);
+    assert!(module.classes[0].changes.len() >= 4000);
+}
+
+/// pb-70: o teto também vale para a soma do jar, senão muitas classes no limite enchem a memória.
+#[test]
+fn muitas_classes_no_limite_de_um_jar_tem_teto() {
+    let methods: Vec<String> = (0..100)
+        .map(|i| format!("m{i}{}", "n".repeat(7000)))
+        .collect();
+    let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
+    let names: Vec<String> = (0..20).map(|i| format!("C{i:02}")).collect();
+    let classes: Vec<MixinClass> = names
+        .iter()
+        .map(|name| {
+            let mut class = MixinClass::new(&format!("x/a/{name}"), TARGET).method(
+                "h",
+                "()V",
+                inject(&methods),
+            );
+            class.targets = (0..10).map(|i| format!("a/T{i}")).collect();
+            class
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let jar = jar_with_config(mixin_config("x.a", &names, None), &classes);
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    // Cada classe guarda perto de 7 MB; 64 MB cabem em nove.
+    assert_eq!(module.classes.len(), 9);
+    assert_eq!(module.issues.len(), 11);
+    assert!(module.issues.iter().all(|i| i.kind == IssueKind::TooLarge));
+}

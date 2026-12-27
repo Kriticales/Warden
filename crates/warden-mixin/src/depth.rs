@@ -1,5 +1,5 @@
-//! Conferência do que, num `.class`, faria o `cafebabe` estourar a pilha. Vem antes de entregar a
-//! classe a ele.
+//! Conferência do que, num `.class`, faria o `cafebabe` estourar a pilha ou pedir memória demais.
+//! Vem antes de entregar a classe a ele.
 //!
 //! O `cafebabe` 0.9 lê por recursão, sem limite, tudo o que pode conter a si mesmo: anotação e
 //! lista dentro de anotação, e atributos dentro de `Code` e de `Record`. Uma classe feita de
@@ -13,11 +13,19 @@
 //! método, classe, texto); basta então conferir o tipo do alvo de cada uma. O `cafebabe`
 //! recusa pelo mesmo motivo, só que tarde demais; nenhuma classe que ele aceita fica de fora aqui.
 //!
-//! [`may_overflow`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as
-//! mesmas contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
+//! Cada referência a um texto do constant pool também custa uma cópia dele (no `cafebabe` ou em
+//! quem lê o resultado). Uma classe de poucos KB que aponta milhares de vezes para o mesmo texto de
+//! 64 KB pediria gigabytes: a conferência soma o texto apontado por cada referência e recusa acima
+//! de [`MAX_TEXT_BYTES`].
+//!
+//! [`refusal`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as mesmas
+//! contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
 //! tamanho que não bate) também é erro lá, no mesmo ponto e sem descer mais; por isso ela para e
-//! deixa o `cafebabe` recusar. Ao atualizar o `cafebabe`, confira se ele passou a descer em mais
-//! algum atributo.
+//! deixa o `cafebabe` recusar. Nos atributos em que não desce, ela não sabe o que é referência:
+//! conta cada par de bytes que aponta para um texto comprido ([`LONG_TEXT`]). Ao atualizar o
+//! `cafebabe`, confira se ele passou a descer em mais algum atributo.
+
+use crate::model::IssueKind;
 
 /// Quantas estruturas abertas ao mesmo tempo (membro, atributo, anotação, elemento, lista...).
 /// Compiladores ficam longe disso (o máximo em 23 mil classes do JDK 21 e de bibliotecas foi 5): o
@@ -25,12 +33,22 @@
 /// deles próprios.
 const MAX_OPEN: usize = 32;
 
-/// `true` se ler a classe pode pedir mais recursão do que a pilha de uma thread aguenta com folga.
-pub(crate) fn may_overflow(bytes: &[u8]) -> bool {
-    matches!(
-        Walker::new(bytes).class(),
-        Err(Stop::TooDeep | Stop::WrongReference)
-    )
+/// Quanto texto as referências de uma classe podem apontar, somadas. Nas 208.952 classes dos 854
+/// jars dos três packs Better MC, a maior (uma do Kotlin, de 660 KB) alcança 1,4 MB.
+const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+
+/// A partir deste tamanho, um texto é contado nos atributos que a conferência não percorre. Abaixo
+/// dele, nem uma classe de 4 MB só de referências passa de algumas centenas de MB.
+const LONG_TEXT: usize = 128;
+
+/// Por que a classe não pode ir ao `cafebabe`: ler pediria mais recursão do que a pilha de uma
+/// thread aguenta com folga, ou mais memória do que um mod de verdade precisa. `None`: pode ir.
+pub(crate) fn refusal(bytes: &[u8]) -> Option<IssueKind> {
+    match Walker::new(bytes).class() {
+        Err(Stop::TooDeep | Stop::WrongReference) => Some(IssueKind::UnreadableClass),
+        Err(Stop::TooMuchText) => Some(IssueKind::TooLarge),
+        Ok(()) | Err(Stop::NotUnderstood) => None,
+    }
 }
 
 /// Por que a conferência parou antes do fim.
@@ -38,6 +56,8 @@ enum Stop {
     TooDeep,
     /// Entrada do constant pool que aponta para um tipo que o formato não permite ali.
     WrongReference,
+    /// As referências somadas pedem mais texto que o teto.
+    TooMuchText,
     /// Classe malformada: quem decide é o `cafebabe`.
     NotUnderstood,
 }
@@ -110,6 +130,7 @@ mod tag {
 
 /// Referência de uma entrada do constant pool a outra.
 struct Reference {
+    source: usize,
     target: u16,
     /// Tipos que o formato permite no alvo.
     allowed: &'static [u8],
@@ -120,6 +141,10 @@ struct Walker<'a> {
     pos: usize,
     /// Por índice do constant pool: o atributo que aquele texto nomeia, se for dos que descem.
     names: Vec<Option<Nesting>>,
+    /// Por índice do constant pool: quantos bytes de texto uma referência àquela entrada alcança.
+    sizes: Vec<usize>,
+    /// O texto que as referências lidas até aqui alcançam, somado.
+    text: usize,
     open: Vec<Open>,
 }
 
@@ -129,6 +154,8 @@ impl<'a> Walker<'a> {
             bytes,
             pos: 0,
             names: Vec::new(),
+            sizes: Vec::new(),
+            text: 0,
             open: Vec::new(),
         }
     }
@@ -136,9 +163,13 @@ impl<'a> Walker<'a> {
     fn class(&mut self) -> Result<(), Stop> {
         self.skip(8)?; // número mágico e versões
         self.constant_pool()?;
-        self.skip(6)?; // acesso, esta classe e a mãe
+        self.skip(2)?; // acesso
+        self.reference()?; // esta classe
+        self.reference()?; // a mãe
         let interfaces = self.u16()?;
-        self.skip(usize::from(interfaces) * 2)?;
+        for _ in 0..interfaces {
+            self.reference()?;
+        }
         for item in [Item::Member, Item::Member, Item::Attribute { end: None }] {
             self.enter(item)?;
             self.walk()?;
@@ -151,17 +182,21 @@ impl<'a> Walker<'a> {
         // Por índice, o tipo da entrada; `None` nos que não têm entrada (o zero e o segundo de
         // `long` e `double`).
         let mut tags = vec![None];
+        // Por índice, o tamanho do texto da própria entrada.
+        let mut lengths = vec![0];
         // Podem apontar para a frente: só dá para conferir depois de ler tudo.
         let mut references = Vec::new();
         self.names.push(None);
         while tags.len() < count {
             let tag = self.u8()?;
             let mut name = None;
+            let mut text = 0;
             // O que vem antes das referências e os tipos permitidos em cada uma.
             let (before, allowed): (usize, &[&'static [u8]]) = match tag {
                 tag::UTF8 => {
                     let length = usize::from(self.u16()?);
                     name = Nesting::from_name(self.take(length)?);
+                    text = length;
                     (0, &[])
                 }
                 3 | 4 => (4, &[]),
@@ -178,24 +213,80 @@ impl<'a> Walker<'a> {
             self.skip(before)?;
             for allowed in allowed {
                 let target = self.u16()?;
-                references.push(Reference { target, allowed });
+                references.push(Reference {
+                    source: tags.len(),
+                    target,
+                    allowed,
+                });
             }
             self.names.push(name);
             tags.push(Some(tag));
+            lengths.push(text);
             if matches!(tag, 5 | 6) {
                 self.names.push(None);
                 tags.push(None);
+                lengths.push(0);
             }
         }
         let right = |reference: &Reference| {
             let target = tags.get(usize::from(reference.target)).copied().flatten();
             target.is_some_and(|tag| reference.allowed.contains(&tag))
         };
-        if references.iter().all(right) {
-            Ok(())
-        } else {
-            Err(Stop::WrongReference)
+        if !references.iter().all(right) {
+            return Err(Stop::WrongReference);
         }
+        // Com os tipos certos, as referências descem no máximo quatro níveis: uma volta por nível
+        // leva o tamanho dos textos até quem aponta para eles.
+        let mut sizes = lengths.clone();
+        for _ in 0..4 {
+            let mut next = lengths.clone();
+            for reference in &references {
+                let size = sizes
+                    .get(usize::from(reference.target))
+                    .copied()
+                    .unwrap_or(0);
+                if let Some(total) = next.get_mut(reference.source) {
+                    *total = total.saturating_add(size);
+                }
+            }
+            sizes = next;
+        }
+        self.sizes = sizes;
+        // Cada entrada composta é lida com os textos dela (`constantpool_iter`).
+        for reference in &references {
+            self.charge(reference.target)?;
+        }
+        Ok(())
+    }
+
+    /// Soma o texto alcançado por uma referência à entrada `index`.
+    fn charge(&mut self, index: u16) -> Result<(), Stop> {
+        let size = self.sizes.get(usize::from(index)).copied().unwrap_or(0);
+        self.text = self.text.saturating_add(size);
+        if self.text > MAX_TEXT_BYTES {
+            return Err(Stop::TooMuchText);
+        }
+        Ok(())
+    }
+
+    /// Lê o índice de uma entrada do constant pool e soma o texto dela.
+    fn reference(&mut self) -> Result<(), Stop> {
+        let index = self.u16()?;
+        self.charge(index)
+    }
+
+    /// Num trecho que a conferência não interpreta, soma cada par de bytes que apontaria para um
+    /// texto comprido.
+    fn charge_long_texts(&mut self, start: usize, end: usize) -> Result<(), Stop> {
+        let bytes: &'a [u8] = self.bytes;
+        for pair in bytes.get(start..end).unwrap_or_default().windows(2) {
+            let index = u16::from_be_bytes([pair[0], pair[1]]);
+            let size = self.sizes.get(usize::from(index)).copied().unwrap_or(0);
+            if size >= LONG_TEXT {
+                self.charge(index)?;
+            }
+        }
+        Ok(())
     }
 
     /// Percorre o que está aberto até o fim.
@@ -213,11 +304,14 @@ impl<'a> Walker<'a> {
             open.left -= 1;
             match open.item {
                 Item::Member => {
-                    self.skip(6)?; // acesso, nome e descritor
+                    self.skip(2)?; // acesso
+                    self.reference()?; // nome
+                    self.reference()?; // descritor
                     self.enter(Item::Attribute { end: None })?;
                 }
                 Item::Component => {
-                    self.skip(4)?; // nome e descritor
+                    self.reference()?; // nome
+                    self.reference()?; // descritor
                     self.enter(Item::Attribute { end: None })?;
                 }
                 Item::Attribute { .. } => self.attribute()?,
@@ -228,7 +322,7 @@ impl<'a> Walker<'a> {
                     self.annotation()?;
                 }
                 Item::Element => {
-                    self.skip(2)?; // nome
+                    self.reference()?; // nome
                     self.value()?;
                 }
                 Item::Value => self.value()?,
@@ -238,7 +332,9 @@ impl<'a> Walker<'a> {
     }
 
     fn attribute(&mut self) -> Result<(), Stop> {
-        let name = usize::from(self.u16()?);
+        let index = self.u16()?;
+        self.charge(index)?;
+        let name = usize::from(index);
         let length = usize::try_from(self.u32()?).map_err(|_| Stop::NotUnderstood)?;
         let end = self
             .pos
@@ -248,6 +344,7 @@ impl<'a> Walker<'a> {
         let Some(nesting) = self.names.get(name).copied().flatten() else {
             // Os demais não têm nada aninhado; se o conteúdo não bater com o tamanho, o
             // `cafebabe` recusa a classe.
+            self.charge_long_texts(self.pos, end)?;
             self.pos = end;
             return Ok(());
         };
@@ -268,21 +365,26 @@ impl<'a> Walker<'a> {
                 let code = usize::try_from(self.u32()?).map_err(|_| Stop::NotUnderstood)?;
                 self.skip(code)?;
                 let exceptions = self.u16()?;
+                let table = self.pos;
                 self.skip(usize::from(exceptions) * 8)?;
+                self.charge_long_texts(table, self.pos)?;
                 self.enter(Item::Attribute { end: None })
             }
         }
     }
 
     fn annotation(&mut self) -> Result<(), Stop> {
-        self.skip(2)?; // tipo
+        self.reference()?; // tipo
         self.enter(Item::Element)
     }
 
     fn value(&mut self) -> Result<(), Stop> {
         match self.u8()? {
-            b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' | b's' | b'c' => self.skip(2),
-            b'e' => self.skip(4),
+            b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' | b's' | b'c' => self.reference(),
+            b'e' => {
+                self.reference()?; // tipo da enumeração
+                self.reference() // constante
+            }
             b'@' => self.annotation(),
             b'[' => self.enter(Item::Value),
             _ => Err(Stop::NotUnderstood),
