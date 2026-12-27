@@ -152,9 +152,15 @@ export const ModRow = memo(function ModRow({
               ) : null}
             </span>
             {showNote ? (
-              <span className="modrow__desc modrow__note" title={note}>
+              // O nome vai no `aria-label`: um `.sr-only` por linha é um elemento posicionado a
+              // mais, e a rolagem dos 500 itens sente (CA-T31-06).
+              <span
+                className="modrow__desc modrow__note"
+                role="note"
+                aria-label={tNotes('linha.nota')}
+                title={note}
+              >
                 <Icon icon={StickyNote} size="sm" />
-                <span className="sr-only">{tNotes('linha.nota')}</span>
                 <span className="modrow__notetext">{note}</span>
               </span>
             ) : (

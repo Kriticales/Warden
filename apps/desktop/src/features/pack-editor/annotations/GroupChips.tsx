@@ -15,8 +15,7 @@ export function GroupChips({ groups }: { groups: readonly ModGroup[] }) {
   const rest = groups.slice(SHOWN);
   const names = rest.map((group) => group.name).join(', ');
   return (
-    <span className="modrow__groups">
-      <span className="sr-only">{t('linha.grupos')}</span>
+    <span className="modrow__groups" role="group" aria-label={t('linha.grupos')}>
       {groups.slice(0, SHOWN).map((group) => (
         <span key={group.id} className="gchip gchip--sm">
           <span className="gchip__mark" aria-hidden="true" />

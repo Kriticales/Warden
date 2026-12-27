@@ -4,8 +4,8 @@
  */
 export const notasEGrupos = {
   linha: {
-    nota: 'Nota: ',
-    grupos: 'Grupos: ',
+    nota: 'Nota',
+    grupos: 'Grupos',
     mais_one: ' outro grupo: {{nomes}}',
     mais_other: ' outros grupos: {{nomes}}',
   },

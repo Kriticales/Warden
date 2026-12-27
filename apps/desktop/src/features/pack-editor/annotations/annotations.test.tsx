@@ -97,12 +97,14 @@ async function groupByGroup(user: User) {
 describe('notas e grupos na lista de Mods', () => {
   it('CA-T31-06: a nota toma o lugar da descrição e a busca acha o que só está nela', async () => {
     const { user } = await openMods();
-    expect(screen.getByTitle('Deixa o jogo mais leve').textContent).toContain('Nota: ');
+    const notes = screen.getAllByRole('note', { name: 'Nota' });
+    expect(notes.map((note) => note.textContent)).toContain('Deixa o jogo mais leve');
     expect(screen.queryByText('Desenha o mundo mais rápido.')).toBeNull();
     // Até dois grupos ao lado do nome; o resto vira "+1", com os nomes para o leitor de tela.
     const row = screen.getByRole('button', { name: BACKPACKS.name }).closest('tr');
     expect(row?.textContent).toContain('+1');
     expect(row?.textContent).toContain('Exploração');
+    expect(within(row ?? document.body).getByRole('group', { name: 'Grupos' })).toBeTruthy();
 
     await user.type(search(), 'vilas');
     expect(screen.getByRole('button', { name: BACKPACKS.name })).toBeTruthy();
