@@ -183,6 +183,10 @@ Medidas em release no computador do dono (i7-10700K, RX 7600, tela de 200 Hz, We
 
 **Correção.** A área da tabela virtualizada tem altura mínima, a de todas as linhas mais a do título. O fim da lista passou a parar em 23.762 de 23.782 px, e o fim de Resource packs ficou no lugar em 20 de 20 tentativas. O ritmo da rolagem não mudou: mediana de 520 ms antes e de 506, 487 e 443 ms depois (build de debug num servidor lento, sem GPU; só a comparação vale). O WebView2 do Windows não foi medido.
 
+#### Linhas com nota e grupo (W-08, 27/12/2026)
+
+Com nota e grupo nos 500 itens (CA-T31-06), cada linha passa a pintar o ícone da nota e um chip. No Linux da CI (build de debug, WebKitGTK sem GPU; só a comparação vale), a mediana por quadro foi de 120 a 147 ms em quatro execuções da `main`, 212 ms na primeira versão da linha e 155 ms depois de trocar os dois textos `.sr-only` de cada linha por `aria-label` (uma execução de cada). Em alternâncias na mesma sessão do app, numa VPS com carga variável, o que mais pesou do restante foi o chip (cerca de 20% sem ele). **No Windows ainda não foi medido** com as notas: o job de desempenho dos Testes longos é o que diz se o limite (mediana de até dois quadros) continua atendido.
+
 ## Gargalos encontrados e correções
 
 | Onde | O que pesava | Correção | Antes | Depois |
