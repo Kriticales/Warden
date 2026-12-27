@@ -1,5 +1,6 @@
 //! Conferência do que, num `.class`, faria o `cafebabe` estourar a pilha. Vem antes de entregar a
-//! classe a ele.
+//! classe a ele. Fica aqui porque as duas crates que leem classes, `warden-mixin` e
+//! `warden-security`, dependem desta.
 //!
 //! O `cafebabe` 0.9 lê por recursão, sem limite, tudo o que pode conter a si mesmo: anotação e
 //! lista dentro de anotação, e atributos dentro de `Code` e de `Record`. Uma classe feita de
@@ -13,7 +14,7 @@
 //! método, classe, texto); basta então conferir o tipo do alvo de cada uma. O `cafebabe`
 //! recusa pelo mesmo motivo, só que tarde demais; nenhuma classe que ele aceita fica de fora aqui.
 //!
-//! [`may_overflow`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as
+//! [`class_may_overflow`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as
 //! mesmas contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
 //! tamanho que não bate) também é erro lá, no mesmo ponto e sem descer mais; por isso ela para e
 //! deixa o `cafebabe` recusar. Ao atualizar o `cafebabe`, confira se ele passou a descer em mais
@@ -25,8 +26,10 @@
 /// deles próprios.
 const MAX_OPEN: usize = 32;
 
-/// `true` se ler a classe pode pedir mais recursão do que a pilha de uma thread aguenta com folga.
-pub(crate) fn may_overflow(bytes: &[u8]) -> bool {
+/// `true` se ler a classe com o `cafebabe` pode pedir mais recursão do que a pilha de uma thread
+/// aguenta com folga. Chame sempre antes de entregar a ele uma classe que veio de um jar.
+#[must_use]
+pub fn class_may_overflow(bytes: &[u8]) -> bool {
     matches!(
         Walker::new(bytes).class(),
         Err(Stop::TooDeep | Stop::WrongReference)
