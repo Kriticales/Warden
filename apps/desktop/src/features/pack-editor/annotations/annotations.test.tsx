@@ -249,6 +249,32 @@ describe('bloco "Nota e grupos" nos detalhes', () => {
     expect(backend.callsOf('annotation_set_note')).toEqual([]);
   });
 
+  it('desfazer a nota enquanto a anterior grava deixa gravado o que está no campo', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { backend, user, drawer } = await openDetails('Embeddium', NOTES, {
+      annotation_set_note: async () => {
+        await gate;
+        return NOTES;
+      },
+    });
+    const sent = () => backend.callsOf('annotation_set_note').map((call) => call.args.note);
+    const note = await field(drawer);
+    await user.clear(note);
+    await user.type(note, 'Errada{Enter}');
+    await waitFor(() => {
+      expect(sent()).toEqual(['Errada']);
+    });
+    await user.clear(note);
+    await user.type(note, 'Deixa o jogo mais leve{Enter}');
+    release();
+    await waitFor(() => {
+      expect(sent()).toEqual(['Errada', 'Deixa o jogo mais leve']);
+    });
+  });
+
   it('"Pôr no grupo" abre dentro do painel, marca e fecha com Esc sem fechar o painel', async () => {
     const { backend, row, user, drawer } = await openDetails(CORE.name);
     await user.click(await within(drawer).findByRole('button', { name: 'Pôr no grupo' }));

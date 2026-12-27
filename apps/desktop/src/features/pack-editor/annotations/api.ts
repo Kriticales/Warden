@@ -21,7 +21,8 @@ export function useSetNote(packId: PackId) {
   return useCommandMutation(
     ({ path, note }: { path: string; note: string }) =>
       commands.annotationSetNote(packId, path, note),
-    annotationsChanged(packId),
+    // Uma gravação de cada vez, na ordem em que saíram do campo: vale o último texto.
+    { ...annotationsChanged(packId), scope: { id: `nota:${packId}` } },
   );
 }
 
