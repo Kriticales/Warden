@@ -13,6 +13,7 @@
 //! - [`redact`]: redação de dados pessoais antes de qualquer envio (D-02).
 //! - [`signature`] e [`crash_history`]: assinatura de travamento e travamentos agrupados pela
 //!   causa (D-06).
+//! - [`duplicates`]: materiais que mais de um mod adiciona e o mod que junta os repetidos (W-09).
 //! - [`health`]: a nota de saúde do pack, com "O que tirou pontos" (D-08).
 //!
 //! Limites: a crate não abre processos nem faz rede; recebe textos, pastas e metadados e
@@ -20,6 +21,7 @@
 
 pub mod console;
 pub mod crash_history;
+pub mod duplicates;
 mod error;
 pub mod graph;
 pub mod health;

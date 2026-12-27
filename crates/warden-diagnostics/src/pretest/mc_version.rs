@@ -47,7 +47,7 @@ pub(super) fn for_fabric(version: &str, release_target: Option<&str>) -> Option<
 }
 
 /// Ordena somente releases numéricos (`1.20.1`, `26.3`).
-pub(super) fn release_cmp(a: &str, b: &str) -> Option<Ordering> {
+pub(crate) fn release_cmp(a: &str, b: &str) -> Option<Ordering> {
     fn parts(text: &str) -> Option<Vec<u32>> {
         let parsed: Vec<u32> = text
             .split('.')

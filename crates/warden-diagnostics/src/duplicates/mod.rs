@@ -1,0 +1,804 @@
+//! Itens repetidos entre mods (SPEC T32, ADR-0046; W-09).
+//!
+//! A partir do que os jars declaram ([`warden_jarmeta::materials`]), [`analyze`] diz quais
+//! materiais mais de um mod adiciona, quem gera o minério, com que certeza se sabe disso e qual
+//! mod junta os repetidos nesta versão do jogo. É sempre um conselho: nada aqui é um
+//! [`crate::Finding`], então não entra entre erros e avisos nem barra teste ou publicação.
+//!
+//! Regras:
+//!
+//! - **Repetido** é o material com o mesmo tipo de item (lingote, minério, minério bruto, pó,
+//!   placa, pepita ou bloco) em dois ou mais mods, ou com minério gerado por dois ou mais. O mod
+//!   é o espaço de nomes do ID, e o Minecraft conta como um.
+//! - **Certo ou provável**: uma tag é certa; o nome de um item é provável. Até a 1.12.2 tudo é
+//!   provável, porque os mods registram os materiais em código. O minério é certo quando um
+//!   `biome_modifier` do loader do pack o liga a um bioma.
+//! - A lista de materiais e a de unificadores são dados: `data/materials.toml` e
+//!   `data/unifiers.toml`.
+
+mod config;
+mod data;
+
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use warden_jarmeta::Loader;
+use warden_jarmeta::materials::{
+    JarMaterials, MaterialKind, NameSource, OreFeature, OreSource, naming,
+};
+
+pub use config::UnifierConfig;
+
+use crate::Result;
+use crate::pretest::release_cmp;
+use data::{Data, OreSupport, Unifier};
+
+/// O espaço de nomes do próprio jogo.
+const MINECRAFT: &str = "minecraft";
+
+/// Um mod do pack, com o que o jar dele declara.
+#[derive(Debug, Clone, Copy)]
+pub struct PackMod<'a> {
+    /// Chave do item no pack.
+    pub item: &'a str,
+    /// Nome mostrado.
+    pub name: &'a str,
+    /// Versão do arquivo.
+    pub version: Option<&'a str>,
+    /// ID do projeto na fonte: reconhece um unificador recém-adicionado, ainda sem o jar no
+    /// computador.
+    pub project_id: Option<&'a str>,
+    /// O que o jar declara; `None` se ele não está no computador ou não pôde ser lido.
+    pub materials: Option<&'a JarMaterials>,
+}
+
+/// O pack a analisar.
+#[derive(Debug, Clone, Copy)]
+pub struct DuplicatesInput<'a> {
+    /// Versão do Minecraft.
+    pub minecraft: &'a str,
+    /// Loader do pack.
+    pub loader: Loader,
+    /// Os mods ligados, na ordem do pack.
+    pub mods: &'a [PackMod<'a>],
+    /// Pastas em que a configuração do unificador pode estar, da preferida para a outra: a do
+    /// pack e a da instância.
+    pub config_roots: &'a [PathBuf],
+}
+
+/// Com que certeza se sabe de algo.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum MaterialConfidence {
+    /// Pelo nome, ou sem a ligação com o bioma.
+    Probable,
+    /// Declarado pelo mod.
+    Certain,
+}
+
+/// Um mod que participa de um material repetido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialMod {
+    /// Espaço de nomes (`mekanism`; o jogo é `minecraft`).
+    pub namespace: String,
+    /// Nome mostrado.
+    pub name: String,
+    /// Chave do item no pack; `None` para o próprio Minecraft.
+    pub item: Option<String>,
+    /// O ID do item (`mekanism:ingot_tin`). Até a 1.12.2, a chave dele no arquivo de idioma,
+    /// que é o que o jar traz.
+    pub item_id: String,
+    /// O arquivo do jar de onde o ID saiu; `None` para o próprio Minecraft.
+    pub file: Option<String>,
+    /// Gera o minério deste material no mundo, e com que certeza; `None` se não gera.
+    pub ore: Option<MaterialConfidence>,
+    /// O arquivo que declara a geração.
+    pub ore_file: Option<String>,
+}
+
+/// Como se sabe que o material se repete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MaterialEvidence {
+    /// Os mods põem o item deles na mesma tag.
+    Tag {
+        /// As tags (`forge:ingots/tin`), em ordem.
+        tags: Vec<String>,
+        /// Em quantos jars.
+        mods: u32,
+    },
+    /// Pelo nome do item, nos modelos e nos arquivos de idioma.
+    Name {
+        /// Um dos nomes (`ingotTin`).
+        name: String,
+        /// Em quantos jars.
+        mods: u32,
+    },
+    /// Só pela geração de minério.
+    Ore,
+}
+
+/// Um material que mais de um mod adiciona.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatedMaterial {
+    /// ID do material (`tin`).
+    pub id: String,
+    /// Nome em português (`Estanho`).
+    pub name: String,
+    /// O tipo de item de que a página fala: o primeiro repetido, na ordem de [`MaterialKind`].
+    pub kind: MaterialKind,
+    /// Quantos mods têm o próprio item desse tipo.
+    pub item_mods: u32,
+    /// Quantos mods geram o minério.
+    pub ore_mods: u32,
+    /// Os mods, com quem gera minério primeiro.
+    pub mods: Vec<MaterialMod>,
+    /// Como se sabe.
+    pub evidence: MaterialEvidence,
+    /// A pasta das gerações de minério (`worldgen/configured_feature`), quando alguma foi lida
+    /// de um jar.
+    pub ore_folder: Option<String>,
+    /// Com que certeza.
+    pub confidence: MaterialConfidence,
+    /// O unificador do pack junta este material.
+    pub unified: bool,
+    /// O minério é gerado por dois ou mais mods e nada no pack resolve isso.
+    pub ore_repeated: bool,
+}
+
+/// Um unificador.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnifierRef {
+    /// Nome curto (`almostunified`).
+    pub id: String,
+    /// Nome do mod.
+    pub name: String,
+    /// ID do projeto no Modrinth.
+    pub modrinth_id: String,
+    /// ID do projeto na CurseForge.
+    pub curseforge_id: u32,
+    /// Ano da última atualização, quando está parado.
+    pub outdated_since: Option<u16>,
+}
+
+/// O que o unificador faz com a geração de minério.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum OreUnification {
+    /// Nada: nesta versão ele não mexe nisso.
+    Unsupported,
+    /// Pode desligar os repetidos, mas a opção está desligada (o padrão).
+    Off,
+    /// Desliga os repetidos.
+    On,
+}
+
+/// O que fazer com os repetidos nesta versão e neste loader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum UnifierSolution {
+    /// Um unificador tem arquivo para o pack e não está nele.
+    Suggested {
+        /// Qual.
+        unifier: UnifierRef,
+        /// O que ele faz com o minério, na configuração de fábrica.
+        ore: OreUnification,
+    },
+    /// O pack já tem um unificador.
+    Installed {
+        /// Qual.
+        unifier: UnifierRef,
+        /// Chave do item no pack.
+        item: String,
+        /// Versão do arquivo.
+        version: Option<String>,
+        /// Pasta da configuração.
+        config_dir: String,
+        /// O arquivo principal da configuração, se já existe.
+        config_file: Option<String>,
+        /// O que ele faz com o minério, pela configuração lida.
+        ore: OreUnification,
+    },
+    /// Nenhum unificador mantido tem arquivo para esta versão.
+    None,
+}
+
+/// Um gerador de materiais que está no pack: cria itens, não junta os repetidos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratorRef {
+    /// Nome do mod.
+    pub name: String,
+    /// Chave do item no pack.
+    pub item: String,
+}
+
+/// O resultado da análise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicatesReport {
+    /// Versão do Minecraft.
+    pub minecraft: String,
+    /// Até a 1.12.2, a leitura é aproximada.
+    pub approximate: bool,
+    /// Mods lidos.
+    pub mods: u32,
+    /// Os materiais repetidos: primeiro os de minério em dobro, depois os de mais mods.
+    pub materials: Vec<RepeatedMaterial>,
+    /// O que fazer.
+    pub solution: UnifierSolution,
+    /// Geradores de material no pack.
+    pub generators: Vec<GeneratorRef>,
+}
+
+impl DuplicatesReport {
+    /// Materiais com minério de dois ou mais mods sem nada que resolva a geração: o que tira
+    /// pontos da saúde do pack (T32).
+    #[must_use]
+    pub fn repeated_ores(&self) -> usize {
+        self.materials.iter().filter(|m| m.ore_repeated).count()
+    }
+}
+
+/// Analisa o pack.
+///
+/// # Errors
+///
+/// Só se os dados embutidos estiverem errados (um bug, coberto por teste).
+pub fn analyze(input: &DuplicatesInput<'_>) -> Result<DuplicatesReport> {
+    let data = data::get()?;
+    let legacy = release_cmp(input.minecraft, "1.13").is_some_and(Ordering::is_lt);
+    let (solution, config) = solution(input, data);
+    let mut found = Collected::new(input, data, legacy);
+    found.vanilla();
+    for position in 0..input.mods.len() {
+        found.tags(position);
+        found.names(position);
+    }
+    for position in 0..input.mods.len() {
+        found.ores(position);
+    }
+    let mut materials: Vec<RepeatedMaterial> = found
+        .materials
+        .iter()
+        .filter_map(|(&material, claims)| found.repeated(material, claims, &solution, &config))
+        .collect();
+    materials
+        .sort_by_cached_key(|m| (m.ore_mods < 2, Reverse(m.mods.len()), m.name.to_lowercase()));
+    Ok(DuplicatesReport {
+        minecraft: input.minecraft.to_owned(),
+        approximate: legacy,
+        mods: count(input.mods.iter().filter(|m| m.materials.is_some()).count()),
+        materials,
+        solution,
+        generators: data
+            .generators
+            .iter()
+            .filter_map(|generator| {
+                Some(GeneratorRef {
+                    name: generator.name.clone(),
+                    item: installed(input, &generator.mod_ids, &[])?.item.to_owned(),
+                })
+            })
+            .collect(),
+    })
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// O nome do loader em `unifiers.toml`. O Quilt usa os arquivos do Fabric.
+fn loader_id(loader: Loader) -> &'static str {
+    match loader {
+        Loader::Fabric | Loader::Quilt => "fabric",
+        Loader::Forge => "forge",
+        Loader::NeoForge => "neoforge",
+    }
+}
+
+/// O mod do pack com um destes IDs no jar ou de um destes projetos.
+fn installed<'a>(
+    input: &DuplicatesInput<'a>,
+    mod_ids: &[String],
+    projects: &[&str],
+) -> Option<&'a PackMod<'a>> {
+    input.mods.iter().find(|module| {
+        let namespaces = module.materials.map(|m| m.namespaces.as_slice());
+        let mut namespaces = namespaces.into_iter().flatten();
+        namespaces.any(|namespace| mod_ids.contains(namespace))
+            || module.project_id.is_some_and(|id| projects.contains(&id))
+    })
+}
+
+fn solution(input: &DuplicatesInput<'_>, data: &Data) -> (UnifierSolution, UnifierConfig) {
+    let loader = loader_id(input.loader);
+    let refer = |unifier: &Unifier| UnifierRef {
+        id: unifier.id.clone(),
+        name: unifier.name.clone(),
+        modrinth_id: unifier.modrinth.clone(),
+        curseforge_id: unifier.curseforge,
+        outdated_since: unifier.outdated_since,
+    };
+    for unifier in &data.unifiers {
+        let curseforge = unifier.curseforge.to_string();
+        let projects = [unifier.modrinth.as_str(), curseforge.as_str()];
+        let Some(module) = installed(input, &unifier.mod_ids, &projects) else {
+            continue;
+        };
+        // Só a configuração do AlmostUnified tem leitor; a do UniDict não muda o que se mostra.
+        let config = if unifier.id == "almostunified" {
+            UnifierConfig::read(input.config_roots, &unifier.config_dir)
+        } else {
+            UnifierConfig::default()
+        };
+        let ore = match unifier.ore_support(loader, input.minecraft) {
+            Some(OreSupport::Config) if config.ores => OreUnification::On,
+            Some(OreSupport::Config) => OreUnification::Off,
+            Some(OreSupport::Never) | None => OreUnification::Unsupported,
+        };
+        let solution = UnifierSolution::Installed {
+            unifier: refer(unifier),
+            item: module.item.to_owned(),
+            version: module.version.map(str::to_owned),
+            config_dir: unifier.config_dir.clone(),
+            config_file: config.file.clone(),
+            ore,
+        };
+        return (solution, config);
+    }
+    let suggested = data.unifiers.iter().find_map(|unifier| {
+        let ore = match unifier.ore_support(loader, input.minecraft)? {
+            OreSupport::Never => OreUnification::Unsupported,
+            OreSupport::Config => OreUnification::Off,
+        };
+        Some(UnifierSolution::Suggested {
+            unifier: refer(unifier),
+            ore,
+        })
+    });
+    (
+        suggested.unwrap_or(UnifierSolution::None),
+        UnifierConfig::default(),
+    )
+}
+
+/// O item de um mod para um material e um tipo.
+#[derive(Debug, Clone)]
+struct ItemClaim {
+    /// Posição do jar; `None` para o próprio jogo.
+    owner: Option<usize>,
+    id: String,
+    file: Option<String>,
+    /// O nome de que o tipo saiu, quando não foi de uma tag.
+    name: Option<String>,
+}
+
+impl ItemClaim {
+    /// Uma tag vale mais que um nome.
+    fn certain(&self) -> bool {
+        self.name.is_none()
+    }
+}
+
+/// A geração de minério de um mod para um material.
+#[derive(Debug, Clone)]
+struct OreClaim {
+    owner: Option<usize>,
+    block: String,
+    file: Option<String>,
+    source: Option<OreSource>,
+    confidence: MaterialConfidence,
+}
+
+/// Tudo o que se sabe de um material.
+#[derive(Debug, Default)]
+struct Claims {
+    /// Por tipo e espaço de nomes.
+    items: BTreeMap<MaterialKind, BTreeMap<String, ItemClaim>>,
+    /// Tags vistas, por tipo.
+    tags: BTreeMap<MaterialKind, BTreeSet<String>>,
+    /// Por espaço de nomes.
+    ores: BTreeMap<String, OreClaim>,
+}
+
+struct Collected<'a> {
+    input: &'a DuplicatesInput<'a>,
+    data: &'a Data,
+    legacy: bool,
+    /// O jar de cada espaço de nomes.
+    owners: HashMap<&'a str, usize>,
+    /// Material de cada bloco de minério, pelas tags do pack todo.
+    ore_blocks: HashMap<&'a str, usize>,
+    materials: BTreeMap<usize, Claims>,
+}
+
+impl<'a> Collected<'a> {
+    fn new(input: &'a DuplicatesInput<'a>, data: &'a Data, legacy: bool) -> Self {
+        let mut owners = HashMap::new();
+        let mut ore_blocks = HashMap::new();
+        for (position, module) in input.mods.iter().enumerate() {
+            let Some(materials) = module.materials else {
+                continue;
+            };
+            for namespace in &materials.namespaces {
+                owners.entry(namespace.as_str()).or_insert(position);
+            }
+            for tag in &materials.tags {
+                let Some((MaterialKind::Ore, material)) = known_tag(data, &tag.id) else {
+                    continue;
+                };
+                for item in &tag.items {
+                    ore_blocks.entry(item.as_str()).or_insert(material);
+                }
+            }
+        }
+        Self {
+            input,
+            data,
+            legacy,
+            owners,
+            ore_blocks,
+            materials: BTreeMap::new(),
+        }
+    }
+
+    /// Os itens do próprio jogo. O minério dele sempre aparece no mundo.
+    fn vanilla(&mut self) {
+        for (position, material) in self.data.materials.iter().enumerate() {
+            for kind in MaterialKind::ALL {
+                let Some(id) = material.vanilla_item(kind, self.input.minecraft) else {
+                    continue;
+                };
+                let claims = self.materials.entry(position).or_default();
+                claims.items.entry(kind).or_default().insert(
+                    MINECRAFT.to_owned(),
+                    ItemClaim {
+                        owner: None,
+                        id: id.to_owned(),
+                        file: None,
+                        name: None,
+                    },
+                );
+                if kind == MaterialKind::Ore {
+                    claims.ores.insert(
+                        MINECRAFT.to_owned(),
+                        OreClaim {
+                            owner: None,
+                            block: id.to_owned(),
+                            file: None,
+                            source: None,
+                            confidence: MaterialConfidence::Certain,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn materials_of(&self, position: usize) -> Option<&'a JarMaterials> {
+        self.input.mods.get(position)?.materials
+    }
+
+    /// O jar de quem é um espaço de nomes: o próprio jar que fala dele, se também o declara, ou o
+    /// primeiro que o declara. `None` para o que não é de nenhum mod do pack (tags citam itens
+    /// de mods opcionais).
+    fn owner(&self, namespace: &str, position: usize) -> Option<usize> {
+        if self
+            .materials_of(position)?
+            .namespaces
+            .iter()
+            .any(|n| n == namespace)
+        {
+            return Some(position);
+        }
+        self.owners.get(namespace).copied()
+    }
+
+    fn tags(&mut self, position: usize) {
+        let Some(materials) = self.materials_of(position) else {
+            return;
+        };
+        for tag in &materials.tags {
+            let Some((kind, material)) = known_tag(self.data, &tag.id) else {
+                continue;
+            };
+            for id in &tag.items {
+                let Some((namespace, _)) = id.split_once(':').filter(|(ns, _)| *ns != MINECRAFT)
+                else {
+                    continue;
+                };
+                let Some(owner) = self.owner(namespace, position) else {
+                    continue;
+                };
+                let claims = self.materials.entry(material).or_default();
+                claims.tags.entry(kind).or_default().insert(tag.id.clone());
+                claims
+                    .items
+                    .entry(kind)
+                    .or_default()
+                    .entry(namespace.to_owned())
+                    .or_insert_with(|| ItemClaim {
+                        owner: Some(owner),
+                        id: id.clone(),
+                        file: Some(tag.file.clone()),
+                        name: None,
+                    });
+            }
+        }
+    }
+
+    /// Pelos nomes, só o que as tags do pack não disseram.
+    fn names(&mut self, position: usize) {
+        let Some(materials) = self.materials_of(position) else {
+            return;
+        };
+        for item in &materials.names {
+            // Os modelos de um jar antigo têm nomes de textura, não de itens.
+            let is_legacy = item.source == NameSource::LegacyLang;
+            if is_legacy != self.legacy {
+                continue;
+            }
+            let named = if is_legacy {
+                naming::of_legacy_key(&item.text).map(|(part, named)| (part.to_owned(), named))
+            } else {
+                let (_, path) = item.text.split_once(':').unwrap_or(("", &item.text));
+                naming::of_item(path).map(|named| (path.to_owned(), named))
+            };
+            let Some((name, named)) = named else {
+                continue;
+            };
+            let Some(material) = self.data.find(&named.material) else {
+                continue;
+            };
+            self.materials
+                .entry(material)
+                .or_default()
+                .items
+                .entry(named.kind)
+                .or_default()
+                .entry(item.namespace.clone())
+                .or_insert_with(|| ItemClaim {
+                    owner: Some(position),
+                    id: item.text.clone(),
+                    file: Some(item.file.clone()),
+                    name: Some(name),
+                });
+        }
+    }
+
+    fn ores(&mut self, position: usize) {
+        let Some(materials) = self.materials_of(position) else {
+            return;
+        };
+        for ore in &materials.ores {
+            let confidence = self.ore_confidence(ore);
+            for block in &ore.blocks {
+                let Some((namespace, path)) = block
+                    .split_once(':')
+                    .filter(|(namespace, _)| *namespace != MINECRAFT)
+                else {
+                    continue;
+                };
+                let (Some(owner), Some(material)) = (
+                    self.owner(namespace, position),
+                    self.ore_material(ore, block, path),
+                ) else {
+                    continue;
+                };
+                let claim = OreClaim {
+                    owner: Some(owner),
+                    block: block.clone(),
+                    file: Some(ore.file.clone()),
+                    source: Some(ore.source),
+                    confidence,
+                };
+                let ores = &mut self.materials.entry(material).or_default().ores;
+                let known = ores
+                    .entry(namespace.to_owned())
+                    .or_insert_with(|| claim.clone());
+                if known.confidence < confidence {
+                    *known = claim;
+                }
+            }
+        }
+    }
+
+    /// O material de um bloco gerado: pelas tags de minério do pack e, na falta, pelo nome. Na
+    /// `CoFH`, o nome está no tipo do bloco (`thermalfoundation:ore/tin`) ou no da geração.
+    fn ore_material(&self, ore: &OreFeature, block: &str, path: &str) -> Option<usize> {
+        match ore.source {
+            OreSource::ConfiguredFeature => self.ore_blocks.get(block).copied().or_else(|| {
+                let named = naming::of_item(path)?;
+                (named.kind == MaterialKind::Ore).then(|| self.data.find(&named.material))?
+            }),
+            OreSource::Cofh => match path.split_once('/') {
+                Some(("ore", kind)) => self.data.find(kind),
+                Some(_) => None,
+                None => self.data.find(&ore.id),
+            },
+        }
+    }
+
+    /// Certo com um `biome_modifier` que o loader do pack lê. A pasta é `forge/` no Forge e no
+    /// NeoForge 1.20.1, e `neoforge/` no NeoForge a partir da 1.20.2.
+    fn ore_confidence(&self, ore: &OreFeature) -> MaterialConfidence {
+        let folder = match self.input.loader {
+            Loader::Fabric | Loader::Quilt => return MaterialConfidence::Probable,
+            Loader::NeoForge
+                if !release_cmp(self.input.minecraft, "1.20.1").is_some_and(Ordering::is_le) =>
+            {
+                "/neoforge/biome_modifier/"
+            }
+            Loader::Forge | Loader::NeoForge => "/forge/biome_modifier/",
+        };
+        if ore.biome_modifiers.iter().any(|file| file.contains(folder)) {
+            MaterialConfidence::Certain
+        } else {
+            MaterialConfidence::Probable
+        }
+    }
+
+    fn repeated(
+        &self,
+        material: usize,
+        claims: &Claims,
+        solution: &UnifierSolution,
+        config: &UnifierConfig,
+    ) -> Option<RepeatedMaterial> {
+        let info = self.data.materials.get(material)?;
+        let kinds: Vec<MaterialKind> = claims
+            .items
+            .iter()
+            .filter(|(_, mods)| mods.len() >= 2)
+            .map(|(kind, _)| *kind)
+            .collect();
+        if kinds.is_empty() && claims.ores.len() < 2 {
+            return None;
+        }
+        let kind = kinds.first().copied().unwrap_or(MaterialKind::Ore);
+        let nothing = BTreeMap::new();
+        let main = claims.items.get(&kind).unwrap_or(&nothing);
+
+        let namespaces: BTreeSet<&String> = kinds
+            .iter()
+            .filter_map(|kind| claims.items.get(kind))
+            .flat_map(BTreeMap::keys)
+            .chain(claims.ores.keys())
+            .collect();
+        let mut mods: Vec<MaterialMod> = namespaces
+            .into_iter()
+            .filter_map(|namespace| self.material_mod(namespace, &kinds, claims))
+            .collect();
+        mods.sort_by_cached_key(|m| {
+            (
+                m.ore.is_none(),
+                m.namespace == MINECRAFT,
+                m.name.to_lowercase(),
+            )
+        });
+
+        let tagged = main.values().filter(|claim| claim.certain()).count();
+        // O jogo não é um jar.
+        let jars = |only_tagged: bool| {
+            let owners = main
+                .values()
+                .filter(|claim| claim.certain() || !only_tagged)
+                .filter_map(|claim| claim.owner);
+            count(owners.count())
+        };
+        let tags = claims.tags.get(&kind);
+        let named = main.values().find_map(|claim| claim.name.clone());
+        let evidence = match (tags, named) {
+            // Uma tag só diz que se repete se dois mods estão nela (o jogo conta como um).
+            (Some(tags), _) if tagged >= 2 => MaterialEvidence::Tag {
+                tags: tags.iter().cloned().collect(),
+                mods: jars(true),
+            },
+            (_, Some(name)) if main.len() >= 2 => MaterialEvidence::Name {
+                name,
+                mods: jars(false),
+            },
+            _ => MaterialEvidence::Ore,
+        };
+        let confidence = match evidence {
+            _ if self.legacy => MaterialConfidence::Probable,
+            MaterialEvidence::Tag { .. } => MaterialConfidence::Certain,
+            MaterialEvidence::Name { .. } => MaterialConfidence::Probable,
+            MaterialEvidence::Ore => {
+                let certain = |ore: &&OreClaim| ore.confidence == MaterialConfidence::Certain;
+                if claims.ores.values().filter(certain).count() >= 2 {
+                    MaterialConfidence::Certain
+                } else {
+                    MaterialConfidence::Probable
+                }
+            }
+        };
+
+        let covers = |kind: MaterialKind| {
+            let tags = claims.tags.get(&kind);
+            // Até a 1.12.2 o UniDict trabalha pelo dicionário de minérios, que o jar não traz.
+            self.legacy || tags.into_iter().flatten().any(|tag| config.covers(tag))
+        };
+        let (unified, ore_unified) = match solution {
+            UnifierSolution::Installed { ore, .. } => (
+                covers(kind),
+                *ore == OreUnification::On && covers(MaterialKind::Ore),
+            ),
+            UnifierSolution::Suggested { .. } | UnifierSolution::None => (false, false),
+        };
+        let ore_mods = claims.ores.len();
+        Some(RepeatedMaterial {
+            id: info.id.clone(),
+            name: info.name.clone(),
+            kind,
+            item_mods: count(main.len()),
+            ore_mods: count(ore_mods),
+            mods,
+            evidence,
+            ore_folder: claims
+                .ores
+                .values()
+                .find_map(|ore| ore.source)
+                .map(|source| {
+                    match source {
+                        OreSource::ConfiguredFeature => "worldgen/configured_feature",
+                        OreSource::Cofh => "world",
+                    }
+                    .to_owned()
+                }),
+            confidence,
+            unified,
+            ore_repeated: ore_mods >= 2 && !ore_unified,
+        })
+    }
+
+    /// Um mod da lista, com o ID do primeiro tipo repetido que ele tem (ou o do minério).
+    fn material_mod(
+        &self,
+        namespace: &str,
+        kinds: &[MaterialKind],
+        claims: &Claims,
+    ) -> Option<MaterialMod> {
+        let ore = claims.ores.get(namespace);
+        let item = kinds
+            .iter()
+            .find_map(|kind| claims.items.get(kind)?.get(namespace));
+        let (owner, item_id, file) = match (item, ore) {
+            (Some(item), _) => (item.owner, &item.id, &item.file),
+            (None, Some(ore)) => (ore.owner, &ore.block, &ore.file),
+            (None, None) => return None,
+        };
+        let module = owner.and_then(|position| self.input.mods.get(position));
+        Some(MaterialMod {
+            namespace: namespace.to_owned(),
+            name: module.map_or("Minecraft", |module| module.name).to_owned(),
+            item: module.map(|module| module.item.to_owned()),
+            item_id: item_id.clone(),
+            file: file.clone(),
+            ore: ore.map(|ore| ore.confidence),
+            ore_file: ore.and_then(|ore| ore.file.clone()),
+        })
+    }
+}
+
+/// O tipo e o material de uma tag, se está na lista.
+fn known_tag(data: &Data, id: &str) -> Option<(MaterialKind, usize)> {
+    let named = naming::of_tag(id)?;
+    Some((named.kind, data.find(&named.material)?))
+}

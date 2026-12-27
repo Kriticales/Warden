@@ -1,0 +1,65 @@
+# Mods de unificação por versão do Minecraft e loader (T32, ADR-0046).
+#
+# id              nome curto, também o leitor da configuração em `duplicates/config.rs`
+# mod_ids         IDs com que o mod aparece dentro do jar (sem diferenciar maiúsculas)
+# modrinth        ID do projeto no Modrinth
+# curseforge      ID do projeto na CurseForge
+# config_dir      pasta da configuração, dentro do pack
+# outdated_since  ano da última atualização, quando o mod está parado
+# [[unifier.build]]  versões com arquivo publicado para o loader (conferidas em 2026-12-27)
+#   ore           "never": não mexe na geração de minério; "config": pode desligar os minérios
+#                 repetidos por uma opção da configuração
+#
+# Sem uma entrada para a versão e o loader do pack, o Warden diz que não há unificador.
+
+[[unifier]]
+id = "almostunified"
+name = "AlmostUnified"
+mod_ids = ["almostunified"]
+modrinth = "sdaSaQEz"
+curseforge = 633823
+config_dir = "config/almostunified"
+
+[[unifier.build]]
+loader = "forge"
+minecraft = ["1.18.2", "1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4", "1.20.1"]
+ore = "never"
+
+[[unifier.build]]
+loader = "neoforge"
+minecraft = ["1.20.1"]
+ore = "never"
+
+[[unifier.build]]
+loader = "neoforge"
+minecraft = ["1.21.1"]
+ore = "config"
+
+[[unifier.build]]
+loader = "fabric"
+minecraft = ["1.18.2", "1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4", "1.20.1", "1.21.1"]
+ore = "never"
+
+[[unifier]]
+id = "unidict"
+name = "UniDict"
+mod_ids = ["unidict"]
+modrinth = "deXLECwV"
+curseforge = 244258
+config_dir = "config/unidict"
+outdated_since = 2021
+
+[[unifier.build]]
+loader = "forge"
+minecraft = ["1.7.10", "1.12.2"]
+ore = "never"
+
+# Geradores de material: criam os itens que faltam, mas não juntam os repetidos.
+
+[[generator]]
+name = "JAOPCA"
+mod_ids = ["jaopca"]
+
+[[generator]]
+name = "Emendatus Enigmatica"
+mod_ids = ["emendatusenigmatica"]

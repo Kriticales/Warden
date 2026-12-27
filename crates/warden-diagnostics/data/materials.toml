@@ -1,0 +1,401 @@
+# Materiais que o Warden reconhece nos itens repetidos entre mods (T32, ADR-0046).
+#
+# id       nome usado nas tags (`forge:ingots/<id>`)
+# name     nome na interface
+# aliases  outras grafias do mesmo material
+# vanilla  itens do próprio Minecraft, por tipo: [ID, primeira versão]; sem versão, desde a 1.7.10
+#
+# Fora da lista de propósito: redstone e pedra luminosa (o pó é o do jogo, e os mods o reusam).
+# Os tipos (lingote, minério, minério bruto, pó, placa, pepita, bloco) estão em
+# `warden_jarmeta::materials::MaterialKind`.
+
+# Metais do jogo
+
+[[material]]
+id = "copper"
+name = "Cobre"
+vanilla = { ore = ["minecraft:copper_ore", "1.17"], ingot = ["minecraft:copper_ingot", "1.17"], raw = ["minecraft:raw_copper", "1.17"], block = ["minecraft:copper_block", "1.17"], nugget = ["minecraft:copper_nugget", "1.21.9"] }
+
+[[material]]
+id = "iron"
+name = "Ferro"
+vanilla = { ore = ["minecraft:iron_ore"], ingot = ["minecraft:iron_ingot"], raw = ["minecraft:raw_iron", "1.17"], block = ["minecraft:iron_block"], nugget = ["minecraft:iron_nugget", "1.11.1"] }
+
+[[material]]
+id = "gold"
+name = "Ouro"
+vanilla = { ore = ["minecraft:gold_ore"], ingot = ["minecraft:gold_ingot"], raw = ["minecraft:raw_gold", "1.17"], block = ["minecraft:gold_block"], nugget = ["minecraft:gold_nugget"] }
+
+[[material]]
+id = "netherite"
+name = "Netherita"
+vanilla = { ingot = ["minecraft:netherite_ingot", "1.16"], block = ["minecraft:netherite_block", "1.16"] }
+
+# Metais dos mods
+
+[[material]]
+id = "tin"
+name = "Estanho"
+
+[[material]]
+id = "lead"
+name = "Chumbo"
+
+[[material]]
+id = "silver"
+name = "Prata"
+
+[[material]]
+id = "nickel"
+name = "Níquel"
+
+[[material]]
+id = "aluminum"
+name = "Alumínio"
+aliases = ["aluminium"]
+
+[[material]]
+id = "zinc"
+name = "Zinco"
+
+[[material]]
+id = "osmium"
+name = "Ósmio"
+
+[[material]]
+id = "uranium"
+name = "Urânio"
+
+[[material]]
+id = "platinum"
+name = "Platina"
+
+[[material]]
+id = "iridium"
+name = "Irídio"
+
+[[material]]
+id = "titanium"
+name = "Titânio"
+
+[[material]]
+id = "tungsten"
+name = "Tungstênio"
+aliases = ["wolfram"]
+
+[[material]]
+id = "chromium"
+name = "Cromo"
+aliases = ["chrome"]
+
+[[material]]
+id = "manganese"
+name = "Manganês"
+
+[[material]]
+id = "magnesium"
+name = "Magnésio"
+
+[[material]]
+id = "cobalt"
+name = "Cobalto"
+
+[[material]]
+id = "ardite"
+name = "Ardita"
+
+[[material]]
+id = "antimony"
+name = "Antimônio"
+
+[[material]]
+id = "bismuth"
+name = "Bismuto"
+
+[[material]]
+id = "beryllium"
+name = "Berílio"
+
+[[material]]
+id = "boron"
+name = "Boro"
+
+[[material]]
+id = "cadmium"
+name = "Cádmio"
+
+[[material]]
+id = "lithium"
+name = "Lítio"
+
+[[material]]
+id = "thorium"
+name = "Tório"
+
+[[material]]
+id = "plutonium"
+name = "Plutônio"
+
+[[material]]
+id = "palladium"
+name = "Paládio"
+
+[[material]]
+id = "neodymium"
+name = "Neodímio"
+
+[[material]]
+id = "yttrium"
+name = "Ítrio"
+
+[[material]]
+id = "zirconium"
+name = "Zircônio"
+
+[[material]]
+id = "vanadium"
+name = "Vanádio"
+
+[[material]]
+id = "sodium"
+name = "Sódio"
+
+[[material]]
+id = "silicon"
+name = "Silício"
+
+# Ligas
+
+[[material]]
+id = "bronze"
+name = "Bronze"
+
+[[material]]
+id = "steel"
+name = "Aço"
+
+[[material]]
+id = "electrum"
+name = "Electrum"
+
+[[material]]
+id = "invar"
+name = "Invar"
+
+[[material]]
+id = "constantan"
+name = "Constantan"
+
+[[material]]
+id = "brass"
+name = "Latão"
+
+[[material]]
+id = "cupronickel"
+name = "Cuproníquel"
+
+[[material]]
+id = "stainless_steel"
+name = "Aço inoxidável"
+
+[[material]]
+id = "tungstensteel"
+name = "Aço-tungstênio"
+aliases = ["tungsten_steel"]
+
+[[material]]
+id = "rose_gold"
+name = "Ouro rosa"
+
+[[material]]
+id = "signalum"
+name = "Signalum"
+
+[[material]]
+id = "lumium"
+name = "Lumium"
+
+[[material]]
+id = "enderium"
+name = "Enderium"
+
+[[material]]
+id = "refined_obsidian"
+name = "Obsidiana refinada"
+
+[[material]]
+id = "refined_glowstone"
+name = "Pedra luminosa refinada"
+
+[[material]]
+id = "soldering_alloy"
+name = "Liga de solda"
+
+[[material]]
+id = "battery_alloy"
+name = "Liga de bateria"
+
+[[material]]
+id = "kanthal"
+name = "Kanthal"
+
+[[material]]
+id = "nichrome"
+name = "Nicromo"
+
+[[material]]
+id = "graphite"
+name = "Grafite"
+
+# Metais de fantasia
+
+[[material]]
+id = "mythril"
+name = "Mithril"
+aliases = ["mithril"]
+
+[[material]]
+id = "adamantite"
+name = "Adamantita"
+aliases = ["adamantium"]
+
+[[material]]
+id = "orichalcum"
+name = "Oricalco"
+
+[[material]]
+id = "tungsten_carbide"
+name = "Carboneto de tungstênio"
+
+[[material]]
+id = "manasteel"
+name = "Aço-mana"
+
+[[material]]
+id = "starmetal"
+name = "Metal estelar"
+
+# Gemas e minerais
+
+[[material]]
+id = "coal"
+name = "Carvão"
+vanilla = { ore = ["minecraft:coal_ore"], block = ["minecraft:coal_block"] }
+
+[[material]]
+id = "charcoal"
+name = "Carvão vegetal"
+
+[[material]]
+id = "coal_coke"
+name = "Coque de carvão"
+aliases = ["coke"]
+
+[[material]]
+id = "lignite"
+name = "Linhito"
+aliases = ["lignite_coal"]
+
+[[material]]
+id = "diamond"
+name = "Diamante"
+vanilla = { ore = ["minecraft:diamond_ore"], block = ["minecraft:diamond_block"] }
+
+[[material]]
+id = "emerald"
+name = "Esmeralda"
+vanilla = { ore = ["minecraft:emerald_ore"], block = ["minecraft:emerald_block"] }
+
+[[material]]
+id = "lapis"
+name = "Lápis-lazúli"
+aliases = ["lapis_lazuli"]
+vanilla = { ore = ["minecraft:lapis_ore"], block = ["minecraft:lapis_block"] }
+
+[[material]]
+id = "quartz"
+name = "Quartzo"
+aliases = ["nether_quartz"]
+vanilla = { ore = ["minecraft:nether_quartz_ore"], block = ["minecraft:quartz_block"] }
+
+[[material]]
+id = "amethyst"
+name = "Ametista"
+
+[[material]]
+id = "ruby"
+name = "Rubi"
+
+[[material]]
+id = "sapphire"
+name = "Safira"
+
+[[material]]
+id = "peridot"
+name = "Peridoto"
+
+[[material]]
+id = "topaz"
+name = "Topázio"
+
+[[material]]
+id = "fluorite"
+name = "Fluorita"
+
+[[material]]
+id = "apatite"
+name = "Apatita"
+
+[[material]]
+id = "cinnabar"
+name = "Cinábrio"
+
+[[material]]
+id = "bauxite"
+name = "Bauxita"
+
+[[material]]
+id = "galena"
+name = "Galena"
+
+[[material]]
+id = "pyrite"
+name = "Pirita"
+
+[[material]]
+id = "sphalerite"
+name = "Esfalerita"
+
+[[material]]
+id = "monazite"
+name = "Monazita"
+
+[[material]]
+id = "sulfur"
+name = "Enxofre"
+aliases = ["sulphur"]
+
+[[material]]
+id = "saltpeter"
+name = "Salitre"
+aliases = ["niter"]
+
+[[material]]
+id = "salt"
+name = "Sal"
+
+[[material]]
+id = "carbon"
+name = "Carbono"
+
+[[material]]
+id = "obsidian"
+name = "Obsidiana"
+
+[[material]]
+id = "ender_pearl"
+name = "Pérola do End"
+
+[[material]]
+id = "wood"
+name = "Madeira"

@@ -1,0 +1,541 @@
+//! W-09: a análise dos itens repetidos com a leitura de jars reais (CA-T32-01 a 03).
+//!
+//! As leituras vêm do corpus da `warden-jarmeta` (`tests/corpus-materials/`, origem anotada em
+//! `corpus.json` e `FIXTURES.md`): são o que o leitor tira de cada jar, conferido contra o jar
+//! real pelo teste de rede de lá.
+
+// Auxiliares de teste fora de funções #[test]: falhar com mensagem é o comportamento certo.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+
+use warden_diagnostics::duplicates::{
+    DuplicatesInput, DuplicatesReport, MaterialConfidence, MaterialEvidence, OreUnification,
+    PackMod, RepeatedMaterial, UnifierSolution, analyze,
+};
+use warden_jarmeta::Loader;
+use warden_jarmeta::materials::{
+    ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, MaterialKind, NameSource, OreFeature,
+    OreSource,
+};
+
+fn reading(name: &str) -> JarMaterials {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../warden-jarmeta/tests/corpus-materials/leituras")
+        .join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// `(nome mostrado, leitura)` de cada mod.
+type Mods = Vec<(&'static str, JarMaterials)>;
+
+fn real(mods: &[(&'static str, &str)]) -> Mods {
+    mods.iter()
+        .map(|(name, file)| (*name, reading(file)))
+        .collect()
+}
+
+fn run_with(minecraft: &str, loader: Loader, mods: &Mods, roots: &[PathBuf]) -> DuplicatesReport {
+    let items: Vec<String> = mods
+        .iter()
+        .map(|(name, _)| format!("mods/{name}"))
+        .collect();
+    let mods: Vec<PackMod<'_>> = mods
+        .iter()
+        .zip(&items)
+        .map(|((name, materials), item)| PackMod {
+            item,
+            name,
+            version: Some("1.0"),
+            project_id: None,
+            materials: Some(materials),
+        })
+        .collect();
+    analyze(&DuplicatesInput {
+        minecraft,
+        loader,
+        mods: &mods,
+        config_roots: roots,
+    })
+    .expect("dados válidos")
+}
+
+fn run(minecraft: &str, loader: Loader, mods: &Mods) -> DuplicatesReport {
+    run_with(minecraft, loader, mods, &[])
+}
+
+fn material<'r>(report: &'r DuplicatesReport, id: &str) -> &'r RepeatedMaterial {
+    let found = report.materials.iter().find(|m| m.id == id);
+    found.unwrap_or_else(|| {
+        let ids: Vec<&str> = report.materials.iter().map(|m| m.id.as_str()).collect();
+        panic!("{id} não está em {ids:?}")
+    })
+}
+
+/// `mod: id (minério)` de cada linha.
+fn lines(material: &RepeatedMaterial) -> Vec<String> {
+    material
+        .mods
+        .iter()
+        .map(|m| {
+            let ore = match m.ore {
+                Some(MaterialConfidence::Certain) => "gera minério",
+                Some(MaterialConfidence::Probable) => "provavelmente gera minério",
+                None => "só item",
+            };
+            format!("{}: {} ({ore})", m.name, m.item_id)
+        })
+        .collect()
+}
+
+const MEKANISM_120: (&str, &str) = ("Mekanism", "forge-1.20.1-mekanism");
+const THERMAL_120: (&str, &str) = ("Thermal Foundation", "forge-1.20.1-thermal-foundation");
+const IE_120: (&str, &str) = (
+    "Immersive Engineering",
+    "forge-1.20.1-immersive-engineering",
+);
+const AU_120: (&str, &str) = ("AlmostUnified", "forge-1.20.1-almostunified");
+const MEKANISM_121: (&str, &str) = ("Mekanism", "neoforge-1.21.1-mekanism");
+const IE_121: (&str, &str) = (
+    "Immersive Engineering",
+    "neoforge-1.21.1-immersive-engineering",
+);
+const AU_121: (&str, &str) = ("AlmostUnified", "neoforge-1.21.1-almostunified");
+const TECH_REBORN: (&str, &str) = ("Tech Reborn", "fabric-1.20.1-techreborn");
+const MODERN: (&str, &str) = (
+    "Modern Industrialization",
+    "fabric-1.20.1-modern-industrialization",
+);
+const MEKANISM_112: (&str, &str) = ("Mekanism", "forge-1.12.2-mekanism");
+const THERMAL_112: (&str, &str) = ("Thermal Foundation", "forge-1.12.2-thermal-foundation");
+
+#[test]
+fn ca_t32_01_estanho_repetido_no_forge_1_20_1() {
+    let report = run(
+        "1.20.1",
+        Loader::Forge,
+        &real(&[MEKANISM_120, THERMAL_120, IE_120]),
+    );
+    let tin = material(&report, "tin");
+    assert_eq!(tin.name, "Estanho");
+    assert_eq!(tin.kind, MaterialKind::Ingot);
+    assert_eq!(
+        lines(tin),
+        [
+            "Mekanism: mekanism:ingot_tin (gera minério)",
+            "Thermal Foundation: thermal:tin_ingot (gera minério)",
+        ]
+    );
+    assert_eq!((tin.item_mods, tin.ore_mods), (2, 2));
+    assert_eq!(tin.confidence, MaterialConfidence::Certain);
+    assert_eq!(
+        tin.evidence,
+        MaterialEvidence::Tag {
+            tags: vec!["forge:ingots/tin".to_owned()],
+            mods: 2
+        }
+    );
+    assert_eq!(
+        tin.ore_folder.as_deref(),
+        Some("worldgen/configured_feature")
+    );
+    let ore_file = tin.mods[0].ore_file.as_deref();
+    assert!(
+        ore_file.is_some_and(|f| f.starts_with("data/mekanism/worldgen/configured_feature/")),
+        "{ore_file:?}"
+    );
+    assert!(tin.ore_repeated && !tin.unified);
+    assert!(!report.approximate);
+    // O minério em dobro vem antes do que só repete o item.
+    let first_item_only = report.materials.iter().position(|m| m.ore_mods < 2);
+    let last_ore = report.materials.iter().rposition(|m| m.ore_mods >= 2);
+    assert!(
+        last_ore < first_item_only,
+        "{last_ore:?} {first_item_only:?}"
+    );
+}
+
+/// O Minecraft conta como um mod: o cobre do jogo mais o de um mod já é repetição.
+#[test]
+fn ca_t32_01_o_minecraft_conta_como_um_mod() {
+    let mods: Mods = vec![(
+        "Cobre a mais",
+        tagged("extra", "forge:ingots/copper", "copper_ingot"),
+    )];
+    let report = run("1.20.1", Loader::Forge, &mods);
+    let copper = material(&report, "copper");
+    assert_eq!(
+        lines(copper),
+        [
+            "Minecraft: minecraft:copper_ingot (gera minério)",
+            "Cobre a mais: extra:copper_ingot (só item)",
+        ]
+    );
+    assert_eq!(copper.mods[0].item, None);
+    // Antes da 1.17 o jogo não tinha cobre.
+    assert_eq!(run("1.16.5", Loader::Forge, &mods).materials, []);
+}
+
+#[test]
+fn ca_t32_01_estanho_no_neoforge_1_21_1() {
+    let alone = run("1.21.1", Loader::NeoForge, &real(&[MEKANISM_121]));
+    assert!(alone.materials.iter().all(|m| m.id != "tin"));
+
+    // O Immersive Engineering não tem estanho; o chumbo é dos dois.
+    let mut mods = real(&[MEKANISM_121, IE_121]);
+    mods.push(("Outro mod", tagged("other", "c:ingots/tin", "tin_ingot")));
+    let report = run("1.21.1", Loader::NeoForge, &mods);
+    assert_eq!(
+        lines(material(&report, "tin")),
+        [
+            "Mekanism: mekanism:ingot_tin (gera minério)",
+            "Outro mod: other:tin_ingot (só item)",
+        ]
+    );
+    let lead = material(&report, "lead");
+    assert_eq!(
+        lines(lead),
+        [
+            "Immersive Engineering: immersiveengineering:ingot_lead (gera minério)",
+            "Mekanism: mekanism:ingot_lead (gera minério)",
+        ]
+    );
+    assert_eq!(
+        lead.evidence,
+        MaterialEvidence::Tag {
+            tags: vec!["c:ingots/lead".to_owned()],
+            mods: 2
+        }
+    );
+}
+
+#[test]
+fn ca_t32_01_no_fabric_o_minerio_e_provavel() {
+    let report = run("1.20.1", Loader::Fabric, &real(&[TECH_REBORN, MODERN]));
+    let tin = material(&report, "tin");
+    assert_eq!(
+        lines(tin),
+        [
+            "Modern Industrialization: modern_industrialization:tin_ingot (provavelmente gera minério)",
+            "Tech Reborn: techreborn:tin_ingot (provavelmente gera minério)",
+        ]
+    );
+    assert_eq!(tin.confidence, MaterialConfidence::Certain);
+}
+
+#[test]
+fn ca_t32_01_na_1_12_2_tudo_e_provavel() {
+    let report = run("1.12.2", Loader::Forge, &real(&[MEKANISM_112, THERMAL_112]));
+    assert!(report.approximate);
+    let tin = material(&report, "tin");
+    assert_eq!(
+        lines(tin),
+        [
+            "Thermal Foundation: item.thermalfoundation.material.ingotTin (provavelmente gera minério)",
+            "Mekanism: item.tinIngot (só item)",
+        ]
+    );
+    assert_eq!(tin.confidence, MaterialConfidence::Probable);
+    assert!(
+        matches!(&tin.evidence, MaterialEvidence::Name { mods: 2, .. }),
+        "{:?}",
+        tin.evidence
+    );
+    assert_eq!(tin.ore_folder.as_deref(), Some("world"));
+}
+
+fn empty(namespace: &str) -> JarMaterials {
+    JarMaterials {
+        format: MATERIALS_FORMAT,
+        sha256: String::new(),
+        namespaces: vec![namespace.to_owned()],
+        tags: Vec::new(),
+        names: Vec::new(),
+        ores: Vec::new(),
+    }
+}
+
+fn tagged(namespace: &str, tag: &str, item: &str) -> JarMaterials {
+    let mut jar = empty(namespace);
+    jar.tags.push(ItemTag {
+        id: tag.to_owned(),
+        file: "tag.json".to_owned(),
+        items: vec![format!("{namespace}:{item}")],
+    });
+    jar
+}
+
+#[test]
+fn ca_t32_02_as_tres_convencoes_sao_o_mesmo_material() {
+    let mods: Mods = vec![
+        ("A", tagged("a", "forge:ingots/tin", "ingot_tin")),
+        ("B", tagged("b", "c:tin_ingots", "tin_ingot")),
+        ("C", tagged("c1", "c:ingots/tin", "tin")),
+    ];
+    let report = run("1.21.1", Loader::NeoForge, &mods);
+    let tin = material(&report, "tin");
+    assert_eq!(tin.item_mods, 3);
+    assert_eq!(
+        tin.evidence,
+        MaterialEvidence::Tag {
+            tags: vec![
+                "c:ingots/tin".to_owned(),
+                "c:tin_ingots".to_owned(),
+                "forge:ingots/tin".to_owned()
+            ],
+            mods: 3
+        }
+    );
+}
+
+#[test]
+fn sinonimos_e_itens_que_nao_sao_de_mais_ninguem() {
+    let mut mods: Mods = vec![
+        ("A", tagged("a", "c:ingots/aluminum", "aluminum_ingot")),
+        ("B", tagged("b", "c:ingots/aluminium", "aluminium_ingot")),
+    ];
+    // Uma tag que cita o item de um mod que não está no pack não cria um mod.
+    mods[0].1.tags.push(ItemTag {
+        id: "c:ingots/zinc".to_owned(),
+        file: "zinc.json".to_owned(),
+        items: vec!["a:zinc_ingot".to_owned(), "ausente:zinc".to_owned()],
+    });
+    // Nem um segundo item do mesmo mod.
+    mods[1].1.tags.push(ItemTag {
+        id: "c:ingots/tin".to_owned(),
+        file: "tin.json".to_owned(),
+        items: vec!["b:tin".to_owned(), "b:tin_2".to_owned()],
+    });
+    let report = run("1.21.1", Loader::NeoForge, &mods);
+    let ids: Vec<&str> = report.materials.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["aluminum"]);
+}
+
+#[test]
+fn pelo_nome_do_item_e_provavel() {
+    let mut named = empty("b");
+    named.names.push(ItemName {
+        namespace: "b".to_owned(),
+        text: "b:tin_ingot".to_owned(),
+        source: NameSource::Model,
+        file: "assets/b/models/item/tin_ingot.json".to_owned(),
+    });
+    let mods: Mods = vec![
+        ("A", tagged("a", "c:ingots/tin", "tin_ingot")),
+        ("B", named),
+    ];
+    let report = run("1.21.1", Loader::NeoForge, &mods);
+    let tin = material(&report, "tin");
+    assert_eq!(tin.confidence, MaterialConfidence::Probable);
+    assert_eq!(
+        tin.evidence,
+        MaterialEvidence::Name {
+            name: "tin_ingot".to_owned(),
+            mods: 2
+        }
+    );
+}
+
+/// Dois mods que só têm o minério em comum: o do outro loader não vale como certo.
+#[test]
+fn minerio_repetido_sem_item_repetido() {
+    let ore = |namespace: &str, folder: &str| {
+        let mut jar = empty(namespace);
+        jar.ores.push(OreFeature {
+            id: format!("{namespace}:ore_tin"),
+            namespace: namespace.to_owned(),
+            source: OreSource::ConfiguredFeature,
+            file: format!("data/{namespace}/worldgen/configured_feature/ore_tin.json"),
+            blocks: vec![format!("{namespace}:tin_ore")],
+            biome_modifiers: vec![format!("data/{namespace}/{folder}/biome_modifier/tin.json")],
+        });
+        jar
+    };
+    let mods: Mods = vec![("A", ore("a", "neoforge")), ("B", ore("b", "forge"))];
+    let report = run("1.21.1", Loader::NeoForge, &mods);
+    let tin = material(&report, "tin");
+    assert_eq!(tin.evidence, MaterialEvidence::Ore);
+    assert_eq!(
+        (tin.kind, tin.item_mods, tin.ore_mods),
+        (MaterialKind::Ore, 0, 2)
+    );
+    assert_eq!(
+        lines(tin),
+        [
+            "A: a:tin_ore (gera minério)",
+            "B: b:tin_ore (provavelmente gera minério)",
+        ]
+    );
+    // Na 1.20.1 o NeoForge ainda lê a pasta `forge`.
+    let report = run("1.20.1", Loader::NeoForge, &mods);
+    assert_eq!(
+        material(&report, "tin").mods[1].ore,
+        Some(MaterialConfidence::Certain)
+    );
+}
+
+#[test]
+fn ca_t32_03_a_solucao_de_cada_versao() {
+    let suggested = |minecraft: &str, loader| match run(minecraft, loader, &Vec::new()).solution {
+        UnifierSolution::Suggested { unifier, ore } => {
+            Some((unifier.name, unifier.outdated_since, ore))
+        }
+        UnifierSolution::None => None,
+        UnifierSolution::Installed { .. } => panic!("nada está no pack"),
+    };
+    let almost = |ore| Some(("AlmostUnified".to_owned(), None, ore));
+    let unidict = Some((
+        "UniDict".to_owned(),
+        Some(2021),
+        OreUnification::Unsupported,
+    ));
+    for (minecraft, loader, expected) in [
+        ("1.20.1", Loader::Forge, almost(OreUnification::Unsupported)),
+        (
+            "1.20.1",
+            Loader::NeoForge,
+            almost(OreUnification::Unsupported),
+        ),
+        ("1.21.1", Loader::NeoForge, almost(OreUnification::Off)),
+        (
+            "1.20.1",
+            Loader::Fabric,
+            almost(OreUnification::Unsupported),
+        ),
+        (
+            "1.21.1",
+            Loader::Fabric,
+            almost(OreUnification::Unsupported),
+        ),
+        ("1.12.2", Loader::Forge, unidict.clone()),
+        ("1.7.10", Loader::Forge, unidict),
+        ("1.16.5", Loader::Forge, None),
+        ("1.21.1", Loader::Forge, None),
+        ("26.3", Loader::NeoForge, None),
+    ] {
+        assert_eq!(
+            suggested(minecraft, loader),
+            expected,
+            "{minecraft} {loader:?}"
+        );
+    }
+}
+
+#[test]
+fn ca_t32_03_com_o_almostunified_no_pack() {
+    let report = run(
+        "1.20.1",
+        Loader::Forge,
+        &real(&[MEKANISM_120, THERMAL_120, AU_120]),
+    );
+    let UnifierSolution::Installed {
+        unifier, item, ore, ..
+    } = &report.solution
+    else {
+        panic!("{:?}", report.solution)
+    };
+    assert_eq!(
+        (unifier.id.as_str(), item.as_str()),
+        ("almostunified", "mods/AlmostUnified")
+    );
+    assert_eq!(*ore, OreUnification::Unsupported);
+    let tin = material(&report, "tin");
+    // As receitas usam um item só, mas os dois minérios continuam no mundo.
+    assert!(tin.unified && tin.ore_repeated);
+    assert!(report.repeated_ores() > 0);
+}
+
+#[test]
+fn ca_t32_03_a_configuracao_do_almostunified_na_1_21_1() {
+    let mods = real(&[MEKANISM_121, IE_121, AU_121]);
+    let root = tempfile::tempdir().expect("pasta");
+    let dir = root.path().join("config/almostunified");
+    std::fs::create_dir_all(dir.join("unification")).expect("pasta");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("grava");
+    write("startup.json", r#"{"world_gen_unification": false}"#);
+    write("placeholders.json", r#"{"material": ["lead", "uranium"]}"#);
+    write(
+        "unification/materials.json",
+        r#"{"tags": ["c:ingots/{material}", "c:ores/{material}"], "ignored_tags": ["c:ingots/uranium"]}"#,
+    );
+    let roots = [root.path().to_owned()];
+
+    let off = run_with("1.21.1", Loader::NeoForge, &mods, &roots);
+    let UnifierSolution::Installed {
+        ore, config_file, ..
+    } = &off.solution
+    else {
+        panic!("{:?}", off.solution)
+    };
+    assert_eq!(*ore, OreUnification::Off);
+    assert_eq!(
+        config_file.as_deref(),
+        Some("config/almostunified/unification/materials.json")
+    );
+    assert!(material(&off, "lead").unified && material(&off, "lead").ore_repeated);
+    assert!(!material(&off, "uranium").unified);
+
+    write("startup.json", r#"{"world_gen_unification": true}"#);
+    let on = run_with("1.21.1", Loader::NeoForge, &mods, &roots);
+    assert!(
+        matches!(&on.solution, UnifierSolution::Installed { ore, .. } if *ore == OreUnification::On)
+    );
+    assert!(!material(&on, "lead").ore_repeated);
+    assert_eq!(on.repeated_ores(), 0);
+}
+
+#[test]
+fn ca_t32_03_com_o_unidict_na_1_12_2() {
+    let report = run(
+        "1.12.2",
+        Loader::Forge,
+        &real(&[
+            MEKANISM_112,
+            THERMAL_112,
+            ("UniDict", "forge-1.12.2-unidict"),
+        ]),
+    );
+    assert!(
+        matches!(&report.solution, UnifierSolution::Installed { unifier, .. } if unifier.id == "unidict"),
+        "{:?}",
+        report.solution
+    );
+    assert!(material(&report, "tin").unified);
+}
+
+#[test]
+fn geradores_de_material_sao_anotados() {
+    let mods: Mods = vec![("JAOPCA", empty("jaopca"))];
+    let report = run("1.20.1", Loader::Forge, &mods);
+    let names: Vec<&str> = report.generators.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["JAOPCA"]);
+    assert_eq!(report.materials, []);
+}
+
+/// Logo depois de adicionar, o jar ainda não está no computador: vale o projeto.
+#[test]
+fn ca_t32_03_unificador_recem_adicionado() {
+    for project in ["sdaSaQEz", "633823"] {
+        let mods = [PackMod {
+            item: "mods/almostunified.pw.toml",
+            name: "AlmostUnified",
+            version: None,
+            project_id: Some(project),
+            materials: None,
+        }];
+        let report = analyze(&DuplicatesInput {
+            minecraft: "1.20.1",
+            loader: Loader::Forge,
+            mods: &mods,
+            config_roots: &[],
+        })
+        .expect("dados válidos");
+        assert_eq!(report.mods, 0);
+        assert!(
+            matches!(report.solution, UnifierSolution::Installed { .. }),
+            "{project}: {:?}",
+            report.solution
+        );
+    }
+}
