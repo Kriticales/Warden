@@ -21,7 +21,7 @@ pub(super) fn read<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> V
 fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<OreFeature> {
     let mut features: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
     for (id, file) in jar.data("worldgen/configured_feature") {
-        let blocks = jar.json(&file).map(|json| target_blocks(&json));
+        let blocks = jar.json(&file).map(|json| jar.keep(target_blocks(&json)));
         if let Some(blocks) = blocks.filter(|blocks| !blocks.is_empty()) {
             features.insert(id, (file, blocks));
         }
@@ -39,7 +39,7 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
                 }
             }
             Some(inline @ Value::Object(_)) => {
-                let blocks = target_blocks(inline);
+                let blocks = jar.keep(target_blocks(inline));
                 if !blocks.is_empty() {
                     features.entry(id.clone()).or_insert((file, blocks));
                     placed.insert(id.clone(), id);
@@ -59,7 +59,8 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
                 let Some(json) = jar.json(&file).filter(adds_features) else {
                     continue;
                 };
-                for id in placed_ids(jar, json.get("features"), &placed_tags) {
+                let ids = placed_ids(jar, json.get("features"), &placed_tags);
+                for id in jar.keep(ids) {
                     if let Some(feature) = placed.get(&id) {
                         linked
                             .entry(feature.clone())
@@ -161,7 +162,7 @@ fn cofh<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<OreFeatu
                 _ => false,
             };
             let generator = entry.get("generator").unwrap_or(entry);
-            let blocks = cofh_blocks(generator.get("block"));
+            let blocks = jar.keep(cofh_blocks(generator.get("block")));
             if off || blocks.is_empty() || resource_id(name).is_none() {
                 continue;
             }

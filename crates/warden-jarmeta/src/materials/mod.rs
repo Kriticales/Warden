@@ -23,8 +23,9 @@
 //! [`naming`] entende as convenções: de `forge:ingots/tin`, `c:tin_ingots`, `ingot_tin` ou
 //! `ingotTin` tira o tipo (lingote) e o material (`tin`).
 //!
-//! Entrada não confiável: além dos [`Limits`], há um teto para cada arquivo e para a soma do que
-//! é descompactado, e textos que não são um ID válido são ignorados.
+//! Entrada não confiável: além dos [`crate::Limits`], há um teto para cada arquivo, para a soma do
+//! que é descompactado e para o total de textos guardados de um jar com os embutidos, e textos que
+//! não são um ID válido são ignorados.
 
 mod cache;
 pub mod naming;

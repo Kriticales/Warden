@@ -380,3 +380,46 @@ fn a_segunda_leitura_do_pack_vem_do_cache() {
     assert_eq!(third.jars, first.jars);
     assert_eq!(cache.path_for("../fora"), None);
 }
+
+/// Muitas tags minúsculas que citam uma grande, e muitos `biome_modifier` que citam uma tag com
+/// todas as gerações: o zip é pequeno, mas cada citação repetiria a lista inteira.
+#[test]
+fn um_jar_pequeno_nao_vira_milhoes_de_itens() {
+    let list = |count: usize, prefix: &str| {
+        let ids: Vec<String> = (0..count).map(|n| format!(r#""a:{prefix}{n}""#)).collect();
+        tag(&ids.join(","))
+    };
+    let mut tags = JarBuilder::new().file("data/a/tags/items/all.json", list(20_000, "i"));
+    for n in 0..200 {
+        let name = format!("data/c/tags/items/m{n}_ingots.json");
+        tags = tags.file(&name, tag(r##""#a:all""##));
+    }
+    let bytes = tags.build();
+    assert!(bytes.len() < 200 * 1024, "{} bytes", bytes.len());
+    let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
+    let items: usize = found.tags.iter().map(|tag| tag.items.len()).sum();
+    assert!((1..=100_000).contains(&items), "{items} itens guardados");
+
+    let mut ores = JarBuilder::new().file(
+        "data/a/tags/worldgen/placed_feature/all.json",
+        list(600, "p"),
+    );
+    for n in 0..600 {
+        ores = ores
+            .file(
+                &format!("data/a/worldgen/configured_feature/f{n}.json"),
+                ore("a:tin_ore"),
+            )
+            .file(
+                &format!("data/a/worldgen/placed_feature/p{n}.json"),
+                placed(&format!("a:f{n}")),
+            )
+            .file(
+                &format!("data/a/forge/biome_modifier/b{n}.json"),
+                modifier("forge:add_features", r##""#a:all""##),
+            );
+    }
+    let found = read(ores);
+    let links: usize = found.ores.iter().map(|ore| ore.biome_modifiers.len()).sum();
+    assert!((1..=100_000).contains(&links), "{links} ligações guardadas");
+}

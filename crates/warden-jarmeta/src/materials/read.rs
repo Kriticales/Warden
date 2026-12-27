@@ -22,12 +22,16 @@ const MAX_TOTAL_BYTES: u64 = 96 * 1024 * 1024;
 /// Acima disto, um JSON só é lido se for válido: o modo tolerante é para arquivos pequenos
 /// escritos à mão.
 const MAX_LENIENT_BYTES: usize = 256 * 1024;
-/// Itens guardados por tag e nomes guardados por jar.
-const MAX_ITEMS: usize = 20_000;
+/// Textos guardados ou percorridos por jar, com os embutidos: itens de tags, nomes, blocos e
+/// ligações de minério. Sem um teto para a soma, muitas tags minúsculas que citam uma grande
+/// repetiriam a lista dela. Um mod com centenas de materiais tem poucos milhares.
+const MAX_VALUES: usize = 100_000;
 /// Voltas ao abrir tags que citam outras tags.
 const MAX_TAG_DEPTH: usize = 8;
 /// Maior ID ou chave guardada.
 const MAX_TEXT: usize = 256;
+/// Maior caminho dentro de um jar. O caminho é guardado com cada item.
+const MAX_PATH: usize = 512;
 
 /// Lê o que um jar já na memória declara sobre materiais. `sha256` é o hash dos bytes
 /// ([`crate::index::sha256_hex`]).
@@ -49,6 +53,7 @@ pub fn read_materials(
         limits,
         nested_budget: limits.max_total_nested_bytes,
         budget: MAX_TOTAL_BYTES,
+        values: MAX_VALUES,
         mods: BTreeMap::new(),
         assets: BTreeSet::new(),
         out: JarMaterials {
@@ -80,6 +85,7 @@ struct Walk<'l> {
     limits: &'l Limits,
     nested_budget: u64,
     budget: u64,
+    values: usize,
     mods: BTreeMap<String, Option<String>>,
     assets: BTreeSet<String>,
     out: JarMaterials,
@@ -98,9 +104,11 @@ impl Walk<'_> {
                 .file_names()
                 .flatten()
                 .map(|name| name.to_string())
+                .filter(|name| name.len() <= MAX_PATH)
                 .collect(),
             zip,
             budget: &mut self.budget,
+            values: &mut self.values,
         };
         self.assets.extend(
             jar.names
@@ -114,7 +122,8 @@ impl Walk<'_> {
         self.out.ores.extend(ores::read(&mut jar, prefix));
 
         for nested in &meta.nested {
-            let Some(nested_meta) = nested.metadata.as_deref() else {
+            let known = nested.metadata.as_deref();
+            let Some(nested_meta) = known.filter(|_| nested.path.len() <= MAX_PATH) else {
                 continue;
             };
             let max = self.limits.max_nested_jar_bytes.min(self.nested_budget);
@@ -140,6 +149,8 @@ pub(super) struct JarFiles<'a, R> {
     pub(super) names: BTreeSet<String>,
     zip: &'a mut ZipArchive<R>,
     budget: &'a mut u64,
+    /// Quantos textos ainda cabem ([`MAX_VALUES`]).
+    values: &'a mut usize,
 }
 
 impl<R: Read + Seek> JarFiles<'_, R> {
@@ -148,6 +159,20 @@ impl<R: Read + Seek> JarFiles<'_, R> {
         let bytes = read_entry(self.zip, name, max.min(*self.budget))?;
         *self.budget = self.budget.saturating_sub(len(&bytes));
         Some(text::decode(&bytes).text)
+    }
+
+    /// Conta um texto; `false` quando o teto do jar acabou.
+    fn take(&mut self) -> bool {
+        let left = self.values.checked_sub(1);
+        *self.values = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// Conta estes textos e fica com os que ainda cabem.
+    pub(super) fn keep<T>(&mut self, mut list: Vec<T>) -> Vec<T> {
+        list.truncate(*self.values);
+        *self.values -= list.len();
+        list
     }
 
     /// Um JSON de até [`MAX_DATA_BYTES`].
@@ -239,6 +264,9 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
     let mut read: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut out = Vec::new();
     for id in wanted {
+        if *jar.values == 0 {
+            break;
+        }
         let mut items = BTreeSet::new();
         let mut seen = BTreeSet::from([id.clone()]);
         let mut level = vec![id.clone()];
@@ -247,23 +275,25 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
             for tag in &level {
                 if !read.contains_key(tag) {
                     let paths = files.get(tag).cloned().unwrap_or_default();
-                    let values = paths
+                    let values: BTreeSet<String> = paths
                         .iter()
                         .flat_map(|path| tag_values(jar, path))
                         .collect();
-                    read.insert(tag.clone(), values);
+                    read.insert(tag.clone(), values.into_iter().collect());
                 }
                 for value in read.get(tag).into_iter().flatten() {
+                    if !jar.take() {
+                        break;
+                    }
                     match value.strip_prefix('#') {
                         Some(other) => {
                             if seen.insert(other.to_owned()) {
                                 next.push(other.to_owned());
                             }
                         }
-                        None if items.len() < MAX_ITEMS => {
+                        None => {
                             items.insert(value.clone());
                         }
-                        None => {}
                     }
                 }
             }
@@ -380,7 +410,8 @@ fn names<R: Read + Seek>(
             source: NameSource::LegacyLang,
             file: format!("{prefix}{file}"),
         });
-    modern.chain(legacy).take(MAX_ITEMS).collect()
+    let names = modern.chain(legacy).collect();
+    jar.keep(names)
 }
 
 /// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material. O
