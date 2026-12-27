@@ -433,6 +433,7 @@ mod tests {
                 "discovery",
                 "import",
                 "scripts",
+                "security",
             ]
         );
         for code in ErrorCode::all_internal() {
