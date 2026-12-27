@@ -42,6 +42,7 @@ const SCREENS: Readonly<Record<string, ScreenKey>> = {
   '/packs/$packId/adicionar': 'adicionar',
   '/packs/$packId/configs': 'configs',
   '/packs/$packId/problemas': 'problemas',
+  '/packs/$packId/problemas_/repetidos': 'problemas',
   '/packs/$packId/ia': 'sculk',
   '/packs/$packId/ia/$conversaId': 'sculk',
   '/packs/$packId/historico': 'historico',
