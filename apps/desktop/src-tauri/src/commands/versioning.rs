@@ -143,7 +143,8 @@ fn modrinth_refs(changes: &ChangeSet) -> Vec<(String, VersionRef)> {
         .collect()
 }
 
-/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
+/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache. Depois de uma
+/// falha de rede recente, nem tenta (ADR-0130).
 async fn modrinth_version_numbers(
     client: &ModrinthClient,
     ids: &[String],
@@ -151,12 +152,15 @@ async fn modrinth_version_numbers(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let versions = match client.versions(ids, None).await {
-        Ok(versions) => versions,
-        Err(_) => match client.cache() {
-            Some(cache) => cache.versions(ids, false).await.unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.versions(ids, None).await.ok()
+    };
+    let versions = match (answer, client.cache()) {
+        (Some(versions), _) => versions,
+        (None, Some(cache)) => cache.versions(ids, false).await.unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     versions
         .into_iter()
@@ -179,16 +183,19 @@ async fn worldgen_projects(client: &ModrinthClient, changes: &ChangeSet) -> Hash
     if ids.is_empty() {
         return HashSet::new();
     }
-    let projects = match client.projects(&ids, None).await {
-        Ok(projects) => projects,
-        Err(_) => match client.cache() {
-            Some(cache) => cache
-                .projects(&ids)
-                .await
-                .map(|found| found.into_iter().map(|cached| cached.value).collect())
-                .unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.projects(&ids, None).await.ok()
+    };
+    let projects = match (answer, client.cache()) {
+        (Some(projects), _) => projects,
+        (None, Some(cache)) => cache
+            .projects(&ids)
+            .await
+            .map(|found| found.into_iter().map(|cached| cached.value).collect())
+            .unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     projects
         .into_iter()
@@ -494,6 +501,8 @@ pub(crate) async fn save_core(
         modrinth_names(Some(&state.modrinth), &unsaved).await
     };
     let _lock = state.locks.write_for(pack_id, handle).await;
+    // De novo: a pasta pode ter mudado de lugar durante a consulta (ADR-0078, item 1).
+    let root = pack_root(state, pack_id)?;
     save_impl(&names, cli, &root, request, when, handle.token()).await
 }
 
@@ -841,7 +850,7 @@ mod tests {
     use tempfile::TempDir;
     use warden_core::CancellationToken;
     use warden_packwiz_cli::Packwiz;
-    use warden_versioning::{InitialPoint, SafetyReason};
+    use warden_versioning::{ChangeSource, InitialPoint, ItemCategory, ItemChange, SafetyReason};
 
     use super::*;
     use crate::commands::inventory::tests::{
@@ -1429,9 +1438,15 @@ mod tests {
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 let handle = state.operations.start(SAVE, Some(id), false);
-                let result =
-                    save_core(&state, &cli, id, &request("1.0.0", "", false), when(), &handle)
-                        .await;
+                let result = save_core(
+                    &state,
+                    &cli,
+                    id,
+                    &request("1.0.0", "", false),
+                    when(),
+                    &handle,
+                )
+                .await;
                 handle.finish(result)
             })
         };
@@ -1456,5 +1471,101 @@ mod tests {
         // O Modrinth respondeu vazio: o changelog fica com o nome do arquivo.
         let log = fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
         assert!(log.contains("mod-0-1.0.0.jar"), "{log}");
+    }
+
+    /// pb-64 (ADR-0078, item 1): a pasta do pack é pedida de novo com a trava de escrita. Se ela
+    /// mudar de lugar enquanto o Salvar versão espera o Modrinth, a versão é gravada na nova.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn salvar_usa_a_pasta_que_o_pack_tem_ao_gravar() {
+        const LIMIT: Duration = Duration::from_secs(10);
+        let Some(f) = fixture(1).await else {
+            return;
+        };
+        let Fixture {
+            _dir,
+            mut state,
+            cli,
+            id,
+            root,
+        } = f;
+        let (base, arrived, release) = modrinth_gate().await;
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        state.modrinth = warden_modrinth::ModrinthClient::with_base_url(http, &base, None).unwrap();
+        let state = Arc::new(state);
+
+        let save = {
+            let state = Arc::clone(&state);
+            tokio::spawn(async move {
+                let handle = state.operations.start(SAVE, Some(id), false);
+                let result = save_core(
+                    &state,
+                    &cli,
+                    id,
+                    &request("1.0.0", "", false),
+                    when(),
+                    &handle,
+                )
+                .await;
+                handle.finish(result)
+            })
+        };
+        tokio::time::timeout(LIMIT, arrived)
+            .await
+            .expect("o Salvar versão não consultou o Modrinth")
+            .unwrap();
+        // A pessoa move a pasta e a localiza de novo enquanto a consulta está no ar.
+        let moved = root.with_file_name("Pasta nova do pack");
+        fs::rename(&root, &moved).unwrap();
+        state.packs.relocate(id, moved.clone()).unwrap();
+        release.send(()).unwrap();
+
+        let saved = tokio::time::timeout(LIMIT, save)
+            .await
+            .expect("o Salvar versão não terminou")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.version, "1.0.0");
+        let repo = PackRepo::open(&moved).unwrap();
+        assert_eq!(repo.last_version().unwrap().unwrap().to_string(), "1.0.0");
+        assert!(!root.exists(), "nada volta a ser gravado na pasta antiga");
+    }
+
+    /// pb-65: depois de uma falha de rede, o Histórico não paga outra rodada de tentativas no
+    /// minuto seguinte, nem para os nomes das versões nem para os mods de geração de mundo.
+    #[tokio::test]
+    async fn sem_rede_o_historico_nao_repete_as_tentativas_ao_modrinth() {
+        // Uma porta sem ninguém ouvindo: a conexão é recusada.
+        let base = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/v2/", listener.local_addr().unwrap())
+        };
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let cache = warden_modrinth::MetadataCache::in_memory(None).unwrap();
+        let client =
+            warden_modrinth::ModrinthClient::with_base_url(http, &base, Some(cache)).unwrap();
+        let ids = vec!["VERS0000-1.0.0".to_owned()];
+        let changes = ChangeSet {
+            items: vec![ItemChange {
+                kind: ItemChangeKind::Added,
+                category: ItemCategory::Mod,
+                source: ChangeSource::Modrinth,
+                name: "Mod 0".to_owned(),
+                path: "mods/mod-0.pw.toml".to_owned(),
+                project_id: Some("PROJ0000".to_owned()),
+                side: "both".to_owned(),
+                old: None,
+                new: None,
+            }],
+            ..ChangeSet::default()
+        };
+
+        assert!(modrinth_version_numbers(&client, &ids).await.is_empty());
+        assert!(client.failed_recently(), "a primeira falha é anotada");
+        let asked = client.request_count();
+
+        assert!(modrinth_version_numbers(&client, &ids).await.is_empty());
+        assert!(worldgen_projects(&client, &changes).await.is_empty());
+
+        assert_eq!(client.request_count(), asked, "houve novo pedido à rede");
     }
 }

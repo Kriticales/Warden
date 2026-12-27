@@ -685,9 +685,7 @@ describe('Salvar versão (T16)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Salvar versão 1.5.0' }));
 
     const after = await screen.findByRole('dialog', { name: 'Salvar versão' });
-    expect(
-      await within(after).findByText('Não foi possível calcular o que mudou'),
-    ).toBeDefined();
+    expect(await within(after).findByText('Não foi possível calcular o que mudou')).toBeDefined();
     expect(within(after).getByLabelText(/^Notas/)).toHaveProperty('value', 'Mochilas novas');
 
     // "Tentar de novo" relê a prévia sem perder o que foi digitado.
