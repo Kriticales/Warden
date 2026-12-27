@@ -100,8 +100,9 @@ pub struct Candidate {
     /// SHA-256 do `pack.toml` salvo e do publicado (a exportação pode refazer o índice, e com
     /// ele o `pack.toml`).
     pub pack_sha256: BTreeSet<String>,
-    /// Os jars que o jogador recebe na pasta `mods`.
-    pub mods: Vec<SavedMod>,
+    /// Os jars que o jogador recebe na pasta `mods`. `None`: não foram lidos (a lista não traz
+    /// mods, ou um arquivo desta versão está quebrado).
+    pub mods: Option<Vec<SavedMod>>,
     /// O que vem dentro deles.
     pub embedded: Embedded,
 }
@@ -261,18 +262,19 @@ pub fn read_history(
         let mut candidate = Candidate {
             release,
             pack_sha256,
-            mods: Vec::new(),
+            mods: None,
             embedded: Embedded::default(),
         };
-        if !list.mods.is_empty()
-            && let Err(error) = read_mods(repo, &snapshot, &manifest, &mut jars, &mut candidate)
-        {
-            skip(&mut history, saved, &error);
-            // O hash identifica a versão mesmo sem a lista de mods dela.
-            if !has_hash {
-                continue;
+        if !list.mods.is_empty() {
+            match read_mods(repo, &snapshot, &manifest, &mut jars, &mut candidate) {
+                Ok(mods) => candidate.mods = Some(mods),
+                // O hash identifica a versão mesmo sem a lista de mods dela.
+                Err(error) if has_hash => skip(&mut history, saved, &error),
+                Err(error) => {
+                    skip(&mut history, saved, &error);
+                    continue;
+                }
             }
-            candidate.mods.clear();
         }
         compatible += usize::from(fits);
         history.candidates.push(candidate);
@@ -308,7 +310,8 @@ fn read_mods(
     manifest: &PackManifest,
     jars: &mut Jars<'_>,
     candidate: &mut Candidate,
-) -> Result<(), VersionError> {
+) -> Result<Vec<SavedMod>, VersionError> {
+    let mut mods = Vec::new();
     let index_file = &manifest.index.file;
     let index = PackIndex::parse(&read_text(repo, snapshot, index_file)?)?.value;
     let base = index_file.rsplit_once('/').map(|(folder, _)| folder);
@@ -361,7 +364,7 @@ fn read_mods(
         let jar = jars.get(format, &hash).map_or(JarMods::Unread, |index| {
             jar_mods(index, candidate.release.loader, &mut candidate.embedded)
         });
-        candidate.mods.push(SavedMod {
+        mods.push(SavedMod {
             name: if name.is_empty() {
                 filename.clone()
             } else {
@@ -372,7 +375,7 @@ fn read_mods(
             jar,
         });
     }
-    Ok(())
+    Ok(mods)
 }
 
 /// Os mods do jar de cima, para o loader da versão; os embutidos vão para `embedded`.

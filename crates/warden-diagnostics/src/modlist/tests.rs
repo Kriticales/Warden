@@ -46,7 +46,7 @@ fn candidate(version: &str, mods: Vec<SavedMod>) -> Candidate {
     Candidate {
         release: release(version),
         pack_sha256: std::iter::once(format!("hash-{version}")).collect(),
-        mods,
+        mods: Some(mods),
         embedded: Embedded::default(),
     }
 }
@@ -580,7 +580,7 @@ fn optifine_no_fabric_nao_faz_o_jar_nao_lido_faltar() {
     assert_eq!(list.mods.len(), 4);
     let mut versions = fabric_pack(&[("a", "1"), ("b", "1"), ("optifabric", "1.14")]);
     assert!(matches!(compare(&list, &versions), Verdict::Near { .. }));
-    for saved in &mut versions.candidates[0].mods {
+    for saved in versions.candidates[0].mods.iter_mut().flatten() {
         saved.jar = JarMods::Unread;
     }
     assert_eq!(compare(&list, &versions), Verdict::Incomplete);

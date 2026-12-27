@@ -175,7 +175,7 @@ pub fn compare(list: &ModList, history: &History) -> Verdict {
         let has_game_list = list.origin == ListOrigin::Game && !list.truncated;
         return Verdict::Exact {
             release: candidate.release.clone(),
-            comparison: has_game_list.then(|| against(list, candidate)),
+            comparison: has_game_list.then(|| against(list, candidate)).flatten(),
         };
     }
     let Some(current) = &history.current else {
@@ -194,7 +194,7 @@ pub fn compare(list: &ModList, history: &History) -> Verdict {
     let compared: Vec<Comparison> = history
         .candidates
         .iter()
-        .map(|candidate| against(list, candidate))
+        .filter_map(|candidate| against(list, candidate))
         .filter(|comparison| comparison.total > 0)
         .collect();
     let plausible = compared
@@ -252,8 +252,9 @@ struct Slot<'a> {
     file: String,
 }
 
-/// A lista do jogador contra uma versão.
-fn against(list: &ModList, candidate: &Candidate) -> Comparison {
+/// A lista do jogador contra uma versão. `None`: os mods da versão não foram lidos.
+fn against(list: &ModList, candidate: &Candidate) -> Option<Comparison> {
+    let mods = candidate.mods.as_ref()?;
     let mut result = Comparison {
         release: candidate.release.clone(),
         tied: Vec::new(),
@@ -266,8 +267,7 @@ fn against(list: &ModList, candidate: &Candidate) -> Comparison {
         optional_off: Vec::new(),
         unverified: Vec::new(),
     };
-    let mut slots: Vec<Slot<'_>> = candidate
-        .mods
+    let mut slots: Vec<Slot<'_>> = mods
         .iter()
         .map(|saved| Slot {
             saved: Some(saved),
@@ -311,7 +311,7 @@ fn against(list: &ModList, candidate: &Candidate) -> Comparison {
     }
     result.total =
         result.matched + count(&result.hidden) + count(&result.changed) + count(&result.missing);
-    result
+    Some(result)
 }
 
 /// Tira das duas listas os pares que a regra reconhece.

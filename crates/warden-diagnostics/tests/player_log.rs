@@ -600,6 +600,47 @@ fn versao_ilegivel_fica_de_fora() {
     assert_eq!(comparison.release.version, "1.0.0");
 }
 
+/// Revisão, achado 7: o hash diz a versão, mas um arquivo dela está quebrado: não há com o que
+/// comparar, e os mods do jogador não são "a mais".
+#[test]
+fn versao_exata_ilegivel_nao_tem_comparacao() {
+    let pack = Pack::new("1.20.1", LogLoader::Forge);
+    let jar = Jar {
+        filename: "a-1.0.jar".to_owned(),
+        id: "a".to_owned(),
+        version: "1.0".to_owned(),
+    };
+    pack.save("1.0.0", 10, std::slice::from_ref(&jar));
+    let hash = sha256_hex(&fs::read(pack.root().join("pack.toml")).unwrap());
+    let mut list = extract("[main/INFO]: Found mod file a-1.0.jar of type MOD with provider x\n");
+    list.pack_sha256 = Some(hash);
+    let compared = |list: &ModList| match pack.verdict(list) {
+        Verdict::Exact { comparison, .. } => comparison,
+        other => panic!("{other:#?}"),
+    };
+    assert_eq!(compared(&list).unwrap().matched, 1);
+
+    fs::write(pack.root().join("mods/0.pw.toml"), "isto não é toml =").unwrap();
+    fs::write(
+        pack.root().join("pack.toml"),
+        fs::read_to_string(pack.root().join("pack.toml")).unwrap() + "\n# outra\n",
+    )
+    .unwrap();
+    list.pack_sha256 = Some(sha256_hex(
+        &fs::read(pack.root().join("pack.toml")).unwrap(),
+    ));
+    pack.repo
+        .save_version(&SaveVersion {
+            version: "1.1.0",
+            tag_message: "",
+            identity: &identity(),
+            when: at(20),
+            mark_final: false,
+        })
+        .unwrap();
+    assert_eq!(compared(&list), None);
+}
+
 /// CA-T30-04: num log real, a redação do jogador não estraga a lista de mods, e o que ela
 /// acrescenta à da D-02 são só os nomes.
 #[test]
