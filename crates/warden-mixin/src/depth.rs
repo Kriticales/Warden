@@ -18,6 +18,11 @@
 //! 64 KB pediria gigabytes: a conferência soma o texto apontado por cada referência e recusa acima
 //! de [`MAX_TEXT_BYTES`].
 //!
+//! O descritor de um método custa mais que o texto: o `cafebabe` o desmonta numa estrutura por
+//! parâmetro e guarda duas cópias por método. Um descritor com mais de [`MAX_PARAMETERS`]
+//! parâmetros (o limite da JVM) é recusado, e os dos métodos somam [`PARAMETER_BYTES`] por
+//! parâmetro no mesmo teto do texto.
+//!
 //! [`refusal`] percorre só essas estruturas, com pilha própria, **na mesma ordem e com as mesmas
 //! contagens do `cafebabe`**. O que ela não entende (classe truncada, etiqueta desconhecida,
 //! tamanho que não bate) também é erro lá, no mesmo ponto e sem descer mais; por isso ela para e
@@ -33,19 +38,29 @@ use crate::model::IssueKind;
 /// deles próprios.
 const MAX_OPEN: usize = 32;
 
-/// Quanto texto as referências de uma classe podem apontar, somadas. Nas 208.952 classes dos 854
-/// jars dos três packs Better MC, a maior (uma do Kotlin, de 660 KB) alcança 1,4 MB.
+/// Quanto texto as referências de uma classe podem apontar, somadas (com o custo dos parâmetros
+/// dos métodos). Nas 208.952 classes dos 854 jars dos três packs Better MC, o maior texto (uma do
+/// Kotlin, de 660 KB) foi 1,4 MB.
 const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 
 /// A partir deste tamanho, um texto é contado nos atributos que a conferência não percorre. Abaixo
 /// dele, nem uma classe de 4 MB só de referências passa de algumas centenas de MB.
 const LONG_TEXT: usize = 128;
 
+/// Quantos parâmetros um método pode declarar na JVM (`long` e `double` valem por dois lá; aqui
+/// valem por um, e nada que ela aceita fica de fora).
+const MAX_PARAMETERS: usize = 255;
+
+/// O que as duas cópias desmontadas de um parâmetro ocupam no `cafebabe`.
+const PARAMETER_BYTES: usize = 64;
+
 /// Por que a classe não pode ir ao `cafebabe`: ler pediria mais recursão do que a pilha de uma
 /// thread aguenta com folga, ou mais memória do que um mod de verdade precisa. `None`: pode ir.
 pub(crate) fn refusal(bytes: &[u8]) -> Option<IssueKind> {
     match Walker::new(bytes).class() {
-        Err(Stop::TooDeep | Stop::WrongReference) => Some(IssueKind::UnreadableClass),
+        Err(Stop::TooDeep | Stop::WrongReference | Stop::TooManyParameters) => {
+            Some(IssueKind::UnreadableClass)
+        }
         Err(Stop::TooMuchText) => Some(IssueKind::TooLarge),
         Ok(()) | Err(Stop::NotUnderstood) => None,
     }
@@ -58,6 +73,8 @@ enum Stop {
     WrongReference,
     /// As referências somadas pedem mais texto que o teto.
     TooMuchText,
+    /// Descritor de método com mais parâmetros que a JVM aceita.
+    TooManyParameters,
     /// Classe malformada: quem decide é o `cafebabe`.
     NotUnderstood,
 }
@@ -128,6 +145,33 @@ mod tag {
     pub(super) const NAME_AND_TYPE: u8 = 12;
 }
 
+/// Quantos parâmetros o texto tem, lido como descritor de método (zero se não for um). Para no
+/// primeiro que passa de [`MAX_PARAMETERS`]; num descritor malformado, conta os que o `cafebabe`
+/// desmontaria antes de recusar.
+fn parameters_of(text: &[u8]) -> usize {
+    let Some(mut rest) = text.strip_prefix(b"(") else {
+        return 0;
+    };
+    let mut count = 0;
+    while count <= MAX_PARAMETERS {
+        let skip = match rest.first() {
+            None | Some(b')') => break,
+            Some(b'[') => {
+                rest = &rest[1..];
+                continue;
+            }
+            Some(b'L') => rest
+                .iter()
+                .position(|&byte| byte == b';')
+                .map_or(rest.len(), |end| end + 1),
+            Some(_) => 1,
+        };
+        rest = &rest[skip..];
+        count += 1;
+    }
+    count
+}
+
 /// Referência de uma entrada do constant pool a outra.
 struct Reference {
     source: usize,
@@ -143,7 +187,9 @@ struct Walker<'a> {
     names: Vec<Option<Nesting>>,
     /// Por índice do constant pool: quantos bytes de texto uma referência àquela entrada alcança.
     sizes: Vec<usize>,
-    /// O texto que as referências lidas até aqui alcançam, somado.
+    /// Por índice do constant pool: quantos parâmetros tem o texto, lido como descritor de método.
+    parameters: Vec<usize>,
+    /// O texto que as referências lidas até aqui alcançam, somado (com o custo dos parâmetros).
     text: usize,
     open: Vec<Open>,
 }
@@ -155,6 +201,7 @@ impl<'a> Walker<'a> {
             pos: 0,
             names: Vec::new(),
             sizes: Vec::new(),
+            parameters: Vec::new(),
             text: 0,
             open: Vec::new(),
         }
@@ -187,15 +234,19 @@ impl<'a> Walker<'a> {
         // Podem apontar para a frente: só dá para conferir depois de ler tudo.
         let mut references = Vec::new();
         self.names.push(None);
+        self.parameters.push(0);
         while tags.len() < count {
             let tag = self.u8()?;
             let mut name = None;
             let mut text = 0;
+            let mut parameters = 0;
             // O que vem antes das referências e os tipos permitidos em cada uma.
             let (before, allowed): (usize, &[&'static [u8]]) = match tag {
                 tag::UTF8 => {
                     let length = usize::from(self.u16()?);
-                    name = Nesting::from_name(self.take(length)?);
+                    let bytes = self.take(length)?;
+                    name = Nesting::from_name(bytes);
+                    parameters = parameters_of(bytes);
                     text = length;
                     (0, &[])
                 }
@@ -220,10 +271,12 @@ impl<'a> Walker<'a> {
                 });
             }
             self.names.push(name);
+            self.parameters.push(parameters);
             tags.push(Some(tag));
             lengths.push(text);
             if matches!(tag, 5 | 6) {
                 self.names.push(None);
+                self.parameters.push(0);
                 tags.push(None);
                 lengths.push(0);
             }
@@ -234,6 +287,19 @@ impl<'a> Walker<'a> {
         };
         if !references.iter().all(right) {
             return Err(Stop::WrongReference);
+        }
+        // O `cafebabe` também desmonta o descritor de um método citado e o de um tipo de método.
+        let describes = |reference: &Reference| {
+            matches!(
+                tags.get(reference.source),
+                Some(Some(tag::NAME_AND_TYPE | 16))
+            )
+        };
+        if references
+            .iter()
+            .any(|r| describes(r) && self.parameters_at(r.target) > MAX_PARAMETERS)
+        {
+            return Err(Stop::TooManyParameters);
         }
         // Com os tipos certos, as referências descem no máximo quatro níveis: uma volta por nível
         // leva o tamanho dos textos até quem aponta para eles.
@@ -262,11 +328,33 @@ impl<'a> Walker<'a> {
     /// Soma o texto alcançado por uma referência à entrada `index`.
     fn charge(&mut self, index: u16) -> Result<(), Stop> {
         let size = self.sizes.get(usize::from(index)).copied().unwrap_or(0);
-        self.text = self.text.saturating_add(size);
+        self.add(size)
+    }
+
+    fn add(&mut self, bytes: usize) -> Result<(), Stop> {
+        self.text = self.text.saturating_add(bytes);
         if self.text > MAX_TEXT_BYTES {
             return Err(Stop::TooMuchText);
         }
         Ok(())
+    }
+
+    fn parameters_at(&self, index: u16) -> usize {
+        self.parameters
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Lê o descritor de um campo ou método: o texto e, no de método, os parâmetros.
+    fn descriptor(&mut self) -> Result<(), Stop> {
+        let index = self.u16()?;
+        let parameters = self.parameters_at(index);
+        if parameters > MAX_PARAMETERS {
+            return Err(Stop::TooManyParameters);
+        }
+        self.charge(index)?;
+        self.add(parameters * PARAMETER_BYTES)
     }
 
     /// Lê o índice de uma entrada do constant pool e soma o texto dela.
@@ -306,7 +394,7 @@ impl<'a> Walker<'a> {
                 Item::Member => {
                     self.skip(2)?; // acesso
                     self.reference()?; // nome
-                    self.reference()?; // descritor
+                    self.descriptor()?;
                     self.enter(Item::Attribute { end: None })?;
                 }
                 Item::Component => {

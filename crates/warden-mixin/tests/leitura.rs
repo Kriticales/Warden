@@ -6,7 +6,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::{
-    Ann, JarBuilder, MixinClass, Part, Place, SPONGE, at, corpus, fabric_mod_json,
+    Ann, JarBuilder, Method, MixinClass, Part, Place, SPONGE, at, corpus, fabric_mod_json,
     injector, mixin_config, strs,
 };
 use warden_jarmeta::{Limits, Loader};
@@ -1087,4 +1087,65 @@ fn config_repetida_com_barra_na_frente_e_lida_uma_vez() {
         .build();
     let scanned = scan(&jar, Loader::Fabric);
     assert_eq!(scanned.mods[0].classes.len(), 1);
+}
+
+// --- descritores de método ---
+
+fn descriptor_with(parameters: usize) -> String {
+    format!("({})V", "I".repeat(parameters))
+}
+
+/// Uma classe com `count` métodos sem anotação, todos com o mesmo descritor.
+fn with_plain_methods(count: usize, parameters: usize) -> MixinClass {
+    let mut class = MixinClass::new("x/a/Cheia", TARGET);
+    for i in 0..count {
+        class.methods.push(Method {
+            name: format!("m{i}"),
+            descriptor: descriptor_with(parameters),
+            annotations: Vec::new(),
+        });
+    }
+    class
+}
+
+/// A JVM aceita até 255 parâmetros. O `cafebabe` desmonta cada um numa estrutura, então um
+/// descritor de 65 mil letras pediria centenas de MB.
+#[test]
+fn descritor_com_mais_de_255_parametros_e_recusado() {
+    let read = |class: MixinClass| {
+        let jar = jar_with_config(mixin_config("x.a", &["Cheia"], None), &[class]);
+        let scanned = scan(&jar, Loader::Fabric);
+        let module = &scanned.mods[0];
+        (
+            module.classes.len(),
+            module.issues.iter().map(|i| i.kind).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(read(with_plain_methods(1, 255)), (1, vec![]));
+    assert_eq!(
+        read(with_plain_methods(1, 256)),
+        (0, vec![IssueKind::UnreadableClass])
+    );
+
+    // O `cafebabe` também desmonta o descritor de um método citado (tipo 12) e o de um tipo de
+    // método (tipo 16) no constant pool.
+    let text = descriptor_with(256);
+    let mut long = vec![1];
+    long.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+    long.extend(text.as_bytes());
+    let name = vec![1, 0, 1, b'm'];
+    let cited = [
+        vec![long.clone(), name, pool_entry(12, &[], &[2, 1])],
+        vec![long, pool_entry(16, &[], &[1])],
+    ];
+    for pool in cited {
+        let class = MixinClass::new("x/a/Cheia", TARGET).pool(pool);
+        assert_eq!(read(class), (0, vec![IssueKind::UnreadableClass]));
+    }
+}
+
+/// Dentro dos 255, muitos métodos ainda somam: cada parâmetro conta no teto da classe.
+#[test]
+fn muitos_metodos_com_descritor_comprido_viram_too_large() {
+    assert_too_large("descritores compridos", &with_plain_methods(2000, 255), None);
 }
