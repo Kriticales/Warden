@@ -232,9 +232,18 @@ pub(crate) async fn pack_import(
     add_controls: bool,
 ) -> Result<ImportedPack, AppError> {
     ensure_directory(&path)?;
-    // Com os arquivos de controle, grava na pasta da pessoa: fechar espera (ADR-0122).
+    write_imported_pack(&state, &path, add_controls).await
+}
+
+/// A gravação da importação: na pasta da pessoa e no registro. Fechar o Warden espera por ela
+/// (ADR-0122).
+async fn write_imported_pack(
+    state: &AppState,
+    path: &Path,
+    add_controls: bool,
+) -> Result<ImportedPack, AppError> {
     let _writing = state.quit.hold_writing();
-    warden_project::open::import(&path, add_controls, &state.packs)
+    warden_project::open::import(path, add_controls, &state.packs)
         .await
         .map_err(domain)
 }
@@ -490,6 +499,50 @@ mod tests {
             last_test: None,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// pa-32: o mesmo na importação, que grava na pasta da pessoa.
+    #[cfg(unix)]
+    #[test]
+    fn importar_um_pack_segura_o_fechamento_ate_terminar() {
+        use std::io::Write as _;
+        use std::time::Duration;
+
+        use crate::commands::quit::is_writing;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let folder = dir.path().join("vale");
+        write_pack(&folder, "Vale", "1.20.1", None);
+        // Com um `.git` já ali, a importação não cria o histórico, que varreria a pasta.
+        fs::create_dir(folder.join(".git")).unwrap();
+        // O `project.toml` é uma fila: a importação para ao lê-lo, até o teste escrever nela.
+        fs::create_dir(folder.join(".warden")).unwrap();
+        let queue = folder.join(".warden/project.toml");
+        let made = std::process::Command::new("mkfifo").arg(&queue).status();
+        assert!(made.unwrap().success());
+
+        std::thread::scope(|scope| {
+            let importing = scope.spawn(|| {
+                tauri::async_runtime::block_on(write_imported_pack(&state, &folder, false))
+            });
+            // Abrir para escrita só volta quando a importação abre para ler.
+            let (opened, open) = std::sync::mpsc::channel();
+            let target = queue.clone();
+            std::thread::spawn(move || {
+                opened.send(fs::OpenOptions::new().write(true).open(target))
+            });
+            let mut pipe = open
+                .recv_timeout(Duration::from_secs(60))
+                .expect("a importação não leu o project.toml")
+                .unwrap();
+            let writing = is_writing(&state);
+            writeln!(pipe, "id = \"{}\"", PackId::new()).unwrap();
+            drop(pipe);
+            importing.join().unwrap().unwrap();
+            assert!(writing, "fechar agora cortaria a importação");
+        });
+        assert!(!is_writing(&state));
     }
 
     /// pa-32: fechar o Warden no meio da criação espera o pack ficar pronto.
