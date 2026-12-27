@@ -105,6 +105,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0202](0202-localizar-pasta-sem-identificador.md) | "Localizar…" aceita pelo nome a pasta sem identificador, e a cópia aberta só para leitura pelo identificador do original (`folderId`) | técnica |
 | [0305](0305-manutencao-com-consultas-proprias.md) | A manutenção dos mods faz as próprias consultas em lote, fora da verificação de atualizações e do relatório do pré-teste | técnica |
 | [0306](0306-isavailable-nao-e-remocao-do-projeto.md) | `isAvailable` falso não quer dizer que o projeto da CurseForge foi removido: só a falta no lote e o estado 9 | técnica |
+| [0345](0345-excecao-temporaria-do-aviso-do-zbus.md) | Exceção temporária do `cargo deny` para o aviso do `zbus` (só no Linux, que não é distribuído) | técnica |
 
 A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.
 
