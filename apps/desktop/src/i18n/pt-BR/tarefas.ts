@@ -58,6 +58,9 @@ export const tarefas = {
     diagnostics: {
       check: 'Verificar o pack',
     },
+    duplicates: {
+      read: 'Verificar itens repetidos',
+    },
     configs: {
       write: 'Salvar config',
       preserve: 'Mudar "Não substituir se o jogador já tiver"',

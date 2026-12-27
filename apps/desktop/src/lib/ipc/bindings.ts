@@ -542,6 +542,32 @@ export const commands = {
 } | null, AppError>(__TAURI_INVOKE("version_notes", { packId, source, projectId, versionId })),
 	/**  As dependências da versão, cada uma com "Já no pack" ou "Será adicionada". */
 	versionDependencies: (packId: PackId, source: SourceId, versionId: string) => typedError<VersionDependencies, AppError>(__TAURI_INVOKE("version_dependencies", { packId, source, versionId })),
+	/**  A página, se o pack já foi verificado. */
+	duplicatesGet: (packId: PackId) => typedError<{
+	/**  Quando os arquivos foram verificados. */
+	checkedAtMs: number,
+	/**  Num teste ou por um "Verificar agora". */
+	origin: DuplicatesOrigin,
+	/**  O loader do pack (`forge`), como está no `pack.toml`. */
+	loader: string | null,
+	/**  Mods cujo jar não está neste computador ou não pôde ser lido. */
+	unread: number,
+	/**  A análise. */
+	report: DuplicatesReport,
+} | null, AppError>(__TAURI_INVOKE("duplicates_get", { packId })),
+	/**  "Verificar agora": lê os jars do pack que estão no computador. */
+	duplicatesRun: (packId: PackId) => typedError<{
+	/**  Quando os arquivos foram verificados. */
+	checkedAtMs: number,
+	/**  Num teste ou por um "Verificar agora". */
+	origin: DuplicatesOrigin,
+	/**  O loader do pack (`forge`), como está no `pack.toml`. */
+	loader: string | null,
+	/**  Mods cujo jar não está neste computador ou não pôde ser lido. */
+	unread: number,
+	/**  A análise. */
+	report: DuplicatesReport,
+} | null, AppError>(__TAURI_INVOKE("duplicates_run", { packId })),
 	/**  Lista exata da saída e avisos antes de exportar. */
 	exportPreview: (packId: PackId, source: ExportSource) => typedError<ExportPreview, AppError>(__TAURI_INVOKE("export_preview", { packId, source })),
 	/**  Adiciona uma regra ao `.packwizignore` e atualiza o índice. */
@@ -3543,6 +3569,43 @@ export type DuplicateMatch =
 /**  O mesmo nome ou slug. */
 "name";
 
+/**  Como a última verificação aconteceu. */
+export type DuplicatesOrigin = 
+/**  Na verificação final de um teste. */
+"test" | 
+/**  Por um "Verificar agora". */
+"check";
+
+/**  O resultado da análise. */
+export type DuplicatesReport = {
+	/**  Versão do Minecraft. */
+	minecraft: string,
+	/**  Até a 1.12.2, a leitura é aproximada. */
+	approximate: boolean,
+	/**  Mods lidos. */
+	mods: number,
+	/**  Os materiais repetidos: primeiro os de minério em dobro, depois os de mais mods. */
+	materials: RepeatedMaterial[],
+	/**  O que fazer. */
+	solution: UnifierSolution,
+	/**  Geradores de material no pack. */
+	generators: GeneratorRef[],
+};
+
+/**  A página "Itens repetidos entre mods". */
+export type DuplicatesView = {
+	/**  Quando os arquivos foram verificados. */
+	checkedAtMs: number,
+	/**  Num teste ou por um "Verificar agora". */
+	origin: DuplicatesOrigin,
+	/**  O loader do pack (`forge`), como está no `pack.toml`. */
+	loader: string | null,
+	/**  Mods cujo jar não está neste computador ou não pôde ser lido. */
+	unread: number,
+	/**  A análise. */
+	report: DuplicatesReport,
+};
+
 /**  Por que o risco subiu. */
 export type Elevator = 
 /**  O par está na lista de conflitos conhecidos. */
@@ -4364,6 +4427,14 @@ export type GameState = {
 	profile: string | null,
 	/**  Início do teste (milissegundos desde 1970). */
 	startedAtMs: number,
+};
+
+/**  Um gerador de materiais que está no pack: cria itens, não junta os repetidos. */
+export type GeneratorRef = {
+	/**  Nome do mod. */
+	name: string,
+	/**  Chave do item no pack. */
+	item: string,
 };
 
 /**  O repositório como a interface mostra. */
@@ -6354,6 +6425,71 @@ export type MarkedText = {
 	parts: MarkedPart[],
 };
 
+/**  Com que certeza se sabe de algo. */
+export type MaterialConfidence = 
+/**  Pelo nome, ou sem a ligação com o bioma. */
+"probable" | 
+/**  Declarado pelo mod. */
+"certain";
+
+/**  Como se sabe que o material se repete. */
+export type MaterialEvidence = 
+/**  Os mods põem o item deles na mesma tag. */
+{ type: "tag"; 
+/**  As tags (`forge:ingots/tin`), em ordem. */
+tags: string[]; 
+/**  Em quantos jars. */
+mods: number } | 
+/**  Pelo nome do item, nos modelos e nos arquivos de idioma. */
+{ type: "name"; 
+/**  Um dos nomes (`ingotTin`). */
+name: string; 
+/**  Em quantos jars. */
+mods: number } | 
+/**  Só pela geração de minério. */
+{ type: "ore" };
+
+/**
+ *  Tipo de item de um material, do mais ao menos lembrado por quem joga: é a ordem em que o
+ *  Warden escolhe o que dizer ("3 mods têm o próprio lingote").
+ */
+export type MaterialKind = 
+/**  Lingote. */
+"ingot" | 
+/**  Minério (o bloco). */
+"ore" | 
+/**  Minério bruto. */
+"raw" | 
+/**  Pó. */
+"dust" | 
+/**  Placa. */
+"plate" | 
+/**  Pepita. */
+"nugget" | 
+/**  Bloco do material. */
+"block";
+
+/**  Um mod que participa de um material repetido. */
+export type MaterialMod = {
+	/**  Espaço de nomes (`mekanism`; o jogo é `minecraft`). */
+	namespace: string,
+	/**  Nome mostrado. */
+	name: string,
+	/**  Chave do item no pack; `None` para o próprio Minecraft. */
+	item: string | null,
+	/**
+	 *  O ID do item (`mekanism:ingot_tin`). Até a 1.12.2, a chave dele no arquivo de idioma,
+	 *  que é o que o jar traz.
+	 */
+	itemId: string,
+	/**  O arquivo do jar de onde o ID saiu; `None` para o próprio Minecraft. */
+	file: string | null,
+	/**  Gera o minério deste material no mundo, e com que certeza; `None` se não gera. */
+	ore: MaterialConfidence | null,
+	/**  O arquivo que declara a geração. */
+	oreFile: string | null,
+};
+
 /**
  *  Onde está o botão maximizar, em pixels CSS, medido pela interface. A posição horizontal é a
  *  distância até a borda direita da janela, que não muda quando a janela muda de largura.
@@ -6917,6 +7053,15 @@ export type OptionalChoice = {
 	/**  Se está ligado na instância (a escolha gravada ou, sem ela, o padrão). */
 	enabled: boolean,
 };
+
+/**  O que o unificador faz com a geração de minério. */
+export type OreUnification = 
+/**  Nada: nesta versão ele não mexe nisso. */
+"unsupported" | 
+/**  Pode desligar os repetidos, mas a opção está desligada (o padrão). */
+"off" | 
+/**  Desliga os repetidos. */
+"on";
 
 /**  Uma biblioteca (ou item) que nenhum item mantido usa mais. */
 export type Orphan = {
@@ -8263,6 +8408,35 @@ export type RemovalTarget = {
 	name: string,
 	/**  Arquivos que saem da pasta (o `.pw.toml`, ou o arquivo local). */
 	files: string[],
+};
+
+/**  Um material que mais de um mod adiciona. */
+export type RepeatedMaterial = {
+	/**  ID do material (`tin`). */
+	id: string,
+	/**  Nome em português (`Estanho`). */
+	name: string,
+	/**  O tipo de item de que a página fala: o primeiro repetido, na ordem de [`MaterialKind`]. */
+	kind: MaterialKind,
+	/**  Quantos mods têm o próprio item desse tipo. */
+	itemMods: number,
+	/**  Quantos mods geram o minério. */
+	oreMods: number,
+	/**  Os mods, com quem gera minério primeiro. */
+	mods: MaterialMod[],
+	/**  Como se sabe. */
+	evidence: MaterialEvidence,
+	/**
+	 *  A pasta das gerações de minério (`worldgen/configured_feature`), quando alguma foi lida
+	 *  de um jar.
+	 */
+	oreFolder: string | null,
+	/**  Com que certeza. */
+	confidence: MaterialConfidence,
+	/**  O unificador do pack junta este material. */
+	unified: boolean,
+	/**  O minério é gerado por dois ou mais mods e nada no pack resolve isso. */
+	oreRepeated: boolean,
 };
 
 /**
@@ -9869,6 +10043,45 @@ export type Unavailable =
 "sourceUnavailable" | 
 /**  A fonte não tem versão para este Minecraft e loader. */
 "noVersion";
+
+/**  Um unificador. */
+export type UnifierRef = {
+	/**  Nome curto (`almostunified`). */
+	id: string,
+	/**  Nome do mod. */
+	name: string,
+	/**  ID do projeto no Modrinth. */
+	modrinthId: string,
+	/**  ID do projeto na CurseForge. */
+	curseforgeId: number,
+	/**  Ano da última atualização, quando está parado. */
+	outdatedSince: number | null,
+};
+
+/**  O que fazer com os repetidos nesta versão e neste loader. */
+export type UnifierSolution = 
+/**  Um unificador tem arquivo para o pack e não está nele. */
+{ type: "suggested"; 
+/**  Qual. */
+unifier: UnifierRef; 
+/**  O que ele faz com o minério, na configuração de fábrica. */
+ore: OreUnification } | 
+/**  O pack já tem um unificador. */
+{ type: "installed"; 
+/**  Qual. */
+unifier: UnifierRef; 
+/**  Chave do item no pack. */
+item: string; 
+/**  Versão do arquivo. */
+version: string | null; 
+/**  Pasta da configuração. */
+configDir: string; 
+/**  O arquivo principal da configuração, se já existe. */
+configFile: string | null; 
+/**  O que ele faz com o minério, pela configuração lida. */
+ore: OreUnification } | 
+/**  Nenhum unificador mantido tem arquivo para esta versão. */
+{ type: "none" };
 
 /**  Canal de uma versão. */
 export type UpdateChannel = 

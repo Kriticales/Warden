@@ -40,6 +40,7 @@ use self::report::{
     ignored_entry, load_report, load_stored, modrinth_dependency_ids, read_ignored, report_finding,
     sort_findings, store_report, with_quick, write_ignored,
 };
+use crate::commands::duplicates::{DuplicatesOrigin, after_full_check};
 use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
 use crate::events::PackArea;
@@ -81,7 +82,11 @@ async fn check_pack(
 ) -> Result<DiagnosticsReport, AppError> {
     let target = CheckTarget::next_test(state, pack_id, TestMode::Normal)?;
     let checked = check_and_store(state, pack_id, &target, CheckPass::Complete, Some(handle));
-    Ok(checked.await?.stored)
+    let checked = checked.await?;
+    if checked.report.pass == CheckPass::Complete {
+        after_full_check(state, pack_id, DuplicatesOrigin::Check).await;
+    }
+    Ok(checked.stored)
 }
 
 /// O último relatório do pack (`None`: nunca verificado neste computador).

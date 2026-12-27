@@ -20,6 +20,7 @@ use super::{ExitContext, HookContext, TestHooks};
 use crate::commands::diagnostics::crash::{self, CrashRequest};
 use crate::commands::diagnostics::input::CheckTarget;
 use crate::commands::diagnostics::report::{CheckPass, DiagnosticsReport};
+use crate::commands::duplicates::{DuplicatesOrigin, after_full_check};
 use crate::error::{AppError, AppErrorCode};
 
 /// Etapa "Verificar o pack".
@@ -96,7 +97,16 @@ impl TestHooks for DiagnosticsHooks {
             "diagnostico:etapa.final",
             "final",
         )
-        .await
+        .await?;
+        // W-09: os itens repetidos entre mods, só como conselho: nunca barram o teste.
+        let duplicates = after_full_check(context.state, context.pack_id, DuplicatesOrigin::Test);
+        context
+            .operation
+            .run_cancellable(async {
+                duplicates.await;
+                Ok(())
+            })
+            .await
     }
 
     async fn after_exit(
