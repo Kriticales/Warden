@@ -12,10 +12,13 @@
  * - o editor com alterações não salvas continua montado enquanto os resultados aparecem.
  */
 import { EditorView } from '@codemirror/view';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createQueryClient } from '../../../app/App';
 import type {
   ConfigForm,
   ConfigSearchGroup,
@@ -31,6 +34,7 @@ import { renderApp } from '../../../test/render';
 import { editorBackend, overviewFromTree } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
 import { setEditorMode } from '../form/model';
+import { useConfigSearch } from './api';
 
 const CREATE = 'config/create-common.toml';
 const CREATE_TEXT = '# Create\n[worldgen]\n\t#Desliga perto do spawn\n\tdisableWorldGen = false\n';
@@ -624,5 +628,61 @@ describe('Buscar em todas as configs (C-05)', () => {
     await user.click(await searchBox());
     await user.click(await screen.findByRole('button', { name: /bird_spawn/ }));
     await screen.findByText('Sair sem salvar?');
+  });
+
+  it('mantém os resultados da mesma busca quando a releitura é cancelada duas vezes', async () => {
+    const user = userEvent.setup();
+    let cancelled = false;
+    const { backend, url } = openConfigs('', {
+      answer: (args) =>
+        cancelled && args.query !== ''
+          ? { status: READY, results: null, cancelled: true }
+          : defaultAnswer(args),
+    });
+    const box = await searchBox();
+    await user.type(box, 'spawn');
+    const title = '3 resultados em 2 arquivos para “spawn”';
+    await screen.findByRole('heading', { name: title });
+
+    cancelled = true;
+    await act(async () => {
+      await backend.emit('config-index-changed', {
+        packId: url.split('/').at(-1) ?? '',
+        origin: 'pack',
+        status: READY,
+        changedFiles: 1,
+        first: false,
+      });
+    });
+    const panel = await screen.findByRole('region', { busy: true, name: /spawn|Buscando/ });
+    expect(within(panel).getByRole('heading', { name: title })).toBeDefined();
+    expect(within(panel).getByRole('region', { name: CREATE })).toBeDefined();
+    expect(searches(backend).filter((query) => query === 'spawn')).toHaveLength(3);
+
+    await user.type(box, 'x');
+    const next = await screen.findByRole('region', { name: 'Buscando…', busy: true });
+    expect(within(next).queryByRole('region', { name: CREATE })).toBeNull();
+  });
+
+  it('repete a primeira busca cancelada antes de entregar uma resposta à tela', async () => {
+    let calls = 0;
+    const { row } = editorBackend({
+      handlers: {
+        config_search: () =>
+          ++calls === 1 ? { status: READY, results: null, cancelled: true } : results(GROUPS),
+      },
+    });
+    const queryClient = createQueryClient();
+    const search = renderHook(() => useConfigSearch(row.id, 'pack', 'spawn', null), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(search.result.current.data).toBeDefined();
+    });
+    expect(search.result.current.data?.cancelled).toBe(false);
+    expect(search.result.current.data?.results?.totalHits).toBe(3);
+    expect(calls).toBe(2);
   });
 });
