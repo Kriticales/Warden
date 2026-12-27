@@ -72,9 +72,9 @@ fn saved_versions(root: &Path) -> Result<Vec<Version>, warden_versioning::Error>
     };
     let mut saved = repo.versions()?;
     saved.retain(|v| v.reachable);
+    // A ordem do número, como no Histórico e no Sculk, da mais antiga à mais nova. A data da tag
+    // depende do relógio e do fuso de quando se salvou.
     saved.reverse();
-    // Tags no mesmo segundo mantêm a ordem do Histórico (SemVer crescente).
-    saved.sort_by_key(|v| v.date.clone());
     Ok(saved
         .into_iter()
         .map(|v| Version {
@@ -92,4 +92,66 @@ fn tree_of(repo: &PackRepo, snapshot: &Snapshot) -> Option<String> {
     let file = manifest.value.index.file;
     let index = repo.read_file_at(snapshot, &file).ok()??;
     Some(pack_tree_hash_of(&pack, &file, &index))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use warden_packwiz::{PackIndex, PackManifest};
+    use warden_versioning::{Identity, InitialPoint, Moment, SaveVersion};
+
+    use super::*;
+
+    /// As versões salvas em sequência, cada uma no momento dado; devolve a ordem lida.
+    fn order_of(saved: &[(&str, Moment)]) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("index.toml"), PackIndex::default().to_toml_string()).unwrap();
+        let manifest = PackManifest::new("Vale de Teste", "1.20.1").to_toml_string();
+        std::fs::write(root.join("pack.toml"), manifest).unwrap();
+        let identity = Identity::for_pack("Autor", None);
+        let start = Moment::new(1_790_000_000, -180);
+        let repo = PackRepo::init(root, InitialPoint::Created, &identity, start).unwrap();
+        for (version, when) in saved {
+            std::fs::write(root.join("README.md"), version).unwrap();
+            repo.save_version(&SaveVersion {
+                version,
+                tag_message: "",
+                identity: &identity,
+                when: *when,
+                mark_final: false,
+            })
+            .unwrap();
+        }
+        saved_versions(root)
+            .unwrap()
+            .into_iter()
+            .map(|saved| saved.version)
+            .collect()
+    }
+
+    /// A comparação é com a versão anterior pelo número, como no Histórico: a data da tag
+    /// depende do relógio e do fuso de quando se salvou.
+    #[test]
+    fn a_ordem_das_versoes_e_a_do_numero_e_nao_a_da_data() {
+        // A 1.0.0 foi salva com o relógio um dia adiantado.
+        let clock = [
+            ("1.0.0", Moment::new(1_790_090_000, -180)),
+            ("1.1.0", Moment::new(1_790_003_600, -180)),
+        ];
+        assert_eq!(order_of(&clock), ["1.0.0", "1.1.0"]);
+        // O fuso mudou: a 1.1.0 saiu uma hora depois, mas o texto da data dela é "menor".
+        let zone = [
+            ("1.0.0", Moment::new(1_790_000_000, 60)),
+            ("1.1.0", Moment::new(1_790_003_600, -180)),
+        ];
+        assert_eq!(order_of(&zone), ["1.0.0", "1.1.0"]);
+        // O número, não o texto: 1.10.0 vem depois de 1.9.0.
+        let numbers = [
+            ("1.9.0", Moment::new(1_790_003_600, -180)),
+            ("1.10.0", Moment::new(1_790_007_200, -180)),
+        ];
+        assert_eq!(order_of(&numbers), ["1.9.0", "1.10.0"]);
+    }
 }
