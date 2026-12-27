@@ -286,6 +286,7 @@ describe('pack aberto (T05)', () => {
     async function typeInConfigs() {
       let broken: (() => unknown) | null = null;
       let breaksOnWrite = false;
+      let writes = false;
       const opened = editorBackend({
         handlers: {
           pack_get: () => (broken ? broken() : opened.row),
@@ -314,6 +315,7 @@ describe('pack aberto (T05)', () => {
                   modifiedAtMs: 1,
                 } satisfies ConfigContent),
           config_write: () => {
+            if (writes) return { hash: 'h2', size: SAVED.length, changed: true };
             if (breaksOnWrite) broken = () => ({ ...opened.row, status: 'folderMissing' });
             return failure();
           },
@@ -351,6 +353,10 @@ describe('pack aberto (T05)', () => {
         /** A pasta some sem o vigia avisar: quem descobre é a gravação. */
         breakOnWrite: () => {
           breaksOnWrite = true;
+        },
+        /** A gravação volta a dar certo. */
+        fixWrite: () => {
+          writes = true;
         },
       };
     }
@@ -448,6 +454,46 @@ describe('pack aberto (T05)', () => {
       );
       await fixPack();
       await expectTyped();
+    });
+
+    it('o aviso da falha não se repete e sai quando a gravação dá certo', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack, fixWrite } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notices = () =>
+        useToastStore.getState().toasts.filter((toast) => toast.title === title);
+      const saveAndClose = async (writesSoFar: number) => {
+        await act(() => backend.emit('tauri://close-requested', null));
+        const closing = await screen.findByRole('alertdialog');
+        await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+        });
+        expect(backend.callsOf('config_write')).toHaveLength(writesSoFar);
+      };
+
+      await saveAndClose(1);
+      await waitFor(() => {
+        expect(notices()).toHaveLength(1);
+      });
+      const first = notices()[0]?.id;
+      await saveAndClose(2);
+      await waitFor(() => {
+        expect(notices().map((toast) => toast.id)).not.toContain(first);
+      });
+      await waitFor(() => {
+        expect(notices()).toHaveLength(1);
+      });
+
+      await fixPack();
+      fixWrite();
+      await saveAndClose(3);
+      await waitFor(() => {
+        expect(notices()).toHaveLength(0);
+      });
     });
 
     it('com o aviso na tela, fechar a janela e sair do pack ainda perguntam pelo texto', async () => {

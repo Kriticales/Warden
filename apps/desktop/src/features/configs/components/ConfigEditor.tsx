@@ -41,7 +41,7 @@ import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialog';
-import { showToast } from '../../../components/ui/toast';
+import { dismissToast, showToast } from '../../../components/ui/toast';
 import { formatBytes } from '../../../lib/format';
 import type {
   AppError,
@@ -201,6 +201,10 @@ function isChangedOnDisk(error: unknown): boolean {
   return code?.domain === 'project' && code.code === 'FILE_CHANGED_ON_DISK';
 }
 
+/** O aviso fixo da falha de gravação de cada arquivo. Fora do componente, porque o editor é refeito
+ * quando se volta ao arquivo, e a próxima tentativa ainda tem de fechar o aviso. */
+const failureToasts = new Map<string, number>();
+
 /** Chama `then` quando `element` estiver numa parte escondida (já agora, se estiver). */
 function whenHidden(element: HTMLElement, then: () => void): () => void {
   const check = () => {
@@ -249,6 +253,7 @@ export function ConfigEditor({
   });
 
   const name = baseName(file.path);
+  const fileKey = `${packId}:${origin}:${file.path}`;
   const [base, setBase] = useState(() => baseOf(file));
   // Da leitura em que o texto se apoia, não da mais nova: se outro programa troca o arquivo por
   // algo que não se edita, o que foi digitado continua contando como alteração não salva.
@@ -339,6 +344,8 @@ export function ConfigEditor({
     async (expectedHash: string, body: string): Promise<boolean> => {
       setSaving(true);
       setFailure(null);
+      const earlier = failureToasts.get(fileKey);
+      if (earlier !== undefined) dismissToast(earlier);
       let written = false;
       try {
         const saved = await write.mutateAsync({
@@ -365,7 +372,7 @@ export function ConfigEditor({
         return false;
       }
     },
-    [write, origin, file.path, name, t],
+    [write, origin, file.path, fileKey, name, t],
   );
 
   // O erro é desenhado dentro do editor. Se a moldura do pack o esconde (antes da gravação, ou
@@ -376,14 +383,15 @@ export function ConfigEditor({
     return whenHidden(section.current, () => {
       if (warned.current === failure) return;
       warned.current = failure;
-      showToast({
+      const toast = showToast({
         kind: 'danger',
         title: t('editor.erroGravar', { arquivo: name }),
         text: appErrorMessage(failure.error),
         persistent: true,
       });
+      failureToasts.set(fileKey, toast);
     });
-  }, [failure, pending, name, t]);
+  }, [failure, pending, fileKey, name, t]);
 
   // Sempre a versão mais nova, sem refazer o registro a cada tecla.
   const latest = useRef({ text, base, doWrite });
