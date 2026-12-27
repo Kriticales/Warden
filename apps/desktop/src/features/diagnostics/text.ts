@@ -99,6 +99,9 @@ export function phraseParams(entry: ReportFinding): Record<string, string> {
   const params = entry.finding.params;
   const first = entry.items[0]?.name;
   const second = entry.items[1]?.name;
+  // O recomendado que falta não é um item do pack: vem no parâmetro, com o nome quando conhecido.
+  const recommended = params.recommended_mod;
+  const recommendedName = recommended ? (entry.labels[recommended] ?? recommended) : undefined;
   const values: Record<string, string> = {};
   for (const key of LOG_PARAMS) values[key] = '?';
   Object.assign(values, params);
@@ -107,7 +110,7 @@ export function phraseParams(entry: ReportFinding): Record<string, string> {
   return {
     ...values,
     nome,
-    outro: second ?? params.other_name ?? params.other ?? '?',
+    outro: second ?? recommendedName ?? params.other_name ?? params.other ?? '?',
     dep,
     modNome: params.mod_name ?? first ?? params.mod ?? '?',
     depNome: params.dependency_name ?? params.dependency ?? dep,
@@ -126,6 +129,8 @@ export function phraseKey(entry: ReportFinding): string | null {
     const key = `achados.${finding.titleKey.slice(prefix.length)}`;
     if (exists(`${key}.titulo`)) return key;
   }
+  // Mesma regra (`W_CONFLICTS`) dos conflitos, mas aqui não há conflito: falta um recomendado.
+  if (finding.params.recommended_mod) return 'achados.recomendadoAusente';
   const rule =
     finding.rule === 'E_JAVA' && finding.items.length === 0 ? 'E_JAVA_PACK' : finding.rule;
   return exists(`regras.${rule}.titulo`) ? `regras.${rule}` : null;
