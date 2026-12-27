@@ -26,6 +26,7 @@ import { Icon } from '../../../components/ui/icon';
 import { showToast } from '../../../components/ui/toast';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type {
+  AiConversationSummary,
   AiLocalPick,
   AiPreview,
   AiProvider,
@@ -65,6 +66,7 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
   useStandaloneLiveUpdates();
 
   const goNew = () => {
+    setDrawer(false);
     void navigate({ to: '/analisar-log' });
   };
   const goTo = (id: string) => {
@@ -82,6 +84,7 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
       <StandaloneConversation
         key={conversationId}
         conversationId={conversationId}
+        listed={list.data?.find((item) => item.id === conversationId)}
         drawer={drawer}
         onDrawer={setDrawer}
         onNew={goNew}
@@ -151,12 +154,14 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
 
 function StandaloneConversation({
   conversationId,
+  listed,
   drawer,
   onDrawer,
   onNew,
   onDeleted,
 }: {
   conversationId: string;
+  listed: AiConversationSummary | undefined;
   drawer: boolean;
   onDrawer: (open: boolean) => void;
   onNew: () => void;
@@ -168,27 +173,11 @@ function StandaloneConversation({
   const send = useSendStandalone(conversationId);
   const retry = useRetryStandalone(conversationId);
   const remove = useDeleteStandalone();
-  if (conversation.isPending) {
-    return (
-      <section className="sculk__chat">
-        <LoadingState label={ti('conversa.carregando')} />
-      </section>
-    );
-  }
-  if (conversation.isError) {
-    return (
-      <section className="sculk__chat">
-        <ChatHead title={ti('conversa.naoAchou')} />
-        <div className="newconv">
-          <ErrorPanel error={conversation.error} />
-        </div>
-      </section>
-    );
-  }
   return (
     <ChatColumn
       packId={null}
-      view={conversation.data}
+      conversation={conversation}
+      listed={listed}
       drawer={drawer}
       onDrawer={onDrawer}
       onNew={onNew}

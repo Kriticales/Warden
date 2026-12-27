@@ -9,9 +9,10 @@
  * Configurações, citando os três provedores, com o Gemini sugerido; as conversas continuam na
  * lista, e cada uma continua no provedor em que começou.
  */
+import type { UseQueryResult } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { KeyRound, PanelRight, Plus } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { INNER_TITLE, PAGE_TITLE_ATTRIBUTE } from '../../../app/layout/focus';
@@ -24,6 +25,7 @@ import { Button, buttonVariants } from '../../../components/ui/button';
 import { Icon } from '../../../components/ui/icon';
 import { showToast } from '../../../components/ui/toast';
 import type {
+  AiConversationSummary,
   AiConversationView,
   AiProvider,
   AiSymptom,
@@ -75,6 +77,7 @@ export function SculkPage({
   useAiLiveUpdates(packId);
 
   const goNew = () => {
+    setDrawer(false);
     void navigate({ to: '/packs/$packId/ia', params: { packId } });
   };
   const goTo = (id: string) => {
@@ -103,6 +106,7 @@ export function SculkPage({
         key={conversationId}
         packId={packId}
         conversationId={conversationId}
+        listed={list.data?.find((item) => item.id === conversationId)}
         drawer={drawer}
         onDrawer={setDrawer}
         onNew={goNew}
@@ -180,10 +184,19 @@ export function SculkHead({
  * O topo da coluna do meio: o título e o que vier ao lado. Ao trocar de conversa, o foco vai para
  * este título, e não para o da tela, que não muda.
  */
-export function ChatHead({ title, children }: { title: string; children?: ReactNode }) {
+export function ChatHead({
+  title,
+  headingRef,
+  children,
+}: {
+  title: string;
+  headingRef?: Ref<HTMLHeadingElement>;
+  children?: ReactNode;
+}) {
   return (
     <div className="colhead">
       <h2
+        ref={headingRef}
         className="sculk__title"
         title={title}
         tabIndex={-1}
@@ -328,20 +341,21 @@ const isNearEnd = (area: HTMLElement): boolean =>
  * resposta (ou o erro) chega, rola até o começo dela, mas só se a pessoa estava no fim. Abrir uma
  * conversa não rola. Devolve o que vai na área que rola.
  */
-function useFollowConversation(view: AiConversationView) {
+function useFollowConversation(view: AiConversationView | null) {
   const area = useRef<HTMLDivElement>(null);
   /** A pessoa está no fim. Só muda quando ela rola ou abre algo, nunca porque chegou conteúdo. */
   const following = useRef(true);
   const lastTop = useRef(0);
   const seen = useRef<{ id: string; turns: number; settled: boolean } | null>(null);
 
-  const id = view.summary.id;
-  const turns = view.turns.length;
-  const last = view.turns.at(-1);
-  const settled = !!last?.answer || (!!last?.failure && view.live === null);
+  const id = view?.summary.id ?? null;
+  const turns = view?.turns.length ?? 0;
+  const last = view?.turns.at(-1);
+  const settled = !!last?.answer || (!!last?.failure && view?.live === null);
 
   // Antes da pintura: depois dela, o navegador pode mexer na rolagem por conta do conteúdo novo.
   useLayoutEffect(() => {
+    if (id === null) return;
     const before = seen.current;
     seen.current = { id, turns, settled };
     if (before?.id !== id) {
@@ -374,10 +388,30 @@ function useFollowConversation(view: AiConversationView) {
   };
 }
 
-/** A conversa aberta: topo, mensagens, campo de pergunta e a gaveta Detalhes. */
+/**
+ * O foco que ficou no título da tela vem para o da conversa quando ele só aparece depois da
+ * navegação (a lista ainda não tinha o título). Quem já foi para outro lugar fica onde está.
+ */
+function useClaimFocusFromScreenTitle(hasTitle: boolean) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // O título da tela é o marcado sem valor; o da conversa é o `INNER_TITLE`.
+    if (hasTitle && document.activeElement?.getAttribute(PAGE_TITLE_ATTRIBUTE) === '') {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [hasTitle]);
+  return heading;
+}
+
+/**
+ * A conversa aberta: topo, mensagens, campo de pergunta e a gaveta Detalhes. Enquanto é lida, o
+ * topo já tem o título que a lista conhece, no mesmo elemento que fica quando ela chega: é nele
+ * que o foco está.
+ */
 export function ChatColumn({
   packId,
-  view,
+  conversation,
+  listed,
   drawer,
   onDrawer,
   onNew,
@@ -388,7 +422,9 @@ export function ChatColumn({
   placeholder,
 }: {
   packId: PackId | null;
-  view: AiConversationView;
+  conversation: UseQueryResult<AiConversationView, unknown>;
+  /** O resumo desta conversa na lista, se ela já foi lida. */
+  listed: AiConversationSummary | undefined;
   drawer: boolean;
   onDrawer: (open: boolean) => void;
   onNew: () => void;
@@ -403,46 +439,70 @@ export function ChatColumn({
   placeholder?: string | undefined;
 }) {
   const { t } = useTranslation('ia');
-  const notices = noticesOf(view, view.provider);
-  const last = view.turns.at(-1);
+  const view = conversation.isPending || conversation.isError ? null : conversation.data;
+  const notices = view ? noticesOf(view, view.provider) : [];
+  const last = view?.turns.at(-1);
   const follow = useFollowConversation(view);
+  const summary = view?.summary ?? listed;
+  const title = conversation.isError
+    ? t('conversa.naoAchou')
+    : summary
+      ? conversationTitle(summary)
+      : null;
+  const heading = useClaimFocusFromScreenTitle(title !== null);
   return (
     <>
-      <section className="sculk__chat" aria-label={conversationTitle(view.summary)}>
-        <ChatHead title={conversationTitle(view.summary)}>
-          <span className="sculk__meta">
-            {t('conversa.meta', {
-              provedor: providerName(view.provider),
-              quando: formatWhen(view.summary.createdAtMs),
-            })}
-          </span>
-          <DetailsButton
-            open={drawer}
-            count={notices.length}
-            onToggle={() => {
-              onDrawer(!drawer);
-            }}
-          />
-        </ChatHead>
-        <div className="sculk__scroll" {...follow}>
-          <Thread packId={packId} view={view} onRetry={onRetry} />
-        </div>
-        <div className="composer__key">
-          <KeyMissing provider={view.provider} />
-        </div>
-        <Composer
-          key={view.summary.id}
-          provider={view.provider}
-          reading={view.live !== null}
-          waitingAnswer={!last?.answer && view.live === null}
-          initialMode={lastMode(view.turns)}
-          sending={send.isPending}
-          error={send.error}
-          onSend={send.run}
-          placeholder={placeholder}
-        />
+      <section className="sculk__chat" aria-label={title ?? undefined}>
+        {title !== null ? (
+          <ChatHead title={title} headingRef={heading}>
+            {view ? (
+              <>
+                <span className="sculk__meta">
+                  {t('conversa.meta', {
+                    provedor: providerName(view.provider),
+                    quando: formatWhen(view.summary.createdAtMs),
+                  })}
+                </span>
+                <DetailsButton
+                  open={drawer}
+                  count={notices.length}
+                  onToggle={() => {
+                    onDrawer(!drawer);
+                  }}
+                />
+              </>
+            ) : null}
+          </ChatHead>
+        ) : null}
+        {view ? (
+          <>
+            <div className="sculk__scroll" {...follow}>
+              <Thread packId={packId} view={view} onRetry={onRetry} />
+            </div>
+            <div className="composer__key">
+              <KeyMissing provider={view.provider} />
+            </div>
+            <Composer
+              key={view.summary.id}
+              provider={view.provider}
+              reading={view.live !== null}
+              waitingAnswer={!last?.answer && view.live === null}
+              initialMode={lastMode(view.turns)}
+              sending={send.isPending}
+              error={send.error}
+              onSend={send.run}
+              placeholder={placeholder}
+            />
+          </>
+        ) : conversation.isError ? (
+          <div className="newconv">
+            <ErrorPanel error={conversation.error} />
+          </div>
+        ) : (
+          <LoadingState label={t('conversa.carregando')} />
+        )}
       </section>
-      {drawer ? (
+      {view && drawer ? (
         <DetailsDrawer
           view={view}
           notices={notices}
@@ -464,6 +524,7 @@ export function ChatColumn({
 function ConversationColumn({
   packId,
   conversationId,
+  listed,
   drawer,
   onDrawer,
   onNew,
@@ -471,6 +532,7 @@ function ConversationColumn({
 }: {
   packId: PackId;
   conversationId: string;
+  listed: AiConversationSummary | undefined;
   drawer: boolean;
   onDrawer: (open: boolean) => void;
   onNew: () => void;
@@ -481,27 +543,11 @@ function ConversationColumn({
   const send = useSendQuestion(packId, conversationId);
   const { retry } = useRetryConversation(packId, conversationId);
   const remove = useDeleteConversation(packId);
-  if (conversation.isPending) {
-    return (
-      <section className="sculk__chat">
-        <LoadingState label={t('conversa.carregando')} />
-      </section>
-    );
-  }
-  if (conversation.isError) {
-    return (
-      <section className="sculk__chat">
-        <ChatHead title={t('conversa.naoAchou')} />
-        <div className="newconv">
-          <ErrorPanel error={conversation.error} />
-        </div>
-      </section>
-    );
-  }
   return (
     <ChatColumn
       packId={packId}
-      view={conversation.data}
+      conversation={conversation}
+      listed={listed}
       drawer={drawer}
       onDrawer={onDrawer}
       onNew={onNew}
