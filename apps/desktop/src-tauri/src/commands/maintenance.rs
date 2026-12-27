@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -219,8 +219,7 @@ pub(crate) async fn check(
         .await
         .map_err(|error| AppError::internal(format!("ler os mods: {error}")))??
     };
-    let now = SystemTime::now();
-    let at = millis(now);
+    let at = millis(SystemTime::now());
     let modrinth_keys = mods.modrinth();
     let curse_keys = mods.curseforge();
     let client = if curse_keys.is_empty() {
@@ -261,7 +260,11 @@ pub(crate) async fn check(
                 Lookup::Unreadable => None,
             };
             let finding = data
-                .and_then(|(_, data)| data.classify(&item.path, now, &releases))
+                .and_then(|(at, data)| {
+                    // A data da resposta, que sem internet pode ser antiga (a mesma do texto).
+                    let checked = UNIX_EPOCH + Duration::from_millis(*at);
+                    data.classify(&item.path, checked, &releases)
+                })
                 .map(|finding| entry(finding, item, &ignored));
             MaintenanceItem {
                 path: item.path.clone(),
@@ -715,6 +718,60 @@ mod tests {
         check(&next, pack, true).await.unwrap();
         assert_eq!(requests(&gate, "/v2/"), 6);
         assert_eq!(requests(&gate, "/v1/"), 6);
+    }
+
+    /// 01/10/2026, ao meio-dia (UTC), em milissegundos desde 1970.
+    const OCTOBER: u64 = 1_790_856_000_000;
+
+    /// Grava no cache o que o Modrinth teria respondido sobre o `mr0` numa verificação antiga.
+    async fn save_modrinth(state: &AppState, pack: PackId, at: u64, updated: &str) {
+        let mut projects: Vec<warden_modrinth::Project> = serde_json::from_str(PROJECTS).unwrap();
+        let mut project = projects.swap_remove(0);
+        project.status = warden_modrinth::ProjectStatus::Approved;
+        project.updated = updated.into();
+        project.game_versions = vec!["1.21.1".into()];
+        let saved = vec![Saved {
+            key: ModrinthKey {
+                project: "AANobbMI".into(),
+                algorithm: HashAlgorithm::Sha1,
+                hash: SODIUM.into(),
+            },
+            at,
+            evidence: ModrinthEvidence::new(Some(&project), true),
+        }];
+        let cache = state.modrinth.cache().unwrap();
+        let kind = format!("maintenance-v1/{pack}");
+        cache
+            .put_tag(&kind, serde_json::to_string(&saved).unwrap())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn sem_internet_o_tempo_parado_e_contado_ate_a_data_da_consulta() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        reply(&gate);
+        let state = state_at(dir.path(), &gate);
+        let pack = pack_with_mods(&state, dir.path(), 0);
+        set_mods(&pack_root(&state, pack).unwrap(), 1, 0);
+        let down = Answer::json(&json!({})).with_status(503);
+        gate.answer("GET", "/v2/projects", down.clone());
+        gate.answer("POST", "/v2/version_files", down);
+        let mr = "mods/mr0.pw.toml";
+
+        // Na consulta guardada o projeto estava parado havia 17 meses; hoje já passaram mais de
+        // 18, mas ninguém sabe o que saiu depois.
+        save_modrinth(&state, pack, OCTOBER, "2025-05-01T12:00:00Z").await;
+        let report = check(&state, pack, false).await.unwrap();
+        assert_eq!(report.modrinth, Some(SourceProblem::Offline));
+        assert_eq!(row(&report, mr).checked_at_ms, Some(OCTOBER));
+        assert_eq!(rule(&report, mr), None);
+
+        // O que já estava parado havia mais de 18 meses na consulta continua apontado.
+        save_modrinth(&state, pack, OCTOBER, "2025-01-01T12:00:00Z").await;
+        let report = check(&state, pack, false).await.unwrap();
+        assert_eq!(rule(&report, mr), Some("I_MAINT_STALE"));
     }
 
     #[tokio::test]

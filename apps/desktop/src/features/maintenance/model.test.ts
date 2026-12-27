@@ -45,4 +45,12 @@ describe('manutenção: lógica', () => {
     expect(elapsed('2024-10-04T00:00:00Z', now)).toEqual({ years: 2, months: 0 });
     expect(elapsed('2025-02-05T00:00:00Z', now)).toEqual({ years: 1, months: 7 });
   });
+
+  it('o dia que o mês de chegada não tem vira o último dele, como no Rust', () => {
+    // 31/08/2024 + 18 meses é 28/02/2026: nesse dia o Rust já conta 18.
+    const last = Date.parse('2026-02-28T12:00:00Z');
+    expect(elapsed('2024-08-31T00:00:00Z', last)).toEqual({ years: 1, months: 6 });
+    const before = Date.parse('2026-02-27T12:00:00Z');
+    expect(elapsed('2024-08-31T00:00:00Z', before)).toEqual({ years: 1, months: 5 });
+  });
 });

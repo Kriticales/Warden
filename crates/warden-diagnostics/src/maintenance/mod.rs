@@ -159,12 +159,14 @@ impl Observation {
         self.latest_file.as_deref()
     }
 
-    /// Uma situação por mod, por gravidade. No dia exato do limite ainda não passou dele.
+    /// Uma situação por mod, por gravidade. `checked` é quando a plataforma respondeu: o tempo
+    /// parado é contado até ali, porque uma resposta guardada não diz o que saiu depois. No dia
+    /// exato do limite ainda não passou dele.
     #[must_use]
     pub fn classify(
         &self,
         path: &str,
-        now: SystemTime,
+        checked: SystemTime,
         releases: &Releases<'_>,
     ) -> Option<Finding> {
         let (code, severity, field) = if let Some(reason) = &self.file_problem {
@@ -173,7 +175,7 @@ impl Observation {
             ("W_MAINT_PROJECT_REMOVED", Severity::Warning, reason.clone())
         } else if let Some(reason) = &self.archived {
             ("W_MAINT_ARCHIVED", Severity::Warning, reason.clone())
-        } else if let Some(date) = self.stale(now) {
+        } else if let Some(date) = self.stale(checked) {
             let field = match self.source {
                 Source::Modrinth => "updated",
                 Source::CurseForge => "latestFiles.fileDate",
@@ -220,11 +222,11 @@ impl Observation {
         Some(finding)
     }
 
-    fn stale(&self, now: SystemTime) -> Option<&str> {
+    fn stale(&self, checked: SystemTime) -> Option<&str> {
         let date = self.latest_file()?;
         let last = parse_date(date)?.checked_to_offset(UtcOffset::UTC)?;
         let limit = add_months(last, POLICY.meses_sem_atualizacao)?;
-        (OffsetDateTime::from(now) > limit).then_some(date)
+        (OffsetDateTime::from(checked) > limit).then_some(date)
     }
 }
 

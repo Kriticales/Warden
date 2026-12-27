@@ -106,7 +106,9 @@ export function elapsed(date: string, now: number): { years: number; months: num
   const to = new Date(now);
   let months =
     (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth();
-  if (to.getUTCDate() < from.getUTCDate()) months -= 1;
+  // Como no Rust: o dia que o mês de chegada não tem vira o último dele.
+  const lastDay = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
+  if (to.getUTCDate() < Math.min(from.getUTCDate(), lastDay)) months -= 1;
   const whole = Math.max(0, months);
   return { years: Math.floor(whole / 12), months: whole % 12 };
 }
