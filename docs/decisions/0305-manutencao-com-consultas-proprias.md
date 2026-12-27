@@ -9,7 +9,7 @@ A ARCHITECTURE §21.2 previa a manutenção dentro do produtor de atualizações
 ## Decisão
 
 1. **Comando próprio, `maintenance_check`,** pedido pela interface ao abrir o pack, junto com a verificação de atualizações, e por **Verificar agora**.
-2. **Lotes próprios.** No Modrinth, os projetos em lotes de 150 e os hashes em lotes de 1000: três consultas para 300 mods, a meta da SPEC §8.
+2. **Lotes próprios.** No Modrinth, os projetos em lotes de 300 e os hashes em lotes de 1000, um por tipo de hash: no máximo três consultas para 300 mods, a meta da SPEC §8.
 3. **Resultado fora do relatório do pré-teste.** O do Modrinth fica no cache de metadados (`maintenance-v1/{pack}`); o da CurseForge, só na memória. As regras `*_MAINT_*` usam o mesmo formato de achado, com o mesmo "Ignorar neste pack".
 4. **Data do "sem atualização" no Modrinth:** a `updated` do projeto, que já vem no lote de projetos (ARCHITECTURE §21.2).
 

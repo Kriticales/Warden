@@ -37,9 +37,9 @@ pub const BASE_URL_ENV: &str = "WARDEN_API_BASE_MODRINTH";
 pub const ID_BATCH: usize = 100;
 
 /// IDs por requisição em [`ModrinthClient::projects_now`]: a meta da manutenção é no máximo três
-/// consultas para 300 mods (SPEC §8), e com 150 (URL de uns 2,6 KB, aceita pela API) os projetos
-/// cabem em duas.
-const PROJECTS_NOW_BATCH: usize = 150;
+/// consultas para 300 mods (SPEC §8), e duas delas podem ser as de arquivos (uma por tipo de
+/// hash). Com 300 a URL fica com uns 5 KB, aceita pela API.
+const PROJECTS_NOW_BATCH: usize = 300;
 
 /// Hashes por requisição em `/version_files` e `/version_files/update`. A API não documenta
 /// limite; 1000 cobre um pack grande numa requisição só.

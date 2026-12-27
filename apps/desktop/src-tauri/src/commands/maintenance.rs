@@ -522,6 +522,11 @@ mod tests {
     }
 
     fn set_mods(root: &Path, mr: usize, cf: usize) {
+        set_mixed_mods(root, mr, cf, mr);
+    }
+
+    /// Como [`set_mods`], com os mods do Modrinth a partir de `sha512_from` apontando sha512.
+    fn set_mixed_mods(root: &Path, mr: usize, cf: usize, sha512_from: usize) {
         let mut index = PackIndex::default();
         let mut write = |path: String, meta: Metafile| {
             let text = meta.to_toml_string();
@@ -542,11 +547,17 @@ mod tests {
                 version_id: format!("VERS{n:04}"),
                 filename: format!("mr-{n}.jar"),
                 url: "https://cdn.modrinth.com/test.jar".into(),
-                hash_format: HashFormat::Sha1,
+                hash_format: if n < sha512_from {
+                    HashFormat::Sha1
+                } else {
+                    HashFormat::Sha512
+                },
                 hash: if n == 0 {
                     SODIUM.into()
-                } else {
+                } else if n < sha512_from {
                     format!("{n:040x}")
+                } else {
+                    format!("{n:0128x}")
                 },
             };
             write(
@@ -693,7 +704,8 @@ mod tests {
             assert_eq!(abandoned.finding.title_key(), "W_MAINT_ABANDONED");
             assert_eq!(rule(&report, "mods/cf2.pw.toml"), None);
         }
-        assert_eq!(requests(&gate, "/v2/"), 3);
+        // Só SHA-1: um lote de projetos e um de arquivos.
+        assert_eq!(requests(&gate, "/v2/"), 2);
         assert_eq!(requests(&gate, "/v1/"), 2);
         for request in gate.requests().iter().filter(|r| r.method == "POST") {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
@@ -713,11 +725,26 @@ mod tests {
         save_curseforge_key(&next);
         let report = check(&next, pack, false).await.unwrap();
         assert_eq!(report.items.len(), 350);
-        assert_eq!(requests(&gate, "/v2/"), 3);
+        assert_eq!(requests(&gate, "/v2/"), 2);
         assert_eq!(requests(&gate, "/v1/"), 4);
         check(&next, pack, true).await.unwrap();
-        assert_eq!(requests(&gate, "/v2/"), 6);
+        assert_eq!(requests(&gate, "/v2/"), 4);
         assert_eq!(requests(&gate, "/v1/"), 6);
+    }
+
+    #[tokio::test]
+    async fn trezentos_mods_com_sha1_e_sha512_cabem_em_tres_consultas() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        reply(&gate);
+        let state = state_at(dir.path(), &gate);
+        let pack = pack_with_mods(&state, dir.path(), 0);
+        set_mixed_mods(&pack_root(&state, pack).unwrap(), 300, 0, 200);
+        let report = check(&state, pack, false).await.unwrap();
+        assert_eq!(report.items.len(), 300);
+        assert_eq!(report.modrinth, None);
+        // Um lote de projetos e um de arquivos por tipo de hash.
+        assert_eq!(requests(&gate, "/v2/"), 3);
     }
 
     /// 01/10/2026, ao meio-dia (UTC), em milissegundos desde 1970.
