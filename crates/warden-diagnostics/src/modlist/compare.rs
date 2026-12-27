@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Candidate, History, JarMods, ListOrigin, ListedMod, MASK, ModList, Release, SavedMod,
-    hides_version, is_hidden, may_be,
+    hides_version, is_hidden, may_be, names_files,
 };
 use crate::LogLoader;
 
@@ -298,7 +298,7 @@ fn against(list: &ModList, candidate: &Candidate) -> Comparison {
     settle(&mut nested, &mut slots, &mut result, by_id);
     by_part_of_id(&mut nested, &mut slots, &mut result);
 
-    let ids_only = list.mods.iter().all(|listed| listed.filename.is_none());
+    let ids_only = !names_files(&list.mods);
     for saved in slots.into_iter().filter_map(|slot| slot.saved) {
         let name = saved.name.clone();
         match &saved.jar {

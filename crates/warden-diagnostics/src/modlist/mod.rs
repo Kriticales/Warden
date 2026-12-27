@@ -99,8 +99,7 @@ impl ModList {
         self.loader = self.loader.or(other.loader);
         self.pack_sha256 = self.pack_sha256.take().or(other.pack_sha256);
         let quality = |origin: ListOrigin, truncated: bool, mods: &[ListedMod]| {
-            let files = mods.iter().any(|listed| listed.filename.is_some());
-            (origin, !truncated, files, mods.len())
+            (origin, !truncated, names_files(mods), mods.len())
         };
         if quality(other.origin, other.truncated, &other.mods)
             > quality(self.origin, self.truncated, &self.mods)
@@ -158,6 +157,15 @@ fn may_be(hidden: &str, whole: &str, cut: bool) -> bool {
         rest = &rest[at + piece.len()..];
     }
     !rest.is_empty()
+}
+
+/// O id da linha do `OptiFine`, que a leitura acrescenta à lista de qualquer loader.
+const OPTIFINE: &str = "optifine";
+
+/// A lista diz os arquivos. A do Fabric só tem ids, e a linha do `OptiFine` não a muda.
+fn names_files(mods: &[ListedMod]) -> bool {
+    mods.iter()
+        .any(|listed| listed.filename.is_some() && listed.id.as_deref() != Some(OPTIFINE))
 }
 
 #[cfg(test)]

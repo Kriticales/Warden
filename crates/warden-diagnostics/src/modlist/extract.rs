@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{ListOrigin, ListedMod, ModList, hides_version, is_hidden};
+use super::{ListOrigin, ListedMod, ModList, OPTIFINE, hides_version, is_hidden};
 use crate::postcrash::{detect_lines, strip_formatting, text_fixed_regex as fixed_regex};
 use crate::{LogLoader, Placeholder};
 
@@ -31,7 +31,7 @@ static MODS_LOADED: LazyLock<Regex> =
 static FOUND: LazyLock<Regex> =
     LazyLock::new(|| fixed_regex(r#"Found mod file (?:"([^"]+\.jar)"|(\S.*?\.jar) of type )"#));
 /// O `OptiFine` não entra na tabela de mods do Forge: aparece só na linha `FML:` ou na dele.
-static OPTIFINE: LazyLock<Regex> = LazyLock::new(|| {
+static OPTIFINE_LINE: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(r"^(?:FML: .*Optifine |OptiFine Version: )(?P<file>OptiFine_(?P<version>\S+))")
 });
 
@@ -368,7 +368,7 @@ impl Lists {
 
     /// Uma linha que se reconhece sozinha, fora de seção.
     fn standalone(&mut self, line: &str) -> bool {
-        if let Some(captures) = OPTIFINE.captures(line) {
+        if let Some(captures) = OPTIFINE_LINE.captures(line) {
             self.optifine = Some((captures["file"].to_owned(), captures["version"].to_owned()));
         }
         if let Some(captures) = MODS_LOADED.captures(line) {
@@ -558,7 +558,7 @@ fn read(text: &str) -> (ModList, Kept) {
         if let Some((file, version)) = &lists.optifine {
             best.add(&Row {
                 file: &format!("{file}.jar"),
-                id: "optifine",
+                id: OPTIFINE,
                 name: "OptiFine",
                 version,
                 nested: false,

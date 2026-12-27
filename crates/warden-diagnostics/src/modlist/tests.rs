@@ -569,3 +569,19 @@ fn jar_solto_com_id_embutido_e_a_mais() {
     assert_eq!(comparison.extra.len(), 1);
     assert_eq!(comparison.extra[0].label(), "flywheel");
 }
+
+/// Revisão, achado 5: a linha do `OptiFine` tem arquivo, mas a lista do Fabric só tem ids.
+#[test]
+fn optifine_no_fabric_nao_faz_o_jar_nao_lido_faltar() {
+    let text = "\tMinecraft Version: 1.20.1\n\tFabric Mods: \n\
+                \t\ta: A 1\n\t\tb: B 1\n\t\toptifabric: OptiFabric 1.14\n\
+                \tOptiFine Version: OptiFine_1.20.1_HD_U_I6\n";
+    let list = extract(text);
+    assert_eq!(list.mods.len(), 4);
+    let mut versions = fabric_pack(&[("a", "1"), ("b", "1"), ("optifabric", "1.14")]);
+    assert!(matches!(compare(&list, &versions), Verdict::Near { .. }));
+    for saved in &mut versions.candidates[0].mods {
+        saved.jar = JarMods::Unread;
+    }
+    assert_eq!(compare(&list, &versions), Verdict::Incomplete);
+}
