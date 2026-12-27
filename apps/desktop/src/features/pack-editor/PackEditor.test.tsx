@@ -285,6 +285,7 @@ describe('pack aberto (T05)', () => {
     /** Digita em Configs; `breakPack` e `fixPack` mudam o pack por fora, com o aviso do vigia. */
     async function typeInConfigs() {
       let broken: (() => unknown) | null = null;
+      let breaksOnWrite = false;
       const opened = editorBackend({
         handlers: {
           pack_get: () => (broken ? broken() : opened.row),
@@ -312,7 +313,10 @@ describe('pack aberto (T05)', () => {
                   readOnly: null,
                   modifiedAtMs: 1,
                 } satisfies ConfigContent),
-          config_write: failure,
+          config_write: () => {
+            if (breaksOnWrite) broken = () => ({ ...opened.row, status: 'folderMissing' });
+            return failure();
+          },
         },
       });
       const { backend, row, url } = opened;
@@ -344,6 +348,10 @@ describe('pack aberto (T05)', () => {
         breakPack: (answer: () => unknown = () => ({ ...row, status: 'invalidPack' })) =>
           change(answer),
         fixPack: () => change(null),
+        /** A pasta some sem o vigia avisar: quem descobre é a gravação. */
+        breakOnWrite: () => {
+          breaksOnWrite = true;
+        },
       };
     }
 
@@ -419,6 +427,25 @@ describe('pack aberto (T05)', () => {
       );
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(backend.callsOf('config_write')).toHaveLength(1);
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('a gravação que descobre a pasta sumida também avisa, uma vez', async () => {
+      const user = userEvent.setup();
+      const { backend, breakOnWrite, fixPack } = await typeInConfigs();
+      breakOnWrite();
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+
+      await screen.findByText('A pasta deste pack não foi encontrada');
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notice = await screen.findByText(title, { selector: '.toast strong' });
+      expect(notice.closest('[hidden]')).toBeNull();
+      expect(useToastStore.getState().toasts.filter((toast) => toast.title === title)).toHaveLength(
+        1,
+      );
       await fixPack();
       await expectTyped();
     });
