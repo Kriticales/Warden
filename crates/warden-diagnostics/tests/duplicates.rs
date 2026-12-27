@@ -7,17 +7,19 @@
 // Auxiliares de teste fora de funções #[test]: falhar com mensagem é o comportamento certo.
 #![allow(clippy::expect_used, clippy::panic)]
 
+use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 
 use warden_diagnostics::duplicates::{
     DuplicatesInput, DuplicatesReport, MaterialConfidence, MaterialEvidence, OreUnification,
     PackMod, RepeatedMaterial, UnifierSolution, analyze,
 };
-use warden_jarmeta::Loader;
+use warden_jarmeta::index::sha256_hex;
 use warden_jarmeta::materials::{
     DeclaredMod, ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, MaterialKind, NameSource,
-    OreFeature, OreSource,
+    OreFeature, OreSource, read_materials,
 };
+use warden_jarmeta::{Limits, Loader};
 
 fn reading(name: &str) -> JarMaterials {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,6 +27,22 @@ fn reading(name: &str) -> JarMaterials {
         .join(format!("{name}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// A leitura de um jar do Forge montado aqui, com o mod `id` e estes arquivos.
+fn jar(id: &str, files: &[(&str, &str)]) -> JarMaterials {
+    let descriptor = format!(
+        "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"{id}\"\nversion=\"1.0\"\n"
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let descriptor = ("META-INF/mods.toml", descriptor.as_str());
+    for (name, text) in std::iter::once(&descriptor).chain(files) {
+        zip.start_file(*name, options).expect("entrada");
+        zip.write_all(text.as_bytes()).expect("entrada");
+    }
+    let bytes = zip.finish().expect("zip").into_inner();
+    read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar legível")
 }
 
 /// `(nome mostrado, leitura)` de cada mod.
@@ -204,6 +222,138 @@ fn ca_t32_01_sobras_de_idioma_e_de_modelo_nao_sao_itens() {
     assert!(
         !ids.contains(&"copper") && !ids.contains(&"iron"),
         "{ids:?}"
+    );
+}
+
+/// Um mod que traz tradução ou modelo de outro que não está no pack não vira dois.
+#[test]
+fn arquivos_de_um_mod_ausente_nao_contam() {
+    let solo = jar(
+        "solo",
+        &[
+            (
+                "data/forge/tags/items/ingots/tin.json",
+                r#"{"values": ["solo:tin_ingot"]}"#,
+            ),
+            ("assets/solo/models/item/tin_ingot.json", "{}"),
+            (
+                "assets/solo/lang/en_us.json",
+                r#"{"item.solo.tin_ingot": "Tin Ingot"}"#,
+            ),
+            (
+                "assets/thermal/lang/en_us.json",
+                r#"{"item.thermal.tin_ingot": "Tin Ingot"}"#,
+            ),
+            ("assets/mekanism/models/item/ingot_tin.json", "{}"),
+            // Tradução e modelo juntos também não fazem o mod existir.
+            (
+                "assets/create/lang/en_us.json",
+                r#"{"item.create.tin_ingot": "Tin Ingot"}"#,
+            ),
+            ("assets/create/models/item/tin_ingot.json", "{}"),
+        ],
+    );
+    let report = run("1.20.1", Loader::Forge, &vec![("Solo", solo)]);
+    assert_eq!(report.materials, []);
+}
+
+/// O item é do mod que declara o espaço de nomes, mesmo que outro, antes dele na lista, traga
+/// arquivos com o nome dele.
+#[test]
+fn o_dono_do_item_e_o_mod_que_declara_o_espaco_de_nomes() {
+    let compat = jar(
+        "compat",
+        &[
+            ("assets/mekanism/models/item/ingot_tin.json", "{}"),
+            (
+                "assets/mekanism/lang/en_us.json",
+                r#"{"item.mekanism.ingot_tin": "x", "item.mekanism.ingot_zinc": "x"}"#,
+            ),
+            ("assets/mekanism/models/item/ingot_zinc.json", "{}"),
+            // E uma tag que cita o item dele.
+            (
+                "data/forge/tags/items/ingots/tin.json",
+                r#"{"values": ["mekanism:ingot_tin"]}"#,
+            ),
+        ],
+    );
+    let mut mods = vec![("Compatibilidade", compat)];
+    mods.extend(real(&[MEKANISM_120, THERMAL_120]));
+    mods.push(("Zinco", tagged("other", "forge:ingots/zinc", "zinc_ingot")));
+    let report = run("1.20.1", Loader::Forge, &mods);
+    assert_eq!(
+        lines(material(&report, "tin")),
+        [
+            "Mekanism: mekanism:ingot_tin (gera minério)",
+            "Thermal Foundation: thermal:tin_ingot (gera minério)",
+        ]
+    );
+    // O Mekanism não tem zinco: o nome que só o outro mod traz não conta.
+    assert!(report.materials.iter().all(|m| m.id != "zinc"));
+}
+
+/// Sem o ID do mod como espaço de nomes, vale a única pasta de `assets/` do jar; e, na 1.12.2, a
+/// tradução de um mod ausente também não conta.
+#[test]
+fn espaco_de_nomes_diferente_do_id_e_traducao_antiga() {
+    let tinkers = jar(
+        "tconstruct",
+        &[(
+            "assets/tinker/lang/en_us.lang",
+            "item.tinker.ingotTin.name=x\n",
+        )],
+    );
+    let translated = jar(
+        "translated",
+        &[
+            (
+                "assets/translated/lang/en_us.lang",
+                "item.translated.ingotTin.name=x\n",
+            ),
+            (
+                "assets/thermalfoundation/lang/en_us.lang",
+                "item.thermalfoundation.ingotTin.name=x\n",
+            ),
+        ],
+    );
+    let mods = vec![("Tinkers", tinkers), ("Traduzido", translated)];
+    let report = run("1.12.2", Loader::Forge, &mods);
+    assert_eq!(
+        lines(material(&report, "tin")),
+        [
+            "Tinkers: item.tinker.ingotTin (só item)",
+            "Traduzido: item.translated.ingotTin (só item)",
+        ]
+    );
+}
+
+/// O Thermal em dois jars: o núcleo declara `thermal` e traz os nomes; o outro, os modelos.
+#[test]
+fn nome_e_modelo_em_jars_diferentes_do_mesmo_mod() {
+    let core = jar(
+        "thermal",
+        &[(
+            "assets/thermal/lang/en_us.json",
+            r#"{"item.thermal.tin_ingot": "Tin Ingot"}"#,
+        )],
+    );
+    let foundation = jar(
+        "thermal_foundation",
+        &[("assets/thermal/models/item/tin_ingot.json", "{}")],
+    );
+    let other = tagged("other", "forge:ingots/tin", "tin_ingot");
+    let mods = vec![
+        ("Thermal Foundation", foundation),
+        ("Thermal Core", core),
+        ("Outro", other),
+    ];
+    let report = run("1.18.2", Loader::Forge, &mods);
+    assert_eq!(
+        lines(material(&report, "tin")),
+        [
+            "Outro: other:tin_ingot (só item)",
+            "Thermal Core: thermal:tin_ingot (só item)",
+        ]
     );
 }
 

@@ -9,7 +9,8 @@
 //!
 //! - **Repetido** é o material com o mesmo tipo de item (lingote, minério, minério bruto, pó,
 //!   placa, pepita ou bloco) em dois ou mais mods, ou com minério gerado por dois ou mais. O mod
-//!   é o espaço de nomes do ID, e o Minecraft conta como um.
+//!   é o espaço de nomes do ID, e o Minecraft conta como um. O espaço de nomes é do jar que
+//!   declara o mod: arquivos para um mod que não está no pack não o criam.
 //! - **Certo ou provável**: uma tag é certa; o nome de um item é provável, e só conta se o item tem
 //!   nome no idioma e modelo. Até a 1.12.2 tudo é provável, porque os mods registram os materiais
 //!   em código. O minério é certo quando um
@@ -433,8 +434,10 @@ struct Collected<'a> {
     input: &'a DuplicatesInput<'a>,
     data: &'a Data,
     legacy: bool,
-    /// O jar de cada espaço de nomes.
-    owners: HashMap<&'a str, usize>,
+    /// O primeiro jar que declara cada mod.
+    declared: HashMap<&'a str, usize>,
+    /// O jar de cada espaço de nomes de [`undeclared`].
+    undeclared: HashMap<&'a str, usize>,
     /// Material de cada bloco de minério, pelas tags do pack todo.
     ore_blocks: HashMap<&'a str, usize>,
     materials: BTreeMap<usize, Claims>,
@@ -442,14 +445,18 @@ struct Collected<'a> {
 
 impl<'a> Collected<'a> {
     fn new(input: &'a DuplicatesInput<'a>, data: &'a Data, legacy: bool) -> Self {
-        let mut owners = HashMap::new();
+        let mut declared = HashMap::new();
+        let mut alone = HashMap::new();
         let mut ore_blocks = HashMap::new();
         for (position, module) in input.mods.iter().enumerate() {
             let Some(materials) = module.materials else {
                 continue;
             };
-            for namespace in namespaces(materials) {
-                owners.entry(namespace).or_insert(position);
+            for module in &materials.mods {
+                declared.entry(module.id.as_str()).or_insert(position);
+            }
+            if let Some(namespace) = undeclared(materials) {
+                alone.entry(namespace).or_insert(position);
             }
             for tag in &materials.tags {
                 let Some((MaterialKind::Ore, material)) = known_tag(data, &tag.id) else {
@@ -464,7 +471,8 @@ impl<'a> Collected<'a> {
             input,
             data,
             legacy,
-            owners,
+            declared,
+            undeclared: alone,
             ore_blocks,
             materials: BTreeMap::new(),
         }
@@ -508,13 +516,21 @@ impl<'a> Collected<'a> {
     }
 
     /// O jar de quem é um espaço de nomes: o próprio jar que fala dele, se também o declara, ou o
-    /// primeiro que o declara. `None` para o que não é de nenhum mod do pack (tags citam itens
-    /// de mods opcionais).
+    /// primeiro que o declara. Se nenhum declara, o jar que só tem conteúdo nele. `None` para o
+    /// que não é de nenhum mod do pack: tags citam itens de mods opcionais, e há jars com
+    /// tradução ou modelo para outros mods.
     fn owner(&self, namespace: &str, position: usize) -> Option<usize> {
-        if namespaces(self.materials_of(position)?).any(|own| own == namespace) {
+        let own = self.materials_of(position)?;
+        if own.declares(namespace) {
             return Some(position);
         }
-        self.owners.get(namespace).copied()
+        if let Some(owner) = self.declared.get(namespace) {
+            return Some(*owner);
+        }
+        if undeclared(own) == Some(namespace) {
+            return Some(position);
+        }
+        self.undeclared.get(namespace).copied()
     }
 
     fn tags(&mut self, position: usize) {
@@ -563,7 +579,8 @@ impl<'a> Collected<'a> {
     /// Um item da 1.13 em diante tem nome no idioma **e** modelo ou estado de bloco. Um só dos
     /// dois é sobra de um item que o mod tirou (o `ingot_copper` do Immersive Engineering, o
     /// `iron_nugget` do Tech Reborn). Os dois podem estar em jars diferentes: o Thermal Foundation
-    /// traz os modelos, e o núcleo dele, os nomes.
+    /// traz os modelos, e o núcleo dele, os nomes. O dono do item tem de trazer ao menos um: o que
+    /// só outro mod diz não conta.
     fn modern_names(&mut self) {
         let mut items: BTreeMap<&'a str, NamedItem<'a>> = BTreeMap::new();
         for position in 0..self.input.mods.len() {
@@ -574,7 +591,9 @@ impl<'a> Collected<'a> {
                     NameSource::Lang => known.lang = true,
                     NameSource::LegacyLang => continue,
                 }
-                known.owner.get_or_insert((position, item.file.as_str()));
+                if self.owner(&item.namespace, position) == Some(position) {
+                    known.owner.get_or_insert((position, item.file.as_str()));
+                }
             }
         }
         for (id, item) in items {
@@ -594,7 +613,8 @@ impl<'a> Collected<'a> {
     fn legacy_names(&mut self) {
         for position in 0..self.input.mods.len() {
             for item in self.names_of(position) {
-                if item.source != NameSource::LegacyLang {
+                let owner = self.owner(&item.namespace, position);
+                if item.source != NameSource::LegacyLang || owner != Some(position) {
                     continue;
                 }
                 if let Some((part, named)) = naming::of_legacy_key(&item.text) {
@@ -850,10 +870,14 @@ impl<'a> Collected<'a> {
     }
 }
 
-/// Os espaços de nomes de um jar: os mods declarados e as pastas de `assets/`.
-fn namespaces(materials: &JarMaterials) -> impl Iterator<Item = &str> {
-    let mods = materials.mods.iter().map(|module| module.id.as_str());
-    mods.chain(materials.assets.iter().map(String::as_str))
+/// O espaço de nomes de um jar que não usa o ID do mod nele (comum até a 1.12.2) ou não tem
+/// descritor: a única pasta de `assets/` com conteúdo. Com mais de uma, ou com a do próprio mod,
+/// não há como saber que a outra não é de um mod ausente.
+fn undeclared(materials: &JarMaterials) -> Option<&str> {
+    let [only] = materials.assets.as_slice() else {
+        return None;
+    };
+    (!materials.declares(only)).then_some(only.as_str())
 }
 
 /// O tipo e o material de uma tag, se está na lista.
