@@ -199,7 +199,7 @@ fn project_key(item: &ItemChange) -> Option<String> {
 
 /// Notas só para a montagem local do resumo. Não fazem parte do IPC das diferenças.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Notes {
+pub struct Notes {
     added: BTreeMap<String, String>,
     removed: BTreeMap<String, String>,
 }

@@ -189,8 +189,10 @@ pub struct ChangeSet {
     pub files: Vec<FileChange>,
     /// Notas e grupos que mudaram (`None` quando o arquivo deles não mudou).
     pub annotations: Option<crate::changelog_notes::AnnotationChanges>,
+    /// O texto das notas, só para montar o resumo nesta máquina. Público para quem monta um
+    /// `ChangeSet` com `..ChangeSet::default()` fora da crate (E0451).
     #[serde(skip)]
-    pub(crate) notes: crate::changelog_notes::Notes,
+    pub notes: crate::changelog_notes::Notes,
 }
 
 impl ChangeSet {

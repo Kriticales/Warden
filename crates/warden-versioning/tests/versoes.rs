@@ -407,3 +407,14 @@ fn commit_without_version(pack: &TestPack, path: &str) {
     git.commit(Some("HEAD"), &who, &who, "por fora", &tree, &[&head])
         .unwrap();
 }
+
+/// Quem usa a crate monta um `ChangeSet` a partir do padrão: nenhum campo pode ser só dela, senão
+/// a sintaxe `..ChangeSet::default()` deixa de compilar fora (E0451).
+#[test]
+fn o_change_set_se_monta_por_fora_da_crate() {
+    let changes = warden_versioning::ChangeSet {
+        configs: vec!["config/a.toml".into()],
+        ..warden_versioning::ChangeSet::default()
+    };
+    assert_eq!(changes.configs, ["config/a.toml"]);
+}
