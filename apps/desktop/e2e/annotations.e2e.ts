@@ -85,9 +85,10 @@ async function openPicker(): Promise<void> {
 }
 
 async function closeDrawer(): Promise<void> {
-  // Como em toda gravação no pack, o aviso "Concluída" fica na tela e o Esc o fecharia antes.
+  // Pelo botão, e não pelo Esc: toda gravação no pack mostra o aviso "Concluída", que pode chegar
+  // a qualquer momento e ficar com o Esc.
   await dismissToasts();
-  await browser.keys(['Escape']);
+  await $('[role="dialog"] .drawer__head button').click();
   await $('[role="dialog"]').waitForExist({ reverse: true });
 }
 
@@ -177,7 +178,9 @@ describe('Notas e grupos (W-08; T31)', () => {
     await item.click();
     await expect(item).toHaveAttribute('aria-checked', 'true');
     await screenshot('82-por-no-grupo');
+    await dismissToasts();
     await browser.keys(['Escape']);
+    await $('[role="menu"]').waitForExist({ reverse: true });
     await expect($('[role="dialog"] .note__chips')).toHaveText(
       expect.stringContaining('Desempenho'),
     );
