@@ -6,8 +6,8 @@ mod common;
 use std::path::PathBuf;
 
 use common::{
-    Ann, JarBuilder, MixinClass, Part, Place, SPONGE, at, corpus, fabric_mod_json, injector,
-    mixin_config, strs,
+    Ann, JarBuilder, MixinClass, Part, Place, SPONGE, at, corpus, fabric_mod_json,
+    injector, mixin_config, strs,
 };
 use warden_jarmeta::{Limits, Loader};
 use warden_mixin::cache::XrayCache;
@@ -955,4 +955,136 @@ fn muitas_classes_no_limite_de_um_jar_tem_teto() {
     assert_eq!(module.classes.len(), 9);
     assert_eq!(module.issues.len(), 11);
     assert!(module.issues.iter().all(|i| i.kind == IssueKind::TooLarge));
+}
+
+/// O teto do que o raio-x guarda de um jar (`MAX_JAR_TEXT`).
+const JAR_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Uma classe sem alteração nenhuma, só com 60 classes citadas de 60 KB cada.
+fn cites_a_lot(name: &str) -> MixinClass {
+    (0..60).fold(MixinClass::new(name, TARGET), |class, i| {
+        class.refs(&long_text(&format!("r{i:02}")))
+    })
+}
+
+/// pb-70: os problemas também guardam texto. Um `package` enorme com classes que não existem
+/// repete o pacote em cada uma, e a leitura para quando o teto do jar acaba.
+#[test]
+fn classes_que_faltam_num_pacote_enorme_param_no_teto_do_jar() {
+    let package = "p".repeat(1024 * 1024);
+    let names: Vec<String> = (0..200).map(|i| format!("C{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let jar = jar_with_config(mixin_config(&package, &names, None), &[]);
+    let scanned = scan(&jar, Loader::Fabric);
+    let issues = &scanned.mods[0].issues;
+    let kept: usize = issues.iter().map(|issue| issue.file.len()).sum();
+    assert!(kept <= JAR_LIMIT, "{kept} bytes em {} problemas", issues.len());
+    // Para ali, e diz isso uma vez, com o nome da config.
+    let last = issues.last().expect("há problemas");
+    assert_eq!(
+        (last.kind, last.file.as_str()),
+        (IssueKind::TooLarge, "a.mixins.json")
+    );
+    assert!(issues.len() < 100, "{}", issues.len());
+}
+
+/// pb-70: a mesma classe listada muitas vezes é lida uma vez só.
+#[test]
+fn classe_repetida_na_config_e_lida_uma_vez() {
+    let names = ["A"; 40];
+    let jar = jar_with_config(mixin_config("x.a", &names, None), &[cites_a_lot("x/a/A")]);
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    assert!(module.issues.is_empty(), "{:?}", module.issues);
+    assert_eq!(module.classes.len(), 1);
+}
+
+/// pb-70: as classes citadas contam no teto do jar, mesmo sem nenhuma alteração.
+#[test]
+fn classes_citadas_contam_no_teto_do_jar() {
+    let names: Vec<String> = (0..30).map(|i| format!("C{i:02}")).collect();
+    let classes: Vec<MixinClass> = names
+        .iter()
+        .map(|name| cites_a_lot(&format!("x/a/{name}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let jar = jar_with_config(mixin_config("x.a", &names, None), &classes);
+    let scanned = scan(&jar, Loader::Fabric);
+    let module = &scanned.mods[0];
+    let kept: usize = module
+        .classes
+        .iter()
+        .flat_map(|class| &class.refs)
+        .map(String::len)
+        .sum();
+    assert!(kept <= JAR_LIMIT, "{kept} bytes citados");
+    // Cada classe cita perto de 3,6 MB; 64 MiB cabem em dezoito.
+    assert_eq!(module.classes.len(), 18);
+    assert_eq!(module.issues.len(), 12);
+    assert!(module.issues.iter().all(|i| i.kind == IssueKind::TooLarge));
+}
+
+/// pb-70: os nomes que os refmaps ensinam também contam: cada config pode trazer o seu.
+#[test]
+fn nomes_aprendidos_dos_refmaps_contam_no_teto_do_jar() {
+    let configs: Vec<String> = (0..80).map(|i| format!("c{i}.mixins.json")).collect();
+    let listed: Vec<&str> = configs.iter().map(String::as_str).collect();
+    let mut jar = JarBuilder::new().file(
+        "fabric.mod.json",
+        fabric_mod_json("a", "1", &listed, &[], &[]),
+    );
+    for (i, config) in configs.iter().enumerate() {
+        let entries: Vec<String> = (0..10)
+            .map(|j| format!(r#""n{j}{}":"method_{}""#, "a".repeat(100_000), i * 10 + j))
+            .collect();
+        let refmap = format!(r#"{{"mappings":{{"x/a/A":{{{}}}}}}}"#, entries.join(","));
+        jar = jar
+            .file(
+                config,
+                format!(r#"{{"package":"x.a","refmap":"r{i}.json","mixins":[]}}"#),
+            )
+            .file(&format!("r{i}.json"), refmap);
+    }
+    let scanned = scan(&jar.build(), Loader::Fabric);
+    let module = &scanned.mods[0];
+    assert_eq!(module.configs.len(), 80);
+    let kept: usize = module
+        .names
+        .iter()
+        .map(|(runtime, named)| runtime.len() + named.len())
+        .sum();
+    assert!(kept > JAR_LIMIT / 2, "os primeiros são aprendidos: {kept}");
+    assert!(kept <= JAR_LIMIT, "{kept} bytes de nomes");
+}
+
+/// pb-70: os textos das classes de plugin e de config também contam.
+#[test]
+fn textos_das_classes_de_config_contam_no_teto_do_jar() {
+    let mut classes = vec![class("x/a/A")];
+    for i in 0..30 {
+        classes.push((0..15_000).fold(MixinClass::plain(&format!("x/C{i}Config")), |class, j| {
+            class.string(&format!("{i:02}-{j:05}-{}", "t".repeat(180)))
+        }));
+    }
+    let jar = jar_with_config(mixin_config("x.a", &["A"], None), &classes);
+    let scanned = scan(&jar, Loader::Fabric);
+    let strings = &scanned.mods[0].plugin_strings;
+    let kept: usize = strings.iter().map(String::len).sum();
+    assert!(kept > JAR_LIMIT / 2, "os primeiros são guardados: {kept}");
+    assert!(kept <= JAR_LIMIT, "{kept} bytes de textos");
+}
+
+/// pb-70: o mesmo arquivo de config, escrito de dois jeitos no descritor, é lido uma vez.
+#[test]
+fn config_repetida_com_barra_na_frente_e_lida_uma_vez() {
+    let jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("a", "1", &["a.mixins.json", "/a.mixins.json"], &[], &[]),
+        )
+        .file("a.mixins.json", mixin_config("x.a", &["A"], None))
+        .class(&class("x/a/A"))
+        .build();
+    let scanned = scan(&jar, Loader::Fabric);
+    assert_eq!(scanned.mods[0].classes.len(), 1);
 }

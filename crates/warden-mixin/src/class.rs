@@ -26,7 +26,7 @@ const MAX_CHANGES: usize = 50_000;
 /// repetem.
 const MAX_CLASS_TEXT: usize = 8 * 1024 * 1024;
 
-/// Quanto texto ainda pode ser guardado.
+/// Quanto ainda pode ser guardado, em bytes.
 pub(crate) struct TextBudget(usize);
 
 impl TextBudget {
@@ -39,8 +39,13 @@ impl TextBudget {
         Ok(())
     }
 
+    /// Desconta um texto que vai ficar guardado sozinho, com a estrutura que o segura.
+    pub(crate) fn keep(&mut self, bytes: usize) -> Result<(), IssueKind> {
+        self.take(bytes.saturating_add(size_of::<String>()))
+    }
+
     /// Desconta o que o refmap fez um nome crescer, antes de copiá-lo.
-    fn grown(&mut self, written: &str, mapped: &str) -> Result<(), IssueKind> {
+    pub(crate) fn grown(&mut self, written: &str, mapped: &str) -> Result<(), IssueKind> {
         self.take(mapped.len().saturating_sub(written.len()))
     }
 }
@@ -54,8 +59,20 @@ pub(crate) struct ConfigDefaults<'a> {
     pub(crate) refmap: &'a Refmap,
 }
 
+/// O que uma classe lida ocupa além do texto das alterações, que já foi cobrado: as próprias
+/// alterações, o nome, a config, os alvos e as classes citadas.
+fn kept_bytes(class: &MixinClass) -> usize {
+    let strings = [&class.name, &class.config]
+        .into_iter()
+        .chain(&class.targets)
+        .chain(&class.refs)
+        .map(|text| text.len() + size_of::<String>())
+        .sum::<usize>();
+    size_of::<MixinClass>() + strings + class.changes.len() * size_of::<Change>()
+}
+
 /// Lê a classe `internal` (nome interno). Erro: classe ilegível, sem `@Mixin` ou com alterações
-/// ou textos demais. `jar` é o texto que o jar ainda pode guardar.
+/// ou textos demais. `jar` é o que o jar ainda pode guardar.
 pub(crate) fn parse_mixin_class(
     bytes: &[u8],
     internal: &str,
@@ -72,7 +89,7 @@ pub(crate) fn parse_mixin_class(
         read_class(bytes, internal, config, &mut local_counts, &mut text)
     }))
     .unwrap_or(Err(IssueKind::UnreadableClass))?;
-    jar.take(allowed - text.0)?;
+    jar.take((allowed - text.0).saturating_add(kept_bytes(&parsed)))?;
     for (name, count) in local_counts {
         *counts.entry(name).or_default() += count;
     }
@@ -274,13 +291,16 @@ fn read_class(
     })
 }
 
-/// Os textos (`CONSTANT_String`) de uma classe qualquer (plugin, config, compat).
-pub(crate) fn string_constants(bytes: &[u8], out: &mut BTreeSet<String>) {
+/// Os textos (`CONSTANT_String`) de uma classe qualquer (plugin, config, compat), enquanto o jar
+/// puder guardar.
+pub(crate) fn string_constants(bytes: &[u8], out: &mut BTreeSet<String>, jar: &mut TextBudget) {
     let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
         if let Ok(class) = open_class(bytes) {
             for item in class.constantpool_iter() {
                 if let ConstantPoolItem::LiteralConstant(LiteralConstant::String(text)) = item
                     && text.len() <= 200
+                    && !out.contains(text.as_ref())
+                    && jar.keep(text.len()).is_ok()
                 {
                     out.insert(text.to_string());
                 }
@@ -523,7 +543,7 @@ mod tests {
             );
         }
         let mut out = BTreeSet::new();
-        string_constants(b"\xCA\xFE", &mut out);
+        string_constants(b"\xCA\xFE", &mut out, &mut TextBudget::new(MAX_CLASS_TEXT));
         assert!(out.is_empty());
     }
 }
