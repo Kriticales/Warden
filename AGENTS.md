@@ -55,16 +55,19 @@ Pesquisa e design:
 - Antes dos testes Rust, rode `unset NoDefaultCurrentDirectoryInExePath` (Bash) ou `Remove-Item Env:NoDefaultCurrentDirectoryInExePath` (PowerShell): com essa variável do terminal do agente, o teste `ca_t19_06_conformidade_...` falha sem ser defeito do Warden.
 - Worktree novo: `cargo xtask setup` antes do `cargo xtask check` (QUALITY §12; armadilhas do Windows na §13).
 
+- **Na VPS (Linux):** os caminhos acima são do PC com Windows e não valem lá. O orquestrador passa na tarefa o arquivo com o ambiente da VPS (ferramentas, fila dos comandos pesados e como enviar a branch à CI).
+
 ## Regras de trabalho
 
 - Trabalhe só no seu worktree e na sua branch. Não toque no `main`, não faça merge nem push, salvo se a tarefa mandar.
-- Commits pequenos e bem descritos, em português, no formato da QUALITY §7.2. Termine cada mensagem com a linha `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commits pequenos e bem descritos, em português, no formato da QUALITY §7.2. Termine cada mensagem com a linha `Co-Authored-By:` do modelo que fez o trabalho (a tarefa diz qual; até 27/12/2026 era sempre `Claude Opus 5.5`).
 - O git deste repositório usa `core.autocrlf=false`. Não mude.
 - Documentação em português do Brasil com acentuação correta; identificadores e termos técnicos no original.
 - Não amplie o escopo. Achou algo importante fora dele? Registre no relatório final.
 - Seja honesto: diga o que verificou executando e o que é inferência.
 - Subagentes: só se o orquestrador liberar na tarefa, com o limite que ele der. Cada subagente edita arquivos distintos, na sua branch; você revisa antes de cada commit.
-- Design: publique protótipos e páginas para o dono como **Artifact do claude.ai** (privado). O orquestrador confere antes de mostrar ao dono.
+- Telas: desde 27/12/2026 quem desenha tela nova é o dono, por fora. Implemente só o que está aprovado em `design/` (protótipo final, design system e `bug-01`). Faltou uma tela, um estado ou um texto? Não invente: deixe essa parte de fora, siga com o resto e liste o que faltou no relatório final.
+- Páginas para o dono (relatórios, listas) continuam saindo como **Artifact do claude.ai** (privado), conferidas pelo orquestrador antes.
 
 ## Relatório final
 

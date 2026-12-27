@@ -30,8 +30,10 @@ Este guia é para a sessão que conduz o projeto. Ele resume o papel, o dono, as
    - a senha do Linux do dono **nunca** é guardada em lugar nenhum.
 5. Instalar programas no Windows: peça antes. O Warden não usa mais o WSL (§9).
 6. Integração no `main`: fast-forward quando der (`git merge --ff-only <branch>`), depois `git push origin main`.
-7. Commits terminam com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+7. Commits terminam com a linha `Co-Authored-By:` do modelo que fez o trabalho.
 8. Mantenha atualizados: a tabela de tarefas (§8), a sua memória do Claude Code e a nota do ai-memory (§9).
+9. **Modelos (ordem do dono de 27/12/2026):** classifique a complexidade de cada tarefa antes de escolher o modelo; o Codex (ChatGPT) faz a maioria; nenhum modelo revisa o próprio trabalho (Sonnet fez, Opus revisa; Opus fez, Sonnet ou Fable revisa; Codex fez, um Claude revisa, e o contrário); se o Sonnet falhar várias vezes, suba o modelo. Use quantos agentes forem necessários, contando com as duas contas (Claude e ChatGPT).
+10. **Telas (ordem do dono de 27/12/2026):** nenhum agente desenha tela nova. O dono prototipa por fora e envia. Antes de despachar uma tarefa com interface, confira se a tela está em `design/`; o que faltar vira uma lista para o dono, e essa parte espera.
 
 ## 4. Ciclo de uma tarefa
 
@@ -136,7 +138,9 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
 **Consertos que faltam:** 74 pacotes, nenhum de gravidade alta (31 médios e 43 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). O dono decidiu em 26/12 fazê-los depois, junto com a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
 
-**Parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que ele mesmo vai iniciá-la depois da 1.1.4, com outro agente. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 800 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
+**Em andamento desde 27/12/2026:** a **1.2** (M6) e os 74 consertos, por ordem do dono, com o orquestrador na VPS e os agentes despachados pelo T3 Code (`delegate_task`, um worktree por tarefa em `~/.t3/worktrees/`), não pelo Orca. Decisões dele nesse dia: primeiro os consertos das áreas em que a 1.2 mexe, junto com as seis tarefas sem dependência (W-01, W-04, W-06, W-08, W-09, W-10), com uma pré-versão no meio; recomeçar da `main`, sem usar as branches antigas do PC; e as regras 9 e 10 da §3. As instruções dos agentes, as ferramentas (fila, envio à CI com o porteiro de segredos, retrato de páginas com o Chromium) e os relatórios ficam em `~/warden-logs/v12/`, fora do repositório. O parágrafo abaixo descreve como a 1.2 estava antes disso.
+
+**Como estava parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que ele mesmo vai iniciá-la depois da 1.1.4, com outro agente. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 800 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
 
 Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não mexer nas branches `fix/rev12-*` e `ci/rev12-*`; numerar as ADRs novas a partir de 0300 (as da revisão vão de 0078 a 0202, com lacunas); e deixar a W-03, a W-07 e a W-11 para depois dos consertos que faltam, porque mexem nas mesmas áreas.
 
