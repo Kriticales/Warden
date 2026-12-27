@@ -23,7 +23,6 @@ import { packsKeys } from '../../packs/api';
 import { configsKeys } from '../api';
 
 export const placesKeys = {
-  overview: (packId: PackId) => [...configsKeys.all(packId), 'overview'] as const,
   personalInPack: (packId: PackId) => [...configsKeys.all(packId), 'personalInPack'] as const,
   compare: (packId: PackId, path: string) => [...configsKeys.all(packId), 'compare', path] as const,
 };
@@ -36,7 +35,7 @@ const fromDisk = {
 
 export function useConfigOverview(packId: PackId, enabled = true) {
   return useQuery({
-    ...commandQuery(placesKeys.overview(packId), () => commands.configOverview(packId)),
+    ...commandQuery(configsKeys.overview(packId), () => commands.configOverview(packId)),
     ...fromDisk,
     enabled,
   });

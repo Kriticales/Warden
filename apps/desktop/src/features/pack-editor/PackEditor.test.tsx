@@ -9,6 +9,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { useToastStore } from '../../components/ui/toast';
 import type {
   ConfigContent,
   Inventory,
@@ -288,12 +289,17 @@ describe('pack aberto (T05)', () => {
         handlers: {
           pack_get: () => (broken ? broken() : opened.row),
           // Com o pack fora do ar, nada dele se relê.
-          config_tree: ({ origin }) => ({
-            available: origin === 'pack',
-            files:
-              origin === 'pack' ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }] : [],
-            truncated: false,
-          }),
+          config_tree: ({ origin }) =>
+            broken
+              ? failure()
+              : {
+                  available: origin === 'pack',
+                  files:
+                    origin === 'pack'
+                      ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }]
+                      : [],
+                  truncated: false,
+                },
           config_read: () =>
             broken
               ? failure()
@@ -306,6 +312,7 @@ describe('pack aberto (T05)', () => {
                   readOnly: null,
                   modifiedAtMs: 1,
                 } satisfies ConfigContent),
+          config_write: failure,
         },
       });
       const { backend, row, url } = opened;
@@ -333,6 +340,7 @@ describe('pack aberto (T05)', () => {
       };
       return {
         backend,
+        row,
         breakPack: (answer: () => unknown = () => ({ ...row, status: 'invalidPack' })) =>
           change(answer),
         fixPack: () => change(null),
@@ -380,6 +388,38 @@ describe('pack aberto (T05)', () => {
       await waitFor(() => {
         expect(screen.queryByText('Não foi possível abrir o pack.')).toBeNull();
       });
+      await expectTyped();
+    });
+
+    it('a pasta some: mostra o aviso e mantém o texto quando a pasta volta', async () => {
+      const { breakPack, fixPack, row } = await typeInConfigs();
+      await breakPack(() => ({ ...row, status: 'folderMissing' }));
+      expect(await screen.findByText('A pasta deste pack não foi encontrada')).toBeDefined();
+      expectOnlyNotice();
+
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('Salvar e fechar com o pack ilegível avisa se a gravação falha e mantém o texto', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notice = await screen.findByText(title, { selector: '.toast strong' });
+      expect(notice.closest('[hidden]')).toBeNull();
+      expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ title, kind: 'danger', persistent: true }),
+      );
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      await fixPack();
       await expectTyped();
     });
 

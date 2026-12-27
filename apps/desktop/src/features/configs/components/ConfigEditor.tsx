@@ -44,6 +44,7 @@ import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialo
 import { showToast } from '../../../components/ui/toast';
 import { formatBytes } from '../../../lib/format';
 import type { ConfigContent, ConfigField, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { commandError } from '../../../lib/ipc/query';
 import { useConfigWrite } from '../api';
 import {
@@ -313,6 +314,7 @@ export function ConfigEditor({
   const doWrite = useCallback(
     async (expectedHash: string, body: string): Promise<boolean> => {
       setSaving(true);
+      let written = false;
       try {
         const saved = await write.mutateAsync({
           origin,
@@ -320,6 +322,7 @@ export function ConfigEditor({
           text: body,
           expectedHash,
         });
+        written = true;
         const outdated = shown.current;
         setBase((previous) => ({ ...previous, text: body, hash: saved.hash, outdated }));
         setSaving(false);
@@ -330,9 +333,17 @@ export function ConfigEditor({
         });
         await onSaved.current?.({ previousHash: expectedHash, hash: saved.hash });
         return true;
-      } catch {
+      } catch (error) {
         setSaving(false);
         setDialog('none');
+        if (!written && section.current?.closest('[hidden]')) {
+          showToast({
+            kind: 'danger',
+            title: t('editor.erroGravar', { arquivo: name }),
+            text: appErrorMessage(toAppError(error)),
+            persistent: true,
+          });
+        }
         return false;
       }
     },
