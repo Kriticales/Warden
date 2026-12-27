@@ -9,7 +9,7 @@
 //!   **e** 5 ms a mais.
 //!
 //! Com menos de 2 testes comparáveis em alguma das versões, não há veredito ("Poucos testes
-//! para comparar"). Quem escolhe os testes comparáveis (mesmo perfil, mesmo computador, modo
+//! para comparar"); cada métrica só é julgada com 2 testes que a tenham em cada versão. Quem escolhe os testes comparáveis (mesmo perfil, mesmo computador, modo
 //! normal, fora a primeira abertura) é o chamador; aqui só entram os números.
 
 use serde::{Deserialize, Serialize};
@@ -127,7 +127,8 @@ const TICK: Threshold = Threshold {
 /// Uma métrica do critério: qual é, o limiar e como ler o valor de um teste.
 type Check = (Metric, &'static Threshold, fn(&Sample) -> Option<f64>);
 
-/// As medianas de uma métrica nas duas versões (`None` quando alguma não tem dado).
+/// As medianas de uma métrica nas duas versões. `None` quando alguma tem menos de
+/// [`MIN_TESTS`] testes com ela: um perfil do spark só, ou uma amostra de RAM, não julga.
 fn medians(
     current: &[Sample],
     previous: &[Sample],
@@ -135,7 +136,7 @@ fn medians(
 ) -> Option<(f64, f64)> {
     let of = |samples: &[Sample]| {
         let values: Vec<f64> = samples.iter().filter_map(&value).collect();
-        median(&values)
+        median(&values).filter(|_| values.len() >= MIN_TESTS)
     };
     Some((of(current)?, of(previous)?))
 }
@@ -282,6 +283,39 @@ mod tests {
             compare(&[tick(40.0), tick(42.0)], &load(&[60, 60])),
             Verdict::NotHeavier
         );
+    }
+
+    /// Uma medida só é julgada com 2 valores **dela** em cada versão (ADR-0047): um perfil do
+    /// spark, ou uma amostra de RAM, de um dos lados não gera aviso.
+    #[test]
+    fn medida_com_um_valor_so_numa_das_versoes_nao_e_julgada() {
+        let sample = |ram_peak_mb, tick_ms| Sample {
+            loaded_ms: 60_000,
+            ram_peak_mb,
+            tick_ms,
+        };
+        let without = sample(None, None);
+        for (now, before) in [
+            (sample(None, Some(26.0)), sample(None, Some(20.0))),
+            (sample(Some(9000), None), sample(Some(5000), None)),
+        ] {
+            assert_eq!(
+                compare(&[now, without], &[before, without]),
+                Verdict::NotHeavier
+            );
+            assert_eq!(
+                compare(&[now, now], &[before, without]),
+                Verdict::NotHeavier
+            );
+            assert_eq!(
+                compare(&[now, without], &[before, before]),
+                Verdict::NotHeavier
+            );
+            assert!(matches!(
+                compare(&[now, now], &[before, before]),
+                Verdict::Heavier(_)
+            ));
+        }
     }
 
     proptest! {
