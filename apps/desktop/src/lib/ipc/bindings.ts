@@ -3642,7 +3642,9 @@ export type ErrorCode =
 /**  Importação (`warden-import`; D4). */
 { domain: "import"; code: ImportErrorCode } | 
 /**  Scripts KubeJS e CraftTweaker (`warden-scripts`; D4). */
-{ domain: "scripts"; code: ScriptsErrorCode };
+{ domain: "scripts"; code: ScriptsErrorCode } | 
+/**  Segurança dos mods (`warden-security`; 1.2). */
+{ domain: "security"; code: SecurityErrorCode };
 
 /**  A estimativa mostrada no diálogo e durante a busca. */
 export type Estimate = {
@@ -8817,6 +8819,18 @@ export type SecretsStatus = {
 	/**  Token do GitHub configurado. */
 	github: boolean,
 };
+
+/**
+ *  Códigos do domínio `security`. O código é contrato: renomear é mudança de contrato;
+ *  acrescentar é permitido (só acréscimo, ROADMAP §1).
+ */
+export type SecurityErrorCode = 
+/**  Bug: a lista de sinais embutida não é válida, ou uma leitura parou no meio. */
+"INTERNAL" | 
+/**  O arquivo não é um zip/jar válido. */
+"INVALID_ARCHIVE" | 
+/**  O arquivo passa do tamanho aceito. */
+"LIMIT_EXCEEDED";
 
 /**  O "Por que travou" do servidor (SPEC T27 passo 4; CA-T27-04). */
 export type ServerCrash = {

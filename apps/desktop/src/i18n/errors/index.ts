@@ -36,6 +36,7 @@ import { perf } from './perf';
 import { discovery } from './discovery';
 import { importErrors } from './import';
 import { scripts } from './scripts';
+import { security } from './security';
 
 type ErrorMessages = {
   [Domain in ErrorCode['domain']]: ErrorPhrases<Extract<ErrorCode, { domain: Domain }>['code']>;
@@ -68,6 +69,7 @@ export const errorMessages: ErrorMessages = {
   discovery,
   import: importErrors,
   scripts,
+  security,
 };
 
 const pluralRules = new Intl.PluralRules('pt-BR');

@@ -1,0 +1,727 @@
+# Lista de sinais do Warden (SPEC T28; ADR-0041 e ADR-0300; ARCHITECTURE §21.1).
+#
+# Embutida no app. Ao mudar qualquer coisa, atualize `data` e rode `cargo xtask check-signatures`,
+# que confere o formato e testa cada padrão num jar sintético. Aqui entram só padrões, endereços e
+# hashes publicados: nunca um arquivo malicioso, nem senhas de webhooks ou robôs.
+#
+# Cada [[regra]] tem:
+#   id         estável, em kebab-case: aparece nos achados e no cache
+#   nivel      "sinal" (programa malicioso conhecido: vale para todo jar) ou "atencao" (o que mods
+#              legítimos também podem fazer: só vale para jars que não conferem com o oficial)
+#   descricao  o que o usuário lê
+#   fonte      onde o caso ou o padrão foi publicado
+#
+# E um tipo de padrão, só um:
+#   de classe  textos, ocultos (só os montados em bytes ou em Base64), chamadas e sequencia; todos têm
+#              de aparecer na mesma classe, e a sequencia, nessa ordem num mesmo método
+#   de caminho caminhos (nomes dos arquivos do jar)
+#   de hash    classes_sha256, arquivos_sha256, arquivos_sha1 (basta um)
+#
+# textos, ocultos, chamadas e caminhos são listas de listas: de cada lista de dentro basta um item, e
+# todas as de fora têm de aparecer. Um texto é 'trecho contido', { exato = '…' } ou
+# { regex = '…', exemplo = '…', exceto = '…' } (o exemplo tem de casar; exceto é opcional).
+# Uma chamada é 'dono/Classe.metodo', com ou sem o descritor; '*' no dono quer dizer qualquer um.
+#
+# Para ser "sinal", o padrão tem de ser de um caso publicado e não aparecer em mods legítimos: o
+# teste `rede_corpus_sem_sinal_conhecido` roda a lista nos mods mais baixados.
+#
+# Atribuição (THIRD_PARTY.md, seção "warden-security"): nekodetector, jNeedle,
+# jar-infection-scanner, JarMalwareScanner e Minecraft-Malware-Scanner, todos MIT. A separação em
+# níveis e a evidência por regra são inspiradas nos modelos da Concoction (MIT).
+
+formato = 1
+data = "2026-12-27"
+
+# ----------------------------------------------------------------------------
+# Sinais conhecidos: fractureiser (junho de 2023)
+# ----------------------------------------------------------------------------
+
+# SIG1 do nekodetector: a ordem das chamadas é a mesma em todos os jars infectados, qualquer que
+# seja o endereço.
+[[regra]]
+id = "fractureiser-estagio0-sequencia"
+nivel = "sinal"
+descricao = "Código que o fractureiser injeta em mods: carrega, por textos escondidos, um programa de um endereço da internet"
+fonte = "https://github.com/MCRcortex/nekodetector/tree/164630cb02938fa712b331e13ac7246526e674ea"
+sequencia = [
+  'java/lang/String.<init>([B)V',
+  'java/lang/String.<init>([B)V',
+  'java/lang/Class.forName(Ljava/lang/String;)Ljava/lang/Class;',
+  'java/lang/Class.getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;',
+  'java/lang/String.<init>([B)V',
+  'java/lang/String.<init>([B)V',
+  'java/lang/String.<init>([B)V',
+  'java/net/URL.<init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V',
+  'java/lang/reflect/Constructor.newInstance([Ljava/lang/Object;)Ljava/lang/Object;',
+  'java/lang/Class.forName(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;',
+  'java/lang/String.<init>([B)V',
+  'java/lang/Class.getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;',
+  'java/lang/reflect/Method.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;',
+]
+
+[[regra]]
+id = "fractureiser-enderecos"
+nivel = "sinal"
+descricao = "Endereço usado pelo fractureiser"
+fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+textos = [
+  ['85.217.144.130', '107.189.3.101', 'files-8ie.pages.dev'],
+]
+
+# SIG2 do nekodetector.
+[[regra]]
+id = "fractureiser-comando-escondido"
+nivel = "sinal"
+descricao = "Comando montado em Base64 e executado, como numa variante do fractureiser"
+fonte = "https://github.com/MCRcortex/nekodetector/tree/164630cb02938fa712b331e13ac7246526e674ea"
+sequencia = [
+  'java/lang/Runtime.getRuntime()Ljava/lang/Runtime;',
+  'java/util/Base64.getDecoder()Ljava/util/Base64$Decoder;',
+  'java/lang/String.concat(Ljava/lang/String;)Ljava/lang/String;',
+  'java/util/Base64$Decoder.decode(Ljava/lang/String;)[B',
+  'java/lang/String.<init>([B)V',
+  'java/io/File.getPath()Ljava/lang/String;',
+  'java/lang/Runtime.exec([Ljava/lang/String;)Ljava/lang/Process;',
+]
+
+# Terceiro padrão do jar-infection-scanner da Overwolf.
+[[regra]]
+id = "fractureiser-jar-escondido"
+nivel = "sinal"
+descricao = "Executa um .jar com o comando escondido em bytes, como uma variante do fractureiser"
+fonte = "https://github.com/overwolf/jar-infection-scanner/tree/4d2774f142746a150c62eedb3c5fdbb4f07541e8"
+ocultos = [
+  [{ exato = '-jar' }],
+]
+chamadas = [
+  ['java/lang/Runtime.exec'],
+]
+
+[[regra]]
+id = "fractureiser-marca"
+nivel = "sinal"
+descricao = "Marca que o fractureiser deixa para não rodar duas vezes"
+fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+textos = [
+  [{ exato = 'neko.run' }],
+]
+
+[[regra]]
+id = "fractureiser-classes"
+nivel = "sinal"
+descricao = "Classes do programa principal do fractureiser"
+fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+caminhos = [
+  [
+    { regex = '^dev/neko/(nekoclient|nekoinjector)/', exemplo = 'dev/neko/nekoclient/Client.class' },
+  ],
+]
+
+# Estágios 1, 2 e 3, e os mods infectados que foram publicados.
+[[regra]]
+id = "fractureiser-arquivos"
+nivel = "sinal"
+descricao = "Arquivo do fractureiser já identificado"
+fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+arquivos_sha1 = [
+  'dc43c4685c3f47808ac207d1667cc1eb915b2d82',
+  '52d08736543a240b0cbbbf2da03691ae525bb119',
+  '6ec85c8112c25abe4a71998eb32480d266408863',
+  'c2d0c87a1fe99e3c44a52c48d8bcf65a67b3e9a5',
+  'e299bf5a025f5c3fff45d017c3c2f467fa599915',
+  '33677ca0e4c565b1f34baa74a79c09a3b690bf41',
+  '2db855a7f40c015f8c9ca7cbab69e1f1aafa210b',
+  '284a4449e58868036b2bafdfb5a210fd0480ef4a',
+  '0c6576bdc6d1b92d581c18f3a150905ad97fa080',
+  'c55c3e9d6a4355f36b0710ab189d5131a290df26',
+  '32536577d5bb074abd493ad98dc12ccc86f30172',
+  'a4b6385d1140c111549d95eab25cb51922eefba2',
+]
+arquivos_sha256 = [
+  '1d1aaccdc13244e980c0c024610ecc77ea2674a33a52129edf1bb4ce3b2cc2fc',
+]
+
+# ----------------------------------------------------------------------------
+# Sinais conhecidos: outros casos
+# ----------------------------------------------------------------------------
+
+[[regra]]
+id = "skyrage-enderecos"
+nivel = "sinal"
+descricao = "Endereço usado pelo Skyrage"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+textos = [
+  ['connect.skyrage.de', 'files.skyrage.de', 't23e7v6uz8idz87ehugwq.skyrage.de', '95.214.27.172'],
+]
+
+[[regra]]
+id = "skyrage-servicos"
+nivel = "sinal"
+descricao = "Nome com que o Skyrage se instala no computador"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+textos = [
+  ['vmd-gnu', 'microsoft-vm-core', 'MicrosoftEdgeUpdateTaskMachineVM'],
+]
+
+# Upd1 do jNeedle.
+[[regra]]
+id = "skyrage-atualizador"
+nivel = "sinal"
+descricao = "Baixa e executa outro programa do mesmo jeito que o Skyrage"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+sequencia = [
+  'java/util/Base64.getDecoder()Ljava/util/Base64$Decoder;',
+  'java/lang/String.concat(Ljava/lang/String;)Ljava/lang/String;',
+  'java/util/Base64$Decoder.decode(Ljava/lang/String;)[B',
+  'java/lang/String.<init>([B)V',
+  'java/io/File.getPath()Ljava/lang/String;',
+  'java/lang/Runtime.exec([Ljava/lang/String;)Ljava/lang/Process;',
+  'java/lang/Process.waitFor()I',
+  'java/lang/Thread.sleep(J)V',
+  'java/io/File.delete()Z',
+  'java/lang/Thread.sleep(J)V',
+  'java/lang/String.getBytes()[B',
+  'java/util/Base64.getDecoder()Ljava/util/Base64$Decoder;',
+  'java/util/Base64$Decoder.decode(Ljava/lang/String;)[B',
+]
+
+# Upd2 do jNeedle.
+[[regra]]
+id = "skyrage-instalador"
+nivel = "sinal"
+descricao = "Instala outro programa do mesmo jeito que o Skyrage"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+sequencia = [
+  'java/lang/Runtime.getRuntime()Ljava/lang/Runtime;',
+  'java/lang/StringBuilder.<init>()V',
+  'java/lang/StringBuilder.append(Ljava/lang/String;)Ljava/lang/StringBuilder;',
+  'java/util/Base64.getEncoder()Ljava/util/Base64$Encoder;',
+  'java/util/Base64$Encoder.encodeToString([B)Ljava/lang/String;',
+  'java/lang/StringBuilder.append(Ljava/lang/String;)Ljava/lang/StringBuilder;',
+  'java/lang/StringBuilder.toString()Ljava/lang/String;',
+  'java/lang/String.<init>([B)V',
+  'java/io/File.getPath()Ljava/lang/String;',
+  'java/lang/Runtime.exec([Ljava/lang/String;)Ljava/lang/Process;',
+  'java/lang/Process.waitFor()I',
+  'java/io/File.delete()Z',
+]
+
+[[regra]]
+id = "yoinkrat-webhooks"
+nivel = "sinal"
+descricao = "Escolhe para onde mandar os dados roubados do mesmo jeito que o YoinkRat"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+sequencia = [
+  'java/util/Arrays.asList([Ljava/lang/Object;)Ljava/util/List;',
+  'java/util/Base64.getDecoder()Ljava/util/Base64$Decoder;',
+  'java/util/Random.<init>()V',
+  'java/util/Random.nextInt(I)I',
+  'java/util/List.get(I)Ljava/lang/Object;',
+  'java/lang/String.getBytes(Ljava/nio/charset/Charset;)[B',
+  'java/util/Base64$Decoder.decode([B)[B',
+  'java/lang/String.<init>([B)V',
+  'java/lang/Thread.<init>(Ljava/lang/Runnable;)V',
+  'java/lang/Thread.start()V',
+]
+
+# Só o número do webhook; a senha dele não é necessária para reconhecer.
+[[regra]]
+id = "session-logger-webhook"
+nivel = "sinal"
+descricao = "Endereço para onde o SessionLogger manda as sessões roubadas"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+textos = [
+  ['com/api/webhooks/1080547824590139432/'],
+]
+
+# No código ele aparece em Base64.
+[[regra]]
+id = "weird-utils-pastebin"
+nivel = "sinal"
+descricao = "Endereço de onde o WeirdUtils baixa o programa malicioso"
+fonte = "https://github.com/KosmX/jneedle/tree/b8d3ed169a9d9cdee4bcebea015a27b1f6740f84"
+textos = [
+  ['pastebin.com/raw/4LhnDCtf'],
+]
+
+[[regra]]
+id = "windows-borderless-arquivos"
+nivel = "sinal"
+descricao = "Arquivo do Windows Borderless, que roubava dados do navegador"
+fonte = "https://modrinth.com/news/article/windows-borderless-malware-disclosure/"
+arquivos_sha1 = [
+  '179b5da318604f97616b5108f305e2a8e4609484',
+  '1a1c4dcae846866c58cc1abf71fb7f7aa4e7352a',
+  'e4d55310039b965fce6756da5286b481cfb09946',
+  '2f47e57a6bedc729359ffaf6f0149876008b5cc3',
+]
+
+[[regra]]
+id = "stargazers-arquivos"
+nivel = "sinal"
+descricao = "Arquivo da rede Stargazers, de mods falsos que roubam contas"
+fonte = "https://research.checkpoint.com/2025/minecraft-mod-malware-stargazers/"
+arquivos_sha256 = [
+  '05b143fd7061bdd317bd42c373c5352bec351a44fa849ded58236013126d2963',
+  '9ca41431df9445535b96a45529fce9f9a8b7f26c08ac8989a57787462da3342f',
+  'c5936514e05e8b1327f0df393f4d311afd080e5467062151951e94bbd7519703',
+  '9a678140ce41bdd8c02065908ee85935e8d01e2530069df42856a1d6c902bae1',
+  '4c8a6ad89c4218507e27ad6ef4ddadb6b507020c74691d02b986a252fb5dc612',
+  '51e423e8ab1eb49691d8500983f601989286f0552f444f342245197b74bc6fcf',
+  '5d80105913e42efe58f4c325ac9b7c89857cc67e1dcab9d99f865a28ef084b37',
+  '97df45c790994bbe7ac1a2cf83d42791c9d832fa21b99c867f5b329e0cc63f64',
+  '4c944b07832d5c29e7b499d9dd17a3d71f0fd918ab68694d110cbb8523b8af49',
+  '5590eaa4f11a6ed4351bc983e47d9dfd91245b89f3108bfd8b7f86e40d00b9fa',
+]
+
+# Só o começo da identificação do robô do Telegram, em texto e em Base64.
+[[regra]]
+id = "silent-raven"
+nivel = "sinal"
+descricao = "Programa SilentRaven, que rouba contas"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/SilentRavenSignature.cs"
+textos = [
+  ['7516557057:AAGG', 'NzUxNjU1NzA1NzpBQUdH', '[SilentRaven]'],
+]
+
+[[regra]]
+id = "ladroes-de-conta-classes"
+nivel = "sinal"
+descricao = "Classes de um programa conhecido que rouba contas"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+caminhos = [
+  [
+    { regex = '^com/silentraven/', exemplo = 'com/silentraven/Main.class' },
+    { regex = '^qw/chudvvick/', exemplo = 'qw/chudvvick/A.class' },
+    { regex = '^kingDavid/.*FirstRun', exemplo = 'kingDavid/FirstRun.class' },
+  ],
+]
+
+[[regra]]
+id = "curium-textos"
+nivel = "sinal"
+descricao = "Endereço ou chave do Curium, que rouba contas e controla o computador"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/CuriumSignature.cs"
+textos = [
+  [
+    'curium.su',
+    '2f1c103b39044c312a0e',
+    '2f060f7c2f1c103b39044c34290816273e0c117c020c1625231b091f2d070335291b',
+    'e073aad888188992f585c821a1f493',
+  ],
+]
+
+[[regra]]
+id = "donutsmp-enderecos"
+nivel = "sinal"
+descricao = "Endereço de um programa que rouba contas do DonutSMP"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/DonutSMPStealerSignature.cs"
+textos = [
+  ['api.donutsmp.dev'],
+]
+
+[[regra]]
+id = "adamrat-enderecos"
+nivel = "sinal"
+descricao = "Endereço usado pelo AdamRAT, que controla o computador"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+textos = [
+  ['klavs-mazins.workers.dev', 'discordapp.net/attachments/1391889957127458926'],
+]
+
+# Nomes sorteados dos métodos que decifram os textos dele.
+[[regra]]
+id = "adamrat-metodos"
+nivel = "sinal"
+descricao = "Código do AdamRAT, que controla o computador"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+chamadas = [
+  ['*.vindduaptdqxujr', '*.daleoxrvhs'],
+]
+
+[[regra]]
+id = "adamrat-arquivo"
+nivel = "sinal"
+descricao = "Arquivo que o AdamRAT leva dentro do jar"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/AdamRATSignature.cs"
+caminhos = [
+  [{ regex = '^lk1gs64i84\.txt$', exemplo = 'lk1gs64i84.txt' }],
+]
+
+[[regra]]
+id = "classe-loadermod"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: uma família que carrega programas escondidos na memória"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  '8e813c246a0e9619540bc3db0dd555f6255572c3d8670059662c344cf2f38be2',
+  '255f903acbbc47151727e7a0da24d5d2b1df98e63e4d34c2285c2d0ae586a59b',
+  'd0e8623464df41a8ac1de9755f58adf4e3f252e6e2d40751360b746c820ab000',
+  '9094d11523612c3d7993f63e04288d338c880c6716b462b90af908df7dffa645',
+  '53736624a99c72b323600328119e0441379b942f13ae26f940cb9db4af89df04',
+]
+
+[[regra]]
+id = "classe-bambooware"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: Bambooware"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  '26f828bf88593230342361d99513d57c794f459617427026aa0192b5b379eaca',
+  '810f98cfbd02482d24393dcbf26b1a03d6c411e6b85cf80f4d1aace44332f55b',
+  '5ff333d5b0992c43ef669c3215e0bcc64b8b9a3ea04403c07a856e00e7e7d2bf',
+  '333bb08c6a94a3184b7762e8c604c6c261b4da48b40cb03d9f12d93cc48b4bf9',
+  '89645e51de38a4e0aa2384fb74d57bf1858d0dd58de66abf5541f860e94b08d7',
+  '27dca1cb5ca86e239e1742fc8d6379e515ac38c0bd5a70ae544a6f3a2f28543c',
+  '76907d92c053763b9e7ed7007d217b9a36695832d2d8a97489238ba05549530b',
+  '7e2eb11a32ccf793542630e80ecefb10c9891548a403e08cfa2656465d0bc8b8',
+  'a76e1234583ac08a4f9873254faa22ea97675f5c5c813986119518568e51f883',
+  '2320f0ec8ad9e660df1f0616f72edb69d328f1a26d7b1f088908eee0976890c3',
+  'cda16d5243103ab60b7e8d503e0e258547090fd836a7f00317de20f5c11f5e7f',
+  '3502cab6e15dfa9680756fb1f819c2f6dd7f529588c57f5d47bb5b26788f162e',
+  'aae31a0ebb8d85ee4dd8096a91916e020d06dff882cb75686090907894cff205',
+  'b6a5710960509a51c7cb0aedf5b6c0ac9f237aa27e7e0c13b91e43878fe6191e',
+  'd0488c0f00f6c5ca89f84f9a05aef67752051323634674bb49cb0f2b57abbf0e',
+  'bc5501421b85e17f2bf7e07bf92472213c05e0c763d15b58e62d2a7b112f2337',
+  '9e866ac8262b146841f6a1af8ec45b9d32256db7c88f27b380e2a5d2878d7efc',
+  'ef56a2b66356ffa8b8584d189a196b9de4ffe905cd6930c02eb057d719a84f41',
+  'd153bc76dd67334fa876ff840c175b44d8ab058155be45bc1c7262816cdfdf4e',
+]
+
+[[regra]]
+id = "classe-silentnet"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: Silentnet"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  'e448a59bda5b1c507d6db13d57466ecf1526cd6e485f94c21144d5d633085082',
+  '49a3d2f67ade4284ec8ba02ac875b79e7dce40104642df53de57dcf7729bc8c8',
+  '3c44a52e01a2b5f9509f7244eb0c65822364ee35e7f38f890ee7e517dbb1a985',
+  'b20f8b162397c507a5d2797aff1e38faee0a7b131507465e07d8f4fd33a57004',
+  '1e8427df44f52462ede49908f579b7510823083002acb46fa1adf865da059c47',
+  'f790c6ea1b97cc295c4def51a96d47410fc40e4612195ba96300becee43083ee',
+]
+
+[[regra]]
+id = "classe-weedhack"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: Weedhack"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  'c40868122888c12b30d4e436ca7ac60af5eef098e1b2f7105aa1b681bfd8bef4',
+  'abc2a974fe8059c2f840b9fc2118aab6924a916fe60c5bd5d547b2fda72affbd',
+  '6cb8d2c7347da8efa6dff068b46f26892360dee34aa11e78e5b3d49dc0ee2d3a',
+  '118ed4b24ae6c0dcc20d4228ebcdef9271beb80f91b4c7b28d61c735a8f2b514',
+]
+
+[[regra]]
+id = "classe-curium"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: Curium"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  'd08a2aa7ee6a3d3811ff30e0f353a9b632da5b840a8f250b2937ab21181b5b3f',
+  '7b8734e70b0be76bc2385ab46aa796f72709b76eeddf01e265bd5e56eab865a4',
+  '6194a244dc39705017c83d19a8f218a7a3f942e1ec5355671cf7d96f4ee9605d',
+  '7f828ac83c46f3dafba7982b2ae735bd3287747c495a0d3b334de742733cb238',
+  'bb9fd8b9ff3e00958293fa712b4ad86e3522961b8efb95715b6911b09a3c979b',
+  'e508bd10fc5d2671252bce722a1c32acfd78759da9aca3db0117f6f28db56823',
+  '202be0c3d5724f07bd00d4c7994d11605ed362156f694af71e1989db6cf3b131',
+  '50207883835e53607065e70adafa27a40abab2613a09f96df5f2d93c3cbdaa1c',
+  '3cf7067007f3fa3c61e2c09f47e2c06f87ce829da28f073b29d3ae3f1a9942e6',
+  'de140b1df927b50509683c78ffb238b76d902d6d38f4ec55306973485c467e23',
+  '91140c96727b7be297aee7507fcd296f606e7b870cf4eef67e4f40c1b74244dd',
+  '1432d4e73c55466aaaf3fdf0ca1b1b6c0e2a41861faf014edc85bde90fdfa989',
+  '0712b11797a18496d5414a90e0116673a669e503e00d5419a5af12202b3021df',
+  'd26ea011477267841b4c08adabae4ff7c5de4555b93936c792d313a17d6017e8',
+  'f14ffff6ac779f8e99a3458127c56c5632e1d28bb4455b09918ebb4b3bd2e645',
+  '6627f32e5faffa9dee3fcd3c7473725ec41730c8e6123ab691b064432542bb71',
+  'a2a346b1dead65a548afd93bd2976478fa9563e4e959872cc7c94649ee2c708f',
+  'ab79ad7c863095cdb17b6c2fe4737c30d174a0dba572df6aaed59bbc7bf9cd23',
+  '64b59583733aefbee3a8aed69b27e385ef0f84411304938c8f806cfa077081f0',
+  '4c9fb7556907f694fdfaf6171273aaede96b11359acc30f22823e32a087971b6',
+  'd7398a18eb07999d2a4a6ccee67fdcfd7056e5fcebea3290ffb508a02a68941b',
+  '7b1f050daaf4d15a96cad8246f624c0557694352948fe250174366baef441450',
+  'd4ec01763b93cd6d8ad9e0e5f1751260a7ab813fc12d0c9ef03e2f218645c842',
+  '003f21cab2670c9ae39f62e2b1c567f6e0aa19e9b3c5c76b396bc771b258deaa',
+  '7372490d9ea3da9dfe6e8302046adc5ab4ffec7da8a129d0f8a955f7ca771904',
+]
+
+[[regra]]
+id = "classe-adamrat"
+nivel = "sinal"
+descricao = "Classe idêntica à de um programa malicioso conhecido: AdamRAT"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/KnownHashes.json"
+classes_sha256 = [
+  'b3e1c14bd438002d68348d7286c8392a2072ab0307cbedbaa24862a157a24340',
+  '1c4d9709164df7c612fa057349b39fef362c5aff915ca3571efba29cf16a0285',
+  '9061e68e040b0bea7c63e631470db271a1b06ecba4d41b9b5f9a53969c751653',
+  '0a77bd96901a937e618bb99971fa7cbc042fad48827f2fe9c33245b8e782667e',
+  '85e4f696cd6b76ee980afa9107c204a36cf09b24a422fcca6b5733d0bdf4a524',
+  '803ee5f174b06f0fb7dee7e2541d3276dd724367b5c645cfbdc3f6476e30fcd1',
+]
+
+# ----------------------------------------------------------------------------
+# Pontos de atenção: carregar e executar código
+# ----------------------------------------------------------------------------
+
+[[regra]]
+id = "carrega-classe-da-internet"
+nivel = "atencao"
+descricao = "Carrega código de um endereço da internet"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+textos = [
+  [
+    { regex = '(?i)https?://', exemplo = 'https://exemplo.invalid/a.jar', exceto = '(?i)^https?://(www\.)?(apache\.org|w3\.org|xml\.org|java\.sun\.com)/' },
+  ],
+]
+chamadas = [
+  ['java/net/URLClassLoader.<init>', 'java/net/URLClassLoader.newInstance'],
+]
+
+[[regra]]
+id = "carrega-classe-por-reflexao"
+nivel = "atencao"
+descricao = "Cria um carregador de classes por um nome escondido em bytes"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+ocultos = [
+  [
+    { regex = '^java\.net\.URLClassLoader$', exemplo = 'java.net.URLClassLoader' },
+    { regex = '^java\.lang\.(Runtime|ProcessBuilder|ClassLoader)$', exemplo = 'java.lang.Runtime' },
+  ],
+]
+
+# `defineClass` sozinho é comum em mods que geram código; com rede ou Base64 na mesma classe, não.
+[[regra]]
+id = "define-classe-baixada"
+nivel = "atencao"
+descricao = "Transforma em código dados que podem ter vindo da internet"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+chamadas = [
+  ['*.defineClass', '*.defineAnonymousClass', '*.defineHiddenClass'],
+  [
+    'java/net/URL.openStream',
+    'java/net/URL.openConnection',
+    'java/net/http/HttpClient.send',
+    'java/net/http/HttpClient.sendAsync',
+    'java/net/HttpURLConnection.getInputStream',
+    'java/net/Socket.<init>',
+    'org/apache/http/client/HttpClient.execute',
+    'okhttp3/OkHttpClient.newCall',
+    'java/util/Base64$Decoder.decode(Ljava/lang/String;)[B',
+    'java/util/Base64$Decoder.decode([B)[B',
+  ],
+]
+
+[[regra]]
+id = "executa-programa"
+nivel = "atencao"
+descricao = "Executa um programa do computador"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+chamadas = [
+  ['java/lang/Runtime.exec', 'java/lang/ProcessBuilder.<init>', 'java/lang/ProcessBuilder.start'],
+]
+
+[[regra]]
+id = "texto-escondido"
+nivel = "atencao"
+descricao = "Endereço ou comando escondido, montado em bytes ou em Base64"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+ocultos = [
+  [
+    { regex = '(?i)^(https?|wss?|ftp)://', exemplo = 'https://exemplo.invalid/', exceto = '(?i)^https?://(textures\.minecraft\.net|api\.mojang\.com|sessionserver\.mojang\.com)/' },
+    { regex = '(?i)\b(cmd(\.exe)? /c|powershell|curl |wget |/bin/(ba)?sh)', exemplo = 'cmd /c dir' },
+  ],
+]
+
+# ----------------------------------------------------------------------------
+# Pontos de atenção: para onde os dados podem ir
+# ----------------------------------------------------------------------------
+
+[[regra]]
+id = "webhook-discord"
+nivel = "atencao"
+descricao = "Manda mensagens para um webhook do Discord"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+textos = [
+  [
+    { regex = '(?i)discord(app)?\.com/api/(v[0-9]+/)?webhooks/', exemplo = 'https://discord.com/api/webhooks/0/exemplo' },
+  ],
+]
+
+[[regra]]
+id = "robo-telegram"
+nivel = "atencao"
+descricao = "Manda mensagens por um robô do Telegram"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+textos = [
+  [{ regex = '(?i)api\.telegram\.org/bot', exemplo = 'https://api.telegram.org/bot' }],
+]
+
+[[regra]]
+id = "site-de-colagem"
+nivel = "atencao"
+descricao = "Usa um site de colagem, de arquivos temporários ou de túnel"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+textos = [
+  [
+    { regex = '(?i)(pastebin\.com/raw|hastebin\.com/raw|paste\.ee/r/|rentry\.co/[^ ]+/raw|ghostbin\.|transfer\.sh|file\.io/|catbox\.moe/|gofile\.io|anonfiles\.com|ngrok\.(io|app)|ngrok-free\.app|trycloudflare\.com)', exemplo = 'https://pastebin.com/raw/exemplo' },
+    { regex = '(?i)cdn\.discordapp\.com/attachments/', exemplo = 'https://cdn.discordapp.com/attachments/1/2/a.jar' },
+  ],
+]
+
+# Fora: a própria máquina, redes locais, DNS públicos, números que parecem versão (todos com até dois
+# algarismos) e identificadores de criptografia (OID, como 1.3.132.0).
+[[regra]]
+id = "ip-fixo"
+nivel = "atencao"
+descricao = "Usa um endereço de IP fixo"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+textos = [
+  [
+    { regex = '(\A|//|@)(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(:[0-9]{1,5})?(/|\z)', exemplo = 'http://203.0.113.10:8080/dl', exceto = '(\A|//|@)(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|22[4-9]\.|23[0-9]\.|2[45][0-9]\.|1\.1\.1\.1|1\.0\.0\.1|8\.8\.[48]\.[48])|\A[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}\z|\A(1\.[23]|2\.(5|16))\.[0-9.]+\z' },
+  ],
+]
+
+# ----------------------------------------------------------------------------
+# Pontos de atenção: dados do usuário
+# ----------------------------------------------------------------------------
+
+[[regra]]
+id = "dados-do-navegador"
+nivel = "atencao"
+descricao = "Procura senhas, cookies ou carteiras guardadas no computador"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+textos = [
+  [
+    { exato = 'Login Data' },
+    { regex = '(?i)[\\/](Login Data|Web Data|Local State|Network[\\/]Cookies)$', exemplo = '/User Data/Default/Login Data' },
+    { regex = '(?i)(Google[\\/]Chrome|BraveSoftware|Microsoft[\\/]Edge|Opera Software)[\\/].*User Data', exemplo = 'Google/Chrome/User Data' },
+    { regex = '(?i)Local Storage[\\/]+leveldb', exemplo = 'Local Storage/leveldb' },
+    { regex = '(?i)(cookies\.sqlite|logins\.json|key4\.db)$', exemplo = 'cookies.sqlite' },
+    { regex = '(?i)(Exodus[\\/]+exodus\.wallet|Electrum[\\/]+wallets|Ethereum[\\/]+keystore|wallet\.dat)', exemplo = 'Exodus/exodus.wallet' },
+    { regex = '(?i)Telegram Desktop[\\/]+tdata', exemplo = 'Telegram Desktop/tdata' },
+  ],
+]
+
+[[regra]]
+id = "contas-de-launcher"
+nivel = "atencao"
+descricao = "Procura as contas guardadas pelos launchers do Minecraft"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+textos = [
+  [
+    { regex = '(?i)launcher_accounts(_microsoft_store)?\.json', exemplo = 'launcher_accounts.json' },
+    { regex = '(?i)launcher_(msa_credentials|profiles_microsoft_store)', exemplo = 'launcher_msa_credentials.bin' },
+    { regex = '(?i)\.feather[\\/]+accounts\.json', exemplo = '.feather/accounts.json' },
+    { regex = '(?i)essential[\\/]+microsoft_accounts\.json', exemplo = 'essential/microsoft_accounts.json' },
+    { regex = '(?i)\.lunarclient[\\/]+.*accounts\.json', exemplo = '.lunarclient/settings/game/accounts.json' },
+  ],
+]
+
+# Nomes do getAccessToken em cada mapeamento.
+[[regra]]
+id = "sessao-e-rede"
+nivel = "atencao"
+descricao = "Lê o código da sua sessão do Minecraft e acessa a internet na mesma classe"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+chamadas = [
+  [
+    'net/minecraft/class_320.method_1674',
+    'net/minecraft/util/Session.func_148254_d',
+    'net/minecraft/util/Session.getToken',
+    'net/minecraft/client/User.m_92547_',
+    'net/minecraft/client/User.getAccessToken',
+  ],
+  [
+    'java/net/URL.openStream',
+    'java/net/URL.openConnection',
+    'java/net/http/HttpClient.send',
+    'java/net/http/HttpClient.sendAsync',
+    'java/net/HttpURLConnection.getInputStream',
+    'java/net/Socket.<init>',
+    'org/apache/http/client/HttpClient.execute',
+    'okhttp3/OkHttpClient.newCall',
+  ],
+]
+
+# Comportamento visto em 2026 (pesquisa R7 §9, item 6).
+[[regra]]
+id = "arquivos-de-outro-launcher"
+nivel = "atencao"
+descricao = "Procura arquivos de outro launcher e manda dados para um servidor"
+fonte = "https://github.com/Kriticales/Warden/blob/main/docs/research/07-seguranca-dos-mods.md"
+textos = [
+  [
+    { regex = '(?i)(PrismLauncher|PolyMC|MultiMC|ATLauncher|gdlauncher[a-z_]*)([\\/]|$)', exemplo = 'PrismLauncher/instances' },
+    { regex = '(?i)com\.modrinth\.theseus|ModrinthApp([\\/]|$)', exemplo = 'com.modrinth.theseus/profiles' },
+    { regex = '(?i)curseforge[\\/]+minecraft[\\/]+Instances', exemplo = 'curseforge/minecraft/Instances' },
+  ],
+]
+chamadas = [
+  [
+    'java/net/URL.openStream',
+    'java/net/URL.openConnection',
+    'java/net/http/HttpClient.send',
+    'java/net/http/HttpClient.sendAsync',
+    'java/net/HttpURLConnection.getInputStream',
+    'java/net/Socket.<init>',
+    'org/apache/http/client/HttpClient.execute',
+    'okhttp3/OkHttpClient.newCall',
+    '*.sendToServer',
+    'net/fabricmc/fabric/api/client/networking/v1/ClientPlayNetworking.send',
+  ],
+]
+
+# ----------------------------------------------------------------------------
+# Pontos de atenção: ficar no computador
+# ----------------------------------------------------------------------------
+
+[[regra]]
+id = "inicia-com-o-sistema"
+nivel = "atencao"
+descricao = "Cria algo que abre junto com o computador"
+fonte = "https://github.com/Mackery6969/Minecraft-Malware-Scanner/blob/8ddffdb3a1483fdee2ee8019afe00c05dcf1c6f3/signatures.json"
+textos = [
+  [
+    { regex = '(?i)Windows[\\/]+CurrentVersion[\\/]+Run(Once)?\b', exemplo = 'Software/Microsoft/Windows/CurrentVersion/Run' },
+    { regex = '(?i)Start Menu[\\/]+Programs[\\/]+Startup', exemplo = 'Start Menu/Programs/Startup' },
+    { regex = '(?i)systemd[\\/]+(user|system)\b', exemplo = '.config/systemd/user' },
+    { regex = '(^|[ /])crontab( -|$)|(?i)\bschtasks\b', exemplo = 'crontab -l' },
+    { regex = 'Library/Launch(Agents|Daemons)', exemplo = 'Library/LaunchAgents' },
+  ],
+]
+
+# Programas que procuram o fractureiser também citam; por isso não é sinal conhecido.
+[[regra]]
+id = "fractureiser-arquivos-no-disco"
+nivel = "atencao"
+descricao = "Cita os arquivos que o fractureiser deixa no computador"
+fonte = "https://github.com/fractureiser-investigation/fractureiser/blob/7caf019e0f51d3bebc534d5a23211e8a745c1af4/docs/tech.md"
+textos = [
+  ['libWebGL64.jar', 'systemd-utility', '.config/.data/lib.jar'],
+]
+
+# Nomes comuns demais para serem sinal conhecido.
+[[regra]]
+id = "nomes-de-familias-conhecidas"
+nivel = "atencao"
+descricao = "Usa nomes de pacote ou textos vistos em programas maliciosos"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+caminhos = [
+  [
+    { regex = '^io/github/fabricutils/core/', exemplo = 'io/github/fabricutils/core/S.class' },
+    { regex = '^com/curium/', exemplo = 'com/curium/Curium.class' },
+    { regex = '^com/example/enhancer/', exemplo = 'com/example/enhancer/A.class' },
+    { regex = '^com/libmod/', exemplo = 'com/libmod/A.class' },
+  ],
+]
+
+[[regra]]
+id = "textos-de-familias-conhecidas"
+nivel = "atencao"
+descricao = "Usa textos vistos em programas maliciosos"
+fonte = "https://github.com/0xresetti/JarMalwareScanner/blob/8fefc9edb8b8b30de2f51f54fc4a35ab00e140ea/"
+textos = [
+  ['Mod init state: M', 'Resource state: S', 'donut-clients.xyz'],
+]

@@ -41,6 +41,7 @@ warden-perf = { path = "crates/warden-perf" }
 warden-discovery = { path = "crates/warden-discovery" }
 warden-import = { path = "crates/warden-import" }
 warden-scripts = { path = "crates/warden-scripts" }
+warden-security = { path = "crates/warden-security" }
 warden-versioning = { path = "crates/warden-versioning" }
 warden-export = { path = "crates/warden-export" }
 warden-secrets = { path = "crates/warden-secrets" }
@@ -51,7 +52,8 @@ anyhow = "1.0.104"
 async-trait = "0.1.92"
 base64 = "0.23.1"
 bytes = "1.12.1"
-# Leitor de `.class` do raio-x de mixins (D-10, ADR-0056): só anotações, sem bytecode.
+# Leitor de `.class`: o raio-x de mixins (D-10, ADR-0056), só anotações; a segurança dos mods
+# (W-01, ADR-0040), também o bytecode das classes candidatas.
 cafebabe = "0.9.0"
 cargo_metadata = "0.23.1"
 clap = { version = "4.6.7", features = ["derive"] }

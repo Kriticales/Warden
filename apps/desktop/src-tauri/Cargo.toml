@@ -57,6 +57,7 @@ warden-perf.workspace = true
 warden-discovery.workspace = true
 warden-import.workspace = true
 warden-scripts.workspace = true
+warden-security.workspace = true
 warden-versioning.workspace = true
 warden-export.workspace = true
 warden-secrets.workspace = true

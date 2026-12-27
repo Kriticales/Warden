@@ -233,6 +233,8 @@ error_domains! {
     Import(warden_import::ImportErrorCode) = "import",
     /// Scripts KubeJS e CraftTweaker (`warden-scripts`; D4).
     Scripts(warden_scripts::ScriptsErrorCode) = "scripts",
+    /// Segurança dos mods (`warden-security`; 1.2).
+    Security(warden_security::SecurityErrorCode) = "security",
 }
 
 impl From<NoDomainCode> for ErrorCode {
