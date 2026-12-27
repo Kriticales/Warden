@@ -1,0 +1,1096 @@
+{
+  "format": 1,
+  "sha256": "45942985a4a4aebf265b8e22a0c54a96208637471f36f2532ff5d4911322debc",
+  "namespaces": [
+    "immersiveengineering"
+  ],
+  "tags": [
+    {
+      "id": "c:dusts/aluminum",
+      "file": "data/c/tags/item/dusts/aluminum.json",
+      "items": [
+        "immersiveengineering:dust_aluminum"
+      ]
+    },
+    {
+      "id": "c:dusts/coal_coke",
+      "file": "data/c/tags/item/dusts/coal_coke.json",
+      "items": [
+        "immersiveengineering:dust_coke"
+      ]
+    },
+    {
+      "id": "c:dusts/constantan",
+      "file": "data/c/tags/item/dusts/constantan.json",
+      "items": [
+        "immersiveengineering:dust_constantan"
+      ]
+    },
+    {
+      "id": "c:dusts/copper",
+      "file": "data/c/tags/item/dusts/copper.json",
+      "items": [
+        "immersiveengineering:dust_copper"
+      ]
+    },
+    {
+      "id": "c:dusts/electrum",
+      "file": "data/c/tags/item/dusts/electrum.json",
+      "items": [
+        "immersiveengineering:dust_electrum"
+      ]
+    },
+    {
+      "id": "c:dusts/gold",
+      "file": "data/c/tags/item/dusts/gold.json",
+      "items": [
+        "immersiveengineering:dust_gold"
+      ]
+    },
+    {
+      "id": "c:dusts/hop_graphite",
+      "file": "data/c/tags/item/dusts/hop_graphite.json",
+      "items": [
+        "immersiveengineering:dust_hop_graphite"
+      ]
+    },
+    {
+      "id": "c:dusts/iron",
+      "file": "data/c/tags/item/dusts/iron.json",
+      "items": [
+        "immersiveengineering:dust_iron"
+      ]
+    },
+    {
+      "id": "c:dusts/lead",
+      "file": "data/c/tags/item/dusts/lead.json",
+      "items": [
+        "immersiveengineering:dust_lead"
+      ]
+    },
+    {
+      "id": "c:dusts/nickel",
+      "file": "data/c/tags/item/dusts/nickel.json",
+      "items": [
+        "immersiveengineering:dust_nickel"
+      ]
+    },
+    {
+      "id": "c:dusts/saltpeter",
+      "file": "data/c/tags/item/dusts/saltpeter.json",
+      "items": [
+        "immersiveengineering:dust_saltpeter"
+      ]
+    },
+    {
+      "id": "c:dusts/silver",
+      "file": "data/c/tags/item/dusts/silver.json",
+      "items": [
+        "immersiveengineering:dust_silver"
+      ]
+    },
+    {
+      "id": "c:dusts/steel",
+      "file": "data/c/tags/item/dusts/steel.json",
+      "items": [
+        "immersiveengineering:dust_steel"
+      ]
+    },
+    {
+      "id": "c:dusts/sulfur",
+      "file": "data/c/tags/item/dusts/sulfur.json",
+      "items": [
+        "immersiveengineering:dust_sulfur"
+      ]
+    },
+    {
+      "id": "c:dusts/uranium",
+      "file": "data/c/tags/item/dusts/uranium.json",
+      "items": [
+        "immersiveengineering:dust_uranium"
+      ]
+    },
+    {
+      "id": "c:dusts/wood",
+      "file": "data/c/tags/item/dusts/wood.json",
+      "items": [
+        "immersiveengineering:dust_wood"
+      ]
+    },
+    {
+      "id": "c:ingots/aluminum",
+      "file": "data/c/tags/item/ingots/aluminum.json",
+      "items": [
+        "immersiveengineering:ingot_aluminum"
+      ]
+    },
+    {
+      "id": "c:ingots/constantan",
+      "file": "data/c/tags/item/ingots/constantan.json",
+      "items": [
+        "immersiveengineering:ingot_constantan"
+      ]
+    },
+    {
+      "id": "c:ingots/electrum",
+      "file": "data/c/tags/item/ingots/electrum.json",
+      "items": [
+        "immersiveengineering:ingot_electrum"
+      ]
+    },
+    {
+      "id": "c:ingots/hop_graphite",
+      "file": "data/c/tags/item/ingots/hop_graphite.json",
+      "items": [
+        "immersiveengineering:ingot_hop_graphite"
+      ]
+    },
+    {
+      "id": "c:ingots/lead",
+      "file": "data/c/tags/item/ingots/lead.json",
+      "items": [
+        "immersiveengineering:ingot_lead"
+      ]
+    },
+    {
+      "id": "c:ingots/nickel",
+      "file": "data/c/tags/item/ingots/nickel.json",
+      "items": [
+        "immersiveengineering:ingot_nickel"
+      ]
+    },
+    {
+      "id": "c:ingots/silver",
+      "file": "data/c/tags/item/ingots/silver.json",
+      "items": [
+        "immersiveengineering:ingot_silver"
+      ]
+    },
+    {
+      "id": "c:ingots/steel",
+      "file": "data/c/tags/item/ingots/steel.json",
+      "items": [
+        "immersiveengineering:ingot_steel"
+      ]
+    },
+    {
+      "id": "c:ingots/uranium",
+      "file": "data/c/tags/item/ingots/uranium.json",
+      "items": [
+        "immersiveengineering:ingot_uranium"
+      ]
+    },
+    {
+      "id": "c:nuggets/aluminum",
+      "file": "data/c/tags/item/nuggets/aluminum.json",
+      "items": [
+        "immersiveengineering:nugget_aluminum"
+      ]
+    },
+    {
+      "id": "c:nuggets/constantan",
+      "file": "data/c/tags/item/nuggets/constantan.json",
+      "items": [
+        "immersiveengineering:nugget_constantan"
+      ]
+    },
+    {
+      "id": "c:nuggets/copper",
+      "file": "data/c/tags/item/nuggets/copper.json",
+      "items": [
+        "immersiveengineering:nugget_copper"
+      ]
+    },
+    {
+      "id": "c:nuggets/electrum",
+      "file": "data/c/tags/item/nuggets/electrum.json",
+      "items": [
+        "immersiveengineering:nugget_electrum"
+      ]
+    },
+    {
+      "id": "c:nuggets/lead",
+      "file": "data/c/tags/item/nuggets/lead.json",
+      "items": [
+        "immersiveengineering:nugget_lead"
+      ]
+    },
+    {
+      "id": "c:nuggets/netherite",
+      "file": "data/c/tags/item/nuggets/netherite.json",
+      "items": [
+        "immersiveengineering:nugget_netherite"
+      ]
+    },
+    {
+      "id": "c:nuggets/nickel",
+      "file": "data/c/tags/item/nuggets/nickel.json",
+      "items": [
+        "immersiveengineering:nugget_nickel"
+      ]
+    },
+    {
+      "id": "c:nuggets/silver",
+      "file": "data/c/tags/item/nuggets/silver.json",
+      "items": [
+        "immersiveengineering:nugget_silver"
+      ]
+    },
+    {
+      "id": "c:nuggets/steel",
+      "file": "data/c/tags/item/nuggets/steel.json",
+      "items": [
+        "immersiveengineering:nugget_steel"
+      ]
+    },
+    {
+      "id": "c:nuggets/uranium",
+      "file": "data/c/tags/item/nuggets/uranium.json",
+      "items": [
+        "immersiveengineering:nugget_uranium"
+      ]
+    },
+    {
+      "id": "c:ores/aluminum",
+      "file": "data/c/tags/item/ores/aluminum.json",
+      "items": [
+        "immersiveengineering:deepslate_ore_aluminum",
+        "immersiveengineering:ore_aluminum"
+      ]
+    },
+    {
+      "id": "c:ores/lead",
+      "file": "data/c/tags/item/ores/lead.json",
+      "items": [
+        "immersiveengineering:deepslate_ore_lead",
+        "immersiveengineering:ore_lead"
+      ]
+    },
+    {
+      "id": "c:ores/nickel",
+      "file": "data/c/tags/item/ores/nickel.json",
+      "items": [
+        "immersiveengineering:deepslate_ore_nickel",
+        "immersiveengineering:ore_nickel"
+      ]
+    },
+    {
+      "id": "c:ores/silver",
+      "file": "data/c/tags/item/ores/silver.json",
+      "items": [
+        "immersiveengineering:deepslate_ore_silver",
+        "immersiveengineering:ore_silver"
+      ]
+    },
+    {
+      "id": "c:ores/uranium",
+      "file": "data/c/tags/item/ores/uranium.json",
+      "items": [
+        "immersiveengineering:deepslate_ore_uranium",
+        "immersiveengineering:ore_uranium"
+      ]
+    },
+    {
+      "id": "c:plates/aluminum",
+      "file": "data/c/tags/item/plates/aluminum.json",
+      "items": [
+        "immersiveengineering:plate_aluminum"
+      ]
+    },
+    {
+      "id": "c:plates/constantan",
+      "file": "data/c/tags/item/plates/constantan.json",
+      "items": [
+        "immersiveengineering:plate_constantan"
+      ]
+    },
+    {
+      "id": "c:plates/copper",
+      "file": "data/c/tags/item/plates/copper.json",
+      "items": [
+        "immersiveengineering:plate_copper"
+      ]
+    },
+    {
+      "id": "c:plates/electrum",
+      "file": "data/c/tags/item/plates/electrum.json",
+      "items": [
+        "immersiveengineering:plate_electrum"
+      ]
+    },
+    {
+      "id": "c:plates/gold",
+      "file": "data/c/tags/item/plates/gold.json",
+      "items": [
+        "immersiveengineering:plate_gold"
+      ]
+    },
+    {
+      "id": "c:plates/hop_graphite",
+      "file": "data/c/tags/item/plates/hop_graphite.json",
+      "items": [
+        "immersiveengineering:plate_hop_graphite"
+      ]
+    },
+    {
+      "id": "c:plates/iron",
+      "file": "data/c/tags/item/plates/iron.json",
+      "items": [
+        "immersiveengineering:plate_iron"
+      ]
+    },
+    {
+      "id": "c:plates/lead",
+      "file": "data/c/tags/item/plates/lead.json",
+      "items": [
+        "immersiveengineering:plate_lead"
+      ]
+    },
+    {
+      "id": "c:plates/nickel",
+      "file": "data/c/tags/item/plates/nickel.json",
+      "items": [
+        "immersiveengineering:plate_nickel"
+      ]
+    },
+    {
+      "id": "c:plates/plastic",
+      "file": "data/c/tags/item/plates/plastic.json",
+      "items": [
+        "immersiveengineering:plate_duroplast"
+      ]
+    },
+    {
+      "id": "c:plates/silver",
+      "file": "data/c/tags/item/plates/silver.json",
+      "items": [
+        "immersiveengineering:plate_silver"
+      ]
+    },
+    {
+      "id": "c:plates/steel",
+      "file": "data/c/tags/item/plates/steel.json",
+      "items": [
+        "immersiveengineering:plate_steel"
+      ]
+    },
+    {
+      "id": "c:plates/uranium",
+      "file": "data/c/tags/item/plates/uranium.json",
+      "items": [
+        "immersiveengineering:plate_uranium"
+      ]
+    },
+    {
+      "id": "c:raw_materials/aluminum",
+      "file": "data/c/tags/item/raw_materials/aluminum.json",
+      "items": [
+        "immersiveengineering:raw_aluminum"
+      ]
+    },
+    {
+      "id": "c:raw_materials/lead",
+      "file": "data/c/tags/item/raw_materials/lead.json",
+      "items": [
+        "immersiveengineering:raw_lead"
+      ]
+    },
+    {
+      "id": "c:raw_materials/nickel",
+      "file": "data/c/tags/item/raw_materials/nickel.json",
+      "items": [
+        "immersiveengineering:raw_nickel"
+      ]
+    },
+    {
+      "id": "c:raw_materials/silver",
+      "file": "data/c/tags/item/raw_materials/silver.json",
+      "items": [
+        "immersiveengineering:raw_silver"
+      ]
+    },
+    {
+      "id": "c:raw_materials/uranium",
+      "file": "data/c/tags/item/raw_materials/uranium.json",
+      "items": [
+        "immersiveengineering:raw_uranium"
+      ]
+    },
+    {
+      "id": "c:storage_blocks",
+      "file": "data/c/tags/item/storage_blocks.json",
+      "items": [
+        "immersiveengineering:raw_block_aluminum",
+        "immersiveengineering:raw_block_lead",
+        "immersiveengineering:raw_block_nickel",
+        "immersiveengineering:raw_block_silver",
+        "immersiveengineering:raw_block_uranium",
+        "immersiveengineering:storage_aluminum",
+        "immersiveengineering:storage_constantan",
+        "immersiveengineering:storage_electrum",
+        "immersiveengineering:storage_lead",
+        "immersiveengineering:storage_nickel",
+        "immersiveengineering:storage_silver",
+        "immersiveengineering:storage_steel",
+        "immersiveengineering:storage_uranium"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/aluminum",
+      "file": "data/c/tags/item/storage_blocks/aluminum.json",
+      "items": [
+        "immersiveengineering:storage_aluminum"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/clay",
+      "file": "data/c/tags/item/storage_blocks/clay.json",
+      "items": [
+        "minecraft:clay"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/coal_coke",
+      "file": "data/c/tags/item/storage_blocks/coal_coke.json",
+      "items": [
+        "immersiveengineering:coke"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/constantan",
+      "file": "data/c/tags/item/storage_blocks/constantan.json",
+      "items": [
+        "immersiveengineering:storage_constantan"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/electrum",
+      "file": "data/c/tags/item/storage_blocks/electrum.json",
+      "items": [
+        "immersiveengineering:storage_electrum"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/glowstone",
+      "file": "data/c/tags/item/storage_blocks/glowstone.json",
+      "items": [
+        "minecraft:glowstone"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/lead",
+      "file": "data/c/tags/item/storage_blocks/lead.json",
+      "items": [
+        "immersiveengineering:storage_lead"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/nickel",
+      "file": "data/c/tags/item/storage_blocks/nickel.json",
+      "items": [
+        "immersiveengineering:storage_nickel"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/silver",
+      "file": "data/c/tags/item/storage_blocks/silver.json",
+      "items": [
+        "immersiveengineering:storage_silver"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/steel",
+      "file": "data/c/tags/item/storage_blocks/steel.json",
+      "items": [
+        "immersiveengineering:storage_steel"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/uranium",
+      "file": "data/c/tags/item/storage_blocks/uranium.json",
+      "items": [
+        "immersiveengineering:storage_uranium"
+      ]
+    }
+  ],
+  "names": [
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:acetaldehyde_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:biodiesel_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:concrete_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:creosote_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:deepslate_ore_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/deepslate_ore_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:deepslate_ore_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/deepslate_ore_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:deepslate_ore_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/deepslate_ore_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:deepslate_ore_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/deepslate_ore_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:deepslate_ore_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/deepslate_ore_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_coke",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_coke.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_constantan",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_constantan.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_copper",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_copper.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_electrum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_electrum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_gold",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_gold.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_hop_graphite",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_hop_graphite.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_iron",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_iron.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_saltpeter",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_saltpeter.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_steel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_steel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_sulfur",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_sulfur.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:dust_wood",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/dust_wood.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ethanol_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:herbicide_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:high_power_biodiesel_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_constantan",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_constantan.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_copper",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_electrum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_electrum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_hop_graphite",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_hop_graphite.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_steel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_steel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ingot_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ingot_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:mold_plate",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/mold_plate.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_constantan",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_constantan.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_copper",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_copper.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_electrum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_electrum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_iron",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_netherite",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_netherite.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_steel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_steel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:nugget_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/nugget_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ore_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_copper",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ore_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ore_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ore_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:ore_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/ore_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:phenolic_resin_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plantoil_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_constantan",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_constantan.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_copper",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_copper.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_duroplast",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_duroplast.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_electrum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_electrum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_gold",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_gold.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_hop_graphite",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_hop_graphite.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_iron",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_iron.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_steel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_steel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:plate_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/plate_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_block_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_block_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_block_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_block_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_block_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_block_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_block_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_block_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_block_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_block_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:raw_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/raw_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:redstone_acid_fluid_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:toolbox_block",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    }
+  ],
+  "ores": [
+    {
+      "id": "immersiveengineering:bauxite",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/bauxite.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_aluminum",
+        "immersiveengineering:ore_aluminum"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/bauxite.json"
+      ]
+    },
+    {
+      "id": "immersiveengineering:deep_nickel",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/deep_nickel.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_nickel",
+        "immersiveengineering:ore_nickel"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/deep_nickel.json"
+      ]
+    },
+    {
+      "id": "immersiveengineering:lead",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/lead.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_lead",
+        "immersiveengineering:ore_lead"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/lead.json"
+      ]
+    },
+    {
+      "id": "immersiveengineering:nickel",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/nickel.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_nickel",
+        "immersiveengineering:ore_nickel"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/nickel.json"
+      ]
+    },
+    {
+      "id": "immersiveengineering:silver",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/silver.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_silver",
+        "immersiveengineering:ore_silver"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/silver.json"
+      ]
+    },
+    {
+      "id": "immersiveengineering:uranium",
+      "namespace": "immersiveengineering",
+      "source": "configuredFeature",
+      "file": "data/immersiveengineering/worldgen/configured_feature/uranium.json",
+      "blocks": [
+        "immersiveengineering:deepslate_ore_uranium",
+        "immersiveengineering:ore_uranium"
+      ],
+      "biomeModifiers": [
+        "data/immersiveengineering/neoforge/biome_modifier/uranium.json"
+      ]
+    }
+  ]
+}

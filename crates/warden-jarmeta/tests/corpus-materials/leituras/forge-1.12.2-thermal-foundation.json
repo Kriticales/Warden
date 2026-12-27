@@ -1,0 +1,708 @@
+{
+  "format": 1,
+  "sha256": "5052f3e308b3ecb6620d26c5ab0cc15c0373732086337483a19fd4447e540ab0",
+  "namespaces": [
+    "thermalfoundation"
+  ],
+  "names": [
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustAerotheum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustAluminum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBasalz",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBioblend",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBioblendRich",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBiomass",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBiomassRich",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBlitz",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBlizz",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustBronze",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustCharcoal",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustCoal",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustConstantan",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustCopper",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustCryotheum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustElectrum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustEnderium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustGold",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustInvar",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustIridium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustIron",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustLead",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustLumium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustMana",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustMithril",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustNickel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustNiter",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustObsidian",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustPetrotheum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustPlatinum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustPyrotheum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustSignalum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustSilver",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustSteel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustSulfur",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustTin",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustWood",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.dustWoodCompressed",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotAluminum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotBronze",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotConstantan",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotCopper",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotElectrum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotEnderium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotInvar",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotIridium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotLead",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotLumium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotMithril",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotNickel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotPlatinum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotSignalum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotSilver",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotSteel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.ingotTin",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetAluminum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetBronze",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetConstantan",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetCopper",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetDiamond",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetElectrum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetEmerald",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetEnderium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetInvar",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetIridium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetIron",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetLead",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetLumium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetMithril",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetNickel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetPlatinum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetSignalum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetSilver",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetSteel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.nuggetTin",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateAluminum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateBronze",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateConstantan",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateCopper",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateElectrum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateEnderium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateGold",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateInvar",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateIridium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateIron",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateLead",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateLumium",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateMithril",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateNickel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.platePlatinum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateSignalum",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateSilver",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateSteel",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    },
+    {
+      "namespace": "thermalfoundation",
+      "text": "item.thermalfoundation.material.plateTin",
+      "source": "legacyLang",
+      "file": "assets/thermalfoundation/lang/en_US.lang"
+    }
+  ],
+  "ores": [
+    {
+      "id": "copper",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/copper"
+      ]
+    },
+    {
+      "id": "copper_high",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/copper"
+      ]
+    },
+    {
+      "id": "copper_ocean",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/copper"
+      ]
+    },
+    {
+      "id": "lead",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/lead",
+        "thermalfoundation:ore/silver"
+      ]
+    },
+    {
+      "id": "nickel",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/nickel"
+      ]
+    },
+    {
+      "id": "silver",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/lead",
+        "thermalfoundation:ore/silver"
+      ]
+    },
+    {
+      "id": "tin",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/01_thermalfoundation_ores.json",
+      "blocks": [
+        "thermalfoundation:ore/tin"
+      ]
+    },
+    {
+      "id": "oil_sand",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/02_thermalfoundation_oil.json",
+      "blocks": [
+        "minecraft:sand",
+        "thermalfoundation:ore_fluid/crude_oil_sand"
+      ]
+    },
+    {
+      "id": "oil_sand_clathrate",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/02_thermalfoundation_oil.json",
+      "blocks": [
+        "thermalfoundation:ore_fluid/crude_oil_sand"
+      ]
+    },
+    {
+      "id": "oil_shale",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/02_thermalfoundation_oil.json",
+      "blocks": [
+        "minecraft:gravel",
+        "thermalfoundation:ore_fluid/crude_oil_gravel"
+      ]
+    },
+    {
+      "id": "oil_shale_clathrate",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/02_thermalfoundation_oil.json",
+      "blocks": [
+        "minecraft:coal_ore",
+        "thermalfoundation:ore_fluid/crude_oil_gravel"
+      ]
+    },
+    {
+      "id": "ender_clathrate",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/03_thermalfoundation_clathrates.json",
+      "blocks": [
+        "thermalfoundation:ore_fluid/ender"
+      ]
+    },
+    {
+      "id": "glowstone_clathrate",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/03_thermalfoundation_clathrates.json",
+      "blocks": [
+        "thermalfoundation:fluid_glowstone",
+        "thermalfoundation:ore_fluid/glowstone"
+      ]
+    },
+    {
+      "id": "redstone_clathrate",
+      "namespace": "thermalfoundation",
+      "source": "cofh",
+      "file": "assets/thermalfoundation/world/03_thermalfoundation_clathrates.json",
+      "blocks": [
+        "thermalfoundation:fluid_redstone",
+        "thermalfoundation:ore_fluid/redstone"
+      ]
+    }
+  ]
+}

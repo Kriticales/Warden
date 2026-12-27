@@ -120,6 +120,7 @@ missing_errors_doc = "allow"
 | IA com servidor simulado (D4) | `crates/warden-ai/tests/` | servidor que imita o Gemini, inclusive a recusa de histórico com *thought signatures* alteradas, e o GitHub | toda mudança; chave real só no teste de rede |
 | Segurança dos mods (1.2) | `crates/warden-security/tests/` | jars **sintéticos** gerados por `cargo xtask fixtures-security` (um por regra da lista de sinais, mais jars limpos e reais do corpus da P1-06 para falso positivo); respostas reais gravadas do Modrinth e da CurseForge | toda mudança; `cargo xtask check-signatures` na CI |
 | Logs de jogadores (1.2) | `crates/warden-diagnostics/tests/corpus-player/` | logs reais públicos, já redigidos, com a origem (URL da issue) anotada, por formato (Forge 1.7.10, 1.12.2 e moderno, NeoForge, Fabric, Prism, `packwiz.json`) | toda mudança |
+| Itens repetidos (1.2) | `crates/warden-jarmeta/tests/corpus-materials/` | o que o leitor tira de jars reais de Forge 1.7.10, 1.12.2 e 1.20.1, NeoForge 1.21.1 e Fabric 1.20.1 e 1.21.1 (só IDs e caminhos) e os arquivos do estanho dos mods com licença MIT, com projeto, URL e sha1 anotados | toda mudança; os jars reais no `cargo xtask test-network` |
 
 Regras:
 - **Nada de dados reais do dono.** Testes e E2E nunca tocam nas pastas reais do Warden, nos packs do dono nem no cofre do Windows (§13.6).

@@ -13,7 +13,8 @@
 //!
 //! O módulo [`index`] monta os índices pacote → jar → mod e config de mixin → mod, com cache por
 //! hash do jar (D-05). O módulo [`assets`] lista os IDs de itens, blocos, tags e receitas de um
-//! jar para o editor de scripts (C-07).
+//! jar para o editor de scripts (C-07). O módulo [`materials`] lê as tags de material, o minério
+//! gerado e os nomes de itens, para achar os itens repetidos entre mods (W-09).
 //!
 //! Limites: a crate não decide nada sobre o pack (isso é do diagnóstico, `warden-diagnostics`) e
 //! não acessa a rede.
@@ -42,6 +43,7 @@ pub mod index;
 pub mod lang;
 mod lenient_json;
 mod limits;
+pub mod materials;
 mod model;
 mod range;
 mod read;

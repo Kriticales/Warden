@@ -1,0 +1,4486 @@
+{
+  "format": 1,
+  "sha256": "a82a4e2bd76f9625cf398e555f4c6b6aea696e7d40d2422ba1a7d3909476370b",
+  "namespaces": [
+    "fiber",
+    "magna",
+    "modern_industrialization",
+    "noindium",
+    "omega-config",
+    "patchouli",
+    "playerabilitylib",
+    "team_reborn_energy"
+  ],
+  "tags": [
+    {
+      "id": "c:aluminum_blocks",
+      "file": "data/c/tags/items/aluminum_blocks.json",
+      "items": [
+        "modern_industrialization:aluminum_block"
+      ]
+    },
+    {
+      "id": "c:aluminum_dusts",
+      "file": "data/c/tags/items/aluminum_dusts.json",
+      "items": [
+        "modern_industrialization:aluminum_dust"
+      ]
+    },
+    {
+      "id": "c:aluminum_ingots",
+      "file": "data/c/tags/items/aluminum_ingots.json",
+      "items": [
+        "modern_industrialization:aluminum_ingot"
+      ]
+    },
+    {
+      "id": "c:aluminum_nuggets",
+      "file": "data/c/tags/items/aluminum_nuggets.json",
+      "items": [
+        "modern_industrialization:aluminum_nugget"
+      ]
+    },
+    {
+      "id": "c:aluminum_plates",
+      "file": "data/c/tags/items/aluminum_plates.json",
+      "items": [
+        "modern_industrialization:aluminum_plate"
+      ]
+    },
+    {
+      "id": "c:aluminum_tiny_dusts",
+      "file": "data/c/tags/items/aluminum_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:aluminum_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_blocks",
+      "file": "data/c/tags/items/annealed_copper_blocks.json",
+      "items": [
+        "modern_industrialization:annealed_copper_block"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_dusts",
+      "file": "data/c/tags/items/annealed_copper_dusts.json",
+      "items": [
+        "modern_industrialization:annealed_copper_dust"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_ingots",
+      "file": "data/c/tags/items/annealed_copper_ingots.json",
+      "items": [
+        "modern_industrialization:annealed_copper_ingot"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_nuggets",
+      "file": "data/c/tags/items/annealed_copper_nuggets.json",
+      "items": [
+        "modern_industrialization:annealed_copper_nugget"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_plates",
+      "file": "data/c/tags/items/annealed_copper_plates.json",
+      "items": [
+        "modern_industrialization:annealed_copper_plate"
+      ]
+    },
+    {
+      "id": "c:annealed_copper_tiny_dusts",
+      "file": "data/c/tags/items/annealed_copper_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:annealed_copper_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:antimony_blocks",
+      "file": "data/c/tags/items/antimony_blocks.json",
+      "items": [
+        "modern_industrialization:antimony_block"
+      ]
+    },
+    {
+      "id": "c:antimony_dusts",
+      "file": "data/c/tags/items/antimony_dusts.json",
+      "items": [
+        "modern_industrialization:antimony_dust"
+      ]
+    },
+    {
+      "id": "c:antimony_ingots",
+      "file": "data/c/tags/items/antimony_ingots.json",
+      "items": [
+        "modern_industrialization:antimony_ingot"
+      ]
+    },
+    {
+      "id": "c:antimony_nuggets",
+      "file": "data/c/tags/items/antimony_nuggets.json",
+      "items": [
+        "modern_industrialization:antimony_nugget"
+      ]
+    },
+    {
+      "id": "c:antimony_ores",
+      "file": "data/c/tags/items/antimony_ores.json",
+      "items": [
+        "modern_industrialization:antimony_ore",
+        "modern_industrialization:deepslate_antimony_ore"
+      ]
+    },
+    {
+      "id": "c:antimony_tiny_dusts",
+      "file": "data/c/tags/items/antimony_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:antimony_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_blocks",
+      "file": "data/c/tags/items/battery_alloy_blocks.json",
+      "items": [
+        "modern_industrialization:battery_alloy_block"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_dusts",
+      "file": "data/c/tags/items/battery_alloy_dusts.json",
+      "items": [
+        "modern_industrialization:battery_alloy_dust"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_ingots",
+      "file": "data/c/tags/items/battery_alloy_ingots.json",
+      "items": [
+        "modern_industrialization:battery_alloy_ingot"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_nuggets",
+      "file": "data/c/tags/items/battery_alloy_nuggets.json",
+      "items": [
+        "modern_industrialization:battery_alloy_nugget"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_plates",
+      "file": "data/c/tags/items/battery_alloy_plates.json",
+      "items": [
+        "modern_industrialization:battery_alloy_plate"
+      ]
+    },
+    {
+      "id": "c:battery_alloy_tiny_dusts",
+      "file": "data/c/tags/items/battery_alloy_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:battery_alloy_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:bauxite_blocks",
+      "file": "data/c/tags/items/bauxite_blocks.json",
+      "items": [
+        "modern_industrialization:bauxite_block"
+      ]
+    },
+    {
+      "id": "c:bauxite_dusts",
+      "file": "data/c/tags/items/bauxite_dusts.json",
+      "items": [
+        "modern_industrialization:bauxite_dust"
+      ]
+    },
+    {
+      "id": "c:bauxite_ores",
+      "file": "data/c/tags/items/bauxite_ores.json",
+      "items": [
+        "modern_industrialization:bauxite_ore",
+        "modern_industrialization:deepslate_bauxite_ore"
+      ]
+    },
+    {
+      "id": "c:bauxite_tiny_dusts",
+      "file": "data/c/tags/items/bauxite_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:bauxite_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:beryllium_blocks",
+      "file": "data/c/tags/items/beryllium_blocks.json",
+      "items": [
+        "modern_industrialization:beryllium_block"
+      ]
+    },
+    {
+      "id": "c:beryllium_dusts",
+      "file": "data/c/tags/items/beryllium_dusts.json",
+      "items": [
+        "modern_industrialization:beryllium_dust"
+      ]
+    },
+    {
+      "id": "c:beryllium_ingots",
+      "file": "data/c/tags/items/beryllium_ingots.json",
+      "items": [
+        "modern_industrialization:beryllium_ingot"
+      ]
+    },
+    {
+      "id": "c:beryllium_nuggets",
+      "file": "data/c/tags/items/beryllium_nuggets.json",
+      "items": [
+        "modern_industrialization:beryllium_nugget"
+      ]
+    },
+    {
+      "id": "c:beryllium_plates",
+      "file": "data/c/tags/items/beryllium_plates.json",
+      "items": [
+        "modern_industrialization:beryllium_plate"
+      ]
+    },
+    {
+      "id": "c:beryllium_tiny_dusts",
+      "file": "data/c/tags/items/beryllium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:beryllium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:blastproof_alloy_ingots",
+      "file": "data/c/tags/items/blastproof_alloy_ingots.json",
+      "items": [
+        "modern_industrialization:blastproof_alloy_ingot"
+      ]
+    },
+    {
+      "id": "c:blastproof_alloy_plates",
+      "file": "data/c/tags/items/blastproof_alloy_plates.json",
+      "items": [
+        "modern_industrialization:blastproof_alloy_plate"
+      ]
+    },
+    {
+      "id": "c:brick_dusts",
+      "file": "data/c/tags/items/brick_dusts.json",
+      "items": [
+        "modern_industrialization:brick_dust"
+      ]
+    },
+    {
+      "id": "c:brick_tiny_dusts",
+      "file": "data/c/tags/items/brick_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:brick_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:bronze_blocks",
+      "file": "data/c/tags/items/bronze_blocks.json",
+      "items": [
+        "modern_industrialization:bronze_block"
+      ]
+    },
+    {
+      "id": "c:bronze_dusts",
+      "file": "data/c/tags/items/bronze_dusts.json",
+      "items": [
+        "modern_industrialization:bronze_dust"
+      ]
+    },
+    {
+      "id": "c:bronze_ingots",
+      "file": "data/c/tags/items/bronze_ingots.json",
+      "items": [
+        "modern_industrialization:bronze_ingot"
+      ]
+    },
+    {
+      "id": "c:bronze_nuggets",
+      "file": "data/c/tags/items/bronze_nuggets.json",
+      "items": [
+        "modern_industrialization:bronze_nugget"
+      ]
+    },
+    {
+      "id": "c:bronze_plates",
+      "file": "data/c/tags/items/bronze_plates.json",
+      "items": [
+        "modern_industrialization:bronze_plate"
+      ]
+    },
+    {
+      "id": "c:bronze_tiny_dusts",
+      "file": "data/c/tags/items/bronze_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:bronze_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:cadmium_dusts",
+      "file": "data/c/tags/items/cadmium_dusts.json",
+      "items": [
+        "modern_industrialization:cadmium_dust"
+      ]
+    },
+    {
+      "id": "c:cadmium_ingots",
+      "file": "data/c/tags/items/cadmium_ingots.json",
+      "items": [
+        "modern_industrialization:cadmium_ingot"
+      ]
+    },
+    {
+      "id": "c:cadmium_plates",
+      "file": "data/c/tags/items/cadmium_plates.json",
+      "items": [
+        "modern_industrialization:cadmium_plate"
+      ]
+    },
+    {
+      "id": "c:cadmium_tiny_dusts",
+      "file": "data/c/tags/items/cadmium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:cadmium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:carbon_dusts",
+      "file": "data/c/tags/items/carbon_dusts.json",
+      "items": [
+        "modern_industrialization:carbon_dust"
+      ]
+    },
+    {
+      "id": "c:carbon_plates",
+      "file": "data/c/tags/items/carbon_plates.json",
+      "items": [
+        "modern_industrialization:carbon_plate"
+      ]
+    },
+    {
+      "id": "c:carbon_tiny_dusts",
+      "file": "data/c/tags/items/carbon_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:carbon_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:chromium_blocks",
+      "file": "data/c/tags/items/chromium_blocks.json",
+      "items": [
+        "modern_industrialization:chromium_block"
+      ]
+    },
+    {
+      "id": "c:chromium_dusts",
+      "file": "data/c/tags/items/chromium_dusts.json",
+      "items": [
+        "modern_industrialization:chromium_dust"
+      ]
+    },
+    {
+      "id": "c:chromium_ingots",
+      "file": "data/c/tags/items/chromium_ingots.json",
+      "items": [
+        "modern_industrialization:chromium_ingot"
+      ]
+    },
+    {
+      "id": "c:chromium_nuggets",
+      "file": "data/c/tags/items/chromium_nuggets.json",
+      "items": [
+        "modern_industrialization:chromium_nugget"
+      ]
+    },
+    {
+      "id": "c:chromium_plates",
+      "file": "data/c/tags/items/chromium_plates.json",
+      "items": [
+        "modern_industrialization:chromium_plate"
+      ]
+    },
+    {
+      "id": "c:chromium_tiny_dusts",
+      "file": "data/c/tags/items/chromium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:chromium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:coal_blocks",
+      "file": "data/c/tags/items/coal_blocks.json",
+      "items": [
+        "minecraft:coal_block"
+      ]
+    },
+    {
+      "id": "c:coal_dusts",
+      "file": "data/c/tags/items/coal_dusts.json",
+      "items": [
+        "modern_industrialization:coal_dust"
+      ]
+    },
+    {
+      "id": "c:coal_tiny_dusts",
+      "file": "data/c/tags/items/coal_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:coal_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:coke_blocks",
+      "file": "data/c/tags/items/coke_blocks.json",
+      "items": [
+        "modern_industrialization:coke_block"
+      ]
+    },
+    {
+      "id": "c:coke_dusts",
+      "file": "data/c/tags/items/coke_dusts.json",
+      "items": [
+        "modern_industrialization:coke_dust"
+      ]
+    },
+    {
+      "id": "c:copper_blocks",
+      "file": "data/c/tags/items/copper_blocks.json",
+      "items": [
+        "minecraft:copper_block"
+      ]
+    },
+    {
+      "id": "c:copper_dusts",
+      "file": "data/c/tags/items/copper_dusts.json",
+      "items": [
+        "modern_industrialization:copper_dust"
+      ]
+    },
+    {
+      "id": "c:copper_nuggets",
+      "file": "data/c/tags/items/copper_nuggets.json",
+      "items": [
+        "modern_industrialization:copper_nugget"
+      ]
+    },
+    {
+      "id": "c:copper_plates",
+      "file": "data/c/tags/items/copper_plates.json",
+      "items": [
+        "modern_industrialization:copper_plate"
+      ]
+    },
+    {
+      "id": "c:copper_tiny_dusts",
+      "file": "data/c/tags/items/copper_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:copper_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:cupronickel_blocks",
+      "file": "data/c/tags/items/cupronickel_blocks.json",
+      "items": [
+        "modern_industrialization:cupronickel_block"
+      ]
+    },
+    {
+      "id": "c:cupronickel_dusts",
+      "file": "data/c/tags/items/cupronickel_dusts.json",
+      "items": [
+        "modern_industrialization:cupronickel_dust"
+      ]
+    },
+    {
+      "id": "c:cupronickel_ingots",
+      "file": "data/c/tags/items/cupronickel_ingots.json",
+      "items": [
+        "modern_industrialization:cupronickel_ingot"
+      ]
+    },
+    {
+      "id": "c:cupronickel_nuggets",
+      "file": "data/c/tags/items/cupronickel_nuggets.json",
+      "items": [
+        "modern_industrialization:cupronickel_nugget"
+      ]
+    },
+    {
+      "id": "c:cupronickel_plates",
+      "file": "data/c/tags/items/cupronickel_plates.json",
+      "items": [
+        "modern_industrialization:cupronickel_plate"
+      ]
+    },
+    {
+      "id": "c:cupronickel_tiny_dusts",
+      "file": "data/c/tags/items/cupronickel_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:cupronickel_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:diamond_blocks",
+      "file": "data/c/tags/items/diamond_blocks.json",
+      "items": [
+        "minecraft:diamond_block"
+      ]
+    },
+    {
+      "id": "c:diamond_dusts",
+      "file": "data/c/tags/items/diamond_dusts.json",
+      "items": [
+        "modern_industrialization:diamond_dust"
+      ]
+    },
+    {
+      "id": "c:diamond_plates",
+      "file": "data/c/tags/items/diamond_plates.json",
+      "items": [
+        "modern_industrialization:diamond_plate"
+      ]
+    },
+    {
+      "id": "c:diamond_tiny_dusts",
+      "file": "data/c/tags/items/diamond_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:diamond_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:electrum_blocks",
+      "file": "data/c/tags/items/electrum_blocks.json",
+      "items": [
+        "modern_industrialization:electrum_block"
+      ]
+    },
+    {
+      "id": "c:electrum_dusts",
+      "file": "data/c/tags/items/electrum_dusts.json",
+      "items": [
+        "modern_industrialization:electrum_dust"
+      ]
+    },
+    {
+      "id": "c:electrum_ingots",
+      "file": "data/c/tags/items/electrum_ingots.json",
+      "items": [
+        "modern_industrialization:electrum_ingot"
+      ]
+    },
+    {
+      "id": "c:electrum_nuggets",
+      "file": "data/c/tags/items/electrum_nuggets.json",
+      "items": [
+        "modern_industrialization:electrum_nugget"
+      ]
+    },
+    {
+      "id": "c:electrum_plates",
+      "file": "data/c/tags/items/electrum_plates.json",
+      "items": [
+        "modern_industrialization:electrum_plate"
+      ]
+    },
+    {
+      "id": "c:electrum_tiny_dusts",
+      "file": "data/c/tags/items/electrum_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:electrum_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:emerald_blocks",
+      "file": "data/c/tags/items/emerald_blocks.json",
+      "items": [
+        "minecraft:emerald_block"
+      ]
+    },
+    {
+      "id": "c:emerald_dusts",
+      "file": "data/c/tags/items/emerald_dusts.json",
+      "items": [
+        "modern_industrialization:emerald_dust"
+      ]
+    },
+    {
+      "id": "c:emerald_plates",
+      "file": "data/c/tags/items/emerald_plates.json",
+      "items": [
+        "modern_industrialization:emerald_plate"
+      ]
+    },
+    {
+      "id": "c:emerald_tiny_dusts",
+      "file": "data/c/tags/items/emerald_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:emerald_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:fire_clay_dusts",
+      "file": "data/c/tags/items/fire_clay_dusts.json",
+      "items": [
+        "modern_industrialization:fire_clay_dust"
+      ]
+    },
+    {
+      "id": "c:gold_blocks",
+      "file": "data/c/tags/items/gold_blocks.json",
+      "items": [
+        "minecraft:gold_block"
+      ]
+    },
+    {
+      "id": "c:gold_dusts",
+      "file": "data/c/tags/items/gold_dusts.json",
+      "items": [
+        "modern_industrialization:gold_dust"
+      ]
+    },
+    {
+      "id": "c:gold_nuggets",
+      "file": "data/c/tags/items/gold_nuggets.json",
+      "items": [
+        "minecraft:gold_nugget"
+      ]
+    },
+    {
+      "id": "c:gold_plates",
+      "file": "data/c/tags/items/gold_plates.json",
+      "items": [
+        "modern_industrialization:gold_plate"
+      ]
+    },
+    {
+      "id": "c:gold_tiny_dusts",
+      "file": "data/c/tags/items/gold_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:gold_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:he_mox_blocks",
+      "file": "data/c/tags/items/he_mox_blocks.json",
+      "items": [
+        "modern_industrialization:he_mox_block"
+      ]
+    },
+    {
+      "id": "c:he_mox_dusts",
+      "file": "data/c/tags/items/he_mox_dusts.json",
+      "items": [
+        "modern_industrialization:he_mox_dust"
+      ]
+    },
+    {
+      "id": "c:he_mox_ingots",
+      "file": "data/c/tags/items/he_mox_ingots.json",
+      "items": [
+        "modern_industrialization:he_mox_ingot"
+      ]
+    },
+    {
+      "id": "c:he_mox_nuggets",
+      "file": "data/c/tags/items/he_mox_nuggets.json",
+      "items": [
+        "modern_industrialization:he_mox_nugget"
+      ]
+    },
+    {
+      "id": "c:he_mox_tiny_dusts",
+      "file": "data/c/tags/items/he_mox_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:he_mox_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:he_uranium_blocks",
+      "file": "data/c/tags/items/he_uranium_blocks.json",
+      "items": [
+        "modern_industrialization:he_uranium_block"
+      ]
+    },
+    {
+      "id": "c:he_uranium_dusts",
+      "file": "data/c/tags/items/he_uranium_dusts.json",
+      "items": [
+        "modern_industrialization:he_uranium_dust"
+      ]
+    },
+    {
+      "id": "c:he_uranium_ingots",
+      "file": "data/c/tags/items/he_uranium_ingots.json",
+      "items": [
+        "modern_industrialization:he_uranium_ingot"
+      ]
+    },
+    {
+      "id": "c:he_uranium_nuggets",
+      "file": "data/c/tags/items/he_uranium_nuggets.json",
+      "items": [
+        "modern_industrialization:he_uranium_nugget"
+      ]
+    },
+    {
+      "id": "c:he_uranium_tiny_dusts",
+      "file": "data/c/tags/items/he_uranium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:he_uranium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:invar_blocks",
+      "file": "data/c/tags/items/invar_blocks.json",
+      "items": [
+        "modern_industrialization:invar_block"
+      ]
+    },
+    {
+      "id": "c:invar_dusts",
+      "file": "data/c/tags/items/invar_dusts.json",
+      "items": [
+        "modern_industrialization:invar_dust"
+      ]
+    },
+    {
+      "id": "c:invar_ingots",
+      "file": "data/c/tags/items/invar_ingots.json",
+      "items": [
+        "modern_industrialization:invar_ingot"
+      ]
+    },
+    {
+      "id": "c:invar_nuggets",
+      "file": "data/c/tags/items/invar_nuggets.json",
+      "items": [
+        "modern_industrialization:invar_nugget"
+      ]
+    },
+    {
+      "id": "c:invar_plates",
+      "file": "data/c/tags/items/invar_plates.json",
+      "items": [
+        "modern_industrialization:invar_plate"
+      ]
+    },
+    {
+      "id": "c:invar_tiny_dusts",
+      "file": "data/c/tags/items/invar_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:invar_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:iridium_blocks",
+      "file": "data/c/tags/items/iridium_blocks.json",
+      "items": [
+        "modern_industrialization:iridium_block"
+      ]
+    },
+    {
+      "id": "c:iridium_dusts",
+      "file": "data/c/tags/items/iridium_dusts.json",
+      "items": [
+        "modern_industrialization:iridium_dust"
+      ]
+    },
+    {
+      "id": "c:iridium_ingots",
+      "file": "data/c/tags/items/iridium_ingots.json",
+      "items": [
+        "modern_industrialization:iridium_ingot"
+      ]
+    },
+    {
+      "id": "c:iridium_nuggets",
+      "file": "data/c/tags/items/iridium_nuggets.json",
+      "items": [
+        "modern_industrialization:iridium_nugget"
+      ]
+    },
+    {
+      "id": "c:iridium_ores",
+      "file": "data/c/tags/items/iridium_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_iridium_ore",
+        "modern_industrialization:iridium_ore"
+      ]
+    },
+    {
+      "id": "c:iridium_plates",
+      "file": "data/c/tags/items/iridium_plates.json",
+      "items": [
+        "modern_industrialization:iridium_plate"
+      ]
+    },
+    {
+      "id": "c:iridium_tiny_dusts",
+      "file": "data/c/tags/items/iridium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:iridium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:iron_blocks",
+      "file": "data/c/tags/items/iron_blocks.json",
+      "items": [
+        "minecraft:iron_block"
+      ]
+    },
+    {
+      "id": "c:iron_dusts",
+      "file": "data/c/tags/items/iron_dusts.json",
+      "items": [
+        "modern_industrialization:iron_dust"
+      ]
+    },
+    {
+      "id": "c:iron_nuggets",
+      "file": "data/c/tags/items/iron_nuggets.json",
+      "items": [
+        "minecraft:iron_nugget"
+      ]
+    },
+    {
+      "id": "c:iron_plates",
+      "file": "data/c/tags/items/iron_plates.json",
+      "items": [
+        "modern_industrialization:iron_plate"
+      ]
+    },
+    {
+      "id": "c:iron_tiny_dusts",
+      "file": "data/c/tags/items/iron_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:iron_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:kanthal_blocks",
+      "file": "data/c/tags/items/kanthal_blocks.json",
+      "items": [
+        "modern_industrialization:kanthal_block"
+      ]
+    },
+    {
+      "id": "c:kanthal_dusts",
+      "file": "data/c/tags/items/kanthal_dusts.json",
+      "items": [
+        "modern_industrialization:kanthal_dust"
+      ]
+    },
+    {
+      "id": "c:kanthal_ingots",
+      "file": "data/c/tags/items/kanthal_ingots.json",
+      "items": [
+        "modern_industrialization:kanthal_ingot"
+      ]
+    },
+    {
+      "id": "c:kanthal_nuggets",
+      "file": "data/c/tags/items/kanthal_nuggets.json",
+      "items": [
+        "modern_industrialization:kanthal_nugget"
+      ]
+    },
+    {
+      "id": "c:kanthal_plates",
+      "file": "data/c/tags/items/kanthal_plates.json",
+      "items": [
+        "modern_industrialization:kanthal_plate"
+      ]
+    },
+    {
+      "id": "c:kanthal_tiny_dusts",
+      "file": "data/c/tags/items/kanthal_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:kanthal_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:lapis_blocks",
+      "file": "data/c/tags/items/lapis_blocks.json",
+      "items": [
+        "minecraft:lapis_block"
+      ]
+    },
+    {
+      "id": "c:lapis_dusts",
+      "file": "data/c/tags/items/lapis_dusts.json",
+      "items": [
+        "modern_industrialization:lapis_dust"
+      ]
+    },
+    {
+      "id": "c:lapis_plates",
+      "file": "data/c/tags/items/lapis_plates.json",
+      "items": [
+        "modern_industrialization:lapis_plate"
+      ]
+    },
+    {
+      "id": "c:lapis_tiny_dusts",
+      "file": "data/c/tags/items/lapis_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:lapis_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:le_mox_blocks",
+      "file": "data/c/tags/items/le_mox_blocks.json",
+      "items": [
+        "modern_industrialization:le_mox_block"
+      ]
+    },
+    {
+      "id": "c:le_mox_dusts",
+      "file": "data/c/tags/items/le_mox_dusts.json",
+      "items": [
+        "modern_industrialization:le_mox_dust"
+      ]
+    },
+    {
+      "id": "c:le_mox_ingots",
+      "file": "data/c/tags/items/le_mox_ingots.json",
+      "items": [
+        "modern_industrialization:le_mox_ingot"
+      ]
+    },
+    {
+      "id": "c:le_mox_nuggets",
+      "file": "data/c/tags/items/le_mox_nuggets.json",
+      "items": [
+        "modern_industrialization:le_mox_nugget"
+      ]
+    },
+    {
+      "id": "c:le_mox_tiny_dusts",
+      "file": "data/c/tags/items/le_mox_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:le_mox_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:le_uranium_blocks",
+      "file": "data/c/tags/items/le_uranium_blocks.json",
+      "items": [
+        "modern_industrialization:le_uranium_block"
+      ]
+    },
+    {
+      "id": "c:le_uranium_dusts",
+      "file": "data/c/tags/items/le_uranium_dusts.json",
+      "items": [
+        "modern_industrialization:le_uranium_dust"
+      ]
+    },
+    {
+      "id": "c:le_uranium_ingots",
+      "file": "data/c/tags/items/le_uranium_ingots.json",
+      "items": [
+        "modern_industrialization:le_uranium_ingot"
+      ]
+    },
+    {
+      "id": "c:le_uranium_nuggets",
+      "file": "data/c/tags/items/le_uranium_nuggets.json",
+      "items": [
+        "modern_industrialization:le_uranium_nugget"
+      ]
+    },
+    {
+      "id": "c:le_uranium_tiny_dusts",
+      "file": "data/c/tags/items/le_uranium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:le_uranium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:lead_blocks",
+      "file": "data/c/tags/items/lead_blocks.json",
+      "items": [
+        "modern_industrialization:lead_block"
+      ]
+    },
+    {
+      "id": "c:lead_dusts",
+      "file": "data/c/tags/items/lead_dusts.json",
+      "items": [
+        "modern_industrialization:lead_dust"
+      ]
+    },
+    {
+      "id": "c:lead_ingots",
+      "file": "data/c/tags/items/lead_ingots.json",
+      "items": [
+        "modern_industrialization:lead_ingot"
+      ]
+    },
+    {
+      "id": "c:lead_nuggets",
+      "file": "data/c/tags/items/lead_nuggets.json",
+      "items": [
+        "modern_industrialization:lead_nugget"
+      ]
+    },
+    {
+      "id": "c:lead_ores",
+      "file": "data/c/tags/items/lead_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_lead_ore",
+        "modern_industrialization:lead_ore"
+      ]
+    },
+    {
+      "id": "c:lead_plates",
+      "file": "data/c/tags/items/lead_plates.json",
+      "items": [
+        "modern_industrialization:lead_plate"
+      ]
+    },
+    {
+      "id": "c:lead_tiny_dusts",
+      "file": "data/c/tags/items/lead_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:lead_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:lignite_coal_blocks",
+      "file": "data/c/tags/items/lignite_coal_blocks.json",
+      "items": [
+        "modern_industrialization:lignite_coal_block"
+      ]
+    },
+    {
+      "id": "c:lignite_coal_dusts",
+      "file": "data/c/tags/items/lignite_coal_dusts.json",
+      "items": [
+        "modern_industrialization:lignite_coal_dust"
+      ]
+    },
+    {
+      "id": "c:lignite_coal_ores",
+      "file": "data/c/tags/items/lignite_coal_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_lignite_coal_ore",
+        "modern_industrialization:lignite_coal_ore"
+      ]
+    },
+    {
+      "id": "c:lignite_coal_tiny_dusts",
+      "file": "data/c/tags/items/lignite_coal_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:lignite_coal_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:manganese_dusts",
+      "file": "data/c/tags/items/manganese_dusts.json",
+      "items": [
+        "modern_industrialization:manganese_dust"
+      ]
+    },
+    {
+      "id": "c:manganese_tiny_dusts",
+      "file": "data/c/tags/items/manganese_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:manganese_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:monazite_blocks",
+      "file": "data/c/tags/items/monazite_blocks.json",
+      "items": [
+        "modern_industrialization:monazite_block"
+      ]
+    },
+    {
+      "id": "c:monazite_dusts",
+      "file": "data/c/tags/items/monazite_dusts.json",
+      "items": [
+        "modern_industrialization:monazite_dust"
+      ]
+    },
+    {
+      "id": "c:monazite_ores",
+      "file": "data/c/tags/items/monazite_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_monazite_ore",
+        "modern_industrialization:monazite_ore"
+      ]
+    },
+    {
+      "id": "c:monazite_tiny_dusts",
+      "file": "data/c/tags/items/monazite_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:monazite_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:neodymium_blocks",
+      "file": "data/c/tags/items/neodymium_blocks.json",
+      "items": [
+        "modern_industrialization:neodymium_block"
+      ]
+    },
+    {
+      "id": "c:neodymium_dusts",
+      "file": "data/c/tags/items/neodymium_dusts.json",
+      "items": [
+        "modern_industrialization:neodymium_dust"
+      ]
+    },
+    {
+      "id": "c:neodymium_tiny_dusts",
+      "file": "data/c/tags/items/neodymium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:neodymium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:nickel_blocks",
+      "file": "data/c/tags/items/nickel_blocks.json",
+      "items": [
+        "modern_industrialization:nickel_block"
+      ]
+    },
+    {
+      "id": "c:nickel_dusts",
+      "file": "data/c/tags/items/nickel_dusts.json",
+      "items": [
+        "modern_industrialization:nickel_dust"
+      ]
+    },
+    {
+      "id": "c:nickel_ingots",
+      "file": "data/c/tags/items/nickel_ingots.json",
+      "items": [
+        "modern_industrialization:nickel_ingot"
+      ]
+    },
+    {
+      "id": "c:nickel_nuggets",
+      "file": "data/c/tags/items/nickel_nuggets.json",
+      "items": [
+        "modern_industrialization:nickel_nugget"
+      ]
+    },
+    {
+      "id": "c:nickel_ores",
+      "file": "data/c/tags/items/nickel_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_nickel_ore",
+        "modern_industrialization:nickel_ore"
+      ]
+    },
+    {
+      "id": "c:nickel_plates",
+      "file": "data/c/tags/items/nickel_plates.json",
+      "items": [
+        "modern_industrialization:nickel_plate"
+      ]
+    },
+    {
+      "id": "c:nickel_tiny_dusts",
+      "file": "data/c/tags/items/nickel_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:nickel_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:nuclear_alloy_plates",
+      "file": "data/c/tags/items/nuclear_alloy_plates.json",
+      "items": [
+        "modern_industrialization:nuclear_alloy_plate"
+      ]
+    },
+    {
+      "id": "c:platinum_blocks",
+      "file": "data/c/tags/items/platinum_blocks.json",
+      "items": [
+        "modern_industrialization:platinum_block"
+      ]
+    },
+    {
+      "id": "c:platinum_dusts",
+      "file": "data/c/tags/items/platinum_dusts.json",
+      "items": [
+        "modern_industrialization:platinum_dust"
+      ]
+    },
+    {
+      "id": "c:platinum_ingots",
+      "file": "data/c/tags/items/platinum_ingots.json",
+      "items": [
+        "modern_industrialization:platinum_ingot"
+      ]
+    },
+    {
+      "id": "c:platinum_nuggets",
+      "file": "data/c/tags/items/platinum_nuggets.json",
+      "items": [
+        "modern_industrialization:platinum_nugget"
+      ]
+    },
+    {
+      "id": "c:platinum_ores",
+      "file": "data/c/tags/items/platinum_ores.json",
+      "items": [
+        "modern_industrialization:platinum_ore"
+      ]
+    },
+    {
+      "id": "c:platinum_plates",
+      "file": "data/c/tags/items/platinum_plates.json",
+      "items": [
+        "modern_industrialization:platinum_plate"
+      ]
+    },
+    {
+      "id": "c:platinum_tiny_dusts",
+      "file": "data/c/tags/items/platinum_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:platinum_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:plutonium_blocks",
+      "file": "data/c/tags/items/plutonium_blocks.json",
+      "items": [
+        "modern_industrialization:plutonium_block"
+      ]
+    },
+    {
+      "id": "c:plutonium_dusts",
+      "file": "data/c/tags/items/plutonium_dusts.json",
+      "items": [
+        "modern_industrialization:plutonium_dust"
+      ]
+    },
+    {
+      "id": "c:plutonium_ingots",
+      "file": "data/c/tags/items/plutonium_ingots.json",
+      "items": [
+        "modern_industrialization:plutonium_ingot"
+      ]
+    },
+    {
+      "id": "c:plutonium_nuggets",
+      "file": "data/c/tags/items/plutonium_nuggets.json",
+      "items": [
+        "modern_industrialization:plutonium_nugget"
+      ]
+    },
+    {
+      "id": "c:plutonium_tiny_dusts",
+      "file": "data/c/tags/items/plutonium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:plutonium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:quartz_dusts",
+      "file": "data/c/tags/items/quartz_dusts.json",
+      "items": [
+        "modern_industrialization:quartz_dust"
+      ]
+    },
+    {
+      "id": "c:quartz_ores",
+      "file": "data/c/tags/items/quartz_ores.json",
+      "items": [
+        "minecraft:nether_quartz_ore",
+        "modern_industrialization:quartz_ore"
+      ]
+    },
+    {
+      "id": "c:quartz_tiny_dusts",
+      "file": "data/c/tags/items/quartz_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:quartz_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:raw_antimony_ores",
+      "file": "data/c/tags/items/raw_antimony_ores.json",
+      "items": [
+        "modern_industrialization:raw_antimony"
+      ]
+    },
+    {
+      "id": "c:raw_iridium_ores",
+      "file": "data/c/tags/items/raw_iridium_ores.json",
+      "items": [
+        "modern_industrialization:raw_iridium"
+      ]
+    },
+    {
+      "id": "c:raw_lead_ores",
+      "file": "data/c/tags/items/raw_lead_ores.json",
+      "items": [
+        "modern_industrialization:raw_lead"
+      ]
+    },
+    {
+      "id": "c:raw_nickel_ores",
+      "file": "data/c/tags/items/raw_nickel_ores.json",
+      "items": [
+        "modern_industrialization:raw_nickel"
+      ]
+    },
+    {
+      "id": "c:raw_ores",
+      "file": "data/c/tags/items/raw_ores.json",
+      "items": [
+        "modern_industrialization:raw_antimony",
+        "modern_industrialization:raw_iridium",
+        "modern_industrialization:raw_lead",
+        "modern_industrialization:raw_nickel",
+        "modern_industrialization:raw_platinum",
+        "modern_industrialization:raw_silver",
+        "modern_industrialization:raw_tin",
+        "modern_industrialization:raw_titanium",
+        "modern_industrialization:raw_tungsten",
+        "modern_industrialization:raw_uranium"
+      ]
+    },
+    {
+      "id": "c:raw_platinum_ores",
+      "file": "data/c/tags/items/raw_platinum_ores.json",
+      "items": [
+        "modern_industrialization:raw_platinum"
+      ]
+    },
+    {
+      "id": "c:raw_silver_ores",
+      "file": "data/c/tags/items/raw_silver_ores.json",
+      "items": [
+        "modern_industrialization:raw_silver"
+      ]
+    },
+    {
+      "id": "c:raw_tin_ores",
+      "file": "data/c/tags/items/raw_tin_ores.json",
+      "items": [
+        "modern_industrialization:raw_tin"
+      ]
+    },
+    {
+      "id": "c:raw_titanium_ores",
+      "file": "data/c/tags/items/raw_titanium_ores.json",
+      "items": [
+        "modern_industrialization:raw_titanium"
+      ]
+    },
+    {
+      "id": "c:raw_tungsten_ores",
+      "file": "data/c/tags/items/raw_tungsten_ores.json",
+      "items": [
+        "modern_industrialization:raw_tungsten"
+      ]
+    },
+    {
+      "id": "c:raw_uranium_ores",
+      "file": "data/c/tags/items/raw_uranium_ores.json",
+      "items": [
+        "modern_industrialization:raw_uranium"
+      ]
+    },
+    {
+      "id": "c:redstone_blocks",
+      "file": "data/c/tags/items/redstone_blocks.json",
+      "items": [
+        "minecraft:redstone_block"
+      ]
+    },
+    {
+      "id": "c:redstone_tiny_dusts",
+      "file": "data/c/tags/items/redstone_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:redstone_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:ruby_dusts",
+      "file": "data/c/tags/items/ruby_dusts.json",
+      "items": [
+        "modern_industrialization:ruby_dust"
+      ]
+    },
+    {
+      "id": "c:ruby_tiny_dusts",
+      "file": "data/c/tags/items/ruby_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:ruby_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:salt_blocks",
+      "file": "data/c/tags/items/salt_blocks.json",
+      "items": [
+        "modern_industrialization:salt_block"
+      ]
+    },
+    {
+      "id": "c:salt_dusts",
+      "file": "data/c/tags/items/salt_dusts.json",
+      "items": [
+        "modern_industrialization:salt_dust"
+      ]
+    },
+    {
+      "id": "c:salt_ores",
+      "file": "data/c/tags/items/salt_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_salt_ore",
+        "modern_industrialization:salt_ore"
+      ]
+    },
+    {
+      "id": "c:salt_tiny_dusts",
+      "file": "data/c/tags/items/salt_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:salt_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:silicon_blocks",
+      "file": "data/c/tags/items/silicon_blocks.json",
+      "items": [
+        "modern_industrialization:silicon_block"
+      ]
+    },
+    {
+      "id": "c:silicon_dusts",
+      "file": "data/c/tags/items/silicon_dusts.json",
+      "items": [
+        "modern_industrialization:silicon_dust"
+      ]
+    },
+    {
+      "id": "c:silicon_ingots",
+      "file": "data/c/tags/items/silicon_ingots.json",
+      "items": [
+        "modern_industrialization:silicon_ingot"
+      ]
+    },
+    {
+      "id": "c:silicon_nuggets",
+      "file": "data/c/tags/items/silicon_nuggets.json",
+      "items": [
+        "modern_industrialization:silicon_nugget"
+      ]
+    },
+    {
+      "id": "c:silicon_plates",
+      "file": "data/c/tags/items/silicon_plates.json",
+      "items": [
+        "modern_industrialization:silicon_plate"
+      ]
+    },
+    {
+      "id": "c:silicon_tiny_dusts",
+      "file": "data/c/tags/items/silicon_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:silicon_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:silver_blocks",
+      "file": "data/c/tags/items/silver_blocks.json",
+      "items": [
+        "modern_industrialization:silver_block"
+      ]
+    },
+    {
+      "id": "c:silver_dusts",
+      "file": "data/c/tags/items/silver_dusts.json",
+      "items": [
+        "modern_industrialization:silver_dust"
+      ]
+    },
+    {
+      "id": "c:silver_ingots",
+      "file": "data/c/tags/items/silver_ingots.json",
+      "items": [
+        "modern_industrialization:silver_ingot"
+      ]
+    },
+    {
+      "id": "c:silver_nuggets",
+      "file": "data/c/tags/items/silver_nuggets.json",
+      "items": [
+        "modern_industrialization:silver_nugget"
+      ]
+    },
+    {
+      "id": "c:silver_plates",
+      "file": "data/c/tags/items/silver_plates.json",
+      "items": [
+        "modern_industrialization:silver_plate"
+      ]
+    },
+    {
+      "id": "c:silver_tiny_dusts",
+      "file": "data/c/tags/items/silver_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:silver_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:sodium_blocks",
+      "file": "data/c/tags/items/sodium_blocks.json",
+      "items": [
+        "modern_industrialization:sodium_block"
+      ]
+    },
+    {
+      "id": "c:sodium_dusts",
+      "file": "data/c/tags/items/sodium_dusts.json",
+      "items": [
+        "modern_industrialization:sodium_dust"
+      ]
+    },
+    {
+      "id": "c:sodium_tiny_dusts",
+      "file": "data/c/tags/items/sodium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:sodium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:soldering_alloy_blocks",
+      "file": "data/c/tags/items/soldering_alloy_blocks.json",
+      "items": [
+        "modern_industrialization:soldering_alloy_block"
+      ]
+    },
+    {
+      "id": "c:soldering_alloy_dusts",
+      "file": "data/c/tags/items/soldering_alloy_dusts.json",
+      "items": [
+        "modern_industrialization:soldering_alloy_dust"
+      ]
+    },
+    {
+      "id": "c:soldering_alloy_tiny_dusts",
+      "file": "data/c/tags/items/soldering_alloy_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:soldering_alloy_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_blocks",
+      "file": "data/c/tags/items/stainless_steel_blocks.json",
+      "items": [
+        "modern_industrialization:stainless_steel_block"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_dusts",
+      "file": "data/c/tags/items/stainless_steel_dusts.json",
+      "items": [
+        "modern_industrialization:stainless_steel_dust"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_ingots",
+      "file": "data/c/tags/items/stainless_steel_ingots.json",
+      "items": [
+        "modern_industrialization:stainless_steel_ingot"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_nuggets",
+      "file": "data/c/tags/items/stainless_steel_nuggets.json",
+      "items": [
+        "modern_industrialization:stainless_steel_nugget"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_plates",
+      "file": "data/c/tags/items/stainless_steel_plates.json",
+      "items": [
+        "modern_industrialization:stainless_steel_plate"
+      ]
+    },
+    {
+      "id": "c:stainless_steel_tiny_dusts",
+      "file": "data/c/tags/items/stainless_steel_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:stainless_steel_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:steel_blocks",
+      "file": "data/c/tags/items/steel_blocks.json",
+      "items": [
+        "modern_industrialization:steel_block"
+      ]
+    },
+    {
+      "id": "c:steel_dusts",
+      "file": "data/c/tags/items/steel_dusts.json",
+      "items": [
+        "modern_industrialization:steel_dust"
+      ]
+    },
+    {
+      "id": "c:steel_ingots",
+      "file": "data/c/tags/items/steel_ingots.json",
+      "items": [
+        "modern_industrialization:steel_ingot"
+      ]
+    },
+    {
+      "id": "c:steel_nuggets",
+      "file": "data/c/tags/items/steel_nuggets.json",
+      "items": [
+        "modern_industrialization:steel_nugget"
+      ]
+    },
+    {
+      "id": "c:steel_plates",
+      "file": "data/c/tags/items/steel_plates.json",
+      "items": [
+        "modern_industrialization:steel_plate"
+      ]
+    },
+    {
+      "id": "c:steel_tiny_dusts",
+      "file": "data/c/tags/items/steel_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:steel_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:sulfur_blocks",
+      "file": "data/c/tags/items/sulfur_blocks.json",
+      "items": [
+        "modern_industrialization:sulfur_block"
+      ]
+    },
+    {
+      "id": "c:sulfur_dusts",
+      "file": "data/c/tags/items/sulfur_dusts.json",
+      "items": [
+        "modern_industrialization:sulfur_dust"
+      ]
+    },
+    {
+      "id": "c:sulfur_tiny_dusts",
+      "file": "data/c/tags/items/sulfur_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:sulfur_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:superconductor_dusts",
+      "file": "data/c/tags/items/superconductor_dusts.json",
+      "items": [
+        "modern_industrialization:superconductor_dust"
+      ]
+    },
+    {
+      "id": "c:superconductor_ingots",
+      "file": "data/c/tags/items/superconductor_ingots.json",
+      "items": [
+        "modern_industrialization:superconductor_ingot"
+      ]
+    },
+    {
+      "id": "c:superconductor_nuggets",
+      "file": "data/c/tags/items/superconductor_nuggets.json",
+      "items": [
+        "modern_industrialization:superconductor_nugget"
+      ]
+    },
+    {
+      "id": "c:superconductor_plates",
+      "file": "data/c/tags/items/superconductor_plates.json",
+      "items": [
+        "modern_industrialization:superconductor_plate"
+      ]
+    },
+    {
+      "id": "c:superconductor_tiny_dusts",
+      "file": "data/c/tags/items/superconductor_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:superconductor_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:tin_blocks",
+      "file": "data/c/tags/items/tin_blocks.json",
+      "items": [
+        "modern_industrialization:tin_block"
+      ]
+    },
+    {
+      "id": "c:tin_dusts",
+      "file": "data/c/tags/items/tin_dusts.json",
+      "items": [
+        "modern_industrialization:tin_dust"
+      ]
+    },
+    {
+      "id": "c:tin_ingots",
+      "file": "data/c/tags/items/tin_ingots.json",
+      "items": [
+        "modern_industrialization:tin_ingot"
+      ]
+    },
+    {
+      "id": "c:tin_nuggets",
+      "file": "data/c/tags/items/tin_nuggets.json",
+      "items": [
+        "modern_industrialization:tin_nugget"
+      ]
+    },
+    {
+      "id": "c:tin_ores",
+      "file": "data/c/tags/items/tin_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_tin_ore",
+        "modern_industrialization:tin_ore"
+      ]
+    },
+    {
+      "id": "c:tin_plates",
+      "file": "data/c/tags/items/tin_plates.json",
+      "items": [
+        "modern_industrialization:tin_plate"
+      ]
+    },
+    {
+      "id": "c:tin_tiny_dusts",
+      "file": "data/c/tags/items/tin_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:tin_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:tiny_dusts",
+      "file": "data/c/tags/items/tiny_dusts.json",
+      "items": [
+        "modern_industrialization:aluminum_tiny_dust",
+        "modern_industrialization:annealed_copper_tiny_dust",
+        "modern_industrialization:antimony_tiny_dust",
+        "modern_industrialization:battery_alloy_tiny_dust",
+        "modern_industrialization:bauxite_tiny_dust",
+        "modern_industrialization:beryllium_tiny_dust",
+        "modern_industrialization:brick_tiny_dust",
+        "modern_industrialization:bronze_tiny_dust",
+        "modern_industrialization:cadmium_tiny_dust",
+        "modern_industrialization:carbon_tiny_dust",
+        "modern_industrialization:chromium_tiny_dust",
+        "modern_industrialization:coal_tiny_dust",
+        "modern_industrialization:copper_tiny_dust",
+        "modern_industrialization:cupronickel_tiny_dust",
+        "modern_industrialization:diamond_tiny_dust",
+        "modern_industrialization:electrum_tiny_dust",
+        "modern_industrialization:emerald_tiny_dust",
+        "modern_industrialization:gold_tiny_dust",
+        "modern_industrialization:he_mox_tiny_dust",
+        "modern_industrialization:he_uranium_tiny_dust",
+        "modern_industrialization:invar_tiny_dust",
+        "modern_industrialization:iridium_tiny_dust",
+        "modern_industrialization:iron_tiny_dust",
+        "modern_industrialization:kanthal_tiny_dust",
+        "modern_industrialization:lapis_tiny_dust",
+        "modern_industrialization:le_mox_tiny_dust",
+        "modern_industrialization:le_uranium_tiny_dust",
+        "modern_industrialization:lead_tiny_dust",
+        "modern_industrialization:lignite_coal_tiny_dust",
+        "modern_industrialization:manganese_tiny_dust",
+        "modern_industrialization:monazite_tiny_dust",
+        "modern_industrialization:neodymium_tiny_dust",
+        "modern_industrialization:nickel_tiny_dust",
+        "modern_industrialization:platinum_tiny_dust",
+        "modern_industrialization:plutonium_tiny_dust",
+        "modern_industrialization:quartz_tiny_dust",
+        "modern_industrialization:redstone_tiny_dust",
+        "modern_industrialization:ruby_tiny_dust",
+        "modern_industrialization:salt_tiny_dust",
+        "modern_industrialization:silicon_tiny_dust",
+        "modern_industrialization:silver_tiny_dust",
+        "modern_industrialization:sodium_tiny_dust",
+        "modern_industrialization:soldering_alloy_tiny_dust",
+        "modern_industrialization:stainless_steel_tiny_dust",
+        "modern_industrialization:steel_tiny_dust",
+        "modern_industrialization:sulfur_tiny_dust",
+        "modern_industrialization:superconductor_tiny_dust",
+        "modern_industrialization:tin_tiny_dust",
+        "modern_industrialization:titanium_tiny_dust",
+        "modern_industrialization:tungsten_tiny_dust",
+        "modern_industrialization:uranium_235_tiny_dust",
+        "modern_industrialization:uranium_238_tiny_dust",
+        "modern_industrialization:uranium_tiny_dust",
+        "modern_industrialization:yttrium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:titanium_blocks",
+      "file": "data/c/tags/items/titanium_blocks.json",
+      "items": [
+        "modern_industrialization:titanium_block"
+      ]
+    },
+    {
+      "id": "c:titanium_dusts",
+      "file": "data/c/tags/items/titanium_dusts.json",
+      "items": [
+        "modern_industrialization:titanium_dust"
+      ]
+    },
+    {
+      "id": "c:titanium_ingots",
+      "file": "data/c/tags/items/titanium_ingots.json",
+      "items": [
+        "modern_industrialization:titanium_ingot"
+      ]
+    },
+    {
+      "id": "c:titanium_nuggets",
+      "file": "data/c/tags/items/titanium_nuggets.json",
+      "items": [
+        "modern_industrialization:titanium_nugget"
+      ]
+    },
+    {
+      "id": "c:titanium_ores",
+      "file": "data/c/tags/items/titanium_ores.json",
+      "items": [
+        "modern_industrialization:titanium_ore"
+      ]
+    },
+    {
+      "id": "c:titanium_plates",
+      "file": "data/c/tags/items/titanium_plates.json",
+      "items": [
+        "modern_industrialization:titanium_plate"
+      ]
+    },
+    {
+      "id": "c:titanium_tiny_dusts",
+      "file": "data/c/tags/items/titanium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:titanium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:tungsten_blocks",
+      "file": "data/c/tags/items/tungsten_blocks.json",
+      "items": [
+        "modern_industrialization:tungsten_block"
+      ]
+    },
+    {
+      "id": "c:tungsten_dusts",
+      "file": "data/c/tags/items/tungsten_dusts.json",
+      "items": [
+        "modern_industrialization:tungsten_dust"
+      ]
+    },
+    {
+      "id": "c:tungsten_ingots",
+      "file": "data/c/tags/items/tungsten_ingots.json",
+      "items": [
+        "modern_industrialization:tungsten_ingot"
+      ]
+    },
+    {
+      "id": "c:tungsten_nuggets",
+      "file": "data/c/tags/items/tungsten_nuggets.json",
+      "items": [
+        "modern_industrialization:tungsten_nugget"
+      ]
+    },
+    {
+      "id": "c:tungsten_ores",
+      "file": "data/c/tags/items/tungsten_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_tungsten_ore",
+        "modern_industrialization:tungsten_ore"
+      ]
+    },
+    {
+      "id": "c:tungsten_plates",
+      "file": "data/c/tags/items/tungsten_plates.json",
+      "items": [
+        "modern_industrialization:tungsten_plate"
+      ]
+    },
+    {
+      "id": "c:tungsten_tiny_dusts",
+      "file": "data/c/tags/items/tungsten_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:tungsten_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_235_blocks",
+      "file": "data/c/tags/items/uranium_235_blocks.json",
+      "items": [
+        "modern_industrialization:uranium_235_block"
+      ]
+    },
+    {
+      "id": "c:uranium_235_dusts",
+      "file": "data/c/tags/items/uranium_235_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_235_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_235_ingots",
+      "file": "data/c/tags/items/uranium_235_ingots.json",
+      "items": [
+        "modern_industrialization:uranium_235_ingot"
+      ]
+    },
+    {
+      "id": "c:uranium_235_nuggets",
+      "file": "data/c/tags/items/uranium_235_nuggets.json",
+      "items": [
+        "modern_industrialization:uranium_235_nugget"
+      ]
+    },
+    {
+      "id": "c:uranium_235_tiny_dusts",
+      "file": "data/c/tags/items/uranium_235_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_235_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_238_blocks",
+      "file": "data/c/tags/items/uranium_238_blocks.json",
+      "items": [
+        "modern_industrialization:uranium_238_block"
+      ]
+    },
+    {
+      "id": "c:uranium_238_dusts",
+      "file": "data/c/tags/items/uranium_238_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_238_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_238_ingots",
+      "file": "data/c/tags/items/uranium_238_ingots.json",
+      "items": [
+        "modern_industrialization:uranium_238_ingot"
+      ]
+    },
+    {
+      "id": "c:uranium_238_nuggets",
+      "file": "data/c/tags/items/uranium_238_nuggets.json",
+      "items": [
+        "modern_industrialization:uranium_238_nugget"
+      ]
+    },
+    {
+      "id": "c:uranium_238_tiny_dusts",
+      "file": "data/c/tags/items/uranium_238_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_238_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_blocks",
+      "file": "data/c/tags/items/uranium_blocks.json",
+      "items": [
+        "modern_industrialization:uranium_block"
+      ]
+    },
+    {
+      "id": "c:uranium_dusts",
+      "file": "data/c/tags/items/uranium_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_dust"
+      ]
+    },
+    {
+      "id": "c:uranium_ingots",
+      "file": "data/c/tags/items/uranium_ingots.json",
+      "items": [
+        "modern_industrialization:uranium_ingot"
+      ]
+    },
+    {
+      "id": "c:uranium_nuggets",
+      "file": "data/c/tags/items/uranium_nuggets.json",
+      "items": [
+        "modern_industrialization:uranium_nugget"
+      ]
+    },
+    {
+      "id": "c:uranium_ores",
+      "file": "data/c/tags/items/uranium_ores.json",
+      "items": [
+        "modern_industrialization:deepslate_uranium_ore",
+        "modern_industrialization:uranium_ore"
+      ]
+    },
+    {
+      "id": "c:uranium_tiny_dusts",
+      "file": "data/c/tags/items/uranium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:uranium_tiny_dust"
+      ]
+    },
+    {
+      "id": "c:yttrium_blocks",
+      "file": "data/c/tags/items/yttrium_blocks.json",
+      "items": [
+        "modern_industrialization:yttrium_block"
+      ]
+    },
+    {
+      "id": "c:yttrium_dusts",
+      "file": "data/c/tags/items/yttrium_dusts.json",
+      "items": [
+        "modern_industrialization:yttrium_dust"
+      ]
+    },
+    {
+      "id": "c:yttrium_tiny_dusts",
+      "file": "data/c/tags/items/yttrium_tiny_dusts.json",
+      "items": [
+        "modern_industrialization:yttrium_tiny_dust"
+      ]
+    }
+  ],
+  "names": [
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:aluminum_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/aluminum_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:annealed_copper_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/annealed_copper_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:antimony_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/antimony_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:battery_alloy_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/battery_alloy_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bauxite_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bauxite_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bauxite_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bauxite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bauxite_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bauxite_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:beryllium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/beryllium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/blastproof_alloy_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/blastproof_alloy_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/blastproof_alloy_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:blastproof_alloy_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/blastproof_alloy_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:brick_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/brick_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:brick_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/brick_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:bronze_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/bronze_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cadmium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cadmium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cadmium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cadmium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cadmium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cadmium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/carbon_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/carbon_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/carbon_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:carbon_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/carbon_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:chromium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/chromium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/coal_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/coal_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coal_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/coal_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coke_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/coke_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:coke_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/coke_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:copper_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/copper_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:cupronickel_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/cupronickel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_antimony_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_antimony_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_bauxite_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_bauxite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_iridium_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_iridium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_lead_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_lead_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_lignite_coal_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_lignite_coal_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_monazite_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_monazite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_nickel_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_nickel_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_salt_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_salt_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_tin_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_tungsten_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_tungsten_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:deepslate_uranium_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/deepslate_uranium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/diamond_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/diamond_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/diamond_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/diamond_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:diamond_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/diamond_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:electrum_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/electrum_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/emerald_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/emerald_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/emerald_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:emerald_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/emerald_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:fire_clay_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/fire_clay_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:gold_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/gold_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_mox_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_mox_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_mox_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_mox_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_mox_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_mox_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_uranium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_uranium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_uranium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_uranium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:he_uranium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/he_uranium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:invar_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/invar_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iridium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iridium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iron_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iron_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iron_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iron_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:iron_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/iron_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:kanthal_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/kanthal_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lapis_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lapis_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lapis_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lapis_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lapis_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_mox_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_mox_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_mox_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_mox_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_mox_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_mox_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_uranium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_uranium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_uranium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_uranium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:le_uranium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/le_uranium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lead_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lead_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lignite_coal_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lignite_coal_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lignite_coal_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lignite_coal_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:lignite_coal_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/lignite_coal_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/manganese_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/manganese_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:manganese_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/manganese_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/monazite_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/monazite_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/monazite_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/monazite_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:monazite_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/monazite_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/neodymium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/neodymium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:neodymium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/neodymium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nickel_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nickel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nuclear_alloy_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nuclear_alloy_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:nuclear_alloy_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/nuclear_alloy_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:platinum_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/platinum_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/plutonium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/plutonium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/plutonium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/plutonium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:plutonium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/plutonium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/quartz_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/quartz_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/quartz_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:quartz_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/quartz_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_antimony",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_antimony.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_antimony_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_antimony_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_biodiesel",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_biodiesel_bucket",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_biodiesel_bucket.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_iridium",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_iridium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_iridium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_iridium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_lead",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_lead_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_lead_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_nickel",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_nickel.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_nickel_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_nickel_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_platinum",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_platinum.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_platinum_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_platinum_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_silver",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_silver_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_silver_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_synthetic_oil",
+      "source": "lang",
+      "file": "assets/modern_industrialization/lang/en_us.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_synthetic_oil_bucket",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_synthetic_oil_bucket.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tin",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tin_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_tin_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_titanium",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_titanium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_titanium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_titanium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tungsten",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_tungsten.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_tungsten_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_tungsten_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_uranium",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_uranium.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:raw_uranium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/raw_uranium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:redstone_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/redstone_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:redstone_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/redstone_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:ruby_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/ruby_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:ruby_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/ruby_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/salt_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_crushed_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/salt_crushed_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/salt_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/salt_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:salt_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/salt_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_n_doped_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_n_doped_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_p_doped_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_p_doped_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silicon_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silicon_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:silver_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/silver_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sodium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sodium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sodium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sodium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/soldering_alloy_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/soldering_alloy_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:soldering_alloy_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/soldering_alloy_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:stainless_steel_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/stainless_steel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:steel_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/steel_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sulfur_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sulfur_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:sulfur_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/sulfur_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:superconductor_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/superconductor_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tin_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tin_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_curved_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_curved_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_hot_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_hot_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:titanium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/titanium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_double_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_double_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_large_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_large_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_plate",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_plate.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:tungsten_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/tungsten_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uncooked_steel_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uncooked_steel_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_235_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_235_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_235_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_235_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_235_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_235_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_238_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_238_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_238_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_238_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_238_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_238_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_ingot",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_ingot.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_nugget",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_nugget.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_ore",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_ore.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:uranium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/uranium_tiny_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_block",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/yttrium_block.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/yttrium_dust.json"
+    },
+    {
+      "namespace": "modern_industrialization",
+      "text": "modern_industrialization:yttrium_tiny_dust",
+      "source": "model",
+      "file": "assets/modern_industrialization/models/item/yttrium_tiny_dust.json"
+    }
+  ],
+  "ores": [
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_antimony",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_antimony.json",
+      "blocks": [
+        "modern_industrialization:deepslate_antimony_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_bauxite",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_bauxite.json",
+      "blocks": [
+        "modern_industrialization:deepslate_bauxite_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_iridium",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_iridium.json",
+      "blocks": [
+        "modern_industrialization:deepslate_iridium_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_lead",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_lead.json",
+      "blocks": [
+        "modern_industrialization:deepslate_lead_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_lignite_coal",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_lignite_coal.json",
+      "blocks": [
+        "modern_industrialization:deepslate_lignite_coal_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_monazite",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_monazite.json",
+      "blocks": [
+        "modern_industrialization:deepslate_monazite_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_nickel",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_nickel.json",
+      "blocks": [
+        "modern_industrialization:deepslate_nickel_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_salt",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_salt.json",
+      "blocks": [
+        "modern_industrialization:deepslate_salt_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_tin",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_tin.json",
+      "blocks": [
+        "modern_industrialization:deepslate_tin_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_tungsten",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_tungsten.json",
+      "blocks": [
+        "modern_industrialization:deepslate_tungsten_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:deepslate_ore_generator_uranium",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/deepslate_ore_generator_uranium.json",
+      "blocks": [
+        "modern_industrialization:deepslate_uranium_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_antimony",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_antimony.json",
+      "blocks": [
+        "modern_industrialization:antimony_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_bauxite",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_bauxite.json",
+      "blocks": [
+        "modern_industrialization:bauxite_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_iridium",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_iridium.json",
+      "blocks": [
+        "modern_industrialization:iridium_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_lead",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_lead.json",
+      "blocks": [
+        "modern_industrialization:lead_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_lignite_coal",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_lignite_coal.json",
+      "blocks": [
+        "modern_industrialization:lignite_coal_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_monazite",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_monazite.json",
+      "blocks": [
+        "modern_industrialization:monazite_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_nickel",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_nickel.json",
+      "blocks": [
+        "modern_industrialization:nickel_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_salt",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_salt.json",
+      "blocks": [
+        "modern_industrialization:salt_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_tin",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_tin.json",
+      "blocks": [
+        "modern_industrialization:tin_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_tungsten",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_tungsten.json",
+      "blocks": [
+        "modern_industrialization:tungsten_ore"
+      ]
+    },
+    {
+      "id": "modern_industrialization:ore_generator_uranium",
+      "namespace": "modern_industrialization",
+      "source": "configuredFeature",
+      "file": "data/modern_industrialization/worldgen/configured_feature/ore_generator_uranium.json",
+      "blocks": [
+        "modern_industrialization:uranium_ore"
+      ]
+    }
+  ]
+}

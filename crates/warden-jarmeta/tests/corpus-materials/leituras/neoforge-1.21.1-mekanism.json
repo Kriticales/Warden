@@ -1,0 +1,1094 @@
+{
+  "format": 1,
+  "sha256": "004dbc9f3106f4d192aeaa1ee1190dd16ec9ca8059ed3d093b80034f4c574f43",
+  "namespaces": [
+    "mekanism"
+  ],
+  "tags": [
+    {
+      "id": "c:dusts/bronze",
+      "file": "data/c/tags/item/dusts/bronze.json",
+      "items": [
+        "mekanism:dust_bronze"
+      ]
+    },
+    {
+      "id": "c:dusts/charcoal",
+      "file": "data/c/tags/item/dusts/charcoal.json",
+      "items": [
+        "mekanism:dust_charcoal"
+      ]
+    },
+    {
+      "id": "c:dusts/coal",
+      "file": "data/c/tags/item/dusts/coal.json",
+      "items": [
+        "mekanism:dust_coal"
+      ]
+    },
+    {
+      "id": "c:dusts/copper",
+      "file": "data/c/tags/item/dusts/copper.json",
+      "items": [
+        "mekanism:dust_copper"
+      ]
+    },
+    {
+      "id": "c:dusts/diamond",
+      "file": "data/c/tags/item/dusts/diamond.json",
+      "items": [
+        "mekanism:dust_diamond"
+      ]
+    },
+    {
+      "id": "c:dusts/emerald",
+      "file": "data/c/tags/item/dusts/emerald.json",
+      "items": [
+        "mekanism:dust_emerald"
+      ]
+    },
+    {
+      "id": "c:dusts/fluorite",
+      "file": "data/c/tags/item/dusts/fluorite.json",
+      "items": [
+        "mekanism:dust_fluorite"
+      ]
+    },
+    {
+      "id": "c:dusts/gold",
+      "file": "data/c/tags/item/dusts/gold.json",
+      "items": [
+        "mekanism:dust_gold"
+      ]
+    },
+    {
+      "id": "c:dusts/iron",
+      "file": "data/c/tags/item/dusts/iron.json",
+      "items": [
+        "mekanism:dust_iron"
+      ]
+    },
+    {
+      "id": "c:dusts/lapis",
+      "file": "data/c/tags/item/dusts/lapis.json",
+      "items": [
+        "mekanism:dust_lapis_lazuli"
+      ]
+    },
+    {
+      "id": "c:dusts/lead",
+      "file": "data/c/tags/item/dusts/lead.json",
+      "items": [
+        "mekanism:dust_lead"
+      ]
+    },
+    {
+      "id": "c:dusts/lithium",
+      "file": "data/c/tags/item/dusts/lithium.json",
+      "items": [
+        "mekanism:dust_lithium"
+      ]
+    },
+    {
+      "id": "c:dusts/netherite",
+      "file": "data/c/tags/item/dusts/netherite.json",
+      "items": [
+        "mekanism:dust_netherite"
+      ]
+    },
+    {
+      "id": "c:dusts/obsidian",
+      "file": "data/c/tags/item/dusts/obsidian.json",
+      "items": [
+        "mekanism:dust_obsidian"
+      ]
+    },
+    {
+      "id": "c:dusts/osmium",
+      "file": "data/c/tags/item/dusts/osmium.json",
+      "items": [
+        "mekanism:dust_osmium"
+      ]
+    },
+    {
+      "id": "c:dusts/quartz",
+      "file": "data/c/tags/item/dusts/quartz.json",
+      "items": [
+        "mekanism:dust_quartz"
+      ]
+    },
+    {
+      "id": "c:dusts/refined_obsidian",
+      "file": "data/c/tags/item/dusts/refined_obsidian.json",
+      "items": [
+        "mekanism:dust_refined_obsidian"
+      ]
+    },
+    {
+      "id": "c:dusts/salt",
+      "file": "data/c/tags/item/dusts/salt.json",
+      "items": [
+        "mekanism:salt"
+      ]
+    },
+    {
+      "id": "c:dusts/steel",
+      "file": "data/c/tags/item/dusts/steel.json",
+      "items": [
+        "mekanism:dust_steel"
+      ]
+    },
+    {
+      "id": "c:dusts/sulfur",
+      "file": "data/c/tags/item/dusts/sulfur.json",
+      "items": [
+        "mekanism:dust_sulfur"
+      ]
+    },
+    {
+      "id": "c:dusts/tin",
+      "file": "data/c/tags/item/dusts/tin.json",
+      "items": [
+        "mekanism:dust_tin"
+      ]
+    },
+    {
+      "id": "c:dusts/uranium",
+      "file": "data/c/tags/item/dusts/uranium.json",
+      "items": [
+        "mekanism:dust_uranium"
+      ]
+    },
+    {
+      "id": "c:dusts/wood",
+      "file": "data/c/tags/item/dusts/wood.json",
+      "items": [
+        "mekanism:sawdust"
+      ]
+    },
+    {
+      "id": "c:ingots/bronze",
+      "file": "data/c/tags/item/ingots/bronze.json",
+      "items": [
+        "mekanism:ingot_bronze"
+      ]
+    },
+    {
+      "id": "c:ingots/lead",
+      "file": "data/c/tags/item/ingots/lead.json",
+      "items": [
+        "mekanism:ingot_lead"
+      ]
+    },
+    {
+      "id": "c:ingots/osmium",
+      "file": "data/c/tags/item/ingots/osmium.json",
+      "items": [
+        "mekanism:ingot_osmium"
+      ]
+    },
+    {
+      "id": "c:ingots/refined_glowstone",
+      "file": "data/c/tags/item/ingots/refined_glowstone.json",
+      "items": [
+        "mekanism:ingot_refined_glowstone"
+      ]
+    },
+    {
+      "id": "c:ingots/refined_obsidian",
+      "file": "data/c/tags/item/ingots/refined_obsidian.json",
+      "items": [
+        "mekanism:ingot_refined_obsidian"
+      ]
+    },
+    {
+      "id": "c:ingots/steel",
+      "file": "data/c/tags/item/ingots/steel.json",
+      "items": [
+        "mekanism:ingot_steel"
+      ]
+    },
+    {
+      "id": "c:ingots/tin",
+      "file": "data/c/tags/item/ingots/tin.json",
+      "items": [
+        "mekanism:ingot_tin"
+      ]
+    },
+    {
+      "id": "c:ingots/uranium",
+      "file": "data/c/tags/item/ingots/uranium.json",
+      "items": [
+        "mekanism:ingot_uranium"
+      ]
+    },
+    {
+      "id": "c:nuggets/bronze",
+      "file": "data/c/tags/item/nuggets/bronze.json",
+      "items": [
+        "mekanism:nugget_bronze"
+      ]
+    },
+    {
+      "id": "c:nuggets/lead",
+      "file": "data/c/tags/item/nuggets/lead.json",
+      "items": [
+        "mekanism:nugget_lead"
+      ]
+    },
+    {
+      "id": "c:nuggets/osmium",
+      "file": "data/c/tags/item/nuggets/osmium.json",
+      "items": [
+        "mekanism:nugget_osmium"
+      ]
+    },
+    {
+      "id": "c:nuggets/refined_glowstone",
+      "file": "data/c/tags/item/nuggets/refined_glowstone.json",
+      "items": [
+        "mekanism:nugget_refined_glowstone"
+      ]
+    },
+    {
+      "id": "c:nuggets/refined_obsidian",
+      "file": "data/c/tags/item/nuggets/refined_obsidian.json",
+      "items": [
+        "mekanism:nugget_refined_obsidian"
+      ]
+    },
+    {
+      "id": "c:nuggets/steel",
+      "file": "data/c/tags/item/nuggets/steel.json",
+      "items": [
+        "mekanism:nugget_steel"
+      ]
+    },
+    {
+      "id": "c:nuggets/tin",
+      "file": "data/c/tags/item/nuggets/tin.json",
+      "items": [
+        "mekanism:nugget_tin"
+      ]
+    },
+    {
+      "id": "c:nuggets/uranium",
+      "file": "data/c/tags/item/nuggets/uranium.json",
+      "items": [
+        "mekanism:nugget_uranium"
+      ]
+    },
+    {
+      "id": "c:ores/fluorite",
+      "file": "data/c/tags/item/ores/fluorite.json",
+      "items": [
+        "mekanism:deepslate_fluorite_ore",
+        "mekanism:fluorite_ore"
+      ]
+    },
+    {
+      "id": "c:ores/lead",
+      "file": "data/c/tags/item/ores/lead.json",
+      "items": [
+        "mekanism:deepslate_lead_ore",
+        "mekanism:lead_ore"
+      ]
+    },
+    {
+      "id": "c:ores/osmium",
+      "file": "data/c/tags/item/ores/osmium.json",
+      "items": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ]
+    },
+    {
+      "id": "c:ores/tin",
+      "file": "data/c/tags/item/ores/tin.json",
+      "items": [
+        "mekanism:deepslate_tin_ore",
+        "mekanism:tin_ore"
+      ]
+    },
+    {
+      "id": "c:ores/uranium",
+      "file": "data/c/tags/item/ores/uranium.json",
+      "items": [
+        "mekanism:deepslate_uranium_ore",
+        "mekanism:uranium_ore"
+      ]
+    },
+    {
+      "id": "c:raw_materials/lead",
+      "file": "data/c/tags/item/raw_materials/lead.json",
+      "items": [
+        "mekanism:raw_lead"
+      ]
+    },
+    {
+      "id": "c:raw_materials/osmium",
+      "file": "data/c/tags/item/raw_materials/osmium.json",
+      "items": [
+        "mekanism:raw_osmium"
+      ]
+    },
+    {
+      "id": "c:raw_materials/tin",
+      "file": "data/c/tags/item/raw_materials/tin.json",
+      "items": [
+        "mekanism:raw_tin"
+      ]
+    },
+    {
+      "id": "c:raw_materials/uranium",
+      "file": "data/c/tags/item/raw_materials/uranium.json",
+      "items": [
+        "mekanism:raw_uranium"
+      ]
+    },
+    {
+      "id": "c:storage_blocks",
+      "file": "data/c/tags/item/storage_blocks.json",
+      "items": [
+        "mekanism:block_bronze",
+        "mekanism:block_charcoal",
+        "mekanism:block_fluorite",
+        "mekanism:block_lead",
+        "mekanism:block_osmium",
+        "mekanism:block_raw_lead",
+        "mekanism:block_raw_osmium",
+        "mekanism:block_raw_tin",
+        "mekanism:block_raw_uranium",
+        "mekanism:block_refined_glowstone",
+        "mekanism:block_refined_obsidian",
+        "mekanism:block_steel",
+        "mekanism:block_tin",
+        "mekanism:block_uranium"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/bronze",
+      "file": "data/c/tags/item/storage_blocks/bronze.json",
+      "items": [
+        "mekanism:block_bronze"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/charcoal",
+      "file": "data/c/tags/item/storage_blocks/charcoal.json",
+      "items": [
+        "mekanism:block_charcoal"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/fluorite",
+      "file": "data/c/tags/item/storage_blocks/fluorite.json",
+      "items": [
+        "mekanism:block_fluorite"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/lead",
+      "file": "data/c/tags/item/storage_blocks/lead.json",
+      "items": [
+        "mekanism:block_lead"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/osmium",
+      "file": "data/c/tags/item/storage_blocks/osmium.json",
+      "items": [
+        "mekanism:block_osmium"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/refined_glowstone",
+      "file": "data/c/tags/item/storage_blocks/refined_glowstone.json",
+      "items": [
+        "mekanism:block_refined_glowstone"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/refined_obsidian",
+      "file": "data/c/tags/item/storage_blocks/refined_obsidian.json",
+      "items": [
+        "mekanism:block_refined_obsidian"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/steel",
+      "file": "data/c/tags/item/storage_blocks/steel.json",
+      "items": [
+        "mekanism:block_steel"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/tin",
+      "file": "data/c/tags/item/storage_blocks/tin.json",
+      "items": [
+        "mekanism:block_tin"
+      ]
+    },
+    {
+      "id": "c:storage_blocks/uranium",
+      "file": "data/c/tags/item/storage_blocks/uranium.json",
+      "items": [
+        "mekanism:block_uranium"
+      ]
+    }
+  ],
+  "names": [
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:advanced_bounding_block",
+      "source": "model",
+      "file": "assets/mekanism/models/item/advanced_bounding_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_bio_fuel",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_bio_fuel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_bronze",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_charcoal",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_charcoal.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_fluorite",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_fluorite.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_raw_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_raw_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_raw_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_raw_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_raw_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_refined_glowstone",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_refined_glowstone.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_refined_obsidian",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_salt",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_salt.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_steel",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:block_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/block_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:bounding_block",
+      "source": "model",
+      "file": "assets/mekanism/models/item/bounding_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_fluorite_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/deepslate_fluorite_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_lead_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/deepslate_lead_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_osmium_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/deepslate_osmium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_tin_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:deepslate_uranium_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/deepslate_uranium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_bronze",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_charcoal",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_charcoal.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_coal",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_coal.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_copper",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_copper.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_diamond",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_diamond.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_emerald",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_emerald.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_fluorite",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_fluorite.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_gold",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_gold.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_iron",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_iron.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_lapis_lazuli",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_lapis_lazuli.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_lithium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_lithium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_netherite",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_netherite.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_obsidian",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_quartz",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_quartz.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_refined_obsidian",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_steel",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_sulfur",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_sulfur.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:dust_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/dust_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:fluorite_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/fluorite_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_bronze",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_refined_glowstone",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_refined_glowstone.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_refined_obsidian",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_steel",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:ingot_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/ingot_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:lead_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/lead_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_bronze",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_bronze.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_refined_glowstone",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_refined_glowstone.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_refined_obsidian",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_refined_obsidian.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_steel",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_steel.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:nugget_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/nugget_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:osmium_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/osmium_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_lead",
+      "source": "model",
+      "file": "assets/mekanism/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_osmium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/raw_osmium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_tin",
+      "source": "model",
+      "file": "assets/mekanism/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:raw_uranium",
+      "source": "model",
+      "file": "assets/mekanism/models/item/raw_uranium.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:thermal_evaporation_block",
+      "source": "model",
+      "file": "assets/mekanism/models/item/thermal_evaporation_block.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:tin_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/tin_ore.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:uranium_ore",
+      "source": "model",
+      "file": "assets/mekanism/models/item/uranium_ore.json"
+    }
+  ],
+  "ores": [
+    {
+      "id": "mekanism:ore_fluorite_buried",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_fluorite_buried.json",
+      "blocks": [
+        "mekanism:deepslate_fluorite_ore",
+        "mekanism:fluorite_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/fluorite.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_fluorite_buried_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_fluorite_buried_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_fluorite_ore",
+        "mekanism:fluorite_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_fluorite_normal",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_fluorite_normal.json",
+      "blocks": [
+        "mekanism:deepslate_fluorite_ore",
+        "mekanism:fluorite_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/fluorite.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_fluorite_normal_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_fluorite_normal_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_fluorite_ore",
+        "mekanism:fluorite_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_lead_normal",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_lead_normal.json",
+      "blocks": [
+        "mekanism:deepslate_lead_ore",
+        "mekanism:lead_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/lead.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_lead_normal_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_lead_normal_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_lead_ore",
+        "mekanism:lead_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_middle",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_middle.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/osmium.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_middle_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_middle_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_small",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_small.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/osmium.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_small_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_small_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_upper",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_upper.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/osmium.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_osmium_upper_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_osmium_upper_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_osmium_ore",
+        "mekanism:osmium_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_tin_large",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_tin_large.json",
+      "blocks": [
+        "mekanism:deepslate_tin_ore",
+        "mekanism:tin_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/tin.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_tin_large_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_tin_large_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_tin_ore",
+        "mekanism:tin_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_tin_small",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_tin_small.json",
+      "blocks": [
+        "mekanism:deepslate_tin_ore",
+        "mekanism:tin_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/tin.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_tin_small_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_tin_small_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_tin_ore",
+        "mekanism:tin_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_uranium_buried",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_uranium_buried.json",
+      "blocks": [
+        "mekanism:deepslate_uranium_ore",
+        "mekanism:uranium_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/uranium.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_uranium_buried_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_uranium_buried_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_uranium_ore",
+        "mekanism:uranium_ore"
+      ]
+    },
+    {
+      "id": "mekanism:ore_uranium_small",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_uranium_small.json",
+      "blocks": [
+        "mekanism:deepslate_uranium_ore",
+        "mekanism:uranium_ore"
+      ],
+      "biomeModifiers": [
+        "data/mekanism/neoforge/biome_modifier/uranium.json"
+      ]
+    },
+    {
+      "id": "mekanism:ore_uranium_small_retrogen",
+      "namespace": "mekanism",
+      "source": "configuredFeature",
+      "file": "data/mekanism/worldgen/configured_feature/ore_uranium_small_retrogen.json",
+      "blocks": [
+        "mekanism:deepslate_uranium_ore",
+        "mekanism:uranium_ore"
+      ]
+    }
+  ]
+}

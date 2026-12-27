@@ -1,0 +1,3751 @@
+{
+  "format": 1,
+  "sha256": "0e53dcb8c14904f4ca66cfefb22c8ff5a70c42c5b3897515381ed0a04749e83f",
+  "namespaces": [
+    "reborncore",
+    "team_reborn_energy",
+    "techreborn"
+  ],
+  "tags": [
+    {
+      "id": "c:advanced_alloy_blocks",
+      "file": "data/c/tags/items/advanced_alloy_blocks.json",
+      "items": [
+        "techreborn:advanced_alloy_storage_block"
+      ]
+    },
+    {
+      "id": "c:advanced_alloy_ingots",
+      "file": "data/c/tags/items/advanced_alloy_ingots.json",
+      "items": [
+        "techreborn:advanced_alloy_ingot"
+      ]
+    },
+    {
+      "id": "c:advanced_alloy_plates",
+      "file": "data/c/tags/items/advanced_alloy_plates.json",
+      "items": [
+        "techreborn:advanced_alloy_plate"
+      ]
+    },
+    {
+      "id": "c:almandine_dusts",
+      "file": "data/c/tags/items/almandine_dusts.json",
+      "items": [
+        "techreborn:almandine_dust"
+      ]
+    },
+    {
+      "id": "c:almandine_small_dusts",
+      "file": "data/c/tags/items/almandine_small_dusts.json",
+      "items": [
+        "techreborn:almandine_small_dust"
+      ]
+    },
+    {
+      "id": "c:aluminum_blocks",
+      "file": "data/c/tags/items/aluminum_blocks.json",
+      "items": [
+        "techreborn:aluminum_storage_block"
+      ]
+    },
+    {
+      "id": "c:aluminum_dusts",
+      "file": "data/c/tags/items/aluminum_dusts.json",
+      "items": [
+        "techreborn:aluminum_dust"
+      ]
+    },
+    {
+      "id": "c:aluminum_ingots",
+      "file": "data/c/tags/items/aluminum_ingots.json",
+      "items": [
+        "techreborn:aluminum_ingot"
+      ]
+    },
+    {
+      "id": "c:aluminum_nuggets",
+      "file": "data/c/tags/items/aluminum_nuggets.json",
+      "items": [
+        "techreborn:aluminum_nugget"
+      ]
+    },
+    {
+      "id": "c:aluminum_plates",
+      "file": "data/c/tags/items/aluminum_plates.json",
+      "items": [
+        "techreborn:aluminum_plate"
+      ]
+    },
+    {
+      "id": "c:amethyst_dusts",
+      "file": "data/c/tags/items/amethyst_dusts.json",
+      "items": [
+        "techreborn:amethyst_dust"
+      ]
+    },
+    {
+      "id": "c:andesite_dusts",
+      "file": "data/c/tags/items/andesite_dusts.json",
+      "items": [
+        "techreborn:andesite_dust"
+      ]
+    },
+    {
+      "id": "c:andesite_small_dusts",
+      "file": "data/c/tags/items/andesite_small_dusts.json",
+      "items": [
+        "techreborn:andesite_small_dust"
+      ]
+    },
+    {
+      "id": "c:andradite_dusts",
+      "file": "data/c/tags/items/andradite_dusts.json",
+      "items": [
+        "techreborn:andradite_dust"
+      ]
+    },
+    {
+      "id": "c:andradite_small_dusts",
+      "file": "data/c/tags/items/andradite_small_dusts.json",
+      "items": [
+        "techreborn:andradite_small_dust"
+      ]
+    },
+    {
+      "id": "c:ashes_dusts",
+      "file": "data/c/tags/items/ashes_dusts.json",
+      "items": [
+        "techreborn:ashes_dust"
+      ]
+    },
+    {
+      "id": "c:ashes_small_dusts",
+      "file": "data/c/tags/items/ashes_small_dusts.json",
+      "items": [
+        "techreborn:ashes_small_dust"
+      ]
+    },
+    {
+      "id": "c:basalt_dusts",
+      "file": "data/c/tags/items/basalt_dusts.json",
+      "items": [
+        "techreborn:basalt_dust"
+      ]
+    },
+    {
+      "id": "c:basalt_small_dusts",
+      "file": "data/c/tags/items/basalt_small_dusts.json",
+      "items": [
+        "techreborn:basalt_small_dust"
+      ]
+    },
+    {
+      "id": "c:bauxite_dusts",
+      "file": "data/c/tags/items/bauxite_dusts.json",
+      "items": [
+        "techreborn:bauxite_dust"
+      ]
+    },
+    {
+      "id": "c:bauxite_ores",
+      "file": "data/c/tags/items/bauxite_ores.json",
+      "items": [
+        "techreborn:bauxite_ore",
+        "techreborn:deepslate_bauxite_ore"
+      ]
+    },
+    {
+      "id": "c:bauxite_small_dusts",
+      "file": "data/c/tags/items/bauxite_small_dusts.json",
+      "items": [
+        "techreborn:bauxite_small_dust"
+      ]
+    },
+    {
+      "id": "c:brass_blocks",
+      "file": "data/c/tags/items/brass_blocks.json",
+      "items": [
+        "techreborn:brass_storage_block"
+      ]
+    },
+    {
+      "id": "c:brass_dusts",
+      "file": "data/c/tags/items/brass_dusts.json",
+      "items": [
+        "techreborn:brass_dust"
+      ]
+    },
+    {
+      "id": "c:brass_ingots",
+      "file": "data/c/tags/items/brass_ingots.json",
+      "items": [
+        "techreborn:brass_ingot"
+      ]
+    },
+    {
+      "id": "c:brass_nuggets",
+      "file": "data/c/tags/items/brass_nuggets.json",
+      "items": [
+        "techreborn:brass_nugget"
+      ]
+    },
+    {
+      "id": "c:brass_plates",
+      "file": "data/c/tags/items/brass_plates.json",
+      "items": [
+        "techreborn:brass_plate"
+      ]
+    },
+    {
+      "id": "c:bronze_blocks",
+      "file": "data/c/tags/items/bronze_blocks.json",
+      "items": [
+        "techreborn:bronze_storage_block"
+      ]
+    },
+    {
+      "id": "c:bronze_dusts",
+      "file": "data/c/tags/items/bronze_dusts.json",
+      "items": [
+        "techreborn:bronze_dust"
+      ]
+    },
+    {
+      "id": "c:bronze_ingots",
+      "file": "data/c/tags/items/bronze_ingots.json",
+      "items": [
+        "techreborn:bronze_ingot"
+      ]
+    },
+    {
+      "id": "c:bronze_nuggets",
+      "file": "data/c/tags/items/bronze_nuggets.json",
+      "items": [
+        "techreborn:bronze_nugget"
+      ]
+    },
+    {
+      "id": "c:bronze_plates",
+      "file": "data/c/tags/items/bronze_plates.json",
+      "items": [
+        "techreborn:bronze_plate"
+      ]
+    },
+    {
+      "id": "c:calcite_dusts",
+      "file": "data/c/tags/items/calcite_dusts.json",
+      "items": [
+        "techreborn:calcite_dust"
+      ]
+    },
+    {
+      "id": "c:calcite_small_dusts",
+      "file": "data/c/tags/items/calcite_small_dusts.json",
+      "items": [
+        "techreborn:calcite_small_dust"
+      ]
+    },
+    {
+      "id": "c:carbon_plates",
+      "file": "data/c/tags/items/carbon_plates.json",
+      "items": [
+        "techreborn:carbon_plate"
+      ]
+    },
+    {
+      "id": "c:charcoal_dusts",
+      "file": "data/c/tags/items/charcoal_dusts.json",
+      "items": [
+        "techreborn:charcoal_dust"
+      ]
+    },
+    {
+      "id": "c:charcoal_small_dusts",
+      "file": "data/c/tags/items/charcoal_small_dusts.json",
+      "items": [
+        "techreborn:charcoal_small_dust"
+      ]
+    },
+    {
+      "id": "c:chromium_blocks",
+      "file": "data/c/tags/items/chromium_blocks.json",
+      "items": [
+        "techreborn:chrome_storage_block"
+      ]
+    },
+    {
+      "id": "c:chromium_dusts",
+      "file": "data/c/tags/items/chromium_dusts.json",
+      "items": [
+        "techreborn:chrome_dust"
+      ]
+    },
+    {
+      "id": "c:chromium_ingots",
+      "file": "data/c/tags/items/chromium_ingots.json",
+      "items": [
+        "techreborn:chrome_ingot"
+      ]
+    },
+    {
+      "id": "c:chromium_nuggets",
+      "file": "data/c/tags/items/chromium_nuggets.json",
+      "items": [
+        "techreborn:chrome_nugget"
+      ]
+    },
+    {
+      "id": "c:chromium_plates",
+      "file": "data/c/tags/items/chromium_plates.json",
+      "items": [
+        "techreborn:chrome_plate"
+      ]
+    },
+    {
+      "id": "c:chromium_small_dusts",
+      "file": "data/c/tags/items/chromium_small_dusts.json",
+      "items": [
+        "techreborn:chrome_small_dust"
+      ]
+    },
+    {
+      "id": "c:cinnabar_dusts",
+      "file": "data/c/tags/items/cinnabar_dusts.json",
+      "items": [
+        "techreborn:cinnabar_dust"
+      ]
+    },
+    {
+      "id": "c:cinnabar_ores",
+      "file": "data/c/tags/items/cinnabar_ores.json",
+      "items": [
+        "techreborn:cinnabar_ore"
+      ]
+    },
+    {
+      "id": "c:cinnabar_small_dusts",
+      "file": "data/c/tags/items/cinnabar_small_dusts.json",
+      "items": [
+        "techreborn:cinnabar_small_dust"
+      ]
+    },
+    {
+      "id": "c:clay_dusts",
+      "file": "data/c/tags/items/clay_dusts.json",
+      "items": [
+        "techreborn:clay_dust"
+      ]
+    },
+    {
+      "id": "c:clay_small_dusts",
+      "file": "data/c/tags/items/clay_small_dusts.json",
+      "items": [
+        "techreborn:clay_small_dust"
+      ]
+    },
+    {
+      "id": "c:coal_dusts",
+      "file": "data/c/tags/items/coal_dusts.json",
+      "items": [
+        "techreborn:coal_dust"
+      ]
+    },
+    {
+      "id": "c:coal_ores",
+      "file": "data/c/tags/items/coal_ores.json",
+      "items": [
+        "minecraft:coal_ore",
+        "minecraft:deepslate_coal_ore"
+      ]
+    },
+    {
+      "id": "c:coal_plates",
+      "file": "data/c/tags/items/coal_plates.json",
+      "items": [
+        "techreborn:coal_plate"
+      ]
+    },
+    {
+      "id": "c:coal_small_dusts",
+      "file": "data/c/tags/items/coal_small_dusts.json",
+      "items": [
+        "techreborn:coal_small_dust"
+      ]
+    },
+    {
+      "id": "c:copper_nuggets",
+      "file": "data/c/tags/items/copper_nuggets.json",
+      "items": [
+        "techreborn:copper_nugget"
+      ]
+    },
+    {
+      "id": "c:copper_ores",
+      "file": "data/c/tags/items/copper_ores.json",
+      "items": [
+        "minecraft:copper_ore",
+        "minecraft:deepslate_copper_ore"
+      ]
+    },
+    {
+      "id": "c:copper_plates",
+      "file": "data/c/tags/items/copper_plates.json",
+      "items": [
+        "techreborn:copper_plate"
+      ]
+    },
+    {
+      "id": "c:coral_blocks",
+      "file": "data/c/tags/items/coral_blocks.json",
+      "items": [
+        "minecraft:brain_coral_block",
+        "minecraft:bubble_coral_block",
+        "minecraft:dead_brain_coral_block",
+        "minecraft:dead_bubble_coral_block",
+        "minecraft:dead_fire_coral_block",
+        "minecraft:dead_horn_coral_block",
+        "minecraft:dead_tube_coral_block",
+        "minecraft:fire_coral_block",
+        "minecraft:horn_coral_block",
+        "minecraft:tube_coral_block"
+      ]
+    },
+    {
+      "id": "c:dark_ashes_dusts",
+      "file": "data/c/tags/items/dark_ashes_dusts.json",
+      "items": [
+        "techreborn:dark_ashes_dust"
+      ]
+    },
+    {
+      "id": "c:dark_ashes_small_dusts",
+      "file": "data/c/tags/items/dark_ashes_small_dusts.json",
+      "items": [
+        "techreborn:dark_ashes_small_dust"
+      ]
+    },
+    {
+      "id": "c:dead_coral_blocks",
+      "file": "data/c/tags/items/dead_coral_blocks.json",
+      "items": [
+        "minecraft:dead_brain_coral_block",
+        "minecraft:dead_bubble_coral_block",
+        "minecraft:dead_fire_coral_block",
+        "minecraft:dead_horn_coral_block",
+        "minecraft:dead_tube_coral_block"
+      ]
+    },
+    {
+      "id": "c:diamond_dusts",
+      "file": "data/c/tags/items/diamond_dusts.json",
+      "items": [
+        "techreborn:diamond_dust"
+      ]
+    },
+    {
+      "id": "c:diamond_nuggets",
+      "file": "data/c/tags/items/diamond_nuggets.json",
+      "items": [
+        "techreborn:diamond_nugget"
+      ]
+    },
+    {
+      "id": "c:diamond_ores",
+      "file": "data/c/tags/items/diamond_ores.json",
+      "items": [
+        "minecraft:deepslate_diamond_ore",
+        "minecraft:diamond_ore"
+      ]
+    },
+    {
+      "id": "c:diamond_plates",
+      "file": "data/c/tags/items/diamond_plates.json",
+      "items": [
+        "techreborn:diamond_plate"
+      ]
+    },
+    {
+      "id": "c:diamond_small_dusts",
+      "file": "data/c/tags/items/diamond_small_dusts.json",
+      "items": [
+        "techreborn:diamond_small_dust"
+      ]
+    },
+    {
+      "id": "c:diorite_dusts",
+      "file": "data/c/tags/items/diorite_dusts.json",
+      "items": [
+        "techreborn:diorite_dust"
+      ]
+    },
+    {
+      "id": "c:diorite_small_dusts",
+      "file": "data/c/tags/items/diorite_small_dusts.json",
+      "items": [
+        "techreborn:diorite_small_dust"
+      ]
+    },
+    {
+      "id": "c:electrum_blocks",
+      "file": "data/c/tags/items/electrum_blocks.json",
+      "items": [
+        "techreborn:electrum_storage_block"
+      ]
+    },
+    {
+      "id": "c:electrum_dusts",
+      "file": "data/c/tags/items/electrum_dusts.json",
+      "items": [
+        "techreborn:electrum_dust"
+      ]
+    },
+    {
+      "id": "c:electrum_ingots",
+      "file": "data/c/tags/items/electrum_ingots.json",
+      "items": [
+        "techreborn:electrum_ingot"
+      ]
+    },
+    {
+      "id": "c:electrum_nuggets",
+      "file": "data/c/tags/items/electrum_nuggets.json",
+      "items": [
+        "techreborn:electrum_nugget"
+      ]
+    },
+    {
+      "id": "c:electrum_plates",
+      "file": "data/c/tags/items/electrum_plates.json",
+      "items": [
+        "techreborn:electrum_plate"
+      ]
+    },
+    {
+      "id": "c:electrum_small_dusts",
+      "file": "data/c/tags/items/electrum_small_dusts.json",
+      "items": [
+        "techreborn:electrum_small_dust"
+      ]
+    },
+    {
+      "id": "c:emerald_dusts",
+      "file": "data/c/tags/items/emerald_dusts.json",
+      "items": [
+        "techreborn:emerald_dust"
+      ]
+    },
+    {
+      "id": "c:emerald_nuggets",
+      "file": "data/c/tags/items/emerald_nuggets.json",
+      "items": [
+        "techreborn:emerald_nugget"
+      ]
+    },
+    {
+      "id": "c:emerald_ores",
+      "file": "data/c/tags/items/emerald_ores.json",
+      "items": [
+        "minecraft:deepslate_emerald_ore",
+        "minecraft:emerald_ore"
+      ]
+    },
+    {
+      "id": "c:emerald_plates",
+      "file": "data/c/tags/items/emerald_plates.json",
+      "items": [
+        "techreborn:emerald_plate"
+      ]
+    },
+    {
+      "id": "c:emerald_small_dusts",
+      "file": "data/c/tags/items/emerald_small_dusts.json",
+      "items": [
+        "techreborn:emerald_small_dust"
+      ]
+    },
+    {
+      "id": "c:ender_eye_dusts",
+      "file": "data/c/tags/items/ender_eye_dusts.json",
+      "items": [
+        "techreborn:ender_eye_dust"
+      ]
+    },
+    {
+      "id": "c:ender_eye_small_dusts",
+      "file": "data/c/tags/items/ender_eye_small_dusts.json",
+      "items": [
+        "techreborn:ender_eye_small_dust"
+      ]
+    },
+    {
+      "id": "c:ender_pearl_dusts",
+      "file": "data/c/tags/items/ender_pearl_dusts.json",
+      "items": [
+        "techreborn:ender_pearl_dust"
+      ]
+    },
+    {
+      "id": "c:ender_pearl_small_dusts",
+      "file": "data/c/tags/items/ender_pearl_small_dusts.json",
+      "items": [
+        "techreborn:ender_pearl_small_dust"
+      ]
+    },
+    {
+      "id": "c:endstone_dusts",
+      "file": "data/c/tags/items/endstone_dusts.json",
+      "items": [
+        "techreborn:endstone_dust"
+      ]
+    },
+    {
+      "id": "c:endstone_small_dusts",
+      "file": "data/c/tags/items/endstone_small_dusts.json",
+      "items": [
+        "techreborn:endstone_small_dust"
+      ]
+    },
+    {
+      "id": "c:flint_dusts",
+      "file": "data/c/tags/items/flint_dusts.json",
+      "items": [
+        "techreborn:flint_dust"
+      ]
+    },
+    {
+      "id": "c:flint_small_dusts",
+      "file": "data/c/tags/items/flint_small_dusts.json",
+      "items": [
+        "techreborn:flint_small_dust"
+      ]
+    },
+    {
+      "id": "c:galena_dusts",
+      "file": "data/c/tags/items/galena_dusts.json",
+      "items": [
+        "techreborn:galena_dust"
+      ]
+    },
+    {
+      "id": "c:galena_ores",
+      "file": "data/c/tags/items/galena_ores.json",
+      "items": [
+        "techreborn:deepslate_galena_ore",
+        "techreborn:galena_ore"
+      ]
+    },
+    {
+      "id": "c:galena_small_dusts",
+      "file": "data/c/tags/items/galena_small_dusts.json",
+      "items": [
+        "techreborn:galena_small_dust"
+      ]
+    },
+    {
+      "id": "c:glowstone_small_dusts",
+      "file": "data/c/tags/items/glowstone_small_dusts.json",
+      "items": [
+        "techreborn:glowstone_small_dust"
+      ]
+    },
+    {
+      "id": "c:gold_ores",
+      "file": "data/c/tags/items/gold_ores.json",
+      "items": [
+        "minecraft:deepslate_gold_ore",
+        "minecraft:gold_ore"
+      ]
+    },
+    {
+      "id": "c:gold_plates",
+      "file": "data/c/tags/items/gold_plates.json",
+      "items": [
+        "techreborn:gold_plate"
+      ]
+    },
+    {
+      "id": "c:granite_dusts",
+      "file": "data/c/tags/items/granite_dusts.json",
+      "items": [
+        "techreborn:granite_dust"
+      ]
+    },
+    {
+      "id": "c:granite_small_dusts",
+      "file": "data/c/tags/items/granite_small_dusts.json",
+      "items": [
+        "techreborn:granite_small_dust"
+      ]
+    },
+    {
+      "id": "c:grossular_dusts",
+      "file": "data/c/tags/items/grossular_dusts.json",
+      "items": [
+        "techreborn:grossular_dust"
+      ]
+    },
+    {
+      "id": "c:grossular_small_dusts",
+      "file": "data/c/tags/items/grossular_small_dusts.json",
+      "items": [
+        "techreborn:grossular_small_dust"
+      ]
+    },
+    {
+      "id": "c:hot_tungstensteel_blocks",
+      "file": "data/c/tags/items/hot_tungstensteel_blocks.json",
+      "items": [
+        "techreborn:hot_tungstensteel_storage_block"
+      ]
+    },
+    {
+      "id": "c:hot_tungstensteel_ingots",
+      "file": "data/c/tags/items/hot_tungstensteel_ingots.json",
+      "items": [
+        "techreborn:hot_tungstensteel_ingot"
+      ]
+    },
+    {
+      "id": "c:hot_tungstensteel_nuggets",
+      "file": "data/c/tags/items/hot_tungstensteel_nuggets.json",
+      "items": [
+        "techreborn:hot_tungstensteel_nugget"
+      ]
+    },
+    {
+      "id": "c:invar_blocks",
+      "file": "data/c/tags/items/invar_blocks.json",
+      "items": [
+        "techreborn:invar_storage_block"
+      ]
+    },
+    {
+      "id": "c:invar_dusts",
+      "file": "data/c/tags/items/invar_dusts.json",
+      "items": [
+        "techreborn:invar_dust"
+      ]
+    },
+    {
+      "id": "c:invar_ingots",
+      "file": "data/c/tags/items/invar_ingots.json",
+      "items": [
+        "techreborn:invar_ingot"
+      ]
+    },
+    {
+      "id": "c:invar_nuggets",
+      "file": "data/c/tags/items/invar_nuggets.json",
+      "items": [
+        "techreborn:invar_nugget"
+      ]
+    },
+    {
+      "id": "c:invar_plates",
+      "file": "data/c/tags/items/invar_plates.json",
+      "items": [
+        "techreborn:invar_plate"
+      ]
+    },
+    {
+      "id": "c:invar_small_dusts",
+      "file": "data/c/tags/items/invar_small_dusts.json",
+      "items": [
+        "techreborn:invar_small_dust"
+      ]
+    },
+    {
+      "id": "c:iridium_alloy_ingots",
+      "file": "data/c/tags/items/iridium_alloy_ingots.json",
+      "items": [
+        "techreborn:iridium_alloy_ingot"
+      ]
+    },
+    {
+      "id": "c:iridium_alloy_plates",
+      "file": "data/c/tags/items/iridium_alloy_plates.json",
+      "items": [
+        "techreborn:iridium_alloy_plate"
+      ]
+    },
+    {
+      "id": "c:iridium_blocks",
+      "file": "data/c/tags/items/iridium_blocks.json",
+      "items": [
+        "techreborn:iridium_storage_block"
+      ]
+    },
+    {
+      "id": "c:iridium_ingots",
+      "file": "data/c/tags/items/iridium_ingots.json",
+      "items": [
+        "techreborn:iridium_ingot"
+      ]
+    },
+    {
+      "id": "c:iridium_nuggets",
+      "file": "data/c/tags/items/iridium_nuggets.json",
+      "items": [
+        "techreborn:iridium_nugget"
+      ]
+    },
+    {
+      "id": "c:iridium_ores",
+      "file": "data/c/tags/items/iridium_ores.json",
+      "items": [
+        "techreborn:deepslate_iridium_ore",
+        "techreborn:iridium_ore"
+      ]
+    },
+    {
+      "id": "c:iridium_plates",
+      "file": "data/c/tags/items/iridium_plates.json",
+      "items": [
+        "techreborn:iridium_plate"
+      ]
+    },
+    {
+      "id": "c:iridium_reinforced_stone_blocks",
+      "file": "data/c/tags/items/iridium_reinforced_stone_blocks.json",
+      "items": [
+        "techreborn:iridium_reinforced_stone_storage_block"
+      ]
+    },
+    {
+      "id": "c:iridium_reinforced_tungstensteel_blocks",
+      "file": "data/c/tags/items/iridium_reinforced_tungstensteel_blocks.json",
+      "items": [
+        "techreborn:iridium_reinforced_tungstensteel_storage_block"
+      ]
+    },
+    {
+      "id": "c:iron_ores",
+      "file": "data/c/tags/items/iron_ores.json",
+      "items": [
+        "minecraft:deepslate_iron_ore",
+        "minecraft:iron_ore"
+      ]
+    },
+    {
+      "id": "c:iron_plates",
+      "file": "data/c/tags/items/iron_plates.json",
+      "items": [
+        "techreborn:iron_plate"
+      ]
+    },
+    {
+      "id": "c:lapis_ores",
+      "file": "data/c/tags/items/lapis_ores.json",
+      "items": [
+        "minecraft:deepslate_lapis_ore",
+        "minecraft:lapis_ore"
+      ]
+    },
+    {
+      "id": "c:lapis_plates",
+      "file": "data/c/tags/items/lapis_plates.json",
+      "items": [
+        "techreborn:lapis_plate"
+      ]
+    },
+    {
+      "id": "c:lazurite_dusts",
+      "file": "data/c/tags/items/lazurite_dusts.json",
+      "items": [
+        "techreborn:lazurite_dust"
+      ]
+    },
+    {
+      "id": "c:lazurite_plates",
+      "file": "data/c/tags/items/lazurite_plates.json",
+      "items": [
+        "techreborn:lazurite_plate"
+      ]
+    },
+    {
+      "id": "c:lazurite_small_dusts",
+      "file": "data/c/tags/items/lazurite_small_dusts.json",
+      "items": [
+        "techreborn:lazurite_small_dust"
+      ]
+    },
+    {
+      "id": "c:lead_blocks",
+      "file": "data/c/tags/items/lead_blocks.json",
+      "items": [
+        "techreborn:lead_storage_block"
+      ]
+    },
+    {
+      "id": "c:lead_ingots",
+      "file": "data/c/tags/items/lead_ingots.json",
+      "items": [
+        "techreborn:lead_ingot"
+      ]
+    },
+    {
+      "id": "c:lead_nuggets",
+      "file": "data/c/tags/items/lead_nuggets.json",
+      "items": [
+        "techreborn:lead_nugget"
+      ]
+    },
+    {
+      "id": "c:lead_ores",
+      "file": "data/c/tags/items/lead_ores.json",
+      "items": [
+        "techreborn:deepslate_lead_ore",
+        "techreborn:lead_ore"
+      ]
+    },
+    {
+      "id": "c:lead_plates",
+      "file": "data/c/tags/items/lead_plates.json",
+      "items": [
+        "techreborn:lead_plate"
+      ]
+    },
+    {
+      "id": "c:living_coral_blocks",
+      "file": "data/c/tags/items/living_coral_blocks.json",
+      "items": [
+        "minecraft:brain_coral_block",
+        "minecraft:bubble_coral_block",
+        "minecraft:fire_coral_block",
+        "minecraft:horn_coral_block",
+        "minecraft:tube_coral_block"
+      ]
+    },
+    {
+      "id": "c:magnalium_plates",
+      "file": "data/c/tags/items/magnalium_plates.json",
+      "items": [
+        "techreborn:magnalium_plate"
+      ]
+    },
+    {
+      "id": "c:magnesium_dusts",
+      "file": "data/c/tags/items/magnesium_dusts.json",
+      "items": [
+        "techreborn:magnesium_dust"
+      ]
+    },
+    {
+      "id": "c:magnesium_small_dusts",
+      "file": "data/c/tags/items/magnesium_small_dusts.json",
+      "items": [
+        "techreborn:magnesium_small_dust"
+      ]
+    },
+    {
+      "id": "c:manganese_dusts",
+      "file": "data/c/tags/items/manganese_dusts.json",
+      "items": [
+        "techreborn:manganese_dust"
+      ]
+    },
+    {
+      "id": "c:manganese_small_dusts",
+      "file": "data/c/tags/items/manganese_small_dusts.json",
+      "items": [
+        "techreborn:manganese_small_dust"
+      ]
+    },
+    {
+      "id": "c:marble_dusts",
+      "file": "data/c/tags/items/marble_dusts.json",
+      "items": [
+        "techreborn:marble_dust"
+      ]
+    },
+    {
+      "id": "c:marble_small_dusts",
+      "file": "data/c/tags/items/marble_small_dusts.json",
+      "items": [
+        "techreborn:marble_small_dust"
+      ]
+    },
+    {
+      "id": "c:mixed_metal_ingots",
+      "file": "data/c/tags/items/mixed_metal_ingots.json",
+      "items": [
+        "techreborn:mixed_metal_ingot"
+      ]
+    },
+    {
+      "id": "c:netherite_nuggets",
+      "file": "data/c/tags/items/netherite_nuggets.json",
+      "items": [
+        "techreborn:netherite_nugget"
+      ]
+    },
+    {
+      "id": "c:netherrack_dusts",
+      "file": "data/c/tags/items/netherrack_dusts.json",
+      "items": [
+        "techreborn:netherrack_dust"
+      ]
+    },
+    {
+      "id": "c:netherrack_small_dusts",
+      "file": "data/c/tags/items/netherrack_small_dusts.json",
+      "items": [
+        "techreborn:netherrack_small_dust"
+      ]
+    },
+    {
+      "id": "c:nickel_blocks",
+      "file": "data/c/tags/items/nickel_blocks.json",
+      "items": [
+        "techreborn:nickel_storage_block"
+      ]
+    },
+    {
+      "id": "c:nickel_dusts",
+      "file": "data/c/tags/items/nickel_dusts.json",
+      "items": [
+        "techreborn:nickel_dust"
+      ]
+    },
+    {
+      "id": "c:nickel_ingots",
+      "file": "data/c/tags/items/nickel_ingots.json",
+      "items": [
+        "techreborn:nickel_ingot"
+      ]
+    },
+    {
+      "id": "c:nickel_nuggets",
+      "file": "data/c/tags/items/nickel_nuggets.json",
+      "items": [
+        "techreborn:nickel_nugget"
+      ]
+    },
+    {
+      "id": "c:nickel_plates",
+      "file": "data/c/tags/items/nickel_plates.json",
+      "items": [
+        "techreborn:nickel_plate"
+      ]
+    },
+    {
+      "id": "c:nickel_small_dusts",
+      "file": "data/c/tags/items/nickel_small_dusts.json",
+      "items": [
+        "techreborn:nickel_small_dust"
+      ]
+    },
+    {
+      "id": "c:obsidian_dusts",
+      "file": "data/c/tags/items/obsidian_dusts.json",
+      "items": [
+        "techreborn:obsidian_dust"
+      ]
+    },
+    {
+      "id": "c:obsidian_plates",
+      "file": "data/c/tags/items/obsidian_plates.json",
+      "items": [
+        "techreborn:obsidian_plate"
+      ]
+    },
+    {
+      "id": "c:obsidian_small_dusts",
+      "file": "data/c/tags/items/obsidian_small_dusts.json",
+      "items": [
+        "techreborn:obsidian_small_dust"
+      ]
+    },
+    {
+      "id": "c:olivine_dusts",
+      "file": "data/c/tags/items/olivine_dusts.json",
+      "items": [
+        "techreborn:olivine_dust"
+      ]
+    },
+    {
+      "id": "c:olivine_small_dusts",
+      "file": "data/c/tags/items/olivine_small_dusts.json",
+      "items": [
+        "techreborn:olivine_small_dust"
+      ]
+    },
+    {
+      "id": "c:peridot_blocks",
+      "file": "data/c/tags/items/peridot_blocks.json",
+      "items": [
+        "techreborn:peridot_storage_block"
+      ]
+    },
+    {
+      "id": "c:peridot_dusts",
+      "file": "data/c/tags/items/peridot_dusts.json",
+      "items": [
+        "techreborn:peridot_dust"
+      ]
+    },
+    {
+      "id": "c:peridot_ores",
+      "file": "data/c/tags/items/peridot_ores.json",
+      "items": [
+        "techreborn:deepslate_peridot_ore",
+        "techreborn:peridot_ore"
+      ]
+    },
+    {
+      "id": "c:peridot_plates",
+      "file": "data/c/tags/items/peridot_plates.json",
+      "items": [
+        "techreborn:peridot_plate"
+      ]
+    },
+    {
+      "id": "c:peridot_small_dusts",
+      "file": "data/c/tags/items/peridot_small_dusts.json",
+      "items": [
+        "techreborn:peridot_small_dust"
+      ]
+    },
+    {
+      "id": "c:phosphorous_dusts",
+      "file": "data/c/tags/items/phosphorous_dusts.json",
+      "items": [
+        "techreborn:phosphorous_dust"
+      ]
+    },
+    {
+      "id": "c:phosphorous_small_dusts",
+      "file": "data/c/tags/items/phosphorous_small_dusts.json",
+      "items": [
+        "techreborn:phosphorous_small_dust"
+      ]
+    },
+    {
+      "id": "c:platinum_blocks",
+      "file": "data/c/tags/items/platinum_blocks.json",
+      "items": [
+        "techreborn:platinum_storage_block"
+      ]
+    },
+    {
+      "id": "c:platinum_dusts",
+      "file": "data/c/tags/items/platinum_dusts.json",
+      "items": [
+        "techreborn:platinum_dust"
+      ]
+    },
+    {
+      "id": "c:platinum_ingots",
+      "file": "data/c/tags/items/platinum_ingots.json",
+      "items": [
+        "techreborn:platinum_ingot"
+      ]
+    },
+    {
+      "id": "c:platinum_nuggets",
+      "file": "data/c/tags/items/platinum_nuggets.json",
+      "items": [
+        "techreborn:platinum_nugget"
+      ]
+    },
+    {
+      "id": "c:platinum_plates",
+      "file": "data/c/tags/items/platinum_plates.json",
+      "items": [
+        "techreborn:platinum_plate"
+      ]
+    },
+    {
+      "id": "c:platinum_small_dusts",
+      "file": "data/c/tags/items/platinum_small_dusts.json",
+      "items": [
+        "techreborn:platinum_small_dust"
+      ]
+    },
+    {
+      "id": "c:pyrite_dusts",
+      "file": "data/c/tags/items/pyrite_dusts.json",
+      "items": [
+        "techreborn:pyrite_dust"
+      ]
+    },
+    {
+      "id": "c:pyrite_ores",
+      "file": "data/c/tags/items/pyrite_ores.json",
+      "items": [
+        "techreborn:pyrite_ore"
+      ]
+    },
+    {
+      "id": "c:pyrite_small_dusts",
+      "file": "data/c/tags/items/pyrite_small_dusts.json",
+      "items": [
+        "techreborn:pyrite_small_dust"
+      ]
+    },
+    {
+      "id": "c:pyrope_dusts",
+      "file": "data/c/tags/items/pyrope_dusts.json",
+      "items": [
+        "techreborn:pyrope_dust"
+      ]
+    },
+    {
+      "id": "c:pyrope_small_dusts",
+      "file": "data/c/tags/items/pyrope_small_dusts.json",
+      "items": [
+        "techreborn:pyrope_small_dust"
+      ]
+    },
+    {
+      "id": "c:quartz_dusts",
+      "file": "data/c/tags/items/quartz_dusts.json",
+      "items": [
+        "techreborn:quartz_dust"
+      ]
+    },
+    {
+      "id": "c:quartz_plates",
+      "file": "data/c/tags/items/quartz_plates.json",
+      "items": [
+        "techreborn:quartz_plate"
+      ]
+    },
+    {
+      "id": "c:quartz_small_dusts",
+      "file": "data/c/tags/items/quartz_small_dusts.json",
+      "items": [
+        "techreborn:quartz_small_dust"
+      ]
+    },
+    {
+      "id": "c:raw_iridium_ores",
+      "file": "data/c/tags/items/raw_iridium_ores.json",
+      "items": [
+        "techreborn:raw_iridium"
+      ]
+    },
+    {
+      "id": "c:raw_lead_ores",
+      "file": "data/c/tags/items/raw_lead_ores.json",
+      "items": [
+        "techreborn:raw_lead"
+      ]
+    },
+    {
+      "id": "c:raw_silver_ores",
+      "file": "data/c/tags/items/raw_silver_ores.json",
+      "items": [
+        "techreborn:raw_silver"
+      ]
+    },
+    {
+      "id": "c:raw_tin_ores",
+      "file": "data/c/tags/items/raw_tin_ores.json",
+      "items": [
+        "techreborn:raw_tin"
+      ]
+    },
+    {
+      "id": "c:raw_tungsten_ores",
+      "file": "data/c/tags/items/raw_tungsten_ores.json",
+      "items": [
+        "techreborn:raw_tungsten"
+      ]
+    },
+    {
+      "id": "c:red_garnet_blocks",
+      "file": "data/c/tags/items/red_garnet_blocks.json",
+      "items": [
+        "techreborn:red_garnet_storage_block"
+      ]
+    },
+    {
+      "id": "c:red_garnet_dusts",
+      "file": "data/c/tags/items/red_garnet_dusts.json",
+      "items": [
+        "techreborn:red_garnet_dust"
+      ]
+    },
+    {
+      "id": "c:red_garnet_plates",
+      "file": "data/c/tags/items/red_garnet_plates.json",
+      "items": [
+        "techreborn:red_garnet_plate"
+      ]
+    },
+    {
+      "id": "c:red_garnet_small_dusts",
+      "file": "data/c/tags/items/red_garnet_small_dusts.json",
+      "items": [
+        "techreborn:red_garnet_small_dust"
+      ]
+    },
+    {
+      "id": "c:redstone_ores",
+      "file": "data/c/tags/items/redstone_ores.json",
+      "items": [
+        "minecraft:deepslate_redstone_ore",
+        "minecraft:redstone_ore"
+      ]
+    },
+    {
+      "id": "c:redstone_plates",
+      "file": "data/c/tags/items/redstone_plates.json",
+      "items": [
+        "techreborn:redstone_plate"
+      ]
+    },
+    {
+      "id": "c:redstone_small_dusts",
+      "file": "data/c/tags/items/redstone_small_dusts.json",
+      "items": [
+        "techreborn:redstone_small_dust"
+      ]
+    },
+    {
+      "id": "c:refined_iron_blocks",
+      "file": "data/c/tags/items/refined_iron_blocks.json",
+      "items": [
+        "techreborn:refined_iron_storage_block"
+      ]
+    },
+    {
+      "id": "c:refined_iron_ingots",
+      "file": "data/c/tags/items/refined_iron_ingots.json",
+      "items": [
+        "techreborn:refined_iron_ingot"
+      ]
+    },
+    {
+      "id": "c:refined_iron_nuggets",
+      "file": "data/c/tags/items/refined_iron_nuggets.json",
+      "items": [
+        "techreborn:refined_iron_nugget"
+      ]
+    },
+    {
+      "id": "c:refined_iron_plates",
+      "file": "data/c/tags/items/refined_iron_plates.json",
+      "items": [
+        "techreborn:refined_iron_plate"
+      ]
+    },
+    {
+      "id": "c:ruby_blocks",
+      "file": "data/c/tags/items/ruby_blocks.json",
+      "items": [
+        "techreborn:ruby_storage_block"
+      ]
+    },
+    {
+      "id": "c:ruby_dusts",
+      "file": "data/c/tags/items/ruby_dusts.json",
+      "items": [
+        "techreborn:ruby_dust"
+      ]
+    },
+    {
+      "id": "c:ruby_ores",
+      "file": "data/c/tags/items/ruby_ores.json",
+      "items": [
+        "techreborn:deepslate_ruby_ore",
+        "techreborn:ruby_ore"
+      ]
+    },
+    {
+      "id": "c:ruby_plates",
+      "file": "data/c/tags/items/ruby_plates.json",
+      "items": [
+        "techreborn:ruby_plate"
+      ]
+    },
+    {
+      "id": "c:ruby_small_dusts",
+      "file": "data/c/tags/items/ruby_small_dusts.json",
+      "items": [
+        "techreborn:ruby_small_dust"
+      ]
+    },
+    {
+      "id": "c:saltpeter_dusts",
+      "file": "data/c/tags/items/saltpeter_dusts.json",
+      "items": [
+        "techreborn:saltpeter_dust"
+      ]
+    },
+    {
+      "id": "c:saltpeter_small_dusts",
+      "file": "data/c/tags/items/saltpeter_small_dusts.json",
+      "items": [
+        "techreborn:saltpeter_small_dust"
+      ]
+    },
+    {
+      "id": "c:sapphire_blocks",
+      "file": "data/c/tags/items/sapphire_blocks.json",
+      "items": [
+        "techreborn:sapphire_storage_block"
+      ]
+    },
+    {
+      "id": "c:sapphire_dusts",
+      "file": "data/c/tags/items/sapphire_dusts.json",
+      "items": [
+        "techreborn:sapphire_dust"
+      ]
+    },
+    {
+      "id": "c:sapphire_ores",
+      "file": "data/c/tags/items/sapphire_ores.json",
+      "items": [
+        "techreborn:deepslate_sapphire_ore",
+        "techreborn:sapphire_ore"
+      ]
+    },
+    {
+      "id": "c:sapphire_plates",
+      "file": "data/c/tags/items/sapphire_plates.json",
+      "items": [
+        "techreborn:sapphire_plate"
+      ]
+    },
+    {
+      "id": "c:sapphire_small_dusts",
+      "file": "data/c/tags/items/sapphire_small_dusts.json",
+      "items": [
+        "techreborn:sapphire_small_dust"
+      ]
+    },
+    {
+      "id": "c:saw_dusts",
+      "file": "data/c/tags/items/saw_dusts.json",
+      "items": [
+        "techreborn:saw_dust"
+      ]
+    },
+    {
+      "id": "c:saw_small_dusts",
+      "file": "data/c/tags/items/saw_small_dusts.json",
+      "items": [
+        "techreborn:saw_small_dust"
+      ]
+    },
+    {
+      "id": "c:sheldonite_ores",
+      "file": "data/c/tags/items/sheldonite_ores.json",
+      "items": [
+        "techreborn:deepslate_sheldonite_ore",
+        "techreborn:sheldonite_ore"
+      ]
+    },
+    {
+      "id": "c:silicon_plates",
+      "file": "data/c/tags/items/silicon_plates.json",
+      "items": [
+        "techreborn:silicon_plate"
+      ]
+    },
+    {
+      "id": "c:silver_blocks",
+      "file": "data/c/tags/items/silver_blocks.json",
+      "items": [
+        "techreborn:silver_storage_block"
+      ]
+    },
+    {
+      "id": "c:silver_ingots",
+      "file": "data/c/tags/items/silver_ingots.json",
+      "items": [
+        "techreborn:silver_ingot"
+      ]
+    },
+    {
+      "id": "c:silver_nuggets",
+      "file": "data/c/tags/items/silver_nuggets.json",
+      "items": [
+        "techreborn:silver_nugget"
+      ]
+    },
+    {
+      "id": "c:silver_ores",
+      "file": "data/c/tags/items/silver_ores.json",
+      "items": [
+        "techreborn:deepslate_silver_ore",
+        "techreborn:silver_ore"
+      ]
+    },
+    {
+      "id": "c:silver_plates",
+      "file": "data/c/tags/items/silver_plates.json",
+      "items": [
+        "techreborn:silver_plate"
+      ]
+    },
+    {
+      "id": "c:sodalite_dusts",
+      "file": "data/c/tags/items/sodalite_dusts.json",
+      "items": [
+        "techreborn:sodalite_dust"
+      ]
+    },
+    {
+      "id": "c:sodalite_ores",
+      "file": "data/c/tags/items/sodalite_ores.json",
+      "items": [
+        "techreborn:deepslate_sodalite_ore",
+        "techreborn:sodalite_ore"
+      ]
+    },
+    {
+      "id": "c:sodalite_small_dusts",
+      "file": "data/c/tags/items/sodalite_small_dusts.json",
+      "items": [
+        "techreborn:sodalite_small_dust"
+      ]
+    },
+    {
+      "id": "c:spessartine_dusts",
+      "file": "data/c/tags/items/spessartine_dusts.json",
+      "items": [
+        "techreborn:spessartine_dust"
+      ]
+    },
+    {
+      "id": "c:spessartine_small_dusts",
+      "file": "data/c/tags/items/spessartine_small_dusts.json",
+      "items": [
+        "techreborn:spessartine_small_dust"
+      ]
+    },
+    {
+      "id": "c:sphalerite_dusts",
+      "file": "data/c/tags/items/sphalerite_dusts.json",
+      "items": [
+        "techreborn:sphalerite_dust"
+      ]
+    },
+    {
+      "id": "c:sphalerite_ores",
+      "file": "data/c/tags/items/sphalerite_ores.json",
+      "items": [
+        "techreborn:sphalerite_ore"
+      ]
+    },
+    {
+      "id": "c:sphalerite_small_dusts",
+      "file": "data/c/tags/items/sphalerite_small_dusts.json",
+      "items": [
+        "techreborn:sphalerite_small_dust"
+      ]
+    },
+    {
+      "id": "c:steel_blocks",
+      "file": "data/c/tags/items/steel_blocks.json",
+      "items": [
+        "techreborn:steel_storage_block"
+      ]
+    },
+    {
+      "id": "c:steel_dusts",
+      "file": "data/c/tags/items/steel_dusts.json",
+      "items": [
+        "techreborn:steel_dust"
+      ]
+    },
+    {
+      "id": "c:steel_ingots",
+      "file": "data/c/tags/items/steel_ingots.json",
+      "items": [
+        "techreborn:steel_ingot"
+      ]
+    },
+    {
+      "id": "c:steel_nuggets",
+      "file": "data/c/tags/items/steel_nuggets.json",
+      "items": [
+        "techreborn:steel_nugget"
+      ]
+    },
+    {
+      "id": "c:steel_plates",
+      "file": "data/c/tags/items/steel_plates.json",
+      "items": [
+        "techreborn:steel_plate"
+      ]
+    },
+    {
+      "id": "c:steel_small_dusts",
+      "file": "data/c/tags/items/steel_small_dusts.json",
+      "items": [
+        "techreborn:steel_small_dust"
+      ]
+    },
+    {
+      "id": "c:sulfur_dusts",
+      "file": "data/c/tags/items/sulfur_dusts.json",
+      "items": [
+        "techreborn:sulfur_dust"
+      ]
+    },
+    {
+      "id": "c:sulfur_small_dusts",
+      "file": "data/c/tags/items/sulfur_small_dusts.json",
+      "items": [
+        "techreborn:sulfur_small_dust"
+      ]
+    },
+    {
+      "id": "c:tin_blocks",
+      "file": "data/c/tags/items/tin_blocks.json",
+      "items": [
+        "techreborn:tin_storage_block"
+      ]
+    },
+    {
+      "id": "c:tin_ingots",
+      "file": "data/c/tags/items/tin_ingots.json",
+      "items": [
+        "techreborn:tin_ingot"
+      ]
+    },
+    {
+      "id": "c:tin_nuggets",
+      "file": "data/c/tags/items/tin_nuggets.json",
+      "items": [
+        "techreborn:tin_nugget"
+      ]
+    },
+    {
+      "id": "c:tin_ores",
+      "file": "data/c/tags/items/tin_ores.json",
+      "items": [
+        "techreborn:deepslate_tin_ore",
+        "techreborn:tin_ore"
+      ]
+    },
+    {
+      "id": "c:tin_plates",
+      "file": "data/c/tags/items/tin_plates.json",
+      "items": [
+        "techreborn:tin_plate"
+      ]
+    },
+    {
+      "id": "c:titanium_blocks",
+      "file": "data/c/tags/items/titanium_blocks.json",
+      "items": [
+        "techreborn:titanium_storage_block"
+      ]
+    },
+    {
+      "id": "c:titanium_dusts",
+      "file": "data/c/tags/items/titanium_dusts.json",
+      "items": [
+        "techreborn:titanium_dust"
+      ]
+    },
+    {
+      "id": "c:titanium_ingots",
+      "file": "data/c/tags/items/titanium_ingots.json",
+      "items": [
+        "techreborn:titanium_ingot"
+      ]
+    },
+    {
+      "id": "c:titanium_nuggets",
+      "file": "data/c/tags/items/titanium_nuggets.json",
+      "items": [
+        "techreborn:titanium_nugget"
+      ]
+    },
+    {
+      "id": "c:titanium_plates",
+      "file": "data/c/tags/items/titanium_plates.json",
+      "items": [
+        "techreborn:titanium_plate"
+      ]
+    },
+    {
+      "id": "c:titanium_small_dusts",
+      "file": "data/c/tags/items/titanium_small_dusts.json",
+      "items": [
+        "techreborn:titanium_small_dust"
+      ]
+    },
+    {
+      "id": "c:tungsten_blocks",
+      "file": "data/c/tags/items/tungsten_blocks.json",
+      "items": [
+        "techreborn:tungsten_storage_block"
+      ]
+    },
+    {
+      "id": "c:tungsten_ingots",
+      "file": "data/c/tags/items/tungsten_ingots.json",
+      "items": [
+        "techreborn:tungsten_ingot"
+      ]
+    },
+    {
+      "id": "c:tungsten_nuggets",
+      "file": "data/c/tags/items/tungsten_nuggets.json",
+      "items": [
+        "techreborn:tungsten_nugget"
+      ]
+    },
+    {
+      "id": "c:tungsten_ores",
+      "file": "data/c/tags/items/tungsten_ores.json",
+      "items": [
+        "techreborn:deepslate_tungsten_ore",
+        "techreborn:tungsten_ore"
+      ]
+    },
+    {
+      "id": "c:tungsten_plates",
+      "file": "data/c/tags/items/tungsten_plates.json",
+      "items": [
+        "techreborn:tungsten_plate"
+      ]
+    },
+    {
+      "id": "c:tungsten_small_dusts",
+      "file": "data/c/tags/items/tungsten_small_dusts.json",
+      "items": [
+        "techreborn:tungsten_small_dust"
+      ]
+    },
+    {
+      "id": "c:tungstensteel_blocks",
+      "file": "data/c/tags/items/tungstensteel_blocks.json",
+      "items": [
+        "techreborn:tungstensteel_storage_block"
+      ]
+    },
+    {
+      "id": "c:tungstensteel_ingots",
+      "file": "data/c/tags/items/tungstensteel_ingots.json",
+      "items": [
+        "techreborn:tungstensteel_ingot"
+      ]
+    },
+    {
+      "id": "c:tungstensteel_nuggets",
+      "file": "data/c/tags/items/tungstensteel_nuggets.json",
+      "items": [
+        "techreborn:tungstensteel_nugget"
+      ]
+    },
+    {
+      "id": "c:tungstensteel_plates",
+      "file": "data/c/tags/items/tungstensteel_plates.json",
+      "items": [
+        "techreborn:tungstensteel_plate"
+      ]
+    },
+    {
+      "id": "c:uvarovite_dusts",
+      "file": "data/c/tags/items/uvarovite_dusts.json",
+      "items": [
+        "techreborn:uvarovite_dust"
+      ]
+    },
+    {
+      "id": "c:uvarovite_small_dusts",
+      "file": "data/c/tags/items/uvarovite_small_dusts.json",
+      "items": [
+        "techreborn:uvarovite_small_dust"
+      ]
+    },
+    {
+      "id": "c:wood_plates",
+      "file": "data/c/tags/items/wood_plates.json",
+      "items": [
+        "techreborn:wood_plate"
+      ]
+    },
+    {
+      "id": "c:yellow_garnet_blocks",
+      "file": "data/c/tags/items/yellow_garnet_blocks.json",
+      "items": [
+        "techreborn:yellow_garnet_storage_block"
+      ]
+    },
+    {
+      "id": "c:yellow_garnet_dusts",
+      "file": "data/c/tags/items/yellow_garnet_dusts.json",
+      "items": [
+        "techreborn:yellow_garnet_dust"
+      ]
+    },
+    {
+      "id": "c:yellow_garnet_plates",
+      "file": "data/c/tags/items/yellow_garnet_plates.json",
+      "items": [
+        "techreborn:yellow_garnet_plate"
+      ]
+    },
+    {
+      "id": "c:yellow_garnet_small_dusts",
+      "file": "data/c/tags/items/yellow_garnet_small_dusts.json",
+      "items": [
+        "techreborn:yellow_garnet_small_dust"
+      ]
+    },
+    {
+      "id": "c:zinc_blocks",
+      "file": "data/c/tags/items/zinc_blocks.json",
+      "items": [
+        "techreborn:zinc_storage_block"
+      ]
+    },
+    {
+      "id": "c:zinc_dusts",
+      "file": "data/c/tags/items/zinc_dusts.json",
+      "items": [
+        "techreborn:zinc_dust"
+      ]
+    },
+    {
+      "id": "c:zinc_ingots",
+      "file": "data/c/tags/items/zinc_ingots.json",
+      "items": [
+        "techreborn:zinc_ingot"
+      ]
+    },
+    {
+      "id": "c:zinc_nuggets",
+      "file": "data/c/tags/items/zinc_nuggets.json",
+      "items": [
+        "techreborn:zinc_nugget"
+      ]
+    },
+    {
+      "id": "c:zinc_plates",
+      "file": "data/c/tags/items/zinc_plates.json",
+      "items": [
+        "techreborn:zinc_plate"
+      ]
+    },
+    {
+      "id": "c:zinc_small_dusts",
+      "file": "data/c/tags/items/zinc_small_dusts.json",
+      "items": [
+        "techreborn:zinc_small_dust"
+      ]
+    }
+  ],
+  "names": [
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:advanced_alloy_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/advanced_alloy_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:advanced_alloy_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/advanced_alloy_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:advanced_alloy_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/advanced_alloy_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:almandine_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/almandine_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:almandine_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/almandine_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/aluminum_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/aluminum_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/aluminum_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/aluminum_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:aluminum_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/aluminum_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:amethyst_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/amethyst_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:andesite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/andesite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:andesite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/andesite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:andradite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/andradite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:andradite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/andradite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ashes_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ashes_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ashes_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ashes_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:basalt_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/basalt_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:basalt_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/basalt_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bauxite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bauxite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bauxite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bauxite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bauxite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bauxite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:block_breaker",
+      "source": "model",
+      "file": "assets/techreborn/models/item/block_breaker.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:block_placer",
+      "source": "model",
+      "file": "assets/techreborn/models/item/block_placer.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/brass_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/brass_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/brass_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/brass_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:brass_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/brass_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bronze_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bronze_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bronze_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bronze_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:bronze_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/bronze_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:calcite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/calcite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:calcite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/calcite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:carbon_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/carbon_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:charcoal_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/charcoal_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:charcoal_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/charcoal_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:chrome_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/chrome_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:cinnabar_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/cinnabar_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:cinnabar_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/cinnabar_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:cinnabar_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/cinnabar_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:clay_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/clay_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:clay_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/clay_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:coal_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/coal_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:coal_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/coal_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:coal_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/coal_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:copper_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/copper_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:copper_ore",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:copper_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/copper_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:copper_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:dark_ashes_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/dark_ashes_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:dark_ashes_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/dark_ashes_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_bauxite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_bauxite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_cinnabar_ore",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_copper_ore",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_galena_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_galena_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_iridium_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_iridium_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_lead_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_lead_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_peridot_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_peridot_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_pyrite_ore",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_ruby_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_ruby_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_sapphire_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_sapphire_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_sheldonite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_sheldonite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_silver_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_silver_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_sodalite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_sodalite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_sphalerite_ore",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_tin_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:deepslate_tungsten_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/deepslate_tungsten_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diamond_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diamond_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diamond_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diamond_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diamond_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diamond_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diamond_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diamond_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diorite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diorite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:diorite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/diorite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:electrum_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/electrum_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:emerald_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/emerald_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:emerald_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/emerald_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:emerald_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/emerald_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:emerald_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/emerald_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ender_eye_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ender_eye_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ender_eye_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ender_eye_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ender_pearl_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ender_pearl_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ender_pearl_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ender_pearl_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:endstone_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/endstone_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:endstone_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/endstone_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:flint_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/flint_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:flint_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/flint_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:galena_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/galena_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:galena_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/galena_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:galena_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/galena_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:glowstone_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/glowstone_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:gold_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/gold_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:granite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/granite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:granite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/granite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:grossular_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/grossular_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:grossular_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/grossular_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:hot_tungstensteel_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/hot_tungstensteel_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:hot_tungstensteel_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/hot_tungstensteel_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:hot_tungstensteel_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/hot_tungstensteel_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:invar_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/invar_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_alloy_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_alloy_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_alloy_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_alloy_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_reinforced_stone_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_reinforced_stone_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_reinforced_tungstensteel_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_reinforced_tungstensteel_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iridium_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iridium_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iron_nugget",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:iron_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/iron_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lapis_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lapis_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lazurite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lazurite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lazurite_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lazurite_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lazurite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lazurite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lead_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lead_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lead_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lead_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:lead_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/lead_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:magnalium_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/magnalium_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:magnesium_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/magnesium_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:magnesium_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/magnesium_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:manganese_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/manganese_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:manganese_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/manganese_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:marble_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/marble_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:marble_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/marble_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:mixed_metal_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/mixed_metal_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:netherite_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/netherite_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:netherrack_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/netherrack_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:netherrack_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/netherrack_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:nickel_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/nickel_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:obsidian_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/obsidian_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:obsidian_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/obsidian_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:obsidian_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/obsidian_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:olivine_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/olivine_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:olivine_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/olivine_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:osmium_storage_block",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:peridot_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/peridot_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:peridot_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/peridot_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:peridot_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/peridot_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:peridot_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/peridot_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:peridot_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/peridot_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:phosphorous_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/phosphorous_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:phosphorous_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/phosphorous_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:platinum_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/platinum_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:pyrite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/pyrite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:pyrite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/pyrite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:pyrite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/pyrite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:pyrope_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/pyrope_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:pyrope_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/pyrope_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:quartz_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/quartz_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:quartz_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/quartz_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:quartz_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/quartz_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_iridium",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_iridium.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_iridium_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_iridium_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_iridium_storage_block_slab",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_iridium_storage_block_slab.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_iridium_storage_block_stairs",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_iridium_storage_block_stairs.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_iridium_storage_block_wall",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_iridium_storage_block_wall.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_lead",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_lead_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_lead_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_lead_storage_block_slab",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_lead_storage_block_slab.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_lead_storage_block_stairs",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_lead_storage_block_stairs.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_lead_storage_block_wall",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_lead_storage_block_wall.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_silver",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_silver_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_silver_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_silver_storage_block_slab",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_silver_storage_block_slab.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_silver_storage_block_stairs",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_silver_storage_block_stairs.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_silver_storage_block_wall",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_silver_storage_block_wall.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tin",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tin_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tin_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tin_storage_block_slab",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tin_storage_block_slab.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tin_storage_block_stairs",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tin_storage_block_stairs.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tin_storage_block_wall",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tin_storage_block_wall.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tungsten",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tungsten.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tungsten_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tungsten_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tungsten_storage_block_slab",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tungsten_storage_block_slab.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tungsten_storage_block_stairs",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tungsten_storage_block_stairs.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:raw_tungsten_storage_block_wall",
+      "source": "model",
+      "file": "assets/techreborn/models/item/raw_tungsten_storage_block_wall.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:red_garnet_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/red_garnet_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:red_garnet_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/red_garnet_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:red_garnet_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/red_garnet_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:red_garnet_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/red_garnet_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:redstone_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/redstone_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:redstone_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/redstone_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:refined_iron_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/refined_iron_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:refined_iron_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/refined_iron_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:refined_iron_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/refined_iron_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:refined_iron_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/refined_iron_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:rubber_pressure_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/rubber_pressure_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ruby_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ruby_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ruby_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ruby_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ruby_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ruby_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ruby_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ruby_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:ruby_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/ruby_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:saltpeter_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/saltpeter_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:saltpeter_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/saltpeter_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sapphire_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sapphire_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sapphire_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sapphire_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sapphire_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sapphire_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sapphire_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sapphire_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sapphire_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sapphire_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:saw_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/saw_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:saw_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/saw_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sheldonite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sheldonite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silicon_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silicon_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silver_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silver_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silver_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silver_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:silver_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/silver_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sodalite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sodalite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sodalite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sodalite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sodalite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sodalite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:spessartine_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/spessartine_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:spessartine_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/spessartine_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sphalerite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sphalerite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sphalerite_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sphalerite_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sphalerite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sphalerite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:steel_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/steel_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sulfur_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sulfur_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:sulfur_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/sulfur_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tin_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tin_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tin_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_small_dust",
+      "source": "lang",
+      "file": "assets/techreborn/lang/en_us.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tin_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tin_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:titanium_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/titanium_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_ore",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_ore.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungsten_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungsten_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungstensteel_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungstensteel_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungstensteel_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungstensteel_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungstensteel_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungstensteel_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:tungstensteel_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/tungstensteel_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:uvarovite_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/uvarovite_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:uvarovite_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/uvarovite_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:wood_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/wood_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:yellow_garnet_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/yellow_garnet_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:yellow_garnet_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/yellow_garnet_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:yellow_garnet_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/yellow_garnet_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:yellow_garnet_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/yellow_garnet_storage_block.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_ingot",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_ingot.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_nugget",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_nugget.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_plate",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_plate.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_small_dust",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_small_dust.json"
+    },
+    {
+      "namespace": "techreborn",
+      "text": "techreborn:zinc_storage_block",
+      "source": "model",
+      "file": "assets/techreborn/models/item/zinc_storage_block.json"
+    }
+  ],
+  "ores": [
+    {
+      "id": "techreborn:bauxite_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/bauxite_ore.json",
+      "blocks": [
+        "techreborn:bauxite_ore",
+        "techreborn:deepslate_bauxite_ore"
+      ]
+    },
+    {
+      "id": "techreborn:cinnabar_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/cinnabar_ore.json",
+      "blocks": [
+        "techreborn:cinnabar_ore"
+      ]
+    },
+    {
+      "id": "techreborn:galena_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/galena_ore.json",
+      "blocks": [
+        "techreborn:deepslate_galena_ore",
+        "techreborn:galena_ore"
+      ]
+    },
+    {
+      "id": "techreborn:iridium_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/iridium_ore.json",
+      "blocks": [
+        "techreborn:deepslate_iridium_ore",
+        "techreborn:iridium_ore"
+      ]
+    },
+    {
+      "id": "techreborn:lead_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/lead_ore.json",
+      "blocks": [
+        "techreborn:deepslate_lead_ore",
+        "techreborn:lead_ore"
+      ]
+    },
+    {
+      "id": "techreborn:peridot_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/peridot_ore.json",
+      "blocks": [
+        "techreborn:peridot_ore"
+      ]
+    },
+    {
+      "id": "techreborn:pyrite_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/pyrite_ore.json",
+      "blocks": [
+        "techreborn:pyrite_ore"
+      ]
+    },
+    {
+      "id": "techreborn:ruby_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/ruby_ore.json",
+      "blocks": [
+        "techreborn:deepslate_ruby_ore",
+        "techreborn:ruby_ore"
+      ]
+    },
+    {
+      "id": "techreborn:sapphire_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/sapphire_ore.json",
+      "blocks": [
+        "techreborn:deepslate_sapphire_ore",
+        "techreborn:sapphire_ore"
+      ]
+    },
+    {
+      "id": "techreborn:sheldonite_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/sheldonite_ore.json",
+      "blocks": [
+        "techreborn:sheldonite_ore"
+      ]
+    },
+    {
+      "id": "techreborn:silver_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/silver_ore.json",
+      "blocks": [
+        "techreborn:deepslate_silver_ore",
+        "techreborn:silver_ore"
+      ]
+    },
+    {
+      "id": "techreborn:sodalite_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/sodalite_ore.json",
+      "blocks": [
+        "techreborn:sodalite_ore"
+      ]
+    },
+    {
+      "id": "techreborn:sphalerite_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/sphalerite_ore.json",
+      "blocks": [
+        "techreborn:sphalerite_ore"
+      ]
+    },
+    {
+      "id": "techreborn:tin_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/tin_ore.json",
+      "blocks": [
+        "techreborn:deepslate_tin_ore",
+        "techreborn:tin_ore"
+      ]
+    },
+    {
+      "id": "techreborn:tungsten_ore",
+      "namespace": "techreborn",
+      "source": "configuredFeature",
+      "file": "data/techreborn/worldgen/configured_feature/tungsten_ore.json",
+      "blocks": [
+        "techreborn:tungsten_ore"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,489 @@
+{
+  "format": 1,
+  "sha256": "17573e0c3b2ff9d071a719a06a84c8cd89ca26d1ea3bd7f6e9f3842c4df88ea1",
+  "namespaces": [
+    "mekanism"
+  ],
+  "names": [
+    {
+      "namespace": "mekanism",
+      "text": "item.bronzeIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.bronzeNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.copperDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.copperIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.copperNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.diamondDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyCopperDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyGoldDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyIronDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyLeadDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyOsmiumDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtySilverDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.dirtyTinDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.glowstoneIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.glowstoneNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.goldDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.ironDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.leadDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.lithiumDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.obsidianDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.obsidianIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.obsidianNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.osmiumDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.osmiumIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.osmiumNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.refinedobsidianDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.silverDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.steelDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.steelIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.steelNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.sulfurDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.tinDust",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.tinIngot",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "item.tinNugget",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BinAdvanced",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BinBasic",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BinCreative",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BinElite",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BinUltimate",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.BronzeBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.CharcoalBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.CopperBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.DynamicTank",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.DynamicValve",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.OsmiumBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.RefinedGlowstone",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.RefinedObsidian",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.SteelBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.SteelCasing",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.StructuralGlass",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.TeleporterFrame",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.ThermalEvaporationController",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.ThermalEvaporationValve",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock.TinBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BasicBlock2.ThermalEvaporationBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.BoundingBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.GlowPlasticBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.Chargepad",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.Combiner",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.Crusher",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.DigitalMiner",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.ElectricPump",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.EnergizedSmelter",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.EnrichmentChamber",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.Factory",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.LogisticalSorter",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.MetallurgicInfuser",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.OsmiumCompressor",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.PersonalChest",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.PurificationChamber",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.MachineBlock.Teleporter",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.OreBlock.CopperOre",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.OreBlock.OsmiumOre",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.OreBlock.TinOre",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.PlasticBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.Reactor.ReactorNeutronCapturePlate",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.ReinforcedPlasticBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.RoadPlasticBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.SaltBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "tile.SlickPlasticBlock",
+      "source": "legacyLang",
+      "file": "assets/mekanism/lang/en_us.lang"
+    }
+  ]
+}

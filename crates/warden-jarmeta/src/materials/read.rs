@@ -1,0 +1,393 @@
+//! Leitura dos materiais de um jar e dos embutidos que o loader carrega.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Cursor, Read, Seek};
+
+use serde_json::Value;
+use zip::ZipArchive;
+
+use super::naming;
+use super::ores;
+use super::{ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, NameSource};
+use crate::error::Error;
+use crate::limits::Limits;
+use crate::model::JarMetadata;
+use crate::read::read_jar_bytes;
+use crate::text;
+
+/// Maior arquivo de dados lido (tag, geração de minério). Os reais têm poucos KB.
+const MAX_DATA_BYTES: u64 = 512 * 1024;
+/// Soma dos bytes descompactados de um jar com os embutidos, fora os próprios embutidos.
+const MAX_TOTAL_BYTES: u64 = 96 * 1024 * 1024;
+/// Acima disto, um JSON só é lido se for válido: o modo tolerante é para arquivos pequenos
+/// escritos à mão.
+const MAX_LENIENT_BYTES: usize = 256 * 1024;
+/// Itens guardados por tag e nomes guardados por jar.
+const MAX_ITEMS: usize = 20_000;
+/// Voltas ao abrir tags que citam outras tags.
+const MAX_TAG_DEPTH: usize = 8;
+/// Maior ID ou chave guardada.
+const MAX_TEXT: usize = 256;
+
+/// Lê o que um jar já na memória declara sobre materiais. `sha256` é o hash dos bytes
+/// ([`crate::index::sha256_hex`]).
+///
+/// # Errors
+///
+/// Os de [`read_jar_bytes`]. Arquivos ilegíveis dentro do jar e embutidos que não abrem ficam de
+/// fora.
+pub fn read_materials(
+    bytes: &[u8],
+    sha256: String,
+    limits: &Limits,
+) -> Result<JarMaterials, Error> {
+    let meta = read_jar_bytes(bytes, limits)?;
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| Error::InvalidArchive {
+        detail: e.to_string(),
+    })?;
+    let mut walk = Walk {
+        limits,
+        nested_budget: limits.max_total_nested_bytes,
+        budget: MAX_TOTAL_BYTES,
+        namespaces: BTreeSet::new(),
+        out: JarMaterials {
+            format: MATERIALS_FORMAT,
+            sha256,
+            namespaces: Vec::new(),
+            tags: Vec::new(),
+            names: Vec::new(),
+            ores: Vec::new(),
+        },
+    };
+    walk.visit(&mut zip, &meta, "");
+    let Walk {
+        mut out,
+        namespaces,
+        ..
+    } = walk;
+    out.namespaces = namespaces.into_iter().collect();
+    Ok(out)
+}
+
+struct Walk<'l> {
+    limits: &'l Limits,
+    nested_budget: u64,
+    budget: u64,
+    namespaces: BTreeSet<String>,
+    out: JarMaterials,
+}
+
+impl Walk<'_> {
+    fn visit<R: Read + Seek>(&mut self, zip: &mut ZipArchive<R>, meta: &JarMetadata, prefix: &str) {
+        self.namespaces.extend(
+            meta.mods
+                .iter()
+                .map(|module| module.id.to_ascii_lowercase()),
+        );
+        let mut jar = JarFiles {
+            names: zip
+                .file_names()
+                .flatten()
+                .map(|name| name.to_string())
+                .collect(),
+            zip,
+            budget: &mut self.budget,
+        };
+        self.namespaces.extend(
+            jar.names
+                .iter()
+                .filter_map(|name| asset_namespace(name))
+                .map(str::to_ascii_lowercase)
+                .filter(|namespace| namespace != "minecraft"),
+        );
+        self.out.tags.extend(tags(&mut jar, prefix));
+        self.out.names.extend(names(&mut jar, prefix, self.limits));
+        self.out.ores.extend(ores::read(&mut jar, prefix));
+
+        for nested in &meta.nested {
+            let Some(nested_meta) = nested.metadata.as_deref() else {
+                continue;
+            };
+            let max = self.limits.max_nested_jar_bytes.min(self.nested_budget);
+            let Some(bytes) = read_entry(zip, nested.path.trim_start_matches('/'), max) else {
+                continue;
+            };
+            self.nested_budget = self.nested_budget.saturating_sub(len(&bytes));
+            let Ok(mut inner) = ZipArchive::new(Cursor::new(bytes)) else {
+                continue;
+            };
+            self.visit(
+                &mut inner,
+                nested_meta,
+                &format!("{prefix}{}!/", nested.path),
+            );
+        }
+    }
+}
+
+/// As entradas de um zip aberto, com o orçamento de bytes da leitura toda.
+pub(super) struct JarFiles<'a, R> {
+    /// Nomes das entradas, em ordem.
+    pub(super) names: BTreeSet<String>,
+    zip: &'a mut ZipArchive<R>,
+    budget: &'a mut u64,
+}
+
+impl<R: Read + Seek> JarFiles<'_, R> {
+    /// Um arquivo de texto, até `max` bytes e dentro do orçamento.
+    fn text(&mut self, name: &str, max: u64) -> Option<String> {
+        let bytes = read_entry(self.zip, name, max.min(*self.budget))?;
+        *self.budget = self.budget.saturating_sub(len(&bytes));
+        Some(text::decode(&bytes).text)
+    }
+
+    /// Um JSON de até [`MAX_DATA_BYTES`].
+    pub(super) fn json(&mut self, name: &str) -> Option<Value> {
+        self.json_up_to(name, MAX_DATA_BYTES)
+    }
+
+    fn json_up_to(&mut self, name: &str, max: u64) -> Option<Value> {
+        let text = self.text(name, max)?;
+        if text.len() <= MAX_LENIENT_BYTES {
+            crate::lenient_json::parse(&text).ok().map(|p| p.value)
+        } else {
+            serde_json::from_str(&text).ok()
+        }
+    }
+
+    /// Entradas `.json` de `data/<ns>/<pasta>/…`, com o ID (`<ns>:<caminho>`) de cada uma.
+    pub(super) fn data(&self, folder: &str) -> Vec<(String, String)> {
+        self.names
+            .iter()
+            .filter_map(|name| {
+                let (namespace, rest) = name.strip_prefix("data/")?.split_once('/')?;
+                let path = rest
+                    .strip_prefix(folder)?
+                    .strip_prefix('/')?
+                    .strip_suffix(".json")?;
+                Some((resource_id(&format!("{namespace}:{path}"))?, name.clone()))
+            })
+            .collect()
+    }
+}
+
+fn len(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+}
+
+/// Bytes de uma entrada, até `max` (contados depois de descompactar).
+fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Option<Vec<u8>> {
+    let index = zip.index_for_name(name)?;
+    let file = zip.by_index(index).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (len(&bytes) <= max).then_some(bytes)
+}
+
+/// Um ID completo e válido (`tin_ore` → `minecraft:tin_ore`), em minúsculas.
+pub(super) fn resource_id(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > MAX_TEXT {
+        return None;
+    }
+    let (namespace, path) = text.split_once(':').unwrap_or(("minecraft", text));
+    let valid = |part: &str, slash: bool| {
+        !part.is_empty()
+            && !part.contains("..")
+            && part.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-') || (slash && b == b'/')
+            })
+    };
+    (valid(namespace, false) && valid(path, true))
+        .then(|| format!("{namespace}:{path}").to_ascii_lowercase())
+}
+
+/// A pasta de `assets/` de um mod com conteúdo próprio (modelo de item, bloco ou idioma).
+fn asset_namespace(name: &str) -> Option<&str> {
+    let (namespace, rest) = name.strip_prefix("assets/")?.split_once('/')?;
+    let own = ["models/item/", "blockstates/", "lang/"]
+        .iter()
+        .any(|folder| rest.len() > folder.len() && rest.starts_with(folder));
+    own.then_some(namespace)
+}
+
+/// As tags de material de `forge` e `c`, com as tags do próprio jar abertas.
+fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag> {
+    let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // `tags/items` até a 1.20.6; `tags/item` a partir da 1.21.
+    for folder in ["tags/items", "tags/item"] {
+        for (id, file) in jar.data(folder) {
+            files.entry(id).or_default().push(file);
+        }
+    }
+    let wanted: Vec<String> = files
+        .keys()
+        .filter(|id| naming::of_tag(id).is_some())
+        .cloned()
+        .collect();
+    let mut read: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for id in wanted {
+        let mut items = BTreeSet::new();
+        let mut seen = BTreeSet::from([id.clone()]);
+        let mut level = vec![id.clone()];
+        for _ in 0..MAX_TAG_DEPTH {
+            let mut next = Vec::new();
+            for tag in &level {
+                if !read.contains_key(tag) {
+                    let paths = files.get(tag).cloned().unwrap_or_default();
+                    let values = paths
+                        .iter()
+                        .flat_map(|path| tag_values(jar, path))
+                        .collect();
+                    read.insert(tag.clone(), values);
+                }
+                for value in read.get(tag).into_iter().flatten() {
+                    match value.strip_prefix('#') {
+                        Some(other) => {
+                            if seen.insert(other.to_owned()) {
+                                next.push(other.to_owned());
+                            }
+                        }
+                        None if items.len() < MAX_ITEMS => {
+                            items.insert(value.clone());
+                        }
+                        None => {}
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        if let Some(file) = files.get(&id).and_then(|paths| paths.first())
+            && !items.is_empty()
+        {
+            out.push(ItemTag {
+                file: format!("{prefix}{file}"),
+                id,
+                items: items.into_iter().collect(),
+            });
+        }
+    }
+    out
+}
+
+/// Os valores de uma tag: IDs e, com `#`, outras tags. Uma entrada pode ser o ID ou
+/// `{"id": …, "required": false}`.
+pub(super) fn tag_values<R: Read + Seek>(jar: &mut JarFiles<'_, R>, file: &str) -> Vec<String> {
+    let Some(json) = jar.json(file) else {
+        return Vec::new();
+    };
+    json.get("values")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.as_str().or_else(|| value.get("id")?.as_str()))
+        .filter_map(|value| match value.strip_prefix('#') {
+            Some(tag) => Some(format!("#{}", resource_id(tag)?)),
+            None => resource_id(value),
+        })
+        .collect()
+}
+
+/// Itens com nome de material: pelos modelos e pelo arquivo de idioma em inglês, que todo mod
+/// traz.
+fn names<R: Read + Seek>(
+    jar: &mut JarFiles<'_, R>,
+    prefix: &str,
+    limits: &Limits,
+) -> Vec<ItemName> {
+    let mut modern: BTreeMap<String, (NameSource, String)> = BTreeMap::new();
+    let mut legacy: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut langs = Vec::new();
+    for name in &jar.names {
+        let Some((namespace, rest)) = name
+            .strip_prefix("assets/")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            continue;
+        };
+        if namespace == "minecraft" {
+            continue;
+        }
+        if let Some(path) = rest
+            .strip_prefix("models/item/")
+            .and_then(|path| path.strip_suffix(".json"))
+        {
+            if naming::of_item(path).is_some()
+                && let Some(id) = resource_id(&format!("{namespace}:{path}"))
+            {
+                modern.insert(id, (NameSource::Model, name.clone()));
+            }
+        } else if rest.eq_ignore_ascii_case("lang/en_us.json")
+            || rest.eq_ignore_ascii_case("lang/en_us.lang")
+        {
+            langs.push((namespace.to_ascii_lowercase(), name.clone()));
+        }
+    }
+    for (namespace, file) in langs {
+        if file.to_ascii_lowercase().ends_with(".json") {
+            let Some(Value::Object(keys)) = jar.json_up_to(&file, limits.max_descriptor_bytes)
+            else {
+                continue;
+            };
+            for key in keys.keys() {
+                let Some(item) = modern_key(key, &namespace) else {
+                    continue;
+                };
+                if let Some(id) = resource_id(&format!("{namespace}:{item}")) {
+                    modern
+                        .entry(id)
+                        .or_insert_with(|| (NameSource::Lang, file.clone()));
+                }
+            }
+        } else if let Some(text) = jar.text(&file, limits.max_descriptor_bytes) {
+            for key in text.lines().filter_map(legacy_key) {
+                legacy
+                    .entry((namespace.clone(), key.to_owned()))
+                    .or_insert_with(|| file.clone());
+            }
+        }
+    }
+    let modern = modern.into_iter().filter_map(|(id, (source, file))| {
+        Some(ItemName {
+            namespace: id.split_once(':')?.0.to_owned(),
+            text: id,
+            source,
+            file: format!("{prefix}{file}"),
+        })
+    });
+    let legacy = legacy
+        .into_iter()
+        .map(|((namespace, text), file)| ItemName {
+            namespace,
+            text,
+            source: NameSource::LegacyLang,
+            file: format!("{prefix}{file}"),
+        });
+    modern.chain(legacy).take(MAX_ITEMS).collect()
+}
+
+/// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material.
+/// Sufixos (`item.mekanism.ingot_tin.desc`) são de outro texto.
+fn modern_key<'k>(key: &'k str, namespace: &str) -> Option<&'k str> {
+    let rest = key
+        .strip_prefix("item.")
+        .or_else(|| key.strip_prefix("block."))?;
+    let item = rest.strip_prefix(namespace)?.strip_prefix('.')?;
+    (!item.contains('.') && naming::of_item(item).is_some()).then_some(item)
+}
+
+/// A chave de uma linha de `.lang`, sem o `.name`, se é de um item ou bloco com nome de
+/// material.
+fn legacy_key(line: &str) -> Option<&str> {
+    let (key, _) = line.split_once('=')?;
+    let key = key.trim();
+    let key = key.strip_suffix(".name")?;
+    let item = key.starts_with("item.") || key.starts_with("tile.");
+    (item && key.len() <= MAX_TEXT && naming::of_legacy_key(key).is_some()).then_some(key)
+}

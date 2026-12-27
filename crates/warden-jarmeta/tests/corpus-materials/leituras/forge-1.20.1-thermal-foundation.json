@@ -1,0 +1,1857 @@
+{
+  "format": 1,
+  "sha256": "8cb610abb3c835b47f9b4ec19be6a54104d1f61230b67a9d5bfd097c5ac45823",
+  "namespaces": [
+    "thermal",
+    "thermal_foundation"
+  ],
+  "tags": [
+    {
+      "id": "forge:dusts/bronze",
+      "file": "data/forge/tags/items/dusts/bronze.json",
+      "items": [
+        "thermal:bronze_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/constantan",
+      "file": "data/forge/tags/items/dusts/constantan.json",
+      "items": [
+        "thermal:constantan_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/electrum",
+      "file": "data/forge/tags/items/dusts/electrum.json",
+      "items": [
+        "thermal:electrum_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/invar",
+      "file": "data/forge/tags/items/dusts/invar.json",
+      "items": [
+        "thermal:invar_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/lead",
+      "file": "data/forge/tags/items/dusts/lead.json",
+      "items": [
+        "thermal:lead_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/nickel",
+      "file": "data/forge/tags/items/dusts/nickel.json",
+      "items": [
+        "thermal:nickel_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/ruby",
+      "file": "data/forge/tags/items/dusts/ruby.json",
+      "items": [
+        "thermal:ruby_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/sapphire",
+      "file": "data/forge/tags/items/dusts/sapphire.json",
+      "items": [
+        "thermal:sapphire_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/silver",
+      "file": "data/forge/tags/items/dusts/silver.json",
+      "items": [
+        "thermal:silver_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/tin",
+      "file": "data/forge/tags/items/dusts/tin.json",
+      "items": [
+        "thermal:tin_dust"
+      ]
+    },
+    {
+      "id": "forge:ingots/bronze",
+      "file": "data/forge/tags/items/ingots/bronze.json",
+      "items": [
+        "thermal:bronze_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/constantan",
+      "file": "data/forge/tags/items/ingots/constantan.json",
+      "items": [
+        "thermal:constantan_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/electrum",
+      "file": "data/forge/tags/items/ingots/electrum.json",
+      "items": [
+        "thermal:electrum_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/invar",
+      "file": "data/forge/tags/items/ingots/invar.json",
+      "items": [
+        "thermal:invar_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/lead",
+      "file": "data/forge/tags/items/ingots/lead.json",
+      "items": [
+        "thermal:lead_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/nickel",
+      "file": "data/forge/tags/items/ingots/nickel.json",
+      "items": [
+        "thermal:nickel_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/silver",
+      "file": "data/forge/tags/items/ingots/silver.json",
+      "items": [
+        "thermal:silver_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/tin",
+      "file": "data/forge/tags/items/ingots/tin.json",
+      "items": [
+        "thermal:tin_ingot"
+      ]
+    },
+    {
+      "id": "forge:nuggets/bronze",
+      "file": "data/forge/tags/items/nuggets/bronze.json",
+      "items": [
+        "thermal:bronze_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/constantan",
+      "file": "data/forge/tags/items/nuggets/constantan.json",
+      "items": [
+        "thermal:constantan_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/electrum",
+      "file": "data/forge/tags/items/nuggets/electrum.json",
+      "items": [
+        "thermal:electrum_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/invar",
+      "file": "data/forge/tags/items/nuggets/invar.json",
+      "items": [
+        "thermal:invar_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/lead",
+      "file": "data/forge/tags/items/nuggets/lead.json",
+      "items": [
+        "thermal:lead_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/nickel",
+      "file": "data/forge/tags/items/nuggets/nickel.json",
+      "items": [
+        "thermal:nickel_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/silver",
+      "file": "data/forge/tags/items/nuggets/silver.json",
+      "items": [
+        "thermal:silver_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/tin",
+      "file": "data/forge/tags/items/nuggets/tin.json",
+      "items": [
+        "thermal:tin_nugget"
+      ]
+    },
+    {
+      "id": "forge:ores/apatite",
+      "file": "data/forge/tags/items/ores/apatite.json",
+      "items": [
+        "thermal:apatite_ore",
+        "thermal:deepslate_apatite_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/cinnabar",
+      "file": "data/forge/tags/items/ores/cinnabar.json",
+      "items": [
+        "thermal:cinnabar_ore",
+        "thermal:deepslate_cinnabar_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/lead",
+      "file": "data/forge/tags/items/ores/lead.json",
+      "items": [
+        "thermal:deepslate_lead_ore",
+        "thermal:lead_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/nickel",
+      "file": "data/forge/tags/items/ores/nickel.json",
+      "items": [
+        "thermal:deepslate_nickel_ore",
+        "thermal:nickel_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/niter",
+      "file": "data/forge/tags/items/ores/niter.json",
+      "items": [
+        "thermal:deepslate_niter_ore",
+        "thermal:niter_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/ruby",
+      "file": "data/forge/tags/items/ores/ruby.json",
+      "items": [
+        "thermal:deepslate_ruby_ore",
+        "thermal:ruby_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/sapphire",
+      "file": "data/forge/tags/items/ores/sapphire.json",
+      "items": [
+        "thermal:deepslate_sapphire_ore",
+        "thermal:sapphire_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/silver",
+      "file": "data/forge/tags/items/ores/silver.json",
+      "items": [
+        "thermal:deepslate_silver_ore",
+        "thermal:silver_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/sulfur",
+      "file": "data/forge/tags/items/ores/sulfur.json",
+      "items": [
+        "thermal:deepslate_sulfur_ore",
+        "thermal:sulfur_ore"
+      ]
+    },
+    {
+      "id": "forge:ores/tin",
+      "file": "data/forge/tags/items/ores/tin.json",
+      "items": [
+        "thermal:deepslate_tin_ore",
+        "thermal:tin_ore"
+      ]
+    },
+    {
+      "id": "forge:plates/bronze",
+      "file": "data/forge/tags/items/plates/bronze.json",
+      "items": [
+        "thermal:bronze_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/constantan",
+      "file": "data/forge/tags/items/plates/constantan.json",
+      "items": [
+        "thermal:constantan_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/electrum",
+      "file": "data/forge/tags/items/plates/electrum.json",
+      "items": [
+        "thermal:electrum_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/invar",
+      "file": "data/forge/tags/items/plates/invar.json",
+      "items": [
+        "thermal:invar_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/lead",
+      "file": "data/forge/tags/items/plates/lead.json",
+      "items": [
+        "thermal:lead_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/nickel",
+      "file": "data/forge/tags/items/plates/nickel.json",
+      "items": [
+        "thermal:nickel_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/silver",
+      "file": "data/forge/tags/items/plates/silver.json",
+      "items": [
+        "thermal:silver_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/tin",
+      "file": "data/forge/tags/items/plates/tin.json",
+      "items": [
+        "thermal:tin_plate"
+      ]
+    },
+    {
+      "id": "forge:raw_materials/lead",
+      "file": "data/forge/tags/items/raw_materials/lead.json",
+      "items": [
+        "thermal:raw_lead"
+      ]
+    },
+    {
+      "id": "forge:raw_materials/nickel",
+      "file": "data/forge/tags/items/raw_materials/nickel.json",
+      "items": [
+        "thermal:raw_nickel"
+      ]
+    },
+    {
+      "id": "forge:raw_materials/silver",
+      "file": "data/forge/tags/items/raw_materials/silver.json",
+      "items": [
+        "thermal:raw_silver"
+      ]
+    },
+    {
+      "id": "forge:raw_materials/tin",
+      "file": "data/forge/tags/items/raw_materials/tin.json",
+      "items": [
+        "thermal:raw_tin"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/bronze",
+      "file": "data/forge/tags/items/storage_blocks/bronze.json",
+      "items": [
+        "thermal:bronze_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/constantan",
+      "file": "data/forge/tags/items/storage_blocks/constantan.json",
+      "items": [
+        "thermal:constantan_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/electrum",
+      "file": "data/forge/tags/items/storage_blocks/electrum.json",
+      "items": [
+        "thermal:electrum_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/invar",
+      "file": "data/forge/tags/items/storage_blocks/invar.json",
+      "items": [
+        "thermal:invar_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/lead",
+      "file": "data/forge/tags/items/storage_blocks/lead.json",
+      "items": [
+        "thermal:lead_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/nickel",
+      "file": "data/forge/tags/items/storage_blocks/nickel.json",
+      "items": [
+        "thermal:nickel_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/ruby",
+      "file": "data/forge/tags/items/storage_blocks/ruby.json",
+      "items": [
+        "thermal:ruby_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/sapphire",
+      "file": "data/forge/tags/items/storage_blocks/sapphire.json",
+      "items": [
+        "thermal:sapphire_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/silver",
+      "file": "data/forge/tags/items/storage_blocks/silver.json",
+      "items": [
+        "thermal:silver_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/tin",
+      "file": "data/forge/tags/items/storage_blocks/tin.json",
+      "items": [
+        "thermal:tin_block"
+      ]
+    },
+    {
+      "id": "forge:dusts/apatite",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/apatite.json",
+      "items": [
+        "thermal:apatite_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/cinnabar",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/cinnabar.json",
+      "items": [
+        "thermal:cinnabar_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/copper",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/copper.json",
+      "items": [
+        "thermal:copper_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/diamond",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/diamond.json",
+      "items": [
+        "thermal:diamond_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/emerald",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/emerald.json",
+      "items": [
+        "thermal:emerald_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/ender_pearl",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/ender_pearl.json",
+      "items": [
+        "thermal:ender_pearl_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/enderium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/enderium.json",
+      "items": [
+        "thermal:enderium_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/gold",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/gold.json",
+      "items": [
+        "thermal:gold_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/iron",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/iron.json",
+      "items": [
+        "thermal:iron_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/lapis",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/lapis.json",
+      "items": [
+        "thermal:lapis_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/lumium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/lumium.json",
+      "items": [
+        "thermal:lumium_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/netherite",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/netherite.json",
+      "items": [
+        "thermal:netherite_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/niter",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/niter.json",
+      "items": [
+        "thermal:niter_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/quartz",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/quartz.json",
+      "items": [
+        "thermal:quartz_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/signalum",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/signalum.json",
+      "items": [
+        "thermal:signalum_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/sulfur",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/sulfur.json",
+      "items": [
+        "thermal:sulfur_dust"
+      ]
+    },
+    {
+      "id": "forge:dusts/wood",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/dusts/wood.json",
+      "items": [
+        "thermal:sawdust"
+      ]
+    },
+    {
+      "id": "forge:ingots/enderium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/ingots/enderium.json",
+      "items": [
+        "thermal:enderium_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/lumium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/ingots/lumium.json",
+      "items": [
+        "thermal:lumium_ingot"
+      ]
+    },
+    {
+      "id": "forge:ingots/signalum",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/ingots/signalum.json",
+      "items": [
+        "thermal:signalum_ingot"
+      ]
+    },
+    {
+      "id": "forge:nuggets/copper",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/nuggets/copper.json",
+      "items": [
+        "thermal:copper_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/enderium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/nuggets/enderium.json",
+      "items": [
+        "thermal:enderium_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/lumium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/nuggets/lumium.json",
+      "items": [
+        "thermal:lumium_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/netherite",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/nuggets/netherite.json",
+      "items": [
+        "thermal:netherite_nugget"
+      ]
+    },
+    {
+      "id": "forge:nuggets/signalum",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/nuggets/signalum.json",
+      "items": [
+        "thermal:signalum_nugget"
+      ]
+    },
+    {
+      "id": "forge:plates/copper",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/copper.json",
+      "items": [
+        "thermal:copper_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/enderium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/enderium.json",
+      "items": [
+        "thermal:enderium_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/gold",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/gold.json",
+      "items": [
+        "thermal:gold_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/iron",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/iron.json",
+      "items": [
+        "thermal:iron_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/lumium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/lumium.json",
+      "items": [
+        "thermal:lumium_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/netherite",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/netherite.json",
+      "items": [
+        "thermal:netherite_plate"
+      ]
+    },
+    {
+      "id": "forge:plates/signalum",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/plates/signalum.json",
+      "items": [
+        "thermal:signalum_plate"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/apatite",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/apatite.json",
+      "items": [
+        "thermal:apatite_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/apple",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/apple.json",
+      "items": [
+        "thermal:apple_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/beetroot",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/beetroot.json",
+      "items": [
+        "thermal:beetroot_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/bitumen",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/bitumen.json",
+      "items": [
+        "thermal:bitumen_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/carrot",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/carrot.json",
+      "items": [
+        "thermal:carrot_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/charcoal",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/charcoal.json",
+      "items": [
+        "thermal:charcoal_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/cinnabar",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/cinnabar.json",
+      "items": [
+        "thermal:cinnabar_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/coal_coke",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/coal_coke.json",
+      "items": [
+        "thermal:coal_coke_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/enderium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/enderium.json",
+      "items": [
+        "thermal:enderium_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/gunpowder",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/gunpowder.json",
+      "items": [
+        "thermal:gunpowder_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/lumium",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/lumium.json",
+      "items": [
+        "thermal:lumium_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/niter",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/niter.json",
+      "items": [
+        "thermal:niter_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/potato",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/potato.json",
+      "items": [
+        "thermal:potato_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/signalum",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/signalum.json",
+      "items": [
+        "thermal:signalum_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/slag",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/slag.json",
+      "items": [
+        "thermal:slag_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/sugar_cane",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/sugar_cane.json",
+      "items": [
+        "thermal:sugar_cane_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/sulfur",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/sulfur.json",
+      "items": [
+        "thermal:sulfur_block"
+      ]
+    },
+    {
+      "id": "forge:storage_blocks/tar",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/data/forge/tags/items/storage_blocks/tar.json",
+      "items": [
+        "thermal:tar_block"
+      ]
+    }
+  ],
+  "names": [
+    {
+      "namespace": "thermal",
+      "text": "thermal:apatite_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/apatite_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/bronze_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/bronze_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/bronze_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/bronze_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/bronze_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:cinnabar_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/cinnabar_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/constantan_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/constantan_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/constantan_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/constantan_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/constantan_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_apatite_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_apatite_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_cinnabar_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_cinnabar_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_lead_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_lead_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_nickel_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_nickel_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_niter_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_niter_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_ruby_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_ruby_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_sapphire_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_sapphire_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_silver_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_silver_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_sulfur_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_sulfur_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_tin_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/electrum_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/electrum_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/electrum_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/electrum_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/electrum_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/invar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/invar_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/invar_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/invar_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/invar_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/lead_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/nickel_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:niter_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/niter_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_lead",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_lead_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_lead_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_nickel",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_nickel.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_nickel_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_nickel_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_silver",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_silver_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_silver_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_tin",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_tin.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_tin_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/raw_tin_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rubberwood_pressure_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/rubberwood_pressure_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/ruby_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/ruby_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/ruby_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/ruby_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/sapphire_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/sapphire_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/sapphire_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/sapphire_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/silver_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sulfur_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/sulfur_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_block",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_dust",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_ingot",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_nugget",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_ore",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_plate",
+      "source": "model",
+      "file": "assets/thermal/models/item/tin_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:amaranth_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:apatite_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/apatite_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:apatite_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/apatite_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:apple_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/apple_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bamboo_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:barley_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:beetroot_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/beetroot_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bell_pepper_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bitumen_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/bitumen_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:carrot_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/carrot_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:charcoal_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/charcoal_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:cinnabar_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/cinnabar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:cinnabar_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/cinnabar_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:coal_coke_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/coal_coke_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:coffee_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:copper_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/copper_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:copper_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/copper_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:copper_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/copper_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:corn_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:cured_rubber_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/cured_rubber_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:diamond_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/diamond_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:diamond_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/diamond_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:diamond_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/diamond_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:eggplant_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:emerald_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/emerald_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:emerald_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/emerald_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:emerald_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/emerald_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ender_pearl_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/ender_pearl_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_ingot",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:enderium_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/enderium_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:flax_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:gold_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/gold_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:gold_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/gold_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:green_bean_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:gunpowder_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/gunpowder_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:hops_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:iron_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/iron_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:iron_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/iron_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lapis_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lapis_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lapis_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lapis_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_ingot",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lumium_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/lumium_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:netherite_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/netherite_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:netherite_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/netherite_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:netherite_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/netherite_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:niter_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/niter_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:niter_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/niter_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:onion_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:peanut_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:potato_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/potato_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:quartz_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/quartz_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:quartz_nugget",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:quartz_plate",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:radish_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_lead_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_nickel_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_silver_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_tin_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rice_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rich_slag_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/rich_slag_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rosin_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/rosin_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:rubber_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/rubber_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sadiroot_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sawdust_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sawdust_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_ingot",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_nugget",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:signalum_plate",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/signalum_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:slag_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/slag_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:spinach_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:strawberry_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sugar_cane_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sugar_cane_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sulfur_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sulfur_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sulfur_dust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sulfur_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tar_block",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/tar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tea_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tomato_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    }
+  ],
+  "ores": [
+    {
+      "id": "thermal:apatite_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/apatite_ore.json",
+      "blocks": [
+        "thermal:apatite_ore",
+        "thermal:deepslate_apatite_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_apatite.json"
+      ]
+    },
+    {
+      "id": "thermal:cinnabar_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/cinnabar_ore.json",
+      "blocks": [
+        "thermal:cinnabar_ore",
+        "thermal:deepslate_cinnabar_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_cinnabar.json"
+      ]
+    },
+    {
+      "id": "thermal:lead_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/lead_ore.json",
+      "blocks": [
+        "thermal:deepslate_lead_ore",
+        "thermal:lead_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_lead.json"
+      ]
+    },
+    {
+      "id": "thermal:nickel_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/nickel_ore.json",
+      "blocks": [
+        "thermal:deepslate_nickel_ore",
+        "thermal:nickel_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_nickel.json"
+      ]
+    },
+    {
+      "id": "thermal:niter_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/niter_ore.json",
+      "blocks": [
+        "thermal:deepslate_niter_ore",
+        "thermal:niter_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_niter.json"
+      ]
+    },
+    {
+      "id": "thermal:oil_sand",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/oil_sand.json",
+      "blocks": [
+        "thermal:oil_red_sand",
+        "thermal:oil_sand"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/oil_sand.json"
+      ]
+    },
+    {
+      "id": "thermal:silver_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/silver_ore.json",
+      "blocks": [
+        "thermal:deepslate_silver_ore",
+        "thermal:silver_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_silver.json"
+      ]
+    },
+    {
+      "id": "thermal:sulfur_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/sulfur_ore.json",
+      "blocks": [
+        "thermal:deepslate_sulfur_ore",
+        "thermal:sulfur_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_sulfur.json"
+      ]
+    },
+    {
+      "id": "thermal:tin_ore",
+      "namespace": "thermal",
+      "source": "configuredFeature",
+      "file": "data/thermal/worldgen/configured_feature/tin_ore.json",
+      "blocks": [
+        "thermal:deepslate_tin_ore",
+        "thermal:tin_ore"
+      ],
+      "biomeModifiers": [
+        "data/thermal/forge/biome_modifier/ore_tin.json"
+      ]
+    }
+  ]
+}
