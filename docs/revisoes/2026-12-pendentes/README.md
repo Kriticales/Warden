@@ -9,13 +9,15 @@ A 1.1.4 saiu sem eles por decisão do dono do projeto, em 26/12/2026: ele vai fa
 ## Como ler
 
 - Cada arquivo é um **pacote de conserto**: um ou mais defeitos (os achados) que mexem nos mesmos arquivos e por isso se consertam juntos, numa branch só, com um teste que falha antes do conserto.
-- Os achados foram conferidos **só por leitura**, no código da versão 1.1.3 (commit `5037aa18`). Os números de linha são desse commit. O código mudou com a 1.1.4: antes de consertar, confira no código de agora se o defeito ainda existe e onde está.
+- Os achados foram conferidos **por leitura**, no código da versão 1.1.3 (commit `5037aa18`); nos poucos em que alguém executou, o arquivo diz. Os números de linha são desse commit. O código mudou com a 1.1.4: antes de consertar, confira no código de agora se o defeito ainda existe e onde está.
 - **Prova**, **Plano de conserto** e **Notas do planejamento** foram escritos por agentes de revisão. São ponto de partida, não verdade conferida.
 - **Depende de:** o pacote só começa depois que os citados estiverem na `main`, porque mexem nos mesmos arquivos ou um usa o que o outro cria. Onde as notas falam de "arquivos divididos", vale a mesma ordem.
 - **O que o conserto pode alterar:** os arquivos (e o trecho de cada um) que o planejamento reservou para o pacote. Precisou de outro arquivo? O plano não previu: olhe com cuidado.
 - **Gravidade:** alto = perda de arquivo de quem usa, vazamento de dado ou função principal quebrada; médio = defeito que atrapalha e tem saída; baixo = texto, caso raro, teste ou documentação.
 - Nas notas aparecem palavras do trabalho da revisão: "frente" e "faixa" eram as linhas de trabalho em paralelo; "tronco" era a branch que juntava os consertos antes de irem para a `main`; "onda" era um lote de pacotes. Nada disso existe mais: leia como história.
-- Caminhos que começam com `<registros da revisão>`, e também os que começam com `pendentes/`, `consertos`, `ondas/` ou `achados/`, ficam fora do repositório, na máquina em que a revisão rodou. Estão citados só para dizer de onde a informação veio.
+- Caminhos que começam com `<registros da revisão>`, e também `para-depois.md` e os que começam com `pendentes/`, `consertos`, `ondas/` ou `achados/`, ficam fora do repositório, na máquina em que a revisão rodou. Estão citados só para dizer de onde a informação veio.
+- Quando dois revisores viram o mesmo defeito, o arquivo mostra os dois registros, e a contagem considera um só.
+- **Notas de 27/12/2026:** depois de escritos os planos, a conferência das notas da 1.1.4 releu alguns pontos no código dessa versão. Onde achou diferença, o arquivo traz uma nota com essa data ("Nota de 27/12/2026" no pacote, "Reconferido em 27/12/2026" no achado). Não se confirmou: `pb-9`; continua na contagem até alguém conferir com um teste.
 
 ## Os pacotes
 

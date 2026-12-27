@@ -48,6 +48,8 @@ Só documento e um comentário em renewal.rs. A frase de "Tirar do pack…" muda
 - **Gravidade:** baixa · **Esforço:** P · **Categoria:** documentos
 - **Onde:** `docs/SPEC.md:587`
 
+**Reconferido em 27/12/2026.** Lendo a SPEC da 1.1.4, o defeito está resolvido em parte. A frase já remete à tabela ("onde valem (tabela abaixo)"), e a tabela ganhou a linha "Outro arquivo do pack". Falta só trocar o parêntese "(num arquivo que está no pack)" por um que diga onde a ação vale, como a tabela da própria SPEC diz.
+
 **Resumo.** A especificação diz que "Tirar do pack…" aparece em qualquer arquivo, e só aparece nas configs.
 
 **O defeito.** A SPEC diz que "Tirar do pack…" aparece em qualquer arquivo do pack nos Detalhes. Onde: docs/SPEC.md:587. Avisos do pacote: Só documento e um comentário em renewal.rs. A frase de "Tirar do pack…" muda antes na onda3 (configs-pessoal-so-no-que-da-para-desfazer, Marcar como pessoal): parta do texto dela. Não cite nada além do que o código faz. NÃO mexa em docs/versoes/.

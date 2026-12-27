@@ -9,6 +9,10 @@
 - **Depende de:** [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), `mods-imagem-no-grafo-e-nas-atualizacoes` (já entrou), `configs-pessoal-so-no-que-da-para-desfazer` (já entrou)
 - **Vem antes de:** [`adicionar-tela`](adicionar-tela.md), [`atualizacoes-alvo-certo`](atualizacoes-alvo-certo.md), [`rust-formatacao`](rust-formatacao.md)
 
+## Nota de 27/12/2026, depois da 1.1.4
+
+A instrução "NÃO crie o arquivo `docs/versoes/1.1.4.md`" valia enquanto a 1.1.4 era preparada. Agora a frase para quem usa vai nas notas da versão em que este conserto sair.
+
 ## O que o conserto pode alterar
 
 - `apps/desktop/src-tauri/src/commands/curseforge.rs`: o comando novo curseforge_icons, o corpo testável e os testes no fim

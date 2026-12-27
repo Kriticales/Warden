@@ -8,6 +8,10 @@
 - **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `app-scripts-servidor-local` (já entrou), `packs-janela-nao-trava` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `teste-mundos-e-capturas-de-tela` (já entrou), [`app-fechar-espera-criar-pack`](app-fechar-espera-criar-pack.md) (pendente)
 - **Vem antes de:** [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md), [`importar-tela`](importar-tela.md), [`java-escolha-e-download`](java-escolha-e-download.md), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md), [`rust-formatacao`](rust-formatacao.md), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md)
 
+## Nota de 27/12/2026, depois da 1.1.4
+
+O achado `pb-9` não se confirmou quando foi relido no código da 1.1.4 (veja a nota nele). O título e as notas deste pacote ainda contam com ele, e o plano do `pb-8` usa a reserva que ele criaria: reveja os dois antes de começar.
+
 ## O que o conserto pode alterar
 
 - `apps/desktop/src-tauri/src/commands/packs.rs`: pb-8: Chamar state.tests.ensure_closed(pack_id) antes de pegar a trava e de novo depois, como recreate_impl em commands/pack_meta.rs. A forma de pegar a…
@@ -52,6 +56,8 @@ ARQUIVOS DIVIDIDOS (o que veio antes já está no tronco: releia o arquivo; do q
 
 - **Gravidade:** baixa · **Esforço:** M · **Categoria:** dados
 - **Onde:** `apps/desktop/src-tauri/src/commands/pack_meta.rs:197`
+
+**Reconferido em 27/12/2026.** Lendo o código da 1.1.4 (commit `755e71b9`), o defeito não se confirmou. `Runner::run` (`apps/desktop/src-tauri/src/test_session.rs`) começa esperando a trava de leitura do pack, e entre o registro do teste (`begin`) e essa espera nada é gravado na instância. `recreate_impl` (`apps/desktop/src-tauri/src/commands/pack_meta.rs`) e `delete_worlds_impl` (`apps/desktop/src-tauri/src/commands/test.rs`) seguram a trava de escrita durante toda a remoção e conferem se há teste registrado antes e depois de pegá-la. Nas duas ordens nada se perde: ou o teste espera a remoção terminar, ou a remoção é recusada. Ninguém executou. Antes de gastar tempo aqui, escreva o teste: se ele passar sem conserto, descarte o achado.
 
 **Resumo.** Se você clica em Testar enquanto o Warden ainda está recriando a instância, o teste começa e perde arquivos no meio.
 

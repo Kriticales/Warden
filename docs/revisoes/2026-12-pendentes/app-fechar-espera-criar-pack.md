@@ -8,6 +8,10 @@
 - **Depende de:** `packs-janela-nao-trava` (já entrou), `app-abre-e-limpa-sobras` (já entrou), [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente)
 - **Vem antes de:** [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md), [`fechar-espera-a-janela`](fechar-espera-a-janela.md), [`importar-tela`](importar-tela.md), [`java-escolha-e-download`](java-escolha-e-download.md), [`rust-formatacao`](rust-formatacao.md)
 
+## Nota de 27/12/2026, depois da 1.1.4
+
+O pacote `app-abre-e-limpa-sobras` entrou na 1.1.4 e mudou dois pontos do que está escrito abaixo. Primeiro: a limpeza da abertura ficou em `apps/desktop/src-tauri/src/startup_cleanup.rs`, não em `state.rs`; é lá que `cache/links` teria de entrar. Segundo: ele fez a parte opcional. Uma pasta `.warden-creating-<id>` com mais de 24 horas, na pasta padrão dos packs, é apagada na abertura; as de fora da pasta padrão continuam no disco. O relatório citado (`consertos2/app-abre-e-limpa-sobras.md`) ficou fora do repositório: o que importa dele está nas notas da 1.1.4 e na §5 do registro da revisão.
+
 ## O que o conserto pode alterar
 
 - `apps/desktop/src-tauri/src/commands/quit.rs`: o guarda de gravação sem pack e trazer a janela de volta; testes no fim
