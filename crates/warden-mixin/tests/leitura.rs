@@ -816,7 +816,7 @@ fn long_text(prefix: &str) -> String {
 
 /// Lê um jar com a classe `x/a/Boa` e a classe `x/a/Cheia` (e o refmap, se houver), e confere que
 /// só a boa foi lida: a outra é grande demais.
-fn assert_too_large(what: &str, class_under_test: MixinClass, refmap: Option<&str>) {
+fn assert_too_large(what: &str, class_under_test: &MixinClass, refmap: Option<&str>) {
     let mut config = mixin_config("x.a", &["Cheia", "Boa"], None);
     if refmap.is_some() {
         config = config.replace("\"required\": true", "\"refmap\": \"a.refmap.json\"");
@@ -827,7 +827,7 @@ fn assert_too_large(what: &str, class_under_test: MixinClass, refmap: Option<&st
             fabric_mod_json("a", "1", &["a.mixins.json"], &[], &[]),
         )
         .file("a.mixins.json", config)
-        .class(&class_under_test)
+        .class(class_under_test)
         .class(&class("x/a/Boa"));
     if let Some(refmap) = refmap {
         jar = jar.file("a.refmap.json", refmap);
@@ -858,18 +858,18 @@ fn textos_repetidos_demais_numa_classe_viram_too_large() {
     let repeated: Vec<&str> = std::iter::repeat_n(text.as_str(), 2000).collect();
 
     let in_a_list = class("x/a/Cheia").method("h", "()V", inject(&repeated));
-    assert_too_large("lista de uma anotação", in_a_list, None);
+    assert_too_large("lista de uma anotação", &in_a_list, None);
 
     let mut as_targets = class("x/a/Cheia");
     as_targets.string_targets = vec![text.clone(); 2000];
-    assert_too_large("alvos por texto", as_targets, None);
+    assert_too_large("alvos por texto", &as_targets, None);
 
     let descriptor = format!("(L{text};)V");
     let mut in_members = class("x/a/Cheia");
     for i in 0..2000 {
         in_members = in_members.method(&format!("h{i}"), &descriptor, inject(&["tick"]));
     }
-    assert_too_large("descritor de muitos métodos", in_members, None);
+    assert_too_large("descritor de muitos métodos", &in_members, None);
 
     // Um atributo que a conferência da pilha não percorre: a lista de exceções de um método.
     let mut name = vec![1];
@@ -880,7 +880,7 @@ fn textos_repetidos_demais_numa_classe_viram_too_large() {
     let in_an_attribute = class("x/a/Cheia")
         .pool(vec![name, pool_entry(7, &[], &[1])])
         .raw_attribute(Place::Method, "Exceptions", vec![Part::Bytes(exceptions)]);
-    assert_too_large("lista de exceções", in_an_attribute, None);
+    assert_too_large("lista de exceções", &in_an_attribute, None);
 }
 
 /// pb-70: o refmap troca um nome curto pelo que quiser, e os alvos, métodos e `@At` multiplicam.
@@ -892,7 +892,7 @@ fn texto_que_so_cresce_depois_da_classe_tambem_tem_teto() {
     for i in 0..200 {
         by_refmap = by_refmap.method(&format!("h{i}"), "()V", inject(&["m"]));
     }
-    assert_too_large("nomes do refmap", by_refmap, Some(&refmap));
+    assert_too_large("nomes do refmap", &by_refmap, Some(&refmap));
 
     let names = |prefix: &str| -> Vec<String> {
         (0..100)
@@ -903,7 +903,7 @@ fn texto_que_so_cresce_depois_da_classe_tambem_tem_teto() {
     let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
     let mut product = class("x/a/Cheia").method("h", "()V", inject(&methods));
     product.targets = names("a/T");
-    assert_too_large("alvos × métodos", product, None);
+    assert_too_large("alvos × métodos", &product, None);
 }
 
 /// Uma classe grande de verdade (um texto enorme usado uma vez, milhares de alterações com nomes
