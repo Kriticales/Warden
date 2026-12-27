@@ -765,6 +765,11 @@ fn first_exception(lines: &[&str]) -> Option<String> {
     })
 }
 
+/// A config na própria frase do Mixin: qualquer `.json` logo depois de `failed`, porque há mods
+/// que a chamam `mixins.<mod>.json`.
+static MIXIN_FAILED: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bfailed ([\w.-]+\.json)(?::([\w$.]+))?").ok());
+/// A config citada em outro ponto da linha, só pelos nomes usuais.
 static MIXIN_CONFIG: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"([\w.-]+\.mixins?\.json)(?::([\w$.]+))?").ok());
 static MIXIN_TARGET: LazyLock<Option<Regex>> =
@@ -772,7 +777,9 @@ static MIXIN_TARGET: LazyLock<Option<Regex>> =
 
 /// `config.mixins.json:Mixin -> alvo` de uma linha `Mixin apply … failed`.
 fn mixin_subject(line: &str) -> Option<String> {
-    let caps = MIXIN_CONFIG.captures(line)?;
+    let caps = MIXIN_FAILED
+        .captures(line)
+        .or_else(|| MIXIN_CONFIG.captures(line))?;
     let mut subject = caps.get(1)?.as_str().to_owned();
     if let Some(mixin) = caps.get(2) {
         subject.push(':');
@@ -867,6 +874,7 @@ mod tests {
             &MISSING_CLASS,
             &MODULE_FRAME,
             &EXCEPTION,
+            &MIXIN_FAILED,
             &MIXIN_CONFIG,
             &MIXIN_TARGET,
             &PATHS,
@@ -889,6 +897,40 @@ mod tests {
             "java.lang.IllegalStateException: falhou em <caminho> na linha #"
         );
         assert_eq!(normalize("em /home/fulano/jogo/a.txt"), "em <caminho>");
+    }
+
+    /// `mixins.<mod>.json` também é uma config, e entra na assinatura: sem ela, falhas de mods
+    /// diferentes com a mesma exceção pareciam o mesmo problema.
+    #[test]
+    fn config_de_mixin_com_o_nome_do_mod_no_fim_separa_as_falhas() {
+        let signature = |config: &str| {
+            let mut watcher = RoundWatcher::new(WatchConfig {
+                minecraft: "1.20.1".into(),
+                loader: Loader::Forge,
+                goal: Goal::World,
+                log_line: None,
+                assisted: false,
+                freeze_ms: 60_000,
+                max_ms: 600_000,
+                stability_ms: 10_000,
+            });
+            let line = format!(
+                "Mixin apply failed {config}:ChunkMixin -> net.minecraft.world.Chunk: \
+                 org.spongepowered.asm.mixin.injection.throwables.InjectionError: falhou"
+            );
+            match watcher.observe(&line, LineSeverity::Other, 1_000) {
+                Some(Decision::Failed(failure)) => failure.signature,
+                other => panic!("{config}: esperava falha, veio {other:?}"),
+            }
+        };
+        assert_eq!(
+            signature("mixins.a.json"),
+            "mixin | mixins.a.json:ChunkMixin -> net.minecraft.world.Chunk"
+        );
+        assert_eq!(
+            signature("mixins.b.json"),
+            "mixin | mixins.b.json:ChunkMixin -> net.minecraft.world.Chunk"
+        );
     }
 
     #[test]

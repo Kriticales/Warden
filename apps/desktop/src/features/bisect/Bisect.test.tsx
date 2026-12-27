@@ -453,7 +453,7 @@ describe('modo da busca na tela do teste', () => {
     const panel = screen.getByRole('region', { name: 'Rodada 3 · modo assistido' });
     expect(
       within(panel).getByText(
-        'O jogo está aberto com 71 mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
+        'A rodada abriu o jogo com 71 mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
       ),
     ).toBeDefined();
     // Fechar o jogo não apaga a pergunta; só o travamento marca a rodada sozinho.
