@@ -4,7 +4,8 @@
 //! Guarda só se a chave funcionou ou foi recusada e quando; nunca o valor nem um pedaço dele.
 //! Uma chave recusada no último teste faz o Sensor Sculk pular o provedor dela (ADR-0070) e
 //! aparece como "Recusada" até ser testada de novo ou substituída. Gravar ou remover a chave
-//! apaga o resultado (a chave nova ainda não foi testada).
+//! apaga o resultado (a chave nova ainda não foi testada), e um teste que ainda esperava a
+//! resposta sobre a chave anterior não grava nada.
 //!
 //! Leitura tolerante: arquivo ausente ou ilegível vale como "nenhum teste"; gravação atômica.
 
@@ -54,7 +55,20 @@ pub(crate) fn is_refusal(code: ErrorCode) -> bool {
 #[derive(Debug)]
 pub(crate) struct KeyChecks {
     path: PathBuf,
-    checks: Mutex<BTreeMap<SecretKind, KeyCheck>>,
+    state: Mutex<State>,
+}
+
+#[derive(Debug)]
+struct State {
+    checks: BTreeMap<SecretKind, KeyCheck>,
+    /// Quantas vezes cada chave foi gravada ou removida desde que o app abriu.
+    changes: BTreeMap<SecretKind, u64>,
+}
+
+impl State {
+    fn generation(&self, kind: SecretKind) -> u64 {
+        self.changes.get(&kind).copied().unwrap_or_default()
+    }
 }
 
 impl KeyChecks {
@@ -67,13 +81,16 @@ impl KeyChecks {
             .unwrap_or_default();
         Self {
             path,
-            checks: Mutex::new(checks),
+            state: Mutex::new(State {
+                checks,
+                changes: BTreeMap::new(),
+            }),
         }
     }
 
     /// O último teste da chave, se houver.
     pub(crate) fn get(&self, kind: SecretKind) -> Option<KeyCheck> {
-        self.lock().get(&kind).cloned()
+        self.lock().checks.get(&kind).cloned()
     }
 
     /// Se a chave foi recusada no último teste.
@@ -82,38 +99,62 @@ impl KeyChecks {
             .is_some_and(|check| check.outcome == KeyCheckOutcome::Refused)
     }
 
-    /// Grava o resultado de um teste feito agora.
-    pub(crate) fn record(
+    /// Quantas vezes a chave foi gravada ou removida: leia antes de ler a chave que vai testar.
+    pub(crate) fn generation(&self, kind: SecretKind) -> u64 {
+        self.lock().generation(kind)
+    }
+
+    /// Grava o resultado de um teste feito agora, a não ser que a chave tenha sido gravada ou
+    /// removida desde `generation`. Devolve `false` nesse caso.
+    pub(crate) fn record_if_unchanged(
         &self,
         kind: SecretKind,
+        generation: u64,
         outcome: KeyCheckOutcome,
-    ) -> Result<KeyCheck, AppError> {
+    ) -> Result<bool, AppError> {
+        let mut state = self.lock();
+        if state.generation(kind) != generation {
+            return Ok(false);
+        }
         let check = KeyCheck {
             outcome,
             at: crate::server_session::now_rfc3339(),
         };
-        self.change(|checks| {
-            checks.insert(kind, check.clone());
+        self.write(&mut state, |checks| {
+            checks.insert(kind, check);
         })?;
-        Ok(check)
+        Ok(true)
+    }
+
+    /// Grava o resultado de um teste da chave guardada agora.
+    #[cfg(test)]
+    pub(crate) fn record(
+        &self,
+        kind: SecretKind,
+        outcome: KeyCheckOutcome,
+    ) -> Result<(), AppError> {
+        self.record_if_unchanged(kind, self.generation(kind), outcome)
+            .map(|_| ())
     }
 
     /// Esquece o teste da chave (gravada de novo ou removida).
     pub(crate) fn clear(&self, kind: SecretKind) -> Result<(), AppError> {
-        if self.lock().contains_key(&kind) {
-            self.change(|checks| {
+        let mut state = self.lock();
+        *state.changes.entry(kind).or_default() += 1;
+        if state.checks.contains_key(&kind) {
+            self.write(&mut state, |checks| {
                 checks.remove(&kind);
             })?;
         }
         Ok(())
     }
 
-    fn change(
+    fn write(
         &self,
+        state: &mut State,
         edit: impl FnOnce(&mut BTreeMap<SecretKind, KeyCheck>),
     ) -> Result<(), AppError> {
-        let mut checks = self.lock();
-        let mut next = checks.clone();
+        let mut next = state.checks.clone();
         edit(&mut next);
         let mut text = serde_json::to_string_pretty(&next)
             .map_err(|error| AppError::internal(format!("key-checks.json: {error}")))?;
@@ -123,12 +164,12 @@ impl KeyChecks {
                 .map_err(|error| CoreError::io("criar a pasta", parent, error))?;
         }
         atomic_write(&self.path, text.as_bytes())?;
-        *checks = next;
+        state.checks = next;
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<SecretKind, KeyCheck>> {
-        self.checks.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

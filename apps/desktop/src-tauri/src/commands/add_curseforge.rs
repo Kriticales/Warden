@@ -3,7 +3,10 @@
 //! - As fontes da CurseForge para a busca combinada e para o plano e a gravação, com a chave do
 //!   usuário lida na hora do uso (cofre; nunca em log nem em erro). **Sem chave**, a fonte fica
 //!   de fora com o aviso e nenhuma requisição sai (CA-T08-06). **Chave recusada** pela API: o
-//!   aviso aparece e as buscas seguintes nem tentam, até a chave mudar.
+//!   aviso aparece e as buscas seguintes nem tentam, até a chave passar no **Testar**, ser
+//!   gravada de novo ou removida (CA-T21-02).
+//! - [`CurseforgeSession`]: o que todos os comandos da CurseForge dividem (conexões, limites,
+//!   cache em memória e a chave recusada).
 //! - `curseforge_link_resolve`: o link da CurseForge colado no campo único. Link de projeto:
 //!   achado pela API. Link de arquivo: lido pelo packwiz numa cópia do pack (o pack de verdade
 //!   não é tocado) e seguido pelo caminho normal (`add_plan` e `add_apply`).
@@ -16,7 +19,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use secrecy::{ExposeSecret as _, SecretString};
 use tauri::State;
@@ -46,13 +49,66 @@ use crate::state::AppState;
 /// "Ler o link da CurseForge" (cópia do pack e `packwiz curseforge add`).
 const LINK: OperationKind = OperationKind::new("add.curseforgeLink");
 
-/// O cache da API da CurseForge: só em memória e o mesmo durante a sessão (termos da
-/// CurseForge; os clientes são criados na hora, com a chave lida na hora).
-fn shared_cache() -> MemoryCache {
-    static CACHE: OnceLock<MemoryCache> = OnceLock::new();
-    CACHE
-        .get_or_init(|| MemoryCache::new(Arc::new(SystemTimer::new())))
-        .clone()
+/// O que os comandos da CurseForge dividem enquanto o app está aberto. Fica no [`AppState`], e
+/// não num `static`: os testes rodam vários apps no mesmo processo, cada um no seu runtime, e a
+/// conexão aberta por um não serve ao outro.
+#[derive(Debug)]
+pub(crate) struct CurseforgeSession {
+    /// Conexões, teto de pedidos ao mesmo tempo e espera do 429. Criado no primeiro uso.
+    http: OnceLock<HttpClient>,
+    /// Respostas da API, só em memória (termos da CurseForge).
+    cache: MemoryCache,
+    /// Impressão da chave que a API recusou, sem a chave.
+    rejected: Mutex<Option<u64>>,
+}
+
+impl Default for CurseforgeSession {
+    fn default() -> Self {
+        Self {
+            http: OnceLock::new(),
+            cache: MemoryCache::new(Arc::new(SystemTimer::new())),
+            rejected: Mutex::new(None),
+        }
+    }
+}
+
+impl CurseforgeSession {
+    fn http(&self) -> Result<HttpClient, AppError> {
+        if let Some(http) = self.http.get() {
+            return Ok(http.clone());
+        }
+        let http = HttpClient::new(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
+            .map_err(|error| AppError::from_domain(&error))?;
+        Ok(self.http.get_or_init(|| http).clone())
+    }
+
+    /// O cache em memória da sessão.
+    pub(crate) fn cache(&self) -> MemoryCache {
+        self.cache.clone()
+    }
+
+    fn rejected(&self) -> MutexGuard<'_, Option<u64>> {
+        self.rejected.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_rejected(&self, key: &SecretString) -> bool {
+        *self.rejected() == Some(fingerprint(key))
+    }
+
+    fn remember_rejected(&self, key: &SecretString) {
+        *self.rejected() = Some(fingerprint(key));
+    }
+
+    /// Volta a tentar a chave que a API tinha recusado: ela passou no **Testar**.
+    pub(crate) fn forget_rejected(&self) {
+        *self.rejected() = None;
+    }
+
+    /// A chave foi gravada ou removida: nada do que valia para a anterior continua.
+    pub(crate) fn key_changed(&self) {
+        self.forget_rejected();
+        self.cache.clear();
+    }
 }
 
 /// A chave da CurseForge guardada (`None`: sem chave).
@@ -64,21 +120,25 @@ fn stored_key(state: &AppState) -> Result<Option<SecretString>, AppError> {
         .map_err(|error| AppError::from_domain(&error))
 }
 
-/// Cliente da CurseForge com a chave dada.
-#[cfg_attr(not(test), allow(unused_variables))] // `state` só diz se há a CurseForge simulada
-fn client(state: &AppState, key: SecretString) -> Result<CurseforgeClient, AppError> {
-    let http = HttpClient::new(HttpConfig::for_version(env!("CARGO_PKG_VERSION")))
-        .map_err(|error| AppError::from_domain(&error))?;
-    // A CurseForge simulada dos testes (a mesma do Testar), sem o cache da sessão: o que um
-    // teste leu não aparece no outro.
+/// Cliente da CurseForge sobre as conexões da sessão, com um cache próprio e vazio: cada
+/// resposta vem da API na hora.
+pub(crate) fn session_client(
+    state: &AppState,
+    key: Option<SecretString>,
+) -> Result<CurseforgeClient, AppError> {
+    let http = state.curseforge.http()?;
+    // A CurseForge simulada dos testes (a mesma do Testar).
     #[cfg(test)]
     if let Some(base) = state.tests.curseforge_base.as_deref() {
-        return CurseforgeClient::with_base_url(http, base, Some(key))
+        return CurseforgeClient::with_base_url(http, base, key)
             .map_err(|error| AppError::from_domain(&error));
     }
-    CurseforgeClient::new(http, Some(key))
-        .map(|client| client.with_cache(shared_cache()))
-        .map_err(|error| AppError::from_domain(&error))
+    CurseforgeClient::new(http, key).map_err(|error| AppError::from_domain(&error))
+}
+
+/// Cliente da CurseForge com a chave dada e o cache da sessão.
+fn client(state: &AppState, key: SecretString) -> Result<CurseforgeClient, AppError> {
+    session_client(state, Some(key)).map(|client| client.with_cache(state.curseforge.cache()))
 }
 
 /// Impressão curta da chave, para lembrar qual foi recusada sem guardar a chave.
@@ -88,30 +148,12 @@ fn fingerprint(key: &SecretString) -> u64 {
     hasher.finish()
 }
 
-/// A chave que a CurseForge recusou nesta sessão.
-fn rejected() -> &'static Mutex<Option<u64>> {
-    static REJECTED: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
-    REJECTED.get_or_init(|| Mutex::new(None))
-}
-
-fn is_rejected(key: &SecretString) -> bool {
-    let known = rejected()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *known == Some(fingerprint(key))
-}
-
-fn remember_rejected(key: &SecretString) {
-    *rejected()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fingerprint(key));
-}
-
 /// A busca da CurseForge que lembra quando a API recusa a chave: as próximas buscas deixam a
 /// fonte de fora sem pedir nada à API.
 struct Watched {
     inner: CurseforgeSearch,
     key: SecretString,
+    session: Arc<CurseforgeSession>,
 }
 
 #[async_trait::async_trait]
@@ -135,7 +177,7 @@ impl SearchSource for Watched {
     ) -> Result<SourcePage, SourceFailure> {
         let result = self.inner.search(query, cancel).await;
         if matches!(&result, Err(failure) if failure.reason == SourceWarningReason::KeyRejected) {
-            remember_rejected(&self.key);
+            self.session.remember_rejected(&self.key);
         }
         result
     }
@@ -154,13 +196,14 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
             return ActiveSource::Off(SourceId::Curseforge, SourceWarningReason::KeyMissing);
         }
     };
-    if is_rejected(&key) {
+    if state.curseforge.is_rejected(&key) {
         return ActiveSource::Off(SourceId::Curseforge, SourceWarningReason::KeyRejected);
     }
     match client(state, key.clone()) {
         Ok(client) => ActiveSource::Ready(Arc::new(Watched {
             inner: CurseforgeSearch::new(client),
             key,
+            session: Arc::clone(&state.curseforge),
         })),
         Err(error) => {
             tracing::warn!(code = %error.code, "cliente da CurseForge indisponível");
@@ -173,7 +216,7 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
 /// gravação e detalhes da pré-visualização).
 pub(crate) fn ready_client(state: &AppState) -> Option<CurseforgeClient> {
     let key = stored_key(state).ok().flatten()?;
-    if is_rejected(&key) {
+    if state.curseforge.is_rejected(&key) {
         return None;
     }
     client(state, key).ok()
@@ -189,7 +232,7 @@ pub(crate) fn add_source(state: &AppState) -> Option<Arc<dyn AddSource>> {
 /// chave que a API não recusou; sem ela, nenhuma requisição vai para a CurseForge.
 pub(crate) fn lookup_client(state: &AppState) -> Option<CurseforgeClient> {
     let key = stored_key(state).ok().flatten()?;
-    if is_rejected(&key) {
+    if state.curseforge.is_rejected(&key) {
         return None;
     }
     client(state, key).ok()
@@ -361,11 +404,69 @@ mod tests {
     fn a_chave_recusada_e_lembrada_sem_guardar_a_chave() {
         let key = SecretString::from("$2a$10$chave-recusada-do-teste".to_owned());
         let other = SecretString::from("$2a$10$outra-chave-do-teste".to_owned());
-        assert!(!is_rejected(&key));
-        remember_rejected(&key);
-        assert!(is_rejected(&key));
-        assert!(!is_rejected(&other), "outra chave é tentada de novo");
-        *rejected().lock().unwrap() = None;
+        let session = CurseforgeSession::default();
+        assert!(!session.is_rejected(&key));
+        session.remember_rejected(&key);
+        assert!(session.is_rejected(&key));
+        assert!(
+            !session.is_rejected(&other),
+            "outra chave é tentada de novo"
+        );
+        session.forget_rejected();
+        assert!(!session.is_rejected(&key));
+    }
+
+    #[tokio::test]
+    async fn adicionar_e_inventario_reutilizam_a_conexao_da_curseforge() {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+        // Cada conexão responde com seu próprio número a todos os GETs que receber.
+        let server = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            for number in 1_u32..=u32::MAX {
+                let (stream, _) = listener.accept().await.unwrap();
+                connections.spawn(async move {
+                    let mut stream = BufReader::new(stream);
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if stream.read_line(&mut line).await.unwrap() == 0 {
+                            break;
+                        }
+                        if line == "\r\n" {
+                            let body = serde_json::json!({"data": number.to_string()}).to_string();
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            );
+                            stream.write_all(response.as_bytes()).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = crate::state::tests::test_state(dir.path());
+        state.tests = Arc::new(
+            crate::test_session::TestSessions::new(&state.paths, &state.catalog)
+                .with_curseforge_base(base),
+        );
+        save_curseforge_key(&state);
+        let first = ready_client(&state)
+            .unwrap()
+            .description(7, None)
+            .await
+            .unwrap();
+        let second = crate::commands::inventory::curseforge(&state)
+            .unwrap()
+            .description(8, None)
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(first, second);
     }
 
     /// Com a CurseForge simulada, o cliente vai para o endereço dela e cada estado tem o seu
