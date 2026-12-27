@@ -38,8 +38,8 @@ use crate::bisect_session::tests::{fabric_jar, sha256};
 use crate::commands::diagnostics::crash::crash_of_session;
 use crate::commands::inventory::pack_root;
 use crate::commands::{
-    capture, configs, configs_form, configs_places, github, inventory, item_options, pack_meta,
-    versioning,
+    capture, configs, configs_form, configs_places, duplicates, github, inventory, item_options,
+    pack_meta, versioning,
 };
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::NetGate;
@@ -386,6 +386,26 @@ pub(crate) async fn github_status() -> Result<(), Failure> {
     Ok(())
 }
 
+/// "Verificar agora" dos itens repetidos e a página depois dela, com um jar na instância e o
+/// outro mod sem jar: quem quisesse baixar ou consultar teria o quê.
+pub(crate) async fn repeated_items() -> Result<(), Failure> {
+    let setup = setup(2).await;
+    let dirs = InstanceDirs::for_pack(&setup.2.paths, setup.3);
+    std::fs::create_dir_all(dirs.game_dir.join("mods")).unwrap();
+    let jar = dirs.game_dir.join("mods/mod-0-1.0.0.jar");
+    std::fs::write(jar, fabric_jar("alfa", &[])).unwrap();
+    let (checked, page) = without_network(&setup, |state, pack| async move {
+        let checked = duplicates::run_impl(&state, pack).await?;
+        let page = duplicates::get_impl(&state, pack).await?;
+        Ok((checked, page))
+    })
+    .await?;
+    let view = checked.unwrap();
+    assert_eq!((view.report.mods, view.unread), (1, 1));
+    assert_eq!(page, Some(view));
+    Ok(())
+}
+
 /// Uma sessão gravada sem a análise: ela é feita agora, com o pack e os jars da instância.
 pub(crate) async fn diagnose_crash() -> Result<(), Failure> {
     let setup = pack_with_history(1).await;
@@ -504,6 +524,11 @@ mod tests {
     #[tokio::test]
     async fn situacao_da_publicacao_nao_usa_a_rede() {
         super::github_status().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn itens_repetidos_nao_usam_a_rede() {
+        super::repeated_items().await.unwrap();
     }
 
     #[tokio::test]

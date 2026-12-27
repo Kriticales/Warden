@@ -381,6 +381,20 @@ pub(super) const ROWS: &[Row] = &[
         Rule::NoLock("lista fixa de categorias; não recebe pack"),
     ),
     (
+        "duplicates_get",
+        Rule::NoNetwork {
+            reason: "lê os itens do pack sem o Modrinth; os jars, já sem a trava",
+            proof: Proof::Case(case!(no_network::repeated_items)),
+        },
+    ),
+    (
+        "duplicates_run",
+        Rule::NoNetwork {
+            reason: "a mesma leitura; guarda só quando foi a verificação",
+            proof: Proof::Case(case!(no_network::repeated_items)),
+        },
+    ),
+    (
         "export_exclude",
         Rule::NoNetwork {
             reason: "grava pela PackTransaction, com o packwiz refresh, que não usa a rede",
