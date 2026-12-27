@@ -28,7 +28,8 @@ export const saude = {
   verificado: 'Verificado {{quando}}',
   naoVerificado: 'Ainda não verificado',
   pontos: '−{{pontos}}',
-  pontosRotulo: 'menos {{pontos}} pontos',
+  pontosRotulo_one: 'menos {{count}} ponto',
+  pontosRotulo_other: 'menos {{count}} pontos',
   limite: '(o limite desta categoria)',
   ignorado: '(ignorado por você)',
   /** O grupo recolhido do que foi ignorado, embaixo de "O que tirou pontos". */
