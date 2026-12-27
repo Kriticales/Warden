@@ -209,7 +209,7 @@ impl PackRepo {
         Ok(())
     }
 
-    fn ignore_case(&self) -> Result<bool> {
+    pub(crate) fn ignore_case(&self) -> Result<bool> {
         let config = self
             .repo
             .config()

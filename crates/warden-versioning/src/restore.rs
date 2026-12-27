@@ -14,8 +14,9 @@
 //! 5. **Aplicação:** primeiro as remoções, depois as gravações, só com renomeações: o arquivo
 //!    atual vai para a pasta de preparação (reserva) e o novo toma o lugar dele. Pastas que
 //!    faltam são criadas e pastas vazias no lugar de um arquivo, removidas, cada uma como um
-//!    passo. Um arquivo aberto pelo jogo ou pelo antivírus faz a renomeação falhar
-//!    ([`Error::FileInUse`]).
+//!    passo. Onde o disco não diferencia a caixa (Windows), a pasta que o destino escreve com
+//!    outra caixa é renomeada em dois passos: criar o nome novo não o mudaria. Um arquivo aberto
+//!    pelo jogo ou pelo antivírus faz a renomeação falhar ([`Error::FileInUse`]).
 //! 6. **Desfazer:** em qualquer falha, os passos já feitos são revertidos de trás para frente,
 //!    renomeando as reservas de volta (bytes idênticos aos de antes). Se uma reserva não puder
 //!    voltar, o arquivo é regravado a partir do ponto de segurança. Só se isso também falhar a
@@ -100,6 +101,8 @@ enum Applied {
     CreatedDir(PathBuf),
     /// Pasta vazia removida para dar lugar a um arquivo.
     RemovedDir(PathBuf),
+    /// Pasta renomeada (um dos dois passos da troca de caixa do nome).
+    RenamedDir { from: PathBuf, to: PathBuf },
 }
 
 impl PackRepo {
@@ -152,6 +155,9 @@ impl PackRepo {
         let mut transaction = Transaction {
             repo: self,
             snapshot: &current,
+            wanted: &wanted,
+            ignore_case: self.ignore_case()?,
+            checked_dirs: BTreeSet::new(),
             staging: None,
             staged: Vec::new(),
             applied: Vec::new(),
@@ -257,6 +263,12 @@ struct Transaction<'a> {
     repo: &'a PackRepo,
     /// Arquivos da pasta antes da restauração (árvore do ponto de segurança).
     snapshot: &'a BTreeMap<String, TreeFile>,
+    /// Arquivos do destino.
+    wanted: &'a BTreeMap<String, TreeFile>,
+    /// Se o git compara os nomes sem olhar a caixa (`core.ignorecase`).
+    ignore_case: bool,
+    /// Pastas do destino cuja caixa já foi conferida.
+    checked_dirs: BTreeSet<String>,
     /// Pasta de preparação, depois de criada.
     staging: Option<PathBuf>,
     /// Conteúdos novos preparados, na ordem das gravações.
@@ -317,6 +329,7 @@ impl Transaction<'_> {
                     let temp = staged.next().ok_or_else(|| {
                         Error::Internal("conteúdo preparado da restauração faltando".into())
                     })?;
+                    self.match_folder_case(path)?;
                     if let Some(parent) = absolute.parent() {
                         self.create_dirs(parent)?;
                     }
@@ -338,6 +351,57 @@ impl Transaction<'_> {
                     });
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Renomeia as pastas de `path` que no disco têm a mesma grafia a menos da caixa, onde o
+    /// git as trata como a mesma (Windows): escrever o arquivo pelo nome novo deixaria a pasta
+    /// com o nome antigo. A pasta que o destino também escreve com o nome antigo fica como está.
+    fn match_folder_case(&mut self, path: &str) -> Result<()> {
+        if !self.ignore_case {
+            return Ok(());
+        }
+        let Some((folders, _)) = path.rsplit_once('/') else {
+            return Ok(());
+        };
+        let mut dir = self.repo.root.clone();
+        let mut prefix = String::new();
+        for wanted_name in folders.split('/') {
+            let inside = format!("{prefix}{wanted_name}");
+            if self.checked_dirs.insert(inside.clone()) {
+                let Some(on_disk) = other_case_folder(&dir, wanted_name)? else {
+                    dir.push(wanted_name);
+                    prefix = format!("{inside}/");
+                    continue;
+                };
+                let old_prefix = format!("{prefix}{on_disk}/");
+                if !self.wanted.keys().any(|key| key.starts_with(&old_prefix)) {
+                    self.rename_folder(&inside, &dir.join(on_disk), &dir.join(wanted_name))?;
+                }
+            }
+            dir.push(wanted_name);
+            prefix = format!("{inside}/");
+        }
+        Ok(())
+    }
+
+    /// Troca o nome de `from` para `to`, que só difere na caixa, passando por um nome provisório
+    /// ao lado: nem todo disco muda só a caixa numa renomeação.
+    fn rename_folder(&mut self, path: &str, from: &Path, to: &Path) -> Result<()> {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = from.with_file_name(format!(
+            ".warden-case-{}-{counter}{TEMP_SUFFIX}",
+            std::process::id()
+        ));
+        for (source, target) in [(from, temp.as_path()), (temp.as_path(), to)] {
+            fault::check("versioning.restore.case")
+                .map_err(|e| Error::io("renomear a pasta", source, e))?;
+            rename(source, target).map_err(|e| file_error(path, source, e))?;
+            self.applied.push(Applied::RenamedDir {
+                from: source.to_path_buf(),
+                to: target.to_path_buf(),
+            });
         }
         Ok(())
     }
@@ -407,6 +471,13 @@ impl Transaction<'_> {
                         failed.insert(dir.display().to_string());
                     }
                 }
+                Applied::RenamedDir { from, to } => {
+                    let back = fault::check("versioning.restore.rollback")
+                        .and_then(|()| rename(&to, &from));
+                    if back.is_err() {
+                        failed.insert(to.display().to_string());
+                    }
+                }
             }
         }
         if let Some(staging) = self.staging.take() {
@@ -469,6 +540,38 @@ impl Transaction<'_> {
         }
         leftover
     }
+}
+
+/// Nome, como está no disco, da pasta de `parent` que só difere de `name` na caixa, quando não
+/// há uma com o nome exato. `None` também se `parent` não existe.
+fn other_case_folder(parent: &Path, name: &str) -> Result<Option<String>> {
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(Error::io("listar", parent, error)),
+    };
+    let lower = name.to_lowercase();
+    let mut found = None;
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io("listar", parent, e))?;
+        let Ok(entry_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if entry_name == name {
+            return Ok(None);
+        }
+        if entry_name.to_lowercase() == lower && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            found = Some(entry_name);
+        }
+    }
+    Ok(found)
 }
 
 fn write_new_file(path: &Path, contents: &[u8]) -> io::Result<()> {

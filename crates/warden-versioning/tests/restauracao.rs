@@ -909,3 +909,72 @@ fn salvar_depois_de_voltar_nao_leva_os_mundos() {
     }
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
+
+/// Duas versões em que só a caixa do nome de duas pastas mudou (`Config/mod` e `config/Mod`),
+/// com o repositório como o git o deixa no Windows e um arquivo ignorado dentro delas.
+fn pack_with_renamed_folder() -> (TestPack, PackRepo) {
+    let (pack, _) = TestPack::versioned();
+    raw(&pack)
+        .config()
+        .unwrap()
+        .set_bool("core.ignorecase", true)
+        .unwrap();
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write("Config/mod/a.toml", b"a = 1\n");
+    pack.write("Config/b.toml", b"b = 1\n");
+    save(&repo, "1.0.0", 1);
+    // No Windows, trocar só a caixa de uma pasta é um renome; no Linux também.
+    fs::rename(pack.path("Config/mod"), pack.path("Config/Mod")).unwrap();
+    fs::rename(pack.path("Config"), pack.path("config")).unwrap();
+    save(&repo, "1.1.0", 2);
+    pack.write("config/Mod/notas.bak", b"minhas notas");
+    (pack, repo)
+}
+
+/// pb-63: voltar a uma versão em que só mudou a caixa do nome de uma pasta muda o nome no disco.
+/// O que o `.gitignore` exclui vai junto, porque é a mesma pasta.
+#[test]
+fn voltar_troca_a_caixa_do_nome_de_pastas() {
+    let (pack, repo) = pack_with_renamed_folder();
+    let before = full_state(&pack, &repo);
+
+    let report = restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+    assert_eq!(pack.read("Config/mod/a.toml"), b"a = 1\n");
+    assert_eq!(pack.read("Config/b.toml"), b"b = 1\n");
+    assert_eq!(pack.read("Config/mod/notas.bak"), b"minhas notas");
+    recover(&repo, &report.safety_point.name, 4);
+    assert_eq!(pack.dirs(), before.1);
+    assert_eq!(pack.hashes(), before.0);
+}
+
+/// pb-63: se algo falha no meio, os nomes das pastas voltam a ser os de antes.
+#[test]
+fn falha_na_troca_de_caixa_de_uma_pasta_desfaz_tudo() {
+    let (probe_pack, probe_repo) = pack_with_renamed_folder();
+    let case_probe = fault::arm_after("versioning.restore.case", usize::MAX);
+    let apply_probe = fault::arm_after("versioning.restore.apply", usize::MAX);
+    restore(&probe_repo, "1.0.0", 3).unwrap();
+    let case_steps = fault::hits("versioning.restore.case");
+    let apply_steps = fault::hits("versioning.restore.apply");
+    drop((case_probe, apply_probe, probe_pack));
+    // Duas pastas, cada uma em dois passos.
+    assert_eq!(case_steps, 4);
+
+    let (pack, repo) = pack_with_renamed_folder();
+    let before = full_state(&pack, &repo);
+    for (point, steps) in [
+        ("versioning.restore.case", case_steps),
+        ("versioning.restore.apply", apply_steps),
+    ] {
+        for step in 0..steps {
+            let _guard = fault::arm_after(point, step);
+            let error = restore(&repo, "1.0.0", 3).unwrap_err();
+            assert!(matches!(error, Error::Core(_)), "{point} {step}: {error}");
+            assert_eq!(full_state(&pack, &repo), before, "{point} {step}");
+        }
+    }
+    restore(&repo, "1.0.0", 4).unwrap();
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+}
