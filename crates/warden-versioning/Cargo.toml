@@ -33,6 +33,7 @@ thiserror.workspace = true
 libgit2-sys.workspace = true
 
 [dev-dependencies]
+regex-automata.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 warden-http.workspace = true

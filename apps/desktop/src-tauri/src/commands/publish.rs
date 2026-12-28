@@ -39,7 +39,8 @@ use warden_project::side::SideChoice;
 use warden_secrets::SecretString;
 use warden_versioning::publish::{
     self, PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest,
-    PublishTree, Published, RemoteRefs, RemoteStatus, ReplaceRemote, run_checks, scan_secrets,
+    PublishTree, Published, RemoteRefs, RemoteStatus, ReplaceRemote, run_checks, scan_player_notes,
+    scan_secrets,
 };
 use warden_versioning::{
     ChangeSet, FileNames, Identity, PackRepo, Snapshot, changelog, parse_version, tag_name,
@@ -55,6 +56,9 @@ use crate::state::AppState;
 
 /// "Publicar versão" (gaveta de Tarefas).
 pub(crate) const PUBLISH_RUN: OperationKind = OperationKind::new("publish.run");
+
+/// O nome do campo na tela: vai no erro no lugar do arquivo com a chave.
+const PLAYER_NOTES_FIELD: &str = "Notas para os jogadores";
 
 /// Uma troca possível pelo Modrinth.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -182,7 +186,7 @@ pub(crate) struct PublishPlan {
 pub(crate) struct PublishRunRequest {
     /// Versão final.
     pub(crate) version: String,
-    /// "Recado para os jogadores" (opcional), no topo das notas.
+    /// "Notas para os jogadores" (opcional), no topo das notas.
     pub(crate) player_notes: String,
     /// "Substituir o GitHub pelo que está aqui", para o commit que a pessoa viu.
     pub(crate) replace_remote: Option<ReplaceRemote>,
@@ -1029,12 +1033,14 @@ struct VersionToPublish {
     meta: PackMeta,
 }
 
-/// Lê e confere a versão, com a trava de leitura. Nada bloqueado passa daqui.
+/// Lê e confere a versão e as notas para os jogadores, com a trava de leitura. Nada bloqueado
+/// passa daqui.
 async fn read_version(
     state: &AppState,
     operation: &OperationHandle,
     pack_id: PackId,
     version: &str,
+    player_notes: &str,
 ) -> Result<VersionToPublish, AppError> {
     let _lock = state.locks.read_for(pack_id, operation).await;
     let root = pack_root(state, pack_id)?;
@@ -1042,10 +1048,19 @@ async fn read_version(
     check_publishable(&root, version).await?;
     let packwiz = inventory::packwiz(state)?;
     let tree = version_tree(state, &packwiz, &root, version, operation.token()).await?;
-    if let Some(found) = scan_secrets(&tree.files, &stored_secrets(state)?).first() {
+    let stored = stored_secrets(state)?;
+    let secret = scan_secrets(&tree.files, &stored)
+        .into_iter()
+        .next()
+        .map(|found| (found.path, found.line))
+        .or_else(|| {
+            scan_player_notes(player_notes, &stored)
+                .map(|line| (PLAYER_NOTES_FIELD.to_owned(), line))
+        });
+    if let Some((path, line)) = secret {
         return Err(domain(warden_versioning::Error::PublishSecretFound {
-            path: found.path.clone(),
-            line: found.line,
+            path,
+            line,
         }));
     }
     if !tree.hygiene.is_empty() {
@@ -1088,7 +1103,14 @@ pub(crate) async fn run_impl(
         tree,
         changes,
         meta,
-    } = read_version(state, operation, pack_id, &request.version).await?;
+    } = read_version(
+        state,
+        operation,
+        pack_id,
+        &request.version,
+        &request.player_notes,
+    )
+    .await?;
 
     let notes = write_notes(state, changes, &request.player_notes).await;
     let client = client(state).await?;

@@ -7235,6 +7235,7 @@ dependencies = [
  "libgit2-sys",
  "proptest",
  "regex",
+ "regex-automata",
  "secrecy",
  "semver",
  "serde",
