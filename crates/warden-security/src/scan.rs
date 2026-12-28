@@ -19,7 +19,7 @@ use warden_jarmeta::index::sha256_hex;
 use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
 
 use crate::Error;
-use crate::archive::{Archive, Data, Entry};
+use crate::archive::{Archive, Data, Entry, has_end};
 use crate::budget::{Budget, Stop, Turn};
 use crate::coverage::{Coverage, Place, Span};
 use crate::inflate::{Inflater, Trouble};
@@ -348,6 +348,12 @@ impl Scanner<'_> {
                 Kind::Class => {
                     self.budget.entry()?;
                     self.class(content.bytes, &name, jar)?;
+                    // Um zip pode vir depois de uma classe, ou dentro de um pedaço dela que a JVM ignora.
+                    self.budget.work(content.bytes.len())?;
+                    if has_end(content.bytes) && Archive::open(content.bytes).is_ok() {
+                        self.budget.entry()?;
+                        self.nested(content.bytes, &name, jar, depth + 1)?;
+                    }
                 }
                 Kind::Jar if content.trouble.is_none() => {
                     self.budget.entry()?;

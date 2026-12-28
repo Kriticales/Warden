@@ -368,16 +368,20 @@ fn arquivo_sem_a_marca_e_lido_e_avisado() {
 #[test]
 fn zip_dentro_de_um_recurso_e_lido_mesmo_com_outra_coisa_antes() {
     let inner = mod_jar(&address_class().build());
-    // Um zip vazio, um script, a marca de zip dividido e um recurso grande, comprimido ou não.
+    // Um zip vazio, um script, a marca de zip dividido, um recurso grande e uma classe.
     let empty = [&b"PK\x05\x06"[..], &[0; 18]].concat();
     let large = vec![b'x'; 200_000];
-    for before in [&empty[..], b"#!/bin/sh\n", b"PK\x07\x08", &large] {
+    let class = clean_class();
+    for before in [&empty[..], b"#!/bin/sh\n", b"PK\x07\x08", &large, &class] {
         let content = [before, &inner].concat();
         for name in ["META-INF/jars/dentro.bin", "dados/x.png"] {
             sees_address(&jar(&[(name, &content)]));
             sees_address(&common::stored_jar(&[(name, &content)]));
         }
     }
+    // A classe também continua sendo lida, com um zip limpo num atributo que a JVM ignora.
+    let class = address_class().attribute("Outro", &mod_jar(&clean_class()));
+    sees_address(&mod_jar(&class.build()));
     // A marca do fim de um zip não faz de um recurso um jar.
     let text = b"um texto com PK\x05\x06 no meio, e nada mais";
     let report = scan(&jar(&[("leia.txt", text)]));
