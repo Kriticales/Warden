@@ -24,9 +24,7 @@ use crate::commands::packs::trash_impl;
 use crate::commands::publish::{
     PUBLISH_RUN, PublishPlan, PublishRunRequest, plan_impl, retry_release_impl, run_impl,
 };
-use crate::commands::versioning::{
-    SAVE, SaveRequest, preview_core, save_core, set_final_impl,
-};
+use crate::commands::versioning::{SAVE, SaveRequest, preview_core, save_core, set_final_impl};
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::{Answer, NetGate, Request};
 use crate::lock_rule_tests::support::{

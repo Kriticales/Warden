@@ -112,5 +112,11 @@ pub(crate) async fn items_set_groups(
     id: String,
     checked: bool,
 ) -> Result<Annotations, AppError> {
-    write(&app, &state, pack_id, Edit::Membership { paths, id, checked }).await
+    write(
+        &app,
+        &state,
+        pack_id,
+        Edit::Membership { paths, id, checked },
+    )
+    .await
 }
