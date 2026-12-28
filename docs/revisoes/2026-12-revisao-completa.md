@@ -4,7 +4,7 @@ Registro para quem vai continuar o projeto, atualizado para a 1.1.5 em 28/12/202
 
 Os registros de trabalho (achados completos, relatório de cada pacote, capturas) ficaram só na VPS do dono. Por isso cada item daqui traz o que é preciso para começar sem eles: o defeito, onde fica, o conserto pensado e as armadilhas. Os ids como `pb-24` são os dos achados da revisão.
 
-Os defeitos das §§4 e 5 foram conferidos **lendo** o código em `755e71b9`, o commit que fechou o conjunto da 1.1.4. Os itens 22 a 40 da §4.3, que vieram das revisões da 1.1.5, foram conferidos em `2ef87889` (os da conferência de chaves, em `46e52080`). Nada foi reproduzido rodando o app nesta conferência; onde alguém executou, o item diz. O que não se vê no código (limites aceitos, o que ninguém mediu) vem dos relatórios dos pacotes.
+Os defeitos das §§4 e 5 foram conferidos **lendo** o código em `755e71b9`, o commit que fechou o conjunto da 1.1.4. Os itens 22 a 40 da §4.3, que vieram das revisões da 1.1.5, foram conferidos em `2ef87889` e em `cb0374f5`. Nada foi reproduzido rodando o app nesta conferência; onde alguém executou, o item diz. O que não se vê no código (limites aceitos, o que ninguém mediu) vem dos relatórios dos pacotes.
 
 Os arquivos de `2026-12-pendentes/` citam linhas deste registro como ele era na 1.1.3: `git show 5037aa18:docs/revisoes/2026-12-revisao-completa.md`.
 
@@ -112,7 +112,7 @@ Feita em 27 e 28/12/2026, em seis grupos, cada um com uma revisão de outro agen
 | Sensor Sculk | [0090](../decisions/0090-modelo-forte-que-nao-atende.md), [0100](../decisions/0100-teto-de-tokens-por-pergunta.md) |
 | Launcher, Java e rede | [0110](../decisions/0110-instalacao-do-motor-com-prazo.md), [0121](../decisions/0121-java-se-atualiza-em-segundo-plano.md), [0130](../decisions/0130-projetos-vencidos-do-modrinth.md), [0140](../decisions/0140-download-do-motor-com-nome-provisorio.md), [0151](../decisions/0151-janela-do-crash-assistant-no-teste.md) |
 | Telas | [0160](../decisions/0160-menu-e-cabecalho-enxutos.md), [0170](../decisions/0170-meus-packs-na-largura-toda.md), [0172](../decisions/0172-tirar-do-pack-pela-arvore-das-configs.md), [0180](../decisions/0180-tela-do-sensor-sculk-com-menu-aberto.md), [0200](../decisions/0200-tela-de-mods-numa-linha-e-compacta.md), [0201](../decisions/0201-menu-do-pack-sempre-aberto-e-loja-de-mods.md) |
-| Consertos da 1.1.5 | [0335](../decisions/0335-mundos-e-dados-do-jogo-fora-da-versao.md), [0345](../decisions/0345-excecao-temporaria-do-aviso-do-zbus.md), 0348 (a conferência das notas para os jogadores) |
+| Consertos da 1.1.5 | [0335](../decisions/0335-mundos-e-dados-do-jogo-fora-da-versao.md), [0345](../decisions/0345-excecao-temporaria-do-aviso-do-zbus.md), [0348](../decisions/0348-conferencia-das-notas-para-os-jogadores.md) |
 | CI (depois da 1.1.3) | [0190](../decisions/0190-cache-de-compilacao-so-da-main.md), [0191](../decisions/0191-ferramentas-do-cargo-prontas.md), [0198](../decisions/0198-e2e-do-linux-em-fatias.md) |
 
 Até a 1.1.3 foram atualizadas as ADRs 0036, 0060, 0064 e 0067. Depois dela, a [0060](../decisions/0060-ia-com-varios-provedores.md) e a [0067](../decisions/0067-configs-pessoais-e-tres-origens.md) de novo, a [0076](../decisions/0076-compilacao-do-linux-na-vps.md), a 0078, a 0091, a 0120, a 0171 e a 0172. Na 1.1.5, a 0122.
