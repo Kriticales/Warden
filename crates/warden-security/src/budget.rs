@@ -61,11 +61,17 @@ pub(crate) struct Budget<'a> {
 }
 
 impl<'a> Budget<'a> {
-    pub(crate) fn new(limits: &ScanLimits, cancel: &'a CancellationToken, turn: Turn<'a>) -> Self {
+    /// O orçamento de um jar de `size` bytes.
+    pub(crate) fn new(
+        limits: &ScanLimits,
+        size: usize,
+        cancel: &'a CancellationToken,
+        turn: Turn<'a>,
+    ) -> Self {
         Self {
             unpacked: limits.max_unpacked_bytes,
             entries: limits.max_entries,
-            work: limits.max_work,
+            work: limits.work_for(size),
             // A primeira despesa já confere.
             unchecked: CHECK_EVERY,
             cancel,
@@ -138,7 +144,7 @@ mod tests {
             ..ScanLimits::default()
         };
         let heavy = Mutex::new(());
-        let mut budget = Budget::new(&limits, &cancel, Turn::new(&heavy));
+        let mut budget = Budget::new(&limits, 0, &cancel, Turn::new(&heavy));
         assert_eq!(
             [budget.unpack(6), budget.unpack(6), budget.unpack(6)],
             [6, 4, 0]
@@ -153,7 +159,7 @@ mod tests {
     fn cancelamento_e_visto_no_meio() {
         let cancel = CancellationToken::new();
         let heavy = Mutex::new(());
-        let new = || Budget::new(&ScanLimits::default(), &cancel, Turn::new(&heavy));
+        let new = || Budget::new(&ScanLimits::default(), 0, &cancel, Turn::new(&heavy));
         let mut budget = new();
         assert_eq!(budget.work(1), Ok(()));
         cancel.cancel();
@@ -167,7 +173,7 @@ mod tests {
         let heavy = Mutex::new(());
         let cancel = CancellationToken::new();
         let limits = ScanLimits::default();
-        let mut budget = Budget::new(&limits, &cancel, Turn::new(&heavy));
+        let mut budget = Budget::new(&limits, 0, &cancel, Turn::new(&heavy));
         budget.unpack(HEAVY);
         assert!(heavy.try_lock().is_ok());
         budget.release_to(0);

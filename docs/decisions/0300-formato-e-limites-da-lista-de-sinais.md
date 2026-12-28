@@ -29,7 +29,7 @@ As listas de textos, chamadas e caminhos são "todas estas condições, cada uma
 
 **Cache.** A versão da lista é a data, o número do leitor e um pedaço do SHA-256 do arquivo da lista. Qualquer mudança na lista invalida o cache, mesmo que a pessoa esqueça de mudar a data.
 
-**Limites que param no meio não são erro** (os valores são os da [0301](0301-ler-o-jar-como-o-java-le.md))**.** Passar dos 512 MB descompactados ou dos 50 mil arquivos lidos (classes e jars; texturas não contam) termina a leitura e entra no relatório como problema, com o que já foi achado. Só um arquivo que não é zip, ou maior que 1 GB, é erro.
+**Limites que param no meio não são erro** (os valores são os da [0301](0301-ler-o-jar-como-o-java-le.md))**.** Passar dos 512 MB descompactados ou dos 100 mil arquivos lidos (classes e jars; texturas não contam) termina a leitura e entra no relatório como problema, com o que já foi achado. Só um arquivo que não é zip, ou maior que 1 GB, é erro.
 
 **Jars sintéticos fora do repositório.** Os testes e o `cargo xtask check-signatures` os montam na memória, um por alternativa de cada regra. O `cargo xtask fixtures-security` grava os mesmos em `target/`, para olhar à mão.
 

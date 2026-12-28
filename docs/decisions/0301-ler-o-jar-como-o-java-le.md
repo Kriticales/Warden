@@ -79,7 +79,19 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 
 **O conteúdo decide o que um arquivo é.** Todos são lidos até o fim, inclusive imagens e JSON, sem ficar na memória: um zip com outra coisa antes também é um zip para o Java, e o que o denuncia é a marca do fim. O nome vale só quando o conteúdo não diz nada.
 
-**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados e guardados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. Um byte comprimido conta por dois, e cada bloco conta 1.024 além dos bytes, porque montar as tabelas dele custa isso: um bloco vazio tem 12 bytes, e com o custo só em bytes um jar de 1,1 MB ocupava o app por 199 s. Contando os blocos, o mesmo jar para no teto. É por isso que o decodificador é próprio: o `flate2` não os informa, e cobrar o bastante por byte comprimido deixaria incompleta a leitura dos mods grandes, de mais de 100 MB. Ele é testado contra a zlib, a que o Java usa, com entradas certas e estragadas. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
+**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados e guardados, 100 mil classes e jars, e um teto de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. Um byte comprimido conta por dois, e cada bloco conta 1.024 além dos bytes, porque montar as tabelas dele custa isso: um bloco vazio tem 12 bytes, e com o custo só em bytes um jar de 1,1 MB ocupava o app por 199 s. Contando os blocos, o mesmo jar para no teto. É por isso que o decodificador é próprio: o `flate2` não os informa, e cobrar o bastante por byte comprimido deixaria incompleta a leitura dos mods grandes, de mais de 100 MB. Ele é testado contra a zlib, a que o Java usa, com entradas certas e estragadas. O nome e o campo extra de cada cabeçalho também contam: milhares deles podem apontar para os mesmos 64 KB, e sem isso um jar de 8 MB levava 213 s. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
+
+**O teto de trabalho cresce com o arquivo: 512 MB, mais 40 vezes o tamanho do jar, até 4 GB.** Um mod grande precisa de mais, e um jar feito para travar a leitura é pequeno, porque o que o torna lento é repetir ou comprimir muito. Medido nos 433 jars mais baixados em 28/12/2026:
+
+| Os cinco que mais gastam | Tamanho | Gasto | Teto | Uso |
+|---|---|---|---|---|
+| Cobblemon 1.8.4 (Fabric) | 133,5 MB | 1.501 MB | 4.096 MB | 37% |
+| Essential (Forge antigo) | 54,5 MB | 1.172 MB | 2.690 MB | 44% |
+| Cobblemon (NeoForge) | 135,1 MB | 1.165 MB | 4.096 MB | 28% |
+| Essential (Fabric) | 51,5 MB | 1.129 MB | 2.572 MB | 44% |
+| Essential (outra versão) | 50,4 MB | 1.032 MB | 2.528 MB | 41% |
+
+Por megabyte, o que mais gasta é um mod de 1,8 MB (32 vezes o tamanho), e os 40 passam disso. Os 512 MB fixos são para os pequenos, em que o custo de abrir cada arquivo pesa mais. Os 4 GB são o que um jar enorme e hostil ainda pode custar: uns 20 s, com o botão de cancelar funcionando. Os outros dois limites também ficam longe: o que mais descompacta usa 192 dos 512 MB, e o que tem mais classes, 27 mil das 100 mil.
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 

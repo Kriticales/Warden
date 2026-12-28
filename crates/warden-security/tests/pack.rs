@@ -222,6 +222,7 @@ fn cancelar_no_meio_de_um_jar() {
         limits: ScanLimits {
             max_unpacked_bytes: u64::MAX,
             max_entries: usize::MAX,
+            base_work: u64::MAX,
             max_work: u64::MAX,
             ..ScanLimits::default()
         },

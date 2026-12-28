@@ -427,7 +427,7 @@ mod tests {
 
     fn inflate(input: &[u8], limits: &ScanLimits) -> (Vec<u8>, Option<Trouble>) {
         let (cancel, heavy) = (CancellationToken::new(), Mutex::new(()));
-        let mut budget = Budget::new(limits, &cancel, Turn::new(&heavy));
+        let mut budget = Budget::new(limits, 0, &cancel, Turn::new(&heavy));
         let data = Data {
             bytes: input,
             at: 0,
@@ -551,7 +551,7 @@ mod tests {
     fn a_marca_de_zip_e_vista_no_que_nao_e_guardado() {
         let (cancel, heavy) = (CancellationToken::new(), Mutex::new(()));
         let limits = ScanLimits::default();
-        let mut budget = Budget::new(&limits, &cancel, Turn::new(&heavy));
+        let mut budget = Budget::new(&limits, 0, &cancel, Turn::new(&heavy));
         let mut look = |content: &[u8], method| {
             let packed = deflate(content, 6);
             let data = Data {

@@ -56,8 +56,22 @@ pub struct ScanLimits {
     pub max_entries: usize,
     /// Profundidade dos jars embutidos (o de cima é 0).
     pub max_depth: usize,
-    /// Trabalho total, mais ou menos em bytes olhados: é o que limita o tempo.
+    /// Trabalho que qualquer jar pode gastar, mais ou menos em bytes olhados: é o que limita o tempo.
+    pub base_work: u64,
+    /// Trabalho a mais por byte do arquivo: um mod grande precisa, e um jar feito para travar a leitura
+    /// costuma ser pequeno.
+    pub work_per_byte: u64,
+    /// Trabalho total, de qualquer tamanho que o jar seja.
     pub max_work: u64,
+}
+
+impl ScanLimits {
+    /// Quanto trabalho um jar de `bytes` pode gastar.
+    pub(crate) fn work_for(&self, bytes: usize) -> u64 {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let more = bytes.saturating_mul(self.work_per_byte);
+        self.base_work.saturating_add(more).min(self.max_work)
+    }
 }
 
 impl Default for ScanLimits {
@@ -65,9 +79,11 @@ impl Default for ScanLimits {
         Self {
             max_file_bytes: 1024 * 1024 * 1024,
             max_unpacked_bytes: 512 * 1024 * 1024,
-            max_entries: 50_000,
+            max_entries: 100_000,
             max_depth: 3,
-            max_work: 2 * 1024 * 1024 * 1024,
+            base_work: 512 * 1024 * 1024,
+            work_per_byte: 40,
+            max_work: 4 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -109,7 +125,7 @@ pub(crate) fn scan_in_turn(
     let mut scanner = Scanner {
         list,
         max_depth: limits.max_depth,
-        budget: Budget::new(limits, cancel, turn),
+        budget: Budget::new(limits, bytes.len(), cancel, turn),
         inflater: Inflater::new(),
         findings: Vec::new(),
         per_rule: HashMap::new(),
@@ -585,6 +601,23 @@ fn excerpt(text: &[u8], at: &Range<usize>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Os dois mods reais que mais gastam, e um jar pequeno feito para travar a leitura.
+    #[test]
+    fn o_teto_de_trabalho_cresce_com_o_arquivo() {
+        const MB: u64 = 1024 * 1024;
+        let limits = ScanLimits::default();
+        let work = |megabytes: usize| limits.work_for(megabytes * 1024 * 1024) / MB;
+        assert_eq!([work(0), work(1), work(8)], [512, 552, 832]);
+        // Os mods reais que mais gastam, o Cobblemon (133 MB) e o Essential (54 MB), têm folga de duas vezes.
+        assert!(work(133) > 2 * 1501 && work(54) > 2 * 1172);
+        assert_eq!([work(1000), work(usize::MAX >> 21)], [4096, 4096]);
+        let lower = ScanLimits {
+            max_work: 100,
+            ..limits
+        };
+        assert_eq!(lower.work_for(usize::MAX), 100);
+    }
 
     #[test]
     fn trecho_mostra_o_que_casou_em_uma_linha() {
