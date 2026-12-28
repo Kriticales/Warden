@@ -25,6 +25,8 @@ const COPY: usize = 16;
 const WORK_PER_TABLES: usize = 1024;
 /// O que custa um bloco sem tabelas.
 const WORK_PER_BLOCK: usize = 16;
+/// O que custa um byte comprimido: decifrar os códigos demora mais que copiar o que se repete.
+const WORK_PER_PACKED_BYTE: usize = 2;
 /// O máximo de bytes lidos de uma vez, no todo ou em parte: um número de 16 bits. Se resta menos que
 /// isso da entrada, o defeito pode ser só a falta do resto.
 const LONGEST_READ: usize = 3;
@@ -280,7 +282,8 @@ impl Inflater {
     fn give(&self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<(), Trouble> {
         let consumed = run.bits.consumed();
         let fresh = self.window.get(run.given..run.at).unwrap_or_default();
-        budget.work(fresh.len() + consumed - run.charged)?;
+        let packed = consumed - run.charged;
+        budget.work(fresh.len() + packed * WORK_PER_PACKED_BYTE)?;
         run.charged = consumed;
         if let Some(choose) = run.choose.take() {
             run.keep = choose(start_of(fresh));
