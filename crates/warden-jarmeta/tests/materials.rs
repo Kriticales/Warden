@@ -579,3 +579,35 @@ fn tag_repetida_num_biome_modifier_nao_esgota_a_memoria() {
     let linked = |ores: &[warden_jarmeta::materials::OreFeature]| ores[0].biome_modifiers.len();
     assert_eq!((found.ores.len(), linked(&found.ores)), (1, 3));
 }
+
+/// Muitos arquivos da mesma tag, que só diferem nas maiúsculas do nome.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mesma_tag_em_muitos_arquivos_nao_esgota_a_memoria() {
+    use std::fmt::Write as _;
+    if !with_little_memory("a_mesma_tag_em_muitos_arquivos_nao_esgota_a_memoria") {
+        return;
+    }
+    let mut jar = JarBuilder::new();
+    for file in 0..130_usize {
+        let name: String = "aluminium"
+            .chars()
+            .enumerate()
+            .map(|(at, c)| match file >> at & 1 {
+                0 => c,
+                _ => c.to_ascii_uppercase(),
+            })
+            .collect();
+        let mut ids = String::with_capacity(512 * 1024);
+        for n in 0..45_000 {
+            write!(ids, r#""a:{:x}","#, file * 45_000 + n).expect("texto");
+        }
+        ids.pop();
+        // Sem compressão, que só deixaria o teste lento.
+        let path = format!("data/forge/tags/items/ingots/{name}.json");
+        jar = jar.stored(&path, tag(&ids));
+    }
+    let bytes = jar.build();
+    let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
+    assert!(found.partial);
+}

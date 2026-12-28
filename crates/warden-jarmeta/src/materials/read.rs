@@ -326,7 +326,7 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
         .filter(|id| naming::of_tag(id).is_some())
         .cloned()
         .collect();
-    let mut read: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut read: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut out = Vec::new();
     for id in wanted {
         if !jar.room.left() {
@@ -338,19 +338,17 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
         'levels: for _ in 0..MAX_TAG_DEPTH {
             let mut next = Vec::new();
             for tag in &level {
-                if !read.contains_key(tag) {
+                // Cada valor conta quando a tag é aberta e a cada vez que outra a cita.
+                let opened = !read.contains_key(tag);
+                if opened {
                     if !jar.room.left() {
                         break 'levels;
                     }
-                    let paths = files.get(tag).cloned().unwrap_or_default();
-                    let values: BTreeSet<String> = paths
-                        .iter()
-                        .flat_map(|path| tag_values(jar, path))
-                        .collect();
-                    read.insert(tag.clone(), values.into_iter().collect());
+                    let paths = files.get(tag).map_or(&[][..], Vec::as_slice);
+                    read.insert(tag.clone(), open_tag(jar, paths));
                 }
                 for value in read.get(tag).into_iter().flatten() {
-                    if !jar.take(value.len()) {
+                    if !opened && !jar.take(value.len()) {
                         break 'levels;
                     }
                     match value.strip_prefix('#') {
@@ -384,7 +382,25 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
     out
 }
 
-/// Os valores de uma tag: IDs e, com `#`, outras tags. Uma entrada pode ser o ID ou
+/// Os valores de uma tag, sem repetição, até onde couber. Costuma ser um arquivo só; são mais
+/// quando os nomes só diferem na pasta (`tags/item` e `tags/items`) ou nas maiúsculas.
+fn open_tag<R: Read + Seek>(jar: &mut JarFiles<'_, R>, paths: &[String]) -> BTreeSet<String> {
+    let mut values = BTreeSet::new();
+    for path in paths {
+        for value in tag_values(jar, path) {
+            if values.contains(&value) {
+                continue;
+            }
+            if !jar.take(value.len()) {
+                return values;
+            }
+            values.insert(value);
+        }
+    }
+    values
+}
+
+/// Os valores de um arquivo de tag: IDs e, com `#`, outras tags. Uma entrada pode ser o ID ou
 /// `{"id": …, "required": false}`.
 pub(super) fn tag_values<R: Read + Seek>(jar: &mut JarFiles<'_, R>, file: &str) -> Vec<String> {
     let Some(json) = jar.json(file) else {
