@@ -30,6 +30,7 @@
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -344,6 +345,63 @@ fn push_name(list: &mut Vec<String>, name: &str) {
     let name = name.trim();
     if !name.is_empty() && !list.iter().any(|known| known.eq_ignore_ascii_case(name)) {
         list.push(name.to_owned());
+    }
+}
+
+/// Os nomes e UUIDs que um texto revela (caminhos, `Setting user:`, `--uuid`…). A conversa da IA
+/// os guarda, no computador, para as perguntas seguintes continuarem redigidas quando o log de
+/// onde vieram já não existe. É dado pessoal: o `Debug` só mostra quantos são.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LearnedNames {
+    usernames: Vec<String>,
+    players: Vec<String>,
+    player_uuids: Vec<String>,
+    computers: Vec<String>,
+}
+
+impl LearnedNames {
+    /// O que `text` revela. Nada do ambiente, das configurações nem do cofre entra.
+    #[must_use]
+    pub fn revealed_by(text: &str) -> Self {
+        let found = Redactor::new(RedactionProfile::new()).discover(text);
+        Self {
+            usernames: found.usernames,
+            players: found.players,
+            player_uuids: found.player_uuids,
+            computers: found.computers,
+        }
+    }
+
+    /// Nenhum nome nem UUID.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Junta os de `other`, sem repetir.
+    pub fn add(&mut self, other: Self) {
+        for (list, more) in [
+            (&mut self.usernames, other.usernames),
+            (&mut self.players, other.players),
+            (&mut self.player_uuids, other.player_uuids),
+            (&mut self.computers, other.computers),
+        ] {
+            for name in more {
+                push_name(list, &name);
+            }
+        }
+    }
+}
+
+impl fmt::Debug for LearnedNames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LearnedNames")
+            .field("usernames", &self.usernames.len())
+            .field("players", &self.players.len())
+            .field("player_uuids", &self.player_uuids.len())
+            .field("computers", &self.computers.len())
+            .finish()
     }
 }
 
@@ -1488,6 +1546,28 @@ impl Redactor {
     pub fn learning_from(&self, text: &str) -> Self {
         Self {
             profile: self.discover(text),
+            finders: Arc::clone(&self.finders),
+        }
+    }
+
+    /// Redator que também conhece `names`.
+    #[must_use]
+    pub fn knowing(&self, names: &LearnedNames) -> Self {
+        let mut profile = self.profile.clone();
+        for name in &names.usernames {
+            profile = profile.with_username(name);
+        }
+        for name in &names.players {
+            profile = profile.with_player(name);
+        }
+        for uuid in &names.player_uuids {
+            profile = profile.with_player_uuid(uuid);
+        }
+        for name in &names.computers {
+            profile = profile.with_computer_name(name);
+        }
+        Self {
+            profile,
             finders: Arc::clone(&self.finders),
         }
     }

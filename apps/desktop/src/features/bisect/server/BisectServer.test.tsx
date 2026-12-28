@@ -5,7 +5,7 @@
  * no servidor, o servidor de cada rodada na tela da busca, as rodadas que travaram nele, o log
  * dos dois lados e o resultado. Também as regras puras (`need.ts`, `origin.ts`).
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -338,6 +338,29 @@ describe('tela da busca com o servidor local', () => {
       ),
     ).toBeDefined();
     expect(await axePage(document.body)).toHaveNoViolations();
+  });
+
+  it('o servidor aberto de outro pack não aparece: a rodada ainda prepara o dela', async () => {
+    const ready: ServerState = {
+      packId: 'qualquer',
+      phase: 'ready',
+      port: 25_566,
+      startedAtMs: Date.now() - 20_000,
+      readyMs: 14_000,
+      serverOnly: false,
+    };
+    const { backend, row, url } = setup({
+      handlers: {
+        bisect_get: () => makeView({ server: true }),
+        server_current: () => ({ ...ready, packId: row.id }),
+      },
+    });
+    useTestStore.setState({ game: makeGame(row.id, 'bisecting') });
+    await openPage(url, '/teste?modo=busca', 'Buscando o mod culpado');
+    await screen.findByText(/pronto em 127\.0\.0\.1, porta 25566/);
+    await act(() => backend.emit('server-state', { ...ready, packId: 'outro-pack' }));
+    expect(await screen.findByText('Servidor local: preparando a pasta da rodada')).toBeDefined();
+    expect(screen.queryByText(/porta 25566/)).toBeNull();
   });
 
   it('as rodadas que travaram no servidor; "Ver log" com os dois lados; o resultado', async () => {

@@ -39,5 +39,7 @@ pub use postcrash::{
     SessionFiles, SessionOutcome, SourceKind, analyze, analyze_session, analyze_text,
     collect_session,
 };
-pub use redact::{ExtraRule, Placeholder, Redacted, RedactionProfile, Redactor, redact};
+pub use redact::{
+    ExtraRule, LearnedNames, Placeholder, Redacted, RedactionProfile, Redactor, redact,
+};
 pub use signature::{CrashSignature, SIGNATURE_VERSION, signature};
