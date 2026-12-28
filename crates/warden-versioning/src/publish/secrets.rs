@@ -3,7 +3,7 @@
 //! linha. O valor encontrado nunca é guardado nem mostrado.
 //!
 //! Nos arquivos do pack ([`scan_secrets`]) e nas "Notas para os jogadores"
-//! ([`scan_player_notes`]), procura:
+//! ([`scan_player_notes`]; ADR-0348), procura:
 //! - as formas conhecidas da tabela da ARCHITECTURE §9.4 (chave da CurseForge `$2a$…`, tokens do
 //!   GitHub `ghp_…`/`gho_…`/`github_pat_…`, chave do Google `AIza…`, chaves da OpenAI e da
 //!   Anthropic `sk-…`, JWT, link de webhook do Discord com o token);
@@ -16,6 +16,10 @@
 //!
 //! Um `_` colado antes não esconde nenhuma das formas; letra ou número colado antes também não
 //! esconde os tokens do GitHub e a chave do Google.
+//!
+//! As notas são publicadas como Markdown, e nelas vale também o que o leitor vê: a cópia sem a
+//! marcação que parte uma chave (`\_`, `&#95;`, `*`, caracteres invisíveis). Os arquivos do pack
+//! são conferidos só como estão.
 //!
 //! Arquivos binários (com byte nulo no começo) ficam de fora: jars e imagens não guardam
 //! configuração digitada.
@@ -145,16 +149,103 @@ pub fn scan_secrets(tree: &PublishTree, stored: &[SecretString]) -> Vec<SecretFi
     found.into_iter().collect()
 }
 
-/// Procura segredos nas "Notas para os jogadores". Devolve a linha (a partir de 1, como no campo) do primeiro achado.
+/// Procura segredos nas "Notas para os jogadores", como estão escritas e como o Markdown as
+/// mostra. Devolve a linha (a partir de 1, como no campo) do primeiro achado.
 #[must_use]
 pub fn scan_player_notes(notes: &str, stored: &[SecretString]) -> Option<u32> {
     let stored = searchable(stored);
     let mut first: Option<u32> = None;
-    scan_text(notes, &stored, |offset| {
-        let line = line_of(notes, offset);
-        first = Some(first.map_or(line, |known| known.min(line)));
-    });
+    for text in [notes, &unmarked(notes)] {
+        scan_text(text, &stored, |offset| {
+            let line = line_of(text, offset);
+            first = Some(first.map_or(line, |known| known.min(line)));
+        });
+    }
     first
+}
+
+/// O texto sem a marcação que parte uma chave: sem a `\` de escape, com as entidades HTML
+/// traduzidas, sem `*` e sem caracteres invisíveis. Nenhuma quebra de linha entra ou sai: a
+/// linha de um achado na cópia é a mesma do texto.
+fn unmarked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' if chars
+                .peek()
+                .is_some_and(|(_, next)| next.is_ascii_punctuation()) =>
+            {
+                out.extend(chars.next().map(|(_, next)| next));
+            }
+            '&' => {
+                if let Some((decoded, length)) = entity(&text[at + 1..]) {
+                    out.push(decoded);
+                    // Tudo dentro de uma entidade é ASCII: um byte, um caractere.
+                    chars.nth(length - 1);
+                } else {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out.retain(|c| c != '*' && !is_invisible(c));
+    out
+}
+
+/// Os nomes de entidade que valem um caractere de chave ou um invisível.
+const NAMED_ENTITIES: [(&str, char); 15] = [
+    ("lowbar", '_'),
+    ("UnderBar", '_'),
+    ("dollar", '$'),
+    ("period", '.'),
+    ("sol", '/'),
+    ("plus", '+'),
+    ("equals", '='),
+    ("colon", ':'),
+    ("shy", '\u{00AD}'),
+    ("ZeroWidthSpace", '\u{200B}'),
+    ("zwnj", '\u{200C}'),
+    ("zwj", '\u{200D}'),
+    ("lrm", '\u{200E}'),
+    ("rlm", '\u{200F}'),
+    ("NoBreak", '\u{2060}'),
+];
+
+/// Uma entidade HTML logo depois do `&` (`#95;`, `#x5f;`, `lowbar;`): o caractere e quantos
+/// bytes ela ocupa. Quebra de linha fica como está escrita.
+fn entity(after: &str) -> Option<(char, usize)> {
+    let end = after.bytes().take(32).position(|byte| byte == b';')?;
+    let name = &after[..end];
+    let decoded = match name.strip_prefix('#') {
+        Some(number) => {
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse(),
+            };
+            char::from_u32(code.ok()?)?
+        }
+        None => NAMED_ENTITIES.iter().find(|(known, _)| *known == name)?.1,
+    };
+    (!matches!(decoded, '\n' | '\r')).then_some((decoded, end + 1))
+}
+
+/// Caracteres que não aparecem na tela: largura zero, direção do texto, junção e hífen suave.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+    )
 }
 
 #[cfg(test)]
@@ -340,16 +431,6 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn a_linha_das_notas_e_a_do_campo_e_o_cofre_vale() {
-        let stored = [SecretString::from("minha-chave-guardada".to_owned())];
-        let (_, key) = &fake_keys()[0];
-        let notes = format!("um\r\ndois\r\n{key}");
-        assert_eq!(scan_player_notes(&notes, &[]), Some(3));
-        assert_eq!(scan_player_notes("a\nminha-chave-guardada", &stored), Some(2));
-        assert_eq!(scan_player_notes("Façam backup dos mundos.", &stored), None);
-    }
-
     fn file_lines(text: &str) -> Vec<u32> {
         scan_secrets(&tree(&[("config/a.txt", text.as_bytes())]), &[])
             .into_iter()
@@ -403,5 +484,97 @@ mod tests {
         );
         assert_eq!(file_lines(text), Vec::<u32>::new());
         assert_eq!(scan_player_notes(text, &[]), None);
+    }
+
+    /// W-08-2 achado 3: nas notas, publicadas como Markdown, o leitor vê a chave inteira.
+    #[test]
+    fn nas_notas_a_chave_partida_pela_marcacao_e_achada() {
+        // O caractere que cada formato tem para partir, e a posição dele.
+        let split = |key: &str| {
+            let at = key.find(['_', '-', '$']).unwrap_or(2);
+            let (head, tail) = key.split_at(at);
+            (head.to_owned(), tail.chars().next().unwrap(), tail[1..].to_owned())
+        };
+        let mut passed = Vec::new();
+        for (name, key) in fake_keys() {
+            let (head, mark, tail) = split(&key);
+            let code = u32::from(mark);
+            let named = match mark {
+                '_' => Some("&lowbar;"),
+                '$' => Some("&dollar;"),
+                _ => None,
+            };
+            let mut forms = vec![
+                key.replace('_', "\\_").replace('-', "\\-").replace('$', "\\$"),
+                format!("{head}&#{code};{tail}"),
+                format!("{head}&#x{code:x};{tail}"),
+                format!("{head}&#X{code:04X};{tail}"),
+                format!("{}****{}", &key[..12], &key[12..]),
+                format!("{}**{}**{}", &key[..12], &key[12..16], &key[16..]),
+                format!("{}*{}", &key[..12], &key[12..]),
+                format!("{}&shy;{}", &key[..12], &key[12..]),
+                format!("{}&#8203;{}", &key[..12], &key[12..]),
+                format!("{}&ZeroWidthSpace;{}", &key[..12], &key[12..]),
+            ];
+            forms.extend(named.map(|named| format!("{head}{named}{tail}")));
+            forms.extend(
+                ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}']
+                    .map(|hidden| format!("{}{hidden}{}", &key[..12], &key[12..])),
+            );
+            for (index, form) in forms.iter().enumerate() {
+                let notes = format!("Atualizem.\n\nUsem {form} no servidor.");
+                if scan_player_notes(&notes, &[]) != Some(3) {
+                    passed.push(format!("{name}, forma {index}"));
+                }
+            }
+        }
+        assert_eq!(passed, Vec::<String>::new());
+    }
+
+    #[test]
+    fn nas_notas_o_valor_do_cofre_e_o_nome_de_chave_tambem_valem_sem_a_marcacao() {
+        let stored = [SecretString::from("minha_chave-guardada".to_owned())];
+        let notes = "a\nminha\\_chave&#45;guardada";
+        assert_eq!(scan_player_notes(notes, &stored), Some(2));
+        assert_eq!(scan_player_notes(notes, &[]), None);
+        assert_eq!(
+            scan_player_notes("**Token:** a1b2c3d4e5f6a7b8c9d0", &[]),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_linha_das_notas_e_a_do_campo() {
+        let (_, key) = &fake_keys()[0];
+        let marked = key.replace('_', "\\_");
+        // Uma entidade de quebra de linha antes não anda a conta.
+        let notes = format!("um&#10;\r\ndois\\\r\n\r\n{marked}\r\n{key}");
+        assert_eq!(scan_player_notes(&notes, &[]), Some(4));
+    }
+
+    #[test]
+    fn notas_comuns_nao_bloqueiam_e_limites_conhecidos_passam() {
+        for notes in [
+            "",
+            "Façam **backup** dos mundos!\n\n- `task-force` agora é *opcional*.",
+            "Preço: R\\$ 2 &amp; 3; veja C:\\_mods, x_1 \\* y_2 &copy; &#128512; & fim;",
+            "senha do servidor: peçam no grupo",
+        ] {
+            assert_eq!(scan_player_notes(notes, &[]), None, "{notes}");
+        }
+        // Espaço ou quebra de linha no meio ficam de fora (ADR-0348): barrar acusaria texto
+        // comum.
+        let (_, key) = &fake_keys()[0];
+        for cut in [" ", "\n"] {
+            let notes = format!("{}{cut}{}", &key[..12], &key[12..]);
+            assert_eq!(scan_player_notes(&notes, &[]), None);
+        }
+    }
+
+    /// A cópia sem marcação é só das notas: nos arquivos, `\_` e `*` continuam como estão.
+    #[test]
+    fn arquivos_do_pack_sao_conferidos_como_estao() {
+        let (_, key) = &fake_keys()[0];
+        assert_eq!(file_lines(&key.replace('_', "\\_")), Vec::<u32>::new());
     }
 }

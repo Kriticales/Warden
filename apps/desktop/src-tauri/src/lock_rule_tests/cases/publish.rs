@@ -713,13 +713,14 @@ mod tests {
         answer(&gate, &PUBLICATION);
         let token = fake_token();
         let stored = state.secrets.current_values().unwrap();
-        let stored = stored[0].expose_secret().to_owned();
+        let stored = stored[0].expose_secret().replace('-', "\\-");
         let replace = ReplaceRemote {
             expected_main: None,
         };
         for (notes, replace) in [
             (format!("Atualizem.\nUsem {token} no servidor."), None),
             (format!("\n_{token}_"), None),
+            (format!("\n{}", token.replace('_', "\\_")), None),
             (format!("\n{stored}"), None),
             // "Substituir o GitHub pelo que está aqui" publica pelo mesmo caminho.
             (format!("\n{token}"), Some(replace)),
