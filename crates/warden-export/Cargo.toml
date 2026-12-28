@@ -23,6 +23,8 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+# `block_in_place` nas etapas de disco (`native::off_async_threads`).
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 url.workspace = true
 zip.workspace = true
 serde.workspace = true

@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tokio::runtime::{Handle, RuntimeFlavor};
 use warden_core::{CancellationToken, resolve_inside};
 use warden_packwiz::hash::hash_bytes;
 use warden_packwiz::{
@@ -490,8 +491,11 @@ pub async fn exclude_from_pack(
     };
     ignore.extend_from_slice(added.as_bytes());
     let mut tx = PackTransaction::new(root.to_path_buf());
-    tx.write(PACKWIZIGNORE_FILE, ignore).map_err(err)?;
-    tx.commit(packwiz, cancel).await.map_err(err)?;
+    tx.write(PACKWIZIGNORE_FILE, ignore)
+        .map_err(Error::from_project)?;
+    tx.commit(packwiz, cancel)
+        .await
+        .map_err(Error::from_project)?;
     Ok(())
 }
 
@@ -504,6 +508,18 @@ pub(crate) struct Staged {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
 }
 
+/// Roda uma etapa de disco sem ocupar uma thread do Tokio: no runtime de várias threads (o do
+/// app), as outras tarefas passam para outra thread enquanto ela roda. A etapa continua dentro
+/// da mesma tarefa, ao contrário de `spawn_blocking`: a espera não pode ser abandonada com ela
+/// no meio, e a trava do pack que quem chama segura só é solta depois do fim.
+pub(crate) fn off_async_threads<T>(work: impl FnOnce() -> T) -> T {
+    match Handle::try_current().map(|handle| handle.runtime_flavor()) {
+        // No runtime de uma thread só não há para onde passar as outras tarefas.
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
 /// Monta a cópia de staging, roda `refresh --build` nela e confere que o pack já estava em dia
 /// (ARCHITECTURE §12, passos 2 e 3).
 pub(crate) async fn prepare_stage(
@@ -513,38 +529,44 @@ pub(crate) async fn prepare_stage(
     packwiz: &Packwiz,
     cancel: &CancellationToken,
 ) -> Result<Staged> {
-    fs::create_dir_all(staging_parent).map_err(err)?;
-    let stage = tempfile::Builder::new()
-        .prefix("export-")
-        .tempdir_in(staging_parent)
-        .map_err(err)?;
-    let reader = SourceReader::open(root, source)?;
-    let mut original = Original::default();
-    for (path, bytes) in indexed_files(&reader)? {
-        if cancel.is_cancelled() {
-            return Err(Error::internal("exportação cancelada"));
+    let (stage, original) = off_async_threads(|| -> Result<_> {
+        fs::create_dir_all(staging_parent).map_err(err)?;
+        let stage = tempfile::Builder::new()
+            .prefix("export-")
+            .tempdir_in(staging_parent)
+            .map_err(err)?;
+        let reader = SourceReader::open(root, source)?;
+        let mut original = Original::default();
+        for (path, bytes) in indexed_files(&reader)? {
+            if cancel.is_cancelled() {
+                return Err(Error::internal("exportação cancelada"));
+            }
+            let target = resolve_inside(stage.path(), &path).map_err(err)?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(err)?;
+            }
+            fs::write(target, &bytes).map_err(err)?;
+            original.add(path, bytes);
         }
-        let target = resolve_inside(stage.path(), &path).map_err(err)?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(err)?;
-        }
-        fs::write(target, &bytes).map_err(err)?;
-        original.add(path, bytes);
-    }
+        Ok((stage, original))
+    })?;
     packwiz
         .refresh(stage.path(), true, RunContext::new(cancel))
         .await
         .map_err(err)?;
-    let refreshed = indexed_files(&SourceReader::Current(stage.path().to_path_buf()))?;
-    verify_refresh(&original, &refreshed)?;
-    let before = snapshot(stage.path(), |_| true).map_err(err)?;
+    let (refreshed, before) = off_async_threads(|| -> Result<_> {
+        let refreshed = indexed_files(&SourceReader::Current(stage.path().to_path_buf()))?;
+        verify_refresh(&original, &refreshed)?;
+        let before = snapshot(stage.path(), |_| true).map_err(err)?;
+        Ok((refreshed, before))
+    })?;
     packwiz
         // Com `--build` de novo: sem ele, um pack com `no-internal-hashes` perderia os hashes que
         // a primeira passada preencheu.
         .refresh(stage.path(), true, RunContext::new(cancel))
         .await
         .map_err(err)?;
-    let after = snapshot(stage.path(), |_| true).map_err(err)?;
+    let after = off_async_threads(|| snapshot(stage.path(), |_| true)).map_err(err)?;
     if before != after {
         return Err(Error::internal(
             "a saída não é estável após packwiz refresh",
@@ -642,10 +664,10 @@ pub async fn export(
     let staged = prepare_stage(root, source, staging_parent, packwiz, cancel).await?;
     let refreshed = staged.files;
     let files = refreshed.keys().cloned().collect::<Vec<_>>();
-    let bytes = match format {
-        ExportFormat::Folder => write_folder(destination, &refreshed, cancel)?,
-        ExportFormat::Zip => write_zip(destination, &refreshed, cancel)?,
-    };
+    let bytes = off_async_threads(|| match format {
+        ExportFormat::Folder => write_folder(destination, &refreshed, cancel),
+        ExportFormat::Zip => write_zip(destination, &refreshed, cancel),
+    })?;
     Ok(ExportResult {
         path: destination.to_path_buf(),
         files,

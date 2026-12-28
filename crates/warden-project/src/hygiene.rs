@@ -104,6 +104,13 @@ pub(crate) fn findings(root: &Path, index: Option<&PackIndex>) -> Result<Vec<Hyg
         .map(|items| {
             items
                 .into_iter()
+                // A sobra de uma volta interrompida é uma pasta da pessoa com outro nome, que o
+                // Warden devolve ao abrir o pack: nunca é oferecida para limpar.
+                .filter(|item| {
+                    item.path
+                        .split('/')
+                        .all(|part| warden_versioning::name_before_case_rename(part).is_none())
+                })
                 .map(|item| HygieneFinding {
                     bytes: if item.on_disk {
                         size_on_disk(&root.join(&item.path))
@@ -638,6 +645,26 @@ mod tests {
             PackIndex::default().to_toml_string(),
         )
         .unwrap();
+    }
+
+    /// A pasta que uma troca de caixa interrompida deixou com o nome provisório não é lixo: o
+    /// "Limpar" não a oferece, nem o que está dentro dela.
+    #[test]
+    fn a_pasta_com_o_nome_provisorio_de_uma_volta_nao_e_oferecida_para_limpar() {
+        let temp = tempfile::tempdir().unwrap();
+        pack(temp.path());
+        let leftover = temp.path().join(".warden-case-1-0.config.warden-tmp");
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("minhas.toml"), b"a = 1\n").unwrap();
+
+        let found = scan(temp.path()).unwrap();
+
+        assert!(
+            found
+                .iter()
+                .all(|item| !item.path.contains(".warden-case-")),
+            "{found:?}"
+        );
     }
 
     #[test]

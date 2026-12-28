@@ -138,7 +138,9 @@ function SaveVersionForm({
       </DialogContent>
     );
   }
-  if (preview.isError) {
+  // Só sem nada para mostrar: uma releitura que falhou (depois de um salvamento que falhou, por
+  // exemplo) não desmonta o formulário, que perderia as notas digitadas.
+  if (preview.isError && preview.data === undefined) {
     return (
       <DialogContent
         title={t('salvar.titulo')}
@@ -187,6 +189,10 @@ function SaveVersionForm({
       reason={data.suggestion.reasons[0]}
       save={save}
       onClose={onClose}
+      previewError={preview.error}
+      onRetryPreview={() => {
+        void preview.refetch();
+      }}
     />
   );
 }
@@ -198,6 +204,8 @@ function SaveFields({
   reason,
   save,
   onClose,
+  previewError,
+  onRetryPreview,
 }: {
   packId: PackId;
   preview: SavePreview;
@@ -205,6 +213,9 @@ function SaveFields({
   reason: SuggestReason | undefined;
   save: SaveMutation;
   onClose: () => void;
+  /** A releitura do que mudou falhou: o resumo mostrado pode estar velho. */
+  previewError: unknown;
+  onRetryPreview: () => void;
 }) {
   const { t } = useTranslation('versoes');
   const notesId = useId();
@@ -374,6 +385,14 @@ function SaveFields({
         ) : null}
 
         {save.isError ? <ErrorPanel compact error={save.error} /> : null}
+        {previewError ? (
+          <ErrorPanel
+            compact
+            title={t('salvar.erroPrevia')}
+            error={previewError}
+            onRetry={onRetryPreview}
+          />
+        ) : null}
         {/* Enter no número salva. */}
         <button type="submit" hidden />
       </form>

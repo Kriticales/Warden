@@ -105,6 +105,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0202](0202-localizar-pasta-sem-identificador.md) | "Localizar…" aceita pelo nome a pasta sem identificador, e a cópia aberta só para leitura pelo identificador do original (`folderId`) | técnica |
 | [0300](0300-formato-e-limites-da-lista-de-sinais.md) | Formato da lista de sinais, leitura das classes com o `cafebabe` protegido, os dois níveis sempre guardados e jars sintéticos fora do repositório | técnica |
 | [0301](0301-ler-o-jar-como-o-java-le.md) | Ler o jar como o Java lê: leitores próprios do zip e das instruções, orçamento de trabalho por jar e leitura incompleta separada de "nada encontrado" (substitui parte da 0300) | técnica |
+| [0335](0335-mundos-e-dados-do-jogo-fora-da-versao.md) | Mundos e outros dados do jogo (`saves/`, `screenshots/`, `logs/`, `crash-reports/`) só entram no pack quando ele já os distribui ou o `.gitignore` os libera | técnica |
 | [0345](0345-excecao-temporaria-do-aviso-do-zbus.md) | Exceção temporária do `cargo deny` para o aviso do `zbus` (só no Linux, que não é distribuído) | técnica |
 
 A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.

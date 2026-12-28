@@ -347,6 +347,8 @@ pub async fn import(path: &Path, add_controls: bool, registry: &Registry) -> Res
             read_only_reason: inspection.read_only_reason,
         });
     }
+    // A pasta ainda não está registrada: nenhuma volta de versão corre nela.
+    warden_versioning::finish_interrupted_case_renames(path);
     if let Err(error) = cleanup_temp_files(path) {
         // São só sobras, que o `.packwizignore` tira do pack: não impedem de abrir a pasta.
         tracing::warn!(%error, "temporários antigos do pack não apagados");

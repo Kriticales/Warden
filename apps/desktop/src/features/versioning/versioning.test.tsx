@@ -669,6 +669,34 @@ describe('Salvar versão (T16)', () => {
     });
   });
 
+  it('se salvar e a releitura da prévia falharem, as notas continuam no formulário', async () => {
+    let failing = false;
+    const failure = () => ipcError(makeAppError({ domain: 'versioning', code: 'GIT_FAILED' }));
+    const { user, dialog } = await openSave(makeSavePreview(), {
+      version_save_preview: () => (failing ? failure() : makeSavePreview()),
+      version_save: () => {
+        failing = true;
+        return failure();
+      },
+    });
+    await within(dialog).findByLabelText('Número da versão');
+    await user.type(within(dialog).getByLabelText(/^Notas/), 'Mochilas novas');
+    await waitSavable(dialog, '1.5.0');
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar versão 1.5.0' }));
+
+    const after = await screen.findByRole('dialog', { name: 'Salvar versão' });
+    expect(await within(after).findByText('Não foi possível calcular o que mudou')).toBeDefined();
+    expect(within(after).getByLabelText(/^Notas/)).toHaveProperty('value', 'Mochilas novas');
+
+    // "Tentar de novo" relê a prévia sem perder o que foi digitado.
+    failing = false;
+    await user.click(within(after).getByRole('button', { name: /Tentar de novo/ }));
+    await waitFor(() => {
+      expect(within(after).queryByText('Não foi possível calcular o que mudou')).toBeNull();
+    });
+    expect(within(after).getByLabelText(/^Notas/)).toHaveProperty('value', 'Mochilas novas');
+  });
+
   it('notas longas demais dizem o limite e impedem salvar', async () => {
     const { dialog } = await openSave();
     await within(dialog).findByLabelText('Número da versão');
