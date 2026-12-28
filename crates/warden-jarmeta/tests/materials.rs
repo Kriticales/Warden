@@ -490,6 +490,37 @@ fn pastas_demais_nao_enchem_o_cache() {
     assert!(json.len() < 1024, "{} bytes", json.len());
 }
 
+/// Um embutido que os limites deixam de fora também é um corte.
+#[test]
+fn embutido_pulado_pelos_limites_marca_a_leitura() {
+    let inner = JarBuilder::new()
+        .file("fabric.mod.json", fabric_mod_json("inner", "1", &[]))
+        .file(
+            "data/c/tags/items/tin_ingots.json",
+            tag(r#""inner:tin_ingot""#),
+        );
+    let path = "META-INF/jars/inner.jar";
+    let meta = fabric_mod_json("outer", "1", &[path, "META-INF/jars/ausente.jar"]);
+    let bytes = JarBuilder::new()
+        .file("fabric.mod.json", meta)
+        .stored(path, inner.build())
+        .build();
+    let small = Limits {
+        max_nested_jar_bytes: 100,
+        ..Limits::default()
+    };
+    let shallow = Limits {
+        max_depth: 0,
+        ..Limits::default()
+    };
+    // O que falta no próprio jar não é um corte.
+    for (limits, partial) in [(Limits::default(), false), (small, true), (shallow, true)] {
+        let found = read_materials(&bytes, sha256_hex(&bytes), &limits).expect("jar");
+        assert_eq!(found.tags.is_empty(), partial, "{limits:?}");
+        assert_eq!(found.partial, partial, "{limits:?}");
+    }
+}
+
 /// Roda de novo o teste `name`, sozinho e num processo com teto de memória; `true` quando já é
 /// esse processo, que deve então fazer o trabalho. Sem o conserto, o processo aborta por falta de
 /// memória em vez de gastar a da máquina.

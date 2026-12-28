@@ -54,8 +54,8 @@ pub struct JarMaterials {
     pub format: u32,
     /// SHA-256 do arquivo do jar, em hexadecimal minúsculo.
     pub sha256: String,
-    /// Um dos tetos da leitura cortou: há mais no jar do que está aqui. Nenhum mod conhecido chega
-    /// perto deles.
+    /// Há mais no jar do que está aqui: um dos tetos da leitura cortou, ou um embutido não foi lido
+    /// (grande demais, fundo demais ou corrompido). Nenhum mod conhecido chega perto dos tetos.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
     /// Mods declarados pelo jar e pelos embutidos, por ID.

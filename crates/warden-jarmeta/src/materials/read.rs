@@ -12,7 +12,7 @@ use super::ores;
 use super::{DeclaredMod, ItemName, ItemTag, JarMaterials, MATERIALS_FORMAT, NameSource};
 use crate::error::Error;
 use crate::limits::Limits;
-use crate::model::JarMetadata;
+use crate::model::{JarMetadata, Warning, WarningCode};
 use crate::read::read_jar_bytes;
 use crate::text;
 
@@ -149,11 +149,17 @@ impl Walk<'_> {
         // Os nomes das entradas não ficam na memória enquanto os embutidos são lidos.
         drop(jar);
 
+        // Os embutidos que a leitura dos metadados já recusou. Um que falta no jar não é um corte.
+        let refused = |warning: &Warning| warning.code == WarningCode::UnreadableNestedJar;
+        self.room.partial |= meta.warnings.iter().any(refused);
         for nested in &meta.nested {
-            let known = nested.metadata.as_deref();
-            let Some(nested_meta) = known.filter(|_| nested.path.len() <= MAX_PATH) else {
+            let Some(nested_meta) = nested.metadata.as_deref() else {
                 continue;
             };
+            if nested.path.len() > MAX_PATH {
+                self.room.partial = true;
+                continue;
+            }
             let max = self.limits.max_nested_jar_bytes.min(self.nested_budget);
             let Some(entry) = read_entry(zip, nested.path.trim_start_matches('/'), max) else {
                 continue;
