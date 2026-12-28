@@ -23,6 +23,7 @@ export const notasEGrupos = {
   },
   lista: {
     semGrupo: 'Sem grupo',
+    subtitulo: 'Agrupados pelos seus grupos; um mod em dois grupos aparece nos dois.',
     vazioTitulo: 'Nenhum grupo ainda',
     vazioTexto: 'Crie grupos para juntar mods pelo assunto, como Performance ou Geração de mundo.',
     novo: 'Novo grupo',

@@ -340,6 +340,9 @@ function ModsList({
 
   const detailItem = openItem ? items.find((item) => item.path === openItem) : undefined;
   const summary = summaryText(t, counts);
+  // Como no protótipo, o subtítulo da visão por grupo diz o que ela faz.
+  const headSummary =
+    groupBy === 'group' && view === 'lista' ? `${summary} ${tNotes('lista.subtitulo')}` : summary;
 
   if (items.length === 0 && !inventory.indexError && view === 'lista') {
     const data = pack.data;
@@ -440,6 +443,7 @@ function ModsList({
           groupPicker={
             readable ? (
               <GroupPicker
+                tagIcon
                 packId={packId}
                 annotations={annotations}
                 paths={annotatable}
@@ -473,6 +477,7 @@ function ModsList({
       {groupBy === 'group' && userGroups.length === 0 ? (
         <EmptyState
           compact
+          glyph="plus"
           title={tNotes('lista.vazioTitulo')}
           text={tNotes('lista.vazioTexto')}
           actions={
@@ -491,6 +496,7 @@ function ModsList({
       {groups.length === 0 && emptyGroup ? (
         <EmptyState
           compact
+          glyph="search"
           title={tNotes('lista.filtroTitulo', { nome: emptyGroup.name })}
           text={tNotes('lista.filtroTexto')}
           actions={
@@ -577,7 +583,7 @@ function ModsList({
 
   return (
     <>
-      <ModsHead packId={packId} summary={summary} />
+      <ModsHead packId={packId} summary={headSummary} />
       <div className="modlist">
         {view === 'grafo' ? (
           <GraphView

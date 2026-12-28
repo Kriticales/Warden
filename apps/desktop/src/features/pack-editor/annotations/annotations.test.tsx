@@ -2,10 +2,11 @@
  * Notas e grupos na lista de Mods e nos detalhes (SPEC T31; CA-T31-03 e CA-T31-06), no app
  * inteiro, com um backend simulado que guarda as notas e os grupos entre as leituras.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { EmptyArt } from '../../../components/common/PixelArt';
 import type { Annotations } from '../../../lib/ipc/bindings';
 import { axeComponent } from '../../../test/axe';
 import { ipcError } from '../../../test/backend';
@@ -192,6 +193,40 @@ describe('notas e grupos na lista de Mods', () => {
         { packId: row.id, paths: [CORE.path], id: DECOR.id, checked: true },
       ]);
     });
+  });
+
+  it('como no protótipo: o subtítulo da visão por grupo e os desenhos dos avisos vazios', async () => {
+    const subtitle = /Agrupados pelos seus grupos; um mod em dois grupos aparece nos dois\./;
+    const art = (title: string) =>
+      screen.getByText(title).closest('.empty')?.querySelector('svg')?.innerHTML;
+    const drawn = (glyph: 'plus' | 'search') =>
+      render(<EmptyArt glyph={glyph} />).container.querySelector('svg')?.innerHTML;
+    const { user } = await openMods({ ...EMPTY, groups: [DECOR] });
+    expect(screen.queryByText(subtitle)).toBeNull();
+    await groupByGroup(user);
+    expect(screen.getByText(subtitle)).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Grupo' }), DECOR.id);
+    expect(art('Nenhum mod no grupo Decoração.')).toBe(drawn('search'));
+  });
+
+  it('sem nenhum grupo, o aviso usa o desenho de criar', async () => {
+    const { user } = await openMods(EMPTY);
+    await groupByGroup(user);
+    const art = screen.getByText('Nenhum grupo ainda').closest('.empty')?.querySelector('svg');
+    const plus = render(<EmptyArt glyph="plus" />).container.querySelector('svg');
+    expect(art?.innerHTML).toBe(plus?.innerHTML);
+  });
+
+  it('o "Pôr no grupo" só leva a etiqueta na barra de seleção, como no protótipo', async () => {
+    const { user } = await openMods();
+    const icons = (within_: HTMLElement) =>
+      within(within_).getByRole('button', { name: 'Pôr no grupo' }).querySelectorAll('svg').length;
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Embeddium' }));
+    expect(icons(screen.getByRole('region', { name: 'Ações para os selecionados' }))).toBe(2);
+    await user.click(screen.getByRole('button', { name: 'Embeddium' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Detalhes do mod' });
+    await within(drawer).findByRole('button', { name: 'Pôr no grupo' });
+    expect(icons(drawer)).toBe(1);
   });
 
   it('arquivo ilegível: a lista funciona, com o aviso e o erro em "Ver detalhes"', async () => {

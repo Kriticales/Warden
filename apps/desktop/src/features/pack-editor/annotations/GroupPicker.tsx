@@ -24,6 +24,8 @@ export interface GroupPickerProps {
   /** Nome do item, quando é um só. */
   name?: string | undefined;
   variant?: 'ghost' | undefined;
+  /** A etiqueta antes do nome: o protótipo só a desenha na barra de seleção. */
+  tagIcon?: boolean;
   onNewGroup: () => void;
 }
 
@@ -33,6 +35,7 @@ export function GroupPicker({
   paths,
   name,
   variant,
+  tagIcon = false,
   onNewGroup,
 }: GroupPickerProps) {
   const { t } = useTranslation('notasEGrupos');
@@ -53,7 +56,7 @@ export function GroupPicker({
         className={buttonVariants({ size: 'sm', ...(variant ? { variant } : {}) })}
         disabled={paths.length === 0}
       >
-        <Icon icon={Tag} />
+        {tagIcon ? <Icon icon={Tag} /> : null}
         <span>{t('seletor.botao')}</span>
         <Icon icon={ChevronDown} />
       </MenuPrimitive.Trigger>
