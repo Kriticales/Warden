@@ -295,7 +295,7 @@ describe('O perfil da página acompanha os perfis do pack (T11 e T33)', () => {
     };
   }
 
-  async function open(path: 'historico' | 'historico/desempenho') {
+  function open(path: 'historico' | 'historico/desempenho') {
     const profiles = profilesHandlers(makeTwoProfiles());
     const env = setup(makePerfHistory(), {
       ...profiles.handlers,
@@ -321,7 +321,7 @@ describe('O perfil da página acompanha os perfis do pack (T11 e T33)', () => {
   }
 
   it('trocar o perfil em uso no menu ▾ relê os números do seletor', async () => {
-    const { user } = await open('historico/desempenho');
+    const { user } = open('historico/desempenho');
     await screen.findByRole('table', {}, { timeout: 10_000 });
     await expectLoadTime('1 min 40 s');
 
@@ -333,7 +333,7 @@ describe('O perfil da página acompanha os perfis do pack (T11 e T33)', () => {
   });
 
   it('apagar o perfil escolhido na página volta ao em uso, nos números e no "Testar"', async () => {
-    const { backend, user } = await open('historico/desempenho');
+    const { backend, user } = open('historico/desempenho');
     await screen.findByRole('table', {}, { timeout: 10_000 });
     await user.selectOptions(picker(), 'fraco');
     await expectLoadTime('3 min 20 s');
@@ -368,7 +368,7 @@ describe('O perfil da página acompanha os perfis do pack (T11 e T33)', () => {
   });
 
   it('o bloco do Histórico também relê quando o perfil em uso muda', async () => {
-    const { user } = await open('historico');
+    const { user } = open('historico');
     const block = await screen.findByRole(
       'region',
       { name: 'Desempenho entre versões' },
