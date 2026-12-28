@@ -238,15 +238,42 @@ pub fn ensure_required_block(packwizignore: Option<&str>) -> RequiredBlockFix {
     }
 }
 
-/// Padrões do modelo que faltam num arquivo de ignorar (comparando linha a linha, sem
-/// espaços nas pontas). Usado pela correção de higiene para completar o arquivo.
+/// Os `patterns` que nenhuma linha de `existing` traz. A regra de uma pasta da raiz (`/saves/`)
+/// não conta como faltando quando o arquivo libera com `!` algo dessa pasta: acrescentada no fim,
+/// ela anularia a liberação. As do bloco obrigatório voltam sempre.
 #[must_use]
 pub fn missing_patterns<'a>(existing: &str, patterns: &[&'a str]) -> Vec<&'a str> {
     let present: Vec<&str> = existing.lines().map(str::trim).collect();
+    // O que vem depois do `!`, sem a âncora e sem olhar a caixa (no Windows o git não olha).
+    let released: Vec<String> = present
+        .iter()
+        .filter_map(|line| line.strip_prefix('!'))
+        .map(|line| {
+            let mut rest = line.trim_start_matches('/');
+            while let Some(shorter) = rest.strip_prefix("**/") {
+                rest = shorter;
+            }
+            rest.to_lowercase()
+        })
+        .collect();
+    let is_released = |pattern: &str| {
+        let folder = pattern
+            .strip_prefix('/')
+            .and_then(|rest| rest.strip_suffix('/'));
+        let Some(folder) = folder.filter(|_| !REQUIRED_PACKWIZIGNORE_LINES.contains(&pattern))
+        else {
+            return false;
+        };
+        let folder = folder.to_lowercase();
+        released.iter().any(|line| {
+            line.strip_prefix(&folder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    };
     patterns
         .iter()
         .copied()
-        .filter(|pattern| !present.contains(pattern))
+        .filter(|pattern| !present.contains(pattern) && !is_released(pattern))
         .collect()
 }
 
@@ -901,6 +928,35 @@ desktop.ini
         ));
         let ignore = PackwizIgnore::for_pack(Some(&fix.text));
         assert!(ignore.is_excluded(".warden/estado.json"));
+    }
+
+    /// Acrescentada no fim, a regra da pasta anularia a liberação com `!` que a pessoa escreveu.
+    #[test]
+    fn a_regra_de_uma_pasta_liberada_com_exclamacao_nao_conta_como_faltando() {
+        let patterns = [
+            "/saves/",
+            "/logs/",
+            "/journeymap/data/",
+            "/.warden/",
+            "*.log",
+        ];
+        for released in [
+            "/saves/*\n!/saves/Exemplo/\n",
+            "!saves/Exemplo/**\n",
+            "!/saves\n",
+            "!**/Saves/Exemplo/\n",
+        ] {
+            assert_eq!(
+                missing_patterns(released, &patterns),
+                ["/logs/", "/journeymap/data/", "/.warden/", "*.log"],
+                "{released:?}"
+            );
+        }
+        // Uma negação que não cita a pasta não muda nada, e o bloco obrigatório volta sempre.
+        assert_eq!(
+            missing_patterns("!*/\n!*.log\n!/saves-antigos/\n!/.warden/\n", &patterns),
+            patterns
+        );
     }
 
     #[test]
