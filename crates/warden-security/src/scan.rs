@@ -18,7 +18,7 @@ use warden_jarmeta::index::sha256_hex;
 use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
 
 use crate::Error;
-use crate::archive::{Directory, Entry};
+use crate::archive::{Archive, Entry};
 use crate::budget::{Budget, Stop, Turn};
 use crate::inflate::{Inflater, Trouble};
 use crate::model::{Finding, IssueKind, JarHashes, JarReport, Reading, ScanIssue};
@@ -90,7 +90,7 @@ pub(crate) fn scan_in_turn(
     cancel: &CancellationToken,
     turn: Turn<'_>,
 ) -> Result<JarReport, Error> {
-    let directory = Directory::open(bytes).map_err(|detail| Error::InvalidArchive {
+    let archive = Archive::open(bytes).map_err(|detail| Error::InvalidArchive {
         detail: detail.to_owned(),
     })?;
     let hashes = JarHashes {
@@ -111,7 +111,7 @@ pub(crate) fn scan_in_turn(
         more_issues: 0,
     };
     scanner.file_hashes([&hashes.sha256, &hashes.sha1], None);
-    if scanner.archive(directory, None, 0) == Err(Stop::Cancelled) {
+    if scanner.archive(&archive, None, 0) == Err(Stop::Cancelled) {
         return Err(Error::Cancelled);
     }
     let mut findings = scanner.findings;
@@ -172,16 +172,19 @@ impl Scanner<'_> {
     /// Lê um jar. `Err`: nada mais deve ser lido.
     fn archive(
         &mut self,
-        directory: Directory<'_>,
+        archive: &Archive<'_>,
         jar: Option<&str>,
         depth: usize,
     ) -> Result<(), Stop> {
-        let result = self.paths(directory, jar);
+        if archive.is_ambiguous() {
+            self.issue(IssueKind::AmbiguousArchive, jar, None);
+        }
+        let result = self.paths(archive, jar);
         result.map_err(|stop| self.stop(stop, jar, None))?;
         let mut buffer = Vec::new();
-        for entry in directory.entries() {
+        for entry in archive.entries() {
             let held = self.budget.held();
-            self.entry(directory, &entry, jar, depth, &mut buffer)
+            self.entry(archive, &entry, jar, depth, &mut buffer)
                 .map_err(|stop| self.stop(stop, jar, Some(&entry.name())))?;
             if buffer.capacity() > KEPT_BUFFER {
                 buffer = Vec::new();
@@ -194,7 +197,7 @@ impl Scanner<'_> {
     /// Lê um arquivo do jar, se for classe ou jar.
     fn entry(
         &mut self,
-        directory: Directory<'_>,
+        archive: &Archive<'_>,
         entry: &Entry<'_>,
         jar: Option<&str>,
         depth: usize,
@@ -202,7 +205,7 @@ impl Scanner<'_> {
     ) -> Result<(), Stop> {
         self.budget.work(WORK_PER_ENTRY + entry.name.len())?;
         let name = entry.name();
-        let Some(data) = directory.data(entry) else {
+        let Some(data) = archive.data(entry) else {
             self.issue(IssueKind::UnreadableFile, jar, Some(&name));
             return Ok(());
         };
@@ -217,6 +220,9 @@ impl Scanner<'_> {
                 return Ok(());
             }
         };
+        if !data.marked {
+            self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+        }
         if kind == Kind::Resource {
             return Ok(());
         }
@@ -257,11 +263,11 @@ impl Scanner<'_> {
         let path = shortened(&path);
         let sha256 = sha256_hex(bytes);
         self.file_hashes([&sha256, &hash_bytes(HashFormat::Sha1, bytes)], Some(&path));
-        let Ok(directory) = Directory::open(bytes) else {
+        let Ok(archive) = Archive::open(bytes) else {
             self.issue(IssueKind::UnreadableJar, parent, Some(name));
             return Ok(());
         };
-        self.archive(directory, Some(&path), depth)
+        self.archive(&archive, Some(&path), depth)
     }
 
     fn class(&mut self, bytes: &[u8], file: &str, jar: Option<&str>) -> Result<(), Stop> {
@@ -292,9 +298,9 @@ impl Scanner<'_> {
     }
 
     /// Regras por caminho: valem para o jar inteiro, então a evidência é o primeiro arquivo.
-    fn paths(&mut self, directory: Directory<'_>, jar: Option<&str>) -> Result<(), Stop> {
+    fn paths(&mut self, archive: &Archive<'_>, jar: Option<&str>) -> Result<(), Stop> {
         let mut seen: HashMap<usize, HashMap<usize, String>> = HashMap::new();
-        for entry in directory.entries() {
+        for entry in archive.entries() {
             self.budget.work(entry.name.len())?;
             for (target, _) in self.list.paths.matches(entry.name, false) {
                 seen.entry(target.rule)

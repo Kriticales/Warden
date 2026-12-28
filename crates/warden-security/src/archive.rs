@@ -1,13 +1,15 @@
-//! O diretório de um jar, lido como o Java lê.
+//! Os arquivos de um jar, achados como os carregadores de mods os acham (ADR-0301).
 //!
 //! A crate `zip` acredita no que o fim do arquivo declara: onde o diretório começa e quantos
 //! arquivos tem. O Java ignora os dois: o diretório é o que vem logo antes do fim, e a contagem é
-//! refeita. Trocar 2 bytes bastava para um arquivo existir para o Java e não para nós (ADR-0301).
+//! refeita. Trocar 2 bytes bastava para um arquivo existir para o Java e não para nós. E "o Java" são
+//! vários leitores, que não escolhem sempre o mesmo fim: aqui vale a união do que eles veem.
 //!
 //! Também não se confere o que o Java não confere: CRC, tamanho declarado e a marca de cifrado
 //! (um jar com essa marca nem abre no Java).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 const LOCAL: &[u8] = b"PK\x03\x04";
 const CENTRAL: &[u8] = b"PK\x01\x02";
@@ -23,17 +25,28 @@ const LOCATOR_SIZE: usize = 20;
 const SEE_64: u64 = 0xFFFF_FFFF;
 const COUNT_SEE_64: u64 = 0xFFFF;
 
-/// O diretório central.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Directory<'a> {
+/// Além do maior comentário possível, o Java ainda olha um pedaço do bloco que leu.
+const LEFTOVER: usize = 128;
+
+/// Um jar aberto.
+#[derive(Debug)]
+pub(crate) struct Archive<'a> {
     bytes: &'a [u8],
+    /// Os diretórios que algum leitor usaria. Num jar comum, todos usam o mesmo.
+    directories: Vec<Directory<'a>>,
+}
+
+/// Um diretório central.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Directory<'a> {
+    at: u64,
     central: &'a [u8],
     /// Onde o zip começa: pode haver outra coisa antes dele.
     start: u64,
 }
 
 /// Um arquivo do jar.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a [u8],
     pub(crate) method: u16,
@@ -53,22 +66,70 @@ pub(crate) struct Data<'a> {
     pub(crate) bytes: &'a [u8],
     /// O jar acaba antes do fim declarado.
     pub(crate) truncated: bool,
+    /// O cabeçalho tem a marca de arquivo. Sem ela, só o `zipfs` antigo o abre.
+    pub(crate) marked: bool,
+}
+
+impl<'a> Archive<'a> {
+    /// `Err` com o motivo se nenhum leitor do Java o abriria.
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
+        let mut directories = Vec::new();
+        let mut refusal = "sem o fim do diretório do zip";
+        for end in End::all(bytes) {
+            match Directory::before(&end, bytes) {
+                Ok(directory) if directories.contains(&directory) => {}
+                Ok(directory) => directories.push(directory),
+                Err(why) => refusal = why,
+            }
+        }
+        if directories.is_empty() {
+            return Err(refusal);
+        }
+        Ok(Self { bytes, directories })
+    }
+
+    /// Os leitores não usariam o mesmo diretório.
+    pub(crate) fn is_ambiguous(&self) -> bool {
+        self.directories.len() > 1
+    }
+
+    /// Os arquivos de todos os diretórios, sem repetir os que estão em mais de um.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+        let mut seen = self.is_ambiguous().then(HashSet::new);
+        let directories = self.directories.clone();
+        directories
+            .into_iter()
+            .flat_map(|directory| directory.entries())
+            .filter(move |entry| seen.as_mut().is_none_or(|seen| seen.insert(*entry)))
+    }
+
+    /// O conteúdo guardado; `None` se o diretório aponta para fora do jar.
+    pub(crate) fn data(&self, entry: &Entry<'_>) -> Option<Data<'a>> {
+        let header = slice(self.bytes, entry.local, size(LOCAL_SIZE))?;
+        let names = u64::from(u16_at(header, 26)?) + u64::from(u16_at(header, 28)?);
+        let from = usize::try_from(entry.local + size(LOCAL_SIZE) + names).ok()?;
+        let rest = self.bytes.get(from..)?;
+        let wanted = usize::try_from(entry.compressed_size).unwrap_or(usize::MAX);
+        Some(Data {
+            bytes: rest.get(..wanted).unwrap_or(rest),
+            truncated: wanted > rest.len(),
+            marked: header.starts_with(LOCAL),
+        })
+    }
 }
 
 impl<'a> Directory<'a> {
-    /// `Err` com o motivo se o Java também não abriria.
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
-        let end = End::find(bytes).ok_or("sem o fim do diretório do zip")?;
-        let central = end
+    fn before(end: &End, bytes: &'a [u8]) -> Result<Self, &'static str> {
+        let at = end
             .at
             .checked_sub(end.size)
             .ok_or("tamanho do diretório inválido")?;
-        let start = central
+        let start = at
             .checked_sub(end.offset)
             .ok_or("posição do diretório inválida")?;
         let directory = Self {
-            bytes,
-            central: slice(bytes, central, end.size).ok_or("diretório fora do arquivo")?,
+            at,
+            central: slice(bytes, at, end.size).ok_or("diretório fora do arquivo")?,
             start,
         };
         let mut entries = directory.entries();
@@ -80,32 +141,16 @@ impl<'a> Directory<'a> {
         }
     }
 
-    pub(crate) fn entries(&self) -> Entries<'a> {
+    fn entries(&self) -> Entries<'a> {
         Entries {
             rest: self.central,
             start: self.start,
         }
     }
-
-    /// O conteúdo guardado; `None` se o cabeçalho do arquivo não está onde o diretório diz.
-    pub(crate) fn data(&self, entry: &Entry<'_>) -> Option<Data<'a>> {
-        let header = slice(self.bytes, entry.local, size(LOCAL_SIZE))?;
-        if !header.starts_with(LOCAL) {
-            return None;
-        }
-        let names = u64::from(u16_at(header, 26)?) + u64::from(u16_at(header, 28)?);
-        let from = usize::try_from(entry.local + size(LOCAL_SIZE) + names).ok()?;
-        let rest = self.bytes.get(from..)?;
-        let wanted = usize::try_from(entry.compressed_size).unwrap_or(usize::MAX);
-        Some(Data {
-            bytes: rest.get(..wanted).unwrap_or(rest),
-            truncated: wanted > rest.len(),
-        })
-    }
 }
 
-/// Os arquivos do diretório, inclusive os de nome repetido.
-pub(crate) struct Entries<'a> {
+/// Os arquivos de um diretório, inclusive os de nome repetido.
+struct Entries<'a> {
     rest: &'a [u8],
     start: u64,
 }
@@ -170,26 +215,45 @@ struct End {
 }
 
 impl End {
-    /// O último que o comentário leva exatamente até o fim do arquivo; ou, com lixo depois do zip,
-    /// o último que aponta para um diretório de verdade.
-    fn find(bytes: &[u8]) -> Option<Self> {
-        let last = bytes.len().checked_sub(END_SIZE)?;
-        let first = last.saturating_sub(usize::from(u16::MAX));
-        (first..=last).rev().find_map(|at| {
-            let end = bytes.get(at..)?;
-            if !end.starts_with(END) {
-                return None;
-            }
-            let found = Self {
-                at: size(at),
-                size: u32_at(end, 12)?.into(),
-                offset: u32_at(end, 16)?.into(),
-                count: u16_at(end, 10)?.into(),
+    /// Os registros que algum leitor do Java usaria.
+    fn all(bytes: &[u8]) -> Vec<Self> {
+        let Some(last) = bytes.len().checked_sub(END_SIZE) else {
+            return Vec::new();
+        };
+        let first = last.saturating_sub(usize::from(u16::MAX) + LEFTOVER);
+        let mut found: Vec<Self> = Vec::new();
+        for at in (first..=last).rev() {
+            let Some((end, exact)) = Self::at(bytes, at) else {
+                continue;
             };
-            let comment = usize::from(u16_at(end, 20)?);
-            (END_SIZE + comment == end.len() || found.leads_to_directory(bytes))
-                .then(|| found.widen(bytes))
-        })
+            // O `ZipFile` fica com o primeiro que serve; o `zipfs`, com o primeiro exato.
+            if exact || (found.is_empty() && end.leads_to_directory(bytes)) {
+                found.push(end);
+            }
+            if exact {
+                break;
+            }
+        }
+        found
+            .into_iter()
+            .flat_map(|end| end.widened(bytes))
+            .collect()
+    }
+
+    /// O registro que está em `at`, e se o comentário dele acaba no fim do arquivo.
+    fn at(bytes: &[u8], at: usize) -> Option<(Self, bool)> {
+        let end = bytes.get(at..)?;
+        if !end.starts_with(END) {
+            return None;
+        }
+        let comment = usize::from(u16_at(end, 20)?);
+        let found = Self {
+            at: size(at),
+            size: u32_at(end, 12)?.into(),
+            offset: u32_at(end, 16)?.into(),
+            count: u16_at(end, 10)?.into(),
+        };
+        Some((found, END_SIZE + comment == end.len()))
     }
 
     fn leads_to_directory(&self, bytes: &[u8]) -> bool {
@@ -202,21 +266,24 @@ impl End {
         starts(central, CENTRAL) && starts(start, LOCAL)
     }
 
-    /// O registro de 64 bits, se houver um que não contradiga este. O Java ignora o que contradiz: ele
-    /// poderia apontar para outro diretório.
-    fn widen(self, bytes: &[u8]) -> Self {
-        self.wide(bytes).unwrap_or(self)
+    /// Este registro, ou o de 64 bits, se houver um que não contradiga este. O Java ignora o que
+    /// contradiz: ele poderia apontar para outro diretório.
+    fn widened(self, bytes: &[u8]) -> Vec<Self> {
+        match self.wide(bytes) {
+            Some((wide, true)) => vec![wide],
+            // O `ZipFile` do Java 8 não confere as marcas; os outros leitores, sim.
+            Some((wide, false)) => vec![self, wide],
+            None => vec![self],
+        }
     }
 
-    fn wide(&self, bytes: &[u8]) -> Option<Self> {
+    /// O registro de 64 bits, e se ele e o localizador têm as marcas.
+    fn wide(&self, bytes: &[u8]) -> Option<(Self, bool)> {
         let locator = slice(
             bytes,
             self.at.checked_sub(size(LOCATOR_SIZE))?,
             size(LOCATOR_SIZE),
         )?;
-        if !locator.starts_with(END_64_LOCATOR) {
-            return None;
-        }
         let at = u64_at(locator, 8)?;
         let end = slice(bytes, at, 56)?;
         let wide = Self {
@@ -226,11 +293,11 @@ impl End {
             count: u64_at(end, 32)?,
         };
         let agrees = |narrow: u64, see_64: u64, wide: u64| narrow == see_64 || narrow == wide;
-        (end.starts_with(END_64)
-            && agrees(self.size, SEE_64, wide.size)
+        let marked = locator.starts_with(END_64_LOCATOR) && end.starts_with(END_64);
+        (agrees(self.size, SEE_64, wide.size)
             && agrees(self.offset, SEE_64, wide.offset)
             && agrees(self.count, COUNT_SEE_64, wide.count))
-        .then_some(wide)
+        .then_some((wide, marked))
     }
 }
 

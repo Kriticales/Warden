@@ -223,3 +223,24 @@ pub fn decoy_directory_64(real: &[u8], decoy: &[u8]) -> Vec<u8> {
     out.extend(tail);
     out
 }
+
+/// Dois zips num arquivo só, com dois fins: o `zipfs` do Java só aceita o do primeiro, cujo
+/// comentário acaba no fim do arquivo, e o `ZipFile` usa o do segundo, o último que aponta para um
+/// diretório.
+pub fn two_ends(zipfs_reads: &[u8], zip_file_reads: &[u8]) -> Vec<u8> {
+    let mut out = zipfs_reads.to_vec();
+    let comment = u16::try_from(zip_file_reads.len() + 1).expect("comentário curto");
+    let at = end_of(zipfs_reads) + 20;
+    out[at..at + 2].copy_from_slice(&comment.to_le_bytes());
+    out.extend(zip_file_reads);
+    out.push(b'x');
+    out
+}
+
+/// Apaga a marca do cabeçalho de um arquivo. O `zipfs` do Java não a conferia até a versão 21.
+pub fn unmarked(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    let local = u32_at(&zip, at + 42);
+    zip[local] = b'x';
+    zip
+}

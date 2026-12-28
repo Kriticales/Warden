@@ -76,6 +76,9 @@ pub enum IssueKind {
     UnreadableFile,
     /// Jar embutido ilegível.
     UnreadableJar,
+    /// Os carregadores de mods leriam coisas diferentes neste jar. Tudo o que algum deles veria foi
+    /// conferido, mas um jar comum não é assim.
+    AmbiguousArchive,
     /// Jar embutido fundo demais: não foi aberto.
     TooDeep,
     /// A leitura parou no limite de tamanho descompactado.

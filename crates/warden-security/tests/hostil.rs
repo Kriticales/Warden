@@ -11,7 +11,7 @@ use common::{
     MOD_CLASS, clean_class, issues, jar, mod_jar, nested, rule_ids, scan, scan_with, stage0_class,
     zipgen,
 };
-use warden_security::{IssueKind, ScanLimits};
+use warden_security::{IssueKind, Origin, Outcome, ScanLimits};
 
 const CLASS_FILE: &str = "com/exemplo/Mod.class";
 const SEQUENCE: &str = "fractureiser-estagio0-sequencia";
@@ -298,4 +298,41 @@ fn jar_e_classe_com_nome_de_recurso_sao_lidos() {
     for name in ["assets/x.png", "x.ogg"] {
         assert!(rule_ids(&scan(&jar(&[(name, &class)]))).contains(&SEQUENCE));
     }
+}
+
+/// O jar mostra uma coisa a um leitor e outra a outro: o Warden vê as duas e avisa.
+#[track_caller]
+fn sees_address_and_warns(jar: &[u8], warnings: &[(IssueKind, &str)]) {
+    let report = scan(jar);
+    assert!(rule_ids(&report).contains(&ADDRESS), "{report:?}");
+    let expected: Vec<_> = warnings
+        .iter()
+        .map(|(kind, file)| (*kind, (*file).to_owned()))
+        .collect();
+    assert_eq!(issues(&report), expected);
+}
+
+// Segunda revisão, achado 1: o `ZipFile` e o `zipfs` escolhem fins diferentes.
+#[test]
+fn jar_com_dois_diretorios_e_lido_pelos_dois() {
+    let hidden = mod_jar(&address_class().build());
+    let clean = mod_jar(&clean_class());
+    let ambiguous = [(IssueKind::AmbiguousArchive, "")];
+    for jar in [
+        zipgen::two_ends(&hidden, &clean),
+        zipgen::two_ends(&clean, &hidden),
+    ] {
+        sees_address_and_warns(&jar, &ambiguous);
+        sees_address_and_warns(&nested(&jar), &ambiguous);
+    }
+    // Sem nada da lista, também não é um jar limpo.
+    let report = scan(&zipgen::two_ends(&clean, &clean));
+    assert_eq!(report.outcome(Origin::Official), Outcome::NotFullyRead);
+}
+
+/// O `zipfs` do Java 21 abre este arquivo, e o `ZipFile`, não.
+#[test]
+fn arquivo_sem_a_marca_e_lido_e_avisado() {
+    let jar = zipgen::unmarked(mod_jar(&address_class().build()), CLASS_FILE);
+    sees_address_and_warns(&jar, &[(IssueKind::UnreadableFile, CLASS_FILE)]);
 }

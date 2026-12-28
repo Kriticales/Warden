@@ -9,17 +9,42 @@ A revisão da W-01 montou jars que o Java 21 roda normalmente e em que a leitura
 - **Líamos de um jeito, e o Java, de outro.** A crate `zip` para no CRC errado e acredita na posição e na quantidade de arquivos que o fim do zip declara. O `cafebabe` recusa a classe inteira por um atributo que a JVM ignora. Cada diferença dessas é um esconderijo, e várias custam 1 ou 2 bytes trocados.
 - **O custo dependia do que o jar declarava, não do tamanho dele.** Recursão sem limite, milhares de constantes apontando para o mesmo texto, arquivos sobrepostos no zip e leituras que falhavam sem descontar de limite nenhum.
 
+A segunda revisão mostrou que "o Java" são vários leitores: cada carregador abre o zip por um caminho, e um jar pode mostrar uma coisa a um e outra a outro.
+
+### Quem lê o jar, e como acha os arquivos
+
+Há três jeitos de achar um arquivo num zip, e todos os carregadores que o Warden suporta usam um deles ou mais. Conferido no código de cada um em 28/12/2026:
+
+| Carregador | Jar do mod | Jar embutido |
+|---|---|---|
+| Forge 1.7.10 a 1.12.2 (`JarDiscoverer`, `CoreModManager`; LaunchWrapper 1.12, `LaunchClassLoader`) | `JarFile` | só o 1.12 (`LibraryManager`, `ContainedDeps`): o manifesto **em sequência**, e o jar vai para o disco e abre como `JarFile` |
+| Forge 1.13 a 1.16.5 (`AbstractJarFileLocator`) | `zipfs` (Java 8) e `JarFile` | não tem |
+| Forge 1.17 em diante (`securejarhandler` 1.0 e 2.1, depois `SecureModules`) e NeoForge até o FML 10 (`securejarhandler` 3.0, `JarContentsImpl`) | `zipfs`; o manifesto e as assinaturas, **em sequência** (`JarInputStream`) | `zipfs` sobre o arquivo embutido (`JarInJarDependencyLocator`, JarJar), com o caminho que o `metadata.json` der, de qualquer nome |
+| NeoForge a partir do FML 13 (`JarFileContents`) | `JarFile` | tirado para uma pasta, e `JarFile` |
+| Fabric Loader até o 0.11 (`ModResolver`) | `zipfs` | copiado para a memória, e `zipfs` |
+| Fabric Loader 0.12 em diante (`ModDiscoverer`, `ModCandidateImpl`; conferido no 0.16.10) | `ZipFile`, e `zipfs` para os recursos | **em sequência** (`ZipInputStream`), inclusive o embutido do embutido; depois vai para o disco e abre como o de cima |
+
+| Jeito de ler | Como acha os arquivos | Fonte (OpenJDK 8, 17, 21 e 25) |
+|---|---|---|
+| `ZipFile` e `JarFile` (também o `java -cp`) | do fim para o começo, o primeiro registro de fim cujo comentário acaba no fim do arquivo **ou** que aponta para um diretório; o diretório é o que vem logo antes dele | `java/util/zip/ZipFile.java`; no 8, `zip_util.c`, que não confere a marca do registro de 64 bits |
+| `zipfs` | igual, mas **só** aceita o comentário exato; até o 21, não confere a marca do cabeçalho de cada arquivo | `jdk/nio/zipfs/ZipFileSystem.java`; no 8, `com/sun/nio/zipfs` |
+| em sequência (`ZipInputStream` e `JarInputStream`) | do byte zero, um cabeçalho local atrás do outro, com o nome, o método e o tamanho que **eles** dizem; não olha o diretório | `java/util/zip/ZipInputStream.java` |
+
 ## Decisão
 
 **Leitores próprios, só do que interessa.** Todos andam em linha reta, sem recursão e sem reservar memória pelo tamanho declarado:
 
 | Parte | O que faz | Por que não a biblioteca |
 |---|---|---|
-| diretório do zip | acha o fim e o diretório como o `java.util.zip` e o `zipfs`: o diretório é o que vem logo antes do fim, e todos os registros dele contam, até os de nome repetido | a `zip` usa a posição e a contagem declaradas |
+| diretório do zip | acha o fim e o diretório como cada leitor acima, e lê todos os que algum deles usaria: o diretório é o que vem logo antes do fim, e todos os registros dele contam, até os de nome repetido | a `zip` usa a posição e a contagem declaradas |
 | descompactação | `flate2` direto, sem conferir CRC, tamanho declarado nem marca de cifrado; o que saiu antes de um defeito também é lido | a `zip` permite ignorar o CRC, mas não o tamanho declarado |
 | instruções | tamanho de cada instrução e as poucas que a lista usa; só o atributo `Code` dos métodos, e até 65.535 bytes, como na JVM | o `cafebabe` desce por recursão, guarda uma estrutura por instrução e recusa a classe por qualquer atributo inválido |
 
 A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no raio-x de mixins, que precisa das anotações.
+
+**Tudo o que qualquer um desses leitores consegue ver, o Warden olha; onde eles discordam, a leitura é no mínimo "não deu para ler tudo"** (`ambiguousArchive`). Ler a união é o que dá para mostrar de útil, e avisar é preciso porque um jar comum não discorda: só um montado para isso.
+
+- **Dois diretórios.** Se o `ZipFile` e o `zipfs` escolhem registros de fim diferentes, os dois diretórios são lidos.
 
 **O conteúdo decide o que um arquivo é.** O começo de todos é olhado, inclusive o de imagens e JSON. O nome vale só quando o conteúdo não diz nada.
 
