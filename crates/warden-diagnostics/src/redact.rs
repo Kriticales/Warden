@@ -526,16 +526,17 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
 static SECRET_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
         r"(?P<any>\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
-        // Começos que não aparecem em palavras comuns: valem até com letra ou número colados.
-        r"|gh[pousr]_[A-Za-z0-9]{20,}",
+        // Um começo que o acaso não produz: vale até com letra ou número colados.
         r"|github_pat_[A-Za-z0-9_]{20,}",
-        r"|AIza[0-9A-Za-z_\-]{20,}",
         // Webhook do Discord: quem tem o link publica no canal.
         r"|(?i:(?:https?:)?(?:\\?/){0,2}(?:(?:canary|ptb)\.)?discord(?:app)?\.com\\?/api",
         r"(?:\\?/v\d+)?\\?/webhooks\\?/\d+\\?/[a-z0-9_\-]+)",
-        // Os outros pedem começo de palavra, senão `task-…` seria uma chave `sk-…`. O `_` conta
-        // como letra para o `\b`, por isso vem à parte.
-        r")|(?:\b|_)(?P<word>sk-[A-Za-z0-9_\-]{20,}",
+        // Os outros pedem começo de palavra: senão `task-…` seria uma chave `sk-…`, e um texto
+        // longo em base64 traz `AIza…` ou `ghp_…` por acaso (ADR-0348). O `_` conta como letra
+        // para o `\b`, por isso vem à parte.
+        r")|(?:\b|_)(?P<word>gh[pousr]_[A-Za-z0-9]{20,}",
+        r"|AIza[0-9A-Za-z_\-]{20,}",
+        r"|sk-[A-Za-z0-9_\-]{20,}",
         r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,})",
     ))
 });
@@ -2237,13 +2238,13 @@ mod tests {
         let run = |length: usize| "a1B2c3D4".chars().cycle().take(length).collect::<String>();
         let key = |prefix: &[&str], body: String| format!("{}{body}", prefix.concat());
         let any = [
-            key(&["gh", "p_"], run(36)),
-            key(&["gh", "o_"], run(36)),
             key(&["github", "_pat_"], format!("{}_{}", run(22), run(59))),
             key(&["$2", "a$10$"], run(53)),
-            key(&["AI", "za"], format!("{}_{}", run(8), run(26))),
         ];
         let word = [
+            key(&["gh", "p_"], run(36)),
+            key(&["gh", "o_"], run(36)),
+            key(&["AI", "za"], format!("{}_{}", run(8), run(26))),
             key(&["s", "k-"], run(48)),
             key(&["s", "k-proj-"], format!("{}_{}", run(24), run(24))),
             key(&["s", "k-ant-api03-"], format!("{}_{}", run(40), run(40))),
@@ -2257,13 +2258,18 @@ mod tests {
                 );
             }
         }
-        // Letra colada: os do GitHub, do Google e da CurseForge somem; `sk-` e JWT não, senão
-        // palavras comuns sumiriam junto.
+        // Letra colada: só o `github_pat_` e o da CurseForge somem, que o acaso não produz.
         for secret in &any {
             assert_eq!(
                 clean(&format!("chave{secret}"), &profile()),
                 "chave<segredo>"
             );
+        }
+        // Em base64 esses começos aparecem por acaso: o texto fica inteiro.
+        let texture = "aB3dE5gH7jK9".repeat(200);
+        for secret in &word[..3] {
+            let blob = format!("{texture}{secret}{texture}");
+            assert_eq!(clean(&blob, &profile()), blob);
         }
         let common = concat!(
             "task-force-reforged-unofficial-1.20.1-forge-2.4.0.jar ",

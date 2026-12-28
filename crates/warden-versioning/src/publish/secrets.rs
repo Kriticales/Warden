@@ -15,7 +15,7 @@
 //! - pelo nome, `kubejs/config/web_server.json` (guarda o token do servidor web do KubeJS).
 //!
 //! Um `_` colado antes não esconde nenhuma das formas; letra ou número colado antes também não
-//! esconde os tokens do GitHub e a chave do Google.
+//! esconde o `github_pat_` e a chave da CurseForge.
 //!
 //! As notas são publicadas como Markdown, e nelas vale também o que o leitor vê: a cópia sem a
 //! marcação que parte uma chave (`\_`, `&#95;`, `*`, caracteres invisíveis). Os arquivos do pack
@@ -59,13 +59,14 @@ fn fixed(pattern: &str) -> Regex {
 static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
     fixed(concat!(
         r"(?:\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
-        // Começos que não aparecem em palavras comuns: valem até com letra ou número colados.
-        r"|gh[pousr]_[A-Za-z0-9]{20,}",
+        // Um começo que o acaso não produz: vale até com letra ou número colados.
         r"|github_pat_[A-Za-z0-9_]{20,}",
+        // Os outros pedem começo de palavra: senão `task-…` seria uma chave `sk-…`, e um texto
+        // longo em base64 traz `AIza…` ou `ghp_…` por acaso (ADR-0348). O `_` conta como letra
+        // para o `\b`, por isso vem à parte: sem ele, um itálico `_sk-…_` passaria.
+        r"|(?:\b|_)(?:gh[pousr]_[A-Za-z0-9]{20,}",
         r"|AIza[0-9A-Za-z_\-]{20,}",
-        // Os outros pedem começo de palavra, senão `task-…` seria uma chave `sk-…`. O `_` conta
-        // como letra para o `\b`, por isso vem à parte: sem ele, um itálico `_sk-…_` passaria.
-        r"|(?:\b|_)(?:sk-[A-Za-z0-9_\-]{20,}",
+        r"|sk-[A-Za-z0-9_\-]{20,}",
         r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
         // Webhook do Discord: quem tem o link posta no canal. `\\?/`: há JSON com a barra escapada.
         r"|(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
@@ -463,12 +464,25 @@ mod tests {
     }
 
     #[test]
-    fn letra_ou_numero_colados_nao_escondem_os_tokens_do_github_e_do_google() {
+    fn letra_ou_numero_colados_so_valem_onde_o_acaso_nao_produz_o_comeco() {
         for (name, key) in fake_keys() {
-            let glued = !matches!(name, "openai" | "openai_proj" | "anthropic");
+            let glued = matches!(name, "github_pat" | "curseforge");
             for text in [format!("chave{key}"), format!("%3D{key}")] {
-                // A da CurseForge e as do GitHub e do Google; as `sk-` pegariam `task-…`.
                 assert_eq!(file_lines(&text) == [1], glued, "{name}");
+            }
+        }
+    }
+
+    /// Em base64 os começos das chaves aparecem por acaso, no meio de letras e números: barrar
+    /// por isso deixaria a pessoa sem saber o que apagar.
+    #[test]
+    fn texto_longo_em_base64_com_o_comeco_de_uma_chave_no_meio_nao_e_acusado() {
+        let texture = "aB3dE5gH7jK9".repeat(200);
+        for (name, key) in fake_keys() {
+            if matches!(name, "ghp" | "gho" | "google") {
+                let text = format!("Value:\"{texture}{key}{texture}\"");
+                assert_eq!(file_lines(&text), Vec::<u32>::new(), "{name}");
+                assert_eq!(scan_player_notes(&text, &[]), None, "{name}");
             }
         }
     }
