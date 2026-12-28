@@ -673,8 +673,15 @@ fn case_temp_name(counter: u64, original: &str) -> String {
 #[must_use]
 pub fn name_before_case_rename(name: &str) -> Option<&str> {
     let rest = name.strip_prefix(CASE_PREFIX)?.strip_suffix(TEMP_SUFFIX)?;
-    let (_, original) = rest.split_once('.')?;
-    (!original.is_empty()).then_some(original)
+    let (id, original) = rest.split_once('.')?;
+    let (process, counter) = id.split_once('-')?;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    // Um nome vindo de fora não pode criar um `.git` dentro do pack. O Windows ignora ponto e
+    // espaço no fim do nome.
+    let git = original
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git");
+    (number(process) && number(counter) && !original.is_empty() && !git).then_some(original)
 }
 
 /// As pastas do pack que uma troca de caixa interrompida deixou com o nome provisório e cujo nome
@@ -743,6 +750,32 @@ mod tests {
         }
         for other in ["config", ".warden-restore-1-0.warden-tmp"] {
             assert_eq!(name_before_case_rename(other), None);
+        }
+    }
+
+    /// Um pack vindo de fora pode trazer a pasta já com um nome nesse formato: ela não pode
+    /// virar um `.git` numa subpasta.
+    #[test]
+    fn um_nome_provisorio_forjado_nao_vira_uma_pasta_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let forged = dir.path().join("sub/.warden-case-1-0..git.warden-tmp");
+        fs::create_dir_all(&forged).unwrap();
+
+        assert!(!finish_interrupted_case_renames(dir.path()));
+
+        assert!(forged.is_dir());
+        assert!(!dir.path().join("sub/.git").exists());
+        // O Windows ignora ponto e espaço no fim do nome; e antes do nome antigo vêm o
+        // processo e o contador, os dois números.
+        for name in [
+            ".warden-case-1-0..GIT.warden-tmp",
+            ".warden-case-1-0..git..warden-tmp",
+            ".warden-case-1-0..git .warden-tmp",
+            ".warden-case-a-0.config.warden-tmp",
+            ".warden-case-1-.config.warden-tmp",
+            ".warden-case-1.config.warden-tmp",
+        ] {
+            assert_eq!(name_before_case_rename(name), None, "{name}");
         }
     }
 
