@@ -407,3 +407,89 @@ async fn exporta_pack_com_no_internal_hashes() {
     assert_eq!(entries.len(), 1);
     assert!(entries.iter().all(|entry| !entry.hash.is_empty()));
 }
+
+/// Quantos arquivos a cópia de staging já tem em `config/` (0 sem cópia).
+fn staged_configs(staging: &Path) -> usize {
+    let Ok(stages) = fs::read_dir(staging) else {
+        return 0;
+    };
+    stages
+        .flatten()
+        .filter_map(|stage| fs::read_dir(stage.path().join("config")).ok())
+        .map(std::iter::Iterator::count)
+        .sum()
+}
+
+/// pb-76: as etapas de disco não ocupam as threads do Tokio. Com uma thread só, outra tarefa
+/// continua andando enquanto a cópia é montada, e o cancelamento dela chega no meio. Nada é
+/// escrito depois que a exportação volta.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn exportar_nao_prende_as_threads_do_tokio() {
+    const FILES: usize = 3000;
+    let Some(binary) = sidecar() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    fs::create_dir_all(pack.join("config")).unwrap();
+    for i in 0..FILES {
+        fs::write(pack.join(format!("config/{i}.txt")), format!("ajuste {i}")).unwrap();
+    }
+    fs::write(
+        pack.join("pack.toml"),
+        PackManifest::new("Teste", "1.21.1").to_toml_string(),
+    )
+    .unwrap();
+    fs::write(pack.join("index.toml"), "hash-format = \"sha256\"\n").unwrap();
+    let cli = Packwiz::new(
+        binary,
+        temp.path().join("cache"),
+        temp.path().join("packwiz.toml"),
+    );
+    let cancel = CancellationToken::new();
+    cli.refresh(&pack, false, RunContext::new(&cancel))
+        .await
+        .unwrap();
+
+    let staging = temp.path().join("staging");
+    let out = temp.path().join("saida");
+    // Cancela assim que vir a cópia pela metade: só dá se rodar ao lado da exportação.
+    let watcher = tokio::spawn({
+        let (cancel, staging) = (cancel.clone(), staging.clone());
+        async move {
+            loop {
+                let copied = staged_configs(&staging);
+                if copied > 0 && copied < FILES {
+                    cancel.cancel();
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        }
+    });
+    let exporting = tokio::spawn({
+        let (pack, staging, out, cancel) =
+            (pack.clone(), staging.clone(), out.clone(), cancel.clone());
+        async move {
+            export(
+                &pack,
+                &ExportSource::Current,
+                ExportFormat::Folder,
+                &out,
+                &staging,
+                &cli,
+                &cancel,
+            )
+            .await
+        }
+    });
+    let result = exporting.await.unwrap();
+
+    assert!(
+        watcher.is_finished(),
+        "nada andou enquanto a cópia era montada"
+    );
+    assert!(result.is_err(), "o cancelamento não chegou a tempo");
+    assert!(!out.exists());
+    assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+}

@@ -863,3 +863,134 @@ fn voltar_entre_versoes_que_so_mudam_a_caixa_do_nome() {
     assert_eq!(pack.hashes(), version_2);
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
+
+/// pa-30: a 1.0.0 é de antes da regra `/saves/`. Depois de voltar para ela, os mundos aparecem
+/// sem regra que os cubra, mas não entram nas alterações nem na próxima versão salva.
+#[test]
+fn salvar_depois_de_voltar_nao_leva_os_mundos() {
+    let (pack, repo) = TestPack::versioned();
+    let old_rules = gitignore_without(&["/saves/", "/screenshots/", "/logs/", "/crash-reports/"]);
+    pack.write(".gitignore", &old_rules);
+    pack.write("config/a.toml", b"a = 1\n");
+    save(&repo, "1.0.0", 1);
+    pack.write(".gitignore", gitignore_template().as_bytes());
+    pack.write("config/a.toml", b"a = 2\n");
+    save(&repo, "1.1.0", 2);
+    let game_data = [
+        ("saves/Mundo/level.dat", "mundo do dono"),
+        ("screenshots/2026-10-01.png", "captura do dono"),
+        ("logs/latest.txt", "registro do jogo"),
+        ("crash-reports/erro.txt", "relatorio do jogo"),
+    ];
+    for (path, content) in game_data {
+        pack.write(path, content.as_bytes());
+    }
+
+    restore(&repo, "1.0.0", 3).unwrap();
+    let pending: Vec<String> = repo
+        .unsaved_changes()
+        .unwrap()
+        .into_iter()
+        .map(|change| change.path)
+        .collect();
+    assert_eq!(pending, [".gitignore", "config/a.toml"]);
+    save(&repo, "1.2.0", 4);
+
+    let saved = repo
+        .files_at(&Snapshot::Version("1.2.0".to_owned()))
+        .unwrap();
+    let odb_repo = raw(&pack);
+    let odb = odb_repo.odb().unwrap();
+    for (path, content) in game_data {
+        assert!(!saved.contains(&path.to_owned()), "{saved:?}");
+        let blob = git2::Oid::hash_object(git2::ObjectType::Blob, content.as_bytes()).unwrap();
+        assert!(!odb.exists(blob), "{path} foi copiado para dentro do .git");
+        assert_eq!(pack.read(path), content.as_bytes());
+    }
+    assert!(repo.unsaved_changes().unwrap().is_empty());
+}
+
+/// Duas versões em que só a caixa do nome de duas pastas mudou (`Config/mod` e `config/Mod`),
+/// com o repositório como o git o deixa no Windows e um arquivo ignorado dentro delas.
+fn pack_with_renamed_folder() -> (TestPack, PackRepo) {
+    let (pack, _) = TestPack::versioned();
+    raw(&pack)
+        .config()
+        .unwrap()
+        .set_bool("core.ignorecase", true)
+        .unwrap();
+    let repo = PackRepo::open(&pack.root).unwrap();
+    pack.write("Config/mod/a.toml", b"a = 1\n");
+    pack.write("Config/b.toml", b"b = 1\n");
+    save(&repo, "1.0.0", 1);
+    // No Windows, trocar só a caixa de uma pasta é um renome; no Linux também.
+    fs::rename(pack.path("Config/mod"), pack.path("Config/Mod")).unwrap();
+    fs::rename(pack.path("Config"), pack.path("config")).unwrap();
+    save(&repo, "1.1.0", 2);
+    pack.write("config/Mod/notas.bak", b"minhas notas");
+    (pack, repo)
+}
+
+/// pb-63: voltar a uma versão em que só mudou a caixa do nome de uma pasta muda o nome no disco.
+/// O que o `.gitignore` exclui vai junto, porque é a mesma pasta.
+#[test]
+fn voltar_troca_a_caixa_do_nome_de_pastas() {
+    let (pack, repo) = pack_with_renamed_folder();
+    let before = full_state(&pack, &repo);
+
+    let report = restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+    assert_eq!(pack.read("Config/mod/a.toml"), b"a = 1\n");
+    assert_eq!(pack.read("Config/b.toml"), b"b = 1\n");
+    assert_eq!(pack.read("Config/mod/notas.bak"), b"minhas notas");
+    recover(&repo, &report.safety_point.name, 4);
+    assert_eq!(pack.dirs(), before.1);
+    assert_eq!(pack.hashes(), before.0);
+}
+
+/// pb-63: o Warden encerrado entre as duas renomeações deixa a pasta com o nome provisório, que o
+/// git ignora. Voltar de versão devolve o nome antes de tudo, com o que o `.gitignore` exclui
+/// dentro.
+#[test]
+fn voltar_devolve_o_nome_da_pasta_que_ficou_com_o_provisorio() {
+    let (pack, repo) = pack_with_renamed_folder();
+    // Como fica o disco se o Warden morre no meio da troca de `config` para `Config`.
+    let leftover = ".warden-case-999999-0.config.warden-tmp";
+    fs::rename(pack.path("config"), pack.path(leftover)).unwrap();
+
+    restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+    assert_eq!(pack.read("Config/mod/notas.bak"), b"minhas notas");
+}
+
+/// pb-63: se algo falha no meio, os nomes das pastas voltam a ser os de antes.
+#[test]
+fn falha_na_troca_de_caixa_de_uma_pasta_desfaz_tudo() {
+    let (probe_pack, probe_repo) = pack_with_renamed_folder();
+    let case_probe = fault::arm_after("versioning.restore.case", usize::MAX);
+    let apply_probe = fault::arm_after("versioning.restore.apply", usize::MAX);
+    restore(&probe_repo, "1.0.0", 3).unwrap();
+    let case_steps = fault::hits("versioning.restore.case");
+    let apply_steps = fault::hits("versioning.restore.apply");
+    drop((case_probe, apply_probe, probe_pack));
+    // Duas pastas, cada uma em dois passos.
+    assert_eq!(case_steps, 4);
+
+    let (pack, repo) = pack_with_renamed_folder();
+    let before = full_state(&pack, &repo);
+    for (point, steps) in [
+        ("versioning.restore.case", case_steps),
+        ("versioning.restore.apply", apply_steps),
+    ] {
+        for step in 0..steps {
+            let _guard = fault::arm_after(point, step);
+            let error = restore(&repo, "1.0.0", 3).unwrap_err();
+            assert!(matches!(error, Error::Core(_)), "{point} {step}: {error}");
+            assert_eq!(full_state(&pack, &repo), before, "{point} {step}");
+        }
+    }
+    restore(&repo, "1.0.0", 4).unwrap();
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+}

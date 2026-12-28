@@ -14,8 +14,9 @@
 //! 5. **Aplicação:** primeiro as remoções, depois as gravações, só com renomeações: o arquivo
 //!    atual vai para a pasta de preparação (reserva) e o novo toma o lugar dele. Pastas que
 //!    faltam são criadas e pastas vazias no lugar de um arquivo, removidas, cada uma como um
-//!    passo. Um arquivo aberto pelo jogo ou pelo antivírus faz a renomeação falhar
-//!    ([`Error::FileInUse`]).
+//!    passo. Onde o disco não diferencia a caixa (Windows), a pasta que o destino escreve com
+//!    outra caixa é renomeada em dois passos: criar o nome novo não o mudaria. Um arquivo aberto
+//!    pelo jogo ou pelo antivírus faz a renomeação falhar ([`Error::FileInUse`]).
 //! 6. **Desfazer:** em qualquer falha, os passos já feitos são revertidos de trás para frente,
 //!    renomeando as reservas de volta (bytes idênticos aos de antes). Se uma reserva não puder
 //!    voltar, o arquivo é regravado a partir do ponto de segurança. Só se isso também falhar a
@@ -40,6 +41,9 @@ use crate::moment::Moment;
 use crate::repo::{Identity, PackRepo};
 use crate::safety::{SafetyPoint, SafetyReason};
 use crate::worktree::TreeFile;
+
+/// Começo do nome provisório de uma pasta cujo nome está trocando de caixa.
+const CASE_PREFIX: &str = ".warden-case-";
 
 /// Começo do nome da pasta de preparação, na raiz do pack; termina em [`TEMP_SUFFIX`].
 pub(crate) const STAGING_PREFIX: &str = ".warden-restore-";
@@ -100,6 +104,8 @@ enum Applied {
     CreatedDir(PathBuf),
     /// Pasta vazia removida para dar lugar a um arquivo.
     RemovedDir(PathBuf),
+    /// Pasta renomeada (um dos dois passos da troca de caixa do nome).
+    RenamedDir { from: PathBuf, to: PathBuf },
 }
 
 impl PackRepo {
@@ -117,6 +123,9 @@ impl PackRepo {
         when: Moment,
     ) -> Result<RestoreReport> {
         self.check_writable()?;
+        // Antes de olhar a pasta: a sobra de uma volta interrompida é ignorada pelo git, e o que
+        // está nela ficaria fora do ponto de segurança.
+        finish_interrupted_case_renames(&self.root);
         let (target_commit, reason) = match target {
             RestoreTarget::Version(version) => (
                 self.version_commit(version)?,
@@ -152,6 +161,9 @@ impl PackRepo {
         let mut transaction = Transaction {
             repo: self,
             snapshot: &current,
+            wanted: &wanted,
+            ignore_case: self.ignore_case()?,
+            checked_dirs: BTreeSet::new(),
             staging: None,
             staged: Vec::new(),
             applied: Vec::new(),
@@ -257,6 +269,12 @@ struct Transaction<'a> {
     repo: &'a PackRepo,
     /// Arquivos da pasta antes da restauração (árvore do ponto de segurança).
     snapshot: &'a BTreeMap<String, TreeFile>,
+    /// Arquivos do destino.
+    wanted: &'a BTreeMap<String, TreeFile>,
+    /// Se o git compara os nomes sem olhar a caixa (`core.ignorecase`).
+    ignore_case: bool,
+    /// Pastas do destino cuja caixa já foi conferida.
+    checked_dirs: BTreeSet<String>,
     /// Pasta de preparação, depois de criada.
     staging: Option<PathBuf>,
     /// Conteúdos novos preparados, na ordem das gravações.
@@ -317,6 +335,7 @@ impl Transaction<'_> {
                     let temp = staged.next().ok_or_else(|| {
                         Error::Internal("conteúdo preparado da restauração faltando".into())
                     })?;
+                    self.match_folder_case(path)?;
                     if let Some(parent) = absolute.parent() {
                         self.create_dirs(parent)?;
                     }
@@ -338,6 +357,59 @@ impl Transaction<'_> {
                     });
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Renomeia as pastas de `path` que no disco têm a mesma grafia a menos da caixa, onde o
+    /// git as trata como a mesma (Windows): escrever o arquivo pelo nome novo deixaria a pasta
+    /// com o nome antigo. A pasta que o destino também escreve com o nome antigo fica como está.
+    fn match_folder_case(&mut self, path: &str) -> Result<()> {
+        if !self.ignore_case {
+            return Ok(());
+        }
+        let Some((folders, _)) = path.rsplit_once('/') else {
+            return Ok(());
+        };
+        let mut dir = self.repo.root.clone();
+        let mut prefix = String::new();
+        for wanted_name in folders.split('/') {
+            let inside = format!("{prefix}{wanted_name}");
+            if self.checked_dirs.insert(inside.clone()) {
+                let Some(on_disk) = other_case_folder(&dir, wanted_name)? else {
+                    dir.push(wanted_name);
+                    prefix = format!("{inside}/");
+                    continue;
+                };
+                let old_prefix = format!("{prefix}{on_disk}/");
+                if !self.wanted.keys().any(|key| key.starts_with(&old_prefix)) {
+                    self.rename_folder(&inside, &dir.join(on_disk), &dir.join(wanted_name))?;
+                }
+            }
+            dir.push(wanted_name);
+            prefix = format!("{inside}/");
+        }
+        Ok(())
+    }
+
+    /// Troca o nome de `from` para `to`, que só difere na caixa, passando por um nome provisório
+    /// ao lado: nem todo disco muda só a caixa numa renomeação.
+    fn rename_folder(&mut self, path: &str, from: &Path, to: &Path) -> Result<()> {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        // O nome provisório guarda o de antes, para ser devolvido se o Warden for encerrado aqui.
+        let original = from
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let temp = from.with_file_name(case_temp_name(counter, &original));
+        for (source, target) in [(from, temp.as_path()), (temp.as_path(), to)] {
+            fault::check("versioning.restore.case")
+                .map_err(|e| Error::io("renomear a pasta", source, e))?;
+            rename(source, target).map_err(|e| file_error(path, source, e))?;
+            self.applied.push(Applied::RenamedDir {
+                from: source.to_path_buf(),
+                to: target.to_path_buf(),
+            });
         }
         Ok(())
     }
@@ -407,6 +479,13 @@ impl Transaction<'_> {
                         failed.insert(dir.display().to_string());
                     }
                 }
+                Applied::RenamedDir { from, to } => {
+                    let back = fault::check("versioning.restore.rollback")
+                        .and_then(|()| rename(&to, &from));
+                    if back.is_err() {
+                        failed.insert(to.display().to_string());
+                    }
+                }
             }
         }
         if let Some(staging) = self.staging.take() {
@@ -469,6 +548,38 @@ impl Transaction<'_> {
         }
         leftover
     }
+}
+
+/// Nome, como está no disco, da pasta de `parent` que só difere de `name` na caixa, quando não
+/// há uma com o nome exato. `None` também se `parent` não existe.
+fn other_case_folder(parent: &Path, name: &str) -> Result<Option<String>> {
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(Error::io("listar", parent, error)),
+    };
+    let lower = name.to_lowercase();
+    let mut found = None;
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io("listar", parent, e))?;
+        let Ok(entry_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if entry_name == name {
+            return Ok(None);
+        }
+        if entry_name.to_lowercase() == lower && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            found = Some(entry_name);
+        }
+    }
+    Ok(found)
 }
 
 fn write_new_file(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -549,9 +660,124 @@ fn retry(action: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     warden_core::retry_on_sharing_error(action)
 }
 
+/// O nome provisório da pasta `original` durante uma troca de caixa.
+fn case_temp_name(counter: u64, original: &str) -> String {
+    format!(
+        "{CASE_PREFIX}{}-{counter}.{original}{TEMP_SUFFIX}",
+        std::process::id()
+    )
+}
+
+/// O nome que a pasta tinha, se `name` é o nome provisório de uma troca de caixa
+/// (`.warden-case-<processo>-<n>.<nome de antes>.warden-tmp`).
+#[must_use]
+pub fn name_before_case_rename(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(CASE_PREFIX)?.strip_suffix(TEMP_SUFFIX)?;
+    let (id, original) = rest.split_once('.')?;
+    let (process, counter) = id.split_once('-')?;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    // Um nome vindo de fora não pode criar um `.git` dentro do pack. O Windows ignora ponto e
+    // espaço no fim do nome.
+    let git = original
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git");
+    (number(process) && number(counter) && !original.is_empty() && !git).then_some(original)
+}
+
+/// As pastas do pack que uma troca de caixa interrompida deixou com o nome provisório e cujo nome
+/// de antes está livre: `(provisória, de antes)`. Só olha.
+#[must_use]
+pub fn interrupted_case_renames(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Atalhos e junções não são pastas aqui: nada é seguido para fora do pack.
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || entry.file_name() == ".git" {
+                continue;
+            }
+            let name = entry.file_name();
+            match name.to_str().and_then(name_before_case_rename) {
+                Some(original) => {
+                    let original = folder.join(original);
+                    // Se alguém já criou outra pasta com o nome, não se junta nem se troca nada.
+                    if fs::symlink_metadata(&original).is_err() {
+                        found.push((entry.path(), original));
+                    }
+                }
+                None => folders.push(entry.path()),
+            }
+        }
+    }
+    found
+}
+
+/// Devolve o nome às pastas de [`interrupted_case_renames`]; `true` se alguma voltou. Quem chama
+/// segura a trava de escrita do pack: sem ela, a sobra pode ser uma troca ainda em curso.
+pub fn finish_interrupted_case_renames(root: &Path) -> bool {
+    let mut changed = false;
+    loop {
+        let mut renamed = false;
+        for (temp, original) in interrupted_case_renames(root) {
+            match rename(&temp, &original) {
+                Ok(()) => renamed = true,
+                Err(error) => tracing::warn!(
+                    erro = %error,
+                    "não deu para devolver o nome de uma pasta que ficou com o nome provisório"
+                ),
+            }
+        }
+        if !renamed {
+            return changed;
+        }
+        changed = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_nome_provisorio_de_uma_pasta_guarda_o_nome_de_antes() {
+        for original in ["config", "Meu.mod 1.20", "Ação"] {
+            let temp = case_temp_name(3, original);
+            assert!(temp.ends_with(TEMP_SUFFIX), "{temp}");
+            assert_eq!(name_before_case_rename(&temp), Some(original));
+        }
+        for other in ["config", ".warden-restore-1-0.warden-tmp"] {
+            assert_eq!(name_before_case_rename(other), None);
+        }
+    }
+
+    /// Um pack vindo de fora pode trazer a pasta já com um nome nesse formato: ela não pode
+    /// virar um `.git` numa subpasta.
+    #[test]
+    fn um_nome_provisorio_forjado_nao_vira_uma_pasta_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let forged = dir.path().join("sub/.warden-case-1-0..git.warden-tmp");
+        fs::create_dir_all(&forged).unwrap();
+
+        assert!(!finish_interrupted_case_renames(dir.path()));
+
+        assert!(forged.is_dir());
+        assert!(!dir.path().join("sub/.git").exists());
+        // O Windows ignora ponto e espaço no fim do nome; e antes do nome antigo vêm o
+        // processo e o contador, os dois números.
+        for name in [
+            ".warden-case-1-0..GIT.warden-tmp",
+            ".warden-case-1-0..git..warden-tmp",
+            ".warden-case-1-0..git .warden-tmp",
+            ".warden-case-a-0.config.warden-tmp",
+            ".warden-case-1-.config.warden-tmp",
+            ".warden-case-1.config.warden-tmp",
+        ] {
+            assert_eq!(name_before_case_rename(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn so_erros_de_compartilhamento_do_windows_sao_arquivo_em_uso() {

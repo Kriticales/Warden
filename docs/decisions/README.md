@@ -103,6 +103,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0200](0200-tela-de-mods-numa-linha-e-compacta.md) | Mods com os filtros e Ver como numa linha só, colunas fixas e linhas de 48 px, pela largura da seção | dono |
 | [0201](0201-menu-do-pack-sempre-aberto-e-loja-de-mods.md) | Menu do pack sempre aberto e a entrada "Loja de mods" (muda a N6 da 0036 e o menu recolhido da 0160) | dono |
 | [0202](0202-localizar-pasta-sem-identificador.md) | "Localizar…" aceita pelo nome a pasta sem identificador, e a cópia aberta só para leitura pelo identificador do original (`folderId`) | técnica |
+| [0335](0335-mundos-e-dados-do-jogo-fora-da-versao.md) | Mundos e outros dados do jogo (`saves/`, `screenshots/`, `logs/`, `crash-reports/`) só entram no pack quando ele já os distribui ou o `.gitignore` os libera | técnica |
 | [0345](0345-excecao-temporaria-do-aviso-do-zbus.md) | Exceção temporária do `cargo deny` para o aviso do `zbus` (só no Linux, que não é distribuído) | técnica |
 | [0348](0348-conferencia-das-notas-para-os-jogadores.md) | As "Notas para os jogadores" passam pela conferência de chaves antes de qualquer envio, também sem a marcação do Markdown; um `_` colado antes não esconde chave | técnica |
 

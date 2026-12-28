@@ -76,7 +76,15 @@ pub(crate) async fn export_exclude(
         &CancellationToken::new(),
     )
     .await
-    .map_err(|error| AppError::from_domain(&error))
+    .map_err(|error| exclude_error(&error))
+}
+
+/// O erro de excluir do pack: a falha da gravação (o packwiz) chega com o código e a frase dela.
+fn exclude_error(error: &warden_export::Error) -> AppError {
+    match error.project() {
+        Some(cause) => AppError::from_domain(cause),
+        None => AppError::from_domain(error),
+    }
 }
 
 /// Abre o diálogo nativo e gera a saída. `None` significa cancelamento do diálogo.
@@ -192,7 +200,49 @@ async fn pick_destination(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ErrorCode;
     use crate::state::tests::test_state;
+
+    /// pb-77: o erro do packwiz ao excluir do pack chega com o código dele, não como interno.
+    #[tokio::test]
+    async fn excluir_do_pack_mostra_a_falha_do_packwiz() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pack");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(root.join("config/a.txt"), b"a").unwrap();
+        std::fs::write(
+            root.join("pack.toml"),
+            warden_packwiz::PackManifest::new("Vale", "1.20.1").to_toml_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("index.toml"),
+            "hash-format = \"sha256\"\n\n[[files]]\nfile = \"config/a.txt\"\nhash = \"0\"\n",
+        )
+        .unwrap();
+        // Sem o executável, o `refresh` da gravação falha.
+        let cli = warden_packwiz_cli::Packwiz::new(
+            dir.path().join("sem-packwiz"),
+            dir.path().join("cache"),
+            dir.path().join("packwiz.toml"),
+        );
+
+        let error = warden_export::exclude_from_pack(
+            &root,
+            "config/a.txt",
+            &cli,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+
+        let shown = exclude_error(&error);
+        assert!(
+            matches!(shown.code, ErrorCode::PackwizCli(_)),
+            "{:?}",
+            shown.code
+        );
+    }
 
     /// Tarefas mostra por que a exportação falhou, e não que a operação sumiu.
     #[tokio::test]

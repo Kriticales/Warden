@@ -91,6 +91,8 @@ pub struct Error {
     message: String,
     params: BTreeMap<String, String>,
     detail: Option<String>,
+    /// A falha do serviço de packs que causou esta, com o código e a frase dela.
+    project: Option<Box<warden_project::Error>>,
 }
 
 impl Error {
@@ -101,7 +103,23 @@ impl Error {
             message: message.into(),
             params: BTreeMap::new(),
             detail: None,
+            project: None,
         }
+    }
+
+    /// Falha do serviço de packs numa exportação que grava no pack. Quem mostra o erro usa o dela
+    /// ([`Error::project`]): o código do packwiz tem a frase certa (ARCHITECTURE §6.5, item 6).
+    #[must_use]
+    pub(crate) fn from_project(error: warden_project::Error) -> Self {
+        let mut failure = Self::internal(error.to_string());
+        failure.project = Some(Box::new(error));
+        failure
+    }
+
+    /// A falha do serviço de packs por trás desta, se foi ele que falhou.
+    #[must_use]
+    pub fn project(&self) -> Option<&warden_project::Error> {
+        self.project.as_deref()
     }
 
     /// Acrescenta um valor para a frase traduzida.

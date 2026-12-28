@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+use tokio::task::JoinSet;
 use warden_core::{AppPaths, CancellationToken, PackId};
 use warden_curseforge::{CurseforgeClient, Distribution, FileRef, Mod as CurseforgeProject};
 use warden_export::{ExportFormat, ExportSource};
@@ -343,6 +344,10 @@ fn curseforge_items(tree: &PublishTree) -> Vec<CfItem> {
 /// imediato, e um mod recém-publicado no Modrinth não demora a aparecer.
 const EQUIVALENT_TTL: Duration = Duration::from_mins(30);
 
+/// Quantos mods o Warden procura no Modrinth ao mesmo tempo. Os pedidos de um mod vão em fila, e
+/// o limite de pedidos do cliente continua valendo para todos juntos.
+const EQUIVALENT_SEARCHES: usize = 4;
+
 /// O projeto da CurseForge e o que o pack aceita: com outro Minecraft ou outro loader, a resposta
 /// do Modrinth é outra.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -518,94 +523,114 @@ impl CurseforgeCheck {
         let Ok(projects) = self.curseforge.projects(&ids, Some(cancel)).await else {
             return swaps;
         };
-        for (item, key) in unknown {
-            let Some(project) = projects.iter().find(|p| p.id == u64::from(item.project)) else {
+        // Alguns mods por vez: em fila, a primeira abertura de um pack grande levava minutos.
+        let mut queue = unknown.into_iter().filter_map(|(item, key)| {
+            let project = projects.iter().find(|p| p.id == u64::from(item.project))?;
+            Some((item, key, project))
+        });
+        let mut running = JoinSet::new();
+        loop {
+            while running.len() < EQUIVALENT_SEARCHES && !cancel.is_cancelled() {
+                let Some((item, key, project)) = queue.next() else {
+                    break;
+                };
+                let (path, side) = (item.path.clone(), item.side);
+                let search = find_equivalent(
+                    self.modrinth.clone(),
+                    project.clone(),
+                    target.clone(),
+                    cancel.clone(),
+                );
+                running.spawn(async move { (path, side, key, search.await) });
+            }
+            let Some(done) = running.join_next().await else {
+                break;
+            };
+            let Ok((path, side, key, found)) = done else {
+                tracing::warn!("Modrinth: a procura do mesmo projeto parou no meio");
                 continue;
             };
             // Uma falha (ou o cancelamento) não diz nada sobre o mod: a próxima vez procura de novo.
-            let Ok(equivalent) = self.find_equivalent(project, target, cancel).await else {
-                continue;
-            };
+            let Ok(equivalent) = found else { continue };
             if let Some(equivalent) = &equivalent {
-                swaps.insert(item.path.clone(), equivalent.clone().swap(item.side));
+                swaps.insert(path, equivalent.clone().swap(side));
             }
             self.equivalents.put(key, equivalent, Instant::now());
         }
         swaps
     }
+}
 
-    /// Procura no Modrinth o projeto `project` da CurseForge. `Ok(None)`: o Modrinth respondeu e
-    /// não tem uma versão que sirva; `Err`: não deu para saber.
-    async fn find_equivalent(
-        &self,
-        project: &CurseforgeProject,
-        target: &PackTarget,
-        cancel: &CancellationToken,
-    ) -> Result<Option<Equivalent>, ()> {
-        let author = project
-            .authors
-            .first()
-            .map(|a| a.name.as_str())
-            .unwrap_or_default();
-        let query = SourceQuery {
-            query: project.name.clone(),
-            kind: ProjectKind::Mod,
-            sort: SearchSort::Relevance,
-            environment: None,
-            include_incompatible: false,
-            category: None,
-            target: target.clone(),
-            offset: 0,
-            limit: 10,
-        };
-        let results = self
-            .modrinth
-            .search(&modrinth_query(&query), Some(cancel))
-            .await
-            .map_err(|error| tracing::warn!(%error, "Modrinth: busca do mesmo projeto"))?;
-        let identity = DedupIdentity {
-            author,
-            slug: &project.slug,
-            title: &project.name,
-        };
-        let Some(hit) = results.hits.iter().find(|hit| {
-            hit_compatible(hit, ProjectKind::Mod, target)
-                && same_project(
-                    identity,
-                    DedupIdentity {
-                        author: &hit.author,
-                        slug: &hit.slug,
-                        title: &hit.title,
-                    },
-                )
-        }) else {
-            return Ok(None);
-        };
-        let add = ModrinthAdd::new(self.modrinth.clone());
-        let found = add
-            .projects(std::slice::from_ref(&hit.project_id), cancel)
-            .await
-            .map_err(|error| tracing::warn!(%error, "Modrinth: mesmo projeto"))?;
-        let Some(source_project) = found.first() else {
-            return Ok(None);
-        };
-        let versions = add
-            .compatible_versions(source_project, target, cancel)
-            .await
-            .map_err(|error| tracing::warn!(%error, "Modrinth: versões do mesmo projeto"))?;
-        Ok(ChannelPolicy::default()
-            .pick(&versions)
-            .map(|version| Equivalent {
-                project_id: source_project.id.clone(),
-                version_id: version.id.clone(),
-                version_number: version.number.clone(),
-                file_name: version
-                    .file
-                    .as_ref()
-                    .map(|file| file.name.clone())
-                    .unwrap_or_default(),
-            }))
-    }
+/// Procura no Modrinth o projeto `project` da CurseForge. `Ok(None)`: o Modrinth respondeu e
+/// não tem uma versão que sirva; `Err`: não deu para saber.
+async fn find_equivalent(
+    modrinth: ModrinthClient,
+    project: CurseforgeProject,
+    target: PackTarget,
+    cancel: CancellationToken,
+) -> Result<Option<Equivalent>, ()> {
+    let author = project
+        .authors
+        .first()
+        .map(|a| a.name.as_str())
+        .unwrap_or_default();
+    let query = SourceQuery {
+        query: project.name.clone(),
+        kind: ProjectKind::Mod,
+        sort: SearchSort::Relevance,
+        environment: None,
+        include_incompatible: false,
+        category: None,
+        target: target.clone(),
+        offset: 0,
+        limit: 10,
+    };
+    let results = modrinth
+        .search(&modrinth_query(&query), Some(&cancel))
+        .await
+        .map_err(|error| tracing::warn!(%error, "Modrinth: busca do mesmo projeto"))?;
+    let identity = DedupIdentity {
+        author,
+        slug: &project.slug,
+        title: &project.name,
+    };
+    let Some(hit) = results.hits.iter().find(|hit| {
+        hit_compatible(hit, ProjectKind::Mod, &target)
+            && same_project(
+                identity,
+                DedupIdentity {
+                    author: &hit.author,
+                    slug: &hit.slug,
+                    title: &hit.title,
+                },
+            )
+    }) else {
+        return Ok(None);
+    };
+    let add = ModrinthAdd::new(modrinth);
+    let found = add
+        .projects(std::slice::from_ref(&hit.project_id), &cancel)
+        .await
+        .map_err(|error| tracing::warn!(%error, "Modrinth: mesmo projeto"))?;
+    let Some(source_project) = found.first() else {
+        return Ok(None);
+    };
+    let versions = add
+        .compatible_versions(source_project, &target, &cancel)
+        .await
+        .map_err(|error| tracing::warn!(%error, "Modrinth: versões do mesmo projeto"))?;
+    Ok(ChannelPolicy::default()
+        .pick(&versions)
+        .map(|version| Equivalent {
+            project_id: source_project.id.clone(),
+            version_id: version.id.clone(),
+            version_number: version.number.clone(),
+            file_name: version
+                .file
+                .as_ref()
+                .map(|file| file.name.clone())
+                .unwrap_or_default(),
+        }))
 }
 
 #[async_trait::async_trait]
@@ -1644,11 +1669,32 @@ mod tests {
         assert!(!untested(&plan), "{:?}", plan.findings);
     }
 
+    /// A CurseForge com `files` e `projects`, e um Modrinth que não reconhece nenhum arquivo pelo
+    /// SHA-1: sobra procurar o mesmo projeto.
+    async fn curseforge_only_server(
+        files: Vec<serde_json::Value>,
+        projects: Vec<serde_json::Value>,
+    ) -> MockServer {
+        let server = MockServer::start().await;
+        for (route, data) in [("/v1/mods/files", files), ("/v1/mods", projects)] {
+            Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+        server
+    }
+
     /// Cinco mods sem o mesmo arquivo no Modrinth, de projetos 40 a 44 da CurseForge. O 40
     /// ("Create") tem o mesmo projeto no Modrinth; os outros, não. `search_failures` buscas
     /// falham antes de o Modrinth responder.
     async fn equivalents_server(search_failures: u64) -> MockServer {
-        let server = MockServer::start().await;
         let ids = 40..45_u32;
         let files: Vec<_> = ids
             .clone()
@@ -1669,18 +1715,7 @@ mod tests {
                        "authors": [{"id": 1, "name": "simibubi"}], "allowModDistribution": true})
             })
             .collect();
-        for (route, data) in [("/v1/mods/files", files), ("/v1/mods", projects)] {
-            Mock::given(method("POST"))
-                .and(path(route))
-                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
-                .mount(&server)
-                .await;
-        }
-        Mock::given(method("POST"))
-            .and(path("/v2/version_files"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-            .mount(&server)
-            .await;
+        let server = curseforge_only_server(files, projects).await;
         if search_failures > 0 {
             // 400: o cliente não tenta de novo sozinho.
             Mock::given(method("GET"))
@@ -1784,6 +1819,154 @@ mod tests {
             .iter()
             .filter(|request| request.url.path() == "/v2/search")
             .count()
+    }
+
+    const SLOW_ANSWER: Duration = Duration::from_millis(200);
+
+    /// Oito mods (projetos 50 a 57) que o Modrinth tem com outro arquivo. Cada resposta da
+    /// procura pelo mesmo projeto demora [`SLOW_ANSWER`]; a chegada de cada pedido fica anotada.
+    async fn slow_equivalents_server() -> (MockServer, Arc<Mutex<Vec<Instant>>>) {
+        let files: Vec<_> = (50..58_u32)
+            .map(|id| {
+                json!({"id": id, "modId": id, "fileName": format!("m{id}.jar"),
+                       "downloadUrl": format!("https://edge.forgecdn.net/files/0/{id}/m{id}.jar"),
+                       "fileLength": 1, "hashes": []})
+            })
+            .collect();
+        let projects: Vec<_> = (50..58_u32)
+            .map(|id| {
+                json!({"id": id, "name": format!("Mod {id}"), "slug": format!("mod-{id}"),
+                       "authors": [{"id": 1, "name": "autor"}], "allowModDistribution": true})
+            })
+            .collect();
+        let server = curseforge_only_server(files, projects).await;
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let slow = {
+            let arrivals = Arc::clone(&arrivals);
+            move |body: serde_json::Value| {
+                arrivals.lock().unwrap().push(Instant::now());
+                ResponseTemplate::new(200)
+                    .set_delay(SLOW_ANSWER)
+                    .set_body_json(body)
+            }
+        };
+        let answer = slow.clone();
+        Mock::given(method("GET"))
+            .and(path("/v2/search"))
+            .respond_with(move |request: &wiremock::Request| {
+                let name = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "query")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                let id = name.trim_start_matches("Mod ");
+                answer(json!({
+                    "hits": [{"project_id": format!("P{id}"), "project_type": "mod",
+                              "slug": format!("mod-{id}"), "author": "autor", "title": name,
+                              "categories": ["fabric"], "versions": ["1.20.1"]}],
+                    "offset": 0, "limit": 10, "total_hits": 1
+                }))
+            })
+            .mount(&server)
+            .await;
+        let answer = slow.clone();
+        Mock::given(method("GET"))
+            .and(path("/v2/projects"))
+            .respond_with(move |request: &wiremock::Request| {
+                let ids = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "ids")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                let ids: Vec<String> = serde_json::from_str(&ids).unwrap();
+                let id = ids[0].trim_start_matches('P');
+                answer(json!([{
+                    "id": ids[0], "slug": format!("mod-{id}"), "title": format!("Mod {id}"),
+                    "project_type": "mod", "description": "", "client_side": "required",
+                    "server_side": "required", "categories": [], "versions": [format!("v{id}")],
+                    "downloads": 1, "followers": 1, "updated": "2026-01-01T00:00:00Z",
+                    "published": "2026-01-01T00:00:00Z", "team": "t", "license": {"id": "MIT"},
+                    "status": "approved", "game_versions": ["1.20.1"], "loaders": ["fabric"]
+                }]))
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(wiremock::matchers::path_regex("^/v2/project/P[0-9]+/version$"))
+            .respond_with(move |request: &wiremock::Request| {
+                let project = request.url.path_segments().unwrap().nth(2).unwrap();
+                let id = project.trim_start_matches('P');
+                slow(json!([{
+                    "id": format!("v{id}"), "project_id": project, "author_id": "a",
+                    "name": "Mod", "version_number": "2.0.0", "version_type": "release",
+                    "game_versions": ["1.20.1"], "loaders": ["fabric"], "featured": true,
+                    "date_published": "2026-01-01T00:00:00Z", "downloads": 1,
+                    "files": [{"hashes": {"sha1": sha1_hex(b"X"), "sha512": "ab".repeat(64)},
+                               "url": format!("https://cdn.modrinth.com/data/{project}/x.jar"),
+                               "filename": format!("mod-{id}.jar"), "primary": true, "size": 3}],
+                    "dependencies": []
+                }]))
+            })
+            .mount(&server)
+            .await;
+        (server, arrivals)
+    }
+
+    /// pa-41: a primeira abertura procura alguns mods ao mesmo tempo, e não um por vez.
+    #[tokio::test]
+    async fn a_primeira_abertura_procura_alguns_mods_ao_mesmo_tempo() {
+        let (server, arrivals) = slow_equivalents_server().await;
+        let mods: Vec<(String, String, u32, Vec<u8>)> = (50..58_u32)
+            .map(|id| {
+                let bytes = format!("M{id}").into_bytes();
+                (format!("m{id}"), format!("Mod {id}"), id, bytes)
+            })
+            .collect();
+        let items: Vec<(&str, &str, u32, u32, &[u8])> = mods
+            .iter()
+            .map(|(file, name, id, bytes)| {
+                (file.as_str(), name.as_str(), *id, *id, bytes.as_slice())
+            })
+            .collect();
+        let mut tree = tree(&items);
+        let mut manifest = PackManifest::new("Vale", "1.20.1");
+        manifest
+            .versions
+            .get_or_insert_with(BTreeMap::new)
+            .insert("fabric".into(), "0.16.0".into());
+        tree.insert("pack.toml".into(), manifest.to_toml_string().into_bytes());
+
+        let findings = run(&equivalents_check(&server, &Arc::default()), &tree).await;
+        let [PublishFinding::CurseforgeOnly { mods }] = findings.as_slice() else {
+            panic!("{findings:?}");
+        };
+        let found: Vec<(String, String)> = mods
+            .iter()
+            .map(|m| (m.path.clone(), m.swap.as_ref().unwrap().version_id.clone()))
+            .collect();
+        let expected: Vec<(String, String)> = (50..58)
+            .map(|id| (format!("mods/m{id}.pw.toml"), format!("v{id}")))
+            .collect();
+        assert_eq!(found, expected, "cada mod com a sua resposta, na mesma ordem");
+
+        let arrivals = arrivals.lock().unwrap().clone();
+        assert_eq!(arrivals.len(), 24, "três pedidos por mod");
+        // Quem chegou menos de uma demora depois de `start` ainda estava sem resposta junto.
+        let peak = arrivals
+            .iter()
+            .map(|start| {
+                arrivals
+                    .iter()
+                    .filter(|at| *at >= start && at.duration_since(*start) < SLOW_ANSWER)
+                    .count()
+            })
+            .max()
+            .unwrap();
+        assert!((2..=4).contains(&peak), "pedidos simultâneos: {peak}");
     }
 
     #[tokio::test]

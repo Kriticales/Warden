@@ -314,8 +314,29 @@ impl PackRepo {
         let before: BTreeMap<Vec<u8>, u32> =
             index.iter().map(|entry| (entry.path, entry.mode)).collect();
         let result = (|| {
+            // Os mundos e os outros dados novos do jogo ficam de fora como na lista de alterações
+            // (ADR-0335). O corte é feito antes de o conteúdo ir para o repositório.
+            let game_data = self.game_data()?;
+            let put_in_from_outside: Vec<String> = index
+                .iter()
+                .filter_map(|entry| String::from_utf8(entry.path).ok())
+                .filter(|path| game_data.keeps_out(path))
+                .collect();
+            for path in put_in_from_outside {
+                index
+                    .remove_path(Path::new(&path))
+                    .ctx("tirar um arquivo do índice")?;
+            }
+            // 0 põe o arquivo no índice; 1 o pula.
+            let mut skip_game_data = |path: &Path, _: &[u8]| {
+                i32::from(path.to_str().is_some_and(|path| game_data.keeps_out(path)))
+            };
             index
-                .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+                .add_all(
+                    ["*"],
+                    git2::IndexAddOption::DEFAULT,
+                    Some(&mut skip_game_data),
+                )
                 .ctx("adicionar os arquivos ao índice")?;
             index.update_all(["*"], None).ctx("atualizar o índice")?;
             self.keep_modes_the_disk_lacks(&mut index, &before)?;
@@ -415,7 +436,7 @@ fn use_exact_case(repo: &Repository) {
 }
 
 /// Valor de uma opção do repositório, ou `default` se ela não foi definida.
-fn config_bool(config: &Config, name: &str, default: bool) -> Result<bool> {
+pub(crate) fn config_bool(config: &Config, name: &str, default: bool) -> Result<bool> {
     match config.get_bool(name) {
         Ok(value) => Ok(value),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(default),
