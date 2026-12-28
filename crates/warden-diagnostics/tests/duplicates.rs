@@ -326,6 +326,90 @@ fn o_dono_do_item_e_o_mod_que_declara_o_espaco_de_nomes() {
     assert!(report.materials.iter().all(|m| m.id != "zinc"));
 }
 
+/// Um mod com os itens num espaço de nomes que não é o ID dele, e com a pasta do ID também: os
+/// itens que ele põe numa tag ou gera, com modelo e nome no jar, são dele.
+#[test]
+fn itens_num_espaco_de_nomes_que_nao_e_o_id_do_mod() {
+    let names = r#"{"item.myns.tin_ingot": "Tin", "item.myns.refined_zinc": "Zinc",
+        "block.myns.lead_ore": "Lead Ore"}"#;
+    // O arquivo de idioma pode estar em qualquer uma das duas pastas.
+    for lang in ["myns", "my_mod_id"] {
+        let other = if lang == "myns" { "my_mod_id" } else { "myns" };
+        let mine = jar(
+            "my_mod_id",
+            &[
+                (&format!("assets/{lang}/lang/en_us.json"), names),
+                (
+                    &format!("assets/{other}/lang/en_us.json"),
+                    r#"{"itemGroup.my_mod_id": "x"}"#,
+                ),
+                ("assets/myns/models/item/tin_ingot.json", "{}"),
+                ("assets/myns/models/item/refined_zinc.json", "{}"),
+                ("assets/myns/blockstates/lead_ore.json", "{}"),
+                (
+                    "data/forge/tags/items/ingots/tin.json",
+                    r#"{"values": ["myns:tin_ingot"]}"#,
+                ),
+                // Este nome não diz o tipo; a tag diz.
+                (
+                    "data/forge/tags/items/ingots/zinc.json",
+                    r#"{"values": ["myns:refined_zinc"]}"#,
+                ),
+                (
+                    "data/myns/worldgen/configured_feature/lead.json",
+                    r#"{"type": "minecraft:ore", "config": {"targets": [
+                        {"target": {}, "state": {"Name": "myns:lead_ore"}}]}}"#,
+                ),
+            ],
+        );
+        let mods = vec![
+            ("Meu mod", mine),
+            ("Estanho", tagged("a", "forge:ingots/tin", "tin_ingot")),
+            ("Zinco", tagged("b", "forge:ingots/zinc", "zinc_ingot")),
+            ("Chumbo", tagged("c", "forge:ores/lead", "lead_ore")),
+        ];
+        let report = run("1.20.1", Loader::Forge, &mods);
+        for (id, line) in [
+            ("tin", "Meu mod: myns:tin_ingot (só item)"),
+            ("zinc", "Meu mod: myns:refined_zinc (só item)"),
+            (
+                "lead",
+                "Meu mod: myns:lead_ore (provavelmente gera minério)",
+            ),
+        ] {
+            let lines = lines(material(&report, id));
+            assert!(lines.iter().any(|l| l == line), "{lang}: {lines:?}");
+        }
+    }
+}
+
+/// Um mod de compatibilidade, só com a tradução de um mod ausente e uma tag que cita o item dele,
+/// não tem esse item.
+#[test]
+fn traducao_e_tag_de_um_mod_ausente_nao_contam() {
+    let tag = r#"{"values": [{"id": "mekanism:ingot_tin", "required": false}]}"#;
+    for (file, text) in [
+        (
+            "assets/mekanism/lang/pt_br.json",
+            r#"{"item.mekanism.ingot_tin": "Lingote de estanho"}"#,
+        ),
+        (
+            "assets/mekanism/lang/en_us.json",
+            r#"{"item.mekanism.ingot_tin": "Tin Ingot"}"#,
+        ),
+        ("assets/mekanism/models/item/ingot_tin.json", "{}"),
+    ] {
+        let compat = jar(
+            "compat",
+            &[(file, text), ("data/forge/tags/items/ingots/tin.json", tag)],
+        );
+        let other = tagged("other", "forge:ingots/tin", "tin_ingot");
+        let mods = vec![("Compatibilidade", compat), ("Outro", other)];
+        let report = run("1.20.1", Loader::Forge, &mods);
+        assert_eq!(report.materials, [], "{file}");
+    }
+}
+
 /// Sem o ID do mod como espaço de nomes, vale a única pasta de `assets/` do jar; e, na 1.12.2, a
 /// tradução de um mod ausente também não conta.
 #[test]

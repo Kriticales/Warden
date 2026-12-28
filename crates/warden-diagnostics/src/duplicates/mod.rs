@@ -438,8 +438,11 @@ struct Collected<'a> {
     legacy: bool,
     /// O primeiro jar que declara cada mod.
     declared: HashMap<&'a str, usize>,
-    /// O jar de cada espaço de nomes de [`undeclared`].
+    /// Até a 1.12.2, o jar de cada espaço de nomes de [`undeclared`].
     undeclared: HashMap<&'a str, usize>,
+    /// Da 1.13 em diante, o jar de cada item de um espaço de nomes que nenhum mod declara
+    /// ([`complete_items`]).
+    complete: HashMap<&'a str, usize>,
     /// Material de cada bloco de minério, pelas tags do pack todo.
     ore_blocks: HashMap<&'a str, usize>,
     materials: BTreeMap<usize, Claims>,
@@ -457,7 +460,7 @@ impl<'a> Collected<'a> {
             for module in &materials.mods {
                 declared.entry(module.id.as_str()).or_insert(position);
             }
-            if let Some(namespace) = undeclared(materials) {
+            if let Some(namespace) = undeclared(materials).filter(|_| legacy) {
                 alone.entry(namespace).or_insert(position);
             }
             for tag in &materials.tags {
@@ -469,12 +472,22 @@ impl<'a> Collected<'a> {
                 }
             }
         }
+        let mut complete = HashMap::new();
+        for (position, module) in input.mods.iter().enumerate() {
+            let Some(materials) = module.materials.filter(|_| !legacy) else {
+                continue;
+            };
+            for id in complete_items(materials, &declared) {
+                complete.entry(id).or_insert(position);
+            }
+        }
         Self {
             input,
             data,
             legacy,
             declared,
             undeclared: alone,
+            complete,
             ore_blocks,
             materials: BTreeMap::new(),
         }
@@ -517,11 +530,12 @@ impl<'a> Collected<'a> {
         self.input.mods.get(position)?.materials
     }
 
-    /// O jar de quem é um espaço de nomes: o próprio jar que fala dele, se também o declara, ou o
-    /// primeiro que o declara. Se nenhum declara, o jar que só tem conteúdo nele. `None` para o
-    /// que não é de nenhum mod do pack: tags citam itens de mods opcionais, e há jars com
+    /// O jar de quem é um item: o próprio jar que fala dele, se também declara o mod do espaço de
+    /// nomes, ou o primeiro que o declara. Se nenhum declara, o jar que traz os arquivos do item
+    /// ([`complete_items`]) ou, até a 1.12.2, o que só tem conteúdo nesse espaço de nomes. `None`
+    /// para o que não é de nenhum mod do pack: tags citam itens de mods opcionais, e há jars com
     /// tradução ou modelo para outros mods.
-    fn owner(&self, namespace: &str, position: usize) -> Option<usize> {
+    fn owner(&self, namespace: &str, id: &str, position: usize) -> Option<usize> {
         let own = self.materials_of(position)?;
         if own.declares(namespace) {
             return Some(position);
@@ -529,10 +543,11 @@ impl<'a> Collected<'a> {
         if let Some(owner) = self.declared.get(namespace) {
             return Some(*owner);
         }
-        if undeclared(own) == Some(namespace) {
+        if self.legacy && undeclared(own) == Some(namespace) {
             return Some(position);
         }
-        self.undeclared.get(namespace).copied()
+        let by_files = self.complete.get(id);
+        by_files.or_else(|| self.undeclared.get(namespace)).copied()
     }
 
     fn tags(&mut self, position: usize) {
@@ -548,7 +563,7 @@ impl<'a> Collected<'a> {
                 else {
                     continue;
                 };
-                let Some(owner) = self.owner(namespace, position) else {
+                let Some(owner) = self.owner(namespace, id, position) else {
                     continue;
                 };
                 let claims = self.materials.entry(material).or_default();
@@ -593,7 +608,7 @@ impl<'a> Collected<'a> {
                     NameSource::Lang => known.lang = true,
                     NameSource::LegacyLang => continue,
                 }
-                if self.owner(&item.namespace, position) == Some(position) {
+                if self.owner(&item.namespace, &item.text, position) == Some(position) {
                     known.owner.get_or_insert((position, item.file.as_str()));
                 }
             }
@@ -615,7 +630,7 @@ impl<'a> Collected<'a> {
     fn legacy_names(&mut self) {
         for position in 0..self.input.mods.len() {
             for item in self.names_of(position) {
-                let owner = self.owner(&item.namespace, position);
+                let owner = self.owner(&item.namespace, &item.text, position);
                 if item.source != NameSource::LegacyLang || owner != Some(position) {
                     continue;
                 }
@@ -671,7 +686,7 @@ impl<'a> Collected<'a> {
                     continue;
                 };
                 let (Some(owner), Some(material)) = (
-                    self.owner(namespace, position),
+                    self.owner(namespace, block, position),
                     self.ore_material(ore, block, path),
                 ) else {
                     continue;
@@ -858,6 +873,39 @@ impl<'a> Collected<'a> {
             ore_file: ore.and_then(|ore| ore.file.clone()),
         })
     }
+}
+
+/// Os itens que um jar tem com certeza num espaço de nomes que nenhum mod do pack declara (o de um
+/// mod que usa nos itens outro nome que não o ID dele): com modelo e nome no próprio jar, e que ele
+/// põe numa tag ou gera. Sem a tag e a geração, só se essa for a única pasta de `assets/` do jar;
+/// com outras, os arquivos podem ser para um mod ausente. Uma tradução nunca basta.
+fn complete_items<'a>(
+    materials: &'a JarMaterials,
+    declared: &HashMap<&str, usize>,
+) -> Vec<&'a str> {
+    let mut sources: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    for name in &materials.names {
+        if declared.contains_key(name.namespace.as_str()) {
+            continue;
+        }
+        let (model, lang) = sources.entry(&name.text).or_default();
+        match name.source {
+            NameSource::Model => *model = true,
+            NameSource::Lang => *lang = true,
+            NameSource::LegacyLang => {}
+        }
+    }
+    sources.retain(|_, found| *found == (true, true));
+    if sources.is_empty() || undeclared(materials).is_some() {
+        return sources.into_keys().collect();
+    }
+    let tagged = materials.tags.iter().flat_map(|tag| &tag.items);
+    let generated = materials.ores.iter().flat_map(|ore| &ore.blocks);
+    let cited: BTreeSet<&str> = tagged.chain(generated).map(String::as_str).collect();
+    sources
+        .into_keys()
+        .filter(|id| cited.contains(id))
+        .collect()
 }
 
 /// O espaço de nomes de um jar que não usa o ID do mod nele (comum até a 1.12.2) ou não tem

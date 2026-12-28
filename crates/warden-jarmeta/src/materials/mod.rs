@@ -67,7 +67,7 @@ pub struct JarMaterials {
     /// Tags de material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<ItemTag>,
-    /// Itens cujo nome pode ser o de um material.
+    /// Itens cujo nome pode ser o de um material ou que estão nas tags e gerações do jar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<ItemName>,
     /// Minério gerado no mundo.
@@ -121,7 +121,7 @@ pub enum NameSource {
     LegacyLang,
 }
 
-/// Um item com nome de material. O mesmo item aparece uma vez para cada [`NameSource`].
+/// O nome de um item. O mesmo item aparece uma vez para cada [`NameSource`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemName {

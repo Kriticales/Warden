@@ -125,9 +125,18 @@ impl Walk<'_> {
                 .map(str::to_ascii_lowercase)
                 .filter(|namespace| namespace != "minecraft"),
         );
-        self.out.tags.extend(tags(&mut jar, prefix));
-        self.out.names.extend(names(&mut jar, prefix, self.limits));
-        self.out.ores.extend(ores::read(&mut jar, prefix));
+        let tags = tags(&mut jar, prefix);
+        let ores = ores::read(&mut jar, prefix);
+        // Um item que o jar põe numa tag ou gera interessa mesmo que o nome dele não diga o tipo.
+        let items = tags.iter().flat_map(|tag| &tag.items);
+        let cited: BTreeSet<&str> = items
+            .chain(ores.iter().flat_map(|ore| &ore.blocks))
+            .map(String::as_str)
+            .collect();
+        let names = names(&mut jar, prefix, self.limits, &cited);
+        self.out.tags.extend(tags);
+        self.out.names.extend(names);
+        self.out.ores.extend(ores);
 
         for nested in &meta.nested {
             let known = nested.metadata.as_deref();
@@ -386,13 +395,15 @@ pub(super) fn tag_values<R: Read + Seek>(jar: &mut JarFiles<'_, R>, file: &str) 
         .collect()
 }
 
-/// Itens com nome de material: pelos modelos e estados de bloco e pelo arquivo de idioma em
+/// Itens com nome de material, e os `cited` pelas tags e gerações do jar: pelos modelos e estados de bloco e pelo arquivo de idioma em
 /// inglês, que todo mod traz.
 fn names<R: Read + Seek>(
     jar: &mut JarFiles<'_, R>,
     prefix: &str,
     limits: &Limits,
+    cited: &BTreeSet<&str>,
 ) -> Vec<ItemName> {
+    let wanted = |id: &str, path: &str| naming::of_item(path).is_some() || cited.contains(id);
     let mut modern: BTreeMap<(String, NameSource), String> = BTreeMap::new();
     let mut legacy: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut langs = Vec::new();
@@ -412,8 +423,8 @@ fn names<R: Read + Seek>(
             .find_map(|folder| rest.strip_prefix(folder))
             .and_then(|path| path.strip_suffix(".json"))
         {
-            if naming::of_item(path).is_some()
-                && let Some(id) = resource_id(&format!("{namespace}:{path}"))
+            if let Some(id) = resource_id(&format!("{namespace}:{path}"))
+                && wanted(&id, path)
                 && !insert_new(&mut modern, (id, NameSource::Model), name, prefix, jar.room)
             {
                 break;
@@ -434,10 +445,8 @@ fn names<R: Read + Seek>(
                 continue;
             };
             for (owner, item) in keys.keys().filter_map(|key| modern_key(key, &namespace)) {
-                if naming::of_item(&item).is_none() {
-                    continue;
-                }
-                let Some(id) = resource_id(&format!("{owner}:{item}")) else {
+                let id = resource_id(&format!("{owner}:{item}"));
+                let Some(id) = id.filter(|id| wanted(id, &item)) else {
                     continue;
                 };
                 let model = (id, NameSource::Model);
