@@ -376,8 +376,17 @@ pub(crate) async fn version_save_preview(
     state: State<'_, AppState>,
     pack_id: PackId,
 ) -> Result<SavePreview, AppError> {
-    let root = pack_root(&state, pack_id)?;
-    let mut preview = save_preview(Some(&state.modrinth), Some((&state.locks, pack_id)), &root).await?;
+    preview_core(&state, pack_id).await
+}
+
+/// [`version_save_preview`] sem o Tauri: o changelog e a última escolha da caixa das notas.
+pub(crate) async fn preview_core(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<SavePreview, AppError> {
+    let root = pack_root(state, pack_id)?;
+    let mut preview =
+        save_preview(Some(&state.modrinth), Some((&state.locks, pack_id)), &root).await?;
     let entry = state
         .packs
         .get(pack_id)

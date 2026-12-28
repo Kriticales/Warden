@@ -957,6 +957,33 @@ async fn texto_inicial_nao_redige_os_proprios_marcadores() {
     assert_eq!(stored_note(&setup, &preview).await, MARKER_CLEAN);
 }
 
+/// A nota do usuário vai à IA junto do mod, já redigida (SPEC T31).
+#[tokio::test]
+async fn list_mods_traz_a_nota_do_mod_redigida() {
+    let setup = setup(Box::new(|_, _| unreachable!())).await;
+    set_player_name(&setup.state, "Fulano");
+    fs::create_dir_all(setup.root.join(".warden")).unwrap();
+    let notes = format!(
+        "schemaVersion = 1\n[items.\"mods/create.pw.toml\"]\nnote = \"Fazenda do Fulano, chave {KEY}\"\n"
+    );
+    fs::write(setup.root.join(".warden/mods.toml"), notes).unwrap();
+    let tools = PackTools::new(&setup.state, setup.pack, setup.root.clone(), None);
+
+    let mods = tools.call("list_mods", &json!({})).await.unwrap();
+
+    let create = mods
+        .items
+        .iter()
+        .find(|item| item.id == "mod:create")
+        .unwrap();
+    assert!(
+        create.text.contains("nota: \"Fazenda do <jogador>"),
+        "{}",
+        create.text
+    );
+    assert!(!create.text.contains(KEY), "{}", create.text);
+}
+
 #[tokio::test]
 async fn ferramentas_sobre_o_pack_de_verdade() {
     let setup = setup(Box::new(|_, _| unreachable!())).await;

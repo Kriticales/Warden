@@ -24,7 +24,7 @@ use crate::commands::packs::trash_impl;
 use crate::commands::publish::{
     PUBLISH_RUN, PublishPlan, PublishRunRequest, plan_impl, retry_release_impl, run_impl,
 };
-use crate::commands::versioning::set_final_impl;
+use crate::commands::versioning::{SAVE, SaveRequest, preview_core, save_core, set_final_impl};
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::{Answer, NetGate, Request};
 use crate::lock_rule_tests::support::{
@@ -765,6 +765,31 @@ async fn setup_with_note(note: &str) -> Setup {
     .await
 }
 
+/// O texto da Release que chegou ao GitHub.
+fn release_body(gate: &NetGate) -> String {
+    let sent = gate
+        .requests()
+        .into_iter()
+        .find(|request| request.method == RELEASE.0 && request.path == RELEASE.1)
+        .expect("a Release não foi criada");
+    let json: Value = serde_json::from_slice(&sent.body).unwrap();
+    json["body"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_nota_do_mod_vai_para_o_github_so_com_a_caixa_marcada() {
+    for include in [false, true] {
+        let (_dir, gate, state, pack) = setup_with_note("Pedido dos jogadores").await;
+        answer(&gate, &PUBLICATION);
+        publish_with(Arc::clone(&state), pack, include, "")
+            .await
+            .unwrap();
+        let body = release_body(&gate);
+        assert!(body.contains("Mod anotado"), "{body}");
+        assert_eq!(body.contains("Pedido dos jogadores"), include, "{body}");
+    }
+}
+
 /// Chaves falsas em cada formato que a barreira conhece, montadas em pedaços para o detector de
 /// segredos do repositório não acusar o teste.
 fn fake_keys() -> [String; 6] {
@@ -791,4 +816,59 @@ async fn chave_escrita_na_nota_barra_a_publicacao_em_qualquer_formato() {
         }
     }
     assert!(leaked.is_empty(), "passaram pela barreira: {leaked:?}");
+}
+
+#[tokio::test]
+async fn a_ultima_escolha_da_caixa_das_notas_fica_no_packs_json() {
+    let (dir, gate, state, pack) = setup().await;
+    answer(&gate, &[NAMES]);
+    assert!(!preview_core(&state, pack).await.unwrap().include_mod_notes);
+
+    for (version, include) in [("1.1.0", true), ("1.2.0", false)] {
+        let mut transaction = PackTransaction::new(root(&state, pack));
+        let config = format!("salvar = \"{version}\"\n");
+        transaction.write(CONFIG, config.into()).unwrap();
+        transaction
+            .commit(&packwiz(&state), &CancellationToken::new())
+            .await
+            .unwrap();
+        let request = SaveRequest {
+            include_mod_notes: include,
+            version: version.into(),
+            notes: String::new(),
+            mark_final: false,
+            utc_offset_minutes: 0,
+        };
+        let handle = state.operations.start(SAVE, Some(pack), false);
+        let saved = save_core(
+            &state,
+            &packwiz(&state),
+            pack,
+            &request,
+            Moment::now_utc(),
+            &handle,
+        )
+        .await;
+        handle.finish(saved).unwrap();
+        let preview = preview_core(&state, pack).await.unwrap();
+        assert_eq!(preview.include_mod_notes, include, "{version}");
+        let registry = std::fs::read_to_string(packs_json(dir.path())).unwrap();
+        assert!(registry.contains("includeModNotes"), "{registry}");
+    }
+}
+
+/// O `packs.json` do estado de teste, onde quer que ele o tenha posto.
+fn packs_json(folder: &Path) -> PathBuf {
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.file_name().is_some_and(|name| name == "packs.json") {
+                return path;
+            }
+        }
+    }
+    panic!("sem packs.json");
 }
