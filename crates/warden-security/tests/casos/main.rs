@@ -280,6 +280,21 @@ fn cada_caso_gera_so_o_sinal_dele() {
     }
 }
 
+/// Os outros testes percorrem as regras da lista: sem este, apagar uma inteira não falharia.
+#[test]
+fn a_lista_tem_exatamente_as_regras_dos_casos() {
+    let written = SIGNALS.iter().map(|case| case.rule);
+    let sequences = SEQUENCES.iter().map(|(id, _)| *id);
+    let attention = ATTENTION.iter().map(|case| case.rule);
+    let mut cases: Vec<&str> = written.chain(sequences).chain(attention).collect();
+    cases.push(HIDDEN_JAR);
+    cases.extend(source_hashes().into_keys());
+    cases.sort_unstable();
+    let mut listed: Vec<&str> = list().rules().iter().map(|rule| rule.id.as_str()).collect();
+    listed.sort_unstable();
+    assert_eq!(listed, cases);
+}
+
 /// Os níveis, para uma regra não trocar de lado sem ninguém ver.
 #[test]
 fn o_nivel_de_cada_regra_e_o_esperado() {
@@ -409,10 +424,8 @@ fn cada_valor_de_um_ponto_de_atencao_e_conferido() {
     values_and_damages(Level::Attention);
 }
 
-/// Os hashes copiados das fontes. Não há como montar um arquivo com um hash dado: confere-se que a
-/// lista tem exatamente estes, e `sinais.rs` confere que um hash da lista é reconhecido.
-#[test]
-fn os_hashes_da_lista_sao_os_das_fontes() {
+/// Os hashes copiados das fontes, por regra.
+fn source_hashes() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
     let mut sources: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for line in include_str!("fontes/hashes.txt").lines() {
         if !line.starts_with('#') {
@@ -420,13 +433,20 @@ fn os_hashes_da_lista_sao_os_das_fontes() {
             assert!(sources.entry(rule).or_default().insert(hash), "{hash}");
         }
     }
+    sources
+}
+
+/// Não há como montar um arquivo com um hash dado: confere-se que a
+/// lista tem exatamente estes, e `sinais.rs` confere que um hash da lista é reconhecido.
+#[test]
+fn os_hashes_da_lista_sao_os_das_fontes() {
     let mut listed: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for rule in list().rules() {
         for hash in hashes_of(rule) {
             listed.entry(&rule.id).or_default().insert(hash);
         }
     }
-    assert_eq!(listed, sources);
+    assert_eq!(listed, source_hashes());
 }
 
 fn hashes_of(rule: &Rule) -> impl Iterator<Item = &str> {
