@@ -488,7 +488,7 @@ async fn list_mods(tools: &PackTools<'_>, filter: &str) -> Result<ToolOutput, St
             .map(|entry| {
                 let mut line = mod_line(entry);
                 if let Some(note) = mods.notes.get(&entry.item.path) {
-                    let _ = write!(line, ", nota: {}", json!(tools.redactor.redact(note).text));
+                    let _ = write!(line, ", nota: {}", json!(tools.written_by_user(note)));
                 }
                 ToolItem::new(format!("mod:{}", entry.slug), line)
             })
@@ -951,12 +951,7 @@ async fn history(tools: &PackTools<'_>, limit: i64) -> Result<ToolOutput, String
             .into_iter()
             .take(limit)
             .map(|version| {
-                let summary: String = version
-                    .message
-                    .lines()
-                    .take(12)
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let summary = tools.version_summary(&version.message);
                 ToolItem::new(
                     format!("version:{}", version.version),
                     format!("{} ({}): {}", version.version, version.date, summary),

@@ -30,7 +30,7 @@ pub(crate) use read::{MAX_LOG_BYTES, read_log_text};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -43,6 +43,8 @@ use warden_ai::tools::{
 };
 use warden_core::{CancellationToken, PackId};
 use warden_diagnostics::{Placeholder, Redactor};
+use warden_secrets::{SecretKind, SecretString};
+use warden_versioning::publish::{scan_player_notes, unmarked};
 
 use crate::state::AppState;
 
@@ -81,6 +83,14 @@ fn redacted_again(redactor: &Redactor, line: &str) -> String {
         .replace(&marker.repeat(2), marker)
 }
 
+/// Os valores do cofre que dá para ler, um por um: o que falhar não tira os outros.
+fn stored_values(state: &AppState) -> Vec<SecretString> {
+    SecretKind::ALL
+        .into_iter()
+        .filter_map(|kind| state.secrets.get(kind).ok().flatten())
+        .collect()
+}
+
 /// Id de sessão das ferramentas de log para o arquivo escolhido no computador.
 pub(crate) const LOCAL_FILE_SESSION: &str = "arquivo";
 /// Id de sessão das ferramentas de log para o log aberto por um link (conversa sem pack, D-19).
@@ -102,6 +112,8 @@ pub(crate) struct PackTools<'a> {
     log_redactor: Mutex<Redactor>,
     /// Os mods do pack (com os ids dos jars), lidos uma vez.
     mods: tokio::sync::OnceCell<read::PackMods>,
+    /// Os valores do cofre, lidos uma vez, para conferir os textos do usuário.
+    vault: OnceLock<Vec<SecretString>>,
 }
 
 impl<'a> PackTools<'a> {
@@ -132,7 +144,35 @@ impl<'a> PackTools<'a> {
             cancel: CancellationToken::new(),
             logs: Mutex::new(HashMap::new()),
             mods: tokio::sync::OnceCell::new(),
+            vault: OnceLock::new(),
         }
+    }
+
+    /// Um texto que o usuário escreveu em Markdown (a nota de um mod, a mensagem de uma versão)
+    /// como pode ir para a IA. A redação o lê sem os escapes e as entidades, que escondem uma
+    /// chave (`ghp\_…`); a linha em que a marcação ainda parte uma chave não vai. A conferência é
+    /// a mesma de Publicar (ADR-0348).
+    pub(crate) fn written_by_user(&self, text: &str) -> String {
+        let stored = self.vault.get_or_init(|| stored_values(self.state));
+        let redacted = self.redactor.redact(&unmarked(text)).text;
+        let lines: Vec<&str> = redacted
+            .split('\n')
+            .map(|line| {
+                if scan_player_notes(line, stored).is_some() {
+                    Placeholder::Secret.text()
+                } else {
+                    line
+                }
+            })
+            .collect();
+        lines.join("\n")
+    }
+
+    /// O começo da mensagem de uma versão, como vai para a IA. A mensagem guarda as notas dos
+    /// mods com o escape do Markdown: ele sai antes, para o texto voltar a ser o escrito.
+    pub(crate) fn version_summary(&self, message: &str) -> String {
+        let shown = self.written_by_user(&unmarked(message));
+        shown.lines().take(12).collect::<Vec<_>>().join("\n")
     }
 
     /// Os apelidos dos ids deste pack.

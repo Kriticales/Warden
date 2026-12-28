@@ -13,12 +13,15 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::timeout;
+use warden_ai::tools::ToolSource as _;
 use warden_core::{CancellationToken, PackId};
 use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, ModrinthFile, Side};
 use warden_project::transaction::PackTransaction;
+use warden_secrets::{SecretKind, SecretString};
 use warden_versioning::publish::{Published, PublishedVersion, ReplaceRemote};
-use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
+use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion, changelog};
 
+use crate::ai_tools::PackTools;
 use crate::commands::github::{GithubSetup, client, setup_impl, stored_link};
 use crate::commands::inventory::pack_root;
 use crate::commands::packs::trash_impl;
@@ -838,25 +841,47 @@ fn never_trash(_: &Path) -> Result<(), String> {
 
 // Notas dos mods no que vai ao ar e a escolha da caixa (W-08; SPEC T31, CA-T31-04).
 
+/// Um mod do Modrinth por nota ("Mod anotado", "Mod anotado 1"...) e o arquivo das notas.
+fn noted_mods(notes: &[&str]) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let mut entries = String::from("schemaVersion = 1\n");
+    for (index, note) in notes.iter().enumerate() {
+        let (slug, title, project) = match index {
+            0 => ("anotado".into(), "Mod anotado".into(), "PROJNOTA".into()),
+            n => (
+                format!("anotado{n}"),
+                format!("Mod anotado {n}"),
+                format!("PROJNOTA{n}"),
+            ),
+        };
+        let file = ModrinthFile {
+            title,
+            project_id: project,
+            version_id: "VERSNOTA".into(),
+            filename: format!("{slug}-1.0.0.jar"),
+            url: format!("https://cdn.modrinth.com/data/{slug}/{slug}.jar"),
+            hash_format: HashFormat::Sha512,
+            hash: "ab".repeat(64),
+        };
+        entries.push_str(&format!(
+            "[items.\"mods/{slug}.pw.toml\"]\nproject = \"modrinth:{}\"\nnote = \"{note}\"\n",
+            file.project_id
+        ));
+        let metafile = Metafile::modrinth(&file, Side::Both).to_toml_string();
+        files.push((format!("mods/{slug}.pw.toml"), metafile));
+    }
+    files.push((".warden/mods.toml".to_owned(), entries));
+    files
+}
+
 /// A 1.0.0 com um mod a mais, e a nota dele.
 async fn setup_with_note(note: &str) -> Setup {
-    let file = ModrinthFile {
-        title: "Mod anotado".into(),
-        project_id: "PROJNOTA".into(),
-        version_id: "VERSNOTA".into(),
-        filename: "anotado-1.0.0.jar".into(),
-        url: "https://cdn.modrinth.com/data/PROJNOTA/anotado.jar".into(),
-        hash_format: HashFormat::Sha512,
-        hash: "ab".repeat(64),
-    };
-    let metafile = Metafile::modrinth(&file, Side::Both).to_toml_string();
-    let notes = format!(
-        "schemaVersion = 1\n[items.\"mods/anotado.pw.toml\"]\nproject = \"modrinth:PROJNOTA\"\nnote = \"{note}\"\n"
-    );
-    setup_with([
-        ("mods/anotado.pw.toml", metafile),
-        (".warden/mods.toml", notes),
-    ])
+    let files = noted_mods(&[note]);
+    setup_with(
+        files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.clone())),
+    )
     .await
 }
 
@@ -885,16 +910,21 @@ async fn a_nota_do_mod_vai_para_o_github_so_com_a_caixa_marcada() {
     }
 }
 
-/// Chaves falsas em cada formato que a barreira conhece, montadas em pedaços para o detector de
+/// Chaves FALSAS nos formatos que a barreira conhece, montadas em pedaços para o detector de
 /// segredos do repositório não acusar o teste.
-fn fake_keys() -> [String; 6] {
+fn fake_keys() -> [String; 9] {
+    let run = |length: usize| "a1B2c3D4".chars().cycle().take(length).collect::<String>();
+    let key = |prefix: [&str; 2], body: String| format!("{}{body}", prefix.concat());
     [
-        ["gh", "p_", "FALSOfalso0123456789FALSOfalso"].concat(),
-        ["github", "_pat_", "FALSO_falso_0123456789_FALSO"].concat(),
-        ["AI", "za", "FALSO_falso-0123456789_FALSO"].concat(),
-        ["s", "k-ant-", "FALSO_falso_0123456789_FALSO"].concat(),
-        ["$2", "a$10$", "FALSOfalsoFALSOfalso0123456789"].concat(),
-        ["api", "_key=", "FALSO0123456789FALSO"].concat(),
+        key(["gh", "p_"], run(36)),
+        key(["gh", "o_"], run(36)),
+        key(["github", "_pat_"], format!("{}_{}", run(22), run(59))),
+        key(["$2", "a$10$"], run(53)),
+        key(["AI", "za"], format!("{}_{}", run(8), run(26))),
+        key(["s", "k-"], run(48)),
+        key(["s", "k-proj-"], format!("{}_{}", run(24), run(24))),
+        key(["s", "k-ant-api03-"], format!("{}_{}", run(40), run(40))),
+        key(["api", "_key="], run(24)),
     ]
 }
 
@@ -980,6 +1010,106 @@ async fn a_ultima_escolha_da_caixa_das_notas_fica_no_packs_json() {
         let registry = std::fs::read_to_string(packs_json(dir.path())).unwrap();
         assert!(registry.contains("includeModNotes"), "{registry}");
     }
+}
+
+// A chave na nota também não sai para a IA (W-08, segunda revisão, achado 1).
+
+/// Um valor FALSO no cofre de teste, com caracteres que o Markdown escapa e sem forma de chave:
+/// só o cofre o reconhece.
+const VAULT_VALUE: &str = "valor_falso-do_cofre-para-o-teste-0123";
+
+fn store_vault_value(state: &AppState) {
+    let value = SecretString::from(VAULT_VALUE.to_owned());
+    state.secrets.set(SecretKind::Anthropic, &value).unwrap();
+}
+
+/// Se sobrou na saída algum pedaço do corpo de uma chave falsa ou do valor do cofre.
+fn shows_a_secret(text: &str) -> bool {
+    text.contains("B2c3") || text.contains("cofre")
+}
+
+#[tokio::test]
+async fn a_chave_na_nota_nao_vai_para_a_ia_pelo_historico() {
+    let (_dir, gate, state, pack) = setup().await;
+    store_vault_value(&state);
+    answer(&gate, &[NAMES]);
+    // O `list_mods` completa os itens no Modrinth: sem resposta, o teste esperaria o tempo todo.
+    gate.answer("GET", "/v2/projects", Answer::json(&json!([])));
+    let mut keys: Vec<String> = fake_keys().into();
+    keys.push(VAULT_VALUE.to_owned());
+    let notes: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let mut transaction = PackTransaction::new(root(&state, pack));
+    for (path, text) in noted_mods(&notes) {
+        transaction.write(&path, text.into()).unwrap();
+    }
+    transaction
+        .commit(&packwiz(&state), &CancellationToken::new())
+        .await
+        .unwrap();
+    let request = SaveRequest {
+        include_mod_notes: true,
+        version: "1.1.0".into(),
+        notes: String::new(),
+        mark_final: false,
+        utc_offset_minutes: 0,
+    };
+    let handle = state.operations.start(SAVE, Some(pack), false);
+    let when = Moment::now_utc();
+    let saved = save_core(&state, &packwiz(&state), pack, &request, when, &handle).await;
+    handle.finish(saved).unwrap();
+
+    let tools = PackTools::new(&state, pack, root(&state, pack), None);
+    for tool in ["get_history", "list_mods"] {
+        let output = tools.call(tool, &json!({})).await.unwrap();
+        let shown: Vec<&str> = output.items.iter().map(|item| item.text.as_str()).collect();
+        let shown = shown.join("\n");
+        // Os mods estão na saída; as chaves deles, não.
+        assert!(shown.contains("Mod anotado 9"), "{tool}: {shown}");
+        assert!(!shows_a_secret(&shown), "{tool}: {shown}");
+    }
+}
+
+/// Cada chave falsa (e o valor do cofre) escrita de cada jeito: nada dela chega à IA, nem pela
+/// nota (`list_mods`) nem pela mensagem da versão, que a guarda com o escape (`get_history`).
+#[tokio::test]
+async fn a_marcacao_nao_faz_a_chave_da_nota_chegar_a_ia() {
+    let (_dir, _gate, state, pack) = setup().await;
+    store_vault_value(&state);
+    let tools = PackTools::new(&state, pack, root(&state, pack), None);
+    let mut keys: Vec<String> = fake_keys().into();
+    keys.push(VAULT_VALUE.to_owned());
+    let mut passed = Vec::new();
+    for (number, key) in keys.iter().enumerate() {
+        let at = key.find(['_', '-', '$']).unwrap_or(2);
+        let (head, tail) = key.split_at(at);
+        let mark = u32::from(tail.chars().next().unwrap());
+        let forms = [
+            key.clone(),
+            format!("_{key}_"),
+            format!("__{key}__"),
+            format!("minha_{key}"),
+            key.replace('_', "\\_"),
+            key.replace('-', "\\-"),
+            key.replace('$', "\\$"),
+            format!("{head}&#{mark};{}", &tail[1..]),
+            format!("{}\u{200B}{}", &key[..12], &key[12..]),
+            format!("{}****{}", &key[..12], &key[12..]),
+        ];
+        for (index, form) in forms.iter().enumerate() {
+            let note = tools.written_by_user(&format!("a chave é {form}"));
+            let line = format!("- Mod 1.0: {}", changelog::escape_markdown(form));
+            let message = format!("### Mods adicionados\n{line}");
+            let history = tools.version_summary(&message);
+            for (tool, shown) in [("list_mods", note), ("get_history", history)] {
+                if shows_a_secret(&shown) {
+                    passed.push(format!("chave {number}, forma {index}, {tool}"));
+                }
+            }
+        }
+    }
+    assert_eq!(passed, Vec::<String>::new());
+    let plain = "Fazenda de ferro (v2): peçam no grupo_de_jogo";
+    assert_eq!(tools.written_by_user(plain), plain);
 }
 
 /// O `packs.json` do estado de teste, onde quer que ele o tenha posto.
