@@ -35,3 +35,10 @@ A caixa dos nomes segue o `core.ignorecase` do repositório, como o `.gitignore`
 - Num repositório ainda sem commits vale só o índice de agora. O Warden cria o primeiro commit junto com o repositório.
 - Um `refresh` feito por fora, com o packwiz na mão, ainda põe no índice o que o `.packwizignore` não exclui, e aí o pack passa a distribuir. O mesmo vale para um índice que já tinha o mundo antes desta regra. Nos dois casos o mundo aparece nas alterações, e a verificação de higiene aponta dados do jogo no índice.
 - Se o Warden for encerrado entre o `refresh` e a limpeza do índice, o índice fica com as entradas a mais, como no caso acima.
+
+## Limites conhecidos
+
+- **O Limpar desfaz a liberação.** O Limpar (de qualquer item), e trazer uma pasta para o Warden pedindo os arquivos de controle, acrescentam de novo a linha `/saves/`, que vem depois do `!` e o anula. É com essa linha que o Limpar da tela Publicar tira o mundo do índice, então ela não pode só deixar de ser acrescentada. **Pendente:** para o Limpar comum respeitar o `!`, é preciso separar os dois usos dele.
+- **Voltar de versão sem salvar:** se a versão restaurada distribuía o mundo e o último commit não, o mundo que sai da pasta e volta depois de outra ação some do índice e das alterações; o arquivo fica na pasta. Salvar logo depois de voltar funciona.
+- **Histórico danificado** (o HEAD aponta para um commit que não existe) com um arquivo novo de `saves/` a conferir: a ação dá erro interno e é desfeita, em vez de seguir como se nada fosse distribuído.
+- **Nome da pasta do mundo com parênteses ou com `+`, `$`, `^`, `[` ou `]`:** a linha com `!` libera no git e não no packwiz, e nada avisa. O Minecraft cria `New World (1)` quando o nome se repete. Renomear a pasta resolve.
