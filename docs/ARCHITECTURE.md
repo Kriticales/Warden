@@ -1103,7 +1103,7 @@ ADR-0069 (substitui a ADR-0025, que substituía a ADR-0017).
 
 ## 15. Concorrência, travas e cancelamento
 
-- **Runtime:** Tokio (o do Tauri). Trabalho bloqueante (hash de arquivos grandes, zip, `git2`, leitura de jars) vai para `spawn_blocking`.
+- **Runtime:** Tokio (o do Tauri). Trabalho bloqueante (hash de arquivos grandes, zip, `git2`, leitura de jars) vai para `spawn_blocking`. A exceção são as etapas de disco da exportação, que rodam em `block_in_place` na própria tarefa: a espera não pode ser abandonada com o disco no meio, e assim a trava do pack só é solta depois que ele termina.
 - **Travas por pack** (`PackLocks` em `warden-app`; ADR-0019 e ADR-0078): `RwLock` por `PackId`. Leituras (inventário, detalhes, diagnóstico rápido) pegam leitura; mutações pegam escrita. O `RwLock` do Tokio é justo: uma escrita na fila barra as leituras novas.
   - **A regra:** com a trava na mão, de leitura ou de escrita, nada de rede nem de espera por uma pessoa.
   - **Três etapas:** ler o disco e o git com a trava; soltar e consultar a rede; pegar a escrita, reler o pack, conferir e gravar, por uma função sem cliente de rede. A pasta do pack é pedida de novo em cada trava.
