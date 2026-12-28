@@ -6578,7 +6578,7 @@ dependencies = [
 
 [[package]]
 name = "warden-ai"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "criterion",
@@ -6602,7 +6602,7 @@ dependencies = [
 
 [[package]]
 name = "warden-app"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "hex",
@@ -6662,7 +6662,7 @@ dependencies = [
 
 [[package]]
 name = "warden-bisect"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "proptest",
  "regex",
@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "warden-catalog"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "hex",
  "proptest",
@@ -6704,7 +6704,7 @@ dependencies = [
 
 [[package]]
 name = "warden-configs"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "criterion",
  "jsonc-parser",
@@ -6725,7 +6725,7 @@ dependencies = [
 
 [[package]]
 name = "warden-core"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "junction",
  "proptest",
@@ -6743,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "warden-curseforge"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "proptest",
  "secrecy",
@@ -6763,7 +6763,7 @@ dependencies = [
 
 [[package]]
 name = "warden-diagnostics"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "criterion",
  "encoding_rs",
@@ -6793,7 +6793,7 @@ dependencies = [
 
 [[package]]
 name = "warden-discovery"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6818,7 +6818,7 @@ dependencies = [
 
 [[package]]
 name = "warden-export"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "criterion",
  "futures-util",
@@ -6850,7 +6850,7 @@ dependencies = [
 
 [[package]]
 name = "warden-http"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "bytes",
  "flate2",
@@ -6880,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "warden-import"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "hex",
  "secrecy",
@@ -6912,7 +6912,7 @@ dependencies = [
 
 [[package]]
 name = "warden-instance"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "hex",
  "md-5",
@@ -6942,7 +6942,7 @@ dependencies = [
 
 [[package]]
 name = "warden-jarmeta"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "criterion",
  "insta",
@@ -6962,7 +6962,7 @@ dependencies = [
 
 [[package]]
 name = "warden-java"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "flate2",
@@ -6988,7 +6988,7 @@ dependencies = [
 
 [[package]]
 name = "warden-launcher"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "encoding_rs",
@@ -7016,7 +7016,7 @@ dependencies = [
 
 [[package]]
 name = "warden-mixin"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "cafebabe",
  "proptest",
@@ -7036,7 +7036,7 @@ dependencies = [
 
 [[package]]
 name = "warden-modrinth"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "proptest",
  "rusqlite",
@@ -7056,7 +7056,7 @@ dependencies = [
 
 [[package]]
 name = "warden-packwiz"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "criterion",
  "hex",
@@ -7077,7 +7077,7 @@ dependencies = [
 
 [[package]]
 name = "warden-packwiz-cli"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "junction",
  "proptest",
@@ -7100,7 +7100,7 @@ dependencies = [
 
 [[package]]
 name = "warden-perf"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "proptest",
  "prost",
@@ -7118,7 +7118,7 @@ dependencies = [
 
 [[package]]
 name = "warden-project"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "criterion",
@@ -7157,7 +7157,7 @@ dependencies = [
 
 [[package]]
 name = "warden-scripts"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -7183,7 +7183,7 @@ dependencies = [
 
 [[package]]
 name = "warden-secrets"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "keyring-core",
  "proptest",
@@ -7202,7 +7202,7 @@ dependencies = [
 
 [[package]]
 name = "warden-server"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "regex",
  "serde",
@@ -7224,7 +7224,7 @@ dependencies = [
 
 [[package]]
 name = "warden-versioning"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -8144,7 +8144,7 @@ checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "xtask"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
