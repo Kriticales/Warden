@@ -690,7 +690,7 @@ async fn unmet_targets(state: &AppState, found: &StoreData) -> Vec<Target> {
         }
     }
     if !curseforge.is_empty()
-        && let Ok(client) = crate::commands::inventory::curseforge(state)
+        && let Ok(client) = crate::commands::inventory::curseforge_cached(state)
     {
         match client.projects(&curseforge, None).await {
             Ok(projects) => targets.extend(projects.into_iter().map(|project| Target {
@@ -834,7 +834,7 @@ async fn curseforge_metadata(
     if wanted.is_empty() {
         return HashMap::new();
     }
-    let client = match crate::commands::inventory::curseforge(state) {
+    let client = match crate::commands::inventory::curseforge_cached(state) {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(code = %error.code, "CurseForge indisponível para o diagnóstico");
