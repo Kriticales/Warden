@@ -1,8 +1,9 @@
 //! Limpeza do que sobrou de um fechamento no meio, ao abrir o app (ARCHITECTURE §13).
 //!
-//! - `cache/staging/`: cópias temporárias de exportação, publicação, importação e downloads por
-//!   link. As que existem ao abrir são anotadas na hora (nada as usa ainda) e apagadas em segundo
-//!   plano; as de operações novas têm outro nome e não entram.
+//! - `cache/staging/` (cópias temporárias de exportação, publicação e importação) e
+//!   `cache/links/` (downloads por link que não foram adicionados): o que há dentro ao abrir é
+//!   anotado na hora (nada o usa ainda) e apagado em segundo plano; o de operações novas tem
+//!   outro nome e não entra.
 //! - `.warden-creating-<id>` na pasta padrão dos packs: um pack que não terminou de ser criado ou
 //!   importado.
 //!
@@ -23,8 +24,8 @@ use crate::commands::packs::create_defaults;
 use crate::commands::storage::{contains, protected_paths};
 use crate::state::AppState;
 
-/// Nome da pasta das cópias temporárias, dentro do cache.
-const STAGING: &str = "staging";
+/// Pastas do cache cujo conteúdo não sobrevive a um fechamento.
+const TEMPORARY: [&str; 2] = ["staging", "links"];
 /// Começo do nome da pasta onde um pack é montado (`warden-project::create`,
 /// `warden-import::apply`).
 const CREATING: &str = ".warden-creating-";
@@ -42,12 +43,16 @@ pub(crate) fn start(state: &AppState) -> Option<JoinHandle<()>> {
     if state.packs.recovery().is_some() {
         return None;
     }
-    let staging = state.paths.cache_dir().join(STAGING);
-    let copies = if is_real_dir(&staging) {
-        real_dirs(&staging)
-    } else {
-        Vec::new()
-    };
+    let temporary: Vec<(PathBuf, Vec<PathBuf>)> = TEMPORARY
+        .iter()
+        .map(|name| state.paths.cache_dir().join(name))
+        .filter(|parent| is_real_dir(parent))
+        .map(|parent| {
+            let copies = real_dirs(&parent);
+            (parent, copies)
+        })
+        .filter(|(_, copies)| !copies.is_empty())
+        .collect();
     let packs_dir = create_defaults(state).packs_dir;
     let registered: HashSet<PackId> = state.packs.records().iter().map(|pack| pack.id).collect();
     let protected = protected_paths(state);
@@ -57,10 +62,12 @@ pub(crate) fn start(state: &AppState) -> Option<JoinHandle<()>> {
     let thread = std::thread::Builder::new()
         .name("startup-cleanup".to_owned())
         .spawn(move || {
-            if !copies.is_empty() && holds_any(&staging, &protected) {
-                tracing::warn!("a pasta das cópias temporárias contém uma pasta de packs e ficou");
-            } else {
-                remove_dirs(&copies, &protected);
+            for (parent, copies) in &temporary {
+                if holds_any(parent, &protected) {
+                    tracing::warn!(dir = %parent.display(), "contém uma pasta de packs e ficou");
+                } else {
+                    remove_dirs(copies, &protected);
+                }
             }
             let mut unfinished = real_dirs(&packs_dir);
             unfinished.retain(|dir| {
@@ -178,6 +185,24 @@ mod tests {
         assert!(cache.join("staging/nova/pack.toml").exists());
         assert!(cache.join("downloads/a.jar").exists());
         assert!(cache.join("tmp/b").exists());
+    }
+
+    /// pa-34: o download por link cortado some ao abrir, sem esperar outro download por link.
+    #[test]
+    fn download_por_link_cortado_some_ao_abrir() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let cache = state.paths.cache_dir();
+        write(cache.join("links/01J/x.jar"));
+
+        let thread = start(&state);
+        // Um download que comece com a limpeza em andamento não perde o arquivo dele.
+        write(cache.join("links/novo/y.jar"));
+        if let Some(thread) = thread {
+            thread.join().unwrap();
+        }
+
+        assert_eq!(names(&cache.join("links")), ["novo"]);
     }
 
     #[test]

@@ -447,7 +447,7 @@ async fn find_dependency(
     if source == Some(SourceId::Curseforge)
         && let Ok(id) = mod_id.parse::<u64>()
     {
-        let client = crate::commands::inventory::curseforge(state).ok()?;
+        let client = crate::commands::inventory::curseforge_cached(state).ok()?;
         return match client.project(id, None).await {
             Ok(project) => Some(DependencyCandidate {
                 source: SourceId::Curseforge,
