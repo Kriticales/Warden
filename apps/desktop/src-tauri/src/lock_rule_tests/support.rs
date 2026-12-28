@@ -89,8 +89,7 @@ pub(crate) fn simulate_game(state: &mut AppState, root: &Path, gate: &NetGate) {
     );
 }
 
-/// Guarda uma chave da CurseForge no cofre de teste. Cada chamada usa outra chave: a memória de
-/// chave recusada é do processo, e um caso não pode desligar a CurseForge dos outros.
+/// Guarda uma chave da CurseForge no cofre de teste. Cada chamada usa outra chave.
 pub(crate) fn save_curseforge_key(state: &AppState) {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);

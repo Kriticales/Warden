@@ -68,3 +68,11 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^sk-proj-0123456789abcdefghij_ABCDEF$''']
 paths = ['''^crates[/\\]warden-versioning[/\\]src[/\\]publish[/\\]secrets\.rs$''']
+
+[[allowlists]]
+description = "Token inventado do `warden-img://` no teste das imagens da lista de Mods: é o base64 de \"https://media.forgecdn.net/a.png\". Só este valor exato, só neste arquivo."
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^aHR0cHM6Ly9tZWRpYS5mb3JnZWNkbi5uZXQvYS5wbmc$''']
+paths = ['''^apps[/\\]desktop[/\\]src[/\\]features[/\\]pack-editor[/\\]mods[/\\]ModsPage\.test\.tsx$''']
