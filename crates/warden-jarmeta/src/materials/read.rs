@@ -131,11 +131,14 @@ impl Walk<'_> {
                 continue;
             };
             let max = self.limits.max_nested_jar_bytes.min(self.nested_budget);
-            let Some(bytes) = read_entry(zip, nested.path.trim_start_matches('/'), max) else {
+            let Some(entry) = read_entry(zip, nested.path.trim_start_matches('/'), max) else {
                 continue;
             };
-            self.nested_budget = self.nested_budget.saturating_sub(len(&bytes));
-            let Ok(mut inner) = ZipArchive::new(Cursor::new(bytes)) else {
+            self.nested_budget = self.nested_budget.saturating_sub(len(&entry.bytes));
+            if !entry.whole {
+                continue;
+            }
+            let Ok(mut inner) = ZipArchive::new(Cursor::new(entry.bytes)) else {
                 continue;
             };
             self.visit(
@@ -178,17 +181,23 @@ pub(super) struct JarFiles<'a, R> {
 }
 
 impl<R: Read + Seek> JarFiles<'_, R> {
-    /// Um arquivo de texto, até `max` bytes e dentro do orçamento.
+    /// Um arquivo de texto, até `max` bytes e dentro do orçamento. O que foi descompactado conta
+    /// mesmo quando o arquivo é recusado.
     fn text(&mut self, name: &str, max: u64) -> Option<String> {
-        let bytes = read_entry(self.zip, name, max.min(self.room.bytes))?;
-        self.room.bytes = self.room.bytes.saturating_sub(len(&bytes));
-        Some(text::decode(&bytes).text)
+        let entry = read_entry(self.zip, name, max.min(self.room.bytes))?;
+        self.room.bytes = self.room.bytes.saturating_sub(len(&entry.bytes));
+        entry.whole.then(|| text::decode(&entry.bytes).text)
     }
 
     /// Conta estes textos, de um arquivo só, e fica com os que ainda cabem.
     pub(super) fn keep(&mut self, mut list: Vec<String>) -> Vec<String> {
         list.retain(|text| self.room.take(text.len()));
         list
+    }
+
+    /// Ainda cabe algum texto?
+    pub(super) fn has_room(&self) -> bool {
+        self.room.left()
     }
 
     /// Conta o texto que vai com um arquivo; `false` quando não cabe mais nada.
@@ -230,15 +239,21 @@ fn len(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
-/// Bytes de uma entrada, até `max` (contados depois de descompactar).
-fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Option<Vec<u8>> {
+/// Uma entrada descompactada.
+struct EntryBytes {
+    bytes: Vec<u8>,
+    /// `false` se passa do limite ou está corrompida: os bytes são só o começo.
+    whole: bool,
+}
+
+/// Uma entrada, até pouco mais de `max` bytes (contados depois de descompactar).
+fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Option<EntryBytes> {
     let index = zip.index_for_name(name)?;
     let file = zip.by_index(index).ok()?;
     let mut bytes = Vec::new();
-    file.take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (len(&bytes) <= max).then_some(bytes)
+    let read = file.take(max.saturating_add(1)).read_to_end(&mut bytes);
+    let whole = read.is_ok() && len(&bytes) <= max;
+    Some(EntryBytes { bytes, whole })
 }
 
 /// Um ID completo e válido (`tin_ore` → `minecraft:tin_ore`), em minúsculas.
@@ -486,4 +501,36 @@ fn legacy_key(line: &str) -> Option<&str> {
     let key = key.strip_suffix(".name")?;
     let item = key.starts_with("item.") || key.starts_with("tile.");
     (item && key.len() <= MAX_TEXT && naming::of_legacy_key(key).is_some()).then_some(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use super::*;
+
+    /// Sem isto, um jar com muitos arquivos grandes demais daria trabalho sem limite.
+    #[test]
+    fn arquivo_recusado_tambem_gasta_o_orcamento() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("a.json", zip::write::SimpleFileOptions::default())
+            .expect("entrada");
+        writer.write_all(&[b' '; 5000]).expect("entrada");
+        let mut zip = ZipArchive::new(writer.finish().expect("zip")).expect("zip");
+        let mut room = Room {
+            bytes: 10_000,
+            values: 1,
+        };
+        let mut jar = JarFiles {
+            names: BTreeSet::new(),
+            zip: &mut zip,
+            room: &mut room,
+        };
+        assert_eq!(jar.text("a.json", 4000), None);
+        assert_eq!(jar.room.bytes, 10_000 - 4001);
+        assert_eq!(jar.text("a.json", 5000).map(|text| text.len()), Some(5000));
+        assert_eq!(jar.text("a.json", 5000), None);
+        assert_eq!(jar.room.bytes, 0);
+    }
 }

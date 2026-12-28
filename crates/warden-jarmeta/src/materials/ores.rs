@@ -52,22 +52,41 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
     }
     let mut linked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if !placed.is_empty() {
-        let placed_tags: BTreeMap<String, String> = jar
+        // Cada tag é aberta uma vez, mesmo que muitos modificadores a citem.
+        let mut tags: BTreeMap<String, PlacedTag> = jar
             .data("tags/worldgen/placed_feature")
             .into_iter()
+            .map(|(id, file)| (id, PlacedTag { file, ids: None }))
             .collect();
-        for folder in ["forge/biome_modifier", "neoforge/biome_modifier"] {
+        'folders: for folder in ["forge/biome_modifier", "neoforge/biome_modifier"] {
             for (_, file) in jar.data(folder) {
+                if !jar.has_room() {
+                    break 'folders;
+                }
                 let Some(json) = jar.json(&file).filter(adds_features) else {
                     continue;
                 };
-                let ids = placed_ids(jar, json.get("features"), &placed_tags);
-                for id in jar.keep(ids) {
-                    if let Some(feature) = placed.get(&id) {
-                        linked
-                            .entry(feature.clone())
-                            .or_default()
-                            .insert(format!("{prefix}{file}"));
+                let path = format!("{prefix}{file}");
+                for cited in cited_features(&json) {
+                    let one;
+                    let ids = if let Some(tag) = cited.strip_prefix('#') {
+                        let Some(tag) = resource_id(tag).and_then(|id| tags.get_mut(&id)) else {
+                            continue;
+                        };
+                        tag.ids.get_or_insert_with(|| tag_values(jar, &tag.file))
+                    } else {
+                        one = resource_id(cited);
+                        one.as_slice()
+                    };
+                    for id in ids {
+                        // A ligação guarda o caminho do modificador.
+                        if !jar.take(path.len()) {
+                            break 'folders;
+                        }
+                        if let Some(feature) = placed.get(id) {
+                            let files = linked.entry(feature.clone()).or_default();
+                            files.insert(path.clone());
+                        }
                     }
                 }
             }
@@ -89,6 +108,13 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
         .collect()
 }
 
+/// Uma tag de `placed_feature` do jar.
+struct PlacedTag {
+    file: String,
+    /// O que ela cita, depois de aberta.
+    ids: Option<Vec<String>>,
+}
+
 fn namespace_of(id: &str) -> String {
     id.split_once(':').map_or(id, |(ns, _)| ns).to_owned()
 }
@@ -100,29 +126,13 @@ fn adds_features(json: &Value) -> bool {
         .is_some_and(|kind| !kind.contains("remove"))
 }
 
-/// Os `placed_feature` citados: um ID, uma lista ou uma tag do próprio jar.
-fn placed_ids<R: Read + Seek>(
-    jar: &mut JarFiles<'_, R>,
-    value: Option<&Value>,
-    tags: &BTreeMap<String, String>,
-) -> Vec<String> {
-    let texts: Vec<&str> = match value {
-        Some(Value::String(text)) => vec![text],
+/// O que um modificador acrescenta, sem repetição: um ID, uma lista de IDs ou uma tag (`#…`).
+fn cited_features(json: &Value) -> BTreeSet<&str> {
+    match json.get("features") {
+        Some(Value::String(text)) => BTreeSet::from([text.as_str()]),
         Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    };
-    let mut out = Vec::new();
-    for text in texts {
-        match text.strip_prefix('#') {
-            Some(tag) => {
-                if let Some(file) = resource_id(tag).and_then(|id| tags.get(&id)) {
-                    out.extend(tag_values(jar, file));
-                }
-            }
-            None => out.extend(resource_id(text)),
-        }
+        _ => BTreeSet::new(),
     }
-    out
 }
 
 /// Os blocos de `config.targets[].state.Name`, sem repetição.

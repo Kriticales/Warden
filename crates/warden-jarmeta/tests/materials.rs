@@ -498,3 +498,33 @@ fn nomes_demais_nao_esgotam_a_memoria() {
     let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
     assert!((1..=100_000).contains(&found.names.len()));
 }
+
+/// Um `biome_modifier` que repete a mesma tag, e outros que a citam de novo.
+#[cfg(target_os = "linux")]
+#[test]
+fn tag_repetida_num_biome_modifier_nao_esgota_a_memoria() {
+    if !with_little_memory("tag_repetida_num_biome_modifier_nao_esgota_a_memoria") {
+        return;
+    }
+    let ids: Vec<String> = (0..30_000).map(|n| format!(r#""a:p{n}""#)).collect();
+    let repeated = vec![r##""#a:all""##; 30_000].join(",");
+    let mut jar = JarBuilder::new()
+        .file(
+            "data/a/worldgen/configured_feature/f.json",
+            ore("a:tin_ore"),
+        )
+        .file("data/a/worldgen/placed_feature/p0.json", placed("a:f"))
+        .file(
+            "data/a/tags/worldgen/placed_feature/all.json",
+            tag(&ids.join(",")),
+        );
+    for n in 0..3 {
+        jar = jar.file(
+            &format!("data/a/forge/biome_modifier/m{n}.json"),
+            modifier("forge:add_features", &format!("[{repeated}]")),
+        );
+    }
+    let found = read(jar);
+    let linked = |ores: &[warden_jarmeta::materials::OreFeature]| ores[0].biome_modifiers.len();
+    assert_eq!((found.ores.len(), linked(&found.ores)), (1, 3));
+}
