@@ -14,14 +14,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use warden_core::{AppPaths, PackId};
 use warden_diagnostics::postcrash::{AnalysisContext, SessionFiles, SessionOutcome};
-use warden_diagnostics::pretest::{attribute_mixin_owners, build_index, redirect_to_forgified};
-use warden_diagnostics::{LogLoader, SourceKind};
+use warden_diagnostics::pretest::{
+    asks_for_original_fabric_api, attribute_mixin_owners, build_index, redirect_to_forgified,
+};
+use warden_diagnostics::{LogLoader, SourceKind, SuggestedFix};
 use warden_instance::InstanceDirs;
 use warden_jarmeta::Loader;
+use warden_launcher::LoaderSpec;
 use warden_launcher::session::{SessionDir, SessionRecord, list_sessions};
 
-use super::input::{checked, index_input, read_snapshot, store_of};
-use super::report::{ItemNames, ReportFinding, report_finding};
+use super::input::{PackSnapshot, checked, index_input, read_snapshot, store_of};
+use super::report::{ItemNames, ReportFinding, finding_id, report_finding};
 use crate::error::AppError;
 use crate::operations::OperationHandle;
 use crate::state::AppState;
@@ -118,12 +121,7 @@ async fn analyze(
         froze: false,
     };
     let index = index_input(&snapshot);
-    let projects: Vec<_> = snapshot
-        .items
-        .iter()
-        .filter(|item| checked(item))
-        .filter_map(|item| Some((store_of(item)?, item.project_id.clone()?)))
-        .collect();
+    let projects = store_projects(&snapshot);
     let (analysis, mod_paths) = tokio::task::spawn_blocking(move || {
         let mut analysis =
             warden_diagnostics::analyze_session(&files, &context, Some(&outcome))
@@ -133,7 +131,7 @@ async fn analyze(
             let pass = build_index(&input, &jars_dir, &cache_dir);
             attribute_mixin_owners(&mut analysis, &pass.index);
             redirect_to_forgified(
-                &mut analysis,
+                analysis.findings.iter_mut().map(|entry| &mut entry.finding),
                 &pass.index,
                 projects.iter().map(|(source, id)| (*source, id.as_str())),
             );
@@ -217,6 +215,78 @@ fn records_dir(
     })
 }
 
+/// O projeto de cada item do pack na loja dele.
+fn store_projects(snapshot: &PackSnapshot) -> Vec<(warden_diagnostics::Source, String)> {
+    snapshot
+        .items
+        .iter()
+        .filter(|item| checked(item))
+        .filter_map(|item| Some((store_of(item)?, item.project_id.clone()?)))
+        .collect()
+}
+
+/// Um resultado gravado antes de o Warden tratar o Sinytra Connector leva à Fabric API original.
+/// A troca vale ao devolver; o `session.json` fica como está. O pack só é lido (com a trava de
+/// leitura, solta antes dos jars) quando há o que trocar: sessão de Forge ou `NeoForge` cujo
+/// resultado cita a original. Sem conseguir ler o pack, vale o gravado.
+async fn redirect_stored(
+    state: &AppState,
+    pack_id: PackId,
+    loader: &LoaderSpec,
+    mut diagnosis: CrashDiagnosis,
+) -> CrashDiagnosis {
+    let takes_connector = matches!(
+        loader,
+        LoaderSpec::Forge { .. } | LoaderSpec::NeoForge { .. }
+    );
+    let asks: Vec<bool> = diagnosis
+        .findings
+        .iter()
+        .map(|entry| asks_for_original_fabric_api(&entry.finding))
+        .collect();
+    if !takes_connector || !asks.contains(&true) {
+        return diagnosis;
+    }
+    let Ok(snapshot) = read_snapshot(state, pack_id, None).await else {
+        return diagnosis;
+    };
+    let Some(input) = index_input(&snapshot) else {
+        return diagnosis;
+    };
+    let projects = store_projects(&snapshot);
+    let jars_dir = InstanceDirs::for_pack(&state.paths, pack_id).game_dir;
+    let cache_dir = state.paths.cache_dir();
+    let mut findings = diagnosis.findings.clone();
+    let redirected = tokio::task::spawn_blocking(move || {
+        let pass = build_index(&input, &jars_dir, &cache_dir);
+        redirect_to_forgified(
+            findings.iter_mut().map(|entry| &mut entry.finding),
+            &pass.index,
+            projects
+                .iter()
+                .map(|(source, project)| (*source, project.as_str())),
+        );
+        for (entry, asked) in findings.iter_mut().zip(asks) {
+            if asked && !asks_for_original_fabric_api(&entry.finding) {
+                // O mesmo que a análise de agora daria: o id e os nomes seguem a correção.
+                entry.id = finding_id(&entry.finding, &entry.items);
+                let fixes = entry.finding.fixes();
+                entry.labels.retain(|id, _| {
+                    fixes.iter().any(|fix| {
+                        matches!(fix, SuggestedFix::AddDependency { mod_id, .. } if mod_id == id)
+                    })
+                });
+            }
+        }
+        findings
+    })
+    .await;
+    if let Ok(findings) = redirected {
+        diagnosis.findings = findings;
+    }
+    diagnosis
+}
+
 /// "Por que travou" de uma sessão gravada: a análise do `session.json` ou, nas sessões sem
 /// ela, a análise feita agora. Erros: `app.TEST_SESSION_NOT_FOUND`.
 pub(crate) async fn crash_of_session(
@@ -229,7 +299,7 @@ pub(crate) async fn crash_of_session(
     if let Some(stored) = record.extra.get(SESSION_FIELD)
         && let Ok(diagnosis) = serde_json::from_value::<CrashDiagnosis>(stored.clone())
     {
-        return Ok(diagnosis);
+        return Ok(redirect_stored(state, pack_id, &record.game.loader, diagnosis).await);
     }
     let started_ms = record
         .extra

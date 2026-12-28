@@ -13,7 +13,7 @@ pub mod mixin_overlap;
 mod rules;
 
 pub use index_pass::{IndexPass, attribute_mixin_owners, build_index};
-pub use rules::{UNCONFIRMED_DEP_TITLE, redirect_to_forgified};
+pub use rules::{UNCONFIRMED_DEP_TITLE, asks_for_original_fabric_api, redirect_to_forgified};
 
 use std::collections::HashMap;
 

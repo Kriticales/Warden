@@ -1974,6 +1974,7 @@ fn sha256(bytes: &[u8]) -> String {
 /// Um pack NeoForge 1.21.1 com os arquivos dados, sem o packwiz.
 fn neoforge_pack(state: &AppState, dir: &Path, files: &[(&str, &[u8])]) -> PackId {
     let root = dir.join("pack");
+    fs::create_dir_all(&root).unwrap();
     let mut index = warden_packwiz::PackIndex::default();
     for (path, bytes) in files {
         let file = root.join(path);
@@ -2112,4 +2113,100 @@ async fn por_que_travou_reconhece_o_connector_pela_loja() {
     );
     let added = added_after_crash(&state, pack, &[], &missing_fabric_api_log()).await;
     assert_eq!(added, ["forgified-fabric-api"]);
+}
+
+/// Uma sessão de NeoForge que travou com o log dado.
+fn crashed_on_neoforge(
+    state: &AppState,
+    pack: PackId,
+    output: &str,
+) -> warden_launcher::session::SessionDir {
+    let dirs = warden_instance::InstanceDirs::for_pack(&state.paths, pack);
+    let started = std::time::SystemTime::now();
+    let session = warden_launcher::session::SessionDir::create(
+        &dirs.state_dir.join("sessions"),
+        started,
+    )
+    .unwrap();
+    fs::write(session.output_log(), output).unwrap();
+    let exit = warden_launcher::process::GameExit {
+        outcome: warden_launcher::outcome::Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: warden_launcher::outcome::CrashArtifacts::default(),
+    };
+    let loader = warden_launcher::LoaderSpec::NeoForge {
+        version: "21.1.93".into(),
+    };
+    let game = warden_launcher::GameSpec::new("1.21.1", loader).unwrap();
+    let record = warden_launcher::session::SessionRecord::from_exit(
+        started,
+        &exit,
+        &game,
+        21,
+        None,
+        &dirs.game_dir,
+    );
+    session.write_record(&record).unwrap();
+    session
+}
+
+/// Achado da revisão: o resultado que uma versão anterior gravou no `session.json` leva à Fabric
+/// API original. Ao devolver, com o Connector no pack, leva à Forgified; o arquivo não muda.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resultado_gravado_antes_tambem_leva_a_forgified() {
+    let meta = "name = \"Connector\"\nfilename = \"connector.jar\"\nside = \"both\"\n\n\
+                [download]\nurl = \"https://cdn.modrinth.com/data/u58R1TMW/versions/x/connector.jar\"\n\
+                hash-format = \"sha512\"\nhash = \"00\"\n\n\
+                [update]\n[update.modrinth]\nmod-id = \"u58R1TMW\"\nversion = \"x\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = neoforge_pack(
+        &state,
+        dir.path(),
+        &[("mods/connector.pw.toml", meta.as_bytes())],
+    );
+    let session = crashed_on_neoforge(&state, pack, &missing_fabric_api_log());
+    let id = session.path().file_name().unwrap().to_string_lossy().into_owned();
+    let now = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+
+    // O que a versão anterior gravava: o mesmo resultado, com a original.
+    let old = serde_json::to_string(&now)
+        .unwrap()
+        .replace("forgified-fabric-api", "fabric_api");
+    assert!(old.contains("fabric_api"), "{old}");
+    let mut record = session.read_record().unwrap();
+    record.extra.insert(
+        super::crash::SESSION_FIELD.to_owned(),
+        serde_json::from_str(&old).unwrap(),
+    );
+    session.write_record(&record).unwrap();
+    let stored = serde_json::to_string(&session.read_record().unwrap().extra).unwrap();
+
+    let shown = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+    assert_eq!(shown, now);
+    let after = serde_json::to_string(&session.read_record().unwrap().extra).unwrap();
+    assert_eq!(after, stored, "o session.json não é regravado");
+
+    // Sem o Connector no pack, o gravado vale como está.
+    let other = tempfile::tempdir().unwrap();
+    let state = test_state(other.path());
+    let pack = neoforge_pack(&state, other.path(), &[]);
+    let session = crashed_on_neoforge(&state, pack, &missing_fabric_api_log());
+    let id = session.path().file_name().unwrap().to_string_lossy().into_owned();
+    let mut record = session.read_record().unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&old).unwrap();
+    record
+        .extra
+        .insert(super::crash::SESSION_FIELD.to_owned(), stored.clone());
+    session.write_record(&record).unwrap();
+    let shown = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(&shown).unwrap(), stored);
 }

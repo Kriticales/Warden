@@ -15,7 +15,6 @@ use crate::graph::{
     walk_kept,
 };
 use crate::model::{Evidence, Finding, ItemRef, RuleCode, Severity, SideChoice, SuggestedFix};
-use crate::postcrash::Analysis;
 use crate::pretest::curated;
 use crate::pretest::mc_version::{for_fabric, release_cmp};
 use crate::pretest::{ApiRelationKind, Input, PackItem, Pass, ReleaseChannel};
@@ -1189,8 +1188,8 @@ fn forgified_instead_of(dependency: &str) -> Option<&'static str> {
 /// (`fabric_api`), que levaria à original. Com o Connector no pack, reconhecido pelo projeto na
 /// loja (`projects`, os dos itens do pack) ou pelo mod de um jar de `index`, as correções
 /// "Adicionar dependência" passam à Forgified.
-pub fn redirect_to_forgified<'a>(
-    analysis: &mut Analysis,
+pub fn redirect_to_forgified<'a, 'f>(
+    findings: impl IntoIterator<Item = &'f mut Finding>,
     index: &PackIndex,
     projects: impl IntoIterator<Item = (crate::Source, &'a str)>,
 ) {
@@ -1210,9 +1209,18 @@ pub fn redirect_to_forgified<'a>(
     if !by_store && !by_jar() {
         return;
     }
-    for entry in &mut analysis.findings {
-        entry.finding.redirect_dependencies(forgified_instead_of);
+    for finding in findings {
+        finding.redirect_dependencies(forgified_instead_of);
     }
+}
+
+/// Se o achado manda adicionar a Fabric API original, que o Connector descarta.
+#[must_use]
+pub fn asks_for_original_fabric_api(finding: &Finding) -> bool {
+    finding.fixes().iter().any(|fix| {
+        matches!(fix, SuggestedFix::AddDependency { mod_id, .. }
+            if forgified_instead_of(mod_id).is_some())
+    })
 }
 
 /// O projeto da Fabric API original em cada loja.
