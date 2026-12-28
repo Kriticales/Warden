@@ -1370,6 +1370,30 @@ fn failed_round(log: &[String], exception: Option<&str>) -> (Failure, Option<Str
     (failure, hash)
 }
 
+/// A frase do Forge ("Mixin apply failed …") tem um padrão próprio no catálogo
+/// (`mixin.apply_failed`), e o mesmo filtro vale para ela: o aviso não vira assinatura.
+#[test]
+fn a_frase_de_mixin_do_forge_passa_pelo_mesmo_filtro() {
+    let line = |level: &str, config: &str| {
+        format!(
+            "[19:53:26] [main/{level}] [mixin/]: Mixin apply failed {config}:MixinQuebrado -> \
+             net.minecraft.class_310: \
+             org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException \
+             Critical injection failure"
+        )
+    };
+
+    let (failure, hash) = failed_round(&[line("WARN", "x.mixins.json")], None);
+    assert_ne!(failure.anchor, Anchor::Mixin);
+    assert_eq!(hash, None);
+
+    for config in ["x.mixins.json", "mixins.x.json"] {
+        let (failure, hash) = failed_round(&[line("FATAL", config)], None);
+        assert_eq!(failure.anchor, Anchor::Mixin, "{config}");
+        assert!(hash.is_some(), "{config}");
+    }
+}
+
 /// mixin-bisect-5: o aviso do mixin opcional está no log de toda rodada com aquele mod ligado, e
 /// o catálogo o põe na frente do crash report. Ele não pode fazer duas quedas diferentes parecerem
 /// a mesma, nem esconder a dependência que faltou.

@@ -14,13 +14,13 @@ import { Button } from '../../../components/ui/button';
 import { Dialog } from '../../../components/ui/dialog';
 import type {
   FormatAnalysis,
-  FormatExportResult,
   LauncherFormat,
   OperationSnapshot,
   PackId,
 } from '../../../lib/ipc/bindings';
 import { commandError } from '../../../lib/ipc/query';
 import { useCancelOperation } from '../api';
+import { useExportResults, useUnseenResult } from '../results';
 import { useFormatRun, useRunningFormatExport } from './api';
 import { obstacle, toChoices, type FormatDecisions } from './model';
 import { FormatResultDialog } from './FormatResultDialog';
@@ -49,17 +49,14 @@ export function FormatAction({
   const hintId = useId();
   const run = useFormatRun(packId, format);
   const running = useRunningFormatExport(packId);
-  const [result, setResult] = useState<FormatExportResult | null>(null);
+  const result = useUnseenResult(packId, format);
+  const clearResult = useExportResults((state) => state.clear);
   const [confirmErrors, setConfirmErrors] = useState(false);
   const errors = diagnosticErrors ?? 0;
   const blocked = obstacle(analysis, decisions);
 
   const start = () => {
-    run.mutate(toChoices(analysis, decisions), {
-      onSuccess: (value) => {
-        if (value) setResult(value);
-      },
-    });
+    run.mutate(toChoices(analysis, decisions));
   };
   const hint = (() => {
     if (blocked === 'blocked') return t('exportarFormatos:acao.bloqueado');
@@ -112,7 +109,7 @@ export function FormatAction({
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
-          if (!open) setResult(null);
+          if (!open) clearResult(packId, format);
         }}
       >
         {result ? <FormatResultDialog result={result} /> : null}

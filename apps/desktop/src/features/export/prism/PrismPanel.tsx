@@ -24,6 +24,7 @@ import type {
 } from '../../../lib/ipc/bindings';
 import { Checkbox } from '../../settings/components/fields';
 import { useCancelOperation } from '../api';
+import { useExportResults, useUnseenResult } from '../results';
 import { useTestSettings } from '../../pack-editor/api';
 import { usePrismAnalysis, usePrismRun, useRevealPrism, useRunningPrism } from './api';
 import { PrismSteps } from './PrismSteps';
@@ -48,7 +49,8 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
   const memory = fixedMemory(settings.data?.settings.memory);
   const [swaps, setSwaps] = useState<readonly string[]>([]);
   const [confirmLocal, setConfirmLocal] = useState(false);
-  const [result, setResult] = useState<PrismResult | null>(null);
+  const result = useUnseenResult(packId, 'prism');
+  const clearResult = useExportResults((state) => state.clear);
 
   if (analysis.isPending) return <LoadingState label={t('carregando')} />;
   if (analysis.isError) {
@@ -69,14 +71,7 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
   const disabled = reason !== null;
 
   const start = () => {
-    run.mutate(
-      { confirmLocalFiles: confirmLocal, swaps: [...swaps] },
-      {
-        onSuccess: (value) => {
-          if (value) setResult(value);
-        },
-      },
-    );
+    run.mutate({ confirmLocalFiles: confirmLocal, swaps: [...swaps] });
   };
 
   return (
@@ -216,7 +211,7 @@ export function PrismPanel({ packId, readOnly }: { packId: PackId; readOnly: boo
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
-          if (!open) setResult(null);
+          if (!open) clearResult(packId, 'prism');
         }}
       >
         {result ? <ResultDialog result={result} memory={memory} /> : null}

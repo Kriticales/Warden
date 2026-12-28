@@ -23,6 +23,7 @@ import type {
 import { formatBytes } from '../../../lib/format';
 import { commandError } from '../../../lib/ipc/query';
 import { useCancelOperation, useExportRun, useRevealExport, useRunningExport } from '../api';
+import { useExportResults, useUnseenResult } from '../results';
 
 function isCancelled(error: unknown): boolean {
   const code = commandError(error)?.code;
@@ -43,16 +44,21 @@ export function ExportAction({
   const { t } = useTranslation('exportar');
   const run = useExportRun(packId);
   const running = useRunningExport(packId);
-  const [result, setResult] = useState<{ format: ExportFormat; value: ExportResult } | null>(null);
+  // Pasta e .zip dividem este painel: o pedido de um pode terminar com o outro marcado.
+  const otherFormat: ExportFormat = format === 'zip' ? 'folder' : 'zip';
+  const own = useUnseenResult(packId, format);
+  const other = useUnseenResult(packId, otherFormat);
+  const result = own
+    ? { format, value: own }
+    : other
+      ? { format: otherFormat, value: other }
+      : null;
+  const clearResult = useExportResults((state) => state.clear);
   const [confirmErrors, setConfirmErrors] = useState(false);
   const errors = diagnosticErrors ?? 0;
 
   const start = () => {
-    run.mutate(format, {
-      onSuccess: (value) => {
-        if (value) setResult({ format, value });
-      },
-    });
+    run.mutate(format);
   };
 
   return (
@@ -93,7 +99,7 @@ export function ExportAction({
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
-          if (!open) setResult(null);
+          if (!open && result) clearResult(packId, result.format);
         }}
       >
         {result ? <ResultDialog format={result.format} result={result.value} /> : null}

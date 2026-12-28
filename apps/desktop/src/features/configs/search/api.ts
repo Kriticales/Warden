@@ -81,10 +81,17 @@ export function useConfigSearch(
   return useQuery({
     queryKey: searchKeys.query(packId, origin, query, modId, onlyChanged),
     // A busca vai junto da resposta: enquanto a próxima não chega, a tela diz de qual é.
-    queryFn: async (): Promise<SearchAnswer> => ({
-      ...unwrap(await commands.configSearch(packId, origin, query, modId, onlyChanged)),
-      query,
-    }),
+    queryFn: async ({ client, queryKey, signal }): Promise<SearchAnswer> => {
+      const read = async () =>
+        unwrap(await commands.configSearch(packId, origin, query, modId, onlyChanged));
+      const first = await read();
+      // Só uma repetição imediata: duas buscas ativas do mesmo tipo podem se cancelar.
+      const response = first.cancelled && !signal.aborted ? await read() : first;
+      const results = response.cancelled
+        ? (client.getQueryData<SearchAnswer>(queryKey)?.results ?? response.results)
+        : response.results;
+      return { ...response, results, query };
+    },
     enabled,
     staleTime: 0,
     placeholderData: keepPreviousData,

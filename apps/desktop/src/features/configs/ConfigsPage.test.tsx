@@ -95,6 +95,8 @@ interface Options {
   writeError?: boolean;
   /** `config_write` só responde quando esta promessa terminar. */
   writeWaits?: Promise<void>;
+  /** O aviso de uma gravação do pack, emitido antes da resposta do Rust. */
+  onPackWrite?: () => Promise<void>;
   /** Chaves diferentes entre o teste e o pack, por arquivo (`config_compare`). */
   differences?: Record<string, KeyDifference[]>;
   /** Resposta de `config_search`. */
@@ -274,6 +276,7 @@ function openConfigs(path: string, options: Options = {}) {
           return { hash: file.hash, size: text.length, changed: false };
         }
         disk[args.path as string] = { ...file, text, hash: hashOf(text) };
+        if (args.origin === 'pack') await options.onPackWrite?.();
         return { hash: disk[args.path as string]?.hash, size: text.length, changed: true };
       },
     },
@@ -605,6 +608,44 @@ describe('Configs (T12)', () => {
         true,
       );
     });
+
+    it.each(['com aviso', 'sem aviso', 'na instância'] as const)(
+      'salvar %s relê a lista uma vez e mantém o texto novo no editor',
+      async (kind) => {
+        const user = userEvent.setup();
+        const reading = deferred<undefined>();
+        const instance = kind === 'na instância';
+        const options: Options = {
+          pack: instance ? {} : { [CREATE]: entry(CREATE_TEXT) },
+          instance: instance ? { [CREATE]: entry(CREATE_TEXT) } : null,
+          diff: false,
+        };
+        const { backend, row } = openConfigs(
+          `?arquivo=${CREATE}${instance ? '&origem=instancia' : ''}`,
+          options,
+        );
+        if (kind === 'com aviso') {
+          options.onPackWrite = () =>
+            backend.emit('pack-changed', { packId: row.id, areas: ['configs'], external: false });
+        }
+        await type('# novo');
+        const lists = backend.callsOf('config_overview').length;
+        const files = backend.callsOf('config_read').length;
+        options.overviewWaits = () => reading.promise;
+        options.readWaits = () => reading.promise;
+
+        await user.click(screen.getByRole('button', { name: 'Salvar' }));
+        await screen.findByText('create-common.toml salvo.');
+        expect(backend.callsOf('config_overview')).toHaveLength(lists + 1);
+        expect(backend.callsOf('config_read')).toHaveLength(files + (kind === 'com aviso' ? 2 : 1));
+        expect((await editorText()).textContent).toContain('# novo');
+        await act(async () => {
+          reading.resolve(undefined);
+          await reading.promise;
+        });
+        expect((await editorText()).textContent).toContain('# novo');
+      },
+    );
   });
 
   it('preserva o fim de linha CRLF ao gravar (bytes do que não foi editado)', async () => {

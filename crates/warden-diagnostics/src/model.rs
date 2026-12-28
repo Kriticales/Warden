@@ -356,6 +356,28 @@ impl Finding {
         self
     }
 
+    /// Troca o id de cada "Adicionar dependência" para o que `replacement` der.
+    pub(crate) fn redirect_dependencies(
+        &mut self,
+        replacement: impl Fn(&str) -> Option<&'static str>,
+    ) {
+        for fix in std::mem::take(&mut self.fixes) {
+            let fix = match fix {
+                SuggestedFix::AddDependency {
+                    mod_id,
+                    version_range,
+                } => SuggestedFix::AddDependency {
+                    mod_id: replacement(&mod_id).map_or(mod_id, str::to_owned),
+                    version_range,
+                },
+                other => other,
+            };
+            if !self.fixes.contains(&fix) {
+                self.fixes.push(fix);
+            }
+        }
+    }
+
     pub(crate) fn push_item(&mut self, item: ItemRef) {
         if !self.items.contains(&item) {
             self.items.push(item);
