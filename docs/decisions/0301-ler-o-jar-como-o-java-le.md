@@ -30,6 +30,34 @@ Há três jeitos de achar um arquivo num zip, e todos os carregadores que o Ward
 | `zipfs` | igual, mas **só** aceita o comentário exato; até o 21, não confere a marca do cabeçalho de cada arquivo | `jdk/nio/zipfs/ZipFileSystem.java`; no 8, `com/sun/nio/zipfs` |
 | em sequência (`ZipInputStream` e `JarInputStream`) | do byte zero, um cabeçalho local atrás do outro, com o nome, o método e o tamanho que **eles** dizem; não olha o diretório | `java/util/zip/ZipInputStream.java` |
 
+### Campo por campo
+
+O que cada leitor faz com cada campo dos cabeçalhos, lido no código do OpenJDK 8, 17, 21 e 25 e, onde está dito, no 8u51 (o Java 8 do launcher oficial) e no 8u202. **Provado** quer dizer que um jar montado para isso foi aberto nesse Java; os jars estão em `tests/leitores.rs`. O resto é leitura do código. "Diretório" é o registro no diretório central; "cabeçalho", o que fica antes do conteúdo.
+
+| Campo | Em sequência (`ZipInputStream`) | `ZipFile` | `zipfs` | Warden |
+|---|---|---|---|---|
+| Marca do cabeçalho | sem ela, acaba | sem ela, erro no arquivo | o 8, o 17 e o 21 não conferem; o 25, sim | sem ela, lê e avisa |
+| Marca do registro no diretório | não lê | sem ela, recusa o jar | igual | igual |
+| Versão, datas, disco, atributos | ignora | ignora | ignora | ignora |
+| Marca de cifrado (bit 0) | para | recusa o jar | recusa | no diretório, ignora e lê; no cabeçalho, nada depois dela existe para quem lê em sequência |
+| Tamanho depois do conteúdo (bit 3) | com compressão, acha o fim sozinho; sem, para | ignora | ignora | igual a cada um |
+| Método | do cabeçalho; outro que não 0 e 8, para | do diretório; outro, recusa | igual ao `ZipFile` | os dois; outro, avisa |
+| CRC | errado, erro **depois** de entregar o conteúdo | ignora | ignora | ignora |
+| Tamanho comprimido | ignora: com compressão, acha o fim sozinho | do diretório; **o 8 o ignora no que não tem compressão** e usa o tamanho (provado: 8u202, 8u514) | do diretório | dos dois jeitos |
+| Tamanho | sem compressão, é onde o arquivo acaba; negativo vale zero | só informa, fora o caso acima | só informa | igual a cada um |
+| Zip64 (`0x0001`) no cabeçalho | se **um** dos dois tamanhos é `0xFFFFFFFF`, **os dois** vêm do campo, que precisa de 16 bytes; com vários campos, vale o **último** (provado: 8, 17, 21, 25) | ignora | só informa | igual a cada um |
+| Zip64 no diretório | não lê | só o primeiro campo, e só os valores que são `0xFFFFFFFF`, em ordem; no 8, sem o tamanho comprimido do que não tem compressão, e o campo pode passar do fim (provado: 8) | todos os campos, um depois do outro, e um valor pode passar do fim de um campo (provado: 8, 17, 21, 25) | dos três jeitos |
+| Posição | não lê | contada de onde o zip começa; negativa, soma do mesmo jeito | igual, mas **o 8 lê os tamanhos do nome e do campo extra sem somar o que há antes do zip** (provado: 8u202, 8u514) | dos dois jeitos; o do 8 só vira aviso se houver código ali |
+| Tamanho do nome e do campo extra | do cabeçalho; passa do fim do jar, para | do cabeçalho, para achar o conteúdo | igual ao `ZipFile` | igual; passa do fim, avisa |
+| Nome | do cabeçalho | do diretório; `Main.class/` também serve de `Main.class` | do diretório; do 17 em diante, sem barra no começo, repetida ou no fim | os dois; as regras por nome olham também o nome arrumado e sem `META-INF/versions/N/` |
+| Nome em UTF-8 (bit 11) ou não | sempre UTF-8, porque nenhum carregador pede outra codificação; inválido, para | igual; inválido, o 17 em diante recusa o jar | igual | lê o arquivo com qualquer nome |
+| Nome Unicode (`0x7075`) | ignora (provado: 8, 17, 21, 25) | ignora (provado) | ignora (provado) | ignora |
+| Datas no campo extra (`0x000A`, `0x5455`, `0x000D`) | só a data | só a data | só a data; o `0x5455` relê o cabeçalho e pode falhar | ignora |
+| Outros campos extras | ignora | ignora | ignora | ignora |
+| Fim de 64 bits | não lê | vale se não contradiz o comum; **até a 8u202, vale mesmo contradizendo, se um valor do comum for o maior possível, e só nesse caso** (provado: 8u202; igual no código do 8u51) | igual, e a mesma diferença até a 8u202 (provado: 8u202) | os dois diretórios, se algum leitor usaria cada um |
+
+O Java 8 importa: é o do Forge 1.7.10 a 1.16.5. Do 17 ao 25 as recusas aumentam, e o que um recusa outro ainda abre: por isso o Warden lê e avisa em vez de recusar.
+
 ## Decisão
 
 **Leitores próprios, só do que interessa.** Todos andam em linha reta, sem recursão e sem reservar memória pelo tamanho declarado:
@@ -45,7 +73,8 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 **Tudo o que qualquer um desses leitores consegue ver, o Warden olha; onde eles discordam, a leitura é no mínimo "não deu para ler tudo"** (`ambiguousArchive`). Ler a união é o que dá para mostrar de útil, e avisar é preciso porque um jar comum não discorda: só um montado para isso.
 
 - **Dois diretórios.** Se o `ZipFile` e o `zipfs` escolhem registros de fim diferentes, os dois diretórios são lidos.
-- **Arquivo fora do diretório.** Nenhum dos três jeitos acha um arquivo sem a marca `PK\x03\x04` no cabeçalho dele, fora o `zipfs` antigo, que vem do diretório. Então o Warden procura essa marca no jar inteiro e nos embutidos. Cada uma tem de ser um arquivo do diretório, com o mesmo nome, método e tamanho, ou estar dentro do conteúdo de um só arquivo, que acabe onde o diretório e o cabeçalho dizem e que nenhum outro invada. Se uma só não for nem uma coisa nem outra, quem lê em sequência pode ir parar no meio de qualquer conteúdo: aí todas as que o diretório não mostra são lidas como ele as leria, e sai o aviso. Assim não importa por onde um leitor em sequência começa nem onde ele para: a regra não depende de imitar mais um leitor.
+- **Arquivo fora do diretório.** Nenhum dos três jeitos acha um arquivo sem a marca `PK\x03\x04` no cabeçalho dele, fora o `zipfs` antigo, que vem do diretório. Então o Warden procura essa marca no jar inteiro e nos embutidos. Cada uma tem de ser um arquivo do diretório, com o mesmo nome, método e tamanho, ou estar dentro do conteúdo de um só arquivo, que acabe onde o diretório e o cabeçalho dizem e que nenhum outro invada. Se uma só não for nem uma coisa nem outra, quem lê em sequência pode ir parar no meio de qualquer conteúdo: aí todas as que o diretório não mostra são lidas como ele as leria, e sai o aviso. Assim não importa por onde um leitor em sequência começa. Onde ele **para** importa: "dentro do conteúdo de um só arquivo" depende de o Warden calcular o tamanho desse arquivo pelo cabeçalho exatamente como o `ZipInputStream` calcula (a terceira revisão achou um mod escondido aí). A tabela "Campo por campo" diz como cada leitor lê cada campo.
+- **Registro que os leitores entendem de jeitos diferentes.** O tamanho e a posição de um arquivo podem estar no campo extra do zip64, e cada leitor os tira de lá de um jeito. O registro é lido dos três jeitos, e se eles diferem sai o aviso.
 - **Embutido sem diretório.** Não abre como jar, mas o Fabric ainda acharia os jars que ele leva: eles são lidos.
 
 **O conteúdo decide o que um arquivo é.** Todos são lidos até o fim, inclusive imagens e JSON, sem ficar na memória: um zip com outra coisa antes também é um zip para o Java, e o que o denuncia é a marca do fim. O nome vale só quando o conteúdo não diz nada.
@@ -62,7 +91,7 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 ## Alternativas consideradas
 
 - **Consertar cada caso com as bibliotecas** (conferir antes de entregar a elas, tirar as anotações da classe): cada conferência repetiria o percurso da biblioteca, e uma diferença entre as duas foi justamente o que derrubou o app. Os leitores próprios ficaram menores que as conferências.
-- **Imitar cada leitor, um por um** (abrir com o diretório, depois em sequência, e comparar): foi o que deixou passar dois casos, e o próximo leitor abriria outro. Conferir as marcas cobre qualquer um.
+- **Imitar cada leitor, um por um** (abrir com o diretório, depois em sequência, e comparar): foi o que deixou passar dois casos, e o próximo leitor abriria outro. Conferir as marcas cobre qualquer ordem de leitura; o que ainda se imita é como cada leitor tira tamanho e posição dos campos, e isso está na tabela "Campo por campo".
 - **Recusar o jar em que a leitura da `zip` e a do Java diferem:** só serviria para avisar, e daria para ler.
 - **Limite em segundos:** um computador lento mudaria o resultado, e ele iria para o cache.
 

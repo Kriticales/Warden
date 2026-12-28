@@ -7,6 +7,7 @@
 
 pub mod classgen;
 pub mod zipgen;
+pub mod zipraw;
 
 use std::io::{Cursor, Write};
 

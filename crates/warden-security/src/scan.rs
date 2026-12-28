@@ -18,7 +18,7 @@ use warden_jarmeta::index::sha256_hex;
 use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
 
 use crate::Error;
-use crate::archive::{Archive, Entry};
+use crate::archive::{Archive, Data, Entry};
 use crate::budget::{Budget, Stop, Turn};
 use crate::coverage::{Coverage, Place, Span};
 use crate::inflate::{Inflater, Trouble};
@@ -159,6 +159,15 @@ impl Kind {
     }
 }
 
+/// O que se soube de um arquivo ao descompactá-lo.
+struct Unpacked {
+    kind: Kind,
+    /// Como em [`crate::inflate::Content`].
+    exact: bool,
+    cut: bool,
+    trouble: Option<Trouble>,
+}
+
 struct Scanner<'a> {
     list: &'a SignatureList,
     max_depth: usize,
@@ -179,13 +188,19 @@ impl Scanner<'_> {
         jar: Option<&str>,
         depth: usize,
     ) -> Result<(), Stop> {
+        // Um aviso por jar. Sem diretório nenhum, já saiu outro.
+        let mut warned = archive.directories() != 1;
         if archive.directories() > 1 {
             self.issue(IssueKind::AmbiguousArchive, jar, None);
+        } else if let Some(file) = archive.disputed() {
+            self.issue(IssueKind::AmbiguousArchive, jar, Some(&file));
+            warned = true;
         }
         let result = self.paths(archive.entries(), jar);
         result.map_err(|stop| self.stop(stop, jar, None))?;
         let mut spans = Vec::new();
         self.files(archive, archive.entries(), jar, depth, &mut spans)?;
+        self.shifted(archive, jar, depth, &mut warned)?;
 
         // O que só aparece para quem lê o jar em sequência.
         let mut coverage = Coverage::new(spans);
@@ -194,9 +209,12 @@ impl Scanner<'_> {
         let held = self.budget.held();
         let result = self.budget.work(archive.size());
         result.map_err(|stop| self.stop(stop, jar, None))?;
-        for header in archive.headers() {
+        for at in archive.header_marks() {
             let result = self.budget.work(WORK_PER_HEADER);
-            result.map_err(|stop| self.stop(stop, jar, Some(&header.name())))?;
+            result.map_err(|stop| self.stop(stop, jar, None))?;
+            let Some(header) = archive.header(at) else {
+                continue;
+            };
             let place = coverage.place(&header);
             if place == Place::Hidden {
                 hidden = hidden.or(Some(header));
@@ -210,8 +228,7 @@ impl Scanner<'_> {
             self.budget.release_to(held);
             return Ok(());
         };
-        // Com nenhum diretório, ou com mais de um, o aviso já foi dado.
-        if archive.directories() == 1 {
+        if !warned {
             self.issue(IssueKind::AmbiguousArchive, jar, Some(&hidden.name()));
         }
         let result = self.paths(unlisted.iter().copied(), jar);
@@ -261,9 +278,32 @@ impl Scanner<'_> {
             self.issue(IssueKind::UnreadableFile, jar, Some(&name));
             return Ok(None);
         };
+        let content = self.content(data, entry, true, jar, depth, buffer)?;
+        if content.trouble == Some(Trouble::Broken) || !data.marked {
+            self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+        }
+        match content.trouble {
+            Some(Trouble::Stop(stop)) => Err(stop),
+            // Quem lê em sequência não para onde o diretório diz: para ele, este arquivo é outro.
+            _ if content.cut => Ok(None),
+            _ => Ok(Some(Span::new(*entry, &data, content.exact))),
+        }
+    }
+
+    /// Descompacta um arquivo e, se for uma classe ou um jar, lê o que saiu.
+    fn content(
+        &mut self,
+        data: Data<'_>,
+        entry: &Entry<'_>,
+        trust_name: bool,
+        jar: Option<&str>,
+        depth: usize,
+        buffer: &mut Vec<u8>,
+    ) -> Result<Unpacked, Stop> {
+        let name = entry.name();
         let mut kind = Kind::Resource;
         let mut choose = |start: &[u8]| {
-            kind = Kind::of(&name, start);
+            kind = Kind::of(if trust_name { &name } else { "" }, start);
             kind != Kind::Resource
         };
         let mut content =
@@ -293,15 +333,44 @@ impl Scanner<'_> {
                 Kind::Jar | Kind::Resource => {}
             }
         }
-        if unreadable {
-            self.issue(IssueKind::UnreadableFile, jar, Some(&name));
+        Ok(Unpacked {
+            kind,
+            exact: content.exact,
+            cut: content.cut,
+            trouble: content.trouble,
+        })
+    }
+
+    /// Lê o que só o `zipfs` do Java 8 acha, num jar com outra coisa antes ([`Archive::shifted`]).
+    ///
+    /// Num jar comum, o que há nesses lugares é um pedaço qualquer dos arquivos: só vira aviso se for
+    /// uma classe ou um jar, e só o conteúdo diz isso.
+    fn shifted(
+        &mut self,
+        archive: &Archive<'_>,
+        jar: Option<&str>,
+        depth: usize,
+        warned: &mut bool,
+    ) -> Result<(), Stop> {
+        let mut buffer = Vec::new();
+        for (entry, data) in archive.shifted() {
+            let name = entry.name();
+            let held = self.budget.held();
+            let result = self.budget.work(WORK_PER_ENTRY + entry.name.len());
+            result.map_err(|stop| self.stop(stop, jar, Some(&name)))?;
+            let content = self
+                .content(data, &entry, false, jar, depth, &mut buffer)
+                .map_err(|stop| self.stop(stop, jar, Some(&name)))?;
+            if let Some(Trouble::Stop(stop)) = content.trouble {
+                return Err(self.stop(stop, jar, Some(&name)));
+            }
+            if content.kind != Kind::Resource && !*warned {
+                self.issue(IssueKind::AmbiguousArchive, jar, Some(&name));
+                *warned = true;
+            }
+            self.budget.release_to(held);
         }
-        match content.trouble {
-            Some(Trouble::Stop(stop)) => Err(stop),
-            // Quem lê em sequência não para onde o diretório diz: para ele, este arquivo é outro.
-            _ if content.cut => Ok(None),
-            _ => Ok(Some(Span::new(*entry, &data, content.exact))),
-        }
+        Ok(())
     }
 
     fn nested(

@@ -35,7 +35,7 @@ const COUNT_SEE_64: u64 = 0xFFFF;
 const LEFTOVER: usize = 128;
 
 /// Um jar aberto.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Archive<'a> {
     bytes: &'a [u8],
     /// Os diretórios que algum leitor usaria. Num jar comum, todos usam o mesmo.
@@ -49,6 +49,8 @@ struct Directory<'a> {
     central: &'a [u8],
     /// Onde o zip começa: pode haver outra coisa antes dele.
     start: u64,
+    /// O primeiro arquivo que os leitores acham em lugares ou com tamanhos diferentes.
+    disputed: Option<&'a [u8]>,
 }
 
 /// Um arquivo do jar.
@@ -78,7 +80,7 @@ impl<'a> Entry<'a> {
         let name = LOCAL_SIZE + usize::from(u16_at(header, 26)?);
         let extra = name + usize::from(u16_at(header, 28)?);
         let sizes = [22, 18].map(|at| u32_at(header, at).map_or(0, u64::from));
-        let [stored_size, _] = with_64_bits(sizes, header.get(name..extra)?);
+        let stored_size = local_size(sizes, header.get(name..extra)?);
         Some(Self {
             name: header.get(LOCAL_SIZE..name)?,
             method,
@@ -156,15 +158,24 @@ impl<'a> Archive<'a> {
         let directories = self.directories.clone();
         directories
             .into_iter()
-            .flat_map(|directory| directory.entries())
+            .flat_map(Directory::entries)
             .filter(move |entry| seen.as_mut().is_none_or(|seen| seen.insert(*entry)))
     }
 
-    /// Os cabeçalhos de arquivo que há no jar, estejam ou não num diretório, como os lê quem lê o jar
-    /// em sequência. Só os que ele aceitaria.
-    pub(crate) fn headers(&self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
-        let bytes = self.bytes;
-        marks(bytes, &LOCAL_MARK).filter_map(move |at| Entry::from_header(bytes, at))
+    /// O primeiro arquivo que os leitores acham em lugares ou com tamanhos diferentes.
+    pub(crate) fn disputed(&self) -> Option<Cow<'a, str>> {
+        let mut disputed = self.directories.iter().filter_map(|found| found.disputed);
+        disputed.next().map(String::from_utf8_lossy)
+    }
+
+    /// Onde há a marca de um cabeçalho de arquivo, esteja ele ou não num diretório.
+    pub(crate) fn header_marks(&self) -> impl Iterator<Item = usize> + use<'a> {
+        marks(self.bytes, &LOCAL_MARK)
+    }
+
+    /// O arquivo do cabeçalho em `at`, como o vê quem lê o jar em sequência. `None` se ele o recusa.
+    pub(crate) fn header(&self, at: usize) -> Option<Entry<'a>> {
+        Entry::from_header(self.bytes, at)
     }
 
     pub(crate) fn size(&self) -> usize {
@@ -174,15 +185,43 @@ impl<'a> Archive<'a> {
     /// O conteúdo guardado; `None` se o diretório aponta para fora do jar.
     pub(crate) fn data(&self, entry: &Entry<'_>) -> Option<Data<'a>> {
         let header = slice(self.bytes, entry.local, size(LOCAL_SIZE))?;
+        let mut data = self.after(header, entry.local, entry.compressed_size)?;
+        data.marked = header.starts_with(LOCAL);
+        Some(data)
+    }
+
+    /// Os arquivos que o `zipfs` do Java 8 lê noutro lugar. Se há algo antes do zip, ele procura o
+    /// tamanho do nome e do campo extra sem contar o que há antes, e pula essa conta no lugar certo.
+    pub(crate) fn shifted(&self) -> impl Iterator<Item = (Entry<'a>, Data<'a>)> + use<'a> {
+        let archive = self.clone();
+        let mut directories = self.directories.clone();
+        directories.retain(|directory| directory.start != 0);
+        let records = directories.into_iter().flat_map(|directory| {
+            let records = directory.records();
+            records.map(move |record| (record, directory.start))
+        });
+        records.filter_map(move |(record, start)| {
+            let reading = record.as_zipfs();
+            let entry = record.entry(reading, start);
+            let header = slice(archive.bytes, reading.offset, size(LOCAL_SIZE))?;
+            let data = archive.after(header, entry.local, entry.compressed_size)?;
+            let expected = archive.data(&entry).map(|data| data.at);
+            (expected != Some(data.at)).then_some((entry, data))
+        })
+    }
+
+    /// O que vem depois de um cabeçalho em `local` com os tamanhos que `header` diz.
+    fn after(&self, header: &[u8], local: u64, wanted: u64) -> Option<Data<'a>> {
         let names = u64::from(u16_at(header, 26)?) + u64::from(u16_at(header, 28)?);
-        let from = usize::try_from(entry.local + size(LOCAL_SIZE) + names).ok()?;
+        let from = local.checked_add(size(LOCAL_SIZE) + names)?;
+        let from = usize::try_from(from).ok()?;
         let rest = self.bytes.get(from..)?;
-        let wanted = usize::try_from(entry.compressed_size).unwrap_or(usize::MAX);
+        let wanted = usize::try_from(wanted).unwrap_or(usize::MAX);
         Some(Data {
             bytes: rest.get(..wanted).unwrap_or(rest),
             at: from,
             truncated: wanted > rest.len(),
-            marked: header.starts_with(LOCAL),
+            marked: true,
         })
     }
 }
@@ -196,39 +235,47 @@ impl<'a> Directory<'a> {
         let start = at
             .checked_sub(end.offset)
             .ok_or("posição do diretório inválida")?;
-        let directory = Self {
+        let mut directory = Self {
             at,
             central: slice(bytes, at, end.size).ok_or("diretório fora do arquivo")?,
             start,
+            disputed: None,
         };
-        let mut entries = directory.entries();
-        entries.by_ref().for_each(drop);
-        if entries.rest.is_empty() {
+        let mut records = directory.records();
+        for record in records.by_ref() {
+            if directory.disputed.is_none() && record.readings().len() > 1 {
+                directory.disputed = Some(record.name);
+            }
+        }
+        if records.rest.is_empty() {
             Ok(directory)
         } else {
             Err("diretório do zip malformado")
         }
     }
 
-    fn entries(&self) -> Entries<'a> {
-        Entries {
-            rest: self.central,
-            start: self.start,
-        }
+    fn records(&self) -> Records<'a> {
+        Records { rest: self.central }
+    }
+
+    fn entries(self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+        self.records().flat_map(move |record| {
+            let readings = record.readings().into_iter();
+            readings.map(move |reading| record.entry(reading, self.start))
+        })
     }
 }
 
-/// Os arquivos de um diretório, inclusive os de nome repetido.
-struct Entries<'a> {
+/// Os registros de um diretório, inclusive os de nome repetido.
+struct Records<'a> {
     rest: &'a [u8],
-    start: u64,
 }
 
-impl<'a> Iterator for Entries<'a> {
-    type Item = Entry<'a>;
+impl<'a> Iterator for Records<'a> {
+    type Item = Record<'a>;
 
     /// Para no primeiro malformado, sem consumi-lo.
-    fn next(&mut self) -> Option<Entry<'a>> {
+    fn next(&mut self) -> Option<Record<'a>> {
         let header = self.rest;
         if !header.starts_with(CENTRAL) {
             return None;
@@ -237,37 +284,158 @@ impl<'a> Iterator for Entries<'a> {
         let extra = name + usize::from(u16_at(header, 30)?);
         let end = extra + usize::from(u16_at(header, 32)?);
         let rest = header.get(end..)?;
-        let sizes = [24, 20, 42].map(|at| u32_at(header, at).map_or(0, u64::from));
-        let [_, compressed_size, offset] = with_64_bits(sizes, header.get(name..extra)?);
-        let entry = Entry {
+        let record = Record {
             name: header.get(CENTRAL_SIZE..name)?,
             method: u16_at(header, 10)?,
-            compressed_size,
-            local: self.start.saturating_add(offset),
+            values: [24, 20, 42].map(|at| u32_at(header, at).map_or(0, u64::from)),
+            extra: header.get(name..extra)?,
         };
         self.rest = rest;
-        Some(entry)
+        Some(record)
     }
 }
 
-/// Troca pelos de 64 bits os valores que não couberam em 32: tamanho, tamanho comprimido e, no
-/// diretório, posição, nesta ordem no campo extra 1.
-fn with_64_bits<const N: usize>(mut values: [u64; N], mut extra: &[u8]) -> [u64; N] {
-    while let (Some(tag), Some(length)) = (u16_at(extra, 0), u16_at(extra, 2)) {
-        let end = 4 + usize::from(length);
-        let Some(field) = extra.get(4..end) else {
-            break;
-        };
-        if tag == 1 {
-            let mut wide = (0..).step_by(8).map_while(|at| u64_at(field, at));
-            for value in values.iter_mut().filter(|value| **value == SEE_64) {
-                *value = wide.next().unwrap_or(*value);
+/// Um registro do diretório.
+#[derive(Debug, Clone, Copy)]
+struct Record<'a> {
+    name: &'a [u8],
+    method: u16,
+    /// Tamanho, tamanho comprimido e posição, de 32 bits. Os que não couberam estão, nesta ordem, no
+    /// campo extra do zip64.
+    values: [u64; 3],
+    extra: &'a [u8],
+}
+
+/// Quantos bytes um leitor pega do arquivo, e onde procura o cabeçalho dele.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reading {
+    length: u64,
+    offset: u64,
+}
+
+impl<'a> Record<'a> {
+    /// O registro como cada leitor do Java o entende (a tabela está na ADR-0301), sem repetir. Num jar
+    /// comum, todos concordam.
+    fn readings(&self) -> Vec<Reading> {
+        let mut readings = vec![self.as_zip_file()];
+        for other in [self.as_zipfs(), self.as_java_8()] {
+            if !readings.contains(&other) {
+                readings.push(other);
             }
-            break;
         }
-        extra = extra.get(end..).unwrap_or_default();
+        readings
     }
-    values
+
+    /// O `ZipFile` do Java 9 em diante: só o primeiro campo do zip64.
+    fn as_zip_file(&self) -> Reading {
+        let mut values = self.values;
+        if let Some(field) = Zip64Fields::of(self.extra).next().filter(Zip64Field::fits) {
+            widen(&mut values, field.own());
+        }
+        let [_, length, offset] = values;
+        Reading { length, offset }
+    }
+
+    /// O `zipfs`: todos os campos do zip64, e o valor pode passar do fim de um deles.
+    fn as_zipfs(&self) -> Reading {
+        let mut values = self.values;
+        for field in Zip64Fields::of(self.extra).take_while(Zip64Field::fits) {
+            widen(&mut values, field.rest);
+        }
+        let [_, length, offset] = values;
+        Reading { length, offset }
+    }
+
+    /// O `ZipFile` do Java 8, em C: não lê o tamanho comprimido do que não tem compressão, nem o tira
+    /// do zip64; aceita um campo que passa do fim.
+    fn as_java_8(&self) -> Reading {
+        let mut values = self.values;
+        if self.method == STORED {
+            values[1] = 0;
+        }
+        if let Some(field) = Zip64Fields::of(self.extra).next() {
+            widen(&mut values, field.own());
+        }
+        let [size, compressed, offset] = values;
+        let length = if compressed == 0 { size } else { compressed };
+        Reading { length, offset }
+    }
+
+    fn entry(&self, reading: Reading, start: u64) -> Entry<'a> {
+        Entry {
+            name: self.name,
+            method: self.method,
+            compressed_size: reading.length,
+            // Para o Java, a posição tem sinal: um valor enorme aponta para antes do zip.
+            local: start.wrapping_add(reading.offset),
+        }
+    }
+}
+
+/// Troca pelos de 64 bits os valores que não couberam em 32, enquanto houver.
+fn widen(values: &mut [u64], field: &[u8]) {
+    let mut wide = (0..).step_by(8).map_while(|at| u64_at(field, at));
+    for value in values.iter_mut().filter(|value| **value == SEE_64) {
+        *value = wide.next().unwrap_or(*value);
+    }
+}
+
+/// O tamanho que o `ZipInputStream` tira de um cabeçalho de arquivo. Basta um dos dois, o tamanho ou o
+/// comprimido, mandar ver o zip64 para valerem **os dois** de lá, e os do último campo que os tenha.
+fn local_size(sizes: [u64; 2], extra: &[u8]) -> u64 {
+    let [size, _] = sizes;
+    let wide = Zip64Fields::of(extra)
+        .take_while(Zip64Field::fits)
+        .filter(|field| field.size >= 16)
+        .filter_map(|field| u64_at(field.rest, 0))
+        .last()
+        .filter(|_| sizes.contains(&SEE_64));
+    // Um tamanho negativo é um arquivo vazio.
+    wide.map_or(size, |wide| i64::try_from(wide).map_or(0, |_| wide))
+}
+
+/// Um campo do zip64 (etiqueta 1) num campo extra.
+struct Zip64Field<'a> {
+    /// O tamanho que ele diz ter.
+    size: usize,
+    /// Do conteúdo dele até o fim do campo extra.
+    rest: &'a [u8],
+}
+
+impl<'a> Zip64Field<'a> {
+    fn fits(&self) -> bool {
+        self.size <= self.rest.len()
+    }
+
+    fn own(&self) -> &'a [u8] {
+        self.rest.get(..self.size).unwrap_or(self.rest)
+    }
+}
+
+/// Os campos do zip64, na ordem. O último pode passar do fim.
+struct Zip64Fields<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Zip64Fields<'a> {
+    fn of(extra: &'a [u8]) -> Self {
+        Self { rest: extra }
+    }
+}
+
+impl<'a> Iterator for Zip64Fields<'a> {
+    type Item = Zip64Field<'a>;
+
+    fn next(&mut self) -> Option<Zip64Field<'a>> {
+        loop {
+            let (tag, size) = (u16_at(self.rest, 0)?, u16_at(self.rest, 2)?.into());
+            let rest = self.rest.get(4..)?;
+            self.rest = rest.get(size..).unwrap_or_default();
+            if tag == 1 {
+                return Some(Zip64Field { size, rest });
+            }
+        }
+    }
 }
 
 /// Uma marca de 4 bytes, procurada muito mais rápido que byte a byte.
@@ -352,14 +520,23 @@ impl End {
         starts(central, CENTRAL) && starts(start, LOCAL)
     }
 
-    /// Este registro, ou o de 64 bits, se houver um que não contradiga este. O Java ignora o que
-    /// contradiz: ele poderia apontar para outro diretório.
+    /// Este registro, o de 64 bits, ou os dois, conforme os leitores escolheriam.
+    ///
+    /// O Java de hoje fica com o de 64 bits se ele não contradiz este. Até a 8u202, bastava este
+    /// mandar olhar o outro, e só nesse caso; e o `ZipFile` do 8 não confere as marcas.
     fn widened(self, bytes: &[u8]) -> Vec<Self> {
-        match self.wide(bytes) {
-            Some((wide, true)) => vec![wide],
-            // O `ZipFile` do Java 8 não confere as marcas; os outros leitores, sim.
-            Some((wide, false)) => vec![self, wide],
-            None => vec![self],
+        let Some((wide, marked)) = self.wide(bytes) else {
+            return vec![self];
+        };
+        let sees_64 = self.size == SEE_64 || self.offset == SEE_64 || self.count == COUNT_SEE_64;
+        let agrees = |narrow: u64, see_64: u64, wide: u64| narrow == see_64 || narrow == wide;
+        let agrees = agrees(self.size, SEE_64, wide.size)
+            && agrees(self.offset, SEE_64, wide.offset)
+            && agrees(self.count, COUNT_SEE_64, wide.count);
+        match (agrees, sees_64) {
+            (true, true) if marked => vec![wide],
+            (false, false) => vec![self],
+            _ => vec![self, wide],
         }
     }
 
@@ -378,12 +555,8 @@ impl End {
             offset: u64_at(end, 48)?,
             count: u64_at(end, 32)?,
         };
-        let agrees = |narrow: u64, see_64: u64, wide: u64| narrow == see_64 || narrow == wide;
         let marked = locator.starts_with(END_64_LOCATOR) && end.starts_with(END_64);
-        (agrees(self.size, SEE_64, wide.size)
-            && agrees(self.offset, SEE_64, wide.offset)
-            && agrees(self.count, COUNT_SEE_64, wide.count))
-        .then_some((wide, marked))
+        Some((wide, marked))
     }
 }
 
