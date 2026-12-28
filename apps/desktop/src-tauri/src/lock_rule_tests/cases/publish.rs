@@ -24,7 +24,9 @@ use crate::commands::packs::trash_impl;
 use crate::commands::publish::{
     PUBLISH_RUN, PublishPlan, PublishRunRequest, plan_impl, retry_release_impl, run_impl,
 };
-use crate::commands::versioning::{SAVE, SaveRequest, preview_core, save_core, set_final_impl};
+use crate::commands::versioning::{
+    SAVE, SaveRequest, preview_core, save_core, set_final_impl,
+};
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::{Answer, NetGate, Request};
 use crate::lock_rule_tests::support::{
@@ -816,6 +818,34 @@ async fn chave_escrita_na_nota_barra_a_publicacao_em_qualquer_formato() {
         }
     }
     assert!(leaked.is_empty(), "passaram pela barreira: {leaked:?}");
+}
+
+#[tokio::test]
+async fn chave_na_nota_ou_no_recado_barra_a_publicacao_e_diz_onde() {
+    // Um token do GitHub falso, com o `_` que o Markdown do resumo escapa.
+    let [token, ..] = fake_keys();
+    let (_dir, gate, state, pack) = setup_with_note(&token).await;
+    answer(&gate, &PUBLICATION);
+
+    let error = publish_with(Arc::clone(&state), pack, true, "")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "PUBLISH_SECRET_IN_MOD_NOTE");
+    assert_eq!(error.params["name"], "Mod anotado");
+
+    let message = format!("Atualizem.\n{token}");
+    let error = publish_with(Arc::clone(&state), pack, true, &message)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "PUBLISH_SECRET_IN_PLAYER_NOTES");
+    assert_eq!(error.params["line"], "2");
+    assert_eq!(count(&gate, PUSH), 0, "nada pode ter sido enviado");
+
+    // Com a caixa desmarcada a nota não vai, e a publicação segue.
+    publish_with(Arc::clone(&state), pack, false, "")
+        .await
+        .unwrap();
+    assert!(!release_body(&gate).contains("ghp"));
 }
 
 #[tokio::test]
