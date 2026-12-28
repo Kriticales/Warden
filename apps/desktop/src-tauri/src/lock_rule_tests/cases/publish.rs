@@ -3,7 +3,7 @@
 //! O GitHub inteiro responde pelo portão. O servidor git fala por linhas fixas do protocolo
 //! (`pkt-line`): um repositório vazio ou com uma `main`, e o envio aceito.
 
-use std::fmt::Debug;
+use std::fmt::{Debug, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -863,10 +863,12 @@ fn noted_mods(notes: &[&str]) -> Vec<(String, String)> {
             hash_format: HashFormat::Sha512,
             hash: "ab".repeat(64),
         };
-        entries.push_str(&format!(
-            "[items.\"mods/{slug}.pw.toml\"]\nproject = \"modrinth:{}\"\nnote = \"{note}\"\n",
+        writeln!(
+            entries,
+            "[items.\"mods/{slug}.pw.toml\"]\nproject = \"modrinth:{}\"\nnote = \"{note}\"",
             file.project_id
-        ));
+        )
+        .unwrap();
         let metafile = Metafile::modrinth(&file, Side::Both).to_toml_string();
         files.push((format!("mods/{slug}.pw.toml"), metafile));
     }
