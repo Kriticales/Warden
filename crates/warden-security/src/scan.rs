@@ -1,7 +1,7 @@
 //! A leitura de um jar: só depende dos bytes dele e da lista.
 //!
 //! Nada é extraído nem executado, e o jar é lido como o Java o lê ([`crate::archive`]). Todo arquivo
-//! tem o começo olhado: jars embutidos e classes são reconhecidos pelo conteúdo, com qualquer nome.
+//! é olhado: jars embutidos e classes são reconhecidos pelo conteúdo, com qualquer nome.
 //! Toda classe tem o constant pool lido; as instruções, só as das classes em que algo da lista
 //! apareceu ou que montam textos a partir de vetores.
 //!
@@ -32,8 +32,6 @@ const MAX_ISSUES: usize = 50;
 const EXCERPT: usize = 160;
 /// Tamanho de um caminho no resultado, em bytes. Um nome dentro de um zip pode ter 64 KB.
 const MAX_PATH: usize = 1024;
-/// Quantos bytes bastam para saber o que um arquivo é.
-const SNIFF: usize = 8;
 /// O que custa abrir um arquivo do jar, em bytes olhados.
 const WORK_PER_ENTRY: usize = 2 * 1024;
 /// Maior área de descompactação guardada para o arquivo seguinte.
@@ -44,7 +42,8 @@ const KEPT_BUFFER: usize = 4 * 1024 * 1024;
 pub struct ScanLimits {
     /// Tamanho do arquivo no disco.
     pub max_file_bytes: u64,
-    /// Soma do que é descompactado, inclusive o que não serviu para nada.
+    /// Soma do que é descompactado e guardado, inclusive o que não serviu para nada. Os recursos são
+    /// olhados sem serem guardados.
     pub max_unpacked_bytes: u64,
     /// Quantas classes e jars embutidos são lidos.
     pub max_entries: usize,
@@ -130,7 +129,7 @@ pub(crate) fn scan_in_turn(
 enum Kind {
     Class,
     Jar,
-    /// Não é aberto.
+    /// Só interessa se esconder um zip.
     Resource,
 }
 
@@ -209,40 +208,44 @@ impl Scanner<'_> {
             self.issue(IssueKind::UnreadableFile, jar, Some(&name));
             return Ok(());
         };
-        let start = self
-            .inflater
-            .start(data, entry.method, SNIFF, &mut self.budget);
-        let kind = match start {
-            Ok(start) => Kind::of(&name, &start),
-            Err(Trouble::Stop(stop)) => return Err(stop),
-            Err(Trouble::Broken) => {
-                self.issue(IssueKind::UnreadableFile, jar, Some(&name));
-                return Ok(());
-            }
+        let mut kind = Kind::Resource;
+        let mut choose = |start: &[u8]| {
+            kind = Kind::of(&name, start);
+            kind != Kind::Resource
         };
-        if !data.marked {
+        let mut content =
+            self.inflater
+                .read(data, entry.method, &mut self.budget, buffer, &mut choose);
+        if content.may_hide_zip {
+            // Um zip com outra coisa antes, ou só um arquivo com a mesma marca.
+            content = self
+                .inflater
+                .read(data, entry.method, &mut self.budget, buffer, &mut |_| true);
+            if Archive::open(content.bytes).is_ok() {
+                kind = Kind::Jar;
+            }
+        }
+        let unreadable = content.trouble == Some(Trouble::Broken) || !data.marked;
+        // O que saiu é lido mesmo que falte o resto. Se não saiu nada, o defeito diz tudo.
+        if !(content.bytes.is_empty() && unreadable) {
+            match kind {
+                Kind::Class => {
+                    self.budget.entry()?;
+                    self.class(content.bytes, &name, jar)?;
+                }
+                Kind::Jar if content.trouble.is_none() => {
+                    self.budget.entry()?;
+                    self.nested(content.bytes, &name, jar, depth + 1)?;
+                }
+                Kind::Jar | Kind::Resource => {}
+            }
+        }
+        if unreadable {
             self.issue(IssueKind::UnreadableFile, jar, Some(&name));
         }
-        if kind == Kind::Resource {
-            return Ok(());
-        }
-        self.budget.entry()?;
-        let (bytes, trouble) = self
-            .inflater
-            .all(data, entry.method, &mut self.budget, buffer);
-        // O que saiu é lido mesmo que falte o resto.
-        if kind == Kind::Class {
-            self.class(bytes, &name, jar)?;
-        } else if trouble.is_none() {
-            self.nested(bytes, &name, jar, depth + 1)?;
-        }
-        match trouble {
-            None => Ok(()),
+        match content.trouble {
             Some(Trouble::Stop(stop)) => Err(stop),
-            Some(Trouble::Broken) => {
-                self.issue(IssueKind::UnreadableFile, jar, Some(&name));
-                Ok(())
-            }
+            _ => Ok(()),
         }
     }
 

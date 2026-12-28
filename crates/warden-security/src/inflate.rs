@@ -5,7 +5,7 @@
 //! dizem quantos blocos passaram, e contar só bytes deixava um jar de 1 MB ocupar o app por minutos
 //! (ADR-0301). Aceita e recusa o mesmo que a zlib, que é a que o Java usa.
 
-use crate::archive::Data;
+use crate::archive::{Data, has_end};
 use crate::budget::{Budget, Stop};
 use crate::huffman::{Bits, Codes, FIXED_LENGTHS, Fit, distance_of, length_of};
 use crate::model::IssueKind;
@@ -16,6 +16,10 @@ const DEFLATED: u16 = 8;
 const WINDOW: usize = 32 * 1024;
 /// Quanto sai por vez.
 const CHUNK: usize = 64 * 1024;
+/// Até onde encher a janela antes de entregar.
+const FULL: usize = WINDOW + CHUNK;
+/// Quantos bytes bastam para saber o que um arquivo é.
+const SNIFF: usize = 8;
 /// A maior repetição, mais o que a cópia de 16 em 16 bytes passa do fim.
 const SLACK: usize = 258 + COPY;
 const COPY: usize = 16;
@@ -47,25 +51,32 @@ pub(crate) struct Inflater {
     fixed: [Codes; 2],
 }
 
+/// O que saiu de um arquivo.
+#[derive(Debug)]
+pub(crate) struct Content<'b> {
+    /// Vazio se não foi guardado.
+    pub(crate) bytes: &'b [u8],
+    /// Não foi guardado, e tem a marca do fim de um zip em algum lugar.
+    pub(crate) may_hide_zip: bool,
+    pub(crate) trouble: Option<Trouble>,
+}
+
+/// Olha os primeiros bytes de um arquivo e diz se ele interessa inteiro.
+type Choose<'c> = &'c mut dyn FnMut(&[u8]) -> bool;
+
 /// Onde a leitura de um arquivo está.
 struct Run<'a, 'o> {
     bits: Bits<'a>,
+    choose: Option<Choose<'o>>,
+    keep: bool,
     out: &'o mut Vec<u8>,
-    /// Quantos bytes interessam.
-    count: usize,
     /// Fim do que já saiu, na janela.
     at: usize,
     /// Até onde a janela já foi entregue.
     given: usize,
     /// Quanto da entrada já foi descontado.
     charged: usize,
-}
-
-impl Run<'_, '_> {
-    /// Até onde encher a janela antes de entregar.
-    fn full(&self) -> usize {
-        (WINDOW + CHUNK).min(self.count.saturating_add(self.given))
-    }
+    may_hide_zip: bool,
 }
 
 impl Inflater {
@@ -77,79 +88,50 @@ impl Inflater {
             codes
         };
         Self {
-            window: vec![0; WINDOW + CHUNK + SLACK],
+            window: vec![0; FULL + SLACK],
             literals: Codes::new(),
             distances: Codes::new(),
             fixed: [codes(&literals), codes(&distances)],
         }
     }
 
-    /// Os primeiros `count` bytes do conteúdo, ou menos se ele for menor ou ilegível.
-    pub(crate) fn start(
-        &mut self,
-        data: Data<'_>,
-        method: u16,
-        count: usize,
-        budget: &mut Budget<'_>,
-    ) -> Result<Vec<u8>, Trouble> {
-        let mut out = Vec::new();
-        match self.run(data, method, count, budget, &mut out) {
-            Err(Trouble::Broken) if out.is_empty() => Err(Trouble::Broken),
-            Err(Trouble::Stop(stop)) => Err(Trouble::Stop(stop)),
-            _ => Ok(out),
-        }
-    }
-
-    /// O conteúdo inteiro. Sem compressão, é um pedaço do próprio jar; com, vai para `buffer`.
-    pub(crate) fn all<'b>(
+    /// Lê um arquivo até o fim. `choose` recebe o começo dele, até 8 bytes, e decide se o conteúdo é
+    /// guardado: sem compressão, é um pedaço do próprio jar; com, vai para `buffer`.
+    pub(crate) fn read<'b>(
         &mut self,
         data: Data<'b>,
         method: u16,
         budget: &mut Budget<'_>,
         buffer: &'b mut Vec<u8>,
-    ) -> (&'b [u8], Option<Trouble>) {
+        choose: Choose<'_>,
+    ) -> Content<'b> {
         buffer.clear();
         if method == STORED {
-            let allowed = budget.unpack(data.bytes.len());
-            let bytes = data.bytes.get(..allowed).unwrap_or_default();
-            let trouble = if allowed < data.bytes.len() {
-                Some(Trouble::Stop(Stop::Limit(IssueKind::SizeLimit)))
-            } else {
-                data.truncated.then_some(Trouble::Broken)
-            };
-            return (bytes, trouble);
-        }
-        let result = self.run(data, method, usize::MAX, budget, buffer);
-        (buffer, result.err())
-    }
-
-    fn run(
-        &mut self,
-        data: Data<'_>,
-        method: u16,
-        count: usize,
-        budget: &mut Budget<'_>,
-        out: &mut Vec<u8>,
-    ) -> Result<(), Trouble> {
-        if method == STORED {
-            out.extend(data.bytes.iter().take(count));
-            return Ok(());
-        }
-        if method != DEFLATED {
-            return Err(Trouble::Broken);
+            return stored(data, budget, choose);
         }
         let mut run = Run {
             bits: Bits::new(data.bytes),
-            out,
-            count,
+            choose: Some(choose),
+            keep: false,
+            out: buffer,
             at: 0,
             given: 0,
             charged: 0,
+            may_hide_zip: false,
         };
-        let result = self.blocks(&mut run, budget);
-        // O que saiu antes do defeito também é entregue.
-        self.give(&mut run, budget)?;
-        result
+        let result = if method == DEFLATED {
+            let result = self.blocks(&mut run, budget);
+            // O que saiu antes do defeito também é entregue.
+            self.give(&mut run, budget).and(result)
+        } else {
+            Err(Trouble::Broken)
+        };
+        let may_hide_zip = run.may_hide_zip;
+        Content {
+            bytes: buffer,
+            may_hide_zip,
+            trouble: result.err(),
+        }
     }
 
     fn blocks(&mut self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<(), Trouble> {
@@ -160,23 +142,23 @@ impl Inflater {
                 2 => WORK_PER_TABLES,
                 _ => WORK_PER_BLOCK,
             })?;
-            let finished = match kind {
+            match kind {
                 0 => self.stored(run, budget)?,
                 1 => self.symbols(run, true, budget)?,
                 2 => {
                     self.read_tables(&mut run.bits).ok_or(Trouble::Broken)?;
-                    self.symbols(run, false, budget)?
+                    self.symbols(run, false, budget)?;
                 }
                 _ => return Err(Trouble::Broken),
-            };
-            if last || finished {
+            }
+            if last {
                 return Ok(());
             }
         }
     }
 
-    /// Um bloco sem compressão. Devolve se já saiu o que interessa.
-    fn stored(&mut self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<bool, Trouble> {
+    /// Um bloco sem compressão.
+    fn stored(&mut self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<(), Trouble> {
         run.bits.align();
         let length = run.bits.take(16).ok_or(Trouble::Broken)?;
         let check = run.bits.take(16).ok_or(Trouble::Broken)?;
@@ -185,10 +167,8 @@ impl Inflater {
         }
         let mut left = usize::try_from(length).unwrap_or(0);
         while left > 0 {
-            if self.is_full(run, budget)? {
-                return Ok(true);
-            }
-            let room = (run.full() - run.at).min(left);
+            self.make_room(run, budget)?;
+            let room = (FULL - run.at).min(left);
             let piece = run.bits.bytes(room);
             if piece.is_empty() {
                 return Err(Trouble::Broken);
@@ -200,7 +180,7 @@ impl Inflater {
             run.at = end;
             left -= piece.len();
         }
-        Ok(false)
+        Ok(())
     }
 
     /// As tabelas de um bloco.
@@ -254,43 +234,37 @@ impl Inflater {
             .then_some(())
     }
 
-    /// O conteúdo de um bloco. Devolve se já saiu o que interessa.
+    /// O conteúdo de um bloco.
     fn symbols(
         &mut self,
         run: &mut Run<'_, '_>,
         fixed: bool,
         budget: &mut Budget<'_>,
-    ) -> Result<bool, Trouble> {
+    ) -> Result<(), Trouble> {
         loop {
-            if self.is_full(run, budget)? {
-                return Ok(true);
-            }
+            self.make_room(run, budget)?;
             let [fixed_literals, fixed_distances] = &self.fixed;
             let (literals, distances) = if fixed {
                 (fixed_literals, fixed_distances)
             } else {
                 (&self.literals, &self.distances)
             };
-            let full = run.full();
             let window = &mut self.window;
-            let ended = fill(window, run, full, literals, distances).ok_or(Trouble::Broken)?;
-            if ended {
-                return Ok(false);
+            if fill(window, run, literals, distances).ok_or(Trouble::Broken)? {
+                return Ok(());
             }
         }
     }
 
-    /// Entrega o que a janela tem, se ela encheu. Devolve se já saiu o que interessa.
-    fn is_full(&mut self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<bool, Trouble> {
-        if run.at >= run.full() {
+    /// Entrega o que a janela tem, se ela encheu.
+    fn make_room(&mut self, run: &mut Run<'_, '_>, budget: &mut Budget<'_>) -> Result<(), Trouble> {
+        if run.at >= FULL {
             self.give(run, budget)?;
-            if run.at > WINDOW {
-                self.window.copy_within(run.at - WINDOW..run.at, 0);
-                run.at = WINDOW;
-                run.given = WINDOW;
-            }
+            self.window.copy_within(run.at - WINDOW..run.at, 0);
+            run.at = WINDOW;
+            run.given = WINDOW;
         }
-        Ok(run.count == 0)
+        Ok(())
     }
 
     /// Entrega e desconta o que saiu desde a última vez.
@@ -299,31 +273,72 @@ impl Inflater {
         let fresh = self.window.get(run.given..run.at).unwrap_or_default();
         budget.work(fresh.len() + consumed - run.charged)?;
         run.charged = consumed;
-        run.given = run.at;
-        let wanted = fresh.len().min(run.count);
-        let allowed = budget.unpack(wanted);
-        run.out.extend(fresh.iter().take(allowed));
-        run.count -= allowed;
-        if allowed < wanted {
-            return Err(Trouble::Stop(Stop::Limit(IssueKind::SizeLimit)));
+        if let Some(choose) = run.choose.take() {
+            run.keep = choose(start_of(fresh));
         }
+        if run.keep {
+            let allowed = budget.unpack(fresh.len());
+            run.out.extend(fresh.iter().take(allowed));
+            if allowed < fresh.len() {
+                return Err(Trouble::Stop(Stop::Limit(IssueKind::SizeLimit)));
+            }
+        } else {
+            // A marca pode ter começado na entrega anterior.
+            let from = run.given.saturating_sub(3);
+            run.may_hide_zip |= has_end(self.window.get(from..run.at).unwrap_or_default());
+        }
+        run.given = run.at;
         Ok(())
     }
 }
 
-/// Decodifica até a janela chegar a `full`, e devolve `false`, ou até o fim do bloco, e devolve
-/// `true`. `None`: defeito.
+fn start_of(content: &[u8]) -> &[u8] {
+    content.get(..SNIFF).unwrap_or(content)
+}
+
+/// Um arquivo sem compressão.
+fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Content<'b> {
+    let stopped = |stop| Content {
+        bytes: &[],
+        may_hide_zip: false,
+        trouble: Some(Trouble::Stop(stop)),
+    };
+    let broken = data.truncated.then_some(Trouble::Broken);
+    if !choose(start_of(data.bytes)) {
+        if let Err(stop) = budget.work(data.bytes.len()) {
+            return stopped(stop);
+        }
+        return Content {
+            bytes: &[],
+            may_hide_zip: has_end(data.bytes),
+            trouble: broken,
+        };
+    }
+    let allowed = budget.unpack(data.bytes.len());
+    let size_limit = Trouble::Stop(Stop::Limit(IssueKind::SizeLimit));
+    Content {
+        bytes: data.bytes.get(..allowed).unwrap_or_default(),
+        may_hide_zip: false,
+        trouble: if allowed < data.bytes.len() {
+            Some(size_limit)
+        } else {
+            broken
+        },
+    }
+}
+
+/// Decodifica até a janela encher, e devolve `false`, ou até o fim do bloco, e devolve `true`.
+/// `None`: defeito.
 fn fill(
     window: &mut [u8],
     run: &mut Run<'_, '_>,
-    full: usize,
     literals: &Codes,
     distances: &Codes,
 ) -> Option<bool> {
     let mut bits = run.bits;
     let mut at = run.at;
     let ended = loop {
-        if at >= full {
+        if at >= FULL {
             break Some(false);
         }
         bits.refill();
@@ -401,7 +416,8 @@ mod tests {
             marked: true,
         };
         let mut out = Vec::new();
-        let (_, trouble) = Inflater::new().all(data, DEFLATED, &mut budget, &mut out);
+        let content = Inflater::new().read(data, DEFLATED, &mut budget, &mut out, &mut |_| true);
+        let trouble = content.trouble;
         (out, trouble)
     }
 
@@ -510,24 +526,39 @@ mod tests {
         assert_eq!(inflate(&packed, &limits(1100)).1, None);
     }
 
+    /// O que não interessa não é guardado, mas a marca do fim de um zip nele é vista em qualquer lugar,
+    /// inclusive entre duas entregas.
     #[test]
-    fn os_primeiros_bytes_custam_pouco() {
-        let content = content(7, 200_000);
-        for level in [0, 6] {
-            let packed = deflate(&content, level);
-            let (cancel, heavy) = (CancellationToken::new(), Mutex::new(()));
-            let limits = ScanLimits {
-                max_work: 4 * 1024,
-                ..ScanLimits::default()
-            };
-            let mut budget = Budget::new(&limits, &cancel, Turn::new(&heavy));
+    fn a_marca_de_zip_e_vista_no_que_nao_e_guardado() {
+        let (cancel, heavy) = (CancellationToken::new(), Mutex::new(()));
+        let limits = ScanLimits::default();
+        let mut budget = Budget::new(&limits, &cancel, Turn::new(&heavy));
+        let mut look = |content: &[u8], method| {
+            let packed = deflate(content, 6);
             let data = Data {
-                bytes: &packed,
+                bytes: if method == STORED { content } else { &packed },
                 truncated: false,
                 marked: true,
             };
-            let start = Inflater::new().start(data, DEFLATED, 8, &mut budget);
-            assert_eq!(start.as_deref(), Ok(&content[..8]));
+            let (mut seen, mut out) = (Vec::new(), Vec::new());
+            let mut choose = |start: &[u8]| {
+                seen = start.to_vec();
+                false
+            };
+            let read = Inflater::new().read(data, method, &mut budget, &mut out, &mut choose);
+            assert_eq!((read.bytes, read.trouble), (&[][..], None));
+            let found = read.may_hide_zip;
+            assert_eq!(seen, content[..content.len().min(8)]);
+            found
+        };
+        for method in [STORED, DEFLATED] {
+            for at in [0, 5, FULL - 3, FULL - 2, FULL, FULL + CHUNK - 1, 299_996] {
+                let mut content = content(3, 300_000);
+                assert!(!look(&content, method));
+                content[at..at + 4].copy_from_slice(b"PK\x05\x06");
+                assert!(look(&content, method), "{at}");
+            }
+            assert!(!look(b"PK\x05", method));
         }
     }
 }

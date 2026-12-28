@@ -336,3 +336,23 @@ fn arquivo_sem_a_marca_e_lido_e_avisado() {
     let jar = zipgen::unmarked(mod_jar(&address_class().build()), CLASS_FILE);
     sees_address_and_warns(&jar, &[(IssueKind::UnreadableFile, CLASS_FILE)]);
 }
+
+// Achado 4: o Java abre um zip com qualquer coisa antes dele.
+#[test]
+fn zip_dentro_de_um_recurso_e_lido_mesmo_com_outra_coisa_antes() {
+    let inner = mod_jar(&address_class().build());
+    // Um zip vazio, um script, a marca de zip dividido e um recurso grande, comprimido ou não.
+    let empty = [&b"PK\x05\x06"[..], &[0; 18]].concat();
+    let large = vec![b'x'; 200_000];
+    for before in [&empty[..], b"#!/bin/sh\n", b"PK\x07\x08", &large] {
+        let content = [before, &inner].concat();
+        for name in ["META-INF/jars/dentro.bin", "dados/x.png"] {
+            sees_address(&jar(&[(name, &content)]));
+            sees_address(&common::stored_jar(&[(name, &content)]));
+        }
+    }
+    // A marca do fim de um zip não faz de um recurso um jar.
+    let text = b"um texto com PK\x05\x06 no meio, e nada mais";
+    let report = scan(&jar(&[("leia.txt", text)]));
+    assert_eq!(report.outcome(Origin::Official), Outcome::NothingFound);
+}

@@ -10,6 +10,9 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::bytes::Regex;
 
 const LOCAL: &[u8] = b"PK\x03\x04";
 const CENTRAL: &[u8] = b"PK\x01\x02";
@@ -199,6 +202,13 @@ fn with_64_bits(mut values: [u64; 3], mut extra: &[u8]) -> [u64; 3] {
         extra = extra.get(end..).unwrap_or_default();
     }
     values
+}
+
+/// Se há a marca do fim de um zip em algum lugar.
+pub(crate) fn has_end(bytes: &[u8]) -> bool {
+    static MARK: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"PK\x05\x06").ok());
+    // Sem a expressão, que é fixa e certa, o melhor é olhar o arquivo.
+    MARK.as_ref().is_none_or(|mark| mark.is_match(bytes))
 }
 
 /// O registro que fecha o zip.

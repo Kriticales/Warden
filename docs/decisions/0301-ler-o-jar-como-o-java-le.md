@@ -46,9 +46,9 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 
 - **Dois diretórios.** Se o `ZipFile` e o `zipfs` escolhem registros de fim diferentes, os dois diretórios são lidos.
 
-**O conteúdo decide o que um arquivo é.** O começo de todos é olhado, inclusive o de imagens e JSON. O nome vale só quando o conteúdo não diz nada.
+**O conteúdo decide o que um arquivo é.** Todos são lidos até o fim, inclusive imagens e JSON, sem ficar na memória: um zip com outra coisa antes também é um zip para o Java, e o que o denuncia é a marca do fim. O nome vale só quando o conteúdo não diz nada.
 
-**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. Cada bloco comprimido conta 1.024 além dos bytes, porque montar as tabelas dele custa isso: um bloco vazio tem 12 bytes, e com o custo só em bytes um jar de 1,1 MB ocupava o app por 199 s. Contando os blocos, o mesmo jar para no teto. É por isso que o decodificador é próprio: o `flate2` não os informa, e cobrar mais por byte comprimido deixaria incompleta a leitura dos mods grandes, de mais de 100 MB. Ele é testado contra a zlib, a que o Java usa, com entradas certas e estragadas. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
+**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados e guardados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. Cada bloco comprimido conta 1.024 além dos bytes, porque montar as tabelas dele custa isso: um bloco vazio tem 12 bytes, e com o custo só em bytes um jar de 1,1 MB ocupava o app por 199 s. Contando os blocos, o mesmo jar para no teto. É por isso que o decodificador é próprio: o `flate2` não os informa, e cobrar mais por byte comprimido deixaria incompleta a leitura dos mods grandes, de mais de 100 MB. Ele é testado contra a zlib, a que o Java usa, com entradas certas e estragadas. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 
@@ -67,7 +67,6 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 - Limites conhecidos, em que a leitura termina **completa** e não vê nada:
   - textos cifrados, montados por contas, letra por letra num `StringBuilder` ou guardados num arquivo de dados;
   - código baixado com o jogo aberto, ou guardado comprimido ou cifrado dentro do jar;
-  - um jar embutido com outra coisa antes do zip **e** nome sem `.jar` (com o nome, é aberto);
   - um arquivo que está no zip e não no diretório: o Java não o vê, mas um programa que leia o jar em sequência veria;
   - classes que não são carregadas pelo Java como vieram, porque outro mod as altera na memória.
 - Limites conhecidos, em que a leitura sai como **incompleta**: jar que passa do orçamento, jar embutido fundo demais, classe ou compressão malformada.
