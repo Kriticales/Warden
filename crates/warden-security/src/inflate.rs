@@ -25,6 +25,9 @@ const COPY: usize = 16;
 const WORK_PER_TABLES: usize = 1024;
 /// O que custa um bloco sem tabelas.
 const WORK_PER_BLOCK: usize = 16;
+/// O máximo de bytes lidos de uma vez, no todo ou em parte: um número de 16 bits. Se resta menos que
+/// isso da entrada, o defeito pode ser só a falta do resto.
+const LONGEST_READ: usize = 3;
 
 /// Por que o conteúdo não saiu inteiro. O que já saiu continua valendo: o Java 21 recusa o arquivo
 /// inteiro, mas outro leitor pode parar antes do defeito, e olhar custa pouco.
@@ -58,6 +61,8 @@ pub(crate) struct Content<'b> {
     pub(crate) may_hide_zip: bool,
     /// O conteúdo acaba exatamente onde o jar diz: não há nada entre ele e o arquivo seguinte.
     pub(crate) exact: bool,
+    /// A compressão não acabou: faltou entrada.
+    pub(crate) cut: bool,
     pub(crate) trouble: Option<Trouble>,
 }
 
@@ -127,11 +132,13 @@ impl Inflater {
             Err(Trouble::Broken)
         };
         let may_hide_zip = run.may_hide_zip;
-        let exact = result.is_ok() && !data.truncated && run.bits.consumed() == data.bytes.len();
+        let left = data.bytes.len() - run.bits.consumed();
+        let exact = result.is_ok() && !data.truncated && left == 0;
         Content {
             bytes: buffer,
             may_hide_zip,
             exact,
+            cut: result == Err(Trouble::Broken) && !data.truncated && left < LONGEST_READ,
             trouble: result.err(),
         }
     }
@@ -304,6 +311,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
         bytes: &[],
         may_hide_zip: false,
         exact: false,
+        cut: false,
         trouble: Some(Trouble::Stop(stop)),
     };
     let broken = data.truncated.then_some(Trouble::Broken);
@@ -315,6 +323,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
             bytes: &[],
             may_hide_zip: has_end(data.bytes),
             exact: !data.truncated,
+            cut: false,
             trouble: broken,
         };
     }
@@ -324,6 +333,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
         bytes: data.bytes.get(..allowed).unwrap_or_default(),
         may_hide_zip: false,
         exact: !data.truncated,
+        cut: false,
         trouble: if allowed < data.bytes.len() {
             Some(size_limit)
         } else {

@@ -33,6 +33,17 @@ impl<'a> Span<'a> {
     }
 }
 
+/// O que um cabeçalho é para quem lê pelo diretório.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// O diretório mostra este arquivo, do mesmo jeito.
+    Listed,
+    /// É só um pedaço do conteúdo de outro arquivo, se todos os cabeçalhos do jar tiverem explicação.
+    /// Um só sem ela já pode levar quem lê em sequência para o meio de um conteúdo.
+    Inside,
+    Hidden,
+}
+
 /// Os arquivos do diretório, para comparar com os cabeçalhos, que têm de vir na ordem do jar.
 pub(crate) struct Coverage<'a> {
     /// Na ordem do jar.
@@ -55,8 +66,7 @@ impl<'a> Coverage<'a> {
         }
     }
 
-    /// O diretório mostra este arquivo, do mesmo jeito, ou ele é só um pedaço do conteúdo de outro.
-    pub(crate) fn explains(&mut self, header: &Entry<'_>) -> bool {
+    pub(crate) fn place(&mut self, header: &Entry<'_>) -> Place {
         let at = header.local;
         let mut listed = false;
         while let Some(span) = self
@@ -65,23 +75,34 @@ impl<'a> Coverage<'a> {
             .filter(|span| span.from() <= at)
         {
             self.started += 1;
-            // O mesmo arquivo, com outro nome no diretório, não é outro pedaço do jar.
-            let longest = self.longest.replace(*span);
-            if let Some(longest) =
-                longest.filter(|longest| longest.from() != span.from() || longest.to != span.to)
-            {
-                self.second = self.second.max(longest.to.min(span.to));
-                if longest.to > span.to {
-                    self.longest = Some(longest);
+            let mut span = *span;
+            listed |= span.from() == at && span.entry.agrees_with(header);
+            // Quem lê em sequência acaba este arquivo onde o cabeçalho diz, não onde o diretório diz.
+            span.exact &= span.from() != at || span.entry.same_extent(header);
+            if let Some(longest) = self.longest {
+                if (longest.from(), longest.to) == (span.from(), span.to) {
+                    // O mesmo arquivo, com outro nome no diretório, não é outro pedaço do jar.
+                    span.exact &= longest.exact;
+                } else {
+                    self.second = self.second.max(longest.to.min(span.to));
+                    if longest.to > span.to {
+                        span = longest;
+                    }
                 }
             }
-            listed |= span.from() == at && span.entry.agrees_with(header);
+            self.longest = Some(span);
         }
-        // Onde dois arquivos se sobrepõem, o fim de um pode cair no meio do outro.
-        let inside = self
-            .longest
-            .is_some_and(|span| span.exact && span.content <= at && at < span.to);
-        listed || (inside && self.second <= at)
+        // Se outro arquivo se sobrepõe a este, quem lê em sequência pode passar do fim de um para o meio
+        // do outro.
+        let inside = self.longest.is_some_and(|span| {
+            let alone = self.second <= span.from();
+            alone && span.exact && span.content <= at && at < span.to
+        });
+        match (listed, inside) {
+            (true, _) => Place::Listed,
+            (false, true) => Place::Inside,
+            (false, false) => Place::Hidden,
+        }
     }
 }
 
@@ -113,7 +134,7 @@ mod tests {
         let mut coverage = Coverage::new(spans.to_vec());
         headers
             .iter()
-            .map(|at| coverage.explains(&entry(*at, 100)))
+            .map(|at| coverage.place(&entry(*at, 100)) != Place::Hidden)
             .collect()
     }
 
@@ -130,7 +151,18 @@ mod tests {
     #[test]
     fn descrito_de_outro_jeito_nao_e_o_mesmo() {
         let mut coverage = Coverage::new(vec![span(0, 100, true)]);
-        assert!(!coverage.explains(&entry(0, 99)));
+        assert_eq!(coverage.place(&entry(0, 99)), Place::Hidden);
+        // Quem segue o cabeçalho acaba antes, e o que o diretório chama de conteúdo já é outro arquivo.
+        assert_eq!(coverage.place(&entry(139, 1)), Place::Hidden);
+        // O mesmo, com dois registros do diretório que só discordam no método.
+        let mut deflated = span(0, 100, true);
+        deflated.entry.method = 8;
+        for spans in [
+            [span(0, 100, true), deflated],
+            [deflated, span(0, 100, true)],
+        ] {
+            assert_eq!(explained(&spans, &[0, 60]), [true, false]);
+        }
         // Um segundo registro do diretório, com outro nome para o mesmo arquivo, não atrapalha.
         let mut renamed = span(0, 100, true);
         renamed.entry.name = b"b";
@@ -145,10 +177,17 @@ mod tests {
         // O segundo começa dentro do primeiro, que na verdade acaba dentro do segundo.
         for exact in [true, false] {
             let spans = [span(0, 100, exact), span(50, 100, true)];
-            assert_eq!(explained(&spans, &[0, 120, 145]), [true, false, true]);
+            assert_eq!(explained(&spans, &[0, 120, 145]), [true, false, false]);
         }
         // Um dentro do outro.
         let spans = [span(0, 300, true), span(50, 100, true)];
-        assert_eq!(explained(&spans, &[120, 250]), [false, true]);
+        assert_eq!(explained(&spans, &[120, 250]), [false, false]);
+        // Dois registros para o mesmo cabeçalho, com tamanhos diferentes: o mais curto acaba bem onde há
+        // outro arquivo, que o mais longo cobriria.
+        let spans = [span(0, 60, true), span(0, 300, true)];
+        assert_eq!(explained(&spans, &[100]), [false]);
+        // Um depois do outro, sem sobra.
+        let spans = [span(0, 60, true), span(100, 300, true)];
+        assert_eq!(explained(&spans, &[200]), [true]);
     }
 }

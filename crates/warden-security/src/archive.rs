@@ -93,8 +93,12 @@ impl<'a> Entry<'a> {
 
     /// O cabeçalho em `header`, no mesmo lugar, diz o mesmo que este registro do diretório.
     pub(crate) fn agrees_with(&self, header: &Entry<'_>) -> bool {
-        self.name == header.name
-            && self.method == header.method
+        self.name == header.name && self.same_extent(header)
+    }
+
+    /// Os dois dizem que o conteúdo acaba no mesmo lugar.
+    pub(crate) fn same_extent(&self, header: &Entry<'_>) -> bool {
+        self.method == header.method
             && (self.method != STORED || self.compressed_size == header.compressed_size)
     }
 

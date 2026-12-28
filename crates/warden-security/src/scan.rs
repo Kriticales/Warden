@@ -20,7 +20,7 @@ use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
 use crate::Error;
 use crate::archive::{Archive, Entry};
 use crate::budget::{Budget, Stop, Turn};
-use crate::coverage::{Coverage, Span};
+use crate::coverage::{Coverage, Place, Span};
 use crate::inflate::{Inflater, Trouble};
 use crate::model::{Finding, IssueKind, JarHashes, JarReport, Reading, ScanIssue};
 use crate::rules::SignatureList;
@@ -188,26 +188,36 @@ impl Scanner<'_> {
 
         // O que só aparece para quem lê o jar em sequência.
         let mut coverage = Coverage::new(spans);
-        let mut hidden = Vec::new();
+        let mut unlisted = Vec::new();
+        let mut hidden = None;
+        let held = self.budget.held();
         let result = self.budget.work(archive.size());
         result.map_err(|stop| self.stop(stop, jar, None))?;
         for header in archive.headers() {
             let result = self.budget.work(WORK_PER_HEADER);
             result.map_err(|stop| self.stop(stop, jar, Some(&header.name())))?;
-            if !coverage.explains(&header) {
-                hidden.push(header);
+            let place = coverage.place(&header);
+            if place == Place::Hidden {
+                hidden = hidden.or(Some(header));
+            }
+            if place != Place::Listed {
+                self.budget.hold(size_of::<Entry<'_>>());
+                unlisted.push(header);
             }
         }
-        let Some(first) = hidden.first() else {
+        let Some(hidden) = hidden else {
+            self.budget.release_to(held);
             return Ok(());
         };
         // Com nenhum diretório, ou com mais de um, o aviso já foi dado.
         if archive.directories() == 1 {
-            self.issue(IssueKind::AmbiguousArchive, jar, Some(&first.name()));
+            self.issue(IssueKind::AmbiguousArchive, jar, Some(&hidden.name()));
         }
-        let result = self.paths(hidden.iter().copied(), jar);
+        let result = self.paths(unlisted.iter().copied(), jar);
         result.map_err(|stop| self.stop(stop, jar, None))?;
-        self.files(archive, hidden.into_iter(), jar, depth, &mut Vec::new())
+        self.files(archive, unlisted.into_iter(), jar, depth, &mut Vec::new())?;
+        self.budget.release_to(held);
+        Ok(())
     }
 
     /// Lê arquivos do jar, e põe em `spans` o pedaço dele que cada um ocupa.
@@ -287,6 +297,8 @@ impl Scanner<'_> {
         }
         match content.trouble {
             Some(Trouble::Stop(stop)) => Err(stop),
+            // Quem lê em sequência não para onde o diretório diz: para ele, este arquivo é outro.
+            _ if content.cut => Ok(None),
             _ => Ok(Some(Span::new(*entry, &data, content.exact))),
         }
     }

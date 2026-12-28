@@ -400,6 +400,15 @@ fn arquivo_que_o_cabecalho_descreve_de_outro_jeito_e_lido_dos_dois() {
     // O diretório mostra só o começo, um texto que não é zip.
     let cut = common::stored_jar(&[("dados.bin", &[b"texto".as_slice(), &inner].concat())]);
     sees_address_and_warns(&zipgen::listed_size(cut, "dados.bin", 5), &warning);
+    // O mesmo com uma classe comprimida: quem lê em sequência acha o fim dela sozinho.
+    let class = mod_jar(&address_class().build());
+    sees_address_and_warns(
+        &zipgen::listed_size(class, CLASS_FILE, 9),
+        &[
+            (IssueKind::UnreadableFile, CLASS_FILE),
+            (IssueKind::AmbiguousArchive, CLASS_FILE),
+        ],
+    );
     // O diretório dá outro nome a ele.
     let renamed = zipgen::listed_name(outer.clone(), "dados.bin", "outro.bin");
     sees_address_and_warns(&renamed, &warning);
@@ -411,6 +420,24 @@ fn arquivo_que_o_cabecalho_descreve_de_outro_jeito_e_lido_dos_dois() {
             (IssueKind::AmbiguousArchive, "dados.bin"),
         ],
     );
+}
+
+/// Um registro do diretório que cobre outro arquivo só o explica se o cabeçalho dele diz o mesmo.
+#[test]
+fn registro_errado_do_diretorio_nao_esconde_o_arquivo_seguinte() {
+    let class = address_class().build();
+    let zip = common::stored_jar(&[("a.txt", b"nada"), (CLASS_FILE, &class)]);
+    let warning = [(IssueKind::AmbiguousArchive, CLASS_FILE)];
+    // Os dois registros apontam para o primeiro arquivo, e só um deles acaba onde ele acaba.
+    let same_place = zipgen::moved(zip.clone(), CLASS_FILE, 0);
+    let unreadable = [(IssueKind::UnreadableClass, CLASS_FILE), warning[0]];
+    sees_address_and_warns(&same_place, &unreadable);
+    // Um registro só, que vai até o fim da classe.
+    let alone = zipgen::unlisted(zip.clone(), CLASS_FILE);
+    let size = 4 + 30 + CLASS_FILE.len() + class.len();
+    let covering = zipgen::listed_size(alone, "a.txt", size);
+    let warning = [(IssueKind::AmbiguousArchive, "a.txt")];
+    sees_address_and_warns(&covering, &warning);
 }
 
 /// O conteúdo de um jar embutido tem marcas de arquivo, comprimido ou não. Não é nada fora do
