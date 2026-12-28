@@ -234,13 +234,18 @@ impl Notes {
         }
     }
 
-    pub(crate) fn append(&self, item: &ItemChange, mut line: String) -> String {
-        let note = match item.kind {
+    /// A nota que o resumo leva na linha do item, como foi escrita.
+    pub(crate) fn of(&self, item: &ItemChange) -> Option<&str> {
+        match item.kind {
             ItemChangeKind::Added => self.added.get(&item.path),
             ItemChangeKind::Removed => self.removed.get(&item.path),
             _ => None,
-        };
-        if let Some(note) = note {
+        }
+        .map(String::as_str)
+    }
+
+    pub(crate) fn append(&self, item: &ItemChange, mut line: String) -> String {
+        if let Some(note) = self.of(item) {
             line.push_str(": ");
             line.push_str(&crate::changelog::escape_markdown(note));
         }

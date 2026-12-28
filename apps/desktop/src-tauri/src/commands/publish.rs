@@ -860,6 +860,31 @@ async fn resolve_notes(state: &AppState, mut changes: ChangeSet) -> ChangeSet {
     changes
 }
 
+/// As notas dos mods são texto livre do usuário e passam a ser publicadas: mesma conferência de
+/// segredos dos arquivos enviados. Olha o que foi escrito, além do resumo montado, porque o escape
+/// do Markdown (`ghp\_…`) esconde o formato de uma chave.
+fn check_release_text(
+    state: &AppState,
+    player_notes: &str,
+    changes: &ChangeSet,
+    summary: &str,
+) -> Result<(), AppError> {
+    let stored = stored_secrets(state)?;
+    let texts = std::iter::once(player_notes)
+        .chain(changes.published_notes().map(|(_, note)| note))
+        .chain(std::iter::once(summary));
+    for text in texts {
+        let tree = PublishTree::from([("CHANGELOG.md".to_owned(), text.as_bytes().to_vec())]);
+        if let Some(found) = scan_secrets(&tree, &stored).first() {
+            return Err(domain(warden_versioning::Error::PublishSecretFound {
+                path: found.path.clone(),
+                line: found.line,
+            }));
+        }
+    }
+    Ok(())
+}
+
 async fn check_publishable(root: &Path, version: &str) -> Result<(), AppError> {
     let version = version.to_owned();
     history(root, "conferir a versão", move |root| {
@@ -1072,15 +1097,8 @@ pub(crate) async fn run_impl(
 
     let changes = resolve_notes(state, changes).await;
     let notes = changelog::render_summary(&request.player_notes, &changes, request.include_mod_notes);
-    // As notas dos mods são texto livre do usuário e passam a ser publicadas: mesma conferência
-    // de segredos dos arquivos enviados.
     if request.include_mod_notes {
-        let summary = PublishTree::from([("CHANGELOG.md".to_owned(), notes.as_bytes().to_vec())]);
-        if let Some(found) = scan_secrets(&summary, &stored_secrets(state)?).first() {
-            return Err(domain(warden_versioning::Error::PublishSecretFound {
-                path: found.path.clone(), line: found.line,
-            }));
-        }
+        check_release_text(state, &request.player_notes, &changes, &notes)?;
     }
     let client = client(state).await?;
     let login = client.user(Some(cancel)).await.map_err(domain)?;

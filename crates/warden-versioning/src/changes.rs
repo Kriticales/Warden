@@ -202,6 +202,14 @@ impl ChangeSet {
         self.files.is_empty()
     }
 
+    /// As notas que o resumo publica, cada uma com o nome do item, como foram escritas: sem o
+    /// escape do Markdown, que esconderia o formato de uma chave.
+    pub fn published_notes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.items
+            .iter()
+            .filter_map(|item| Some((item.name.as_str(), self.notes.of(item)?)))
+    }
+
     /// Itens de um tipo de mudança.
     pub fn items_of(&self, kind: ItemChangeKind) -> impl Iterator<Item = &ItemChange> {
         self.items.iter().filter(move |item| item.kind == kind)

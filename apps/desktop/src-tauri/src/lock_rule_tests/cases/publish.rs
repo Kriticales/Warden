@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::timeout;
 use warden_core::{CancellationToken, PackId};
-use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, Side};
+use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, ModrinthFile, Side};
 use warden_project::transaction::PackTransaction;
 use warden_versioning::publish::{Published, PublishedVersion};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
@@ -125,12 +125,17 @@ fn code(error: &AppError) -> Value {
 }
 
 /// Muda a config, com o arquivo `extra` se houver, e salva `version` como final.
-async fn save_final(state: &AppState, pack: PackId, version: &str, extra: Option<(&str, String)>) {
+async fn save_final<'a>(
+    state: &AppState,
+    pack: PackId,
+    version: &str,
+    extra: impl IntoIterator<Item = (&'a str, String)>,
+) {
     let root = root(state, pack);
     let mut transaction = PackTransaction::new(root.clone());
     let config = format!("versao = \"{version}\"\n");
     transaction.write(CONFIG, config.into()).unwrap();
-    if let Some((path, text)) = extra {
+    for (path, text) in extra {
         transaction.write(path, text.into()).unwrap();
     }
     transaction
@@ -148,7 +153,7 @@ async fn save_final(state: &AppState, pack: PackId, version: &str, extra: Option
 }
 
 /// Um pack ligado ao repositório, com um mod do Modrinth e a versão final 1.0.0.
-async fn setup_with(extra: Option<(&str, String)>) -> Setup {
+async fn setup_with<'a>(extra: impl IntoIterator<Item = (&'a str, String)>) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let gate = NetGate::start().await;
     let mut state = case_state(dir.path(), &gate);
@@ -165,14 +170,23 @@ async fn setup_with(extra: Option<(&str, String)>) -> Setup {
 }
 
 async fn setup() -> Setup {
-    setup_with(None).await
+    setup_with([]).await
 }
 
 async fn publish(state: Arc<AppState>, pack: PackId) -> Result<Published, AppError> {
+    publish_with(state, pack, false, "").await
+}
+
+async fn publish_with(
+    state: Arc<AppState>,
+    pack: PackId,
+    include_mod_notes: bool,
+    player_notes: &str,
+) -> Result<Published, AppError> {
     let request = PublishRunRequest {
-        include_mod_notes: false,
+        include_mod_notes,
         version: "1.0.0".into(),
-        player_notes: String::new(),
+        player_notes: player_notes.into(),
         replace_remote: None,
         utc_offset_minutes: 0,
     };
@@ -598,7 +612,7 @@ mod tests {
     #[tokio::test]
     async fn previa_durante_o_envio_nao_diz_que_o_github_mudou() {
         let setup = setup().await;
-        save_final(&setup.2, setup.3, "1.1.0", None).await;
+        save_final(&setup.2, setup.3, "1.1.0", []).await;
         let command = plan(Arc::clone(&setup.2), setup.3, "1.1.0");
         let plan = after_the_publication(&setup, command).await.unwrap();
         assert!(plan.remote.unwrap().in_sync);
@@ -710,7 +724,7 @@ mod tests {
     async fn previa_de_outra_versao_nao_aceita_o_envio_que_perdeu_a_resposta() {
         let (_dir, gate, state, pack) = setup().await;
         let sent = send_without_answer(&gate, &state, pack).await;
-        save_final(&state, pack, "1.1.0", None).await;
+        save_final(&state, pack, "1.1.0", []).await;
         let remote = plan(state, pack, "1.1.0").await.unwrap().remote.unwrap();
         assert!(!remote.in_sync);
         assert_eq!(remote.remote_main, Some(sent));
@@ -725,4 +739,56 @@ fn move_to(target: PathBuf) -> impl Fn(&Path) -> Result<(), String> + Send {
 /// Para o nome errado: a recusa vem antes da Lixeira.
 fn never_trash(_: &Path) -> Result<(), String> {
     panic!("chegou à Lixeira");
+}
+
+// Notas dos mods no que vai ao ar e a escolha da caixa (W-08; SPEC T31, CA-T31-04).
+
+/// A 1.0.0 com um mod a mais, e a nota dele.
+async fn setup_with_note(note: &str) -> Setup {
+    let file = ModrinthFile {
+        title: "Mod anotado".into(),
+        project_id: "PROJNOTA".into(),
+        version_id: "VERSNOTA".into(),
+        filename: "anotado-1.0.0.jar".into(),
+        url: "https://cdn.modrinth.com/data/PROJNOTA/anotado.jar".into(),
+        hash_format: HashFormat::Sha512,
+        hash: "ab".repeat(64),
+    };
+    let metafile = Metafile::modrinth(&file, Side::Both).to_toml_string();
+    let notes = format!(
+        "schemaVersion = 1\n[items.\"mods/anotado.pw.toml\"]\nproject = \"modrinth:PROJNOTA\"\nnote = \"{note}\"\n"
+    );
+    setup_with([
+        ("mods/anotado.pw.toml", metafile),
+        (".warden/mods.toml", notes),
+    ])
+    .await
+}
+
+/// Chaves falsas em cada formato que a barreira conhece, montadas em pedaços para o detector de
+/// segredos do repositório não acusar o teste.
+fn fake_keys() -> [String; 6] {
+    [
+        ["gh", "p_", "FALSOfalso0123456789FALSOfalso"].concat(),
+        ["github", "_pat_", "FALSO_falso_0123456789_FALSO"].concat(),
+        ["AI", "za", "FALSO_falso-0123456789_FALSO"].concat(),
+        ["s", "k-ant-", "FALSO_falso_0123456789_FALSO"].concat(),
+        ["$2", "a$10$", "FALSOfalsoFALSOfalso0123456789"].concat(),
+        ["api", "_key=", "FALSO0123456789FALSO"].concat(),
+    ]
+}
+
+/// O resumo escapa o `_` das notas (`ghp\_…`): a barreira tem de olhar o texto como foi escrito.
+#[tokio::test]
+async fn chave_escrita_na_nota_barra_a_publicacao_em_qualquer_formato() {
+    let mut leaked = Vec::new();
+    for key in fake_keys() {
+        let (_dir, gate, state, pack) = setup_with_note(&format!("a chave é {key}")).await;
+        answer(&gate, &PUBLICATION);
+        let result = publish_with(Arc::clone(&state), pack, true, "").await;
+        if result.is_ok() || count(&gate, PUSH) != 0 {
+            leaked.push(key);
+        }
+    }
+    assert!(leaked.is_empty(), "passaram pela barreira: {leaked:?}");
 }
