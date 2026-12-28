@@ -4,12 +4,15 @@
 //! curso num pack, a janela fica aberta até ela terminar e então fecha sozinha: encerrar no meio
 //! deixaria o pack com parte dos arquivos na versão nova e parte na antiga. A decisão e a espera
 //! ficam aqui, sem depender de resposta da interface, que só mostra a situação (`quit-waiting`).
+//! A janela minimizada (fechada pela barra de tarefas) volta à tela antes do aviso ou da pergunta.
 //!
+//! - [`QuitHub::hold_writing`]: para quem grava sem operação nem trava (criar e importar um pack).
 //! - `quit_force`: "Fechar mesmo assim", quando a espera passa de [`ASK_AFTER`].
 //! - `quit_hold`: a interface ainda tem uma pergunta antes desta (configs não salvas), que o Rust
 //!   não enxerga; a espera acaba e o pedido de fechar é repetido depois da resposta.
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -18,6 +21,7 @@ use tauri_specta::Event as _;
 use tokio::time::Instant;
 use warden_core::CancellationToken;
 
+use crate::FrontWindow;
 use crate::events::{GameQuitRequested, GameState, QuitPhase, QuitWaiting};
 use crate::operations::{OperationSnapshot, OperationState};
 use crate::state::AppState;
@@ -53,16 +57,16 @@ impl Work {
     }
 }
 
-/// Junta os dois sinais de trabalho em andamento. `locked` (alguém grava ou publica com a trava
-/// na mão) cobre os comandos curtos que não aparecem em Tarefas.
-fn work_of(operations: &[OperationSnapshot], locked: bool) -> Work {
+/// Junta os sinais de trabalho em andamento. `writing` (alguém grava ou publica com a trava ou o
+/// guarda do fechamento na mão) cobre os comandos que não aparecem em Tarefas.
+fn work_of(operations: &[OperationSnapshot], writing: bool) -> Work {
     // A conferência do pack não tem "Cancelar", mas só lê: cortá-la não estraga nada.
     let mut running = operations
         .iter()
         .filter(|operation| !operation.state.is_finished())
         .filter(|operation| operation.kind != crate::commands::diagnostics::CHECK)
         .peekable();
-    if locked {
+    if writing {
         Work::Writing
     } else if running.peek().is_none() {
         Work::None
@@ -74,7 +78,8 @@ fn work_of(operations: &[OperationSnapshot], locked: bool) -> Work {
 }
 
 fn unfinished_work(state: &AppState) -> Work {
-    work_of(&state.operations.list(), state.locks.writing())
+    let writing = state.locks.writing() || state.quit.writing();
+    work_of(&state.operations.list(), writing)
 }
 
 /// Cancela as tarefas que aceitam cancelamento.
@@ -109,6 +114,8 @@ struct Inner {
 #[derive(Debug, Default)]
 pub(crate) struct QuitHub {
     inner: Mutex<Inner>,
+    /// Quantos [`WritingGuard`] estão na mão.
+    writes: AtomicUsize,
 }
 
 impl QuitHub {
@@ -158,6 +165,18 @@ impl QuitHub {
         true
     }
 
+    /// Segura o fechamento enquanto o guarda existir. Não é uma trava: só para o que grava sem
+    /// operação em Tarefas nem trava de pack, e só em volta da gravação, nunca de uma consulta à
+    /// internet.
+    pub(crate) fn hold_writing(&self) -> WritingGuard<'_> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        WritingGuard(&self.writes)
+    }
+
+    fn writing(&self) -> bool {
+        self.writes.load(Ordering::SeqCst) > 0
+    }
+
     fn take_leaving(&self) -> bool {
         std::mem::take(&mut self.lock().leaving)
     }
@@ -167,6 +186,32 @@ impl QuitHub {
         if let Some(waiting) = self.lock().waiting.take() {
             waiting.stop.cancel();
         }
+    }
+}
+
+/// Uma gravação que o fechamento espera ([`QuitHub::hold_writing`]); acaba quando ele é solto,
+/// inclusive num erro.
+#[derive(Debug)]
+#[must_use = "o fechamento só espera enquanto o guarda existir"]
+pub(crate) struct WritingGuard<'a>(&'a AtomicUsize);
+
+impl Drop for WritingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Se há uma gravação que o fechamento espera (testes).
+#[cfg(test)]
+pub(crate) fn is_writing(state: &AppState) -> bool {
+    unfinished_work(state) == Work::Writing
+}
+
+/// Quem fecha pela barra de tarefas com a janela minimizada tem de ver o aviso ou a pergunta: sem
+/// isso, o Warden parece não fechar.
+fn show_if_minimized(window: &impl FrontWindow, answer: &CloseAnswer) {
+    if !matches!(answer, CloseAnswer::Close) && window.is_minimized() {
+        window.bring_to_front();
     }
 }
 
@@ -269,7 +314,9 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
     let Some(state) = window.try_state::<AppState>() else {
         return;
     };
-    match answer_close(&state) {
+    let answer = answer_close(&state);
+    show_if_minimized(window, &answer);
+    match answer {
         CloseAnswer::Close => {}
         CloseAnswer::AskGame(game) => {
             api.prevent_close();
@@ -428,6 +475,63 @@ mod tests {
         assert_eq!(unfinished_work(&state), Work::Writing);
         drop(publishing);
         assert_eq!(unfinished_work(&state), Work::None);
+    }
+
+    /// pa-32: a criação e a importação de um pack gravam sem operação nem trava.
+    #[test]
+    fn guarda_de_gravacao_segura_a_janela_ate_ser_solto() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let first = state.quit.hold_writing();
+        let second = state.quit.hold_writing();
+        let (phase, stop) = started(answer_close(&state));
+        assert_eq!(phase, QuitPhase::Writing);
+        drop(first);
+        assert!(is_writing(&state), "o outro guarda continua na mão");
+        drop(second);
+        assert!(!is_writing(&state));
+        stop.cancel();
+        state.quit.hold();
+        assert!(matches!(answer_close(&state), CloseAnswer::Close));
+    }
+
+    /// Uma janela de mentira que anota se foi trazida de volta.
+    struct FakeWindow {
+        minimized: bool,
+        restored: std::cell::Cell<bool>,
+    }
+
+    impl FrontWindow for FakeWindow {
+        fn is_minimized(&self) -> bool {
+            self.minimized
+        }
+
+        fn bring_to_front(&self) {
+            self.restored.set(true);
+        }
+    }
+
+    /// pa-33: pela barra de tarefas, com a janela minimizada, o aviso e a pergunta aparecem.
+    #[test]
+    fn janela_minimizada_volta_para_o_aviso_e_para_a_pergunta() {
+        let wait = CloseAnswer::Wait {
+            phase: QuitPhase::Writing,
+            start: None,
+        };
+        let cases = [
+            (CloseAnswer::AskGame(game()), true, true),
+            (wait, true, true),
+            (CloseAnswer::Close, true, false),
+            (CloseAnswer::AskGame(game()), false, false),
+        ];
+        for (answer, minimized, expected) in cases {
+            let window = FakeWindow {
+                minimized,
+                restored: std::cell::Cell::new(false),
+            };
+            show_if_minimized(&window, &answer);
+            assert_eq!(window.restored.get(), expected, "{answer:?} {minimized}");
+        }
     }
 
     #[test]
