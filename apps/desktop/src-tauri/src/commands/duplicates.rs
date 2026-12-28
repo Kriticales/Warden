@@ -408,7 +408,7 @@ mod tests {
         ));
     }
 
-    /// A versão do quadro "O AlmostUnified ... está no pack." é a que o jar declara, e não o nome
+    /// A versão do quadro "O `AlmostUnified` ... está no pack." é a que o jar declara, e não o nome
     /// do arquivo (`mod-0-1.0.0`).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_versao_do_unificador_e_a_do_jar() {
