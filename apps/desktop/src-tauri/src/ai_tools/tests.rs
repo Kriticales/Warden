@@ -659,7 +659,7 @@ async fn pergunta_de_seguimento_esconde_o_nome_que_so_o_log_da_sessao_revela() {
         None,
     )
     .unwrap();
-    let written = saved(&setup, &id);
+    let written = saved_without_learned_names(&setup, &id);
     assert!(!written.contains("Outro_Nome"), "{written}");
     run_impl(&setup.state, setup.pack, &id, noop())
         .await
@@ -677,7 +677,7 @@ async fn pergunta_de_seguimento_esconde_o_nome_que_so_o_log_da_sessao_revela() {
         .unwrap();
     let sent = generated(&setup.seen);
     assert!(!sent[2].contains("Outro_Nome"), "{}", sent[2]);
-    assert!(!saved(&setup, &id).contains("Outro_Nome"));
+    assert!(!saved_without_learned_names(&setup, &id).contains("Outro_Nome"));
 }
 
 #[tokio::test]
@@ -918,6 +918,72 @@ async fn answered(setup: &Setup, note: Option<&str>) -> String {
 fn saved(setup: &Setup, id: &str) -> String {
     let dir = setup.state.paths.ai_dir(setup.pack);
     fs::read_to_string(dir.join(format!("{id}.json"))).unwrap()
+}
+
+/// O arquivo da conversa sem o campo que guarda, só no computador, os nomes que o log revela.
+fn saved_without_learned_names(setup: &Setup, id: &str) -> String {
+    let mut file: Value = serde_json::from_str(&saved(setup, id)).unwrap();
+    file.as_object_mut().unwrap().remove("learnedNames");
+    file.to_string()
+}
+
+/// O log da sessão é apagado com o tempo (ficam as últimas), e o nome que só ele revelava
+/// continua escondido nas perguntas: a conversa o guarda, no computador.
+#[tokio::test]
+async fn sem_o_log_da_sessao_o_nome_que_ele_revelava_continua_escondido() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    set_player_name(&setup.state, "Jogador");
+    let session = session_with_log(&setup, OTHER_PLAYER_LOG);
+    let preview = preview_impl(
+        &setup.state,
+        setup.pack,
+        AiPreviewRequest {
+            symptom: AiSymptom::Other,
+            source: AiSource::Session {
+                session_id: session.clone(),
+            },
+            note: None,
+            mode: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = start_impl(
+        &setup.state,
+        setup.pack,
+        &preview.preview_id,
+        AiPermissions::default(),
+    )
+    .unwrap();
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    fs::remove_dir_all(session_folder(&setup, &session)).unwrap();
+
+    send_impl(
+        &setup.state,
+        setup.pack,
+        &id,
+        "por que o Outro_Nome cai?",
+        None,
+    )
+    .unwrap();
+    let written = saved_without_learned_names(&setup, &id);
+    assert!(!written.contains("Outro_Nome"), "{written}");
+    run_impl(&setup.state, setup.pack, &id, noop())
+        .await
+        .unwrap();
+    let sent = generated(&setup.seen);
+    assert_eq!(last_user_text(&sent[1]), "por que o <jogador> cai?");
+    assert!(!sent[1].contains("Outro_Nome"), "{}", sent[1]);
+
+    // A tela também redige, sem o log, uma pergunta gravada sem isso.
+    let store = ConversationStore::new(setup.state.paths.ai_dir(setup.pack));
+    let mut old = store.load(&id).unwrap();
+    push_question(&mut old, "e o Outro_Nome de novo?".to_owned());
+    store.save(&old).unwrap();
+    let view = get_impl(&setup.state, setup.pack, &id).await.unwrap();
+    assert_eq!(view.turns[2].question, "e o <jogador> de novo?");
 }
 
 #[tokio::test]

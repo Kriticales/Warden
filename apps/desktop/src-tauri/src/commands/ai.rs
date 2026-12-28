@@ -50,7 +50,7 @@ use warden_ai::proposals::{Proposal, ProposalState};
 use warden_ai::providers::{self, AiProvider, Message, ModelChoices, Role, SearchMode, Provider};
 use warden_ai::tools::AiPermissions;
 use warden_core::{AppPaths, CancellationToken, PackId, atomic_write_private};
-use warden_diagnostics::Redactor;
+use warden_diagnostics::{LearnedNames, Redactor};
 use warden_http::{HttpClient, HttpConfig, SystemTimer};
 use warden_launcher::outcome::Outcome;
 use warden_secrets::{SecretKind, SecretString};
@@ -1087,10 +1087,16 @@ pub(crate) async fn run_impl(
         let redactor = {
             let paths = state.paths.clone();
             let origin = conversation.origin.clone();
+            let mut names = conversation.learned_names.clone();
             let base = tools.redactor.clone();
-            tokio::task::spawn_blocking(move || with_session_names(&paths, pack_id, &origin, base))
-                .await
-                .map_err(|error| AppError::internal(format!("ler o log da conversa: {error}")))?
+            let (redactor, names) = tokio::task::spawn_blocking(move || {
+                let redactor = with_session_names(&paths, pack_id, &origin, &mut names, base);
+                (redactor, names)
+            })
+            .await
+            .map_err(|error| AppError::internal(format!("ler o log da conversa: {error}")))?;
+            conversation.learned_names = names;
+            redactor
         };
         redact_questions(&mut conversation, &redactor);
         let registry = registry();
@@ -1222,13 +1228,17 @@ pub(crate) async fn ai_conversation_run(
 }
 
 /// A redação das perguntas de seguimento: além do que o app sabe, os nomes que só o log da sessão
-/// analisada revela (o texto inicial já os esconde). Arquivo escolhido no computador e link ficam
-/// de fora: deles só se guarda a cópia já redigida, e o nome que só o texto cru revela não se
-/// recupera.
+/// analisada revela (o texto inicial já os esconde). Eles ficam guardados em `names` (o arquivo da
+/// conversa), porque o Warden apaga as sessões antigas e o log some.
+///
+/// Ficam de fora: a conversa de antes disso cujo log já foi apagado, e as de arquivo escolhido no
+/// computador ou de link. Delas só se guarda a cópia já redigida, e o nome que só o texto cru
+/// revela não se recupera.
 fn with_session_names(
     paths: &AppPaths,
     pack_id: PackId,
     origin: &ConversationOrigin,
+    names: &mut LearnedNames,
     redactor: Redactor,
 ) -> Redactor {
     let ConversationOrigin::Session { session_id, .. } = origin else {
@@ -1237,10 +1247,14 @@ fn with_session_names(
     let log = crate::test_session::session_dir(paths, pack_id, session_id)
         .ok()
         .and_then(|dir| crate::ai_tools::read_log_text(&dir.output_log()).ok());
-    match log {
-        Some(log) => redactor.learning_from(&log),
+    let redactor = match log {
+        Some(log) => {
+            names.add(LearnedNames::revealed_by(&log));
+            redactor.learning_from(&log)
+        }
         None => redactor,
-    }
+    };
+    redactor.knowing(names)
 }
 
 /// Redige as perguntas de seguimento já gravadas. Versões anteriores as guardavam como foram
@@ -1252,6 +1266,7 @@ fn with_session_names(
 /// O raciocínio do Claude só vale com o histórico igual ao de quando nasceu: se já havia resposta
 /// depois de uma pergunta que mudou, ele deixa de ser reenviado.
 fn redact_questions(conversation: &mut Conversation, redactor: &Redactor) -> bool {
+    let redactor = redactor.knowing(&conversation.learned_names);
     let last_answer = conversation
         .messages
         .iter()
@@ -1348,6 +1363,7 @@ pub(crate) fn send_impl(
         &state.paths,
         pack_id,
         &conversation.origin,
+        &mut conversation.learned_names,
         redactor_of(state, Some(&root)),
     );
     let question = redactor.redact(text).text;
