@@ -46,5 +46,5 @@ As listas de textos, chamadas e caminhos são "todas estas condições, cada uma
 ## Consequências
 
 - Regra nova precisa de `fonte` e, se usar expressão regular, de exemplo. O `check-signatures`, que roda na CI, recusa a que não casa com o próprio jar.
-- Cada sinal tem em `tests/casos.rs` os valores copiados de novo da fonte e textos quase iguais que não podem acusar: um jar montado a partir da própria regra não mostra que ela está errada.
+- Cada sinal tem em `tests/casos` os valores copiados de novo da fonte e textos quase iguais que não podem acusar: um jar montado a partir da própria regra não mostra que ela está errada.
 - Limites conhecidos: na [0301](0301-ler-o-jar-como-o-java-le.md).

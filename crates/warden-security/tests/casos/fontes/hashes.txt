@@ -1,4 +1,4 @@
-# Hashes copiados das fontes de `data/signatures.toml`, não da lista: `tests/casos.rs` confere uma
+# Hashes copiados das fontes de `data/signatures.toml`, não da lista: `tests/casos` confere uma
 # contra a outra. Um por linha, com o ID da regra. Fora daqui: as classes `Example*` que podem ser do
 # modelo de mod do Fabric (ADR-0300) e os arquivos das fontes que não são jars.
 # fractureiser, docs/tech.md
