@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "a82a4e2bd76f9625cf398e555f4c6b6aea696e7d40d2422ba1a7d3909476370b",
   "mods": [
     {
@@ -41,12 +41,6 @@
       "version": "3.0.0",
       "embedded": true
     }
-  ],
-  "assets": [
-    "magna",
-    "modern_industrialization",
-    "noindium",
-    "patchouli"
   ],
   "tags": [
     {

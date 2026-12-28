@@ -68,7 +68,7 @@ pub fn read_materials(
             sha256,
             partial: false,
             mods: Vec::new(),
-            assets: Vec::new(),
+            only_assets: None,
             tags: Vec::new(),
             names: Vec::new(),
             ores: Vec::new(),
@@ -78,7 +78,7 @@ pub fn read_materials(
     let Walk {
         mut out,
         mods,
-        assets,
+        mut assets,
         room,
         ..
     } = walk;
@@ -91,7 +91,7 @@ pub fn read_materials(
             embedded,
         })
         .collect();
-    out.assets = assets.into_iter().collect();
+    out.only_assets = assets.pop_first().filter(|_| assets.is_empty());
     Ok(out)
 }
 
@@ -101,6 +101,7 @@ struct Walk<'l> {
     room: Room,
     /// Versão de cada mod, e se só um embutido o declara.
     mods: BTreeMap<String, (Option<String>, bool)>,
+    /// Até duas pastas de `assets/`: basta para saber se há uma só.
     assets: BTreeSet<String>,
     out: JarMaterials,
 }
@@ -125,13 +126,14 @@ impl Walk<'_> {
             zip,
             room: &mut self.room,
         };
-        self.assets.extend(
-            jar.names
-                .iter()
-                .filter_map(|name| asset_namespace(name))
-                .map(str::to_ascii_lowercase)
-                .filter(|namespace| namespace != "minecraft"),
-        );
+        for namespace in jar.names.iter().filter_map(|name| asset_namespace(name)) {
+            if self.assets.len() == 2 {
+                break;
+            }
+            if !namespace.eq_ignore_ascii_case("minecraft") {
+                self.assets.insert(namespace.to_ascii_lowercase());
+            }
+        }
         let tags = tags(&mut jar, prefix);
         let ores = ores::read(&mut jar, prefix);
         // Um item que o jar põe numa tag ou gera interessa mesmo que o nome dele não diga o tipo.
@@ -144,6 +146,8 @@ impl Walk<'_> {
         self.out.tags.extend(tags);
         self.out.names.extend(names);
         self.out.ores.extend(ores);
+        // Os nomes das entradas não ficam na memória enquanto os embutidos são lidos.
+        drop(jar);
 
         for nested in &meta.nested {
             let known = nested.metadata.as_deref();

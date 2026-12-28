@@ -661,7 +661,7 @@ fn empty(namespace: &str) -> JarMaterials {
             version: None,
             embedded: false,
         }],
-        assets: Vec::new(),
+        only_assets: None,
         tags: Vec::new(),
         names: Vec::new(),
         ores: Vec::new(),

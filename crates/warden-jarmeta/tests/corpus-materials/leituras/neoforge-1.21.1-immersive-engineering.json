@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "45942985a4a4aebf265b8e22a0c54a96208637471f36f2532ff5d4911322debc",
   "mods": [
     {
@@ -7,9 +7,7 @@
       "version": "12.4.2-194"
     }
   ],
-  "assets": [
-    "immersiveengineering"
-  ],
+  "onlyAssets": "immersiveengineering",
   "tags": [
     {
       "id": "c:dusts/aluminum",

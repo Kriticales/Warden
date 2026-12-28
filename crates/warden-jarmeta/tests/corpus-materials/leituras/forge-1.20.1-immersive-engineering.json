@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "061dd0e8e066dc39277736d5607a47a18fee4aff428de3363882f96e5c405aaa",
   "mods": [
     {
@@ -7,9 +7,7 @@
       "version": "1.20.1-10.2.0-183"
     }
   ],
-  "assets": [
-    "immersiveengineering"
-  ],
+  "onlyAssets": "immersiveengineering",
   "tags": [
     {
       "id": "forge:dusts/aluminum",

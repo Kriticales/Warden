@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "0e53dcb8c14904f4ca66cfefb22c8ff5a70c42c5b3897515381ed0a04749e83f",
   "mods": [
     {
@@ -16,10 +16,6 @@
       "id": "techreborn",
       "version": "5.8.15"
     }
-  ],
-  "assets": [
-    "reborncore",
-    "techreborn"
   ],
   "tags": [
     {

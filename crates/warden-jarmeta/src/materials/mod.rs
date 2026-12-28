@@ -17,8 +17,8 @@
 //!   inglês (`item.mekanism.ingot_tin`; no 1.12.2,
 //!   `item.thermalfoundation.material.ingotTin.name`). Um deles sozinho pode ser sobra de um item
 //!   que o mod tirou;
-//! - **quem é quem**: os mods declarados ([`DeclaredMod`]) e as pastas de `assets/`, que podem ser
-//!   de outro mod.
+//! - **quem é quem**: os mods declarados ([`DeclaredMod`]) e a pasta de `assets/`, quando é uma
+//!   só: ela pode ser de outro mod.
 //!
 //! [`naming`] entende as convenções: de `forge:ingots/tin`, `c:tin_ingots`, `ingot_tin` ou
 //! `ingotTin` tira o tipo (lingote) e o material (`tin`).
@@ -41,7 +41,7 @@ pub use pack::{MaterialsStats, PackMaterials, read_pack_materials};
 pub use read::read_materials;
 
 /// Versão do formato serializado de [`JarMaterials`]. Um cache de outra versão é refeito.
-pub const MATERIALS_FORMAT: u32 = 3;
+pub const MATERIALS_FORMAT: u32 = 4;
 
 /// O que um jar (com os embutidos) declara sobre materiais. Só depende dos bytes do arquivo.
 ///
@@ -60,10 +60,11 @@ pub struct JarMaterials {
     pub partial: bool,
     /// Mods declarados pelo jar e pelos embutidos, por ID.
     pub mods: Vec<DeclaredMod>,
-    /// Pastas de `assets/` com modelos de item, estados de bloco ou idioma, em minúsculas e em
-    /// ordem. Nem todas são de um mod do jar: há traduções e modelos para outros mods.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assets: Vec<String>,
+    /// A pasta de `assets/` com modelos de item, estados de bloco ou idioma, em minúsculas, quando
+    /// o jar e os embutidos só têm uma. Com mais de uma não se sabe quais são de mods do jar: há
+    /// traduções e modelos para outros mods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_assets: Option<String>,
     /// Tags de material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<ItemTag>,

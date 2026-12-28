@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "5052f3e308b3ecb6620d26c5ab0cc15c0373732086337483a19fd4447e540ab0",
   "mods": [
     {
@@ -7,9 +7,7 @@
       "version": "2.6.7.1"
     }
   ],
-  "assets": [
-    "thermalfoundation"
-  ],
+  "onlyAssets": "thermalfoundation",
   "names": [
     {
       "namespace": "thermalfoundation",

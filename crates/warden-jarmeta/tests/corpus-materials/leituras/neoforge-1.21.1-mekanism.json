@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "004dbc9f3106f4d192aeaa1ee1190dd16ec9ca8059ed3d093b80034f4c574f43",
   "mods": [
     {
@@ -7,9 +7,7 @@
       "version": "10.7.19"
     }
   ],
-  "assets": [
-    "mekanism"
-  ],
+  "onlyAssets": "mekanism",
   "tags": [
     {
       "id": "c:dusts/bronze",

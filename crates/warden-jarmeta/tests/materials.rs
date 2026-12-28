@@ -310,7 +310,10 @@ fn nomes_de_modelos_e_de_idioma() {
             ("old", "tile.OreBlock.LeadOre", NameSource::LegacyLang),
         ]
     );
-    assert_eq!(found.assets, ["a", "old"]);
+    // Com duas pastas não há "a pasta" do jar.
+    assert_eq!(found.only_assets, None);
+    let one = read(JarBuilder::new().file("assets/Old/lang/en_US.lang", ""));
+    assert_eq!(one.only_assets.as_deref(), Some("old"));
 }
 
 /// O Thermal Foundation traz os nomes dos itens `thermal:…` na pasta dele. Vale a chave de um item
@@ -473,6 +476,18 @@ fn um_jar_pequeno_nao_vira_milhoes_de_itens() {
     let found = read(ores);
     let links: usize = found.ores.iter().map(|ore| ore.biome_modifiers.len()).sum();
     assert!((1..=100_000).contains(&links), "{links} ligações guardadas");
+}
+
+/// Das pastas de `assets/` só interessa se há uma só: a leitura, que vai ao cache, não guarda a
+/// lista.
+#[test]
+fn pastas_demais_nao_enchem_o_cache() {
+    let name = "n".repeat(400);
+    let jar = (0..500).fold(JarBuilder::new(), |jar, n| {
+        jar.file(&format!("assets/{n}{name}/lang/x"), "")
+    });
+    let json = serde_json::to_vec(&read(jar)).expect("json");
+    assert!(json.len() < 1024, "{} bytes", json.len());
 }
 
 /// Roda de novo o teste `name`, sozinho e num processo com teto de memória; `true` quando já é

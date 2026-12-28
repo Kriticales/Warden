@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "1cfee92a3d65ab26e0b1292d27d0386cdb813b9a3e07f7cdff0314ec31c290d7",
   "mods": [
     {
@@ -41,12 +41,6 @@
       "version": "2.4.0",
       "embedded": true
     }
-  ],
-  "assets": [
-    "additionalentityattributes",
-    "alloy_forgery",
-    "mythicmetals",
-    "reach-entity-attributes"
   ],
   "tags": [
     {

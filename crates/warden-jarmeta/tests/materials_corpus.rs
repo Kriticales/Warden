@@ -71,7 +71,7 @@ fn tin_only(mut all: JarMaterials) -> JarMaterials {
         .retain(|name| tin(&name.text) && !name.file.contains("/lang/"));
     all.ores.retain(|ore| tin(&ore.id));
     all.mods.clear();
-    all.assets.clear();
+    all.only_assets = None;
     all.sha256.clear();
     all
 }

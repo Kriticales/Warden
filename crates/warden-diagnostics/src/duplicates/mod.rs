@@ -947,10 +947,8 @@ fn complete_items<'a>(
 /// descritor: a única pasta de `assets/` com conteúdo. Com mais de uma, ou com a do próprio mod,
 /// não há como saber que a outra não é de um mod ausente.
 fn undeclared(materials: &JarMaterials) -> Option<&str> {
-    let [only] = materials.assets.as_slice() else {
-        return None;
-    };
-    (!materials.declares(only)).then_some(only.as_str())
+    let only = materials.only_assets.as_deref()?;
+    (!materials.declares(only)).then_some(only)
 }
 
 /// O tipo e o material de uma tag, se está na lista.

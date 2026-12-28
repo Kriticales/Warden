@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "3b0d191fa4a45e662f9725991d76a30192f30186abb2ba694b873b5f7b9358d2",
   "mods": [
     {
@@ -7,9 +7,7 @@
       "version": "10.4.16"
     }
   ],
-  "assets": [
-    "mekanism"
-  ],
+  "onlyAssets": "mekanism",
   "tags": [
     {
       "id": "forge:dusts/bronze",

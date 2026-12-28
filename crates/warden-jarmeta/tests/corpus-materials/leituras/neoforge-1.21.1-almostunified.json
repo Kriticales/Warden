@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "sha256": "93671c71440587ddbec5c47c0137c9812148dd19b9cd99054987a1e0f2bc0b53",
   "mods": [
     {
@@ -7,7 +7,5 @@
       "version": "1.21.1-1.5.0"
     }
   ],
-  "assets": [
-    "almostunified"
-  ]
+  "onlyAssets": "almostunified"
 }
