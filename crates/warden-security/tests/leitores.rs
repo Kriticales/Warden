@@ -319,3 +319,21 @@ fn nome_ou_campo_extra_que_passa_do_fim_e_avisado() {
         assert_eq!(report.outcome(Origin::Official), Outcome::NotFullyRead);
     }
 }
+
+/// As regras por nome valem para o nome que o carregador vê.
+#[test]
+fn nome_que_um_leitor_arruma_passa_pelas_regras_de_caminho() {
+    let class = clean_class();
+    for name in [
+        "com/silentraven/A.class",
+        "/com/silentraven/A.class",
+        "com//silentraven///A.class",
+        "META-INF/versions/9/com/silentraven/A.class",
+        "/META-INF//versions/21/com/silentraven/A.class",
+    ] {
+        let main = Member::new(name, &class);
+        let report = scan(&zip(&main.local(), &[main.listed(0)], main.local().len()));
+        let rules = rule_ids(&report);
+        assert!(rules.contains(&"ladroes-de-conta-classes"), "{name}");
+    }
+}

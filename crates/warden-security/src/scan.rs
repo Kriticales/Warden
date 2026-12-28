@@ -9,6 +9,7 @@
 
 mod class;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Mutex;
@@ -432,12 +433,16 @@ impl Scanner<'_> {
     ) -> Result<(), Stop> {
         let mut seen: HashMap<usize, HashMap<usize, String>> = HashMap::new();
         for entry in entries {
-            self.budget.work(entry.name.len())?;
-            for (target, _) in self.list.paths.matches(entry.name, false) {
-                seen.entry(target.rule)
-                    .or_default()
-                    .entry(target.condition)
-                    .or_insert_with(|| excerpt(entry.name, &(0..0)));
+            // Uma vez para o nome como está, e outra para o que um leitor faz dele.
+            self.budget.work(entry.name.len() * 2)?;
+            let names = [Some(Cow::Borrowed(entry.name)), usual_name(entry.name)];
+            for name in names.into_iter().flatten() {
+                for (target, _) in self.list.paths.matches(&name, false) {
+                    seen.entry(target.rule)
+                        .or_default()
+                        .entry(target.condition)
+                        .or_insert_with(|| excerpt(entry.name, &(0..0)));
+                }
             }
         }
         for (index, rule) in self.list.rules().iter().enumerate() {
@@ -519,6 +524,24 @@ impl Scanner<'_> {
             file: file.map(shortened),
         });
     }
+}
+
+/// O nome como o `zipfs` e as versões por Java de um jar (`META-INF/versions/9/…`) o mostram ao
+/// carregador, se for outro: sem barra no começo nem repetida, e sem a pasta da versão.
+fn usual_name(name: &[u8]) -> Option<Cow<'_, [u8]>> {
+    let doubled = name.starts_with(b"/") || name.windows(2).any(|pair| pair == b"//");
+    let mut usual = Cow::Borrowed(name);
+    if doubled {
+        let parts = name.split(|byte| *byte == b'/');
+        let parts: Vec<&[u8]> = parts.filter(|part| !part.is_empty()).collect();
+        usual = Cow::Owned(parts.join(&b'/'));
+    }
+    let versioned = usual.strip_prefix(b"META-INF/versions/".as_slice());
+    if let Some(rest) = versioned {
+        let slash = rest.iter().position(|byte| *byte == b'/')?;
+        return Some(Cow::Owned(rest.get(slash + 1..)?.to_vec()));
+    }
+    doubled.then_some(usual)
 }
 
 /// O caminho, cortado no começo se for longo demais: o fim diz qual é o arquivo.
