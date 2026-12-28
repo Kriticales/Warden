@@ -566,6 +566,45 @@ fn arquivo_de_pasta_do_jogo_ja_no_historico_continua_sendo_salvo() {
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
 
+/// pa-30: o que o `index.toml` do último commit lista continua do pack, no índice e no
+/// histórico, mesmo que o índice de agora já não liste (o mundo saiu da pasta e voltou).
+#[test]
+fn o_indice_do_ultimo_commit_ainda_distribui_o_mundo_que_voltou() {
+    let (pack, repo) = TestPack::versioned();
+    pack.write(".gitignore", rules_without_game_data().as_bytes());
+    pack.write(
+        "index.toml",
+        b"hash-format = \"sha256\"\n\n[[files]]\nfile = \"saves/Exemplo/level.dat\"\nhash = \"0\"\n",
+    );
+    pack.write("saves/Exemplo/level.dat", b"mundo do pack");
+    save(&repo, "1.0.0", 1).unwrap();
+    // O índice de uma ação feita com o mundo fora da pasta.
+    pack.write("index.toml", b"hash-format = \"sha256\"\n");
+    pack.write("saves/Exemplo/data/novo.dat", b"novo");
+    pack.write("saves/Teste/level.dat", b"teste");
+
+    let after = [
+        "saves/Exemplo/data/novo.dat",
+        "saves/Exemplo/level.dat",
+        "saves/Teste/level.dat",
+    ]
+    .map(String::from);
+    let out = warden_versioning::unlisted_game_data(&pack.root, &[], &after).unwrap();
+
+    assert_eq!(
+        out.into_iter().collect::<Vec<_>>(),
+        ["saves/Teste/level.dat"]
+    );
+    let pending: Vec<String> = repo
+        .unsaved_changes()
+        .unwrap()
+        .into_iter()
+        .map(|change| change.path)
+        .filter(|path| path.starts_with("saves/"))
+        .collect();
+    assert_eq!(pending, ["saves/Exemplo/data/novo.dat"]);
+}
+
 /// pa-30: um mundo posto no índice por fora (`git add`) não aparece na lista e não entra: o
 /// índice não muda o resultado.
 #[test]

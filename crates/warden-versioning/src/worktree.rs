@@ -9,9 +9,9 @@
 //! Nas pastas de dados do jogo ([`GAME_DATA_DIRS`]) um arquivo novo também não conta, mesmo sem
 //! regra no `.gitignore` (uma versão antiga, ou um pack importado, pode não ter): o mundo de teste
 //! iria para o histórico para sempre, e com a publicação, para o GitHub. Entra só o que o pack já
-//! distribui (o arquivo do `index.toml`, ou a pasta inteira onde ele está, como um mundo de
-//! exemplo) ou o que o `.gitignore` libera com `!` (ADR-0335). O `refresh` segue a mesma regra
-//! ([`unlisted_game_data`]).
+//! distribui (o arquivo do `index.toml` de agora ou do último commit, ou a pasta inteira onde ele
+//! está, como um mundo de exemplo) ou o que o `.gitignore` libera com `!` (ADR-0335). O `refresh`
+//! segue a mesma regra ([`unlisted_game_data`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -22,7 +22,7 @@ use git2::{
     Delta, DiffOptions, FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult,
 };
 use serde::{Deserialize, Serialize};
-use warden_packwiz::{PackIndex, PackwizIgnore};
+use warden_packwiz::{PACK_FILE, PackIndex, PackManifest, PackwizIgnore, check_relative_path};
 
 use crate::error::{Error, GitContext as _, Result};
 use crate::repo::{PackRepo, config_bool};
@@ -39,7 +39,7 @@ pub(crate) struct GameData {
     ignore_case: bool,
     /// Os do último commit: o que já está no histórico continua como está.
     history: BTreeSet<String>,
-    /// O que o `index.toml` distribui.
+    /// O que o `index.toml` distribui, o de agora ou o do último commit.
     distributed: Distributed,
     /// As linhas `!` do `.gitignore` que falam de uma das pastas.
     released: PackwizIgnore,
@@ -59,6 +59,8 @@ impl GameData {
 }
 
 /// O que o `index.toml` distribui das pastas de dados do jogo, sem a caixa onde ela não conta.
+/// Conta também o do último commit: um mundo que saiu da pasta para ser trocado, e saiu do índice
+/// numa ação feita nesse meio-tempo, continua a ser do pack quando volta.
 struct Distributed {
     files: BTreeSet<String>,
     /// As pastas de primeiro nível com algum arquivo listado (`saves/exemplo`): o pack distribui
@@ -94,9 +96,9 @@ fn game_folder(path: &str) -> Option<&str> {
 }
 
 /// Os arquivos que o `refresh` acabou de pôr no índice (`after`) e que não podem ficar lá: novos
-/// numa pasta de dados do jogo, sem que o índice de antes (`before`) os distribuísse nem o
-/// `.gitignore` os libere (ADR-0335). Sai também o que o git ignora, mesmo numa pasta distribuída
-/// ou liberada: o índice listaria um arquivo que a versão não tem.
+/// numa pasta de dados do jogo, sem que o índice de antes (`before`) ou o do último commit os
+/// distribuísse nem o `.gitignore` os libere (ADR-0335). Sai também o que o git ignora, mesmo numa
+/// pasta distribuída ou liberada: o índice listaria um arquivo que a versão não tem.
 pub fn unlisted_game_data(
     root: &Path,
     before: &[String],
@@ -119,7 +121,11 @@ pub fn unlisted_game_data(
         Some(repo) => repo.ignore_case()?,
         None => cfg!(windows),
     };
-    let distributed = Distributed::new(before, ignore_case);
+    let committed = match &repo {
+        Some(repo) => repo.index_in_head()?.files,
+        None => Vec::new(),
+    };
+    let distributed = Distributed::new(&[before, committed.as_slice()].concat(), ignore_case);
     let released = released_by_gitignore(root, ignore_case)?;
     let mut out = BTreeSet::new();
     for path in new {
@@ -309,12 +315,37 @@ impl PackRepo {
     /// Lê o que decide a entrada dos arquivos das pastas de dados do jogo, como está agora.
     pub(crate) fn game_data(&self) -> Result<GameData> {
         let ignore_case = self.ignore_case()?;
+        let mut listed = listed_in_index(&self.root);
+        listed.extend(self.index_in_head()?.from_root());
         Ok(GameData {
             ignore_case,
             history: self.game_data_in_head(ignore_case)?,
-            distributed: Distributed::new(&listed_in_index(&self.root), ignore_case),
+            distributed: Distributed::new(&listed, ignore_case),
             released: released_by_gitignore(&self.root, ignore_case)?,
         })
+    }
+
+    /// O que o `index.toml` do último commit lista. Sem commits, ou sem um índice que se leia,
+    /// nada.
+    fn index_in_head(&self) -> Result<Listing> {
+        let Some(head) = self.head_tree_id()? else {
+            return Ok(Listing::default());
+        };
+        let head = self.repo.find_tree(head).ctx("ler a árvore do HEAD")?;
+        let read = |path: &str| {
+            head.get_path(Path::new(path))
+                .and_then(|entry| self.repo.find_blob(entry.id()))
+                .map_err(std::io::Error::other)
+                .and_then(|blob| {
+                    String::from_utf8(blob.content().to_vec()).map_err(std::io::Error::other)
+                })
+                .map_err(|source| warden_packwiz::Error::Io {
+                    action: "ler do último commit",
+                    path: PathBuf::from(path),
+                    source,
+                })
+        };
+        Ok(Listing::read(read))
     }
 
     /// Os arquivos das pastas de dados do jogo que o último commit guarda (sem a caixa onde
@@ -655,36 +686,61 @@ fn fold(path: &str, ignore_case: bool) -> String {
     }
 }
 
-/// Os caminhos (relativos à raiz) que o `index.toml` do pack lista. Sem um índice que se leia,
-/// nenhum: na dúvida o arquivo fica de fora, e continua na pasta.
-fn listed_in_index(root: &Path) -> Vec<String> {
-    let read = || -> warden_packwiz::Result<Vec<String>> {
-        let manifest = warden_packwiz::read_manifest(root)?;
-        let file = manifest.value.index.file;
-        warden_packwiz::check_relative_path(&file)?;
-        let text =
-            fs::read_to_string(root.join(&file)).map_err(|source| warden_packwiz::Error::Io {
-                action: "ler",
-                path: root.join(&file),
-                source,
-            })?;
-        let index = PackIndex::parse(&text)?;
-        // Os caminhos do índice são relativos à pasta dele.
-        let folder = file.rsplit_once('/').map(|(folder, _)| folder);
-        Ok(index
-            .value
-            .files
-            .into_iter()
-            .map(|entry| match folder {
-                Some(folder) => format!("{folder}/{}", entry.file),
-                None => entry.file,
+/// O que um `index.toml` lista.
+#[derive(Default)]
+struct Listing {
+    /// A pasta do índice no pack: vazia na raiz; senão, terminada em `/`.
+    folder: String,
+    /// Os caminhos, relativos à pasta do índice.
+    files: Vec<String>,
+}
+
+impl Listing {
+    /// O índice que o `pack.toml` aponta; `read` devolve o texto de um arquivo do pack. Sem um
+    /// índice que se leia, nada: na dúvida o arquivo fica de fora, e continua na pasta.
+    fn read(read: impl Fn(&str) -> warden_packwiz::Result<String>) -> Self {
+        let listing = || -> warden_packwiz::Result<Self> {
+            let manifest = PackManifest::parse(&read(PACK_FILE)?)?;
+            let file = manifest.value.index.file;
+            check_relative_path(&file)?;
+            let index = PackIndex::parse(&read(&file)?)?;
+            Ok(Self {
+                folder: file
+                    .rsplit_once('/')
+                    .map_or_else(String::new, |(folder, _)| format!("{folder}/")),
+                files: index
+                    .value
+                    .files
+                    .into_iter()
+                    .map(|entry| entry.file)
+                    .collect(),
             })
-            .collect())
-    };
-    read().unwrap_or_else(|error| {
-        tracing::warn!(erro = %error, "índice do pack não lido ao procurar dados do jogo");
-        Vec::new()
+        };
+        listing().unwrap_or_else(|error| {
+            tracing::warn!(erro = %error, "índice do pack não lido ao procurar dados do jogo");
+            Self::default()
+        })
+    }
+
+    /// Os caminhos relativos à raiz do pack.
+    fn from_root(&self) -> impl Iterator<Item = String> {
+        self.files
+            .iter()
+            .map(|file| format!("{}{file}", self.folder))
+    }
+}
+
+/// Os caminhos (relativos à raiz) que o `index.toml` da pasta lista.
+fn listed_in_index(root: &Path) -> Vec<String> {
+    Listing::read(|file| {
+        fs::read_to_string(root.join(file)).map_err(|source| warden_packwiz::Error::Io {
+            action: "ler",
+            path: root.join(file),
+            source,
+        })
     })
+    .from_root()
+    .collect()
 }
 
 /// As linhas `!` do `.gitignore` da raiz que liberam algo de uma das [`GAME_DATA_DIRS`]: só as

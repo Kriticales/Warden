@@ -1697,6 +1697,108 @@ mod tests {
         }
     }
 
+    /// Um pack sem regras para `/saves/` que já distribui `saves/Exemplo/`, salvo na 1.0.0.
+    async fn with_distributed_world() -> Option<Fixture> {
+        let f = fixture(0).await?;
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        // O índice já lista o mundo, como o de um pack que veio assim.
+        f.cli
+            .refresh(
+                &f.root,
+                false,
+                warden_packwiz_cli::RunContext::new(&CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        save_through_app(&f, "1.0.0").await;
+        Some(f)
+    }
+
+    /// Os caminhos de `saves/` que o `index.toml` da pasta lista.
+    fn worlds_in_index(f: &Fixture) -> Vec<String> {
+        let index = fs::read_to_string(f.root.join("index.toml")).unwrap();
+        warden_packwiz::PackIndex::parse(&index)
+            .unwrap()
+            .value
+            .files
+            .into_iter()
+            .map(|entry| entry.file)
+            .filter(|path| path.starts_with("saves/"))
+            .collect()
+    }
+
+    fn pending_worlds(f: &Fixture) -> Vec<String> {
+        let mut paths = pending(f);
+        paths.retain(|path| path.starts_with("saves/"));
+        paths
+    }
+
+    /// pa-30: o mundo distribuído que sai da pasta (para ser trocado ou editado) e volta depois
+    /// de outra ação continua a ser do pack.
+    #[tokio::test]
+    async fn mundo_distribuido_que_sai_da_pasta_e_volta_continua_no_indice() {
+        let Some(f) = with_distributed_world().await else {
+            return;
+        };
+        let outside = f._dir.path().join("Exemplo guardado");
+        fs::rename(f.root.join("saves/Exemplo"), &outside).unwrap();
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+
+        fs::rename(&outside, f.root.join("saves/Exemplo")).unwrap();
+        put(&f, "saves/Exemplo/data/novo.dat", "novo");
+        put(&f, "saves/Teste/level.dat", "teste");
+        assert_eq!(pending_worlds(&f), ["saves/Exemplo/data/novo.dat"]);
+        f.write_config("config/a.toml", "a = 2\n").await;
+        assert_eq!(
+            worlds_in_index(&f),
+            ["saves/Exemplo/data/novo.dat", "saves/Exemplo/level.dat"]
+        );
+        save_through_app(&f, "1.1.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.contains(&"saves/Exemplo/data/novo.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
+    /// pa-30: o mundo renomeado conta como outro mundo, novo, e não entra (só a saída do antigo
+    /// aparece). Com o nome de volta antes de salvar, ele volta ao índice; depois de uma versão
+    /// salva sem ele, nem o nome antigo o traz de volta.
+    #[tokio::test]
+    async fn mundo_distribuido_renomeado_nao_leva_o_nome_novo() {
+        let Some(f) = with_distributed_world().await else {
+            return;
+        };
+        let original = f.root.join("saves/Exemplo");
+        let renamed = f.root.join("saves/Outro");
+        fs::rename(&original, &renamed).unwrap();
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+        assert_eq!(pending_worlds(&f), ["saves/Exemplo/level.dat"]);
+
+        fs::rename(&renamed, &original).unwrap();
+        f.write_config("config/a.toml", "a = 2\n").await;
+        assert_eq!(worlds_in_index(&f), ["saves/Exemplo/level.dat"]);
+
+        fs::rename(&original, &renamed).unwrap();
+        f.write_config("config/a.toml", "a = 3\n").await;
+        save_through_app(&f, "1.1.0").await;
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.iter().all(|path| !path.starts_with("saves/")), "{paths:?}");
+        }
+
+        fs::rename(&renamed, &original).unwrap();
+        f.write_config("config/a.toml", "a = 4\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+        assert!(original.join("level.dat").is_file());
+    }
+
     /// pb-64: o atalho que evita repetir as tentativas vale para quem só mostra. O que o Salvar
     /// versão grava no `CHANGELOG.md` e na etiqueta fica para sempre: ele sempre tenta a rede.
     #[tokio::test]
