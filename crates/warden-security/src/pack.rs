@@ -46,7 +46,8 @@ pub struct PackOptions<'a> {
 pub struct ScannedJar {
     /// [`PackJar::item`].
     pub item: String,
-    /// A leitura, ou por que não deu.
+    /// A leitura, ou por que não deu. `Err` nunca quer dizer que o jar está limpo: ele não foi
+    /// conferido.
     pub result: Result<JarReport, Error>,
     /// Veio do cache.
     pub from_cache: bool,

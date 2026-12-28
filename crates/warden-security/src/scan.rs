@@ -73,7 +73,8 @@ impl Default for ScanLimits {
 /// # Errors
 ///
 /// [`Error::InvalidArchive`] se os bytes não são um jar que o Java abriria; [`Error::Cancelled`] se
-/// `cancel` foi acionado no meio.
+/// `cancel` foi acionado no meio. **Um erro nunca quer dizer que o jar está limpo:** ele não foi
+/// conferido, e quem chama tem de dizer isso, como em [`crate::Outcome::NotFullyRead`].
 pub fn scan_jar_bytes(
     bytes: &[u8],
     list: &SignatureList,

@@ -117,6 +117,9 @@ fn o_que_ha_em_volta_do_zip_nao_o_esconde() {
     sees_address(&before);
     let after = [real.as_slice(), &[b'x'; 500]].concat();
     sees_address(&after);
+    // O Java lê o fim em blocos, e acha um pouco além do maior comentário possível.
+    let far = [real.as_slice(), &vec![0; 65_600]].concat();
+    sees_address(&far);
     // Uma marca de fim solta no lixo não aponta para um diretório.
     let marked = [real.as_slice(), b"PK\x05\x06", &[0xFF; 40]].concat();
     sees_address(&marked);

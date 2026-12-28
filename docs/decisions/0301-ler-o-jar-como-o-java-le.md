@@ -54,7 +54,10 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 
-**"Não achei nada" e "não consegui olhar tudo" são resultados diferentes.** `JarReport::outcome(origem)` devolve `nothingFound`, `notFullyRead` ou `found` (com `fullyRead`), e a lista de achados não é um campo público: vazia, ela pareceria um jar limpo. Qualquer problema de leitura torna a leitura incompleta. Nos jars mais baixados não apareceu nenhum, então mostrar isso não incomoda quem usa mods comuns.
+**"Não achei nada" e "não consegui olhar tudo" são resultados diferentes.** `JarReport::outcome(origem)` devolve `nothingFound`, `notFullyRead` ou `found` (com `fullyRead`), e a lista de achados não é um campo público: vazia, ela pareceria um jar limpo. Qualquer problema de leitura torna a leitura incompleta. Nos jars mais baixados não apareceu nenhum, então mostrar isso não incomoda quem usa mods comuns. O contrato para quem chama:
+
+- a interface recebe o `Outcome`, nunca o `JarReport`, que em JSON leva a lista de achados;
+- um erro de leitura (o arquivo não abre em nenhum leitor do Java, é grande demais ou não deu para ler do disco) nunca é um jar limpo: aparece como "não conferido". Um jar com lixo depois do fim abre, e é lido, até onde o Java o abriria (uns 65.600 bytes).
 
 ## Alternativas consideradas
 
@@ -69,6 +72,8 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 - Um truque novo que o Java aceite e a leitura não veja é defeito: entra em `tests/hostil.rs`.
 - Limites conhecidos, em que a leitura termina **completa** e não vê nada:
   - textos cifrados, montados por contas, letra por letra num `StringBuilder` ou guardados num arquivo de dados;
+  - texto montado em bytes numa classe e transformado em texto noutra: as instruções de uma classe só são lidas se ela mesma faz a transformação;
+  - texto guardado numa anotação;
   - código baixado com o jogo aberto, ou guardado comprimido ou cifrado dentro do jar;
   - classes que não são carregadas pelo Java como vieram, porque outro mod as altera na memória.
 - Limites conhecidos, em que a leitura sai como **incompleta**: jar que os carregadores leriam de jeitos diferentes, jar que passa do orçamento, jar embutido fundo demais, classe ou compressão malformada.

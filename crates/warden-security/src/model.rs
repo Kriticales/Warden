@@ -129,6 +129,9 @@ impl Reading {
 
 /// O que dizer de um jar. São casos separados para "não achei nada" e "não consegui olhar tudo"
 /// nunca se confundirem: uma leitura incompleta nunca é [`Self::NothingFound`].
+///
+/// **É isto que a interface recebe**, não o [`JarReport`]. Um jar que nem deu para abrir não tem
+/// `Outcome`: a leitura dele devolve um erro, que também tem de aparecer como "não conferido".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(
     tag = "outcome",
@@ -165,7 +168,8 @@ pub struct JarHashes {
 
 /// Resultado da leitura de um jar e dos embutidos nele. Só depende dos bytes do jar e da lista.
 ///
-/// Para decidir o que mostrar, use [`Self::outcome`].
+/// É para o cache e para o diagnóstico. **Não vai para a interface:** em JSON ele leva `findings`, que
+/// vazio pareceria um jar limpo mesmo numa leitura incompleta. O que se mostra é [`Self::outcome`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JarReport {
