@@ -463,19 +463,22 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Segredos reconhecíveis pela forma.
+/// Segredos reconhecíveis pela forma. A chave é o grupo `any` ou o `word`: o `_` de antes, que
+/// só serve para reconhecer o começo, fica no texto.
 static SECRET_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
-        r"(?:\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
-        r"|\bgh[pousr]_[A-Za-z0-9]{20,}",
-        r"|\bgithub_pat_[A-Za-z0-9_]{20,}",
-        r"|\bAIza[0-9A-Za-z_\-]{20,}",
-        r"|\bsk-[A-Za-z0-9_\-]{20,}",
-        r"|\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+        r"(?P<any>\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
+        // Começos que não aparecem em palavras comuns: valem até com letra ou número colados.
+        r"|gh[pousr]_[A-Za-z0-9]{20,}",
+        r"|github_pat_[A-Za-z0-9_]{20,}",
+        r"|AIza[0-9A-Za-z_\-]{20,}",
         // Webhook do Discord: quem tem o link publica no canal.
         r"|(?i:(?:https?:)?(?:\\?/){0,2}(?:(?:canary|ptb)\.)?discord(?:app)?\.com\\?/api",
         r"(?:\\?/v\d+)?\\?/webhooks\\?/\d+\\?/[a-z0-9_\-]+)",
-        r")",
+        // Os outros pedem começo de palavra, senão `task-…` seria uma chave `sk-…`. O `_` conta
+        // como letra para o `\b`, por isso vem à parte.
+        r")|(?:\b|_)(?P<word>sk-[A-Za-z0-9_\-]{20,}",
+        r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,})",
     ))
 });
 
@@ -1522,7 +1525,13 @@ impl Redactor {
             .map(|secret| secret.expose_secret().trim().to_owned())
             .collect();
         exact_spans(text, &secrets, &mut spans);
-        match_spans(&SECRET_SHAPES, text, &Placeholder::Secret, &mut spans);
+        group_spans(
+            &SECRET_SHAPES,
+            &["any", "word"],
+            text,
+            &Placeholder::Secret,
+            &mut spans,
+        );
         for regex in [&SECRET_VALUES, &AUTHORIZATION] {
             group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
         }
@@ -2139,6 +2148,50 @@ mod tests {
         }
         assert!(output.contains("<email>"));
         assert!(output.contains("token=<segredo>&x=1"));
+    }
+
+    /// W-08-2 achado 2: `_` conta como letra para o `\b`, e a chave saía inteira. Só a chave é
+    /// trocada. Chaves FALSAS, montadas aqui.
+    #[test]
+    fn chave_com_underline_colado_antes_some() {
+        let run = |length: usize| "a1B2c3D4".chars().cycle().take(length).collect::<String>();
+        let key = |prefix: &[&str], body: String| format!("{}{body}", prefix.concat());
+        let any = [
+            key(&["gh", "p_"], run(36)),
+            key(&["gh", "o_"], run(36)),
+            key(&["github", "_pat_"], format!("{}_{}", run(22), run(59))),
+            key(&["$2", "a$10$"], run(53)),
+            key(&["AI", "za"], format!("{}_{}", run(8), run(26))),
+        ];
+        let word = [
+            key(&["s", "k-"], run(48)),
+            key(&["s", "k-proj-"], format!("{}_{}", run(24), run(24))),
+            key(&["s", "k-ant-api03-"], format!("{}_{}", run(40), run(40))),
+            format!("eyJ{}.eyJ{}.{}", run(9), run(9), run(12)),
+        ];
+        for secret in any.iter().chain(&word) {
+            for before in [" ", " _", " __", " minha_"] {
+                assert_eq!(
+                    clean(&format!("use{before}{secret} aqui"), &profile()),
+                    format!("use{before}<segredo> aqui")
+                );
+            }
+        }
+        // Letra colada: os do GitHub, do Google e da CurseForge somem; `sk-` e JWT não, senão
+        // palavras comuns sumiriam junto.
+        for secret in &any {
+            assert_eq!(
+                clean(&format!("chave{secret}"), &profile()),
+                "chave<segredo>"
+            );
+        }
+        let common = concat!(
+            "task-force-reforged-unofficial-1.20.1-forge-2.4.0.jar ",
+            "desk-decorations-and-furniture-fabric-1.21.1.jar ",
+            "asyncdisk-optimizations_for_large_modpacks ",
+            "3f7a9c1e5b2d8f4a6c0e9b7d1f3a5c8e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a",
+        );
+        assert_eq!(clean(common, &profile()), common);
     }
 
     /// t-seguranca-2 e diag-saude-console-redacao-4: sobrava o que vinha depois do primeiro

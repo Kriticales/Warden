@@ -13,6 +13,9 @@
 //!   qualquer lugar;
 //! - pelo nome, `kubejs/config/web_server.json` (guarda o token do servidor web do KubeJS).
 //!
+//! Um `_` colado antes não esconde nenhuma das formas; letra ou número colado antes também não
+//! esconde os tokens do GitHub e a chave do Google.
+//!
 //! Arquivos binários (com byte nulo no começo) ficam de fora: jars e imagens não guardam
 //! configuração digitada.
 
@@ -51,14 +54,17 @@ fn fixed(pattern: &str) -> Regex {
 static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
     fixed(concat!(
         r"(?:\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
-        r"|\bgh[pousr]_[A-Za-z0-9]{20,}",
-        r"|\bgithub_pat_[A-Za-z0-9_]{20,}",
-        r"|\bAIza[0-9A-Za-z_\-]{20,}",
-        r"|\bsk-[A-Za-z0-9_\-]{20,}",
-        r"|\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+        // Começos que não aparecem em palavras comuns: valem até com letra ou número colados.
+        r"|gh[pousr]_[A-Za-z0-9]{20,}",
+        r"|github_pat_[A-Za-z0-9_]{20,}",
+        r"|AIza[0-9A-Za-z_\-]{20,}",
+        // Os outros pedem começo de palavra, senão `task-…` seria uma chave `sk-…`. O `_` conta
+        // como letra para o `\b`, por isso vem à parte: sem ele, um itálico `_sk-…_` passaria.
+        r"|(?:\b|_)(?:sk-[A-Za-z0-9_\-]{20,}",
+        r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
         // Webhook do Discord: quem tem o link posta no canal. `\\?/`: há JSON com a barra escapada.
-        r"|\b(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
-        r")",
+        r"|(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
+        r"))",
     ))
 });
 
@@ -284,5 +290,85 @@ mod tests {
             b"a\r\nb\r\nS:token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\r\n",
         )]);
         assert_eq!(scan_secrets(&files, &[]), vec![at("config/c.cfg", 3)]);
+    }
+
+    /// Chaves FALSAS nos 8 formatos, montadas aqui para nenhum texto do repositório ter a forma
+    /// de uma chave.
+    fn fake_keys() -> [(&'static str, String); 8] {
+        let run = |length: usize| "a1B2c3D4".chars().cycle().take(length).collect::<String>();
+        let key = |prefix: &[&str], body: String| format!("{}{body}", prefix.concat());
+        [
+            ("ghp", key(&["gh", "p_"], run(36))),
+            ("gho", key(&["gh", "o_"], run(36))),
+            (
+                "github_pat",
+                key(&["github", "_pat_"], format!("{}_{}", run(22), run(59))),
+            ),
+            ("curseforge", key(&["$2", "a$10$"], run(53))),
+            ("google", key(&["AI", "za"], format!("{}_{}", run(8), run(26)))),
+            ("openai", key(&["s", "k-"], run(48))),
+            (
+                "openai_proj",
+                key(&["s", "k-proj-"], format!("{}_{}", run(24), run(24))),
+            ),
+            (
+                "anthropic",
+                key(&["s", "k-ant-api03-"], format!("{}_{}", run(40), run(40))),
+            ),
+        ]
+    }
+
+    fn file_lines(text: &str) -> Vec<u32> {
+        scan_secrets(&tree(&[("config/a.txt", text.as_bytes())]), &[])
+            .into_iter()
+            .map(|finding| finding.line)
+            .collect()
+    }
+
+    /// W-08-2 achado 2: `_` conta como letra para o `\b`, e a chave passava.
+    #[test]
+    fn underline_colado_antes_nao_esconde_nenhum_formato() {
+        let jwt = format!("{}.{}.abcdefgh1234", "eyJhbGciOi12", "eyJzdWIiOi12");
+        let webhook = webhook("discord.com", "api");
+        let extra = [("jwt", jwt), ("discord", webhook.replace("https://", ""))];
+        let mut passed = Vec::new();
+        for (name, key) in fake_keys().into_iter().chain(extra) {
+            for text in [
+                format!("_{key}_"),
+                format!("__{key}__"),
+                format!("minha_{key}"),
+            ] {
+                if file_lines(&text) != [1] {
+                    passed.push(format!("{name}: {}", &text[..8]));
+                }
+            }
+        }
+        assert_eq!(passed, Vec::<String>::new());
+    }
+
+    #[test]
+    fn letra_ou_numero_colados_nao_escondem_os_tokens_do_github_e_do_google() {
+        for (name, key) in fake_keys() {
+            let glued = !matches!(name, "openai" | "openai_proj" | "anthropic");
+            for text in [format!("chave{key}"), format!("%3D{key}")] {
+                // A da CurseForge e as do GitHub e do Google; as `sk-` pegariam `task-…`.
+                assert_eq!(file_lines(&text) == [1], glued, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn texto_comum_com_os_mesmos_comecos_nao_e_acusado() {
+        let text = concat!(
+            "task-force-reforged-unofficial-1.20.1-forge-2.4.0.jar\n",
+            "file = \"mods/desk-decorations-and-furniture-fabric-1.21.1.jar\"\n",
+            "risk-of-rain-style-artifacts-datapack-and-resourcepack\n",
+            "laughs_and_throughs_of_the_nightly_builds_1234567890\n",
+            "eyJ_nao_e_um_token_porque_nao_tem_as_tres_partes\n",
+            "asyncdisk-optimizations_for_large_modpacks-2.0\n",
+            "hash = \"3f7a9c1e5b2d8f4a6c0e9b7d1f3a5c8e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a\"\n",
+            "hash = \"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3\"\n",
+        );
+        assert_eq!(file_lines(text), Vec::<u32>::new());
     }
 }
