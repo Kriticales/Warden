@@ -166,8 +166,13 @@ pub fn scan_secrets(tree: &PublishTree, stored: &[SecretString]) -> Vec<SecretFi
 #[must_use]
 pub fn scan_player_notes(notes: &str, stored: &[SecretString]) -> Option<u32> {
     let stored = searchable(stored);
+    let read = unmarked(notes);
+    // O `*` e o invisível saem de duas formas: somem, para juntar a chave que partiram; e viram
+    // espaço, senão a palavra de antes colaria na chave (`**Token**ghp\_…`).
+    let joined: String = read.chars().filter(|&c| !is_unseen(c)).collect();
+    let spaced = read.replace(is_unseen, " ");
     let mut first: Option<u32> = None;
-    for text in [notes, &unmarked(notes)] {
+    for text in [notes, &joined, &spaced] {
         scan_text(text, &stored, |offset| {
             let line = line_of(text, offset);
             first = Some(first.map_or(line, |known| known.min(line)));
@@ -176,9 +181,8 @@ pub fn scan_player_notes(notes: &str, stored: &[SecretString]) -> Option<u32> {
     first
 }
 
-/// O texto sem a marcação que parte uma chave: sem a `\` de escape, com as entidades HTML
-/// traduzidas, sem `*` e sem caracteres invisíveis. Nenhuma quebra de linha entra ou sai: a
-/// linha de um achado na cópia é a mesma do texto.
+/// O texto sem a `\` de escape e com as entidades HTML traduzidas. Nenhuma quebra de linha
+/// entra ou sai (nem nas cópias que saem desta): a linha de um achado é a mesma do texto.
 fn unmarked(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
@@ -202,8 +206,12 @@ fn unmarked(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    out.retain(|c| c != '*' && !is_invisible(c));
     out
+}
+
+/// O que o Markdown não mostra como caractere: o `*` da ênfase e os invisíveis.
+fn is_unseen(c: char) -> bool {
+    c == '*' || is_invisible(c)
 }
 
 /// Os nomes de entidade que valem um caractere de chave ou um invisível.
@@ -526,6 +534,36 @@ mod tests {
         );
         assert_eq!(file_lines(text), Vec::<u32>::new());
         assert_eq!(scan_player_notes(text, &[]), None);
+    }
+
+    /// Revisão, achado 3: tirar o `*` e o invisível colava a palavra de antes na chave, e ela
+    /// passava.
+    #[test]
+    fn nas_notas_a_palavra_colada_por_marcacao_antes_nao_esconde_a_chave() {
+        let mut passed = Vec::new();
+        for (name, key) in fake_keys() {
+            // Com escape, só a cópia sem marcação mostra a chave.
+            let escaped = key
+                .replace('_', "\\_")
+                .replace('-', "\\-")
+                .replace('$', "\\$");
+            for (index, before) in [
+                "**Token**",
+                "*Token*",
+                "Token\u{200B}",
+                "Token\u{00AD}",
+                "Token&#8203;",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let notes = format!("Servidor:\n{before}{escaped}");
+                if scan_player_notes(&notes, &[]) != Some(2) {
+                    passed.push(format!("{name}, forma {index}"));
+                }
+            }
+        }
+        assert_eq!(passed, Vec::<String>::new());
     }
 
     /// W-08-2 achado 3: nas notas, publicadas como Markdown, o leitor vê a chave inteira.
