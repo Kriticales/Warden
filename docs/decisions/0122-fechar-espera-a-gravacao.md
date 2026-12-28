@@ -26,3 +26,9 @@ O X só era segurado com um jogo aberto. Fechar durante uma gravação encerrava
 - Fechar durante uma gravação leva o tempo dela.
 - Encerrar o processo por fora (Gerenciador de Tarefas, desligar o computador) continua cortando a gravação.
 - Um comando novo que grava num pack entra na espera sozinho, se usar a trava de escrita ou uma operação sem cancelamento.
+
+## Nota de 27/12/2026
+
+- **Criar e importar um pack** não têm operação nem trava (o pack ainda não está na lista). Eles seguram o fechamento com um guarda (`QuitHub::hold_writing`), um contador que conta como o segundo sinal e que só envolve a gravação, nunca as consultas ao catálogo. Um comando novo que grave sem pack faz o mesmo.
+- **A janela minimizada** é restaurada antes do aviso e da pergunta do jogo: fechar pela barra de tarefas não pode parecer que não fez nada.
+- A queda de energia, o "Fechar mesmo assim" e o encerramento por fora continuam deixando a `.warden-creating-<id>`; a limpeza da abertura só a apaga na pasta padrão dos packs e depois de 24 horas.

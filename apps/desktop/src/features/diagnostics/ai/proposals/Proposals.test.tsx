@@ -167,11 +167,7 @@ async function openApply(user: ReturnType<typeof userEvent.setup>, card: HTMLEle
 
 async function openConversation(url: string) {
   renderApp(`${url}/ia/${CONVERSATION_ID}`);
-  await screen.findByRole(
-    'heading',
-    { level: 2, name: makeSummary().title ?? '' },
-    { timeout: 10_000 },
-  );
+  await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
   return screen.findByRole('region', {
     name: 'Mudar config/create-common.toml: trains.maxAssemblyLength de 128 para 256',
   });

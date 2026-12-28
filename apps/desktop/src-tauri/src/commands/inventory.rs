@@ -36,6 +36,7 @@ use warden_project::side::SideChoice;
 use warden_project::transaction::PackTransaction;
 use warden_secrets::SecretKind;
 
+use crate::commands::add_curseforge;
 use crate::error::AppError;
 use crate::events::{PackArea, PackChanged};
 use crate::operations::OperationKind;
@@ -70,20 +71,21 @@ pub(crate) fn open_modrinth(paths: &AppPaths) -> Result<ModrinthClient, AppError
     ModrinthClient::new(http()?, Some(cache)).map_err(|error| AppError::from_domain(&error))
 }
 
-/// Cliente da CurseForge com a chave do usuário (`None`: sem chave). Criado a cada uso, sem
-/// cache em disco (termos da CurseForge, SPEC T07).
+/// Cliente da CurseForge com a chave do usuário (`None`: sem chave), sobre as conexões da
+/// sessão e com um cache vazio: quem confere antes de agir (atualizar, publicar, exportar,
+/// importar) pergunta à API na hora. Nunca há cache em disco (termos da CurseForge, SPEC T07).
 pub(crate) fn curseforge(state: &AppState) -> Result<CurseforgeClient, AppError> {
     let key: Option<SecretString> = state
         .secrets
         .get(SecretKind::Curseforge)
         .map_err(|error| AppError::from_domain(&error))?;
-    // A CurseForge simulada dos testes (a mesma do Testar).
-    #[cfg(test)]
-    if let Some(base) = state.tests.curseforge_base.as_deref() {
-        return CurseforgeClient::with_base_url(http()?, base, key)
-            .map_err(|error| AppError::from_domain(&error));
-    }
-    CurseforgeClient::new(http()?, key).map_err(|error| AppError::from_domain(&error))
+    add_curseforge::session_client(state, key)
+}
+
+/// O mesmo, com o cache em memória da sessão (o da busca): para os detalhes de um item e o
+/// diagnóstico, que só mostram o que há.
+pub(crate) fn curseforge_cached(state: &AppState) -> Result<CurseforgeClient, AppError> {
+    curseforge(state).map(|client| client.with_cache(state.curseforge.cache()))
 }
 
 pub(crate) fn packwiz(state: &AppState) -> Result<Packwiz, AppError> {
@@ -172,7 +174,7 @@ pub(crate) async fn item_details_impl(
     pack_id: PackId,
     path: &str,
 ) -> Result<ItemDetails, AppError> {
-    let curseforge = curseforge(state)?;
+    let curseforge = curseforge_cached(state)?;
     let mut details = {
         let _lock = state.locks.read(pack_id).await;
         read_details(&pack_root(state, pack_id)?, path).map_err(domain)?

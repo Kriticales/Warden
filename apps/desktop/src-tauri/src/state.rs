@@ -74,6 +74,8 @@ pub struct AppState {
     pub(crate) quit: crate::commands::quit::QuitHub,
     /// O que o Modrinth tem no lugar dos mods da CurseForge, para o diálogo Publicar (só memória).
     pub(crate) modrinth_equivalents: Arc<crate::commands::publish::ModrinthEquivalents>,
+    /// Conexões, cache em memória e chave recusada da CurseForge.
+    pub(crate) curseforge: Arc<crate::commands::add_curseforge::CurseforgeSession>,
     /// Endereços do GitHub num teste (`None`: os oficiais).
     #[cfg(test)]
     pub(crate) github_endpoints: Option<warden_versioning::github::GithubEndpoints>,
@@ -172,6 +174,7 @@ impl AppState {
                 java_updates,
                 quit: crate::commands::quit::QuitHub::default(),
                 modrinth_equivalents: Arc::default(),
+                curseforge: Arc::default(),
                 #[cfg(test)]
                 github_endpoints: None,
             },
