@@ -32,7 +32,7 @@ Este guia é para a sessão que conduz o projeto. Ele resume o papel, o dono, as
 6. Integração no `main`: fast-forward quando der (`git merge --ff-only <branch>`), depois `git push origin main`.
 7. Commits terminam com a linha `Co-Authored-By:` do modelo que fez o trabalho.
 8. Mantenha atualizados: a tabela de tarefas (§8), a sua memória do Claude Code e a nota do ai-memory (§9).
-9. **Modelos (ordem do dono de 27/12/2026):** classifique a complexidade de cada tarefa antes de escolher o modelo; o Codex (ChatGPT) faz a maioria; nenhum modelo revisa o próprio trabalho (Sonnet fez, Opus revisa; Opus fez, Sonnet ou Fable revisa; Codex fez, um Claude revisa, e o contrário); se o Sonnet falhar várias vezes, suba o modelo. Use quantos agentes forem necessários, contando com as duas contas (Claude e ChatGPT).
+9. **Modelos (ordens do dono de 27/12/2026):** os agentes são só Claude: nesse dia, o dono cancelou o Codex (ChatGPT). Classifique a complexidade de cada tarefa antes de escolher o modelo. Nenhum modelo revisa o próprio trabalho: Sonnet fez, Opus revisa; Opus fez, Sonnet ou Fable revisa. Se o Sonnet falhar várias vezes, suba o modelo. Use quantos agentes forem necessários, contando com o limite de uma conta só.
 10. **Telas (ordem do dono de 27/12/2026):** nenhum agente desenha tela nova. O dono prototipa por fora e envia. Antes de despachar uma tarefa com interface, confira se a tela está em `design/`; o que faltar vira uma lista para o dono, e essa parte espera.
 
 ## 4. Ciclo de uma tarefa
@@ -125,7 +125,7 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
   Os únicos comentários do dono, todos resolvidos, estão salvos em `mudanca-superset/pacote/paginas/`.
 
-## 8. Onde paramos (27/12/2026)
+## 8. Onde paramos (28/12/2026)
 
 **Publicado**, na página Releases do GitHub:
 
@@ -133,10 +133,11 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 - **1.1.2** (25/12/2026, commit `1fad1163`): conserto, com os primeiros 110 pacotes da revisão completa (`docs/versoes/1.1.2.md`).
 - **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com mais 73 pacotes da revisão, entre eles os 8 pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
 - **1.1.4** (27/12/2026, o commit `chore: versão 1.1.4`, na `main`, com a tag `v1.1.4`): conserto, com mais 32 pacotes da revisão, entre eles os 14 de gravidade alta que se conheciam, um deles só em parte (`docs/versoes/1.1.4.md`).
+- **1.1.5** (28/12/2026, o commit `chore: versão 1.1.5`): conserto, com 22 consertos: 21 pacotes dos 74 que faltavam (um deles, `historico-tela`, menos o `pb-66`) e a conferência das notas de publicação (`docs/versoes/1.1.5.md`). Nada da 1.2.
 
-**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, entraram 215 dos 289 pacotes. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
+**A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, até a 1.1.4, entraram 215 dos 289 pacotes; com a 1.1.5, são 235 inteiros e um em parte. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
-**Consertos que faltam:** 74 pacotes, nenhum de gravidade alta (31 médios e 43 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). O dono decidiu em 26/12 fazê-los depois, junto com a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
+**Consertos que faltam:** 54 pacotes, com 170 achados, nenhum de gravidade alta (18 pacotes médios e 36 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). O dono decidiu em 26/12 fazê-los depois, junto com a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
 
 **Em andamento desde 27/12/2026:** a **1.2** (M6) e os 74 consertos, por ordem do dono, com o orquestrador na VPS e os agentes despachados pelo T3 Code (`delegate_task`, um worktree por tarefa em `~/.t3/worktrees/`), não pelo Orca. Decisões dele nesse dia: primeiro os consertos das áreas em que a 1.2 mexe, junto com as seis tarefas sem dependência (W-01, W-04, W-06, W-08, W-09, W-10), com uma pré-versão no meio; recomeçar da `main`, sem usar as branches antigas do PC; e as regras 9 e 10 da §3. As instruções dos agentes, as ferramentas (fila, envio à CI com o porteiro de segredos, retrato de páginas com o Chromium) e os relatórios ficam em `~/warden-logs/v12/`, fora do repositório. O parágrafo abaixo descreve como a 1.2 estava antes disso.
 
