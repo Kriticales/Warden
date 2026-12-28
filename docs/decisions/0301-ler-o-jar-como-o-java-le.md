@@ -23,7 +23,7 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 
 **O conteúdo decide o que um arquivo é.** O começo de todos é olhado, inclusive o de imagens e JSON. O nome vale só quando o conteúdo não diz nada.
 
-**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados, 50 mil classes e jars, e 4 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
+**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 

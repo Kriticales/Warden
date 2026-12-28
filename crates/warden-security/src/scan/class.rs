@@ -12,6 +12,9 @@ use crate::rules::{CallUse, Rule, SignatureList, Target};
 
 /// Cada texto passa por todos os padrões da lista, e de novo pelos que casaram.
 const WORK_PER_TEXT_BYTE: usize = 4;
+/// O que custa procurar um texto montado byte a byte, além do tamanho dele. Cabem milhares, de duas
+/// letras, num método só.
+const WORK_PER_HIDDEN: usize = 256;
 /// Quantos textos escondidos aparecem no trecho de uma sequência.
 const SHOWN_TEXTS: usize = 8;
 /// Quantas chamadas, quando não há texto.
@@ -114,7 +117,7 @@ pub(super) fn scan(
             }
         }
         for text in method.hidden() {
-            budget.work(text.len() * WORK_PER_TEXT_BYTE)?;
+            budget.work(WORK_PER_HIDDEN + text.len() * WORK_PER_TEXT_BYTE)?;
             assembled(list, &mut hits, text, method.name);
         }
         for rule in &sequences {

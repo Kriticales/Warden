@@ -61,7 +61,7 @@ impl Default for ScanLimits {
             max_unpacked_bytes: 512 * 1024 * 1024,
             max_entries: 50_000,
             max_depth: 3,
-            max_work: 4 * 1024 * 1024 * 1024,
+            max_work: 2 * 1024 * 1024 * 1024,
         }
     }
 }
