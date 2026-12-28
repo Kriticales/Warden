@@ -326,6 +326,7 @@ Falham às vezes sem defeito no app. A CI não repete testes sozinha (`retries =
 | Windows: `lock_rule_tests`, `script_ids` | Procura 10 portas seguidas por sorte | Ainda não falhou na CI. §4.3, item 18 |
 | Só na VPS: tempos de `e2e/perf/pack-grande.e2e.ts` | Estouram o limite por lentidão da máquina | Vale o resultado da CI |
 | Só na VPS: `Bisect.test.tsx`, `SculkLayout.test.tsx`, `LauncherFormatPanel.test.tsx` e `AiProviders.test.tsx`, os primeiros testes do arquivo | Estouram a espera com a máquina carregada | Passam na CI. Causa provável: a tela é carregada só na primeira navegação, e o Vite a transforma no meio da espera; importar os módulos no topo do arquivo resolveu em `SculkLayout` |
+| Só na VPS: `ConfigForm.rendering.test.tsx`, "buscar no arquivo não redesenha as linhas que continuam na tela" | Estoura o prazo de 15 s (16,5 s numa rodada com só cinco arquivos) | Passa na CI, no Linux e no Windows |
 | Só na VPS: `warden-http`, `cancelar_interrompe_e_fecha_a_conexao` | Falhou uma vez no `cargo xtask check` | Passou no nextest inteiro em seguida |
 | `warden-versioning`, `ca_t18_02…` | Falha com `cargo test`, que não captura o registro | Não é instável: use o nextest, como a CI |
 
