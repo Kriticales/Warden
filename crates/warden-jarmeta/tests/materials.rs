@@ -423,3 +423,78 @@ fn um_jar_pequeno_nao_vira_milhoes_de_itens() {
     let links: usize = found.ores.iter().map(|ore| ore.biome_modifiers.len()).sum();
     assert!((1..=100_000).contains(&links), "{links} ligações guardadas");
 }
+
+/// Roda de novo o teste `name`, sozinho e num processo com teto de memória; `true` quando já é
+/// esse processo, que deve então fazer o trabalho. Sem o conserto, o processo aborta por falta de
+/// memória em vez de gastar a da máquina.
+#[cfg(target_os = "linux")]
+fn with_little_memory(name: &str) -> bool {
+    const CHILD: &str = "WARDEN_TESTE_POUCA_MEMORIA";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let test = std::env::current_exe().expect("executável do teste");
+    let output = std::process::Command::new("sh")
+        .args(["-c", "ulimit -v 409600 && exec \"$0\" --exact \"$1\""])
+        .arg(test)
+        .arg(name)
+        .env(CHILD, "1")
+        .output()
+        .expect("sh");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// Arquivos de idioma cheios de nomes, numa pasta de nome comprido, que é guardada com cada um.
+#[cfg(target_os = "linux")]
+#[test]
+fn nomes_antigos_demais_nao_esgotam_a_memoria() {
+    use std::fmt::Write as _;
+    if !with_little_memory("nomes_antigos_demais_nao_esgotam_a_memoria") {
+        return;
+    }
+    let mut legacy = String::new();
+    for n in 0..150_000 {
+        writeln!(legacy, "item.x{n}Ingot.name=").expect("texto");
+    }
+    let mut jar = JarBuilder::new();
+    for n in 0..5 {
+        let folder = "n".repeat(400);
+        jar = jar.file(&format!("assets/{n}{folder}/lang/en_us.lang"), &legacy);
+    }
+    drop(legacy);
+    let bytes = jar.build();
+    let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
+    assert!((1..=100_000).contains(&found.names.len()));
+}
+
+/// O mesmo com o arquivo de idioma da 1.13 em diante, num embutido de caminho comprido.
+#[cfg(target_os = "linux")]
+#[test]
+fn nomes_demais_nao_esgotam_a_memoria() {
+    use std::fmt::Write as _;
+    if !with_little_memory("nomes_demais_nao_esgotam_a_memoria") {
+        return;
+    }
+    let mut inner = JarBuilder::new().file("fabric.mod.json", fabric_mod_json("inner", "1", &[]));
+    for folder in 0..5 {
+        let mut keys = String::from("{");
+        for n in 0..150_000 {
+            write!(keys, r#""item.{folder}.x{n}_ingot":"","#).expect("texto");
+        }
+        keys.push_str(r#""x":""}"#);
+        inner = inner.file(&format!("assets/{folder}/lang/en_us.json"), keys);
+    }
+    let path = format!("META-INF/jars/{}.jar", "n".repeat(450));
+    let bytes = JarBuilder::new()
+        .file("fabric.mod.json", fabric_mod_json("outer", "1", &[&path]))
+        .stored(&path, inner.build())
+        .build();
+    let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
+    assert!((1..=100_000).contains(&found.names.len()));
+}

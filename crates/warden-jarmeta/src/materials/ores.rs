@@ -22,7 +22,9 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
     let mut features: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
     for (id, file) in jar.data("worldgen/configured_feature") {
         let blocks = jar.json(&file).map(|json| jar.keep(target_blocks(&json)));
-        if let Some(blocks) = blocks.filter(|blocks| !blocks.is_empty()) {
+        if let Some(blocks) = blocks.filter(|blocks| !blocks.is_empty())
+            && jar.take(prefix.len() + file.len())
+        {
             features.insert(id, (file, blocks));
         }
     }
@@ -40,7 +42,7 @@ fn configured<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<Or
             }
             Some(inline @ Value::Object(_)) => {
                 let blocks = jar.keep(target_blocks(inline));
-                if !blocks.is_empty() {
+                if !blocks.is_empty() && jar.take(prefix.len() + file.len()) {
                     features.entry(id.clone()).or_insert((file, blocks));
                     placed.insert(id.clone(), id);
                 }
@@ -165,6 +167,9 @@ fn cofh<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<OreFeatu
             let blocks = jar.keep(cofh_blocks(generator.get("block")));
             if off || blocks.is_empty() || resource_id(name).is_none() {
                 continue;
+            }
+            if !jar.take(prefix.len() + file.len()) {
+                break;
             }
             out.push(OreFeature {
                 id: name.to_ascii_lowercase(),

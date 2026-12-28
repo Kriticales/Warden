@@ -1,5 +1,6 @@
 //! Leitura dos materiais de um jar e dos embutidos que o loader carrega.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 
@@ -24,8 +25,11 @@ const MAX_TOTAL_BYTES: u64 = 96 * 1024 * 1024;
 const MAX_LENIENT_BYTES: usize = 256 * 1024;
 /// Textos guardados ou percorridos por jar, com os embutidos: itens de tags, nomes, blocos e
 /// ligações de minério. Sem um teto para a soma, muitas tags minúsculas que citam uma grande
-/// repetiriam a lista dela. Um mod com centenas de materiais tem poucos milhares.
+/// repetiriam a lista dela. Cada um é contado antes de ser guardado, nunca depois. Um mod com
+/// centenas de materiais tem poucos milhares.
 const MAX_VALUES: usize = 100_000;
+/// Um texto comprido (com o caminho que vai junto) conta por mais de um: um a cada tantos bytes.
+const VALUE_BYTES: usize = 128;
 /// Voltas ao abrir tags que citam outras tags.
 const MAX_TAG_DEPTH: usize = 8;
 /// Maior ID ou chave guardada.
@@ -52,8 +56,10 @@ pub fn read_materials(
     let mut walk = Walk {
         limits,
         nested_budget: limits.max_total_nested_bytes,
-        budget: MAX_TOTAL_BYTES,
-        values: MAX_VALUES,
+        room: Room {
+            bytes: MAX_TOTAL_BYTES,
+            values: MAX_VALUES,
+        },
         mods: BTreeMap::new(),
         assets: BTreeSet::new(),
         out: JarMaterials {
@@ -84,8 +90,7 @@ pub fn read_materials(
 struct Walk<'l> {
     limits: &'l Limits,
     nested_budget: u64,
-    budget: u64,
-    values: usize,
+    room: Room,
     mods: BTreeMap<String, Option<String>>,
     assets: BTreeSet<String>,
     out: JarMaterials,
@@ -107,8 +112,7 @@ impl Walk<'_> {
                 .filter(|name| name.len() <= MAX_PATH)
                 .collect(),
             zip,
-            budget: &mut self.budget,
-            values: &mut self.values,
+            room: &mut self.room,
         };
         self.assets.extend(
             jar.names
@@ -143,36 +147,53 @@ impl Walk<'_> {
     }
 }
 
-/// As entradas de um zip aberto, com o orçamento de bytes da leitura toda.
+/// O que ainda cabe na leitura de um jar com os embutidos.
+struct Room {
+    /// Bytes a descompactar ([`MAX_TOTAL_BYTES`]).
+    bytes: u64,
+    /// Textos a guardar ou percorrer ([`MAX_VALUES`]).
+    values: usize,
+}
+
+impl Room {
+    /// Conta um texto de `bytes` bytes; `false` quando não cabe mais nada.
+    fn take(&mut self, bytes: usize) -> bool {
+        let left = self.values.checked_sub(1 + bytes / VALUE_BYTES);
+        self.values = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// Ainda cabe algum texto?
+    fn left(&self) -> bool {
+        self.values > 0
+    }
+}
+
+/// As entradas de um zip aberto, com o que ainda cabe da leitura toda.
 pub(super) struct JarFiles<'a, R> {
     /// Nomes das entradas, em ordem.
     pub(super) names: BTreeSet<String>,
     zip: &'a mut ZipArchive<R>,
-    budget: &'a mut u64,
-    /// Quantos textos ainda cabem ([`MAX_VALUES`]).
-    values: &'a mut usize,
+    room: &'a mut Room,
 }
 
 impl<R: Read + Seek> JarFiles<'_, R> {
     /// Um arquivo de texto, até `max` bytes e dentro do orçamento.
     fn text(&mut self, name: &str, max: u64) -> Option<String> {
-        let bytes = read_entry(self.zip, name, max.min(*self.budget))?;
-        *self.budget = self.budget.saturating_sub(len(&bytes));
+        let bytes = read_entry(self.zip, name, max.min(self.room.bytes))?;
+        self.room.bytes = self.room.bytes.saturating_sub(len(&bytes));
         Some(text::decode(&bytes).text)
     }
 
-    /// Conta um texto; `false` quando o teto do jar acabou.
-    fn take(&mut self) -> bool {
-        let left = self.values.checked_sub(1);
-        *self.values = left.unwrap_or(0);
-        left.is_some()
+    /// Conta estes textos, de um arquivo só, e fica com os que ainda cabem.
+    pub(super) fn keep(&mut self, mut list: Vec<String>) -> Vec<String> {
+        list.retain(|text| self.room.take(text.len()));
+        list
     }
 
-    /// Conta estes textos e fica com os que ainda cabem.
-    pub(super) fn keep<T>(&mut self, mut list: Vec<T>) -> Vec<T> {
-        list.truncate(*self.values);
-        *self.values -= list.len();
-        list
+    /// Conta o texto que vai com um arquivo; `false` quando não cabe mais nada.
+    pub(super) fn take(&mut self, bytes: usize) -> bool {
+        self.room.take(bytes)
     }
 
     /// Um JSON de até [`MAX_DATA_BYTES`].
@@ -264,16 +285,19 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
     let mut read: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut out = Vec::new();
     for id in wanted {
-        if *jar.values == 0 {
+        if !jar.room.left() {
             break;
         }
         let mut items = BTreeSet::new();
         let mut seen = BTreeSet::from([id.clone()]);
         let mut level = vec![id.clone()];
-        for _ in 0..MAX_TAG_DEPTH {
+        'levels: for _ in 0..MAX_TAG_DEPTH {
             let mut next = Vec::new();
             for tag in &level {
                 if !read.contains_key(tag) {
+                    if !jar.room.left() {
+                        break 'levels;
+                    }
                     let paths = files.get(tag).cloned().unwrap_or_default();
                     let values: BTreeSet<String> = paths
                         .iter()
@@ -282,8 +306,8 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
                     read.insert(tag.clone(), values.into_iter().collect());
                 }
                 for value in read.get(tag).into_iter().flatten() {
-                    if !jar.take() {
-                        break;
+                    if !jar.take(value.len()) {
+                        break 'levels;
                     }
                     match value.strip_prefix('#') {
                         Some(other) => {
@@ -304,6 +328,7 @@ fn tags<R: Read + Seek>(jar: &mut JarFiles<'_, R>, prefix: &str) -> Vec<ItemTag>
         }
         if let Some(file) = files.get(&id).and_then(|paths| paths.first())
             && !items.is_empty()
+            && jar.take(prefix.len() + file.len())
         {
             out.push(ItemTag {
                 file: format!("{prefix}{file}"),
@@ -343,7 +368,8 @@ fn names<R: Read + Seek>(
     let mut modern: BTreeMap<(String, NameSource), String> = BTreeMap::new();
     let mut legacy: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut langs = Vec::new();
-    for name in &jar.names {
+    // De trás para a frente, o modelo é o primeiro de cada item: é o arquivo que fica.
+    for name in jar.names.iter().rev() {
         let Some((namespace, rest)) = name
             .strip_prefix("assets/")
             .and_then(|rest| rest.split_once('/'))
@@ -360,9 +386,9 @@ fn names<R: Read + Seek>(
         {
             if naming::of_item(path).is_some()
                 && let Some(id) = resource_id(&format!("{namespace}:{path}"))
+                && !insert_new(&mut modern, (id, NameSource::Model), name, prefix, jar.room)
             {
-                // Em ordem alfabética, o modelo é o último: é o arquivo que fica.
-                modern.insert((id, NameSource::Model), name.clone());
+                break;
             }
         } else if rest.eq_ignore_ascii_case("lang/en_us.json")
             || rest.eq_ignore_ascii_case("lang/en_us.lang")
@@ -370,7 +396,10 @@ fn names<R: Read + Seek>(
             langs.push((namespace.to_ascii_lowercase(), name.clone()));
         }
     }
-    for (namespace, file) in langs {
+    'files: for (namespace, file) in langs.into_iter().rev() {
+        if !jar.room.left() {
+            break;
+        }
         if file.to_ascii_lowercase().ends_with(".json") {
             let Some(Value::Object(keys)) = jar.json_up_to(&file, limits.max_descriptor_bytes)
             else {
@@ -380,17 +409,18 @@ fn names<R: Read + Seek>(
                 let Some(item) = modern_key(key, &namespace) else {
                     continue;
                 };
-                if let Some(id) = resource_id(&format!("{namespace}:{item}")) {
-                    modern
-                        .entry((id, NameSource::Lang))
-                        .or_insert_with(|| file.clone());
+                if let Some(id) = resource_id(&format!("{namespace}:{item}"))
+                    && !insert_new(&mut modern, (id, NameSource::Lang), &file, prefix, jar.room)
+                {
+                    break 'files;
                 }
             }
         } else if let Some(text) = jar.text(&file, limits.max_descriptor_bytes) {
             for key in text.lines().filter_map(legacy_key) {
-                legacy
-                    .entry((namespace.clone(), key.to_owned()))
-                    .or_insert_with(|| file.clone());
+                let key = (namespace.clone(), key.to_owned());
+                if !insert_new(&mut legacy, key, &file, prefix, jar.room) {
+                    break 'files;
+                }
             }
         }
     }
@@ -410,8 +440,28 @@ fn names<R: Read + Seek>(
             source: NameSource::LegacyLang,
             file: format!("{prefix}{file}"),
         });
-    let names = modern.chain(legacy).collect();
-    jar.keep(names)
+    modern.chain(legacy).collect()
+}
+
+/// Guarda um nome e o arquivo dele, se ainda não está na lista; `false` quando não cabe mais nada.
+/// O caminho vai com cada nome e pode ser comprido, então conta também.
+fn insert_new<K: Ord>(
+    names: &mut BTreeMap<K, String>,
+    key: K,
+    file: &str,
+    prefix: &str,
+    room: &mut Room,
+) -> bool {
+    match names.entry(key) {
+        Entry::Occupied(_) => true,
+        Entry::Vacant(slot) => {
+            let fits = room.take(prefix.len() + file.len());
+            if fits {
+                slot.insert(file.to_owned());
+            }
+            fits
+        }
+    }
 }
 
 /// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material. O
