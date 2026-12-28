@@ -137,11 +137,25 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
 **A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, até a 1.1.4, entraram 215 dos 289 pacotes; com a 1.1.5, são 235 inteiros e um em parte. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
-**Consertos que faltam:** 54 pacotes, com 170 achados, nenhum de gravidade alta (18 pacotes médios e 36 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). O dono decidiu em 26/12 fazê-los depois, junto com a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
+**Consertos que faltam:** 54 pacotes, com 170 achados, nenhum de gravidade alta (18 pacotes médios e 36 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). Eles também esperam o dono pedir, como a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
 
-**Em andamento desde 27/12/2026:** a **1.2** (M6) e os 74 consertos, por ordem do dono, com o orquestrador na VPS e os agentes despachados pelo T3 Code (`delegate_task`, um worktree por tarefa em `~/.t3/worktrees/`), não pelo Orca. Decisões dele nesse dia: primeiro os consertos das áreas em que a 1.2 mexe, junto com as seis tarefas sem dependência (W-01, W-04, W-06, W-08, W-09, W-10), com uma pré-versão no meio; recomeçar da `main`, sem usar as branches antigas do PC; e as regras 9 e 10 da §3. As instruções dos agentes, as ferramentas (fila, envio à CI com o porteiro de segredos, retrato de páginas com o Chromium) e os relatórios ficam em `~/warden-logs/v12/`, fora do repositório. O parágrafo abaixo descreve como a 1.2 estava antes disso.
+**Onde a 1.2 parou: está pausada. Não retome nem despache nada dela, nem dos 54 pacotes, sem o dono pedir.** Em 27/12/2026 ele pediu a 1.2 (M6) e os consertos. No mesmo dia cancelou o Codex (só Claude), adiou a 1.2, voltou atrás e, por fim, mandou terminar o que estava sendo feito, publicar e pausar. O que saiu foi a 1.1.5, com 22 consertos.
 
-**Como estava parada:** a **1.2** (M6). O dono a pausou em 23/12/2026 e, em 26/12, disse que ele mesmo vai iniciá-la depois da 1.1.4, com outro agente. Só retome quando ele mandar. A revisão não fez nem preparou nada dela. O trabalho parado está em branches locais no PC do dono, com um commit `wip` que não foi compilado nem revisado: `feat/w-01-sinais-de-seguranca`, `feat/w-04-manutencao-dos-mods` e `feat/w-06-log-do-jogador`; e `chore/git2-0-22-na-1.2` (também no GitHub), com a CI cancelada. Todas são de antes da revisão, que mudou mais de 800 arquivos: traga a `main` para elas e releia o que tocam antes de continuar. As instruções dos agentes ficam em `mudanca-superset/pacote/orquestrador/prompts/` (`v12-comum.md` e um arquivo por tarefa).
+As partes começadas estão em branches no GitHub, fora da `main`, cada uma com revisão independente. **Nenhuma rodou a CI do Windows, e todas precisam trazer a `main` antes de entrar.**
+
+| Tarefa | Branch | Commit | Estado |
+|---|---|---|---|
+| W-04 | `feat/w-04-manutencao-dos-mods` | `d77427be` | pronta: a revisão disse "pode juntar" |
+| W-06 | `feat/w-06-log-do-jogador` | `08ad3a6d` | pronta: idem |
+| W-09 | `feat/w-09-itens-repetidos` | `b815f6e2` | pronta: idem |
+| W-10 | `feat/w-10-desempenho-entre-versoes` | `85012040` | pronta: idem |
+| W-01 | `feat/w-01-sinais-de-seguranca` | `a299e59c` | faltam dois consertos pequenos e uma decisão de desenho do dono: a rede "zip estritamente bem formado" |
+| W-08 | `feat/w-08-notas-e-grupos` | veja o quadro | os consertos da segunda revisão estavam em curso em 28/12 |
+
+- **Não começadas:** W-02, W-03, W-05, W-07, W-11 e W-12. Dependem de telas que o dono vai prototipar (lista em `~/warden-logs/v12/relatorios/telas-que-faltam.md`) e de decisões dele sobre segurança.
+- **O resto está na VPS, fora do repositório,** em `~/warden-logs/v12/`: `despachos.md` é o quadro com tudo, e ao lado ficam `relatorios/`, `revisoes/`, `prompts/`, `ferramentas/` e `versao-115/`.
+- **Limite da VPS:** os agentes do T3 Code dividem um teto de memória de cerca de 6 GB. No máximo uns 4 compilando ao mesmo tempo, e uma compilação do app por vez.
+- **Branches antigas no PC do dono:** há trabalho de antes da revisão, não compilado nem revisado, em branches locais com os mesmos nomes da W-01, da W-04 e da W-06. Não as use: em 27/12 ele mandou recomeçar da `main`, e valem as do GitHub.
 
 Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não mexer nas branches `fix/rev12-*` e `ci/rev12-*`; numerar as ADRs novas a partir de 0300 (as da revisão vão de 0078 a 0202, com lacunas); e deixar a W-03, a W-07 e a W-11 para depois dos consertos que faltam, porque mexem nas mesmas áreas.
 
@@ -151,7 +165,7 @@ Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não
 
 **Antes de cada versão, confira também:**
 
-- **a ADR-0345 (exceção do `zbus`):** o aviso RUSTSEC-2026-0724 já aceita o `zbus` 5.19.1, ou os plugins do Tauri já usam o 6 (`tauri-apps/plugins-workspace#3716`)? Se sim, retire a exceção do `deny.toml`, como a ADR explica;
+- **a ADR-0345 (exceção do `zbus`):** o aviso RUSTSEC-2026-0724 já aceita o `zbus` 5.19.1 desde 28/12/2026. Na próxima versão, confira essa biblioteca, atualize e retire a exceção do `deny.toml`, como a ADR explica;
 - **`rede_packs_inteiros`**, se a versão mexeu no raio-x (§4.3 do registro da revisão, item 38).
 
 O que se aprendeu da 1.1.2 à 1.1.4:
@@ -173,18 +187,19 @@ O que se aprendeu da 1.1.2 à 1.1.4:
    - Windows Defender como opção ligada e VirusTotal como opção desligada, consultando só o hash, com a chave grátis do dono (recomendação do orquestrador; a D5 descartou os dois por um motivo impreciso);
    - lista de sinais de malware junto com cada versão do app (recomendado, vale até ele decidir) ou baixada com assinatura (ADR-0041).
 2. **Antivírus:** excluir as pastas `target` da verificação, só se a compilação ficar lenta (QUALITY §13.4).
-3. **Seis perguntas sem resposta**, com as opções, no fim do `README.md` de `docs/revisoes/2026-12-pendentes/` ("Perguntas que esperam o dono"). Até ele responder, nada disso muda no app:
+3. **Sete perguntas sem resposta.** As seis primeiras estão, com as opções, no fim do `README.md` de `docs/revisoes/2026-12-pendentes/` ("Perguntas que esperam o dono"). Até ele responder, nada disso muda:
    - "Ignorar todos" na Saúde do pack;
    - o aviso amarelo no topo do pack quando só sobram mundos e capturas de tela;
    - atalho no lugar da pasta `mods` ou `config` no Limpar;
    - as branches de trabalho que sobraram no GitHub;
    - o que o **Apagar pack** faz onde a Lixeira pode não receber a pasta (perguntado cinco vezes; a 1.1.4 acertou só o texto; §4.3 do registro, item 1);
-   - com KubeJS 7 e o jogo e o servidor local abertos, recarregar os scripts pelo console do servidor (muda a SPEC e a ARCHITECTURE).
+   - com KubeJS 7 e o jogo e o servidor local abertos, recarregar os scripts pelo console do servidor (muda a SPEC e a ARCHITECTURE);
+   - os seis nomes de jogador que parecem reais, em arquivos de teste públicos: trocar por nomes inventados (recomendação do orquestrador)? §4.3 do registro, item 40.
 4. **Três perguntas mais antigas sem resposta.** Valem os padrões, já ditos a ele:
    - desenho novo para Problemas e Histórico: não;
    - nome da tela que a entrada **Loja de mods** abre: continua "Adicionar ao pack";
    - o que o **Ignorar** do cartão Saúde cobre: avisos e "sem versão nova"; não cobre erros nem o resultado de testes e travamentos.
-5. **Telas no Windows:** ninguém as conferiu uma por uma, nem usou o app com o jogo de verdade para conferir a 1.1.4. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
+5. **Telas no Windows:** ninguém as conferiu uma por uma, nem usou o app com o jogo de verdade para conferir a 1.1.4 nem a 1.1.5. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
 6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*`. Ele autorizou apagar só as temporárias já juntadas, o que o orquestrador da revisão faz depois de publicar a 1.1.4. As demais precisam do sim dele. Veja o que sobrou com `git ls-remote --heads origin`.
 
 **Histórico de tarefas:**
