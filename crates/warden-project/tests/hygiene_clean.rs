@@ -352,6 +352,39 @@ async fn repetir_depois_do_indice_falhar_tira_do_indice_o_que_ja_saiu() {
     assert!(!bench.index_files().contains(&"privado/a.txt".to_owned()));
 }
 
+/// O Limpar da tela Publicar não manda o mundo na lista: é a linha `/saves/`, acrescentada às
+/// regras, que o tira do que vai para quem joga. Vale também para o mundo liberado com `!`, senão
+/// o Publicar fica recusando sem saída pela tela (ADR-0335).
+#[tokio::test]
+async fn limpar_sem_caminhos_tira_do_indice_o_mundo_liberado_com_exclamacao() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    for name in [".gitignore", ".packwizignore"] {
+        let rules = fs::read_to_string(bench.root.join(name)).unwrap();
+        let rules = rules.replace("\n/saves/\n", "\n/saves/*\n!/saves/Exemplo\n");
+        bench.write(name, rules.as_bytes());
+    }
+    bench.write("saves/Exemplo/level.dat", b"mundo");
+    bench
+        .cli
+        .refresh(
+            &bench.root,
+            false,
+            RunContext::new(&CancellationToken::new()),
+        )
+        .await
+        .unwrap();
+    let world = "saves/Exemplo/level.dat".to_owned();
+    assert!(bench.index_files().contains(&world));
+
+    let deleted = bench.clean(&[], None).await.unwrap();
+
+    assert!(deleted.is_empty(), "{deleted:?}");
+    assert!(!bench.index_files().contains(&world));
+    assert!(bench.root.join(&world).is_file());
+}
+
 #[tokio::test]
 async fn caminho_que_nao_e_achado_continua_recusado() {
     let Some(bench) = Bench::new().await else {

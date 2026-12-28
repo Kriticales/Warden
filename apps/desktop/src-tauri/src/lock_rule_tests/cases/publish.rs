@@ -9,13 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::timeout;
 use warden_core::{CancellationToken, PackId};
 use warden_packwiz::{CurseForgeFile, HashFormat, Metafile, ModrinthFile, Side};
 use warden_project::transaction::PackTransaction;
-use warden_versioning::publish::{Published, PublishedVersion};
+use warden_versioning::publish::{Published, PublishedVersion, ReplaceRemote};
 use warden_versioning::{Identity, InitialPoint, Moment, PackRepo, SaveVersion};
 
 use crate::commands::github::{GithubSetup, client, setup_impl, stored_link};
@@ -174,10 +175,27 @@ async fn setup() -> Setup {
 }
 
 async fn publish(state: Arc<AppState>, pack: PackId) -> Result<Published, AppError> {
-    publish_with(state, pack, false, "").await
+    publish_with(state, pack, String::new(), None).await
 }
 
 async fn publish_with(
+    state: Arc<AppState>,
+    pack: PackId,
+    player_notes: String,
+    replace_remote: Option<ReplaceRemote>,
+) -> Result<Published, AppError> {
+    let request = PublishRunRequest {
+        include_mod_notes: false,
+        version: "1.0.0".into(),
+        player_notes,
+        replace_remote,
+        utc_offset_minutes: 0,
+    };
+    send(state, pack, request).await
+}
+
+/// Publica com a caixa "Incluir as notas dos mods" como pedida.
+async fn publish_mod_notes(
     state: Arc<AppState>,
     pack: PackId,
     include_mod_notes: bool,
@@ -190,6 +208,14 @@ async fn publish_with(
         replace_remote: None,
         utc_offset_minutes: 0,
     };
+    send(state, pack, request).await
+}
+
+async fn send(
+    state: Arc<AppState>,
+    pack: PackId,
+    request: PublishRunRequest,
+) -> Result<Published, AppError> {
     let operation = state.operations.start(PUBLISH_RUN, Some(pack), false);
     let result = Box::pin(run_impl(&state, &operation, pack, &request)).await;
     operation.finish(result)
@@ -698,6 +724,75 @@ mod tests {
         assert!(published(&root(&state, pack)).is_empty());
     }
 
+    /// Um token FALSO do GitHub, montado aqui.
+    fn fake_token() -> String {
+        format!("{}{}", ["gh", "p_"].concat(), "a1B2c3D4e5".repeat(4))
+    }
+
+    fn assert_stopped(error: &AppError, line: &str, state: &AppState, pack: PackId) {
+        assert_eq!(code(error), "PUBLISH_SECRET_FOUND");
+        assert_eq!(error.params["path"], "Notas para os jogadores");
+        assert_eq!(error.params["line"], line);
+        assert!(published(&root(state, pack)).is_empty());
+    }
+
+    /// W-08-2 achado 4: as notas vão para a Release, o `CHANGELOG.md` e a tag, num repositório
+    /// público. Com algo que parece uma chave nelas, nada sai do computador.
+    #[tokio::test]
+    async fn chave_nas_notas_para_os_jogadores_para_antes_de_qualquer_envio() {
+        let (_dir, gate, state, pack) = setup().await;
+        answer(&gate, &PUBLICATION);
+        let token = fake_token();
+        let stored = state.secrets.current_values().unwrap();
+        let stored = stored[0].expose_secret().replace('-', "\\-");
+        let replace = ReplaceRemote {
+            expected_main: None,
+        };
+        for (notes, replace) in [
+            (format!("Atualizem.\nUsem {token} no servidor."), None),
+            (format!("\n_{token}_"), None),
+            (format!("\n{}", token.replace('_', "\\_")), None),
+            (format!("\n{stored}"), None),
+            // "Substituir o GitHub pelo que está aqui" publica pelo mesmo caminho.
+            (format!("\n{token}"), Some(replace)),
+        ] {
+            let error = publish_with(Arc::clone(&state), pack, notes, replace)
+                .await
+                .unwrap_err();
+            assert_stopped(&error, "2", &state, pack);
+            let shown = serde_json::to_string(&error).unwrap();
+            assert!(!shown.contains(&token[4..]), "o valor não vai à interface");
+        }
+        assert!(gate.requests().is_empty(), "{}", gate.summary());
+    }
+
+    /// Publicar de novo, depois de um envio que perdeu a resposta, também confere as notas.
+    #[tokio::test]
+    async fn publicar_de_novo_com_chave_nas_notas_nao_faz_pedido_nenhum() {
+        let (_dir, gate, state, pack) = setup().await;
+        send_without_answer(&gate, &state, pack).await;
+        answer(&gate, &[FIND_RELEASE, RELEASE]);
+        let before = gate.requests().len();
+        let error = publish_with(Arc::clone(&state), pack, fake_token(), None)
+            .await
+            .unwrap_err();
+        assert_stopped(&error, "1", &state, pack);
+        assert_eq!(gate.requests().len(), before, "{}", gate.summary());
+    }
+
+    #[tokio::test]
+    async fn notas_para_os_jogadores_sem_chave_vao_para_a_release() {
+        let (_dir, gate, state, pack) = setup().await;
+        answer(&gate, &PUBLICATION);
+        let notes = "Façam **backup** dos mundos.\nO `task-force` agora é *opcional*.";
+        let done = publish_with(Arc::clone(&state), pack, notes.into(), None)
+            .await
+            .unwrap();
+        assert!(done.notes.starts_with(notes), "{}", done.notes);
+        assert_eq!(count(&gate, PUSH), 1);
+        assert_eq!(count(&gate, RELEASE), 1);
+    }
+
     /// O GitHub recebeu a versão e a resposta se perdeu: a prévia reconhece o próprio envio, e
     /// publicar de novo só o registra.
     #[tokio::test]
@@ -781,7 +876,7 @@ async fn a_nota_do_mod_vai_para_o_github_so_com_a_caixa_marcada() {
     for include in [false, true] {
         let (_dir, gate, state, pack) = setup_with_note("Pedido dos jogadores").await;
         answer(&gate, &PUBLICATION);
-        publish_with(Arc::clone(&state), pack, include, "")
+        publish_mod_notes(Arc::clone(&state), pack, include, "")
             .await
             .unwrap();
         let body = release_body(&gate);
@@ -810,7 +905,7 @@ async fn chave_escrita_na_nota_barra_a_publicacao_em_qualquer_formato() {
     for key in fake_keys() {
         let (_dir, gate, state, pack) = setup_with_note(&format!("a chave é {key}")).await;
         answer(&gate, &PUBLICATION);
-        let result = publish_with(Arc::clone(&state), pack, true, "").await;
+        let result = publish_mod_notes(Arc::clone(&state), pack, true, "").await;
         if result.is_ok() || count(&gate, PUSH) != 0 {
             leaked.push(key);
         }
@@ -825,14 +920,14 @@ async fn chave_na_nota_ou_no_recado_barra_a_publicacao_e_diz_onde() {
     let (_dir, gate, state, pack) = setup_with_note(&token).await;
     answer(&gate, &PUBLICATION);
 
-    let error = publish_with(Arc::clone(&state), pack, true, "")
+    let error = publish_mod_notes(Arc::clone(&state), pack, true, "")
         .await
         .unwrap_err();
     assert_eq!(code(&error), "PUBLISH_SECRET_IN_MOD_NOTE");
     assert_eq!(error.params["name"], "Mod anotado");
 
     let message = format!("Atualizem.\n{token}");
-    let error = publish_with(Arc::clone(&state), pack, true, &message)
+    let error = publish_mod_notes(Arc::clone(&state), pack, true, &message)
         .await
         .unwrap_err();
     assert_eq!(code(&error), "PUBLISH_SECRET_IN_PLAYER_NOTES");
@@ -840,7 +935,7 @@ async fn chave_na_nota_ou_no_recado_barra_a_publicacao_e_diz_onde() {
     assert_eq!(count(&gate, PUSH), 0, "nada pode ter sido enviado");
 
     // Com a caixa desmarcada a nota não vai, e a publicação segue.
-    publish_with(Arc::clone(&state), pack, false, "")
+    publish_mod_notes(Arc::clone(&state), pack, false, "")
         .await
         .unwrap();
     assert!(!release_body(&gate).contains("ghp"));

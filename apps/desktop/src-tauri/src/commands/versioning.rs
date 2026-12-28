@@ -146,20 +146,33 @@ fn modrinth_refs(changes: &ChangeSet) -> Vec<(String, VersionRef)> {
         .collect()
 }
 
+/// Se vale pedir ao Modrinth logo depois de uma falha de rede.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterFailure {
+    /// Quem só mostra o que está guardado não insiste (ADR-0130).
+    Skip,
+    /// Quem grava o nome para sempre (Salvar versão, Publicar) pede de novo.
+    Ask,
+}
+
 /// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
 async fn modrinth_version_numbers(
     client: &ModrinthClient,
     ids: &[String],
+    after_failure: AfterFailure,
 ) -> HashMap<String, String> {
     if ids.is_empty() {
         return HashMap::new();
     }
-    let versions = match client.versions(ids, None).await {
-        Ok(versions) => versions,
-        Err(_) => match client.cache() {
-            Some(cache) => cache.versions(ids, false).await.unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if after_failure == AfterFailure::Skip && client.failed_recently() {
+        None
+    } else {
+        client.versions(ids, None).await.ok()
+    };
+    let versions = match (answer, client.cache()) {
+        (Some(versions), _) => versions,
+        (None, Some(cache)) => cache.versions(ids, false).await.unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     versions
         .into_iter()
@@ -182,16 +195,19 @@ async fn worldgen_projects(client: &ModrinthClient, changes: &ChangeSet) -> Hash
     if ids.is_empty() {
         return HashSet::new();
     }
-    let projects = match client.projects(&ids, None).await {
-        Ok(projects) => projects,
-        Err(_) => match client.cache() {
-            Some(cache) => cache
-                .projects(&ids)
-                .await
-                .map(|found| found.into_iter().map(|cached| cached.value).collect())
-                .unwrap_or_default(),
-            None => Vec::new(),
-        },
+    let answer = if client.failed_recently() {
+        None
+    } else {
+        client.projects(&ids, None).await.ok()
+    };
+    let projects = match (answer, client.cache()) {
+        (Some(projects), _) => projects,
+        (None, Some(cache)) => cache
+            .projects(&ids)
+            .await
+            .map(|found| found.into_iter().map(|cached| cached.value).collect())
+            .unwrap_or_default(),
+        (None, None) => Vec::new(),
     };
     projects
         .into_iter()
@@ -209,9 +225,25 @@ async fn worldgen_projects(client: &ModrinthClient, changes: &ChangeSet) -> Hash
 /// Os nomes legíveis (`1.4.2`) das versões do Modrinth que aparecem em `changes`. Rede: quem
 /// chama já soltou a trava do pack. Sem cliente, sem itens do Modrinth ou sem resposta, o
 /// mapa sai vazio e o changelog fica com o nome do arquivo.
+///
+/// Para o que fica gravado: pede ao Modrinth mesmo que ele tenha falhado há pouco.
 pub(crate) async fn modrinth_names(
     modrinth: Option<&ModrinthClient>,
     changes: &ChangeSet,
+) -> NameMap {
+    resolve_names(modrinth, changes, AfterFailure::Ask).await
+}
+
+/// Como [`modrinth_names`], para o que só aparece na tela: depois de uma falha recente, fica com
+/// o que está guardado (ADR-0130).
+async fn shown_names(modrinth: Option<&ModrinthClient>, changes: &ChangeSet) -> NameMap {
+    resolve_names(modrinth, changes, AfterFailure::Skip).await
+}
+
+async fn resolve_names(
+    modrinth: Option<&ModrinthClient>,
+    changes: &ChangeSet,
+    after_failure: AfterFailure,
 ) -> NameMap {
     let refs = modrinth_refs(changes);
     let Some(modrinth) = modrinth else {
@@ -226,7 +258,7 @@ pub(crate) async fn modrinth_names(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let numbers = modrinth_version_numbers(modrinth, &ids).await;
+    let numbers = modrinth_version_numbers(modrinth, &ids, after_failure).await;
     NameMap(
         refs.into_iter()
             .filter_map(|(id, reference)| numbers.get(&id).map(|name| (reference, name.clone())))
@@ -249,7 +281,7 @@ pub(crate) async fn changes_between(
         let root = root.to_path_buf();
         blocking(move || PackRepo::open(&root)?.changes(&old, &new, &FileNames)).await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     Ok(changes)
 }
 
@@ -265,7 +297,7 @@ async fn unsaved_changes(
         let root = root.to_path_buf();
         blocking(move || PackRepo::open(&root)?.changes_since_last_version(&FileNames)).await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     Ok(changes)
 }
 
@@ -316,7 +348,7 @@ pub(crate) async fn history_view(
         })
         .await?
     };
-    unsaved.resolve_version_names(&modrinth_names(modrinth, &unsaved).await);
+    unsaved.resolve_version_names(&shown_names(modrinth, &unsaved).await);
     Ok(HistoryView {
         unsaved,
         last_version,
@@ -424,7 +456,7 @@ pub(crate) async fn save_preview(
         })
         .await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     let worldgen = match modrinth {
         Some(client) => worldgen_projects(client, &changes).await,
         None => HashSet::new(),
@@ -526,6 +558,8 @@ pub(crate) async fn save_core(
         modrinth_names(Some(&state.modrinth), &unsaved).await
     };
     let _lock = state.locks.write_for(pack_id, handle).await;
+    // De novo: a pasta pode ter mudado de lugar durante a consulta (ADR-0078, item 1).
+    let root = pack_root(state, pack_id)?;
     let saved = save_impl(&names, cli, &root, request, when, handle.token()).await?;
     let choice = Some(request.include_mod_notes.into());
     if let Err(error) = state.packs.set_extra(pack_id, INCLUDE_MOD_NOTES, choice) {
@@ -879,7 +913,7 @@ mod tests {
     use tempfile::TempDir;
     use warden_core::CancellationToken;
     use warden_packwiz_cli::Packwiz;
-    use warden_versioning::{InitialPoint, SafetyReason};
+    use warden_versioning::{ChangeSource, InitialPoint, ItemCategory, ItemChange, SafetyReason};
 
     use super::*;
     use crate::commands::inventory::tests::{
@@ -1501,5 +1535,434 @@ mod tests {
         // O Modrinth respondeu vazio: o changelog fica com o nome do arquivo.
         let log = fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
         assert!(log.contains("mod-0-1.0.0.jar"), "{log}");
+    }
+
+    /// pb-64 (ADR-0078, item 1): a pasta do pack é pedida de novo com a trava de escrita. Se ela
+    /// mudar de lugar enquanto o Salvar versão espera o Modrinth, a versão é gravada na nova.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn salvar_usa_a_pasta_que_o_pack_tem_ao_gravar() {
+        const LIMIT: Duration = Duration::from_secs(10);
+        let Some(f) = fixture(1).await else {
+            return;
+        };
+        let Fixture {
+            _dir,
+            mut state,
+            cli,
+            id,
+            root,
+        } = f;
+        let (base, arrived, release) = modrinth_gate().await;
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        state.modrinth = warden_modrinth::ModrinthClient::with_base_url(http, &base, None).unwrap();
+        let state = Arc::new(state);
+
+        let save = {
+            let state = Arc::clone(&state);
+            tokio::spawn(async move {
+                let handle = state.operations.start(SAVE, Some(id), false);
+                let result = save_core(
+                    &state,
+                    &cli,
+                    id,
+                    &request("1.0.0", "", false),
+                    when(),
+                    &handle,
+                )
+                .await;
+                handle.finish(result)
+            })
+        };
+        tokio::time::timeout(LIMIT, arrived)
+            .await
+            .expect("o Salvar versão não consultou o Modrinth")
+            .unwrap();
+        // A pessoa move a pasta e a localiza de novo enquanto a consulta está no ar.
+        let moved = root.with_file_name("Pasta nova do pack");
+        fs::rename(&root, &moved).unwrap();
+        state.packs.relocate(id, moved.clone()).unwrap();
+        release.send(()).unwrap();
+
+        let saved = tokio::time::timeout(LIMIT, save)
+            .await
+            .expect("o Salvar versão não terminou")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.version, "1.0.0");
+        let repo = PackRepo::open(&moved).unwrap();
+        assert_eq!(repo.last_version().unwrap().unwrap().to_string(), "1.0.0");
+        assert!(!root.exists(), "nada volta a ser gravado na pasta antiga");
+    }
+
+    /// Salvar versão como o comando faz: a rede, a trava, o `refresh` e o histórico.
+    async fn save_through_app(f: &Fixture, version: &str) -> SavedVersion {
+        let handle = f.state.operations.start(SAVE, Some(f.id), false);
+        let result = save_core(
+            &f.state,
+            &f.cli,
+            f.id,
+            &request(version, "", false),
+            when(),
+            &handle,
+        )
+        .await;
+        handle.finish(result).unwrap()
+    }
+
+    /// Os caminhos que a versão salva guarda e os que o `index.toml` dela lista.
+    fn saved_and_listed(f: &Fixture, version: &str) -> (Vec<String>, Vec<String>) {
+        let repo = f.repo();
+        let tag = warden_versioning::Snapshot::Version(version.to_owned());
+        let saved = repo.files_at(&tag).unwrap();
+        let index = repo.read_file_at(&tag, "index.toml").unwrap().unwrap();
+        let listed = warden_packwiz::PackIndex::parse(std::str::from_utf8(&index).unwrap())
+            .unwrap()
+            .value
+            .files
+            .into_iter()
+            .map(|entry| entry.file)
+            .collect();
+        (saved, listed)
+    }
+
+    fn pending(f: &Fixture) -> Vec<String> {
+        f.repo()
+            .files_changed_since_last_version()
+            .unwrap()
+            .into_iter()
+            .map(|change| change.path)
+            .collect()
+    }
+
+    fn put(f: &Fixture, path: &str, text: &str) {
+        let file = f.root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// pa-30: a versão antiga não tem as regras do Warden (nem o `.gitignore` nem o
+    /// `.packwizignore` citam `/saves/`). Depois de voltar para ela, o mundo de teste não entra
+    /// no índice pelo `refresh` nem na versão salva.
+    #[tokio::test]
+    async fn salvar_depois_de_voltar_para_uma_versao_sem_regras_nao_leva_o_mundo() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        f.write_config("config/a.toml", "a = 1\n").await;
+        save_through_app(&f, "1.0.0").await;
+        // O Warden completa as regras ao abrir o pack.
+        put(&f, ".gitignore", &warden_packwiz::hygiene::gitignore_template());
+        put(&f, ".packwizignore", &warden_packwiz::hygiene::packwizignore_template());
+        f.write_config("config/a.toml", "a = 2\n").await;
+        save_through_app(&f, "1.1.0").await;
+        restore_core(
+            &f.state,
+            f.id,
+            RestoreTarget::Version("1.0.0".into()),
+            when(),
+        )
+        .await
+        .unwrap();
+
+        put(&f, "saves/Mundo/level.dat", "mundo");
+        put(&f, "screenshots/foto.png", "foto");
+        // Outra ação qualquer também atualiza o índice.
+        f.write_config("config/b.toml", "b = 1\n").await;
+        let index = fs::read_to_string(f.root.join("index.toml")).unwrap();
+        assert!(!index.contains("saves/") && !index.contains("screenshots/"), "{index}");
+        assert!(
+            pending(&f).iter().all(|path| !path.starts_with("saves/")),
+            "{:?}",
+            pending(&f)
+        );
+
+        save_through_app(&f, "1.2.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.2.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"config/b.toml".to_owned()), "{paths:?}");
+            assert!(
+                paths
+                    .iter()
+                    .all(|path| !path.starts_with("saves/") && !path.starts_with("screenshots/")),
+                "{paths:?}"
+            );
+        }
+        // O índice que ficou na pasta é o da versão, e o `pack.toml` aponta para ele.
+        assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+        let manifest = fs::read_to_string(f.root.join("pack.toml")).unwrap();
+        let manifest = warden_packwiz::PackManifest::parse(&manifest).unwrap().value;
+        let index = fs::read(f.root.join("index.toml")).unwrap();
+        assert_eq!(
+            manifest.index.hash,
+            warden_packwiz::hash::hash_bytes(warden_packwiz::HashFormat::Sha256, &index)
+        );
+        assert!(f.root.join("saves/Mundo/level.dat").is_file());
+    }
+
+    /// pa-30: o pack que já distribui um mundo leva também os arquivos novos da pasta dele. Os
+    /// outros mundos continuam de fora.
+    #[tokio::test]
+    async fn arquivo_novo_num_mundo_distribuido_aparece_e_e_salvo() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        // O pack já distribui o mundo: o índice o lista.
+        f.cli
+            .refresh(
+                &f.root,
+                false,
+                warden_packwiz_cli::RunContext::new(&CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        save_through_app(&f, "1.0.0").await;
+
+        put(&f, "saves/Exemplo/data/novo.dat", "novo");
+        put(&f, "saves/Teste/level.dat", "teste");
+        assert_eq!(pending(&f), ["saves/Exemplo/data/novo.dat"]);
+        save_through_app(&f, "1.1.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.contains(&"saves/Exemplo/data/novo.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
+    /// Um pack sem regras para `/saves/` que já distribui `saves/Exemplo/`, salvo na 1.0.0.
+    async fn with_distributed_world() -> Option<Fixture> {
+        let f = fixture(0).await?;
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        // O índice já lista o mundo, como o de um pack que veio assim.
+        f.cli
+            .refresh(
+                &f.root,
+                false,
+                warden_packwiz_cli::RunContext::new(&CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        save_through_app(&f, "1.0.0").await;
+        Some(f)
+    }
+
+    /// Os caminhos de `saves/` que o `index.toml` da pasta lista.
+    fn worlds_in_index(f: &Fixture) -> Vec<String> {
+        let index = fs::read_to_string(f.root.join("index.toml")).unwrap();
+        warden_packwiz::PackIndex::parse(&index)
+            .unwrap()
+            .value
+            .files
+            .into_iter()
+            .map(|entry| entry.file)
+            .filter(|path| path.starts_with("saves/"))
+            .collect()
+    }
+
+    fn pending_worlds(f: &Fixture) -> Vec<String> {
+        let mut paths = pending(f);
+        paths.retain(|path| path.starts_with("saves/"));
+        paths
+    }
+
+    /// pa-30: o mundo distribuído que sai da pasta (para ser trocado ou editado) e volta depois
+    /// de outra ação continua a ser do pack.
+    #[tokio::test]
+    async fn mundo_distribuido_que_sai_da_pasta_e_volta_continua_no_indice() {
+        let Some(f) = with_distributed_world().await else {
+            return;
+        };
+        let outside = f.root.parent().unwrap().join("Exemplo guardado");
+        fs::rename(f.root.join("saves/Exemplo"), &outside).unwrap();
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+
+        fs::rename(&outside, f.root.join("saves/Exemplo")).unwrap();
+        put(&f, "saves/Exemplo/data/novo.dat", "novo");
+        put(&f, "saves/Teste/level.dat", "teste");
+        assert_eq!(pending_worlds(&f), ["saves/Exemplo/data/novo.dat"]);
+        f.write_config("config/a.toml", "a = 2\n").await;
+        assert_eq!(
+            worlds_in_index(&f),
+            ["saves/Exemplo/data/novo.dat", "saves/Exemplo/level.dat"]
+        );
+        save_through_app(&f, "1.1.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.contains(&"saves/Exemplo/data/novo.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
+    /// pa-30: o mundo renomeado conta como outro mundo, novo, e não entra (só a saída do antigo
+    /// aparece). Com o nome de volta antes de salvar, ele volta ao índice; depois de uma versão
+    /// salva sem ele, nem o nome antigo o traz de volta.
+    #[tokio::test]
+    async fn mundo_distribuido_renomeado_nao_leva_o_nome_novo() {
+        let Some(f) = with_distributed_world().await else {
+            return;
+        };
+        let original = f.root.join("saves/Exemplo");
+        let renamed = f.root.join("saves/Outro");
+        fs::rename(&original, &renamed).unwrap();
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+        assert_eq!(pending_worlds(&f), ["saves/Exemplo/level.dat"]);
+
+        fs::rename(&renamed, &original).unwrap();
+        f.write_config("config/a.toml", "a = 2\n").await;
+        assert_eq!(worlds_in_index(&f), ["saves/Exemplo/level.dat"]);
+
+        fs::rename(&original, &renamed).unwrap();
+        f.write_config("config/a.toml", "a = 3\n").await;
+        save_through_app(&f, "1.1.0").await;
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.iter().all(|path| !path.starts_with("saves/")), "{paths:?}");
+        }
+
+        fs::rename(&renamed, &original).unwrap();
+        f.write_config("config/a.toml", "a = 4\n").await;
+        assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));
+        assert!(original.join("level.dat").is_file());
+    }
+
+    /// pa-30: as duas linhas que liberam um mundo novo, nos dois arquivos de regras (ADR-0335).
+    #[tokio::test]
+    async fn mundo_liberado_com_exclamacao_vai_para_o_indice_e_para_a_versao() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        for (name, template) in [
+            (".gitignore", warden_packwiz::hygiene::gitignore_template()),
+            (
+                ".packwizignore",
+                warden_packwiz::hygiene::packwizignore_template(),
+            ),
+        ] {
+            let rules = template.replace("\n/saves/\n", "\n/saves/*\n!/saves/Exemplo\n");
+            put(&f, name, &rules);
+        }
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        put(&f, "saves/Teste/level.dat", "teste");
+
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert_eq!(worlds_in_index(&f), ["saves/Exemplo/level.dat"]);
+        save_through_app(&f, "1.0.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.0.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
+    /// pb-64: o atalho que evita repetir as tentativas vale para quem só mostra. O que o Salvar
+    /// versão grava no `CHANGELOG.md` e na etiqueta fica para sempre: ele sempre tenta a rede.
+    #[tokio::test]
+    async fn salvar_tenta_o_modrinth_mesmo_logo_depois_de_uma_falha() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let Some(mut f) = fixture(1).await else {
+            return;
+        };
+        let metafile = fs::read_to_string(f.root.join("mods/mod-0.pw.toml")).unwrap();
+        let metafile = warden_packwiz::Metafile::parse(&metafile).unwrap().value;
+        let (project, id) = metafile.modrinth_ids().unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let cache = warden_modrinth::MetadataCache::in_memory(None).unwrap();
+        f.state.modrinth = warden_modrinth::ModrinthClient::with_base_url(
+            http,
+            &format!("{}/v2/", server.uri()),
+            Some(cache),
+        )
+        .unwrap();
+        unsaved_changes(
+            Some(&f.state.modrinth),
+            Some((&f.state.locks, f.id)),
+            &f.root,
+        )
+        .await
+        .unwrap();
+        assert!(f.state.modrinth.failed_recently(), "a falha fica anotada");
+        // A rede volta antes de a pessoa salvar.
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "id": id, "project_id": project, "author_id": "a", "name": "Mod 0",
+                "version_number": "7.7.7", "version_type": "release",
+                "game_versions": ["1.20.1"], "loaders": ["fabric"], "featured": true,
+                "date_published": "2026-01-01T00:00:00Z", "downloads": 1,
+                "files": [{"hashes": {"sha1": "00".repeat(20), "sha512": "ab".repeat(64)},
+                           "url": "https://cdn.modrinth.com/data/x/mod.jar",
+                           "filename": "mod.jar", "primary": true, "size": 1}],
+                "dependencies": []
+            }])))
+            .mount(&server)
+            .await;
+
+        save_through_app(&f, "1.0.0").await;
+
+        let log = fs::read_to_string(f.root.join("CHANGELOG.md")).unwrap();
+        assert!(log.contains("7.7.7"), "{log}");
+        assert!(!log.contains(".jar"), "{log}");
+    }
+
+    /// pb-65: depois de uma falha de rede, o Histórico não paga outra rodada de tentativas no
+    /// minuto seguinte, nem para os nomes das versões nem para os mods de geração de mundo.
+    #[tokio::test]
+    async fn sem_rede_o_historico_nao_repete_as_tentativas_ao_modrinth() {
+        // Uma porta sem ninguém ouvindo: a conexão é recusada.
+        let base = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/v2/", listener.local_addr().unwrap())
+        };
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let cache = warden_modrinth::MetadataCache::in_memory(None).unwrap();
+        let client =
+            warden_modrinth::ModrinthClient::with_base_url(http, &base, Some(cache)).unwrap();
+        let ids = vec!["VERS0000-1.0.0".to_owned()];
+        let changes = ChangeSet {
+            items: vec![ItemChange {
+                kind: ItemChangeKind::Added,
+                category: ItemCategory::Mod,
+                source: ChangeSource::Modrinth,
+                name: "Mod 0".to_owned(),
+                path: "mods/mod-0.pw.toml".to_owned(),
+                project_id: Some("PROJ0000".to_owned()),
+                side: "both".to_owned(),
+                old: None,
+                new: None,
+            }],
+            ..ChangeSet::default()
+        };
+
+        assert!(modrinth_version_numbers(&client, &ids, AfterFailure::Skip).await.is_empty());
+        assert!(client.failed_recently(), "a primeira falha é anotada");
+        let asked = client.request_count();
+
+        assert!(modrinth_version_numbers(&client, &ids, AfterFailure::Skip).await.is_empty());
+        assert!(worldgen_projects(&client, &changes).await.is_empty());
+
+        assert_eq!(client.request_count(), asked, "houve novo pedido à rede");
     }
 }

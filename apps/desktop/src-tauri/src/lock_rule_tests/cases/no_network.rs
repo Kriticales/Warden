@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use secrecy::SecretString;
 use tempfile::TempDir;
 use warden_ai::proposals::ProposalKind;
 use warden_core::{CancellationToken, PackId};
+use warden_diagnostics::pretest::asks_for_original_fabric_api;
 use warden_instance::{
     CaptureApplyRequest, CaptureDecision, CaptureResolution, CaptureStatus, InstanceDirs,
     capture_after_exit_with, load_capture, take_baseline,
@@ -35,11 +36,11 @@ use warden_versioning::{
 use super::{CONVERSATION, PROPOSAL, save_proposal, setup};
 use crate::ai_tools::proposals::{apply, review};
 use crate::bisect_session::tests::{fabric_jar, sha256};
-use crate::commands::diagnostics::crash::crash_of_session;
+use crate::commands::diagnostics::crash::{SESSION_FIELD, crash_of_session};
 use crate::commands::inventory::pack_root;
 use crate::commands::{
     capture, configs, configs_form, configs_places, github, inventory, item_options, pack_meta,
-    versioning,
+    versioning, watch,
 };
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::NetGate;
@@ -301,6 +302,25 @@ pub(crate) async fn discard_capture() -> Result<(), Failure> {
 
 // Histórico, pack, instância e diagnóstico.
 
+/// A parte do `pack_watch_start` que pede a trava: devolver o nome de uma pasta que ficou com o
+/// provisório.
+pub(crate) async fn recover_folder_names() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let pack_root = root(&setup.2, setup.3);
+    std::fs::rename(
+        pack_root.join("config"),
+        pack_root.join(".warden-case-1-0.config.warden-tmp"),
+    )
+    .unwrap();
+    let changed = without_network(&setup, |state, pack| async move {
+        watch::recover_folder_names(&state, pack).await
+    })
+    .await?;
+    assert!(changed);
+    assert_eq!(read(&setup.2, setup.3, CONFIG), SAVED);
+    Ok(())
+}
+
 /// Volta o pack a `target` depois de mudar [`CONFIG`].
 async fn restore(setup: Setup, target: RestoreTarget) -> Result<(), Failure> {
     std::fs::write(root(&setup.2, setup.3).join(CONFIG), CHANGED).unwrap();
@@ -417,6 +437,58 @@ pub(crate) async fn diagnose_crash() -> Result<(), Failure> {
     })
     .await?;
     assert!(diagnosis.found_cause, "{diagnosis:?}");
+    stored_diagnosis_that_asks_for_fabric_api(&setup).await
+}
+
+/// O resultado já gravado que cita a Fabric API original, numa sessão de `NeoForge`, também lê o
+/// pack: com a trava de leitura, solta antes dos jars e sem rede.
+async fn stored_diagnosis_that_asks_for_fabric_api(setup: &Setup) -> Result<(), Failure> {
+    let log = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../crates/warden-diagnostics/tests/corpus/\
+         spike-tentativa1-falhou-diferente-dependencia/output.log"
+    ));
+    let dirs = InstanceDirs::for_pack(&setup.2.paths, setup.3);
+    let started = SystemTime::now() + Duration::from_secs(1);
+    let session = SessionDir::create(&dirs.state_dir.join("sessions"), started).unwrap();
+    std::fs::write(session.output_log(), log).unwrap();
+    let exit = GameExit {
+        outcome: Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: CrashArtifacts::default(),
+    };
+    let loader = LoaderSpec::NeoForge {
+        version: "21.1.93".into(),
+    };
+    let game = GameSpec::new("1.21.1", loader).unwrap();
+    let mut record = SessionRecord::from_exit(started, &exit, &game, 21, None, &dirs.game_dir);
+    session.write_record(&record).unwrap();
+    let id = session.path().file_name().unwrap().to_string_lossy();
+    let id = id.into_owned();
+    let asked = id.clone();
+    let fresh = without_network(setup, |state, pack| async move {
+        crash_of_session(&state, pack, &asked).await
+    })
+    .await?;
+    assert!(
+        fresh
+            .findings
+            .iter()
+            .any(|entry| asks_for_original_fabric_api(&entry.finding)),
+        "{fresh:?}"
+    );
+    record.extra.insert(
+        SESSION_FIELD.to_owned(),
+        serde_json::to_value(&fresh).unwrap(),
+    );
+    session.write_record(&record).unwrap();
+    let stored = without_network(setup, |state, pack| async move {
+        crash_of_session(&state, pack, &id).await
+    })
+    .await?;
+    assert_eq!(stored, fresh, "sem o Connector no pack, nada muda");
     Ok(())
 }
 
@@ -484,6 +556,11 @@ mod tests {
     #[tokio::test]
     async fn recuperar_um_ponto_de_seguranca_nao_usa_a_rede() {
         super::recover_safety_point().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn devolver_o_nome_de_uma_pasta_nao_usa_a_rede() {
+        super::recover_folder_names().await.unwrap();
     }
 
     #[tokio::test]

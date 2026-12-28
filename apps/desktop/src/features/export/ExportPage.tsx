@@ -22,7 +22,7 @@ import { isLauncherFormat, type UiFormat } from './model';
 import { PreflightPanel } from './components/PreflightPanel';
 import { PrismPanel } from './prism/PrismPanel';
 import { ServerPackPanel } from './server-pack/ServerPackPanel';
-import { useServerPackResults } from './server-pack/store';
+import { unseenFormat } from './results';
 import './export.css';
 
 export function ExportPage({ packId }: { packId: PackId }) {
@@ -34,10 +34,8 @@ function ExportSection({ packId }: { packId: PackId }) {
   const { t } = useTranslation('exportar');
   const pack = usePack(packId);
   const preview = useExportPreview(packId);
-  // Volta ao pacote para servidor quando há um resultado dele que a pessoa ainda não viu.
-  const [format, setFormat] = useState<UiFormat>(() =>
-    useServerPackResults.getState().results[packId] ? 'server' : 'folder',
-  );
+  // Volta ao formato de um resultado que a pessoa ainda não viu: o painel dele o mostra.
+  const [format, setFormat] = useState<UiFormat>(() => unseenFormat(packId) ?? 'folder');
   const readOnly = (pack.data?.readOnlyReason ?? null) !== null;
 
   return (

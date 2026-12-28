@@ -10,8 +10,9 @@ use warden_core::{
     CancellationToken, TEMP_SUFFIX, atomic_write, error_chain, fault, remove_file_with_retry,
     rename_with_retry, resolve_inside,
 };
+use warden_packwiz::hash::hash_bytes;
 use warden_packwiz::hygiene::ensure_required_block;
-use warden_packwiz::{PACKWIZIGNORE_FILE, ignore_text};
+use warden_packwiz::{HashFormat, PACKWIZIGNORE_FILE, PackIndex, PackManifest, ignore_text};
 use warden_packwiz_cli::{Packwiz, RunContext};
 
 use crate::{Error, ProjectErrorCode as Code, Result};
@@ -183,7 +184,7 @@ impl PackTransaction {
             .and_then(|text| warden_packwiz::PackManifest::parse(&text).ok())
             .and_then(|pack| resolve_inside(&self.root, &pack.value.index.file).ok())
             .unwrap_or_else(|| self.root.join("index.toml"));
-        let refresh_files = [manifest_path, index_path];
+        let refresh_files = [manifest_path.clone(), index_path.clone()];
         for path in &refresh_files {
             previous.insert(path.clone(), Before::read(path)?);
         }
@@ -226,9 +227,8 @@ impl PackTransaction {
             }
         }
         if let Some((packwiz, cancel)) = refresh
-            && let Err(error) = packwiz
-                .refresh(&self.root, false, RunContext::new(cancel))
-                .await
+            && let Err(error) =
+                refresh_index(&self.root, &manifest_path, &index_path, packwiz, cancel).await
         {
             let mut rollback = touched.clone();
             rollback.extend(refresh_files);
@@ -241,7 +241,7 @@ impl PackTransaction {
                 .await;
             let not_undone = restore(&self.root, &mut previous, &rollback);
             remove_created_dirs(&created_dirs);
-            return Err(Error::from(error).not_undone(&not_undone));
+            return Err(error.not_undone(&not_undone));
         }
         discard_set_aside(&self.root, &previous);
         Ok(touched
@@ -249,6 +249,66 @@ impl PackTransaction {
             .map(|path| relative_to(&self.root, path))
             .collect())
     }
+}
+
+/// Roda o `refresh` e tira do índice os arquivos novos das pastas de dados do jogo que o pack não
+/// distribui (ADR-0335): o que é distribuído é o que o índice lista antes dele.
+async fn refresh_index(
+    root: &Path,
+    manifest_path: &Path,
+    index_path: &Path,
+    packwiz: &Packwiz,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    // Um índice que não existe ou não se lê não distribui nada; o `refresh` cuida do erro.
+    let before = read_optional(index_path)?
+        .and_then(|bytes| parse_index(&bytes).ok())
+        .map(|index| listed(&index))
+        .unwrap_or_default();
+    packwiz
+        .refresh(root, false, RunContext::new(cancel))
+        .await?;
+    let Some(bytes) = read_optional(index_path)? else {
+        return Ok(());
+    };
+    let mut index = parse_index(&bytes)?;
+    let out = warden_versioning::unlisted_game_data(root, &before, &listed(&index))
+        .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+    if out.is_empty() {
+        return Ok(());
+    }
+    index.files.retain(|entry| !out.contains(&entry.file));
+    let text = index.to_toml_string();
+    let manifest = read_optional(manifest_path)?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| Error::new(Code::InvalidPack, "pack.toml ilegível"))?;
+    let old_hash = PackManifest::parse(&manifest)
+        .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))?
+        .value
+        .index
+        .hash;
+    let hash = hash_bytes(HashFormat::Sha256, text.as_bytes());
+    apply(index_path, &Change::Write(text.into_bytes()))?;
+    // Só o hash muda no `pack.toml`; com `no-internal-hashes` ele não existe.
+    if !old_hash.is_empty() {
+        apply(
+            manifest_path,
+            &Change::Write(manifest.replacen(&old_hash, &hash, 1).into_bytes()),
+        )?;
+    }
+    Ok(())
+}
+
+fn parse_index(bytes: &[u8]) -> Result<PackIndex> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::new(Code::InvalidPack, "o índice não está em UTF-8"))?;
+    PackIndex::parse(text)
+        .map(|parsed| parsed.value)
+        .map_err(|e| Error::new(Code::InvalidPack, e.to_string()))
+}
+
+fn listed(index: &PackIndex) -> Vec<String> {
+    index.files.iter().map(|entry| entry.file.clone()).collect()
 }
 
 impl Planned {

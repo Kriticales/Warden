@@ -61,7 +61,7 @@ use scripts::{BOOTSTRAP_JAR, INSTALLER_JAR, JVM_ARGS, LoaderKind, START_BAT, STA
 
 use crate::native::{
     ExportSource, SourceReader, Staged, check_destination, compression_for, indexed_files,
-    prepare_stage,
+    off_async_threads, prepare_stage,
 };
 use crate::{Error, ExportErrorCode, Result};
 
@@ -685,7 +685,7 @@ pub async fn stage_server_pack(
         link,
         loader,
         overrides,
-    } = check_request(request)?;
+    } = off_async_threads(|| check_request(request))?;
     let Staged { dir, files } = prepare_stage(
         request.root,
         request.source,
@@ -776,23 +776,26 @@ pub async fn finish_server_pack(
     forbidden.retain(|dest| !expected_jars.contains_key(dest));
     // O zip é escrito e conferido no disco, num temporário ao lado do destino: com os mods, ele
     // pode passar de 1 GB. Qualquer erro daqui em diante apaga o temporário.
-    let mut output = crate::prism::new_output(&destination)?;
-    build_zip(&entries, output.as_file_mut(), cancel)?;
-    drop(materialized);
-    let checked = validate_zip(
-        output.as_file_mut(),
-        &Expect {
-            variant: options.variant,
-            jars: &expected_jars,
-            forbidden: &forbidden,
-        },
-        cancel,
-    )?;
-    let bytes = output.as_file().metadata().map_err(err)?.len();
-    output.as_file_mut().seek(SeekFrom::Start(0)).map_err(err)?;
-    let sha256 = hash_reader(HashFormat::Sha256, output.as_file_mut()).map_err(err)?;
-    check_cancel(cancel)?;
-    crate::prism::persist_new(output, &destination)?;
+    let (checked, bytes, sha256) = off_async_threads(|| -> Result<_> {
+        let mut output = crate::prism::new_output(&destination)?;
+        build_zip(&entries, output.as_file_mut(), cancel)?;
+        drop(materialized);
+        let checked = validate_zip(
+            output.as_file_mut(),
+            &Expect {
+                variant: options.variant,
+                jars: &expected_jars,
+                forbidden: &forbidden,
+            },
+            cancel,
+        )?;
+        let bytes = output.as_file().metadata().map_err(err)?.len();
+        output.as_file_mut().seek(SeekFrom::Start(0)).map_err(err)?;
+        let sha256 = hash_reader(HashFormat::Sha256, output.as_file_mut()).map_err(err)?;
+        check_cancel(cancel)?;
+        crate::prism::persist_new(output, &destination)?;
+        Ok((checked, bytes, sha256))
+    })?;
     Ok(ServerPackResult {
         path: destination,
         variant: options.variant,
@@ -1019,7 +1022,7 @@ async fn materialize_server(
         manual.wait(report.blocked).await?;
         check_cancel(cancel)?;
     }
-    let jars = collect_jars(&dirs, cancel)?;
+    let jars = off_async_threads(|| collect_jars(&dirs, cancel))?;
     Ok((temp, jars))
 }
 

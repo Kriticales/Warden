@@ -30,6 +30,7 @@
 //! Gancho 1.2 (ADR-0039): [`RedactionProfile::with_rule`] aceita regras extras (expressões ou
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -347,6 +348,63 @@ fn push_name(list: &mut Vec<String>, name: &str) {
     }
 }
 
+/// Os nomes e UUIDs que um texto revela (caminhos, `Setting user:`, `--uuid`…). A conversa da IA
+/// os guarda, no computador, para as perguntas seguintes continuarem redigidas quando o log de
+/// onde vieram já não existe. É dado pessoal: o `Debug` só mostra quantos são.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LearnedNames {
+    usernames: Vec<String>,
+    players: Vec<String>,
+    player_uuids: Vec<String>,
+    computers: Vec<String>,
+}
+
+impl LearnedNames {
+    /// O que `text` revela. Nada do ambiente, das configurações nem do cofre entra.
+    #[must_use]
+    pub fn revealed_by(text: &str) -> Self {
+        let found = Redactor::new(RedactionProfile::new()).discover(text);
+        Self {
+            usernames: found.usernames,
+            players: found.players,
+            player_uuids: found.player_uuids,
+            computers: found.computers,
+        }
+    }
+
+    /// Nenhum nome nem UUID.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Junta os de `other`, sem repetir.
+    pub fn add(&mut self, other: Self) {
+        for (list, more) in [
+            (&mut self.usernames, other.usernames),
+            (&mut self.players, other.players),
+            (&mut self.player_uuids, other.player_uuids),
+            (&mut self.computers, other.computers),
+        ] {
+            for name in more {
+                push_name(list, &name);
+            }
+        }
+    }
+}
+
+impl fmt::Debug for LearnedNames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LearnedNames")
+            .field("usernames", &self.usernames.len())
+            .field("players", &self.players.len())
+            .field("player_uuids", &self.player_uuids.len())
+            .field("computers", &self.computers.len())
+            .finish()
+    }
+}
+
 /// Texto redigido e quantos trechos de cada tipo foram trocados.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redacted {
@@ -463,19 +521,23 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Segredos reconhecíveis pela forma.
+/// Segredos reconhecíveis pela forma. A chave é o grupo `any` ou o `word`: o `_` de antes, que
+/// só serve para reconhecer o começo, fica no texto.
 static SECRET_SHAPES: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
-        r"(?:\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
-        r"|\bgh[pousr]_[A-Za-z0-9]{20,}",
-        r"|\bgithub_pat_[A-Za-z0-9_]{20,}",
-        r"|\bAIza[0-9A-Za-z_\-]{20,}",
-        r"|\bsk-[A-Za-z0-9_\-]{20,}",
-        r"|\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+        r"(?P<any>\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{20,}",
+        // Um começo que o acaso não produz: vale até com letra ou número colados.
+        r"|github_pat_[A-Za-z0-9_]{20,}",
         // Webhook do Discord: quem tem o link publica no canal.
         r"|(?i:(?:https?:)?(?:\\?/){0,2}(?:(?:canary|ptb)\.)?discord(?:app)?\.com\\?/api",
         r"(?:\\?/v\d+)?\\?/webhooks\\?/\d+\\?/[a-z0-9_\-]+)",
-        r")",
+        // Os outros pedem começo de palavra: senão `task-…` seria uma chave `sk-…`, e um texto
+        // longo em base64 traz `AIza…` ou `ghp_…` por acaso (ADR-0348). O `_` conta como letra
+        // para o `\b`, por isso vem à parte.
+        r")|(?:\b|_)(?P<word>gh[pousr]_[A-Za-z0-9]{20,}",
+        r"|AIza[0-9A-Za-z_\-]{20,}",
+        r"|sk-[A-Za-z0-9_\-]{20,}",
+        r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,})",
     ))
 });
 
@@ -1139,6 +1201,12 @@ fn match_spans(regex: &Regex, text: &str, placeholder: &Placeholder, out: &mut V
     }
 }
 
+/// As chaves reconhecidas pela forma ([`SECRET_SHAPES`]), sem o `_` de antes.
+fn secret_shape_spans(text: &str, out: &mut Vec<Span>) {
+    let groups = ["any", "word"];
+    group_spans(&SECRET_SHAPES, &groups, text, &Placeholder::Secret, out);
+}
+
 /// Caractere antes e depois de um trecho.
 fn neighbors(text: &str, start: usize, end: usize) -> (Option<char>, Option<char>, Option<char>) {
     let before = text[..start].chars().next_back();
@@ -1492,6 +1560,28 @@ impl Redactor {
         }
     }
 
+    /// Redator que também conhece `names`.
+    #[must_use]
+    pub fn knowing(&self, names: &LearnedNames) -> Self {
+        let mut profile = self.profile.clone();
+        for name in &names.usernames {
+            profile = profile.with_username(name);
+        }
+        for name in &names.players {
+            profile = profile.with_player(name);
+        }
+        for uuid in &names.player_uuids {
+            profile = profile.with_player_uuid(uuid);
+        }
+        for name in &names.computers {
+            profile = profile.with_computer_name(name);
+        }
+        Self {
+            profile,
+            finders: Arc::clone(&self.finders),
+        }
+    }
+
     /// Redige o texto. Nunca falha: entrada qualquer, saída sem os dados da tabela.
     #[must_use]
     pub fn redact(&self, text: &str) -> Redacted {
@@ -1522,7 +1612,7 @@ impl Redactor {
             .map(|secret| secret.expose_secret().trim().to_owned())
             .collect();
         exact_spans(text, &secrets, &mut spans);
-        match_spans(&SECRET_SHAPES, text, &Placeholder::Secret, &mut spans);
+        secret_shape_spans(text, &mut spans);
         for regex in [&SECRET_VALUES, &AUTHORIZATION] {
             group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
         }
@@ -2139,6 +2229,55 @@ mod tests {
         }
         assert!(output.contains("<email>"));
         assert!(output.contains("token=<segredo>&x=1"));
+    }
+
+    /// W-08-2 achado 2: `_` conta como letra para o `\b`, e a chave saía inteira. Só a chave é
+    /// trocada. Chaves FALSAS, montadas aqui.
+    #[test]
+    fn chave_com_underline_colado_antes_some() {
+        let run = |length: usize| "a1B2c3D4".chars().cycle().take(length).collect::<String>();
+        let key = |prefix: &[&str], body: String| format!("{}{body}", prefix.concat());
+        let any = [
+            key(&["github", "_pat_"], format!("{}_{}", run(22), run(59))),
+            key(&["$2", "a$10$"], run(53)),
+        ];
+        let word = [
+            key(&["gh", "p_"], run(36)),
+            key(&["gh", "o_"], run(36)),
+            key(&["AI", "za"], format!("{}_{}", run(8), run(26))),
+            key(&["s", "k-"], run(48)),
+            key(&["s", "k-proj-"], format!("{}_{}", run(24), run(24))),
+            key(&["s", "k-ant-api03-"], format!("{}_{}", run(40), run(40))),
+            format!("eyJ{}.eyJ{}.{}", run(9), run(9), run(12)),
+        ];
+        for secret in any.iter().chain(&word) {
+            for before in [" ", " _", " __", " minha_"] {
+                assert_eq!(
+                    clean(&format!("use{before}{secret} aqui"), &profile()),
+                    format!("use{before}<segredo> aqui")
+                );
+            }
+        }
+        // Letra colada: só o `github_pat_` e o da CurseForge somem, que o acaso não produz.
+        for secret in &any {
+            assert_eq!(
+                clean(&format!("chave{secret}"), &profile()),
+                "chave<segredo>"
+            );
+        }
+        // Em base64 esses começos aparecem por acaso: o texto fica inteiro.
+        let texture = "aB3dE5gH7jK9".repeat(200);
+        for secret in &word[..3] {
+            let blob = format!("{texture}{secret}{texture}");
+            assert_eq!(clean(&blob, &profile()), blob);
+        }
+        let common = concat!(
+            "task-force-reforged-unofficial-1.20.1-forge-2.4.0.jar ",
+            "desk-decorations-and-furniture-fabric-1.21.1.jar ",
+            "asyncdisk-optimizations_for_large_modpacks ",
+            "3f7a9c1e5b2d8f4a6c0e9b7d1f3a5c8e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a",
+        );
+        assert_eq!(clean(common, &profile()), common);
     }
 
     /// t-seguranca-2 e diag-saude-console-redacao-4: sobrava o que vinha depois do primeiro

@@ -33,7 +33,8 @@ pub use model::{
 use plan::{PackPlan, RefItem, RefSource, curseforge_cdn_url, mrpack_loader_key};
 
 use crate::native::{
-    ExportSource, Staged, check_destination, compression_for, prepare_stage, read_source,
+    ExportSource, Staged, check_destination, compression_for, off_async_threads, prepare_stage,
+    read_source,
 };
 use crate::{Error, ExportErrorCode, Result};
 
@@ -631,30 +632,31 @@ pub async fn finish_prism(
     };
     let mut json = serde_json::to_vec_pretty(&index).map_err(|e| Error::internal(e.to_string()))?;
     json.push(b'\n');
-    let bytes = build_zip(&json, &plan.overrides, cancel)?;
-
     let file_paths: BTreeSet<String> = index.files.iter().map(|f| f.path.clone()).collect();
     let override_paths: BTreeSet<String> = plan.overrides.keys().cloned().collect();
-    let checked = validate::validate(
-        &bytes,
-        &validate::Expect {
-            minecraft: &plan.game.minecraft,
-            loader,
-            override_paths: &override_paths,
-            file_paths: &file_paths,
-        },
-    )?;
-    if cancel.is_cancelled() {
-        return Err(cancelled());
-    }
-    write_new(&destination, &bytes)?;
-    Ok(PrismResult {
-        path: destination,
-        bytes: bytes.len() as u64,
-        sha256: hex::encode(Sha256::digest(&bytes)),
-        files: checked.files,
-        overrides: checked.overrides,
-        untrusted: checked.untrusted,
+    off_async_threads(|| {
+        let bytes = build_zip(&json, &plan.overrides, cancel)?;
+        let checked = validate::validate(
+            &bytes,
+            &validate::Expect {
+                minecraft: &plan.game.minecraft,
+                loader,
+                override_paths: &override_paths,
+                file_paths: &file_paths,
+            },
+        )?;
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        write_new(&destination, &bytes)?;
+        Ok(PrismResult {
+            path: destination.clone(),
+            bytes: bytes.len() as u64,
+            sha256: hex::encode(Sha256::digest(&bytes)),
+            files: checked.files,
+            overrides: checked.overrides,
+            untrusted: checked.untrusted,
+        })
     })
 }
 

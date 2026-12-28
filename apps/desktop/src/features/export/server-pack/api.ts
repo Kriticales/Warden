@@ -21,7 +21,7 @@ import {
 } from '../../../lib/ipc/bindings';
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
-import { useServerPackResults } from './store';
+import { useExportResults } from '../results';
 
 /** Tipo da operação de `server_pack_run` (`OperationKind` no Rust). */
 export const SERVER_PACK_OPERATION = 'export.serverPack';
@@ -40,7 +40,7 @@ export function useServerPackInfo(packId: PackId) {
 }
 
 /**
- * Gera o pacote e guarda o resultado no store, de onde o painel o mostra. Isso fica nas opções da
+ * Gera o pacote e guarda o resultado em `results`, de onde o painel o mostra. Isso fica nas opções da
  * mutation, e não no `mutate`: só elas são chamadas com o painel já fora da tela. `null` = a
  * pessoa fechou o diálogo de destino sem escolher.
  */
@@ -50,7 +50,7 @@ export function useServerPackRun(packId: PackId) {
     {
       invalidates: [serverPackKeys.info(packId)],
       onMutate: () => {
-        useServerPackResults.getState().clear(packId);
+        useExportResults.getState().clear(packId, 'server');
       },
       onSuccess: (run) => {
         if (run) keepResult(packId, run);
@@ -61,7 +61,7 @@ export function useServerPackRun(packId: PackId) {
 
 /** Com o painel fora da tela, o teste reprovado ganha um aviso: em Tarefas a geração deu certo. */
 function keepResult(packId: PackId, run: ServerPackRun): void {
-  const { keep, visible } = useServerPackResults.getState();
+  const { keep, visible } = useExportResults.getState();
   const problem =
     run.check?.kind === 'crashed'
       ? 'resultado.travou'
@@ -77,7 +77,7 @@ function keepResult(packId: PackId, run: ServerPackRun): void {
           persistent: true,
         })
       : null;
-  keep(packId, run, toastId);
+  keep(packId, 'server', run, toastId);
 }
 
 export function useRevealServerPack() {

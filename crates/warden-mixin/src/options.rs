@@ -175,7 +175,16 @@ pub fn declared_disables(text: &str) -> Vec<String> {
                     out.push(format!("{family}:{}", option.trim()));
                 }
             }
-            from = start;
+            // Segue do fim do bloco lido: chaves repetidas não releem o mesmo trecho. Se quem
+            // cortou o bloco foi o limite da janela, volta o bastante para uma chave ali cortada.
+            let mut next = start + body_start + stop;
+            if stop == body.len() && end < text.len() {
+                next = end.saturating_sub(key.len() - 1).max(start);
+                while !text.is_char_boundary(next) {
+                    next -= 1;
+                }
+            }
+            from = next;
         }
     }
     out
@@ -308,6 +317,26 @@ mod tests {
         // Texto cortado no meio de um caractere de vários bytes não derruba.
         let long = format!("canary:options{}", "ç".repeat(3000));
         assert!(declared_disables(&long).is_empty());
+    }
+
+    /// pb-70: chaves repetidas não releem o mesmo trecho, que custava memória e tempo.
+    #[test]
+    fn chaves_repetidas_leem_cada_trecho_uma_vez() {
+        let entries = 35_000;
+        let text = "lithium:options,mixin.a=false,\n".repeat(entries);
+        let started = std::time::Instant::now();
+        let out = declared_disables(&text);
+        assert!(!out.is_empty() && out.len() <= entries, "{}", out.len());
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn chave_cortada_pelo_fim_do_trecho_ainda_e_achada() {
+        let text = format!(
+            "lithium:options{}lithium:options {{\"mixin.a\": false}}",
+            "ç".repeat(995)
+        );
+        assert_eq!(declared_disables(&text), vec!["lithium:mixin.a"]);
     }
 
     #[test]

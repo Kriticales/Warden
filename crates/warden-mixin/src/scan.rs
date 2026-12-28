@@ -16,6 +16,7 @@
 //! - jars embutidos (`META-INF/jars/`, `META-INF/jarjar/`) são lidos sempre: no Sodium para
 //!   NeoForge, todos os mixins estão no embutido.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
@@ -26,7 +27,7 @@ use warden_jarmeta::{
 };
 use zip::ZipArchive;
 
-use crate::class::{ConfigDefaults, parse_mixin_class, string_constants};
+use crate::class::{ConfigDefaults, TextBudget, parse_mixin_class, string_constants};
 use crate::model::{DeclaredDep, DepKind, IssueKind, JarScan, ScanIssue, ScannedMod};
 use crate::options::declared_disables;
 use crate::refmap::Refmap;
@@ -35,6 +36,12 @@ use crate::refmap::Refmap;
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Quantas classes `*Config*`/`*Plugin*`/`*Compat*` têm os textos lidos por jar.
 const MAX_TEXT_CLASSES: usize = 60;
+/// Quanto o raio-x pode guardar de um jar (com os embutidos): as classes lidas com as alterações,
+/// os nomes das configs e dos plugins, os problemas, os nomes dos refmaps, os textos das classes
+/// de config e as opções desligadas no descritor.
+const MAX_JAR_TEXT: usize = 64 * 1024 * 1024;
+/// Quanto do nome da config vai no aviso de que o jar já não pode guardar mais nada.
+const MAX_NAME_CHARS: usize = 200;
 /// Pacote do `MixinSquared`.
 const MIXIN_SQUARED: &str = "com/bawnorton/mixinsquared";
 
@@ -62,6 +69,7 @@ pub fn scan_jar_file(path: &Path, loader: Loader, limits: &Limits) -> JarScan {
         (Ok(meta), Some(mut zip)) => {
             let mut out = Vec::new();
             let mut budget = limits.max_total_nested_bytes;
+            let mut text = TextBudget::new(MAX_JAR_TEXT);
             scan_archive(
                 &mut zip,
                 &meta,
@@ -70,6 +78,7 @@ pub fn scan_jar_file(path: &Path, loader: Loader, limits: &Limits) -> JarScan {
                 loader,
                 limits,
                 &mut budget,
+                &mut text,
                 &mut out,
             );
             JarScan { mods: out }
@@ -87,6 +96,7 @@ pub fn scan_jar_bytes(bytes: &[u8], file_name: &str, loader: Loader, limits: &Li
         (Ok(meta), Some(mut zip)) => {
             let mut out = Vec::new();
             let mut budget = limits.max_total_nested_bytes;
+            let mut text = TextBudget::new(MAX_JAR_TEXT);
             scan_archive(
                 &mut zip,
                 &meta,
@@ -95,6 +105,7 @@ pub fn scan_jar_bytes(bytes: &[u8], file_name: &str, loader: Loader, limits: &Li
                 loader,
                 limits,
                 &mut budget,
+                &mut text,
                 &mut out,
             );
             JarScan { mods: out }
@@ -132,9 +143,10 @@ fn scan_archive<R: Read + Seek>(
     loader: Loader,
     limits: &Limits,
     budget: &mut u64,
+    text: &mut TextBudget,
     out: &mut Vec<ScannedMod>,
 ) {
-    let mut scanned = scan_one(zip, meta, path, file_name, loader);
+    let mut scanned = scan_one(zip, meta, path, file_name, loader, text);
     scanned.nested_count = u32::try_from(meta.nested.len()).unwrap_or(u32::MAX);
     out.push(scanned);
 
@@ -165,6 +177,7 @@ fn scan_archive<R: Read + Seek>(
             loader,
             limits,
             budget,
+            text,
             out,
         );
     }
@@ -216,6 +229,7 @@ fn scan_one<R: Read + Seek>(
     path: &str,
     file_name: &str,
     loader: Loader,
+    text: &mut TextBudget,
 ) -> ScannedMod {
     let mods = meta.mods_for_loader(loader);
     let fabric_style = mods.first().is_some_and(|m| {
@@ -292,33 +306,42 @@ fn scan_one<R: Read + Seek>(
             }));
         }
     }
+    // Cada arquivo uma vez: `a.json` e `/a.json` são a mesma entrada do zip.
     let mut seen = BTreeSet::new();
     declared.retain(|c| {
-        let name = c.name.trim();
-        !name.is_empty() && seen.insert(name.to_owned())
+        let file = c.name.trim().trim_start_matches('/');
+        !file.is_empty() && seen.insert(file.to_owned())
     });
 
     let mut names = BTreeMap::new();
-    let mut plugins = Vec::new();
-    for config in declared.iter().filter(|c| c.client) {
+    // As classes cujos textos são lidos adiante, a começar pelas dos plugins das configs.
+    let mut text_classes = Vec::new();
+    // A config em que o jar não pôde mais guardar nem um problema: a leitura para nela.
+    let mut full = None;
+    'configs: for config in declared.iter().filter(|c| c.client) {
         let file = config.name.trim().trim_start_matches('/');
-        let bytes = match read_small(zip, file) {
-            Small::Missing => {
-                scanned.issues.push(issue(IssueKind::MissingConfig, file));
-                continue;
-            }
-            Small::TooLarge => {
-                scanned.issues.push(issue(IssueKind::TooLarge, file));
-                continue;
-            }
-            Small::Bytes(bytes) => bytes,
-        };
         // O Mixin lê a config com o `Gson`, que aceita comentários e vírgula sobrando em lista.
-        let Some(json) = parse_lenient_json(&bytes) else {
-            scanned.issues.push(issue(IssueKind::InvalidConfig, file));
-            continue;
+        let read = match read_small(zip, file) {
+            Small::Missing => Err(IssueKind::MissingConfig),
+            Small::TooLarge => Err(IssueKind::TooLarge),
+            Small::Bytes(bytes) => parse_lenient_json(&bytes).ok_or(IssueKind::InvalidConfig),
         };
-        scanned.configs.push(config.name.trim().to_owned());
+        let json = match read {
+            Ok(json) => json,
+            Err(kind) => {
+                if report(&mut scanned.issues, text, kind, file) {
+                    continue;
+                }
+                full = Some(file);
+                break;
+            }
+        };
+        let written = config.name.trim();
+        if text.keep(written.len()).is_err() {
+            full = Some(file);
+            break;
+        }
+        scanned.configs.push(written.to_owned());
         let package = json
             .get("package")
             .and_then(serde_json::Value::as_str)
@@ -334,7 +357,11 @@ fn scan_one<R: Read + Seek>(
             .and_then(serde_json::Value::as_str)
             .filter(|p| !p.trim().is_empty());
         if let Some(plugin) = plugin {
-            plugins.push(plugin.replace('.', "/"));
+            if text.keep(plugin.len()).is_err() {
+                full = Some(file);
+                break;
+            }
+            text_classes.push(format!("{}.class", plugin.replace('.', "/")));
         }
         let default_require = json
             .get("injectors")
@@ -349,9 +376,9 @@ fn scan_one<R: Read + Seek>(
                 Small::Missing | Small::TooLarge => None,
             })
             .unwrap_or_default();
-        names.extend(refmap.learned_names());
+        keep_names(&mut names, refmap.learned_names(), text);
         let defaults = ConfigDefaults {
-            name: config.name.trim(),
+            name: written,
             priority,
             plugin: plugin.is_some(),
             default_require,
@@ -363,9 +390,11 @@ fn scan_one<R: Read + Seek>(
                 listed.extend(list.iter().filter_map(serde_json::Value::as_str));
             }
         }
+        // A mesma classe repetida na lista é lida uma vez.
+        let mut read_once = BTreeSet::new();
         for mixin in listed {
             let relative = mixin.trim().replace('.', "/");
-            if relative.is_empty() {
+            if relative.is_empty() || !read_once.insert(relative.clone()) {
                 continue;
             }
             let internal = if package.is_empty() {
@@ -374,28 +403,36 @@ fn scan_one<R: Read + Seek>(
                 format!("{package}/{relative}")
             };
             let class_file = format!("{internal}.class");
-            match read_small(zip, &class_file) {
-                Small::Missing => scanned
-                    .issues
-                    .push(issue(IssueKind::MissingClass, &class_file)),
-                Small::TooLarge => scanned.issues.push(issue(IssueKind::TooLarge, &class_file)),
-                Small::Bytes(bytes) => match parse_mixin_class(
+            let problem = match read_small(zip, &class_file) {
+                Small::Missing => Some(IssueKind::MissingClass),
+                Small::TooLarge => Some(IssueKind::TooLarge),
+                Small::Bytes(bytes) => parse_mixin_class(
                     &bytes,
                     &internal,
                     &defaults,
                     &mut scanned.other_annotations,
-                ) {
-                    Ok(class) => scanned.classes.push(class),
-                    Err(kind) => scanned.issues.push(issue(kind, &class_file)),
-                },
+                    text,
+                )
+                .map(|class| scanned.classes.push(class))
+                .err(),
+            };
+            if let Some(kind) = problem
+                && !report(&mut scanned.issues, text, kind, &class_file)
+            {
+                full = Some(file);
+                break 'configs;
             }
         }
+    }
+    // Dito uma vez, com o começo do nome da config: o de uma que falta pode ter megabytes.
+    if let Some(config) = full {
+        let shown: String = config.chars().take(MAX_NAME_CHARS).collect();
+        scanned.issues.push(issue(IssueKind::TooLarge, &shown));
     }
     scanned.names = names.into_iter().collect();
 
     // Pacotes, o `MixinSquared` e as classes cujos textos dizem com quem o mod convive.
     let mut packages = BTreeSet::new();
-    let mut text_classes: Vec<String> = plugins.iter().map(|p| format!("{p}.class")).collect();
     let mut extra = 0;
     // Nome que não se lê (fora do UTF-8 e do CP437 do zip) não é classe que o Mixin acharia.
     for entry in zip.file_names().flatten() {
@@ -427,7 +464,7 @@ fn scan_one<R: Read + Seek>(
         text_classes.dedup();
         for class_file in text_classes {
             if let Small::Bytes(bytes) = read_small(zip, &class_file) {
-                string_constants(&bytes, &mut texts);
+                string_constants(&bytes, &mut texts, text);
             }
         }
         scanned.plugin_strings = texts.into_iter().collect();
@@ -442,11 +479,46 @@ fn scan_one<R: Read + Seek>(
         DescriptorKind::NeoForgeModsToml,
     ] {
         if let Small::Bytes(bytes) = read_small(zip, kind.path()) {
-            disables.extend(declared_disables(&String::from_utf8_lossy(&bytes)));
+            for option in declared_disables(&String::from_utf8_lossy(&bytes)) {
+                if !disables.contains(&option) && text.keep(option.len()).is_ok() {
+                    disables.insert(option);
+                }
+            }
         }
     }
     scanned.disables = disables.into_iter().collect();
     scanned
+}
+
+/// Anota o problema, se o jar ainda pode guardar o texto dele.
+fn report(issues: &mut Vec<ScanIssue>, jar: &mut TextBudget, kind: IssueKind, file: &str) -> bool {
+    let fits = jar.keep(file.len()).is_ok();
+    if fits {
+        issues.push(issue(kind, file));
+    }
+    fits
+}
+
+/// Junta os nomes que um refmap ensina (a última tradução vale), enquanto o jar puder guardar.
+fn keep_names(
+    names: &mut BTreeMap<String, String>,
+    learned: Vec<(String, String)>,
+    jar: &mut TextBudget,
+) {
+    for (runtime, named) in learned {
+        match names.entry(runtime) {
+            Entry::Vacant(entry) => {
+                if jar.keep(entry.key().len() + named.len()).is_ok() {
+                    entry.insert(named);
+                }
+            }
+            Entry::Occupied(mut entry) => {
+                if jar.grown(entry.get(), &named).is_ok() {
+                    entry.insert(named);
+                }
+            }
+        }
+    }
 }
 
 fn issue(kind: IssueKind, file: &str) -> ScanIssue {

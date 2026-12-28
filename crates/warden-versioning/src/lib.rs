@@ -60,10 +60,13 @@ pub use moment::Moment;
 pub use repo::{
     CREATED_MESSAGE, IMPORTED_MESSAGE, Identity, InitialPoint, LOCAL_EMAIL, MAIN_BRANCH, PackRepo,
 };
-pub use restore::{RestoreReport, RestoreTarget};
+pub use restore::{
+    RestoreReport, RestoreTarget, finish_interrupted_case_renames, interrupted_case_renames,
+    name_before_case_rename,
+};
 pub use safety::{SAFETY_REF_PREFIX, SafetyPoint, SafetyReason};
 pub use suggest::{Bump, ChangeFacts, SuggestReason, VersionSuggestion, bump, suggest_version};
 pub use versions::{
     FINAL_REF_PREFIX, PUBLISH_TAG_PREFIX, SaveVersion, SavedVersion, parse_version, tag_name,
 };
-pub use worktree::{FileChange, FileChangeKind};
+pub use worktree::{FileChange, FileChangeKind, unlisted_game_data};

@@ -39,7 +39,9 @@ pub use validate::{
     validate_mrpack,
 };
 
-use crate::native::{ExportSource, Staged, check_destination, err, prepare_stage, read_source};
+use crate::native::{
+    ExportSource, Staged, check_destination, err, off_async_threads, prepare_stage, read_source,
+};
 use crate::{Error, ExportErrorCode, Result};
 
 /// Tamanho máximo do texto da versão digitada.
@@ -329,40 +331,43 @@ pub async fn finish_format(
     .map_err(|error| map_packwiz(&error))?;
     is_cancelled(cancel)?;
 
-    let allowed_overrides = plan::allowed_overrides(&plan, &embeds);
-    let allowed_jars: BTreeSet<String> = allowed_overrides
-        .iter()
-        .filter(|path| path.to_ascii_lowercase().ends_with(".jar"))
-        .cloned()
-        .collect();
-    let validation = match format {
-        LauncherFormat::Mrpack => validate_mrpack(
+    let (validation, bytes) = off_async_threads(|| -> Result<_> {
+        let allowed_overrides = plan::allowed_overrides(&plan, &embeds);
+        let allowed_jars: BTreeSet<String> = allowed_overrides
+            .iter()
+            .filter(|path| path.to_ascii_lowercase().ends_with(".jar"))
+            .cloned()
+            .collect();
+        let validation = match format {
+            LauncherFormat::Mrpack => validate_mrpack(
+                &output,
+                &MrpackRules {
+                    strict: true,
+                    allowed_overrides: Some(allowed_overrides.clone()),
+                    allowed_jars: Some(allowed_jars),
+                },
+            )?,
+            LauncherFormat::Curseforge => validate_curseforge(
+                &output,
+                &CurseforgeRules {
+                    allowed_overrides: Some(allowed_overrides.clone()),
+                    allowed_jars: Some(allowed_jars),
+                },
+            )?,
+        };
+        let expected_references = match format {
+            LauncherFormat::Mrpack => plan.analysis.references + swap_set.len(),
+            LauncherFormat::Curseforge => plan.analysis.references,
+        };
+        check_complete(
             &output,
-            &MrpackRules {
-                strict: true,
-                allowed_overrides: Some(allowed_overrides.clone()),
-                allowed_jars: Some(allowed_jars),
-            },
-        )?,
-        LauncherFormat::Curseforge => validate_curseforge(
-            &output,
-            &CurseforgeRules {
-                allowed_overrides: Some(allowed_overrides.clone()),
-                allowed_jars: Some(allowed_jars),
-            },
-        )?,
-    };
-    let expected_references = match format {
-        LauncherFormat::Mrpack => plan.analysis.references + swap_set.len(),
-        LauncherFormat::Curseforge => plan.analysis.references,
-    };
-    check_complete(
-        &output,
-        &validation,
-        expected_references,
-        allowed_overrides.len(),
-    )?;
-    let bytes = copy_new(&output, &destination)?;
+            &validation,
+            expected_references,
+            allowed_overrides.len(),
+        )?;
+        let bytes = copy_new(&output, &destination)?;
+        Ok((validation, bytes))
+    })?;
     Ok(FormatExportResult {
         path: destination,
         bytes,

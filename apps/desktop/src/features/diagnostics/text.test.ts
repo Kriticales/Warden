@@ -140,4 +140,17 @@ describe('frases dos achados', () => {
     );
     expect(findingText(unconfirmed)).toContain('MezzConfig pode ser um deles');
   });
+
+  it('o mod recomendado que falta é dito pelo nome, ou pelo id', () => {
+    const entry = makeEntry(
+      { rule: 'W_CONFLICTS', severity: 'warning', params: { recommended_mod: 'modmenu' } },
+      [{ path: 'mods/sodium.pw.toml', name: 'Sodium' }],
+    );
+    expect(findingTitle(entry)).toBe('Sodium recomenda modmenu, que não está no pack');
+    expect(findingText(entry)).toBe(
+      'O jogo abre sem ele, mas o autor recomenda usar os dois juntos.',
+    );
+    entry.labels = { modmenu: 'Mod Menu' };
+    expect(findingTitle(entry)).toBe('Sodium recomenda Mod Menu, que não está no pack');
+  });
 });

@@ -84,6 +84,9 @@ prost = { version = "0.14.4", default-features = false, features = ["std", "deri
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.42.0"
 regex = "1.13.1"
+# O motor da `regex`, só em teste: conferir que uma expressão continua com pré-filtro
+# (ADR-0348).
+regex-automata = { version = "0.4.18", default-features = false, features = ["meta", "perf", "std", "syntax", "unicode"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustix = "1.1.6"

@@ -519,3 +519,32 @@ fn fabric_api_original_num_pack_fabric_atende() {
         assert!(findings.is_empty(), "{findings:?}");
     }
 }
+
+/// Um mod do próprio loader que pede a `fabric_api` num pack com o Connector: a original o
+/// Connector não carrega, então a correção também é a Forgified. Sem o Connector, fica o id.
+#[test]
+fn mod_do_loader_que_pede_a_fabric_api_com_o_connector_aponta_para_a_forgified() {
+    for (pack, connector, _) in packs() {
+        let mut user = item("meumod", pack.loader);
+        user.jar.as_mut().unwrap().mods[0].dependencies.push(
+            serde_json::from_value(json!({
+                "id": "fabric_api",
+                "kind": "required",
+                "range": {"dialect": "maven", "spec": "[0,)"},
+            }))
+            .unwrap(),
+        );
+        let missing = found(pack.clone(), vec![user.clone(), connector], "E_MISSING_DEP");
+        assert!(
+            missing[0].fixes().iter().all(adds_forgified()),
+            "{missing:?}"
+        );
+
+        let missing = found(pack, vec![user], "E_MISSING_DEP");
+        assert!(
+            matches!(missing[0].fixes(), [crate::SuggestedFix::AddDependency { mod_id, .. }]
+                if mod_id == "fabric_api"),
+            "{missing:?}"
+        );
+    }
+}
