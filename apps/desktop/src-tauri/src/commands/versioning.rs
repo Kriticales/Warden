@@ -1742,7 +1742,7 @@ mod tests {
         let Some(f) = with_distributed_world().await else {
             return;
         };
-        let outside = f._dir.path().join("Exemplo guardado");
+        let outside = f.root.parent().unwrap().join("Exemplo guardado");
         fs::rename(f.root.join("saves/Exemplo"), &outside).unwrap();
         f.write_config("config/a.toml", "a = 1\n").await;
         assert!(worlds_in_index(&f).is_empty(), "{:?}", worlds_in_index(&f));

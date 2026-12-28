@@ -316,7 +316,7 @@ impl PackRepo {
     pub(crate) fn game_data(&self) -> Result<GameData> {
         let ignore_case = self.ignore_case()?;
         let mut listed = listed_in_index(&self.root);
-        listed.extend(self.index_in_head()?.from_root());
+        listed.extend(self.index_in_head()?.paths_from_root());
         Ok(GameData {
             ignore_case,
             history: self.game_data_in_head(ignore_case)?,
@@ -723,7 +723,7 @@ impl Listing {
     }
 
     /// Os caminhos relativos à raiz do pack.
-    fn from_root(&self) -> impl Iterator<Item = String> {
+    fn paths_from_root(&self) -> impl Iterator<Item = String> {
         self.files
             .iter()
             .map(|file| format!("{}{file}", self.folder))
@@ -739,7 +739,7 @@ fn listed_in_index(root: &Path) -> Vec<String> {
             source,
         })
     })
-    .from_root()
+    .paths_from_root()
     .collect()
 }
 
