@@ -37,7 +37,7 @@ Há três jeitos de achar um arquivo num zip, e todos os carregadores que o Ward
 | Parte | O que faz | Por que não a biblioteca |
 |---|---|---|
 | diretório do zip | acha o fim e o diretório como cada leitor acima, e lê todos os que algum deles usaria: o diretório é o que vem logo antes do fim, e todos os registros dele contam, até os de nome repetido | a `zip` usa a posição e a contagem declaradas |
-| descompactação | `flate2` direto, sem conferir CRC, tamanho declarado nem marca de cifrado; o que saiu antes de um defeito também é lido | a `zip` permite ignorar o CRC, mas não o tamanho declarado |
+| descompactação | decodificador do deflate próprio, sem conferir CRC, tamanho declarado nem marca de cifrado; o que saiu antes de um defeito também é lido | a `zip` permite ignorar o CRC, mas não o tamanho declarado, e nenhuma biblioteca diz **quantos blocos** passaram (abaixo) |
 | instruções | tamanho de cada instrução e as poucas que a lista usa; só o atributo `Code` dos métodos, e até 65.535 bytes, como na JVM | o `cafebabe` desce por recursão, guarda uma estrutura por instrução e recusa a classe por qualquer atributo inválido |
 
 A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no raio-x de mixins, que precisa das anotações.
@@ -48,7 +48,7 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 
 **O conteúdo decide o que um arquivo é.** O começo de todos é olhado, inclusive o de imagens e JSON. O nome vale só quando o conteúdo não diz nada.
 
-**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
+**Tudo sai de um orçamento por jar**, com o resultado aproveitado ou não: 512 MB descompactados, 50 mil classes e jars, e 2 GB de trabalho (mais ou menos um por byte olhado, por etapa). O cancelamento é conferido a cada 1 MB de trabalho. Cada bloco comprimido conta 1.024 além dos bytes, porque montar as tabelas dele custa isso: um bloco vazio tem 12 bytes, e com o custo só em bytes um jar de 1,1 MB ocupava o app por 199 s. Contando os blocos, o mesmo jar para no teto. É por isso que o decodificador é próprio: o `flate2` não os informa, e cobrar mais por byte comprimido deixaria incompleta a leitura dos mods grandes, de mais de 100 MB. Ele é testado contra a zlib, a que o Java usa, com entradas certas e estragadas. O limite é em trabalho, e não em segundos, para o mesmo jar dar o mesmo resultado em qualquer computador: o relatório fica em cache pelo hash. Não há tamanho máximo de classe.
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 

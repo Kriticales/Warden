@@ -46,6 +46,7 @@ mod bytecode;
 pub mod cache;
 mod error;
 mod hidden;
+mod huffman;
 mod inflate;
 mod model;
 pub mod pack;
