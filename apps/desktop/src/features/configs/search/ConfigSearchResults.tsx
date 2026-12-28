@@ -182,7 +182,7 @@ export function ConfigSearchResults({
   const [modId, setModId] = useState<string | null>(null);
   const search = useConfigSearch(packId, origin, settled, modId, settledText !== null, onlyChanged);
   const response = search.data;
-  const found = response?.cancelled ? null : (response?.results ?? null);
+  const found = response?.results ?? null;
   const results = found && onlyPaths ? inPaths(found, onlyPaths) : found;
   // Nada nos arquivos que couberam, mas a busca achou outros: não dá para dizer que não há.
   const cutBeforeFilter = onlyPaths !== null && results?.truncated === true;

@@ -24,10 +24,10 @@ import { makeAppError, makeOperation, nextPackId } from '../../../test/factories
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
 import { makeSettings } from '../../settings/testing';
-import { useServerPackResults } from './store';
+import { useExportResults } from '../results';
 
 afterEach(() => {
-  useServerPackResults.setState({ results: {}, visible: null });
+  useExportResults.setState({ results: {}, visible: null });
 });
 
 const PREVIEW: ExportPreview = {
@@ -603,7 +603,7 @@ describe('Pacote para servidor (T19)', () => {
         pending.resolve(generated());
       });
       await waitFor(() => {
-        expect(Object.keys(useServerPackResults.getState().results)).toHaveLength(1);
+        expect(Object.keys(useExportResults.getState().results)).toHaveLength(1);
       });
       // Pacote testado e sem defeito: basta o "Concluída" de Tarefas.
       expect(useToastStore.getState().toasts).toEqual([]);
@@ -623,9 +623,9 @@ describe('Pacote para servidor (T19)', () => {
     });
 
     it('o resultado de um pack não aparece em outro', async () => {
-      useServerPackResults.getState().keep(nextPackId(), crashed());
+      useExportResults.getState().keep(nextPackId(), 'server', crashed());
       const { packId } = await openServerPack();
-      expect(useServerPackResults.getState().results[packId]).toBeUndefined();
+      expect(useExportResults.getState().results[packId]).toBeUndefined();
       expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
