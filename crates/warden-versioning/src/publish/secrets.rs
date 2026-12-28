@@ -68,9 +68,18 @@ static SHAPES: LazyLock<Regex> = LazyLock::new(|| {
         r"|AIza[0-9A-Za-z_\-]{20,}",
         r"|sk-[A-Za-z0-9_\-]{20,}",
         r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
-        // Webhook do Discord: quem tem o link posta no canal. `\\?/`: há JSON com a barra escapada.
-        r"|(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
         r"))",
+    ))
+});
+
+/// Webhook do Discord: quem tem o link posta no canal. `\\?/`: há JSON com a barra escapada.
+///
+/// Fica fora de [`SHAPES`]: junta com as outras formas, a `regex` perde o pré-filtro e a
+/// conferência dos arquivos fica dezenas de vezes mais lenta (ADR-0348).
+static WEBHOOK: LazyLock<Regex> = LazyLock::new(|| {
+    fixed(concat!(
+        r"(?:\b|_)(?i:discord(?:app)?\.com)\\?/api\\?/(?:v\d+\\?/)?webhooks\\?/",
+        r"\d{15,}\\?/[A-Za-z0-9_\-]{20,}",
     ))
 });
 
@@ -106,8 +115,10 @@ fn searchable(stored: &[SecretString]) -> Vec<&str> {
 
 /// Entrega a `add` a posição de tudo o que tem cara de segredo em `text`.
 fn scan_text(text: &str, stored: &[&str], mut add: impl FnMut(usize)) {
-    for hit in SHAPES.find_iter(text) {
-        add(hit.start());
+    for shape in [&SHAPES, &WEBHOOK] {
+        for hit in shape.find_iter(text) {
+            add(hit.start());
+        }
     }
     for captures in KEY_VALUES.captures_iter(text) {
         if let Some(value) = captures.name("value")
@@ -302,6 +313,20 @@ mod tests {
     fn webhook(host: &str, api: &str) -> String {
         let token = "aB3_-".repeat(13);
         format!("https://{host}/{api}/webhooks/123456789012345678/{token}")
+    }
+
+    /// Sem pré-filtro a `regex` passa o autômato inteiro por cada byte, e a conferência dos
+    /// arquivos fica dezenas de vezes mais lenta. Não depende do relógio da máquina (ADR-0348).
+    #[test]
+    fn as_formas_de_chave_continuam_com_pre_filtro() {
+        for shape in [&SHAPES, &WEBHOOK] {
+            let engine = regex_automata::meta::Regex::new(shape.as_str()).unwrap();
+            assert!(
+                engine.is_accelerated(),
+                "sem pré-filtro: {}",
+                shape.as_str()
+            );
+        }
     }
 
     #[test]
