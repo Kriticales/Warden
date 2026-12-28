@@ -1,6 +1,6 @@
 # ADR-0042 — Manutenção dos mods e substitutos
 
-- **Status:** aceita · **Data:** 2026-10-02 · **Origem:** decisão do dono (tarefa D5, decisão D28)
+- **Status:** aceita; **substituída em parte pela [ADR-0306](0306-isavailable-nao-e-remocao-do-projeto.md)** (o `isAvailable` do projeto da CurseForge deixa de ser sinal de remoção) · **Data:** 2026-10-02 · **Origem:** decisão do dono (tarefa D5, decisão D28)
 
 ## Contexto
 

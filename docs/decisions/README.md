@@ -45,7 +45,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0039](0039-warden-1-1-profissional.md) | Warden 1.1 "Profissional": versão nova e ganchos na v1 (hoje a 1.2: ADR-0071) | dono + técnica |
 | [0040](0040-seguranca-dos-mods.md) | Checagem de segurança dos mods | dono + técnica |
 | [0041](0041-lista-de-sinais-embutida.md) | Lista de sinais embutida e atualizada com o app | técnica |
-| [0042](0042-manutencao-e-substitutos.md) | Manutenção dos mods e substitutos | dono |
+| [0042](0042-manutencao-e-substitutos.md) | Manutenção dos mods e substitutos (remoção na CurseForge: ver 0306) | dono |
 | [0043](0043-travamento-de-jogador.md) | Analisar o travamento de um jogador | dono |
 | [0044](0044-notas-e-grupos.md) | Notas e grupos em `.warden/mods.toml` | técnica |
 | [0045](0045-funcoes-1-1-na-estrutura.md) | Funções da 1.1 encaixadas na estrutura aprovada (hoje a 1.2: ADR-0071) | dono |

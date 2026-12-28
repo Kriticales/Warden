@@ -1,6 +1,6 @@
 # ADR-0306: `isAvailable` falso não quer dizer que o projeto da CurseForge foi removido
 
-- **Status:** aceita · **Data:** 2026-12-27 · **Origem:** decisão técnica (revisão da tarefa W-04); muda, na [0042](0042-manutencao-e-substitutos.md), o sinal de remoção do projeto
+- **Status:** aceita · **Data:** 2026-12-27 · **Origem:** revisão da tarefa W-04; muda parte de uma decisão do dono (o sinal de remoção do projeto na [0042](0042-manutencao-e-substitutos.md)), e ele será avisado
 
 ## Contexto
 
