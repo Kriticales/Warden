@@ -185,7 +185,7 @@ pub(crate) struct PublishPlan {
 pub(crate) struct PublishRunRequest {
     /// Versão final.
     pub(crate) version: String,
-    /// "Recado para os jogadores" (opcional), no topo das notas.
+    /// "Notas para os jogadores" (opcional), no topo das notas.
     pub(crate) player_notes: String,
     /// "Substituir o GitHub pelo que está aqui", para o commit que a pessoa viu.
     pub(crate) replace_remote: Option<ReplaceRemote>,

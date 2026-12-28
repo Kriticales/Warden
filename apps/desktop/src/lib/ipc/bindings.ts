@@ -8106,7 +8106,7 @@ export type PublishPlan = {
 export type PublishRunRequest = {
 	/**  Versão final. */
 	version: string,
-	/**  "Recado para os jogadores" (opcional), no topo das notas. */
+	/**  "Notas para os jogadores" (opcional), no topo das notas. */
 	playerNotes: string,
 	/**  "Substituir o GitHub pelo que está aqui", para o commit que a pessoa viu. */
 	replaceRemote: ReplaceRemote | null,
