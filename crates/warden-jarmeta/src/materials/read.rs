@@ -59,12 +59,14 @@ pub fn read_materials(
         room: Room {
             bytes: MAX_TOTAL_BYTES,
             values: MAX_VALUES,
+            partial: false,
         },
         mods: BTreeMap::new(),
         assets: BTreeSet::new(),
         out: JarMaterials {
             format: MATERIALS_FORMAT,
             sha256,
+            partial: false,
             mods: Vec::new(),
             assets: Vec::new(),
             tags: Vec::new(),
@@ -77,8 +79,10 @@ pub fn read_materials(
         mut out,
         mods,
         assets,
+        room,
         ..
     } = walk;
+    out.partial = room.partial;
     out.mods = mods
         .into_iter()
         .map(|(id, version)| DeclaredMod { id, version })
@@ -135,6 +139,7 @@ impl Walk<'_> {
                 continue;
             };
             self.nested_budget = self.nested_budget.saturating_sub(len(&entry.bytes));
+            self.room.partial |= entry.cut;
             if !entry.whole {
                 continue;
             }
@@ -156,6 +161,8 @@ struct Room {
     bytes: u64,
     /// Textos a guardar ou percorrer ([`MAX_VALUES`]).
     values: usize,
+    /// Algo já ficou de fora por não caber.
+    partial: bool,
 }
 
 impl Room {
@@ -163,11 +170,13 @@ impl Room {
     fn take(&mut self, bytes: usize) -> bool {
         let left = self.values.checked_sub(1 + bytes / VALUE_BYTES);
         self.values = left.unwrap_or(0);
+        self.partial |= left.is_none();
         left.is_some()
     }
 
-    /// Ainda cabe algum texto?
-    fn left(&self) -> bool {
+    /// Ainda cabe algum texto? Só para perguntar quando há mais a ler.
+    fn left(&mut self) -> bool {
+        self.partial |= self.values == 0;
         self.values > 0
     }
 }
@@ -186,6 +195,7 @@ impl<R: Read + Seek> JarFiles<'_, R> {
     fn text(&mut self, name: &str, max: u64) -> Option<String> {
         let entry = read_entry(self.zip, name, max.min(self.room.bytes))?;
         self.room.bytes = self.room.bytes.saturating_sub(len(&entry.bytes));
+        self.room.partial |= entry.cut;
         entry.whole.then(|| text::decode(&entry.bytes).text)
     }
 
@@ -196,7 +206,7 @@ impl<R: Read + Seek> JarFiles<'_, R> {
     }
 
     /// Ainda cabe algum texto?
-    pub(super) fn has_room(&self) -> bool {
+    pub(super) fn has_room(&mut self) -> bool {
         self.room.left()
     }
 
@@ -244,6 +254,8 @@ struct EntryBytes {
     bytes: Vec<u8>,
     /// `false` se passa do limite ou está corrompida: os bytes são só o começo.
     whole: bool,
+    /// Passa do limite.
+    cut: bool,
 }
 
 /// Uma entrada, até pouco mais de `max` bytes (contados depois de descompactar).
@@ -252,8 +264,9 @@ fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> 
     let file = zip.by_index(index).ok()?;
     let mut bytes = Vec::new();
     let read = file.take(max.saturating_add(1)).read_to_end(&mut bytes);
-    let whole = read.is_ok() && len(&bytes) <= max;
-    Some(EntryBytes { bytes, whole })
+    let cut = len(&bytes) > max;
+    let whole = read.is_ok() && !cut;
+    Some(EntryBytes { bytes, whole, cut })
 }
 
 /// Um ID completo e válido (`tin_ore` → `minecraft:tin_ore`), em minúsculas.
@@ -521,6 +534,7 @@ mod tests {
         let mut room = Room {
             bytes: 10_000,
             values: 1,
+            partial: false,
         };
         let mut jar = JarFiles {
             names: BTreeSet::new(),

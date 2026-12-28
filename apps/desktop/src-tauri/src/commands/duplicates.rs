@@ -251,6 +251,9 @@ fn analyze_jars(
     for failure in &read.failures {
         tracing::info!(item = %failure.item, error = %failure.error, "jar fora dos itens repetidos");
     }
+    for (item, _) in read.jars.iter().filter(|(_, found)| found.partial) {
+        tracing::warn!(%item, "jar grande demais: itens repetidos lidos só em parte");
+    }
     let materials: HashMap<&str, &JarMaterials> = read
         .jars
         .iter()

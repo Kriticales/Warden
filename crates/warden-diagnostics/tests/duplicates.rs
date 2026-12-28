@@ -484,6 +484,7 @@ fn empty(namespace: &str) -> JarMaterials {
     JarMaterials {
         format: MATERIALS_FORMAT,
         sha256: String::new(),
+        partial: false,
         mods: vec![DeclaredMod {
             id: namespace.to_owned(),
             version: None,

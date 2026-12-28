@@ -41,7 +41,7 @@ pub use pack::{MaterialsStats, PackMaterials, read_pack_materials};
 pub use read::read_materials;
 
 /// Versão do formato serializado de [`JarMaterials`]. Um cache de outra versão é refeito.
-pub const MATERIALS_FORMAT: u32 = 2;
+pub const MATERIALS_FORMAT: u32 = 3;
 
 /// O que um jar (com os embutidos) declara sobre materiais. Só depende dos bytes do arquivo.
 ///
@@ -54,6 +54,10 @@ pub struct JarMaterials {
     pub format: u32,
     /// SHA-256 do arquivo do jar, em hexadecimal minúsculo.
     pub sha256: String,
+    /// Um dos tetos da leitura cortou: há mais no jar do que está aqui. Nenhum mod conhecido chega
+    /// perto deles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     /// Mods declarados pelo jar e pelos embutidos, por ID.
     pub mods: Vec<DeclaredMod>,
     /// Pastas de `assets/` com modelos de item, estados de bloco ou idioma, em minúsculas e em

@@ -123,6 +123,8 @@ fn arquivos_estragados_ficam_de_fora_sem_derrubar_a_leitura() {
             .file("assets/a/world/ores.json", r#"{"populate": [1]}"#),
     );
     assert_eq!(tags(&found), [("c:gold_ingots", "a:gold".to_owned())]);
+    // A tag do ferro passa do teto de um arquivo.
+    assert!(found.partial);
     assert_eq!(found.names, []);
     assert_eq!(found.ores, []);
 }
@@ -378,7 +380,29 @@ fn a_segunda_leitura_do_pack_vem_do_cache() {
     let third = read_pack_materials(&jars, Some(&cache), &Limits::default(), &|_| {});
     assert_eq!((third.stats.cache_hits, third.stats.jars_read), (1, 1));
     assert_eq!(third.jars, first.jars);
+    assert!(third.jars.iter().all(|(_, found)| !found.partial));
     assert_eq!(cache.path_for("../fora"), None);
+}
+
+/// A leitura que um teto cortou sai marcada, também quando vem do cache.
+#[test]
+fn leitura_cortada_sai_marcada_e_o_cache_guarda_a_marca() {
+    let ids: Vec<String> = (0..20_000).map(|n| format!(r#""a:i{n}""#)).collect();
+    let mut jar = JarBuilder::new().file("data/a/tags/items/all.json", tag(&ids.join(",")));
+    for n in 0..6 {
+        let name = format!("data/c/tags/items/m{n}_ingots.json");
+        jar = jar.file(&name, tag(r##""#a:all""##));
+    }
+    let dir = tempfile::tempdir().expect("pasta");
+    let path = dir.path().join("a.jar");
+    std::fs::write(&path, jar.build()).expect("grava");
+    let jars = [PackJar::new("mods/a", path)];
+    let cache = MaterialsCache::new(JarIndexCache::new(dir.path().join("cache")));
+    for hits in [0, 1] {
+        let read = read_pack_materials(&jars, Some(&cache), &Limits::default(), &|_| {});
+        assert_eq!(read.stats.cache_hits, hits);
+        assert!(read.jars[0].1.partial, "{hits}");
+    }
 }
 
 /// Muitas tags minúsculas que citam uma grande, e muitos `biome_modifier` que citam uma tag com
@@ -399,6 +423,7 @@ fn um_jar_pequeno_nao_vira_milhoes_de_itens() {
     let found = read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar");
     let items: usize = found.tags.iter().map(|tag| tag.items.len()).sum();
     assert!((1..=100_000).contains(&items), "{items} itens guardados");
+    assert!(found.partial);
 
     let mut ores = JarBuilder::new().file(
         "data/a/tags/worldgen/placed_feature/all.json",
