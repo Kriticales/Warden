@@ -86,7 +86,9 @@ describe('Travamentos em Problemas (T14)', () => {
     // O "Último travamento" da D-03 saiu.
     expect(screen.queryByRole('region', { name: 'Último travamento' })).toBeNull();
     expect(
-      within(block).getByText(/Travamentos com a mesma causa ficam numa linha só.*500 MB\.$/),
+      within(block).getByText(
+        /^Travamentos dos seus testes, agrupados pela causa\. Travamentos com a mesma causa ficam numa linha só.*500 MB\.$/,
+      ),
     ).toBeDefined();
     expect(await axePage(document.body)).toHaveNoViolations();
   });

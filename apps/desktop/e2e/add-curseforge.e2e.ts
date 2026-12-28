@@ -392,5 +392,15 @@ describe('Adicionar pela CurseForge (P1-10)', () => {
     await $('h1=Mods').waitForDisplayed();
     await $('tr.modrow*=Sodium').waitForDisplayed({ timeout: 30_000 });
     await $('tr.modrow*=Biblioteca da CurseForge').waitForDisplayed({ timeout: 30_000 });
+    // A imagem do mod chega depois da lista, pelo warden-img://, e carrega de verdade (T06).
+    const image = () => $('tr.modrow*=Mod Só da CurseForge').$('img.tile__image');
+    await image().waitForExist({ timeout: 30_000 });
+    expect(await image().getAttribute('src')).toContain('warden-img');
+    // A imagem só é pedida com a linha à vista (`loading="lazy"`), e ela pode nascer abaixo da dobra.
+    await image().scrollIntoView({ block: 'center' });
+    await browser.waitUntil(async () => Number(await image().getProperty('naturalWidth')) > 0, {
+      timeout: 15_000,
+      timeoutMsg: 'a imagem do mod da CurseForge não carregou na lista',
+    });
   });
 });

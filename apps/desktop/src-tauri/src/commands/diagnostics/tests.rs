@@ -276,6 +276,34 @@ async fn mezz_curseforge(state: &mut AppState) -> MockServer {
     curseforge
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verificacoes_reutilizam_os_dois_lotes_da_curseforge() {
+    let Some((dir, mut state, cli)) = setup() else {
+        return;
+    };
+    let _modrinth = mezz_modrinth(&mut state).await;
+    let server = mezz_curseforge(&mut state).await;
+    let mezz = curseforge_metafile("MezzConfig", 920_002, 9_200_020, MEZZ_SHA1);
+    let (pack, _) = fabric_pack(
+        &state,
+        dir.path(),
+        &cli,
+        &[("mods/mezzconfig.pw.toml", mezz.as_bytes())],
+    )
+    .await;
+    for _ in 0..2 {
+        check(&state, pack, CheckPass::Quick, None).await.unwrap();
+    }
+    let requests = server.received_requests().await.unwrap();
+    for route in ["/v1/mods/files", "/v1/mods"] {
+        let count = requests
+            .iter()
+            .filter(|request| request.method == "POST" && request.url.path() == route)
+            .count();
+        assert_eq!(count, 1, "{route}");
+    }
+}
+
 /// P4 de ponta a ponta, na passagem rápida: o JEI do Modrinth pede o `mrMezz001`, que está no
 /// pack pela CurseForge (o Modrinth acha o arquivo pelo SHA-1): nenhuma dependência faltando.
 /// E o JEI que também veio pela CurseForge é acusado como duplicado pelo slug, que a CurseForge

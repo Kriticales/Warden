@@ -102,7 +102,7 @@ export function CrashesBlock({ packId }: ProblemsBlockProps) {
           )}
           <div className="panel__foot">
             <span className="t-xs t-3">
-              {t('subtitulo')}. {t('rodape', { limite })}
+              {t('resumo')} {t('rodape', { limite })}
             </span>
           </div>
         </>

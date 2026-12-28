@@ -56,6 +56,7 @@ import { cn } from '../../../lib/cn';
 import { formatBytes, formatTime } from '../../../lib/format';
 import { toAppError } from '../../../lib/ipc/errors';
 import { log } from '../../../lib/log';
+import { reducedMotion } from '../../../lib/scroll-within';
 import { aiErrorMessage } from '../../settings/ai/providers';
 import { KEYS_PAGE } from '../../settings/pages';
 import { proposalSlots } from './answer-slots';
@@ -91,11 +92,6 @@ export function answerDomId(conversationId: string, turn: number): string {
 export function initialDomId(conversationId: string): string {
   return `att-${conversationId}`;
 }
-
-const reducedMotion = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Rola até o elemento (o jsdom dos testes não tem `scrollIntoView`). */
 export function scrollTo(element: HTMLElement, block: ScrollLogicalPosition): void {

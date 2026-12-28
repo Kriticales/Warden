@@ -7,10 +7,12 @@
  * existe sem pack, os dados sempre atuais pelos eventos e apagar. Os critérios estão no nome de
  * cada teste.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { App, createQueryClient } from '../../../app/App';
 import type {
   AiConversationSummary,
   AiConversationView,
@@ -124,11 +126,9 @@ async function openPage() {
 
 async function openConversation() {
   renderApp(`/analisar-log/${CONVERSATION_ID}`);
-  return screen.findByRole(
-    'heading',
-    { level: 2, name: 'O jogo travou num NoSuchMethodError.' },
-    { timeout: 10_000 },
-  );
+  // O título aparece já durante a leitura: a conversa está lida quando o botão Detalhes chega.
+  await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
+  return screen.getByRole('heading', { level: 2, name: 'O jogo travou num NoSuchMethodError.' });
 }
 
 /** Escolhe o sintoma e cola o link: o botão Começar conversa fica pronto. */
@@ -316,6 +316,61 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('a conversa ainda não lida recebe o foco sem retomá-lo se a pessoa for para a busca', async () => {
+    const loading = deferred<AiConversationView>();
+    setup({ ai_standalone_get: () => loading.promise });
+    const user = userEvent.setup();
+    await openPage();
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(await within(list).findByRole('link', { name: /NoSuchMethodError/ }));
+    await screen.findByText('Lendo a conversa…');
+    const title = screen.getByRole('heading', { level: 2, name: /NoSuchMethodError/ });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(title);
+    });
+
+    const search = within(list).getByRole('searchbox');
+    await user.click(search);
+    loading.resolve(linkView());
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('Nova conversa fecha Detalhes antes de voltar a uma conversa sem pack', async () => {
+    setup();
+    const user = userEvent.setup();
+    await openConversation();
+    await user.click(screen.getByRole('button', { name: /^Detalhes/ }));
+    expect(screen.getByRole('complementary', { name: 'Detalhes' })).toBeDefined();
+
+    await user.click(screen.getByRole('button', { name: 'Nova conversa' }));
+    await screen.findByRole('heading', { level: 2, name: 'Nova análise' });
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(within(list).getByRole('link', { name: /NoSuchMethodError/ }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+  });
+
+  it('voltando pelo histórico para a nova análise, Detalhes não reabre sozinha', async () => {
+    setup();
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: ['/analisar-log'] });
+    render(<App history={history} queryClient={createQueryClient()} />);
+    await screen.findByRole('heading', { level: 2, name: 'Nova análise' }, { timeout: 10_000 });
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(await within(list).findByRole('link', { name: /NoSuchMethodError/ }));
+    await user.click(await screen.findByRole('button', { name: /^Detalhes/ }));
+    expect(screen.getByRole('complementary', { name: 'Detalhes' })).toBeDefined();
+
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Nova análise' });
+    await user.click(within(list).getByRole('link', { name: /NoSuchMethodError/ }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+  });
+
   it('Detalhes sem pack: só o log e o GitHub no que o Sculk pode ler; o total do que foi enviado; axe', async () => {
     setup();
     await openConversation();
@@ -493,11 +548,7 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
       'anthropic',
     );
     const { unmount } = renderApp(`/analisar-log/${CONVERSATION_ID}`);
-    await screen.findByRole(
-      'heading',
-      { level: 2, name: 'O jogo travou num NoSuchMethodError.' },
-      { timeout: 10_000 },
-    );
+    await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
     const user = userEvent.setup();
     const group = screen.getByRole('radiogroup', { name: 'Como o Sculk procura' });
     await user.click(within(group).getByRole('radio', { name: 'Procurar rápido' }));
@@ -517,11 +568,7 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
 
     const gemini = setup();
     renderApp(`/analisar-log/${CONVERSATION_ID}`);
-    await screen.findByRole(
-      'heading',
-      { level: 2, name: 'O jogo travou num NoSuchMethodError.' },
-      { timeout: 10_000 },
-    );
+    await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
     expect(screen.queryByRole('radiogroup', { name: 'Como o Sculk procura' })).toBeNull();
     await user.type(screen.getByRole('textbox', { name: 'Pergunte mais ao Sculk' }), 'e agora?');
     await user.click(screen.getByRole('button', { name: 'Enviar' }));

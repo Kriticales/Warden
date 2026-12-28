@@ -1,5 +1,5 @@
 /** Se a pessoa pediu "reduzir movimento" no sistema. */
-const reducedMotion = (): boolean =>
+export const reducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
