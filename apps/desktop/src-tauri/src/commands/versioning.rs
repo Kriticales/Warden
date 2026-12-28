@@ -1799,6 +1799,36 @@ mod tests {
         assert!(original.join("level.dat").is_file());
     }
 
+    /// pa-30: as duas linhas que liberam um mundo novo, nos dois arquivos de regras (ADR-0335).
+    #[tokio::test]
+    async fn mundo_liberado_com_exclamacao_vai_para_o_indice_e_para_a_versao() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        for (name, template) in [
+            (".gitignore", warden_packwiz::hygiene::gitignore_template()),
+            (
+                ".packwizignore",
+                warden_packwiz::hygiene::packwizignore_template(),
+            ),
+        ] {
+            let rules = template.replace("\n/saves/\n", "\n/saves/*\n!/saves/Exemplo\n");
+            put(&f, name, &rules);
+        }
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        put(&f, "saves/Teste/level.dat", "teste");
+
+        f.write_config("config/a.toml", "a = 1\n").await;
+        assert_eq!(worlds_in_index(&f), ["saves/Exemplo/level.dat"]);
+        save_through_app(&f, "1.0.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.0.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
     /// pb-64: o atalho que evita repetir as tentativas vale para quem só mostra. O que o Salvar
     /// versão grava no `CHANGELOG.md` e na etiqueta fica para sempre: ele sempre tenta a rede.
     #[tokio::test]

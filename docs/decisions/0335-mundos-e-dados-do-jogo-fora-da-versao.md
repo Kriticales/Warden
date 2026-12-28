@@ -29,7 +29,8 @@ A caixa dos nomes segue o `core.ignorecase` do repositório, como o `.gitignore`
 
 ## Consequências
 
-- Para distribuir um mundo novo é preciso liberá-lo com `!` no `.gitignore` (e não excluí-lo no `.packwizignore`); apagar as regras dos dois arquivos já não basta. O git não reinclui o que está numa pasta excluída inteira, então `/saves/` tem de virar `/saves/*`, seguido de `!/saves/Exemplo/`.
+- Para distribuir um mundo novo é preciso liberá-lo com `!` no `.gitignore` (e não excluí-lo no `.packwizignore`); apagar as regras dos dois arquivos já não basta. Nem o git nem o packwiz reincluem o que está numa pasta excluída inteira, então, nos dois arquivos, `/saves/` tem de virar `/saves/*`, seguido de `!/saves/Exemplo`, **sem barra no fim**: com a barra (`!/saves/Exemplo/`), o git reinclui o mundo, mas o `.packwizignore` não.
+- Mesmo liberado, o mundo continua sendo apontado pela verificação de higiene, e por isso o **Publicar** recusa uma versão com `saves/` no índice (como antes desta regra).
 - Depois de uma versão salva sem o mundo, ele conta como novo se voltar: é preciso liberá-lo com `!`. O mundo renomeado, ou trocado por outro com outro nome, também conta como novo (nas alterações só aparece a saída do antigo); com o nome de volta antes de salvar, ele continua do pack.
 - Num repositório ainda sem commits vale só o índice de agora. O Warden cria o primeiro commit junto com o repositório.
 - Um `refresh` feito por fora, com o packwiz na mão, ainda põe no índice o que o `.packwizignore` não exclui, e aí o pack passa a distribuir. O mesmo vale para um índice que já tinha o mundo antes desta regra. Nos dois casos o mundo aparece nas alterações, e a verificação de higiene aponta dados do jogo no índice.
