@@ -34,7 +34,14 @@ A ADR-0043 fixou as fontes, a ordem de confiança e os limiares (100%, 90% e 50%
 **Limites conhecidos**
 
 - `Nome was slain by Zombie`, sem nenhum outro sinal do nome no log, continua à vista. As mensagens de morte são dezenas, mudam com o idioma e com os mods, e valem também para animais e monstros com nome. O nome só some dali quando outra linha o apresenta.
-- Um cargo sem colchetes (`<VIP | Nome>`) e um apelido com outros caracteres não são reconhecidos.
+- Nomes que continuam à vista quando nenhuma outra linha os apresenta (o jogador do próprio log costuma ser aprendido pelo `Setting user:`; o que sobra tende a ser de outras pessoas do servidor):
+  - no chat, sem cargo entre colchetes: `[CHAT] Nome: oi`, `[CHAT] Nome » oi`, `<VIP Nome>`, `<VIP | Nome>`, e um apelido com outros caracteres;
+  - no `/list` com cargo (`online: [Dono] Nome`), em `Disconnecting Nome:` e em `Nome issued server command:`;
+  - o usuário em `/media/<usuário>` e `/run/media/<usuário>` no fim do caminho, sem barra depois, e em `/mnt/<usuário>`.
+- UUIDs de conta escritos de outro jeito também ficam: `UUID [<uuid>]`, `api.mojang.com/user/profiles/<uuid>/names`, `cosmetics for <uuid>`.
+- **Pessoa com o nome igual ao id inteiro de um mod** (`Jade`, `create`): o id vira só o marcador e casa com qualquer mod que sobrou. Se há mais alguma diferença, o resultado pode trocar qual mod falta e qual mudou de versão. Com tudo igual, sai certo.
+- **A versão do NeoForge 26.x** tem quatro números (`version 26.2.0.88`) e, fora das listas de mods, vira `<ip>` na cópia, a não ser que quem redige informe as versões do pack (`with_known_versions`). Os achados do diagnóstico não mudam.
+- **Um arquivo acima de 10 MB** é recusado e derruba a análise de todos os arquivos enviados juntos. O limite da SPEC é o do download por link; aqui ele vale também para o arquivo escolhido, e o `debug.log` de um pack grande pode passar dele.
 
 ## Alternativas consideradas
 
