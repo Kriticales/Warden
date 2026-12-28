@@ -63,7 +63,9 @@ describe('Sensor Sculk: layout da tela (ADR-0180)', () => {
     expect(
       within(header).getByText('Conversar com o Sculk sobre um problema do pack'),
     ).toBeDefined();
-    await screen.findByRole('heading', { level: 2, name: LONG_TITLE });
+    // O título aparece já durante a leitura: o axe só vale com a conversa lida.
+    await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
+    expect(screen.getByRole('heading', { level: 2, name: LONG_TITLE })).toBeDefined();
     const list = screen.getByRole('complementary', { name: 'Conversas' });
     expect(within(list).queryByRole('button', { name: 'Nova conversa' })).toBeNull();
     expect(await axePage(document.body)).toHaveNoViolations();
@@ -130,6 +132,71 @@ describe('Sensor Sculk: layout da tela (ADR-0180)', () => {
     });
   });
 
+  it('o título que chega depois não puxa o foco de quem já foi para outro lugar', async () => {
+    const loading = deferred<AiConversationView>();
+    const { url } = setupPack({
+      ai_conversations_list: () => deferred<never>().promise,
+      ai_conversation_get: () => loading.promise,
+    });
+    const history = createMemoryHistory({ initialEntries: [`${url}/ia`] });
+    render(<App history={history} queryClient={createQueryClient()} />);
+    const header = await findHeader('Sensor Sculk');
+    await screen.findByRole('heading', { level: 2, name: 'Nova conversa' });
+
+    act(() => {
+      history.push(`${url}/ia/${CONVERSATION_ID}`);
+    });
+    await screen.findByText('Lendo a conversa…');
+    const screenTitle = within(header).getByRole('heading', { level: 1 });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screenTitle);
+    });
+    const other = within(header).getByRole('button', { name: 'Nova conversa' });
+    act(() => {
+      other.focus();
+    });
+
+    loading.resolve(makeView({ summary: makeSummary({ title: LONG_TITLE }) }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('pelo menu do pack, a Nova conversa também fecha Detalhes', async () => {
+    const { url } = setupPack();
+    const user = userEvent.setup();
+    renderApp(`${url}/ia/${CONVERSATION_ID}`);
+    await user.click(await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 }));
+    expect(screen.getByRole('complementary', { name: 'Detalhes' })).toBeDefined();
+
+    const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+    await user.click(within(menu).getByRole('link', { name: /Sensor Sculk/ }));
+    await screen.findByRole('heading', { level: 2, name: 'Nova conversa' });
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(within(list).getByRole('link', { name: /^O mixin do Rails/ }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+  });
+
+  it('voltando pelo histórico para a Nova conversa, Detalhes não reabre sozinha', async () => {
+    const { url } = setupPack();
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: [`${url}/ia`] });
+    render(<App history={history} queryClient={createQueryClient()} />);
+    await screen.findByRole('heading', { level: 2, name: 'Nova conversa' }, { timeout: 10_000 });
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(await within(list).findByRole('link', { name: /^O mixin do Rails/ }));
+    await user.click(await screen.findByRole('button', { name: /^Detalhes/ }));
+    expect(screen.getByRole('complementary', { name: 'Detalhes' })).toBeDefined();
+
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Nova conversa' });
+    await user.click(within(list).getByRole('link', { name: /^O mixin do Rails/ }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+  });
+
   it('Nova conversa fecha Detalhes antes de voltar a uma conversa da lista', async () => {
     const { url } = setupPack();
     const user = userEvent.setup();
@@ -177,7 +244,9 @@ describe('Sensor Sculk: layout da tela (ADR-0180)', () => {
     renderApp(`/analisar-log/${CONVERSATION_ID}`);
     const header = await findHeader('Analisar um log');
     expect(within(header).getByText(/sem precisar de um pack/)).toBeDefined();
-    await screen.findByRole('heading', { level: 2, name: LONG_TITLE });
+    // O título aparece já durante a leitura: o axe só vale com a conversa lida.
+    await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
+    expect(screen.getByRole('heading', { level: 2, name: LONG_TITLE })).toBeDefined();
     const list = screen.getByRole('complementary', { name: 'Conversas' });
     expect(within(list).queryByRole('button', { name: 'Nova conversa' })).toBeNull();
     expect(await axePage(document.body)).toHaveNoViolations();

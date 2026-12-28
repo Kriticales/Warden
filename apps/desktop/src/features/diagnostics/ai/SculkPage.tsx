@@ -75,9 +75,12 @@ export function SculkPage({
   const list = useAiConversations(packId);
   const [drawer, setDrawer] = useState(false);
   useAiLiveUpdates(packId);
+  // Sem conversa aberta não há o que detalhar: a gaveta fecha, por onde quer que se tenha saído
+  // (Nova conversa, o menu do pack, o histórico). Se ficasse aberta, voltaria sozinha na conversa
+  // seguinte e, na janela estreita, esconderia a lista.
+  if (conversationId === null && drawer) setDrawer(false);
 
   const goNew = () => {
-    setDrawer(false);
     void navigate({ to: '/packs/$packId/ia', params: { packId } });
   };
   const goTo = (id: string) => {

@@ -7,10 +7,12 @@
  * existe sem pack, os dados sempre atuais pelos eventos e apagar. Os critérios estão no nome de
  * cada teste.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { App, createQueryClient } from '../../../app/App';
 import type {
   AiConversationSummary,
   AiConversationView,
@@ -344,6 +346,26 @@ describe('Analisar um log: sem pack (T14 item 8)', () => {
     await user.click(screen.getByRole('button', { name: 'Nova conversa' }));
     await screen.findByRole('heading', { level: 2, name: 'Nova análise' });
     const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(within(list).getByRole('link', { name: /NoSuchMethodError/ }));
+    await screen.findByRole('button', { name: /^Detalhes/ });
+    expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();
+  });
+
+  it('voltando pelo histórico para a nova análise, Detalhes não reabre sozinha', async () => {
+    setup();
+    const user = userEvent.setup();
+    const history = createMemoryHistory({ initialEntries: ['/analisar-log'] });
+    render(<App history={history} queryClient={createQueryClient()} />);
+    await screen.findByRole('heading', { level: 2, name: 'Nova análise' }, { timeout: 10_000 });
+    const list = screen.getByRole('complementary', { name: 'Conversas' });
+    await user.click(await within(list).findByRole('link', { name: /NoSuchMethodError/ }));
+    await user.click(await screen.findByRole('button', { name: /^Detalhes/ }));
+    expect(screen.getByRole('complementary', { name: 'Detalhes' })).toBeDefined();
+
+    act(() => {
+      history.back();
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Nova análise' });
     await user.click(within(list).getByRole('link', { name: /NoSuchMethodError/ }));
     await screen.findByRole('button', { name: /^Detalhes/ });
     expect(screen.queryByRole('complementary', { name: 'Detalhes' })).toBeNull();

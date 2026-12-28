@@ -64,9 +64,12 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
   const list = useStandaloneConversations();
   const [drawer, setDrawer] = useState(false);
   useStandaloneLiveUpdates();
+  // Sem conversa aberta não há o que detalhar: a gaveta fecha, por onde quer que se tenha saído
+  // (Nova conversa, o histórico). Se ficasse aberta, voltaria sozinha na conversa seguinte e, na
+  // janela estreita, esconderia a lista.
+  if (conversationId === null && drawer) setDrawer(false);
 
   const goNew = () => {
-    setDrawer(false);
     void navigate({ to: '/analisar-log' });
   };
   const goTo = (id: string) => {
