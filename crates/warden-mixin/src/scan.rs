@@ -37,8 +37,11 @@ const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Quantas classes `*Config*`/`*Plugin*`/`*Compat*` têm os textos lidos por jar.
 const MAX_TEXT_CLASSES: usize = 60;
 /// Quanto o raio-x pode guardar de um jar (com os embutidos): as classes lidas com as alterações,
-/// os problemas, os nomes dos refmaps e os textos das classes de config.
+/// os nomes das configs e dos plugins, os problemas, os nomes dos refmaps e os textos das classes
+/// de config.
 const MAX_JAR_TEXT: usize = 64 * 1024 * 1024;
+/// Quanto do nome da config vai no aviso de que o jar já não pode guardar mais nada.
+const MAX_NAME_CHARS: usize = 200;
 /// Pacote do `MixinSquared`.
 const MIXIN_SQUARED: &str = "com/bawnorton/mixinsquared";
 
@@ -311,7 +314,8 @@ fn scan_one<R: Read + Seek>(
     });
 
     let mut names = BTreeMap::new();
-    let mut plugins = Vec::new();
+    // As classes cujos textos são lidos adiante, a começar pelas dos plugins das configs.
+    let mut text_classes = Vec::new();
     // A config em que o jar não pôde mais guardar nem um problema: a leitura para nela.
     let mut full = None;
     'configs: for config in declared.iter().filter(|c| c.client) {
@@ -332,7 +336,12 @@ fn scan_one<R: Read + Seek>(
                 break;
             }
         };
-        scanned.configs.push(config.name.trim().to_owned());
+        let written = config.name.trim();
+        if text.keep(written.len()).is_err() {
+            full = Some(file);
+            break;
+        }
+        scanned.configs.push(written.to_owned());
         let package = json
             .get("package")
             .and_then(serde_json::Value::as_str)
@@ -348,7 +357,11 @@ fn scan_one<R: Read + Seek>(
             .and_then(serde_json::Value::as_str)
             .filter(|p| !p.trim().is_empty());
         if let Some(plugin) = plugin {
-            plugins.push(plugin.replace('.', "/"));
+            if text.keep(plugin.len()).is_err() {
+                full = Some(file);
+                break;
+            }
+            text_classes.push(format!("{}.class", plugin.replace('.', "/")));
         }
         let default_require = json
             .get("injectors")
@@ -365,7 +378,7 @@ fn scan_one<R: Read + Seek>(
             .unwrap_or_default();
         keep_names(&mut names, refmap.learned_names(), text);
         let defaults = ConfigDefaults {
-            name: config.name.trim(),
+            name: written,
             priority,
             plugin: plugin.is_some(),
             default_require,
@@ -411,15 +424,15 @@ fn scan_one<R: Read + Seek>(
             }
         }
     }
-    // Dito uma vez, com o nome da config (o de uma entrada do zip, sempre curto).
+    // Dito uma vez, com o começo do nome da config: o de uma que falta pode ter megabytes.
     if let Some(config) = full {
-        scanned.issues.push(issue(IssueKind::TooLarge, config));
+        let shown: String = config.chars().take(MAX_NAME_CHARS).collect();
+        scanned.issues.push(issue(IssueKind::TooLarge, &shown));
     }
     scanned.names = names.into_iter().collect();
 
     // Pacotes, o `MixinSquared` e as classes cujos textos dizem com quem o mod convive.
     let mut packages = BTreeSet::new();
-    let mut text_classes: Vec<String> = plugins.iter().map(|p| format!("{p}.class")).collect();
     let mut extra = 0;
     // Nome que não se lê (fora do UTF-8 e do CP437 do zip) não é classe que o Mixin acharia.
     for entry in zip.file_names().flatten() {

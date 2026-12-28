@@ -1095,6 +1095,93 @@ fn config_repetida_com_barra_na_frente_e_lida_uma_vez() {
     assert_eq!(scanned.mods[0].classes.len(), 1);
 }
 
+/// pb-70: o `plugin` de cada config é guardado até o fim da leitura do jar, para os textos da
+/// classe dele, e conta no teto.
+#[test]
+fn plugins_das_configs_contam_no_teto_do_jar() {
+    let plugin = "p".repeat(2 * 1024 * 1024);
+    let config = mixin_config("x.a", &[], Some(&plugin));
+    let names: Vec<String> = (0..40).map(|i| format!("c{i:02}.mixins.json")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut jar = JarBuilder::new().file(
+        "fabric.mod.json",
+        fabric_mod_json("a", "1", &names, &[], &[]),
+    );
+    for name in &names {
+        jar = jar.file(name, &config);
+    }
+    let scanned = scan(&jar.build(), Loader::Fabric);
+    let module = &scanned.mods[0];
+    // 2 MB cada: 64 MiB cabem em trinta e um, e a leitura para na config seguinte.
+    assert_eq!(module.configs.len(), 32);
+    let issues: Vec<_> = module
+        .issues
+        .iter()
+        .map(|i| (i.kind, i.file.as_str()))
+        .collect();
+    assert_eq!(issues, [(IssueKind::TooLarge, "c31.mixins.json")]);
+}
+
+/// Um jar com `count` embutidos, cada um declarando a config `config` e trazendo `entries`.
+fn with_nested_configs(count: usize, config: &str, entries: &[(&str, String)]) -> Vec<u8> {
+    let names: Vec<String> = (0..count)
+        .map(|i| format!("META-INF/jars/n{i:02}.jar"))
+        .collect();
+    let mut outer = JarBuilder::new();
+    for (i, name) in names.iter().enumerate() {
+        let id = format!("n{i:02}");
+        let mut nested = JarBuilder::new().file(
+            "fabric.mod.json",
+            fabric_mod_json(&id, "1", &[config], &[], &[]),
+        );
+        for (entry, content) in entries {
+            nested = nested.file(entry, content);
+        }
+        outer = outer.file(name, nested.build());
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    outer
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("a", "1", &[], &[], &names),
+        )
+        .build()
+}
+
+/// pb-70: o nome da config, como o descritor a escreve, fica guardado e conta no teto do jar.
+#[test]
+fn nomes_das_configs_contam_no_teto_do_jar() {
+    let written = format!("{}c.json", "/".repeat(1024 * 1024));
+    let jar = with_nested_configs(70, &written, &[("c.json", mixin_config("x", &[], None))]);
+    let scanned = scan(&jar, Loader::Fabric);
+    assert_eq!(scanned.mods.len(), 71);
+    let kept: usize = scanned
+        .mods
+        .iter()
+        .flat_map(|module| &module.configs)
+        .map(String::len)
+        .sum();
+    assert!(kept > JAR_LIMIT / 2, "os primeiros são guardados: {kept}");
+    assert!(kept <= JAR_LIMIT, "{kept} bytes de nomes de config");
+}
+
+/// pb-70: com o teto já gasto, o aviso de cada embutido não repete um nome enorme.
+#[test]
+fn aviso_depois_do_teto_nao_guarda_o_nome_inteiro() {
+    let written = "c".repeat(1024 * 1024);
+    let jar = with_nested_configs(70, &written, &[]);
+    let scanned = scan(&jar, Loader::Fabric);
+    assert_eq!(scanned.mods.len(), 71);
+    let kept: usize = scanned
+        .mods
+        .iter()
+        .flat_map(|module| &module.issues)
+        .map(|issue| issue.file.len())
+        .sum();
+    assert!(kept > JAR_LIMIT / 2, "os primeiros são guardados: {kept}");
+    assert!(kept <= JAR_LIMIT, "{kept} bytes de problemas");
+}
+
 // --- descritores de método ---
 
 fn descriptor_with(parameters: usize) -> String {
