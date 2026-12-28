@@ -173,6 +173,13 @@ impl<'a> Archive<'a> {
         marks(self.bytes, &LOCAL_MARK)
     }
 
+    /// Quantos bytes o cabeçalho em `at` diz ter de nome e de campo extra: é o que custa lê-lo.
+    pub(crate) fn header_size(&self, at: usize) -> usize {
+        let header = self.bytes.get(at..).unwrap_or_default();
+        let length = |at| u16_at(header, at).map_or(0, usize::from);
+        length(26) + length(28)
+    }
+
     /// O arquivo do cabeçalho em `at`, como o vê quem lê o jar em sequência. `None` se ele o recusa.
     pub(crate) fn header(&self, at: usize) -> Option<Entry<'a>> {
         Entry::from_header(self.bytes, at)

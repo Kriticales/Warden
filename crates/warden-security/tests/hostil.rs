@@ -7,6 +7,7 @@
 mod common;
 
 use common::classgen::ClassGen;
+use common::zipraw::Member;
 use common::{
     MOD_CLASS, clean_class, issues, jar, mod_jar, nested, rule_ids, scan, scan_with, stage0_class,
     zipgen,
@@ -278,6 +279,24 @@ fn leitura_que_falha_e_entradas_sobrepostas_descontam_do_limite() {
             IssueKind::SizeLimit,
         ]
     );
+}
+
+// Terceira revisão, achado 2: 8 MB assim ocupavam o Warden por três minutos e meio.
+#[test]
+fn campo_extra_de_cada_cabecalho_descontam_do_limite() {
+    // Mil cabeçalhos seguidos, todos com um campo extra de 64 KB, que é o resto do jar.
+    let header = Member {
+        extra_size: Some(u16::MAX),
+        ..Member::default()
+    };
+    let inner = [header.local().repeat(1_000), vec![0; 70_000]].concat();
+    let limits = ScanLimits {
+        max_work: 32 * 1024 * 1024,
+        ..ScanLimits::default()
+    };
+    let report = scan_with(&jar(&[("dentro.jar", &inner)]), limits);
+    let kinds: Vec<IssueKind> = issues(&report).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(kinds, [IssueKind::UnreadableJar, IssueKind::WorkLimit]);
 }
 
 #[test]

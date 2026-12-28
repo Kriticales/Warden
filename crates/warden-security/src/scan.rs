@@ -211,7 +211,8 @@ impl Scanner<'_> {
         let result = self.budget.work(archive.size());
         result.map_err(|stop| self.stop(stop, jar, None))?;
         for at in archive.header_marks() {
-            let result = self.budget.work(WORK_PER_HEADER);
+            // O nome e o campo extra são percorridos, e os de vários cabeçalhos podem ser os mesmos.
+            let result = (self.budget).work(WORK_PER_HEADER + archive.header_size(at));
             result.map_err(|stop| self.stop(stop, jar, None))?;
             let Some(header) = archive.header(at) else {
                 continue;
