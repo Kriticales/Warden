@@ -433,13 +433,19 @@ fn names<R: Read + Seek>(
             else {
                 continue;
             };
-            for key in keys.keys() {
-                let Some(item) = modern_key(key, &namespace) else {
+            for (owner, item) in keys.keys().filter_map(|key| modern_key(key, &namespace)) {
+                if naming::of_item(&item).is_none() {
+                    continue;
+                }
+                let Some(id) = resource_id(&format!("{owner}:{item}")) else {
                     continue;
                 };
-                if let Some(id) = resource_id(&format!("{namespace}:{item}"))
-                    && !insert_new(&mut modern, (id, NameSource::Lang), &file, prefix, jar.room)
-                {
+                let model = (id, NameSource::Model);
+                if owner != namespace && !modern.contains_key(&model) {
+                    continue;
+                }
+                let key = (model.0, NameSource::Lang);
+                if !insert_new(&mut modern, key, &file, prefix, jar.room) {
                     break 'files;
                 }
             }
@@ -492,18 +498,24 @@ fn insert_new<K: Ord>(
     }
 }
 
-/// `item.mekanism.ingot_tin` → `ingot_tin`, só para o próprio mod e só com nome de material. O
-/// jogo troca por pontos as barras do ID (`item.a.parts.tin_dust` é o `a:parts/tin_dust`); um
-/// sufixo (`item.mekanism.ingot_tin.desc`) é de outro texto.
-fn modern_key(key: &str, namespace: &str) -> Option<String> {
+/// `item.mekanism.ingot_tin` → `mekanism` e `ingot_tin`. O jogo troca por pontos as barras do ID
+/// (`item.a.parts.tin_dust` é o `a:parts/tin_dust`); um sufixo (`item.mekanism.ingot_tin.desc`) é de
+/// outro texto, e o nome que sobra não é de material.
+///
+/// O espaço de nomes costuma ser o da pasta do arquivo. O Thermal Foundation traz na pasta dele os
+/// nomes dos itens `thermal:…`: nesse caso quem chama confere se o jar tem o modelo do item.
+fn modern_key<'k>(key: &'k str, folder: &'k str) -> Option<(&'k str, String)> {
     let rest = key
         .strip_prefix("item.")
         .or_else(|| key.strip_prefix("block."))?;
-    let item = rest
-        .strip_prefix(namespace)?
-        .strip_prefix('.')?
-        .replace('.', "/");
-    naming::of_item(&item).is_some().then_some(item)
+    let own = rest
+        .strip_prefix(folder)
+        .and_then(|rest| rest.strip_prefix('.'));
+    let (namespace, item) = match own {
+        Some(item) => (folder, item),
+        None => rest.split_once('.')?,
+    };
+    Some((namespace, item.replace('.', "/")))
 }
 
 /// A chave de uma linha de `.lang`, sem o `.name`, se é de um item ou bloco com nome de

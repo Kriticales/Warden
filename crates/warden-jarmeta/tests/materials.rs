@@ -313,6 +313,32 @@ fn nomes_de_modelos_e_de_idioma() {
     assert_eq!(found.assets, ["a", "old"]);
 }
 
+/// O Thermal Foundation traz os nomes dos itens `thermal:…` na pasta dele. Vale a chave de um item
+/// que o jar também tem como modelo.
+#[test]
+fn nome_na_pasta_de_idioma_de_outro_espaco_de_nomes() {
+    let found = read(
+        JarBuilder::new()
+            .file("assets/thermal/models/item/ruby_plate.json", "{}")
+            .file(
+                "assets/thermal_foundation/lang/en_us.json",
+                r#"{"item.thermal.ruby_plate": "x", "item.thermal.tin_plate": "x"}"#,
+            ),
+    );
+    let names: Vec<_> = found
+        .names
+        .iter()
+        .map(|name| (name.text.as_str(), name.source))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("thermal:ruby_plate", NameSource::Model),
+            ("thermal:ruby_plate", NameSource::Lang),
+        ]
+    );
+}
+
 #[test]
 fn os_jars_embutidos_entram_com_o_caminho_deles() {
     let inner = JarBuilder::new()

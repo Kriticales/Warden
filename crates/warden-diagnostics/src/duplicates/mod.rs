@@ -580,9 +580,9 @@ impl<'a> Collected<'a> {
 
     /// Um item da 1.13 em diante tem nome no idioma **e** modelo ou estado de bloco. Um só dos
     /// dois é sobra de um item que o mod tirou (o `ingot_copper` do Immersive Engineering, o
-    /// `iron_nugget` do Tech Reborn). Os dois podem estar em jars diferentes: o Thermal Foundation
-    /// traz os modelos, e o núcleo dele, os nomes. O dono do item tem de trazer ao menos um: o que
-    /// só outro mod diz não conta.
+    /// `iron_nugget` do Tech Reborn). Os dois podem estar em jars diferentes de um mesmo mod, como
+    /// o Thermal, que tem parte dos nomes no núcleo. O dono do item tem de trazer ao menos um: o
+    /// que só outro mod diz não conta.
     fn modern_names(&mut self) {
         let mut items: BTreeMap<&'a str, NamedItem<'a>> = BTreeMap::new();
         for position in 0..self.input.mods.len() {
