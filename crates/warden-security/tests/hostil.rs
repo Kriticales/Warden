@@ -12,7 +12,7 @@ use common::{
     MOD_CLASS, clean_class, issues, jar, mod_jar, nested, rule_ids, scan, scan_with, stage0_class,
     zipgen,
 };
-use warden_security::{IssueKind, Origin, Outcome, ScanLimits};
+use warden_security::{IssueKind, Origin, Outcome, ScanIssue, ScanLimits};
 
 const CLASS_FILE: &str = "com/exemplo/Mod.class";
 const SEQUENCE: &str = "fractureiser-estagio0-sequencia";
@@ -403,6 +403,21 @@ fn arquivo_fora_do_diretorio_e_lido_e_avisado() {
     let headless = common::stored_jar(&[(HIDDEN, &mal), ("fim.txt", &padding)]);
     let headless = zipgen::without_directory(&headless);
     sees_address_and_warns(&nested(&headless), &[(IssueKind::UnreadableJar, HIDDEN)]);
+}
+
+/// Um nome de arquivo pode ter qualquer byte, e o do aviso vai para a tela.
+#[test]
+fn nome_no_aviso_nao_tem_caracteres_de_controle() {
+    let class = address_class().build();
+    let hidden = Member::new("a\0b\x1b[31m\u{202E}\n.jar", &class);
+    let inner = [hidden.local(), mod_jar(&clean_class())].concat();
+    for jar in [inner.clone(), jar(&[("x\r\n\t.jar", &inner)])] {
+        let report = scan(&jar);
+        let named = |issue: &ScanIssue| issue.file.as_deref() == Some("a b [31m  .jar");
+        assert!(report.reading.issues().iter().any(named), "{report:?}");
+        let shown = serde_json::to_string(&report).expect("JSON");
+        assert!(!shown.contains("\\u") && !shown.contains("\\n") && !shown.contains("\\r"));
+    }
 }
 
 /// O nome de um arquivo fora do diretório também passa pelas regras de caminho.

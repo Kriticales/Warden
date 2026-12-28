@@ -566,16 +566,25 @@ fn usual_name(name: &[u8]) -> Option<Cow<'_, [u8]>> {
     doubled.then_some(usual)
 }
 
-/// O caminho, cortado no começo se for longo demais: o fim diz qual é o arquivo.
+/// O caminho em uma linha, cortado no começo se for longo demais: o fim diz qual é o arquivo.
 fn shortened(path: &str) -> String {
-    if path.len() <= MAX_PATH {
-        return path.to_owned();
-    }
-    let from = path.ceil_char_boundary(path.len() - MAX_PATH);
-    format!("…{}", path.get(from..).unwrap_or_default())
+    let from = path.ceil_char_boundary(path.len().saturating_sub(MAX_PATH));
+    let mut out = if from > 0 { "…" } else { "" }.to_owned();
+    out.extend(path.get(from..).unwrap_or_default().chars().map(visible));
+    out
 }
 
-/// Um pedaço de `text` em volta de `at`, em uma linha, sem caracteres de controle.
+/// Um espaço no lugar do que não aparece ou muda a ordem do que está em volta: um nome dentro de um jar
+/// pode ter qualquer coisa.
+fn visible(letter: char) -> char {
+    match letter {
+        '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => ' ',
+        _ if letter.is_control() => ' ',
+        _ => letter,
+    }
+}
+
+/// Um pedaço de `text` em volta de `at`, em uma linha.
 fn excerpt(text: &[u8], at: &Range<usize>) -> String {
     let start = if text.len() <= EXCERPT {
         0
@@ -590,7 +599,7 @@ fn excerpt(text: &[u8], at: &Range<usize>) -> String {
         piece
             .trim_matches(char::REPLACEMENT_CHARACTER)
             .chars()
-            .map(|c| if c.is_control() { ' ' } else { c }),
+            .map(visible),
     );
     if end < text.len() {
         out.push('…');
@@ -633,6 +642,7 @@ mod tests {
     #[test]
     fn caminho_longo_e_cortado_no_comeco() {
         assert_eq!(shortened("a/b.jar"), "a/b.jar");
+        assert_eq!(shortened("a\0/\n\u{202E}raj.b\u{7F}é"), "a /  raj.b é");
         let cut = shortened(&format!("{}/fim.jar", "á".repeat(5000)));
         assert!(cut.starts_with("…á") && cut.ends_with("á/fim.jar"));
         assert!(cut.len() <= MAX_PATH + 4);
