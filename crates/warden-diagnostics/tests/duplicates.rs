@@ -259,6 +259,24 @@ fn ca_t32_01_a_lista_e_do_tipo_de_que_o_resumo_fala() {
     }
 }
 
+/// O cartão do lingote não traz quem só tem o pó, que também se repete.
+#[test]
+fn ca_t32_01_quem_so_tem_po_fica_fora_do_cartao_do_lingote() {
+    let mods: Mods = vec![
+        ("A", tagged("a", "forge:ingots/tin", "tin_ingot")),
+        ("B", tagged("b", "forge:ingots/tin", "tin_ingot")),
+        ("C", tagged("c", "forge:dusts/tin", "tin_dust")),
+        ("D", tagged("d", "forge:dusts/tin", "tin_dust")),
+    ];
+    let report = run("1.20.1", Loader::Forge, &mods);
+    let tin = material(&report, "tin");
+    assert_eq!((tin.kind, tin.item_mods), (MaterialKind::Ingot, 2));
+    assert_eq!(
+        lines(tin),
+        ["A: a:tin_ingot (só item)", "B: b:tin_ingot (só item)"]
+    );
+}
+
 /// Um mod que traz tradução ou modelo de outro que não está no pack não vira dois.
 #[test]
 fn arquivos_de_um_mod_ausente_nao_contam() {
