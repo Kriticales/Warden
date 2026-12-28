@@ -47,8 +47,6 @@ export const versioning: Record<VersioningErrorCode, string> = {
     'A versão {{version}} é menor que a última publicada, {{last}}: os jogadores voltariam para trás. Publique uma versão maior que {{last}}.',
   PUBLISH_SECRET_FOUND:
     'Encontramos algo que parece uma chave em {{path}}, linha {{line}}. Remova antes de publicar.',
-  PUBLISH_SECRET_IN_PLAYER_NOTES:
-    'Encontramos algo que parece uma chave nas Notas para os jogadores, linha {{line}}. Remova antes de publicar.',
   PUBLISH_SECRET_IN_MOD_NOTE:
     'Encontramos algo que parece uma chave na nota de {{name}}. Desmarque “Incluir as notas dos mods”, ou apague a chave da nota, salve uma versão nova e publique essa.',
   PUBLISH_BLOCKED:

@@ -19,7 +19,8 @@
 //!
 //! As notas são publicadas como Markdown, e nelas vale também o que o leitor vê: a cópia sem a
 //! marcação que parte uma chave (`\_`, `&#95;`, `*`, caracteres invisíveis). Os arquivos do pack
-//! são conferidos só como estão.
+//! são conferidos só como estão. A nota de um item, que também vai ao resumo, passa pela mesma
+//! conferência ([`scan_published_note`]).
 //!
 //! Arquivos binários (com byte nulo no começo) ficam de fora: jars e imagens não guardam
 //! configuração digitada.
@@ -31,6 +32,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 
 use super::PublishTree;
+use crate::changelog::escape_markdown;
 
 /// Arquivos que guardam segredo pelo próprio propósito, achados pelo nome.
 const SECRET_FILES: [&str; 1] = ["kubejs/config/web_server.json"];
@@ -181,9 +183,21 @@ pub fn scan_player_notes(notes: &str, stored: &[SecretString]) -> Option<u32> {
     first
 }
 
+/// Se a nota de um item, que vai ao resumo da publicação, tem algo com cara de segredo: a mesma
+/// conferência das Notas para os jogadores, no texto como foi escrito e como vai ao ar, com o
+/// escape do Markdown.
+#[must_use]
+pub fn scan_published_note(note: &str, stored: &[SecretString]) -> bool {
+    [note, &escape_markdown(note)]
+        .iter()
+        .any(|text| scan_player_notes(text, stored).is_some())
+}
+
 /// O texto sem a `\` de escape e com as entidades HTML traduzidas. Nenhuma quebra de linha
-/// entra ou sai (nem nas cópias que saem desta): a linha de um achado é a mesma do texto.
-fn unmarked(text: &str) -> String {
+/// entra ou sai (nem nas cópias que saem desta): a linha de um achado é a mesma do texto. Quem
+/// esconde segredos num texto em Markdown, fora da publicação, começa por aqui.
+#[must_use]
+pub fn unmarked(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
@@ -657,6 +671,46 @@ mod tests {
             let notes = format!("{}{cut}{}", &key[..12], &key[12..]);
             assert_eq!(scan_player_notes(&notes, &[]), None);
         }
+    }
+
+    /// A nota de um mod vai ao resumo: nenhuma destas formas de escrever uma chave passa.
+    #[test]
+    fn na_nota_do_mod_a_marcacao_nao_esconde_a_chave() {
+        let mut passed = Vec::new();
+        for (name, key) in fake_keys() {
+            let at = key.find(['_', '-', '$']).unwrap_or(2);
+            let (head, tail) = key.split_at(at);
+            let mark = u32::from(tail.chars().next().unwrap());
+            let forms = [
+                key.clone(),
+                format!("_{key}_"),
+                format!("__{key}__"),
+                format!("minha_{key}"),
+                key.replace('_', "\\_"),
+                key.replace('-', "\\-"),
+                key.replace('$', "\\$"),
+                format!("{head}&#{mark};{}", &tail[1..]),
+                format!("{}\u{200B}{}", &key[..12], &key[12..]),
+                format!("{}****{}", &key[..12], &key[12..]),
+            ];
+            for (index, form) in forms.iter().enumerate() {
+                if !scan_published_note(&format!("a chave é {form}"), &[]) {
+                    passed.push(format!("{name}, forma {index}"));
+                }
+            }
+        }
+        assert_eq!(passed, Vec::<String>::new());
+        let stored = [SecretString::from(
+            "chave_falsa-do_cofre-0123456789".to_owned(),
+        )];
+        assert!(scan_published_note(
+            "chave_falsa-do_cofre-0123456789",
+            &stored
+        ));
+        assert!(!scan_published_note(
+            "Fazenda de ferro, pedida no grupo",
+            &stored
+        ));
     }
 
     /// A cópia sem marcação é só das notas: nos arquivos, `\_` e `*` continuam como estão.

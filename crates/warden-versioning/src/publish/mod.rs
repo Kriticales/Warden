@@ -30,4 +30,4 @@ pub use run::{
     create_release, prepare, publish, read_remote, record_publication, record_release,
     remote_status, retry_release, send,
 };
-pub use secrets::{SecretFinding, scan_player_notes, scan_secrets};
+pub use secrets::{SecretFinding, scan_player_notes, scan_published_note, scan_secrets, unmarked};

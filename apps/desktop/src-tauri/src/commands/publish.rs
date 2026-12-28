@@ -40,7 +40,7 @@ use warden_secrets::SecretString;
 use warden_versioning::publish::{
     self, PublishCheck, PublishChecks, PublishContext, PublishFindingKind, PublishRequest,
     PublishTree, Published, RemoteRefs, RemoteStatus, ReplaceRemote, run_checks, scan_player_notes,
-    scan_secrets,
+    scan_published_note, scan_secrets,
 };
 use warden_versioning::{
     ChangeSet, FileNames, Identity, PackRepo, Snapshot, changelog, parse_version, tag_name,
@@ -889,40 +889,6 @@ async fn resolve_notes(state: &AppState, mut changes: ChangeSet) -> ChangeSet {
     changes
 }
 
-/// As notas dos mods são texto livre do usuário e passam a ser publicadas: mesma conferência de
-/// segredos dos arquivos enviados. Olha o que foi escrito, além do resumo montado, porque o escape
-/// do Markdown (`ghp\_…`) esconde o formato de uma chave, e o erro diz onde o usuário a escreveu.
-fn check_release_text(
-    state: &AppState,
-    player_notes: &str,
-    changes: &ChangeSet,
-    summary: &str,
-) -> Result<(), AppError> {
-    let stored = stored_secrets(state)?;
-    let find = |text: &str| {
-        let tree = PublishTree::from([("CHANGELOG.md".to_owned(), text.as_bytes().to_vec())]);
-        scan_secrets(&tree, &stored).into_iter().next()
-    };
-    let error = if let Some(found) = find(player_notes) {
-        warden_versioning::Error::PublishSecretInPlayerNotes { line: found.line }
-    } else if let Some((name, _)) = changes
-        .published_notes()
-        .find(|(_, note)| find(note).is_some())
-    {
-        warden_versioning::Error::PublishSecretInModNote {
-            name: name.to_owned(),
-        }
-    } else if let Some(found) = find(summary) {
-        warden_versioning::Error::PublishSecretFound {
-            path: found.path,
-            line: found.line,
-        }
-    } else {
-        return Ok(());
-    };
-    Err(domain(error))
-}
-
 async fn check_publishable(root: &Path, version: &str) -> Result<(), AppError> {
     let version = version.to_owned();
     history(root, "conferir a versão", move |root| {
@@ -1045,7 +1011,7 @@ pub(crate) async fn plan_impl(
 
 /// Publica a versão final: confere de novo o que bloqueia, envia e cria a Release.
 ///
-/// Erros: `versioning.PUBLISH_SECRET_FOUND` (e `_IN_PLAYER_NOTES` / `_IN_MOD_NOTE`), `PUBLISH_BLOCKED` e os do cofre
+/// Erros: `versioning.PUBLISH_SECRET_FOUND` (e `_IN_MOD_NOTE`), `PUBLISH_BLOCKED` e os do cofre
 /// (`secrets.VAULT_UNAVAILABLE` / `VAULT_FAILED`), com nada enviado; `GITHUB_NOT_LINKED`,
 /// `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e os do GitHub.
 #[tauri::command]
@@ -1072,15 +1038,15 @@ struct VersionToPublish {
     meta: PackMeta,
 }
 
-/// Lê e confere a versão e as notas para os jogadores, com a trava de leitura. Nada bloqueado
-/// passa daqui.
+/// Lê e confere a versão, as Notas para os jogadores e, com a caixa marcada, as notas dos mods,
+/// com a trava de leitura. Nada bloqueado passa daqui.
 async fn read_version(
     state: &AppState,
     operation: &OperationHandle,
     pack_id: PackId,
-    version: &str,
-    player_notes: &str,
+    request: &PublishRunRequest,
 ) -> Result<VersionToPublish, AppError> {
+    let version = request.version.as_str();
     let _lock = state.locks.read_for(pack_id, operation).await;
     let root = pack_root(state, pack_id)?;
     let link = linked(state, pack_id)?;
@@ -1093,7 +1059,7 @@ async fn read_version(
         .next()
         .map(|found| (found.path, found.line))
         .or_else(|| {
-            scan_player_notes(player_notes, &stored)
+            scan_player_notes(&request.player_notes, &stored)
                 .map(|line| (PLAYER_NOTES_FIELD.to_owned(), line))
         });
     if let Some((path, line)) = secret {
@@ -1113,6 +1079,17 @@ async fn read_version(
         read_notes(&PackRepo::open(root)?, &version)
     })
     .await?;
+    // Uma nota que não vai ser publicada não barra a publicação.
+    if request.include_mod_notes
+        && let Some((name, _)) = base
+            .changes
+            .published_notes()
+            .find(|(_, note)| scan_published_note(note, &stored))
+    {
+        return Err(domain(warden_versioning::Error::PublishSecretInModNote {
+            name: name.to_owned(),
+        }));
+    }
     Ok(VersionToPublish {
         root,
         link,
@@ -1142,21 +1119,11 @@ pub(crate) async fn run_impl(
         tree,
         changes,
         meta,
-    } = read_version(
-        state,
-        operation,
-        pack_id,
-        &request.version,
-        &request.player_notes,
-    )
-    .await?;
+    } = read_version(state, operation, pack_id, request).await?;
 
     let changes = resolve_notes(state, changes).await;
     let notes =
         changelog::render_summary(&request.player_notes, &changes, request.include_mod_notes);
-    if request.include_mod_notes {
-        check_release_text(state, &request.player_notes, &changes, &notes)?;
-    }
     let client = client(state).await?;
     let login = client.user(Some(cancel)).await.map_err(domain)?;
     let remote = publish::read_remote(&client, &link.repo(), cancel)

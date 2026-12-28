@@ -69,8 +69,6 @@ pub enum VersioningErrorCode {
     PublishNotNewer,
     /// O conteúdo a publicar tem algo com cara de chave ou token.
     PublishSecretFound,
-    /// As Notas para os jogadores têm algo com cara de chave ou token.
-    PublishSecretInPlayerNotes,
     /// A nota de um item, que iria para o resumo, tem algo com cara de chave ou token.
     PublishSecretInModNote,
     /// Uma conferência que bloqueia a publicação reprovou (higiene, segredo).
@@ -276,13 +274,6 @@ pub enum Error {
         line: u32,
     },
 
-    /// Algo com cara de chave ou token nas Notas para os jogadores.
-    #[error("algo que parece uma chave nas notas para os jogadores, linha {line}")]
-    PublishSecretInPlayerNotes {
-        /// Linha do que foi escrito (a partir de 1).
-        line: u32,
-    },
-
     /// Algo com cara de chave ou token na nota de um item.
     #[error("algo que parece uma chave na nota de {name}")]
     PublishSecretInModNote {
@@ -448,7 +439,6 @@ impl DomainError for Error {
             Self::AlreadyPublished { .. } => Code::AlreadyPublished,
             Self::PublishNotNewer { .. } => Code::PublishNotNewer,
             Self::PublishSecretFound { .. } => Code::PublishSecretFound,
-            Self::PublishSecretInPlayerNotes { .. } => Code::PublishSecretInPlayerNotes,
             Self::PublishSecretInModNote { .. } => Code::PublishSecretInModNote,
             Self::PublishBlocked { .. } => Code::PublishBlocked,
             Self::GithubNotLinked => Code::GithubNotLinked,
@@ -509,7 +499,6 @@ impl DomainError for Error {
                 put("path", path.clone());
                 put("line", line.to_string());
             }
-            Self::PublishSecretInPlayerNotes { line } => put("line", line.to_string()),
             Self::PublishSecretInModNote { name } => put("name", name.clone()),
             Self::PublishBlocked { count } => put("count", count.to_string()),
             Self::GithubPermissionMissing { permission, .. } => {
@@ -749,11 +738,6 @@ mod tests {
                 },
                 Code::PublishSecretFound,
                 &["line", "path"],
-            ),
-            (
-                Error::PublishSecretInPlayerNotes { line: 2 },
-                Code::PublishSecretInPlayerNotes,
-                &["line"],
             ),
             (
                 Error::PublishSecretInModNote {

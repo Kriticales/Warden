@@ -967,7 +967,7 @@ export const commands = {
 	/**
 	 *  Publica a versão final: confere de novo o que bloqueia, envia e cria a Release.
 	 * 
-	 *  Erros: `versioning.PUBLISH_SECRET_FOUND` (e `_IN_PLAYER_NOTES` / `_IN_MOD_NOTE`), `PUBLISH_BLOCKED` e os do cofre
+	 *  Erros: `versioning.PUBLISH_SECRET_FOUND` (e `_IN_MOD_NOTE`), `PUBLISH_BLOCKED` e os do cofre
 	 *  (`secrets.VAULT_UNAVAILABLE` / `VAULT_FAILED`), com nada enviado; `GITHUB_NOT_LINKED`,
 	 *  `REMOTE_DIVERGED`, `RELEASE_PENDING` (enviado; só a Release falhou) e os do GitHub.
 	 */
@@ -10295,8 +10295,6 @@ export type VersioningErrorCode =
 "PUBLISH_NOT_NEWER" | 
 /**  O conteúdo a publicar tem algo com cara de chave ou token. */
 "PUBLISH_SECRET_FOUND" | 
-/**  As Notas para os jogadores têm algo com cara de chave ou token. */
-"PUBLISH_SECRET_IN_PLAYER_NOTES" | 
 /**  A nota de um item, que iria para o resumo, tem algo com cara de chave ou token. */
 "PUBLISH_SECRET_IN_MOD_NOTE" | 
 /**  Uma conferência que bloqueia a publicação reprovou (higiene, segredo). */

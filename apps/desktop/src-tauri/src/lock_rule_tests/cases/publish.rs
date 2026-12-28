@@ -925,14 +925,16 @@ async fn chave_na_nota_ou_no_recado_barra_a_publicacao_e_diz_onde() {
         .unwrap_err();
     assert_eq!(code(&error), "PUBLISH_SECRET_IN_MOD_NOTE");
     assert_eq!(error.params["name"], "Mod anotado");
+    assert!(gate.requests().is_empty(), "{}", gate.summary());
 
     let message = format!("Atualizem.\n{token}");
     let error = publish_mod_notes(Arc::clone(&state), pack, true, &message)
         .await
         .unwrap_err();
-    assert_eq!(code(&error), "PUBLISH_SECRET_IN_PLAYER_NOTES");
+    assert_eq!(code(&error), "PUBLISH_SECRET_FOUND");
+    assert_eq!(error.params["path"], "Notas para os jogadores");
     assert_eq!(error.params["line"], "2");
-    assert_eq!(count(&gate, PUSH), 0, "nada pode ter sido enviado");
+    assert!(gate.requests().is_empty(), "{}", gate.summary());
 
     // Com a caixa desmarcada a nota não vai, e a publicação segue.
     publish_mod_notes(Arc::clone(&state), pack, false, "")
