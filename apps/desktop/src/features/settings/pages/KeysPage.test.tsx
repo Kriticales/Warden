@@ -6,7 +6,7 @@
  * `.env` antigo.
  */
 import { createMemoryHistory } from '@tanstack/react-router';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -17,7 +17,8 @@ import { deferred, ipcError, type Handler } from '../../../test/backend';
 import { makeAppError } from '../../../test/factories';
 import { renderApp } from '../../../test/render';
 import { fakeAiHandlers, type FakeAiState } from '../ai/testing';
-import { mockSettingsBackend, noSecrets, type FakeState } from '../testing';
+import { settingsKeys } from '../api';
+import { mockSettingsBackend, noSecrets, overviewOf, type FakeState } from '../testing';
 
 const FIRST_PAINT = { timeout: 5000 };
 const CF_KEY = 'chave-de-teste-da-curseforge-1234';
@@ -91,6 +92,43 @@ describe('Chaves e contas (ADR-0069)', () => {
       within(cf).getByRole('heading', { name: 'Como criar a chave da CurseForge' }),
     ).toBeDefined();
     expect(within(cf).getByRole('button', { name: 'Abrir a página no navegador' })).toBeDefined();
+  });
+
+  it('uma falha ao reler as chaves avisa sem apagar o que foi digitado', async () => {
+    let vaultUnavailable = false;
+    const { backend } = setup(
+      {},
+      {},
+      {
+        secrets_overview: () =>
+          vaultUnavailable
+            ? ipcError(
+                makeAppError(
+                  { domain: 'secrets', code: 'VAULT_UNAVAILABLE' },
+                  { params: { secret: 'CurseForge' } },
+                ),
+              )
+            : overviewOf(backend.state),
+      },
+    );
+    const queryClient = createQueryClient();
+    const user = userEvent.setup();
+    await openKeys('', queryClient);
+    const field = within(detail('CurseForge')).getByLabelText('Chave da CurseForge');
+    await user.type(field, CF_KEY);
+
+    vaultUnavailable = true;
+    await act(() => queryClient.refetchQueries({ queryKey: settingsKeys.overview, exact: true }));
+    const error = await screen.findByText(/^O cofre do Windows não está acessível agora/);
+    expect(within(detail('CurseForge')).getByLabelText('Chave da CurseForge')).toBe(field);
+    expect(field).toHaveProperty('value', CF_KEY);
+
+    vaultUnavailable = false;
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => {
+      expect(document.body.contains(error)).toBe(false);
+    });
+    expect(field).toHaveProperty('value', CF_KEY);
   });
 
   it('salvar testa na hora: "Testando…", depois "Funcionando" com ••••final; a chave inteira nunca aparece', async () => {
@@ -380,6 +418,9 @@ describe('Chaves e contas (ADR-0069)', () => {
       expect(
         await within(screen.getByTestId('chave-github')).findByText('Funcionando'),
       ).toBeDefined();
+      await waitFor(() => {
+        expect(queryClient.isMutating()).toBe(0);
+      });
       expect(stale()).toBe(false);
       await user.click(screen.getByTestId('chave-curseforge'));
       await user.click(within(detail('CurseForge')).getByRole('button', { name: 'Testar' }));

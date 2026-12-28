@@ -228,7 +228,7 @@ function busyProps({ busyId }: IgnoreActions, id: string) {
 function Points({ value }: { value: number }) {
   const { t } = useTranslation('saude');
   return (
-    <span className="losses__pts" aria-label={t('pontosRotulo', { pontos: value })}>
+    <span className="losses__pts" aria-label={t('pontosRotulo', { count: value })}>
       {t('pontos', { pontos: value })}
     </span>
   );

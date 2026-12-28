@@ -172,10 +172,17 @@ pub(crate) async fn secrets_set(
     kind: SecretKind,
     value: String,
 ) -> Result<SecretsStatus, AppError> {
-    let value = SecretString::from(value);
+    save_key(&state, kind, SecretString::from(value)).await
+}
+
+async fn save_key(
+    state: &AppState,
+    kind: SecretKind,
+    value: SecretString,
+) -> Result<SecretsStatus, AppError> {
     let secrets = Arc::clone(&state.secrets);
     let status = blocking(move || set_impl(&secrets, kind, &value)).await?;
-    forget_check(&state.key_checks, kind);
+    key_changed(state, kind);
     Ok(status)
 }
 
@@ -186,9 +193,13 @@ pub(crate) async fn secrets_remove(
     state: State<'_, AppState>,
     kind: SecretKind,
 ) -> Result<SecretsStatus, AppError> {
+    remove_key(&state, kind).await
+}
+
+async fn remove_key(state: &AppState, kind: SecretKind) -> Result<SecretsStatus, AppError> {
     let secrets = Arc::clone(&state.secrets);
     let status = blocking(move || remove_impl(&secrets, kind)).await?;
-    forget_check(&state.key_checks, kind);
+    key_changed(state, kind);
     Ok(status)
 }
 
@@ -199,10 +210,20 @@ pub(crate) async fn secrets_test(
     state: State<'_, AppState>,
     kind: SecretKind,
 ) -> Result<SecretTestResult, AppError> {
+    check_saved(&state, kind).await
+}
+
+async fn check_saved(state: &AppState, kind: SecretKind) -> Result<SecretTestResult, AppError> {
+    // Lida antes da chave: se ela for trocada enquanto a API responde, o resultado é da anterior
+    // e não vale para a nova.
+    let generation = state.key_checks.generation(kind);
     let secrets = Arc::clone(&state.secrets);
     let value = blocking(move || Ok(secrets.require(kind)?)).await?;
     let result = test_impl(state.secret_testers.get(kind), kind, value).await;
-    record_check(&state.key_checks, kind, &result);
+    let accepted_or_refused = record_check(&state.key_checks, kind, generation, &result);
+    if accepted_or_refused && kind == SecretKind::Curseforge && result.is_ok() {
+        state.curseforge.forget_rejected();
+    }
     result
 }
 
@@ -266,24 +287,35 @@ fn lock_migration(state: &AppState) -> std::sync::MutexGuard<'_, Option<EnvMigra
 }
 
 /// Guarda o resultado de um **Testar**: só a resposta do serviço conta (sem internet, nada muda).
+/// Devolve `true` se o serviço aceitou ou recusou a chave que continua guardada; `false` se não
+/// houve resposta sobre ela ou se ela foi gravada ou removida desde `generation`.
 fn record_check(
     checks: &KeyChecks,
     kind: SecretKind,
+    generation: u64,
     result: &Result<SecretTestResult, AppError>,
-) {
+) -> bool {
     let outcome = match result {
         Ok(SecretTestResult::Valid) => KeyCheckOutcome::Working,
         Err(error) if is_refusal(error.code) => KeyCheckOutcome::Refused,
-        _ => return,
+        _ => return false,
     };
-    if let Err(error) = checks.record(kind, outcome) {
-        tracing::warn!(?kind, %error, "resultado do teste da chave não gravado");
-    }
+    checks
+        .record_if_unchanged(kind, generation, outcome)
+        .unwrap_or_else(|error| {
+            // Só a gravação do arquivo falha: a chave é a mesma.
+            tracing::warn!(?kind, %error, "resultado do teste da chave não gravado");
+            true
+        })
 }
 
-fn forget_check(checks: &KeyChecks, kind: SecretKind) {
-    if let Err(error) = checks.clear(kind) {
+/// A chave foi gravada ou removida: o que se sabia da anterior deixa de valer.
+fn key_changed(state: &AppState, kind: SecretKind) {
+    if let Err(error) = state.key_checks.clear(kind) {
         tracing::warn!(?kind, %error, "resultado do teste da chave não apagado");
+    }
+    if kind == SecretKind::Curseforge {
+        state.curseforge.key_changed();
     }
 }
 
@@ -451,11 +483,13 @@ mod tests {
             let status = set_impl(&state.secrets, SecretKind::Github, &secret(GITHUB)).unwrap();
             assert!(status.curseforge && status.gemini && status.github);
             assert!(status.openai && status.anthropic);
-            record_check(
+            let generation = state.key_checks.generation(SecretKind::Github);
+            assert!(record_check(
                 &state.key_checks,
                 SecretKind::Github,
+                generation,
                 &Ok(SecretTestResult::Valid),
-            );
+            ));
             drop(state);
             let state = test_state(root);
             let status = state.secrets.status().unwrap();
@@ -545,18 +579,25 @@ mod tests {
         let checks = &state.key_checks;
         let refused = AppError::new(warden_ai::AiErrorCode::KeyInvalid);
         let offline = AppError::new(warden_core::CoreErrorCode::NetworkUnavailable);
-        record_check(checks, SecretKind::Openai, &Err(refused));
+        let record = |result| {
+            let generation = checks.generation(SecretKind::Openai);
+            record_check(checks, SecretKind::Openai, generation, &result)
+        };
+        assert!(record(Err(refused)));
         assert!(checks.refused(SecretKind::Openai));
-        record_check(checks, SecretKind::Openai, &Err(offline));
-        assert!(checks.refused(SecretKind::Openai), "sem internet não muda o teste");
-        record_check(checks, SecretKind::Openai, &Ok(SecretTestResult::NotTestable));
+        assert!(!record(Err(offline)));
+        assert!(
+            checks.refused(SecretKind::Openai),
+            "sem internet não muda o teste"
+        );
+        assert!(!record(Ok(SecretTestResult::NotTestable)));
         assert!(checks.refused(SecretKind::Openai));
-        record_check(checks, SecretKind::Openai, &Ok(SecretTestResult::Valid));
+        assert!(record(Ok(SecretTestResult::Valid)));
         assert_eq!(
             checks.get(SecretKind::Openai).map(|check| check.outcome),
             Some(KeyCheckOutcome::Working)
         );
-        forget_check(checks, SecretKind::Openai);
+        key_changed(&state, SecretKind::Openai);
         assert_eq!(checks.get(SecretKind::Openai), None);
     }
 
@@ -567,16 +608,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
         set_impl(&state.secrets, SecretKind::Openai, &secret(OPENAI)).unwrap();
-        record_check(
-            &state.key_checks,
-            SecretKind::Openai,
-            &Err(AppError::new(warden_ai::AiErrorCode::KeyInvalid)),
-        );
-        record_check(
-            &state.key_checks,
-            SecretKind::Gemini,
-            &Ok(SecretTestResult::Valid),
-        );
+        for (kind, result) in [
+            (
+                SecretKind::Openai,
+                Err(AppError::new(warden_ai::AiErrorCode::KeyInvalid)),
+            ),
+            (SecretKind::Gemini, Ok(SecretTestResult::Valid)),
+        ] {
+            let generation = state.key_checks.generation(kind);
+            record_check(&state.key_checks, kind, generation, &result);
+        }
         let overview = overview_of(&state, key_rows(&state.secrets).unwrap());
         let kinds: Vec<_> = overview.keys.iter().map(|key| key.kind).collect();
         assert_eq!(kinds, SecretKind::ALL.to_vec());
@@ -624,6 +665,180 @@ mod tests {
             assert_eq!(value.expose_secret(), CF);
             self.0.clone()
         }
+    }
+
+    async fn reject_in_search(state: &AppState) {
+        use crate::commands::add_curseforge::{ready_client, search_source};
+        use warden_project::search::{
+            ActiveSource, PackTarget, ProjectKind, SearchSort, SourceQuery, SourceWarningReason,
+        };
+        let ActiveSource::Ready(source) = search_source(state) else {
+            panic!("a busca deveria tentar a chave");
+        };
+        let query = SourceQuery {
+            query: "jei".into(),
+            kind: ProjectKind::Mod,
+            sort: SearchSort::Relevance,
+            environment: None,
+            category: None,
+            include_incompatible: false,
+            target: PackTarget::from_manifest(&warden_packwiz::PackManifest::new("Vale", "1.20.1"))
+                .unwrap(),
+            offset: 0,
+            limit: 10,
+        };
+        let result = source
+            .search(&query, &warden_core::CancellationToken::new())
+            .await;
+        assert!(matches!(result, Err(error) if error.reason == SourceWarningReason::KeyRejected));
+        assert!(ready_client(state).is_none());
+    }
+
+    #[tokio::test]
+    async fn curseforge_recusada_volta_com_teste_valido_ou_regravacao() {
+        use crate::commands::add_curseforge::ready_client;
+        use crate::lock_rule_tests::gate::{Answer, NetGate};
+        use crate::lock_rule_tests::support::case_state;
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        gate.answer("GET", "/v1/mods/search", Answer::bytes([]).with_status(403));
+        let state = case_state(dir.path(), &gate);
+        let kind = SecretKind::Curseforge;
+        save_key(&state, kind, secret(CF)).await.unwrap();
+        reject_in_search(&state).await;
+        state.secret_testers.register(
+            kind,
+            Arc::new(Fixed(Err(AppError::new(
+                warden_core::CoreErrorCode::NetworkUnavailable,
+            )))),
+        );
+        assert!(check_saved(&state, kind).await.is_err());
+        assert!(ready_client(&state).is_none());
+        state.secret_testers.register(kind, Arc::new(Fixed(Ok(()))));
+        assert_eq!(
+            check_saved(&state, kind).await.unwrap(),
+            SecretTestResult::Valid
+        );
+        assert!(ready_client(&state).is_some());
+        reject_in_search(&state).await;
+        save_key(&state, kind, secret(CF)).await.unwrap();
+        assert!(ready_client(&state).is_some());
+        assert_eq!(state.key_checks.get(kind), None);
+    }
+
+    #[tokio::test]
+    async fn cache_da_curseforge_dura_ate_gravar_ou_remover_a_chave() {
+        use crate::commands::{add_curseforge::ready_client, inventory::curseforge};
+        use crate::lock_rule_tests::gate::{Answer, NetGate};
+        use crate::lock_rule_tests::support::case_state;
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        gate.answer(
+            "GET",
+            "/v1/mods/7/description",
+            Answer::json(&serde_json::json!({"data": "x"})),
+        );
+        let state = case_state(dir.path(), &gate);
+        let kind = SecretKind::Curseforge;
+        save_key(&state, kind, secret(CF)).await.unwrap();
+        let old = ready_client(&state).unwrap();
+        old.description(7, None).await.unwrap();
+        save_key(&state, SecretKind::Openai, secret(OPENAI))
+            .await
+            .unwrap();
+        ready_client(&state)
+            .unwrap()
+            .description(7, None)
+            .await
+            .unwrap();
+        assert_eq!(gate.requests().len(), 1);
+        // Conferências como a publicação continuam indo à fonte.
+        curseforge(&state)
+            .unwrap()
+            .description(7, None)
+            .await
+            .unwrap();
+        assert_eq!(gate.requests().len(), 2);
+        save_key(&state, kind, secret(CF)).await.unwrap();
+        ready_client(&state)
+            .unwrap()
+            .description(7, None)
+            .await
+            .unwrap();
+        assert_eq!(gate.requests().len(), 3);
+        remove_key(&state, kind).await.unwrap();
+        // Preenche o cofre diretamente para isolar o efeito da remoção.
+        state.secrets.set(kind, &secret(CF)).unwrap();
+        ready_client(&state)
+            .unwrap()
+            .description(7, None)
+            .await
+            .unwrap();
+        assert_eq!(gate.requests().len(), 4);
+    }
+
+    #[derive(Default)]
+    struct Delayed {
+        valid: bool,
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl SecretTester for Delayed {
+        async fn test(&self, _: SecretString) -> Result<(), AppError> {
+            self.started.notify_one();
+            self.release.notified().await;
+            if self.valid {
+                Ok(())
+            } else {
+                Err(AppError::new(warden_ai::AiErrorCode::KeyInvalid))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn teste_antigo_nao_libera_a_chave_nova_recusada() {
+        use crate::commands::add_curseforge::ready_client;
+        use crate::lock_rule_tests::gate::{Answer, NetGate};
+        use crate::lock_rule_tests::support::case_state;
+        let dir = tempfile::tempdir().unwrap();
+        let gate = NetGate::start().await;
+        gate.answer("GET", "/v1/mods/search", Answer::bytes([]).with_status(403));
+        let state = case_state(dir.path(), &gate);
+        let kind = SecretKind::Curseforge;
+        let tester = Arc::new(Delayed {
+            valid: true,
+            ..Delayed::default()
+        });
+        state.secret_testers.register(kind, tester.clone());
+        save_key(&state, kind, secret(CF)).await.unwrap();
+        let (old, ()) = tokio::join!(check_saved(&state, kind), async {
+            tester.started.notified().await;
+            save_key(&state, kind, secret("chave-nova")).await.unwrap();
+            reject_in_search(&state).await;
+            tester.release.notify_one();
+        });
+        assert_eq!(old.unwrap(), SecretTestResult::Valid);
+        assert!(ready_client(&state).is_none());
+        assert_eq!(state.key_checks.get(kind), None);
+    }
+
+    #[tokio::test]
+    async fn teste_antigo_nao_recusa_a_chave_nova_mesmo_sem_registro_anterior() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let kind = SecretKind::Openai;
+        let tester = Arc::new(Delayed::default());
+        state.secret_testers.register(kind, tester.clone());
+        save_key(&state, kind, secret(OPENAI)).await.unwrap();
+        let (old, ()) = tokio::join!(check_saved(&state, kind), async {
+            tester.started.notified().await;
+            save_key(&state, kind, secret("chave-nova")).await.unwrap();
+            tester.release.notify_one();
+        });
+        assert!(old.is_err());
+        assert_eq!(state.key_checks.get(kind), None);
     }
 
     #[tokio::test]
