@@ -1638,6 +1638,40 @@ mod tests {
         assert!(f.root.join("saves/Mundo/level.dat").is_file());
     }
 
+    /// pa-30: o pack que já distribui um mundo leva também os arquivos novos da pasta dele. Os
+    /// outros mundos continuam de fora.
+    #[tokio::test]
+    async fn arquivo_novo_num_mundo_distribuido_aparece_e_e_salvo() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        put(&f, "saves/Exemplo/level.dat", "exemplo");
+        // O pack já distribui o mundo: o índice o lista.
+        f.cli
+            .refresh(
+                &f.root,
+                false,
+                warden_packwiz_cli::RunContext::new(&CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        save_through_app(&f, "1.0.0").await;
+
+        put(&f, "saves/Exemplo/data/novo.dat", "novo");
+        put(&f, "saves/Teste/level.dat", "teste");
+        assert_eq!(pending(&f), ["saves/Exemplo/data/novo.dat"]);
+        save_through_app(&f, "1.1.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.1.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"saves/Exemplo/level.dat".to_owned()), "{paths:?}");
+            assert!(paths.contains(&"saves/Exemplo/data/novo.dat".to_owned()), "{paths:?}");
+            assert!(paths.iter().all(|path| !path.starts_with("saves/Teste/")), "{paths:?}");
+        }
+    }
+
     /// pb-65: depois de uma falha de rede, o Histórico não paga outra rodada de tentativas no
     /// minuto seguinte, nem para os nomes das versões nem para os mods de geração de mundo.
     #[tokio::test]

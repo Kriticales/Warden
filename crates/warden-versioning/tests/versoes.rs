@@ -464,6 +464,60 @@ fn mundo_distribuido_ou_liberado_entra_na_versao() {
     assert!(repo.unsaved_changes().unwrap().is_empty());
 }
 
+/// pa-30: o que o `refresh` pode deixar no índice. Fica o que o índice já distribuía (com a pasta
+/// do mundo, menos o que o git ignora) e o que o `.gitignore` libera; o resto das pastas do jogo
+/// sai.
+#[test]
+fn refresh_so_deixa_no_indice_o_que_o_pack_distribui() {
+    let (pack, _repo) = TestPack::versioned();
+    let mut rules = rules_without_game_data();
+    // A exclusão depois do `!` volta a valer: o git não guarda o que está em `Travado`.
+    rules.push_str("!/saves/Liberado/\n!/saves/Travado/\n/saves/Travado/*\nsaves/Exemplo/*.tmp\n");
+    pack.write(".gitignore", rules.as_bytes());
+    let before = [
+        "config/a.toml",
+        "saves/Exemplo/level.dat",
+        "screenshots/capa.png",
+    ]
+    .map(String::from);
+    let new = [
+        "config/b.toml",
+        "logs/latest.log",
+        "saves/Exemplo/data/novo.dat",
+        "saves/Exemplo/sobra.tmp",
+        "saves/Liberado/level.dat",
+        "saves/Teste/level.dat",
+        "saves/Travado/level.dat",
+        "screenshots/foto.png",
+    ]
+    .map(String::from);
+    let after: Vec<String> = before.iter().chain(&new).cloned().collect();
+
+    let out = warden_versioning::unlisted_game_data(&pack.root, &before, &after).unwrap();
+
+    assert_eq!(
+        out.into_iter().collect::<Vec<_>>(),
+        [
+            "logs/latest.log",
+            "saves/Exemplo/sobra.tmp",
+            "saves/Teste/level.dat",
+            "saves/Travado/level.dat",
+            "screenshots/foto.png",
+        ]
+    );
+
+    // O git só reinclui um mundo se a pasta for excluída pelo conteúdo, e não inteira.
+    let mut rules = rules_without_game_data();
+    rules.push_str("/saves/*\n!/saves/Aberto/\n");
+    pack.write(".gitignore", rules.as_bytes());
+    let new = ["saves/Aberto/level.dat", "saves/Teste/level.dat"].map(String::from);
+    let out = warden_versioning::unlisted_game_data(&pack.root, &[], &new).unwrap();
+    assert_eq!(
+        out.into_iter().collect::<Vec<_>>(),
+        ["saves/Teste/level.dat"]
+    );
+}
+
 /// pa-30: o ponto inicial de um pack importado sem as regras também não leva os mundos.
 #[test]
 fn ponto_inicial_de_pack_importado_nao_leva_os_mundos() {

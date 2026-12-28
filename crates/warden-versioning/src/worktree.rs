@@ -9,8 +9,9 @@
 //! Nas pastas de dados do jogo ([`GAME_DATA_DIRS`]) um arquivo novo também não conta, mesmo sem
 //! regra no `.gitignore` (uma versão antiga, ou um pack importado, pode não ter): o mundo de teste
 //! iria para o histórico para sempre, e com a publicação, para o GitHub. Entra só o que o pack já
-//! distribui (está no `index.toml`) ou o que o `.gitignore` libera com `!` (ADR-0335). O
-//! `refresh` segue a mesma regra ([`unlisted_game_data`]).
+//! distribui (o arquivo do `index.toml`, ou a pasta inteira onde ele está, como um mundo de
+//! exemplo) ou o que o `.gitignore` libera com `!` (ADR-0335). O `refresh` segue a mesma regra
+//! ([`unlisted_game_data`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -57,27 +58,45 @@ impl GameData {
     }
 }
 
-/// O que o `index.toml` distribui, sem a caixa onde ela não conta.
+/// O que o `index.toml` distribui das pastas de dados do jogo, sem a caixa onde ela não conta.
 struct Distributed {
     files: BTreeSet<String>,
+    /// As pastas de primeiro nível com algum arquivo listado (`saves/exemplo`): o pack distribui
+    /// o mundo inteiro, e um arquivo novo nele também é do pack.
+    folders: BTreeSet<String>,
 }
 
 impl Distributed {
     fn new(listed: &[String], ignore_case: bool) -> Self {
-        let files = listed.iter().map(|path| fold(path, ignore_case)).collect();
-        Self { files }
+        let files: BTreeSet<String> = listed.iter().map(|path| fold(path, ignore_case)).collect();
+        let folders = files
+            .iter()
+            .filter(|path| is_game_data(path, ignore_case))
+            .filter_map(|path| game_folder(path))
+            .map(str::to_owned)
+            .collect();
+        Self { files, folders }
     }
 
-    /// `path` (já sem a caixa) é um arquivo distribuído.
+    /// `path` (já sem a caixa) é um arquivo distribuído ou está numa pasta distribuída.
     fn covers(&self, path: &str) -> bool {
         self.files.contains(path)
+            || game_folder(path).is_some_and(|folder| self.folders.contains(folder))
     }
+}
+
+/// A pasta de primeiro nível dentro de uma pasta do jogo: `saves/Mundo` em
+/// `saves/Mundo/region/r.mca`. `None` para um arquivo solto (`screenshots/foto.png`).
+fn game_folder(path: &str) -> Option<&str> {
+    let first = path.find('/')?;
+    let second = first + 1 + path[first + 1..].find('/')?;
+    Some(&path[..second])
 }
 
 /// Os arquivos que o `refresh` acabou de pôr no índice (`after`) e que não podem ficar lá: novos
 /// numa pasta de dados do jogo, sem que o índice de antes (`before`) os distribuísse nem o
-/// `.gitignore` os libere (ADR-0335). Sai também o que o git ignora, mesmo liberado: o índice
-/// listaria um arquivo que a versão não tem.
+/// `.gitignore` os libere (ADR-0335). Sai também o que o git ignora, mesmo numa pasta distribuída
+/// ou liberada: o índice listaria um arquivo que a versão não tem.
 pub fn unlisted_game_data(
     root: &Path,
     before: &[String],
