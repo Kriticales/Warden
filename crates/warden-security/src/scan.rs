@@ -38,6 +38,9 @@ const MAX_PATH: usize = 1024;
 const WORK_PER_ENTRY: usize = 2 * 1024;
 /// O que custa conferir uma marca de arquivo.
 const WORK_PER_HEADER: usize = 64;
+/// O que custa guardar um cabeçalho que o diretório não mostra. É bem mais que conferi-lo, para a lista
+/// deles não tomar a memória.
+const WORK_PER_UNLISTED: usize = 512;
 /// Maior área de descompactação guardada para o arquivo seguinte.
 const KEPT_BUFFER: usize = 4 * 1024 * 1024;
 
@@ -222,6 +225,8 @@ impl Scanner<'_> {
                 hidden = hidden.or(Some(header));
             }
             if place != Place::Listed {
+                let result = self.budget.work(WORK_PER_UNLISTED);
+                result.map_err(|stop| self.stop(stop, jar, None))?;
                 self.budget.hold(size_of::<Entry<'_>>());
                 unlisted.push(header);
             }
