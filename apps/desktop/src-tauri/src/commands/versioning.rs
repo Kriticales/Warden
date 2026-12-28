@@ -412,7 +412,9 @@ pub(crate) async fn save_preview(
         blocking(move || {
             let repo = PackRepo::open(&root)?;
             let changes = repo.changes_since_last_version(&FileNames)?;
-            let pack_version = read_meta(&root).map(|meta| meta.version).unwrap_or_default();
+            let pack_version = read_meta(&root)
+                .map(|meta| meta.version)
+                .unwrap_or_default();
             Ok((
                 changes,
                 pack_version,
@@ -565,7 +567,8 @@ async fn save_impl(
     }
 
     let version = parsed.to_string();
-    let tag_message = changelog::render_summary(&request.notes, &changes, request.include_mod_notes);
+    let tag_message =
+        changelog::render_summary(&request.notes, &changes, request.include_mod_notes);
     let entry = changelog::entry_from_body(&version, &when.date(), &tag_message);
 
     // Os arquivos de controle antes e depois, para desfazer se o histórico falhar.
@@ -1465,9 +1468,15 @@ mod tests {
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 let handle = state.operations.start(SAVE, Some(id), false);
-                let result =
-                    save_core(&state, &cli, id, &request("1.0.0", "", false), when(), &handle)
-                        .await;
+                let result = save_core(
+                    &state,
+                    &cli,
+                    id,
+                    &request("1.0.0", "", false),
+                    when(),
+                    &handle,
+                )
+                .await;
                 handle.finish(result)
             })
         };
