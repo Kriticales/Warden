@@ -28,3 +28,7 @@ O dono quer saber se o pack ficou mais pesado de uma versão para outra. Os núm
 - Depende dos ganchos da v1: assinatura do perfil, impressão do computador, marca de primeira abertura e a linha em `perf/<pack-id>.jsonl` que a poda das sessões não apaga ([ADR-0039](0039-warden-1-1-profissional.md), gancho 3). Sem eles, os testes feitos antes da 1.1 não entrariam no gráfico.
 - A impressão do computador é um código reduzido, só local, sem identificar a máquina fora do Warden.
 - SPEC T33.
+
+## Nota (28/12/2026, revisão da W-10)
+
+O mínimo de 2 vale **por medida**, não só por teste: tempo, memória e tempo por tick só são julgados quando 2 testes de cada versão têm aquela medida. Sem isso, um único perfil do spark de cada lado bastava para o aviso "mais pesada" pelo tempo por tick.
