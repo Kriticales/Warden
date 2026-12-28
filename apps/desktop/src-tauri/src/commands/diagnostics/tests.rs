@@ -1995,3 +1995,277 @@ fn with_severity(
         ..entry.clone()
     }
 }
+
+/// Um jar do NeoForge cujo mod vem num jar embutido, como o do Sinytra Connector publicado.
+fn neoforge_jar_with_nested_mod(mod_id: &str) -> Vec<u8> {
+    let zip_of = |entries: &[(&str, &[u8])]| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut bytes);
+        for (name, content) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap();
+        bytes.into_inner()
+    };
+    let toml = format!(
+        "modLoader = \"javafml\"\nloaderVersion = \"[1,)\"\nlicense = \"MIT\"\n\n\
+         [[mods]]\nmodId = \"{mod_id}\"\nversion = \"1.0.0\"\n"
+    );
+    let inner = zip_of(&[("META-INF/neoforge.mods.toml", toml.as_bytes())]);
+    let list = serde_json::json!({"jars": [{
+        "identifier": {"group": "exemplo", "artifact": mod_id},
+        "version": {"range": "[1,)", "artifactVersion": "1.0.0"},
+        "path": "META-INF/jarjar/mod.jar"
+    }]})
+    .to_string();
+    zip_of(&[
+        ("META-INF/jarjar/metadata.json", list.as_bytes()),
+        ("META-INF/jarjar/mod.jar", &inner),
+    ])
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    warden_packwiz::hash::hash_bytes(warden_packwiz::hash::HashFormat::Sha256, bytes)
+}
+
+/// Um pack NeoForge 1.21.1 com os arquivos dados, sem o packwiz.
+fn neoforge_pack(state: &AppState, dir: &Path, files: &[(&str, &[u8])]) -> PackId {
+    let root = dir.join("pack");
+    fs::create_dir_all(&root).unwrap();
+    let mut index = warden_packwiz::PackIndex::default();
+    for (path, bytes) in files {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, bytes).unwrap();
+        index.files.push(warden_packwiz::IndexEntry {
+            file: (*path).to_owned(),
+            hash: sha256(bytes),
+            hash_format: String::new(),
+            alias: String::new(),
+            metafile: path.ends_with(".pw.toml"),
+            preserve: false,
+        });
+    }
+    let mut manifest = warden_packwiz::PackManifest::new("Vale D03", "1.21.1");
+    manifest
+        .versions
+        .get_or_insert_with(BTreeMap::new)
+        .insert("neoforge".into(), "21.1.200".into());
+    let index_text = index.to_toml_string();
+    manifest.index.hash = sha256(index_text.as_bytes());
+    fs::write(root.join("index.toml"), index_text).unwrap();
+    fs::write(root.join("pack.toml"), manifest.to_toml_string()).unwrap();
+    let record = PackRecord {
+        id: PackId::new(),
+        name: "Vale D03".into(),
+        path: root,
+        last_test: None,
+        extra: BTreeMap::new(),
+    };
+    let id = record.id;
+    state.packs.insert(record).unwrap();
+    id
+}
+
+/// O `mod_id` de cada "Adicionar dependência" do "Por que travou" de uma sessão que terminou com
+/// o log dado, com os jars dos mods também na instância do teste.
+async fn added_after_crash(
+    state: &AppState,
+    pack: PackId,
+    jars: &[(&str, &[u8])],
+    output: &str,
+) -> Vec<String> {
+    let dirs = warden_instance::InstanceDirs::for_pack(&state.paths, pack);
+    for (path, bytes) in jars {
+        let file = dirs.game_dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    let started = std::time::SystemTime::now();
+    let session = warden_launcher::session::SessionDir::create(
+        &dirs.state_dir.join("sessions"),
+        started,
+    )
+    .unwrap();
+    fs::write(session.output_log(), output).unwrap();
+    let exit = warden_launcher::process::GameExit {
+        outcome: warden_launcher::outcome::Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: warden_launcher::outcome::CrashArtifacts::default(),
+    };
+    let game = warden_launcher::GameSpec::new("1.21.1", warden_launcher::LoaderSpec::Vanilla)
+        .unwrap();
+    let record = warden_launcher::session::SessionRecord::from_exit(
+        started,
+        &exit,
+        &game,
+        21,
+        None,
+        &dirs.game_dir,
+    );
+    session.write_record(&record).unwrap();
+    let id = session.path().file_name().unwrap().to_string_lossy().into_owned();
+    let diagnosis = super::crash::crash_of_session(state, pack, &id)
+        .await
+        .unwrap();
+    diagnosis
+        .findings
+        .iter()
+        .flat_map(|entry| entry.finding.fixes())
+        .filter_map(|fix| match fix {
+            SuggestedFix::AddDependency { mod_id, .. } => Some(mod_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// O log de um NeoForge 1.21.1 que parou porque um mod Fabric, pelo Connector, pede a
+/// `fabric_api`.
+fn missing_fabric_api_log() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../crates/warden-diagnostics/tests/corpus/\
+         spike-tentativa1-falhou-diferente-dependencia/output.log",
+    );
+    fs::read_to_string(path).unwrap()
+}
+
+/// pa-22: com o Sinytra Connector, a original da Fabric API não serve (o Connector a descarta);
+/// depois do travamento, o botão leva à Forgified, como no pré-teste. Sem ele, nada muda.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn por_que_travou_com_o_connector_leva_a_forgified() {
+    let connector = neoforge_jar_with_nested_mod("connector");
+    let other = neoforge_jar_with_nested_mod("outromod");
+    let log = missing_fabric_api_log();
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = neoforge_pack(&state, dir.path(), &[("mods/connector.jar", &connector)]);
+    let jars: [(&str, &[u8]); 1] = [("mods/connector.jar", &connector)];
+    let added = added_after_crash(&state, pack, &jars, &log).await;
+    assert_eq!(added, ["forgified-fabric-api"], "pelo jar do Connector");
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = neoforge_pack(&state, dir.path(), &[("mods/outro.jar", &other)]);
+    let jars: [(&str, &[u8]); 1] = [("mods/outro.jar", &other)];
+    let added = added_after_crash(&state, pack, &jars, &log).await;
+    assert_eq!(added, ["fabric_api"], "sem o Connector, a original");
+}
+
+/// Sem o jar do Connector na instância, o projeto dele na loja basta (como no pré-teste).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn por_que_travou_reconhece_o_connector_pela_loja() {
+    let meta = "name = \"Connector\"\nfilename = \"connector.jar\"\nside = \"both\"\n\n\
+                [download]\nurl = \"https://cdn.modrinth.com/data/u58R1TMW/versions/x/connector.jar\"\n\
+                hash-format = \"sha512\"\nhash = \"00\"\n\n\
+                [update]\n[update.modrinth]\nmod-id = \"u58R1TMW\"\nversion = \"x\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = neoforge_pack(
+        &state,
+        dir.path(),
+        &[("mods/connector.pw.toml", meta.as_bytes())],
+    );
+    let added = added_after_crash(&state, pack, &[], &missing_fabric_api_log()).await;
+    assert_eq!(added, ["forgified-fabric-api"]);
+}
+
+/// Uma sessão de NeoForge que travou com o log dado.
+fn crashed_on_neoforge(
+    state: &AppState,
+    pack: PackId,
+    output: &str,
+) -> warden_launcher::session::SessionDir {
+    let dirs = warden_instance::InstanceDirs::for_pack(&state.paths, pack);
+    let started = std::time::SystemTime::now();
+    let session = warden_launcher::session::SessionDir::create(
+        &dirs.state_dir.join("sessions"),
+        started,
+    )
+    .unwrap();
+    fs::write(session.output_log(), output).unwrap();
+    let exit = warden_launcher::process::GameExit {
+        outcome: warden_launcher::outcome::Outcome::Crashed,
+        exit_code: Some(1),
+        stop_requested: false,
+        duration_ms: 1_000,
+        artifacts: warden_launcher::outcome::CrashArtifacts::default(),
+    };
+    let loader = warden_launcher::LoaderSpec::NeoForge {
+        version: "21.1.93".into(),
+    };
+    let game = warden_launcher::GameSpec::new("1.21.1", loader).unwrap();
+    let record = warden_launcher::session::SessionRecord::from_exit(
+        started,
+        &exit,
+        &game,
+        21,
+        None,
+        &dirs.game_dir,
+    );
+    session.write_record(&record).unwrap();
+    session
+}
+
+/// Achado da revisão: o resultado que uma versão anterior gravou no `session.json` leva à Fabric
+/// API original. Ao devolver, com o Connector no pack, leva à Forgified; o arquivo não muda.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resultado_gravado_antes_tambem_leva_a_forgified() {
+    let meta = "name = \"Connector\"\nfilename = \"connector.jar\"\nside = \"both\"\n\n\
+                [download]\nurl = \"https://cdn.modrinth.com/data/u58R1TMW/versions/x/connector.jar\"\n\
+                hash-format = \"sha512\"\nhash = \"00\"\n\n\
+                [update]\n[update.modrinth]\nmod-id = \"u58R1TMW\"\nversion = \"x\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let pack = neoforge_pack(
+        &state,
+        dir.path(),
+        &[("mods/connector.pw.toml", meta.as_bytes())],
+    );
+    let session = crashed_on_neoforge(&state, pack, &missing_fabric_api_log());
+    let id = session.path().file_name().unwrap().to_string_lossy().into_owned();
+    let now = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+
+    // O que a versão anterior gravava: o mesmo resultado, com a original.
+    let old = serde_json::to_string(&now)
+        .unwrap()
+        .replace("forgified-fabric-api", "fabric_api");
+    assert!(old.contains("fabric_api"), "{old}");
+    let mut record = session.read_record().unwrap();
+    record.extra.insert(
+        super::crash::SESSION_FIELD.to_owned(),
+        serde_json::from_str(&old).unwrap(),
+    );
+    session.write_record(&record).unwrap();
+    let stored = serde_json::to_string(&session.read_record().unwrap().extra).unwrap();
+
+    let shown = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+    assert_eq!(shown, now);
+    let after = serde_json::to_string(&session.read_record().unwrap().extra).unwrap();
+    assert_eq!(after, stored, "o session.json não é regravado");
+
+    // Sem o Connector no pack, o gravado vale como está.
+    let other = tempfile::tempdir().unwrap();
+    let state = test_state(other.path());
+    let pack = neoforge_pack(&state, other.path(), &[]);
+    let session = crashed_on_neoforge(&state, pack, &missing_fabric_api_log());
+    let id = session.path().file_name().unwrap().to_string_lossy().into_owned();
+    let mut record = session.read_record().unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&old).unwrap();
+    record
+        .extra
+        .insert(super::crash::SESSION_FIELD.to_owned(), stored.clone());
+    session.write_record(&record).unwrap();
+    let shown = super::crash::crash_of_session(&state, pack, &id)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(&shown).unwrap(), stored);
+}

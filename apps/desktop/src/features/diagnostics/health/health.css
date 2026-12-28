@@ -9,6 +9,9 @@
   margin-top: var(--space-1);
   font-size: var(--text-sm);
 }
+.losses + .health-panel__more {
+  margin-left: calc(48px + var(--space-3));
+}
 .health-panel__bands {
   margin-top: var(--space-2);
 }

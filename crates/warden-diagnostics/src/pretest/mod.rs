@@ -14,7 +14,7 @@ mod rules;
 
 pub use index_pass::{IndexPass, attribute_mixin_owners, build_index};
 pub(crate) use mc_version::release_cmp;
-pub use rules::UNCONFIRMED_DEP_TITLE;
+pub use rules::{UNCONFIRMED_DEP_TITLE, asks_for_original_fabric_api, redirect_to_forgified};
 
 use std::collections::HashMap;
 

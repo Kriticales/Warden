@@ -6,6 +6,7 @@
 //! `ContainedDeps` do manifesto do Forge 1.12.2 e `Embedded-Dependencies-Mod`). Nada vai para o
 //! disco.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
@@ -298,13 +299,13 @@ fn read_archive<R: Read + Seek>(
     meta.class_version = predominant;
     meta.max_class_version = max.filter(|m| Some(*m) != predominant);
 
-    let mut seen: Vec<String> = Vec::new();
+    // Um descritor cabe até 100 mil caminhos: a procura do repetido não pode ser linear.
+    let mut seen: HashSet<String> = HashSet::new();
     for (path, declared_by, jarjar) in nested {
         let lookup = path.trim_start_matches('/').to_owned();
-        if seen.contains(&lookup) {
+        if !seen.insert(lookup.clone()) {
             continue;
         }
-        seen.push(lookup.clone());
         let metadata = read_nested(&mut zip, &lookup, limits, depth, budget, &mut warnings);
         meta.nested.push(NestedJar {
             path,

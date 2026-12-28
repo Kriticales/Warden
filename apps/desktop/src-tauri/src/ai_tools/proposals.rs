@@ -1,6 +1,6 @@
 //! As propostas da IA no app (SPEC T14 ✦ passo 3; ARCHITECTURE §9.5 "Propostas"; ROADMAP D-14;
 //! CA-T14-12): conferir o alvo quando a IA propõe ([`check`]), mostrar a diferença exata
-//! ([`review`]), aplicar pelos fluxos normais ([`apply`]) e descartar ([`discard`]).
+//! ([`review`]), aplicar pelos fluxos normais ([`apply_notifying`]) e descartar ([`discard`]).
 //!
 //! Cada proposta é preparada pelos mesmos serviços da interface, sem gravar nada:
 //! - adicionar: o plano de "Adicionar" (`add_plan`, com as dependências obrigatórias);
@@ -831,6 +831,7 @@ async fn execute(
 
 /// **Aplicar**: confere que vai ser gravado o que foi mostrado (`token`), cria o ponto de
 /// segurança quando muda o pack, grava pelo fluxo normal e marca a proposta como aplicada.
+#[cfg(test)]
 pub(crate) async fn apply(
     state: &AppState,
     pack_id: PackId,
@@ -841,7 +842,47 @@ pub(crate) async fn apply(
     apply_using(state, pack_id, conversation_id, proposal_id, token, None).await
 }
 
-/// [`apply`] com o packwiz dado (`None`: o sidecar do app; os testes passam o de `binaries/`).
+/// O **Aplicar** do comando: [`apply_using`] passando a `notify` as partes do pack que mudaram.
+pub(crate) async fn apply_notifying(
+    state: &AppState,
+    pack_id: PackId,
+    conversation_id: &str,
+    proposal_id: &str,
+    token: &str,
+    cli: Option<&Packwiz>,
+    notify: impl FnOnce(Vec<PackArea>),
+) -> Result<ProposalApplied, AppError> {
+    // Lido antes: no erro a proposta não volta, e o ponto de segurança já pode existir.
+    let areas = proposed_areas(state, pack_id, conversation_id, proposal_id);
+    let result = apply_using(state, pack_id, conversation_id, proposal_id, token, cli).await;
+    // Também no erro: reler sem precisar não custa nada.
+    if !areas.is_empty() {
+        notify(areas);
+    }
+    result
+}
+
+/// As partes do pack que a proposta muda; nenhuma se ela não existe.
+fn proposed_areas(
+    state: &AppState,
+    pack_id: PackId,
+    conversation_id: &str,
+    proposal_id: &str,
+) -> Vec<PackArea> {
+    store(state, pack_id)
+        .load(conversation_id)
+        .ok()
+        .and_then(|conversation| {
+            conversation
+                .proposals
+                .iter()
+                .find(|proposal| proposal.id == proposal_id)
+                .map(|proposal| areas_of(&proposal.change))
+        })
+        .unwrap_or_default()
+}
+
+/// Aplica com o packwiz dado (`None`: o sidecar do app; os testes passam o de `binaries/`).
 async fn apply_using(
     state: &AppState,
     pack_id: PackId,

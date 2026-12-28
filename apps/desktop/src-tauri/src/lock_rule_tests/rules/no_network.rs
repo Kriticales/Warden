@@ -355,7 +355,7 @@ pub(super) const ROWS: &[Row] = &[
     (
         "diagnostics_crash_get",
         Rule::NoNetwork {
-            reason: "lê o pack com a trava e a solta antes da análise, que é só disco",
+            reason: "lê o pack com a trava e a solta antes da análise, que é só disco; o resultado gravado que cita a Fabric API original lê o pack do mesmo jeito",
             proof: Proof::Case(case!(no_network::diagnose_crash)),
         },
     ),

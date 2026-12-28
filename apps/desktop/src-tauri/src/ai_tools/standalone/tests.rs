@@ -23,8 +23,9 @@ use super::{
 use crate::ai_tools::tests::{
     CUT_MARK, LOADER_CLEAN, LOADER_QUESTION, MARKER_CLEAN, MARKER_LOG, MARKER_NOTE,
     OTHER_PLAYER_CLEAN, OTHER_PLAYER_LOG, OTHER_PLAYER_NOTE, PERSONAL_QUESTION, SERVER_IP, Setup,
-    assert_clean, assert_markers, calls, giant_line, last_user_text, no_conclusion, save_compact,
-    sent_bytes, set_player, set_player_name, setup, two_sends_at_once,
+    assert_clean, assert_markers, calls, giant_line, last_user_text, no_conclusion,
+    pause_after_load, save_compact, sent_bytes, set_player, set_player_name, setup,
+    two_sends_at_once,
 };
 use crate::commands::ai::{
     AiConversationState, AiPreviewRequest, AiSource, AiStandalonePreviewRequest,
@@ -567,6 +568,35 @@ async fn ca_t14_29_busca_de_issues_so_com_a_permissao() {
     assert!(step.external.is_none(), "nada foi pedido ao GitHub");
     // Fora a IA, só o pedido do texto do link saiu.
     assert_eq!(paste.received_requests().await.unwrap().len(), 1);
+}
+
+/// pb-26: a conversa sem pack é marcada como ocupada antes de ser lida.
+#[tokio::test]
+async fn apagar_sem_pack_entre_a_leitura_e_a_resposta_nao_traz_a_conversa_de_volta() {
+    let setup = setup(Box::new(|_, _| no_conclusion())).await;
+    let paste = paste_server().await;
+    use_bases(&paste);
+    let preview = standalone_preview_impl(&setup.state, request("https://mclo.gs/abc123"))
+        .await
+        .unwrap();
+    let id =
+        standalone_start_impl(&setup.state, &preview.preview_id, AiPermissions::default()).unwrap();
+    let (loaded, resume) = pause_after_load(&setup.state);
+    let delete = async {
+        loaded.await.unwrap();
+        standalone_delete_impl(&setup.state, &id).unwrap();
+        resume.send(()).unwrap();
+    };
+    let (run, ()) = tokio::join!(
+        standalone_run_impl(&setup.state, &id, std::sync::Arc::new(|_| {})),
+        delete
+    );
+    let dir = setup.state.paths.data_dir().join("ai").join(STANDALONE_DIR);
+    assert!(
+        !dir.join(format!("{id}.json")).exists(),
+        "o arquivo da conversa voltou depois de apagar"
+    );
+    assert!(run.is_err(), "cancelada: {run:?}");
 }
 
 #[tokio::test]

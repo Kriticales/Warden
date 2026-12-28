@@ -5,7 +5,7 @@
  */
 export const travamentos = {
   titulo: 'Travamentos',
-  subtitulo: 'dos seus testes, agrupados pela causa',
+  resumo: 'Travamentos dos seus testes, agrupados pela causa.',
   carregando: 'Lendo os travamentos…',
   erro: 'Não foi possível ler os travamentos.',
   vazio: 'Nenhum teste deste pack travou.',

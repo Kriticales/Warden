@@ -333,6 +333,8 @@ export function Console({
             size="sm"
             variant="ghost"
             icon={paused ? Play : Pause}
+            // Pausar antes da primeira linha deixaria "Nenhuma linha ainda" na tela.
+            disabled={!paused && lines.length === 0}
             onClick={paused ? resume : pause}
           >
             {paused ? t('console.retomar') : t('console.pausar')}
@@ -475,6 +477,22 @@ function ConsoleLog({
     opened.current = true;
     virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
   }, [following, rows.length, lastSeq, virtualizer]);
+
+  // O log também muda de altura sem chegar linha (um aviso aparece acima dele, a janela muda de
+  // tamanho): quem acompanha o fim continua vendo as últimas. Com o botão do mouse apertado no
+  // log (arrastando a barra ou selecionando), nada se mexe.
+  useEffect(() => {
+    const element = logRef.current;
+    if (!element || !following || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const { count } = virtualizer.options;
+      if (count > 0 && !dragging.current) virtualizer.scrollToIndex(count - 1, { align: 'end' });
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [following, logRef, virtualizer]);
 
   // Arrastar a barra de rolagem: o soltar pode acontecer fora do log.
   useEffect(() => {

@@ -48,33 +48,41 @@ export function KeysPage({
   };
   const anyKey = overview.data?.keys.some((key) => key.configured) ?? false;
 
+  const retry = () => {
+    void overview.refetch();
+  };
+
   let body;
-  if (overview.isPending) {
-    body = <LoadingState label={t('chaves.carregando')} />;
+  if (overview.data !== undefined) {
+    // Uma releitura que falha não tira a tela do lugar: o que está sendo digitado continua no
+    // campo, com o erro à vista acima do que foi lido antes.
+    body = (
+      <>
+        {overview.isError ? (
+          <div className="spage__notice">
+            <ErrorPanel compact error={overview.error} onRetry={retry} />
+          </div>
+        ) : null}
+        <KeysBody
+          overview={overview.data}
+          selected={selected}
+          replace={replace === true}
+          tests={tests}
+          onTest={(kind) => {
+            void run(kind);
+          }}
+          onChanged={forget}
+        />
+      </>
+    );
   } else if (overview.isError) {
     body = (
       <div className="spage__pad">
-        <ErrorPanel
-          error={overview.error}
-          onRetry={() => {
-            void overview.refetch();
-          }}
-        />
+        <ErrorPanel error={overview.error} onRetry={retry} />
       </div>
     );
   } else {
-    body = (
-      <KeysBody
-        overview={overview.data}
-        selected={selected}
-        replace={replace === true}
-        tests={tests}
-        onTest={(kind) => {
-          void run(kind);
-        }}
-        onChanged={forget}
-      />
-    );
+    body = <LoadingState label={t('chaves.carregando')} />;
   }
 
   return (
