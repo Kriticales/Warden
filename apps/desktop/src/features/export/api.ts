@@ -19,6 +19,7 @@ import { queryKeys } from '../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../lib/ipc/query';
 import { useOperations } from '../../app/tasks/useOperations';
 import { packsKeys } from '../packs/api';
+import { useExportResults } from './results';
 
 /** Tipo da operação de `export_run` (`OperationKind` no Rust). */
 export const EXPORT_OPERATION = 'export.run';
@@ -46,9 +47,20 @@ export function useExcludeFromPack(packId: PackId) {
   });
 }
 
-/** `null` = a pessoa fechou o diálogo de destino sem escolher. */
+/**
+ * Exporta e guarda o resultado em `results`, de onde o painel o mostra. Isso fica nas opções da
+ * mutation, e não no `mutate`: só elas são chamadas com o painel já fora da tela. `null` = a
+ * pessoa fechou o diálogo de destino sem escolher.
+ */
 export function useExportRun(packId: PackId) {
-  return useCommandMutation((format: ExportFormat) => commands.exportRun(packId, CURRENT, format));
+  return useCommandMutation((format: ExportFormat) => commands.exportRun(packId, CURRENT, format), {
+    onMutate: (format) => {
+      useExportResults.getState().clear(packId, format);
+    },
+    onSuccess: (value, format) => {
+      if (value) useExportResults.getState().keep(packId, format, value);
+    },
+  });
 }
 
 export function useRevealExport() {

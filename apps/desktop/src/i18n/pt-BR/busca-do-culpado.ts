@@ -135,9 +135,9 @@ export const buscaDoCulpado = {
   assistido: {
     titulo: 'Rodada {{rodada}} · modo assistido',
     texto_one:
-      'O jogo está aberto com {{count}} mod. Faça no jogo o que causa o problema e diga o que aconteceu.',
+      'A rodada abriu o jogo com {{count}} mod. Faça no jogo o que causa o problema e diga o que aconteceu.',
     texto_other:
-      'O jogo está aberto com {{count}} mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
+      'A rodada abriu o jogo com {{count}} mods. Faça no jogo o que causa o problema e diga o que aconteceu.',
     aconteceu: 'Aconteceu',
     naoAconteceu: 'Não aconteceu',
     naoDeu: 'Não deu para testar',

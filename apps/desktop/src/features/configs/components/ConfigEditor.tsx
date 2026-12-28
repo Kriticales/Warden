@@ -41,9 +41,16 @@ import { ErrorPanel } from '../../../components/common/ErrorPanel';
 import { Alert } from '../../../components/ui/alert';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent } from '../../../components/ui/dialog';
-import { showToast } from '../../../components/ui/toast';
+import { dismissToast, showToast } from '../../../components/ui/toast';
 import { formatBytes } from '../../../lib/format';
-import type { ConfigContent, ConfigField, ConfigOrigin, PackId } from '../../../lib/ipc/bindings';
+import type {
+  AppError,
+  ConfigContent,
+  ConfigField,
+  ConfigOrigin,
+  PackId,
+} from '../../../lib/ipc/bindings';
+import { appErrorMessage, toAppError } from '../../../lib/ipc/errors';
 import { commandError } from '../../../lib/ipc/query';
 import { useConfigWrite } from '../api';
 import {
@@ -194,6 +201,25 @@ function isChangedOnDisk(error: unknown): boolean {
   return code?.domain === 'project' && code.code === 'FILE_CHANGED_ON_DISK';
 }
 
+/** O aviso fixo da falha de gravação de cada arquivo. Fora do componente, porque o editor é refeito
+ * quando se volta ao arquivo, e a próxima tentativa ainda tem de fechar o aviso. */
+const failureToasts = new Map<string, number>();
+
+/** Chama `then` quando `element` estiver numa parte escondida (já agora, se estiver). */
+function whenHidden(element: HTMLElement, then: () => void): () => void {
+  const check = () => {
+    if (element.closest('[hidden]')) then();
+  };
+  const observer = new MutationObserver(check);
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    observer.observe(node, { attributeFilter: ['hidden'] });
+  }
+  check();
+  return () => {
+    observer.disconnect();
+  };
+}
+
 export function ConfigEditor({
   packId,
   origin,
@@ -227,6 +253,7 @@ export function ConfigEditor({
   });
 
   const name = baseName(file.path);
+  const fileKey = `${packId}:${origin}:${file.path}`;
   const [base, setBase] = useState(() => baseOf(file));
   // Da leitura em que o texto se apoia, não da mais nova: se outro programa troca o arquivo por
   // algo que não se edita, o que foi digitado continua contando como alteração não salva.
@@ -247,6 +274,8 @@ export function ConfigEditor({
   // Não é o `isPending` da gravação: ele muda num desenho e a `base` em outro, e entre os dois o
   // aviso de conflito piscaria. Este estado termina junto com a `base`.
   const [saving, setSaving] = useState(false);
+  // A última gravação que falhou, até a próxima tentativa, o descarte ou a releitura do arquivo.
+  const [failure, setFailure] = useState<{ error: AppError } | null>(null);
   // O arquivo no disco já não é aquele em que o texto se baseia.
   const external = !saving && file.hash !== base.hash && file !== base.outdated;
   const conflict = external && pending;
@@ -294,6 +323,7 @@ export function ConfigEditor({
 
   const reloadFrom = (content: ConfigContent) => {
     const next = baseOf(content);
+    setFailure(null);
     setBase(next);
     setText(next.text);
     setResetKey((key) => key + 1);
@@ -313,6 +343,10 @@ export function ConfigEditor({
   const doWrite = useCallback(
     async (expectedHash: string, body: string): Promise<boolean> => {
       setSaving(true);
+      setFailure(null);
+      const earlier = failureToasts.get(fileKey);
+      if (earlier !== undefined) dismissToast(earlier);
+      let written = false;
       try {
         const saved = await write.mutateAsync({
           origin,
@@ -320,6 +354,7 @@ export function ConfigEditor({
           text: body,
           expectedHash,
         });
+        written = true;
         const outdated = shown.current;
         setBase((previous) => ({ ...previous, text: body, hash: saved.hash, outdated }));
         setSaving(false);
@@ -330,14 +365,33 @@ export function ConfigEditor({
         });
         await onSaved.current?.({ previousHash: expectedHash, hash: saved.hash });
         return true;
-      } catch {
+      } catch (error) {
         setSaving(false);
         setDialog('none');
+        if (!written) setFailure({ error: toAppError(error) });
         return false;
       }
     },
-    [write, origin, file.path, name, t],
+    [write, origin, file.path, fileKey, name, t],
   );
+
+  // O erro é desenhado dentro do editor. Se a moldura do pack o esconde (antes da gravação, ou
+  // depois, quando ela mesma descobre que a pasta sumiu), ele vai para um aviso fixo, um por falha.
+  const warned = useRef<object | null>(null);
+  useEffect(() => {
+    if (!failure || !pending || !section.current) return;
+    return whenHidden(section.current, () => {
+      if (warned.current === failure) return;
+      warned.current = failure;
+      const toast = showToast({
+        kind: 'danger',
+        title: t('editor.erroGravar', { arquivo: name }),
+        text: appErrorMessage(failure.error),
+        persistent: true,
+      });
+      failureToasts.set(fileKey, toast);
+    });
+  }, [failure, pending, fileKey, name, t]);
 
   // Sempre a versão mais nova, sem refazer o registro a cada tecla.
   const latest = useRef({ text, base, doWrite });
@@ -412,6 +466,7 @@ export function ConfigEditor({
       setText(saved);
     }
     setFormReset((key) => key + 1);
+    setFailure(null);
   }, []);
 
   useEffect(() => {

@@ -119,6 +119,8 @@ function names(list: readonly { name?: string; title?: string }[]): string {
 
 function Preview({ preview }: { preview: ProposalPreview }) {
   const { t } = useTranslation('iaPropostas');
+  // As frases da Lixeira são as da confirmação de Remover.
+  const { t: tEditor } = useTranslation('editor');
   switch (preview.kind) {
     case 'addMod': {
       const plan = preview.plan;
@@ -131,6 +133,9 @@ function Preview({ preview }: { preview: ProposalPreview }) {
             {entering.map((node) => (
               <li key={node.key}>
                 <b>{node.title}</b> {node.versionNumber}
+                {node.channel !== 'release' ? (
+                  <span className="t-warn"> {t(`dialogo.canal.${node.channel}`)}</span>
+                ) : null}
                 {node.role === 'required' && node.requiredBy.length > 0 ? (
                   <span className="t-3">
                     {' '}
@@ -160,6 +165,11 @@ function Preview({ preview }: { preview: ProposalPreview }) {
     }
     case 'removeMod': {
       const plan = preview.plan;
+      // A proposta tira só os alvos: as dependências sem uso continuam no pack.
+      const ways = new Map(plan.recovery.map((item) => [item.path, item.way]));
+      const trashed = plan.targets
+        .flatMap((target) => target.files)
+        .filter((file) => ways.get(file) === 'trash').length;
       return (
         <div className="stack-2" data-testid="previa-remover">
           <p className="t-sm">{t('dialogo.sai', { nomes: names(plan.targets) })}</p>
@@ -173,6 +183,13 @@ function Preview({ preview }: { preview: ProposalPreview }) {
           ) : null}
           {plan.orphans.length > 0 ? (
             <p className="t-sm t-2">{t('dialogo.semUso', { nomes: names(plan.orphans) })}</p>
+          ) : null}
+          {trashed > 0 ? (
+            <p className="t-sm t-warn">
+              {plan.targets.length === 1
+                ? tEditor('mods.remover.voltaLixeira')
+                : tEditor('mods.remover.voltaVariosLixeira', { count: trashed })}
+            </p>
           ) : null}
         </div>
       );

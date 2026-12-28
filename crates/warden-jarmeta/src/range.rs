@@ -263,15 +263,25 @@ impl LegacyRelease {
             .filter_map(|piece| Self::parse(piece.trim_matches('.')))
     }
 
-    /// `true` se duas versões ligadas por `-` (`1.8-1.12.2`, `1.8 - 1.12`) têm `target` entre
-    /// elas, com as pontas; a de cima sem correção vale para a linha inteira.
+    /// `true` se duas versões ligadas por `-` (`1.8-1.12.2`, `1.8 - 1.12`, `1.8-1.12.x`) têm
+    /// `target` entre elas, com as pontas; a de cima sem correção (`1.12` ou `1.12.x`) vale para
+    /// a linha inteira.
     fn interval_covers(text: &str, target: Self) -> bool {
         let pieces: Vec<&str> = text.split('-').map(str::trim).collect();
         let not_version = |c: char| !c.is_ascii_digit() && c != '.';
         pieces.windows(2).any(|pair| {
             let [left, right] = pair else { return false };
-            let low = left.rsplit(not_version).next().and_then(Self::parse);
-            let high = right.split(not_version).next().and_then(Self::parse);
+            let low = left
+                .trim_end_matches(['x', 'X', '*'])
+                .trim_end_matches('.')
+                .rsplit(not_version)
+                .next()
+                .and_then(Self::parse);
+            // De `1.12.x` sobra `1.12.`, que é a linha 1.12.
+            let high = right
+                .split(not_version)
+                .next()
+                .and_then(|piece| Self::parse(piece.trim_end_matches('.')));
             let (Some(low), Some(high)) = (low, high) else {
                 return false;
             };
@@ -347,6 +357,10 @@ mod tests {
             ("1.8-1.12.2", "1.10.2"),
             ("1.8 - 1.12", "1.12.2"),
             ("Minecraft 1.8 - 1.12", "1.9.4"),
+            // Uma ponta escrita como linha inteira.
+            ("1.8-1.12.x", "1.10.2"),
+            ("1.8.x-1.12.x", "1.10.2"),
+            ("1.8.*-1.12.*", "1.12.2"),
             ("[1.8,1.13)", "1.10.2"),
             ("[1.7.10,)", "1.12.2"),
             // Lidas só como faixa Maven, estas duas recusariam a 1.12.2.
@@ -366,6 +380,8 @@ mod tests {
             ("1.12.2", "1.12"),
             ("1.7.10", "1.12.2"),
             ("1.8-1.10", "1.12.2"),
+            ("1.8-1.12.x", "1.13"),
+            ("1.8.x-1.12.x", "1.7.10"),
             ("1.8.9-1.12.1", "1.12.2"),
             ("1.8.9-1.12.1", "1.8.8"),
             ("1.12.2-1.8", "1.10.2"),

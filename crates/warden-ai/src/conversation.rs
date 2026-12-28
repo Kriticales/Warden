@@ -19,6 +19,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use warden_core::atomic_write_private;
+use warden_diagnostics::LearnedNames;
 
 use crate::error::{Error, Result};
 use crate::evidence::{CheckedAnswer, CheckedClaim, ClaimStatus};
@@ -410,6 +411,11 @@ pub struct Conversation {
     /// As propostas da IA e o que o usuário decidiu (D-14).
     #[serde(default)]
     pub proposals: Vec<crate::proposals::Proposal>,
+    /// Os nomes que o log da sessão analisada revela, para a redação das perguntas seguintes
+    /// mesmo com o log já apagado. É dado pessoal: fica neste arquivo, no computador, e não entra
+    /// em pedido nenhum.
+    #[serde(default, skip_serializing_if = "LearnedNames::is_empty")]
+    pub learned_names: LearnedNames,
     /// Campos que esta versão não conhece: preservados ao gravar.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, Value>,
@@ -817,6 +823,7 @@ pub fn new_conversation(
         usage: TokenUsage::default(),
         requests: 0,
         proposals: Vec::new(),
+        learned_names: LearnedNames::default(),
         unknown: BTreeMap::new(),
     }
 }

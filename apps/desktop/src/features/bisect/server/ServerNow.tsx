@@ -7,12 +7,15 @@ import { Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../../../components/ui/icon';
+import type { PackId } from '../../../lib/ipc/bindings';
 import { useServerState } from '../../test/server/api';
 import './bisect-server.css';
 
-export function ServerNow() {
+export function ServerNow({ packId }: { packId: PackId }) {
   const { t } = useTranslation('buscaComServidor');
-  const server = useServerState();
+  const current = useServerState();
+  // O servidor de outro pack não é o desta rodada, que ainda espera a vez.
+  const server = current?.packId === packId ? current : null;
   let text: string;
   if (!server || server.phase === 'preparing' || server.port === null) {
     text = t('agora.preparando');

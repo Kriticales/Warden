@@ -11,7 +11,7 @@ use cafebabe::constant_pool::{ConstantPoolItem, LiteralConstant};
 use cafebabe::descriptors::FieldType;
 use cafebabe::{ClassFile, ParseOptions, parse_class_with_options};
 
-use crate::depth::may_overflow;
+use crate::depth::refusal;
 use crate::model::{At, Change, ChangeKind, IssueKind, MixinClass};
 use crate::refmap::{Refmap, method_name};
 
@@ -20,6 +20,35 @@ const MIXIN: &str = "org/spongepowered/asm/mixin/Mixin";
 /// Quantas alterações (alvos × métodos × `@At`) uma classe pode ter. Um pack inteiro de 500 mods
 /// fica perto de 10 mil; sem teto, uma classe pequena feita de propósito pediria gigabytes.
 const MAX_CHANGES: usize = 50_000;
+
+/// Quanto texto os alvos e as alterações de uma classe podem guardar. A conferência da classe já
+/// limita o que ela aponta; isto limita o que o refmap acrescenta e o que alvos × métodos × `@At`
+/// repetem.
+const MAX_CLASS_TEXT: usize = 8 * 1024 * 1024;
+
+/// Quanto ainda pode ser guardado, em bytes.
+pub(crate) struct TextBudget(usize);
+
+impl TextBudget {
+    pub(crate) fn new(bytes: usize) -> Self {
+        Self(bytes)
+    }
+
+    fn take(&mut self, bytes: usize) -> Result<(), IssueKind> {
+        self.0 = self.0.checked_sub(bytes).ok_or(IssueKind::TooLarge)?;
+        Ok(())
+    }
+
+    /// Desconta um texto que vai ficar guardado sozinho, com a estrutura que o segura.
+    pub(crate) fn keep(&mut self, bytes: usize) -> Result<(), IssueKind> {
+        self.take(bytes.saturating_add(size_of::<String>()))
+    }
+
+    /// Desconta o que o refmap fez um nome crescer, antes de copiá-lo.
+    pub(crate) fn grown(&mut self, written: &str, mapped: &str) -> Result<(), IssueKind> {
+        self.take(mapped.len().saturating_sub(written.len()))
+    }
+}
 
 /// O que a config diz sobre as classes dela.
 pub(crate) struct ConfigDefaults<'a> {
@@ -30,21 +59,37 @@ pub(crate) struct ConfigDefaults<'a> {
     pub(crate) refmap: &'a Refmap,
 }
 
+/// O que uma classe lida ocupa além do texto das alterações, que já foi cobrado: as próprias
+/// alterações, o nome, a config, os alvos e as classes citadas.
+fn kept_bytes(class: &MixinClass) -> usize {
+    let strings = [&class.name, &class.config]
+        .into_iter()
+        .chain(&class.targets)
+        .chain(&class.refs)
+        .map(|text| text.len() + size_of::<String>())
+        .sum::<usize>();
+    size_of::<MixinClass>() + strings + class.changes.len() * size_of::<Change>()
+}
+
 /// Lê a classe `internal` (nome interno). Erro: classe ilegível, sem `@Mixin` ou com alterações
-/// demais.
+/// ou textos demais. `jar` é o que o jar ainda pode guardar.
 pub(crate) fn parse_mixin_class(
     bytes: &[u8],
     internal: &str,
     config: &ConfigDefaults<'_>,
     counts: &mut BTreeMap<String, u32>,
+    jar: &mut TextBudget,
 ) -> Result<MixinClass, IssueKind> {
     // O leitor não deveria entrar em pânico com bytes estranhos, mas a entrada não é confiável:
     // um jar corrompido nunca derruba a análise do pack.
     let mut local_counts = BTreeMap::new();
+    let allowed = jar.0.min(MAX_CLASS_TEXT);
+    let mut text = TextBudget::new(allowed);
     let parsed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        read_class(bytes, internal, config, &mut local_counts)
+        read_class(bytes, internal, config, &mut local_counts, &mut text)
     }))
     .unwrap_or(Err(IssueKind::UnreadableClass))?;
+    jar.take((allowed - text.0).saturating_add(kept_bytes(&parsed)))?;
     for (name, count) in local_counts {
         *counts.entry(name).or_default() += count;
     }
@@ -52,10 +97,11 @@ pub(crate) fn parse_mixin_class(
 }
 
 /// Abre a classe, sem decodificar o bytecode. É a única porta para o `cafebabe`: a conferência da
-/// pilha vem antes, porque estouro de pilha encerra o app e o `catch_unwind` não o segura.
+/// pilha e da memória vem antes, porque estouro de qualquer uma encerra o app e o `catch_unwind`
+/// não o segura.
 fn open_class(bytes: &[u8]) -> Result<ClassFile<'_>, IssueKind> {
-    if may_overflow(bytes) {
-        return Err(IssueKind::UnreadableClass);
+    if let Some(kind) = refusal(bytes) {
+        return Err(kind);
     }
     let mut options = ParseOptions::default();
     options.parse_bytecode(false);
@@ -68,6 +114,7 @@ fn read_class(
     internal: &str,
     config: &ConfigDefaults<'_>,
     counts: &mut BTreeMap<String, u32>,
+    text: &mut TextBudget,
 ) -> Result<MixinClass, IssueKind> {
     let class = open_class(bytes)?;
     let refmap = config.refmap;
@@ -94,7 +141,9 @@ fn read_class(
             _ => {}
         }
         for target in strings(element(annotation, "targets")) {
-            targets.push(refmap.map(internal, &target).replace('.', "/"));
+            let mapped = refmap.map(internal, &target);
+            text.grown(&target, mapped)?;
+            targets.push(mapped.replace('.', "/"));
         }
         if let Some(value) = int(element(annotation, "priority")) {
             priority = value;
@@ -147,26 +196,28 @@ fn read_class(
                 strings(element(annotation, "method"))
                     .iter()
                     .map(|written| {
-                        let runtime = method_name(refmap.map(internal, written));
+                        let mapped = refmap.map(internal, written);
+                        text.grown(written, mapped)?;
+                        let runtime = method_name(mapped);
                         let named = method_name(written);
                         let named = if named == runtime {
                             String::new()
                         } else {
                             named
                         };
-                        (runtime, named)
+                        Ok((runtime, named))
                     })
-                    .collect()
+                    .collect::<Result<_, IssueKind>>()?
             };
             let mut ats = Vec::new();
             match element(annotation, "at") {
                 Some(AnnotationElementValue::AnnotationValue(at)) => {
-                    ats.push(at_of(at, internal, refmap));
+                    ats.push(at_of(at, internal, refmap, text)?);
                 }
                 Some(AnnotationElementValue::ArrayValue(values)) => {
                     for value in values {
                         if let AnnotationElementValue::AnnotationValue(at) = value {
-                            ats.push(at_of(at, internal, refmap));
+                            ats.push(at_of(at, internal, refmap, text)?);
                         }
                     }
                 }
@@ -196,6 +247,20 @@ fn read_class(
             if changes.len().saturating_add(added) > MAX_CHANGES {
                 return Err(IssueKind::TooLarge);
             }
+            // O que as `added` alterações vão guardar: cada alvo, método e `@At` repetido pelas
+            // combinações dos outros dois.
+            let times = |bytes: usize, one: usize, other: usize| {
+                bytes.saturating_mul(one.saturating_mul(other))
+            };
+            let target_bytes = targets.iter().map(String::len).sum();
+            let method_bytes = methods.iter().map(|(a, b)| a.len() + b.len()).sum();
+            let at_bytes = ats.iter().map(|at| at.value.len() + at.target.len()).sum();
+            text.take(
+                times(target_bytes, methods.len(), ats.len())
+                    .saturating_add(times(method_bytes, targets.len(), ats.len()))
+                    .saturating_add(times(at_bytes, targets.len(), methods.len()))
+                    .saturating_add(selector.len().saturating_mul(added)),
+            )?;
             for target_class in &targets {
                 for (runtime, named) in &methods {
                     for at in &ats {
@@ -226,13 +291,16 @@ fn read_class(
     })
 }
 
-/// Os textos (`CONSTANT_String`) de uma classe qualquer (plugin, config, compat).
-pub(crate) fn string_constants(bytes: &[u8], out: &mut BTreeSet<String>) {
+/// Os textos (`CONSTANT_String`) de uma classe qualquer (plugin, config, compat), enquanto o jar
+/// puder guardar.
+pub(crate) fn string_constants(bytes: &[u8], out: &mut BTreeSet<String>, jar: &mut TextBudget) {
     let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
         if let Ok(class) = open_class(bytes) {
             for item in class.constantpool_iter() {
                 if let ConstantPoolItem::LiteralConstant(LiteralConstant::String(text)) = item
                     && text.len() <= 200
+                    && !out.contains(text.as_ref())
+                    && jar.keep(text.len()).is_ok()
                 {
                     out.insert(text.to_string());
                 }
@@ -313,17 +381,25 @@ fn type_name(annotation: &Annotation<'_>) -> String {
     }
 }
 
-fn at_of(at: &Annotation<'_>, internal: &str, refmap: &Refmap) -> At {
+fn at_of(
+    at: &Annotation<'_>,
+    internal: &str,
+    refmap: &Refmap,
+    text: &mut TextBudget,
+) -> Result<At, IssueKind> {
     let value = strings(element(at, "value"))
         .into_iter()
         .next()
         .unwrap_or_default();
-    let target = strings(element(at, "target"))
-        .into_iter()
-        .next()
-        .map(|t| refmap.map(internal, &t).to_owned())
-        .unwrap_or_default();
-    At { value, target }
+    let target = match strings(element(at, "target")).into_iter().next() {
+        Some(written) => {
+            let mapped = refmap.map(internal, &written);
+            text.grown(&written, mapped)?;
+            mapped.to_owned()
+        }
+        None => String::new(),
+    };
+    Ok(At { value, target })
 }
 
 fn constant_key(annotation: &Annotation<'_>) -> String {
@@ -456,12 +532,18 @@ mod tests {
             b"PK\x03\x04",
         ] {
             assert_eq!(
-                parse_mixin_class(bytes, "a/B", &config, &mut counts),
+                parse_mixin_class(
+                    bytes,
+                    "a/B",
+                    &config,
+                    &mut counts,
+                    &mut TextBudget::new(MAX_CLASS_TEXT)
+                ),
                 Err(IssueKind::UnreadableClass)
             );
         }
         let mut out = BTreeSet::new();
-        string_constants(b"\xCA\xFE", &mut out);
+        string_constants(b"\xCA\xFE", &mut out, &mut TextBudget::new(MAX_CLASS_TEXT));
         assert!(out.is_empty());
     }
 }

@@ -15,7 +15,7 @@ use tauri::{AppHandle, State};
 use warden_ai::proposals::Proposal;
 use warden_core::PackId;
 
-use crate::ai_tools::proposals::{self, ProposalApplied, ProposalReview, areas_of};
+use crate::ai_tools::proposals::{self, ProposalApplied, ProposalReview};
 use crate::commands::ai::{app_notify, off_window_thread};
 use crate::commands::inventory::notify_changed;
 use crate::error::AppError;
@@ -44,13 +44,16 @@ pub(crate) async fn ai_proposal_apply(
     proposal_id: String,
     token: String,
 ) -> Result<ProposalApplied, AppError> {
-    let result = proposals::apply(&state, pack_id, &conversation_id, &proposal_id, &token).await;
-    if let Ok(applied) = &result {
-        let areas = areas_of(&applied.proposal.change);
-        if !areas.is_empty() {
-            notify_changed(&app, pack_id, areas);
-        }
-    }
+    let result = proposals::apply_notifying(
+        &state,
+        pack_id,
+        &conversation_id,
+        &proposal_id,
+        &token,
+        None,
+        |areas| notify_changed(&app, pack_id, areas),
+    )
+    .await;
     app_notify(app)(pack_id, &conversation_id);
     result
 }

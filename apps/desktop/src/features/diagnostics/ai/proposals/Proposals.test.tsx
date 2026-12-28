@@ -17,12 +17,14 @@ import type {
   Proposal,
   ProposalApplied,
   ProposalReview,
+  Recovery,
   ToolStep,
 } from '../../../../lib/ipc/bindings';
 import { axePage } from '../../../../test/axe';
 import { deferred, ipcError, type Handler } from '../../../../test/backend';
 import { makeAppError } from '../../../../test/factories';
 import { renderApp } from '../../../../test/render';
+import { makeNode, makePlan as makeAddPlan } from '../../../add/add.fixtures';
 import { makePlan } from '../../../bisect/bisect.fixtures';
 import { makeInventory } from '../../../pack-editor/editor.fixtures';
 import { editorBackend } from '../../../pack-editor/testing';
@@ -557,5 +559,76 @@ describe('Propostas do Sculk (D-14)', () => {
     const { url } = setup([makeProposal(), BISECT]);
     await openConversation(url);
     expect(screen.getByText('2 propostas')).toBeDefined();
+  });
+
+  /** Abre Aplicar numa proposta com a diferença dada e devolve o corpo dela. */
+  async function openPreview(preview: ProposalReview['preview'], testId: string) {
+    const { url } = setup([makeProposal()], {
+      ai_proposal_review: () => ({ ...makeReview(), preview }),
+    });
+    renderApp(`${url}/ia/${CONVERSATION_ID}`);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', { name: /^Aplicar a proposta/ }, { timeout: 10_000 }),
+    );
+    return screen.findByTestId(testId);
+  }
+
+  it('adicionar beta ou alfa avisa no item, também nas dependências; a estável, não', async () => {
+    const plan = makeAddPlan({
+      nodes: [
+        makeNode({ channel: 'alpha' }),
+        makeNode({
+          projectId: 'P7dR8mSH',
+          title: 'Fabric API',
+          role: 'required',
+          channel: 'beta',
+          requiredBy: ['modrinth:mOgUt4GM'],
+        }),
+        makeNode({ projectId: 'EsAfCjCV', title: 'AppleSkin' }),
+      ],
+    });
+    const preview = await openPreview({ kind: 'addMod', plan }, 'previa-adicionar');
+    const [alpha, beta, release] = within(preview).getAllByRole('listitem');
+    expect(alpha?.textContent).toContain(
+      'É uma versão alfa: ainda está em teste e pode ter defeitos.',
+    );
+    expect(beta?.textContent).toContain(
+      'É uma versão beta: ainda está em teste e pode ter defeitos.',
+    );
+    expect(release?.textContent).not.toContain('ainda está em teste');
+  });
+
+  function removal(way: Recovery, names: string[]): ProposalReview['preview'] {
+    const targets = names.map((name) => ({
+      key: name,
+      path: `mods/${name}.jar`,
+      name,
+      files: [`mods/${name}.jar`],
+    }));
+    return {
+      kind: 'removeMod',
+      plan: {
+        targets,
+        dependents: [],
+        orphans: [],
+        recovery: targets.map((target) => ({ path: target.path, way })),
+      },
+    };
+  }
+
+  it('remover um arquivo que nenhuma versão salva guarda avisa que ele vai para a Lixeira', async () => {
+    const preview = await openPreview(removal('trash', ['meu-mod']), 'previa-remover');
+    expect(preview.textContent).toContain('ele vai para a Lixeira do sistema');
+  });
+
+  it('com mais de um arquivo para a Lixeira, diz quantos', async () => {
+    const preview = await openPreview(removal('trash', ['um', 'dois']), 'previa-remover');
+    expect(preview.textContent).toContain('2 arquivos que nenhuma versão salva guarda');
+  });
+
+  it('remover o que o Histórico guarda não fala em Lixeira', async () => {
+    const preview = await openPreview(removal('history', ['meu-mod']), 'previa-remover');
+    expect(preview.textContent).not.toContain('Lixeira');
   });
 });
