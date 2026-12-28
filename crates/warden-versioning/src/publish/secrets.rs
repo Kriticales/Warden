@@ -2,7 +2,8 @@
 //! CA-T18-06): algo com cara de chave ou token **bloqueia** a publicação, apontando arquivo e
 //! linha. O valor encontrado nunca é guardado nem mostrado.
 //!
-//! Procura:
+//! Nos arquivos do pack ([`scan_secrets`]) e nas "Notas para os jogadores"
+//! ([`scan_player_notes`]), procura:
 //! - as formas conhecidas da tabela da ARCHITECTURE §9.4 (chave da CurseForge `$2a$…`, tokens do
 //!   GitHub `ghp_…`/`gho_…`/`github_pat_…`, chave do Google `AIza…`, chaves da OpenAI e da
 //!   Anthropic `sk-…`, JWT, link de webhook do Discord com o token);
@@ -89,15 +90,39 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_PROBE)].contains(&0)
 }
 
+/// Os valores do cofre que dá para procurar.
+fn searchable(stored: &[SecretString]) -> Vec<&str> {
+    stored
+        .iter()
+        .map(|secret| secret.expose_secret().trim())
+        .filter(|value| value.len() >= MIN_STORED_SECRET)
+        .collect()
+}
+
+/// Entrega a `add` a posição de tudo o que tem cara de segredo em `text`.
+fn scan_text(text: &str, stored: &[&str], mut add: impl FnMut(usize)) {
+    for hit in SHAPES.find_iter(text) {
+        add(hit.start());
+    }
+    for captures in KEY_VALUES.captures_iter(text) {
+        if let Some(value) = captures.name("value")
+            && looks_secret(value.as_str())
+        {
+            add(value.start());
+        }
+    }
+    for value in stored {
+        for (offset, _) in text.match_indices(value) {
+            add(offset);
+        }
+    }
+}
+
 /// Procura segredos em todos os arquivos de `tree`. `stored` são os valores do cofre.
 /// Devolve um achado por arquivo e linha, em ordem.
 #[must_use]
 pub fn scan_secrets(tree: &PublishTree, stored: &[SecretString]) -> Vec<SecretFinding> {
-    let stored: Vec<&str> = stored
-        .iter()
-        .map(|secret| secret.expose_secret().trim())
-        .filter(|value| value.len() >= MIN_STORED_SECRET)
-        .collect();
+    let stored = searchable(stored);
     let mut found = std::collections::BTreeSet::new();
     for (path, bytes) in tree {
         if SECRET_FILES.contains(&path.as_str()) {
@@ -110,29 +135,26 @@ pub fn scan_secrets(tree: &PublishTree, stored: &[SecretString]) -> Vec<SecretFi
             continue;
         }
         let text = String::from_utf8_lossy(bytes);
-        let mut add = |offset: usize| {
+        scan_text(&text, &stored, |offset| {
             found.insert(SecretFinding {
                 path: path.clone(),
                 line: line_of(&text, offset),
             });
-        };
-        for hit in SHAPES.find_iter(&text) {
-            add(hit.start());
-        }
-        for captures in KEY_VALUES.captures_iter(&text) {
-            if let Some(value) = captures.name("value")
-                && looks_secret(value.as_str())
-            {
-                add(value.start());
-            }
-        }
-        for value in &stored {
-            for (offset, _) in text.match_indices(value) {
-                add(offset);
-            }
-        }
+        });
     }
     found.into_iter().collect()
+}
+
+/// Procura segredos nas "Notas para os jogadores". Devolve a linha (a partir de 1, como no campo) do primeiro achado.
+#[must_use]
+pub fn scan_player_notes(notes: &str, stored: &[SecretString]) -> Option<u32> {
+    let stored = searchable(stored);
+    let mut first: Option<u32> = None;
+    scan_text(notes, &stored, |offset| {
+        let line = line_of(notes, offset);
+        first = Some(first.map_or(line, |known| known.min(line)));
+    });
+    first
 }
 
 #[cfg(test)]
@@ -318,6 +340,16 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn a_linha_das_notas_e_a_do_campo_e_o_cofre_vale() {
+        let stored = [SecretString::from("minha-chave-guardada".to_owned())];
+        let (_, key) = &fake_keys()[0];
+        let notes = format!("um\r\ndois\r\n{key}");
+        assert_eq!(scan_player_notes(&notes, &[]), Some(3));
+        assert_eq!(scan_player_notes("a\nminha-chave-guardada", &stored), Some(2));
+        assert_eq!(scan_player_notes("Façam backup dos mundos.", &stored), None);
+    }
+
     fn file_lines(text: &str) -> Vec<u32> {
         scan_secrets(&tree(&[("config/a.txt", text.as_bytes())]), &[])
             .into_iter()
@@ -338,7 +370,7 @@ mod tests {
                 format!("__{key}__"),
                 format!("minha_{key}"),
             ] {
-                if file_lines(&text) != [1] {
+                if file_lines(&text) != [1] || scan_player_notes(&text, &[]) != Some(1) {
                     passed.push(format!("{name}: {}", &text[..8]));
                 }
             }
@@ -370,5 +402,6 @@ mod tests {
             "hash = \"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3\"\n",
         );
         assert_eq!(file_lines(text), Vec::<u32>::new());
+        assert_eq!(scan_player_notes(text, &[]), None);
     }
 }

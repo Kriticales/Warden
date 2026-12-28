@@ -346,6 +346,33 @@ describe('Publicar versão (T18)', () => {
     expect(backend.callsOf('publish_run')).toHaveLength(0);
   });
 
+  it('CA-T18-06: chave nas Notas para os jogadores mostra o campo e a linha, sem perder o texto', async () => {
+    const { user } = await openHistory({
+      github_status: () => publishedStatus(),
+      publish_plan: () => makePublishPlan(),
+      publish_run: () =>
+        ipcError(
+          makeAppError(
+            { domain: 'versioning', code: 'PUBLISH_SECRET_FOUND' },
+            { params: { path: 'Notas para os jogadores', line: '2' } },
+          ),
+        ),
+    });
+    await openPublish(user);
+    const plan = await planDialog();
+    const notes = within(plan).getByLabelText<HTMLTextAreaElement>(/^Notas para os jogadores/);
+    await user.type(notes, 'Atualizem.\nsegunda linha');
+    await user.click(within(plan).getByRole('button', { name: 'Publicar' }));
+    await within(plan).findByText(
+      'Encontramos algo que parece uma chave em Notas para os jogadores, linha 2. Remova antes de publicar.',
+    );
+    // A pessoa apaga a chave ali mesmo e publica de novo: o texto e o botão continuam.
+    expect(notes.value).toBe('Atualizem.\nsegunda linha');
+    expect(within(plan).getByRole<HTMLButtonElement>('button', { name: 'Publicar' }).disabled).toBe(
+      false,
+    );
+  });
+
   /** A 1.5.0 bloqueada pela higiene: vem da versão salva, então limpar a pasta não tira o bloqueio. */
   const blockedByHygiene = (
     deleted: string[],
