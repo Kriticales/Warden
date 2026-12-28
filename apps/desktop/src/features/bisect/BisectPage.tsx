@@ -359,7 +359,7 @@ function Now({
         <span className="t-xs t-3">{formatDuration(Math.max(0, now - current.startedAtMs))}</span>
       </div>
       <p className="mt-2">{nowText(current, view.searched)}</p>
-      {view.server ? <ServerNow /> : null}
+      {view.server ? <ServerNow packId={packId} /> : null}
       <p className="t-xs t-3 mt-2">{assisted ? t('agora.esperaAssistido') : t('agora.espera')}</p>
       {pauseAsked ? <p className="t-xs t-2 mt-2">{t('agora.pausaPedida')}</p> : null}
     </section>

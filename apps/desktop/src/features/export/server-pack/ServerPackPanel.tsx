@@ -45,6 +45,7 @@ import { useAcceptEula } from '../../test/server/api';
 import { EULA_URL, clientOnlyText } from '../../test/server/text';
 import { formatDuration, formatMemory } from '../../test/text';
 import { useCancelOperation } from '../api';
+import { useExportResults, useUnseenResult } from '../results';
 import {
   useRevealServerPack,
   useRunningServerPack,
@@ -52,7 +53,6 @@ import {
   useServerPackRun,
 } from './api';
 import { memoryArg, memoryOptions } from './model';
-import { useServerPackResults } from './store';
 
 /** O grupo de rádio "Como os mods chegam ao servidor". */
 const RADIO_NAME = 'server-pack-variant';
@@ -89,9 +89,9 @@ export function ServerPackPanel({
   const [validate, setValidate] = useState<boolean | null>(null);
   const [eulaOpen, setEulaOpen] = useState(false);
   const [serverTestOpen, setServerTestOpen] = useState(false);
-  const result = useServerPackResults((state) => state.results[packId]?.run ?? null);
-  const clearResult = useServerPackResults((state) => state.clear);
-  const setVisible = useServerPackResults((state) => state.setVisible);
+  const result = useUnseenResult(packId, 'server');
+  const clearResult = useExportResults((state) => state.clear);
+  const setVisible = useExportResults((state) => state.setVisible);
   const testButton = useRef<HTMLButtonElement>(null);
   const validateBox = useRef<HTMLDivElement>(null);
 
@@ -324,7 +324,7 @@ export function ServerPackPanel({
       <Dialog
         open={result !== null}
         onOpenChange={(open) => {
-          if (!open) clearResult(packId);
+          if (!open) clearResult(packId, 'server');
         }}
       >
         {result ? <ResultDialog run={result} loader={analysis.loader} /> : null}

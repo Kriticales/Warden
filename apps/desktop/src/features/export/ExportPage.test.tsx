@@ -5,7 +5,7 @@
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExportPreview, PreviewFile } from '../../lib/ipc/bindings';
 import { axePage } from '../../test/axe';
@@ -15,6 +15,7 @@ import { renderApp } from '../../test/render';
 import { editorBackend } from '../pack-editor/testing';
 import type * as Model from './model';
 import { buildTree, canExclude } from './model';
+import { useExportResults } from './results';
 
 // As contas de verdade, com um contador: provam o que a tela refaz.
 vi.mock('./model', async (importOriginal) => {
@@ -62,6 +63,10 @@ function makePreview(overrides: Partial<ExportPreview> = {}): ExportPreview {
 }
 
 type Options = NonNullable<Parameters<typeof editorBackend>[0]>;
+
+afterEach(() => {
+  useExportResults.setState({ results: {}, visible: null });
+});
 
 async function openExport(handlers: Options['handlers'] = {}, pack: Options['pack'] = {}) {
   const { backend, row, url } = editorBackend({
@@ -588,5 +593,137 @@ describe('Exportar (T19)', () => {
         'Este pack está só para leitura: dá para exportar, mas não excluir nem limpar.',
       ),
     ).toBeDefined();
+  });
+});
+
+describe('o resultado de uma exportação que terminou com a pessoa em outra tela', () => {
+  const CASES = [
+    {
+      name: 'arquivo .zip',
+      radio: /^Arquivo .zip do pack packwiz/,
+      button: 'Exportar…',
+      command: 'export_run',
+      title: 'Pack exportado',
+      path: 'D:\\Exportados\\vale-sereno.zip',
+      handlers: {},
+      result: { files: ['pack.toml'], bytes: 1300 },
+    },
+    {
+      name: '.mrpack',
+      radio: /^\.mrpack/,
+      button: 'Exportar…',
+      command: 'export_format_run',
+      title: 'Arquivo exportado',
+      path: 'D:\\Exportados\\vale-sereno.mrpack',
+      handlers: {
+        export_format_analyze: () => ({
+          format: 'mrpack',
+          name: 'Vale Sereno',
+          version: '1.4.0',
+          references: 2,
+          embedded: 0,
+          losses: [],
+          items: [],
+        }),
+      },
+      result: {
+        bytes: 2048,
+        swapped: 0,
+        validation: { entries: 3, references: 2, overrides: 1, embeddedJars: [] },
+      },
+    },
+    {
+      name: 'instância para o Prism',
+      radio: /^Instância pronta para o Prism/,
+      button: 'Gerar instância…',
+      command: 'prism_run',
+      title: 'Instância pronta para o Prism gerada',
+      path: 'D:\\Exportados\\vale-sereno-prism.mrpack',
+      handlers: {
+        prism_analyze: () => ({
+          version: '1.4.0',
+          minecraft: '1.21.1',
+          loader: 'fabric 0.16.5',
+          modrinth: 2,
+          curseforge: 0,
+          links: 0,
+          overrides: 1,
+          untrusted: 0,
+          curseforgeKeyMissing: false,
+          blocked: [],
+          localFiles: [],
+        }),
+      },
+      result: { bytes: 2048, sha256: 'abc123', files: 2, overrides: 1 },
+    },
+  ];
+
+  function goTo(section: RegExp) {
+    const menu = screen.getByRole('navigation', { name: 'Seções do pack' });
+    return within(menu).getByRole('link', { name: section });
+  }
+
+  async function leave(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(goTo(/Histórico/));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { level: 1, name: 'Exportar' })).toBeNull();
+    });
+  }
+
+  it.each(CASES)(
+    '$name: a volta abre no formato, mostra onde ficou e, fechado, não repete',
+    async ({ radio, button, command, title, path, handlers, result }) => {
+      const user = userEvent.setup();
+      const pending = deferred<object>();
+      const { backend } = await openExport({ ...handlers, [command]: () => pending.promise });
+      await user.click(screen.getByRole('radio', { name: radio }));
+      await user.click(await screen.findByRole('button', { name: button }));
+      await waitFor(() => {
+        expect(backend.callsOf(command)).toHaveLength(1);
+      });
+
+      await leave(user);
+      await act(async () => {
+        pending.resolve({ path, ...result });
+        await pending.promise;
+      });
+      await user.click(goTo(/Exportar/));
+
+      const dialog = await screen.findByRole('dialog', { name: title });
+      expect(dialog.textContent).toContain(path);
+      // O formato de trás do diálogo é o do resultado (o diálogo esconde a página do leitor).
+      expect(screen.getByRole('radio', { name: radio, hidden: true })).toHaveProperty(
+        'checked',
+        true,
+      );
+      const [close] = within(dialog).getAllByRole('button', { name: 'Fechar' });
+      if (!close) throw new Error('sem o botão Fechar');
+      await user.click(close);
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      await leave(user);
+      await user.click(goTo(/Exportar/));
+      await screen.findByRole('radio', { name: radio });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
+
+  it('trocar entre pasta e .zip durante a exportação não perde o resultado', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<object>();
+    const { backend } = await openExport({ export_run: () => pending.promise });
+    await user.click(screen.getByRole('button', { name: 'Exportar…' }));
+    await waitFor(() => {
+      expect(backend.callsOf('export_run')).toHaveLength(1);
+    });
+    await user.click(screen.getByRole('radio', { name: /^Arquivo .zip do pack packwiz/ }));
+    await act(async () => {
+      pending.resolve({ path: 'D:\\Exportados\\vale-sereno', files: [], bytes: 0 });
+      await pending.promise;
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Pack exportado' });
+    expect(within(dialog).getByRole('button', { name: 'Abrir pasta' })).toBeDefined();
   });
 });

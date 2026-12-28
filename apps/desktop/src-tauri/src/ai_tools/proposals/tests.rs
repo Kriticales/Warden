@@ -564,3 +564,33 @@ async fn proposta_para_config_com_o_nome_do_jogador_grava_o_arquivo_certo() {
         "escala = 3\n"
     );
 }
+
+/// pb-28: o ponto de segurança já existe quando a gravação falha; o Histórico é avisado assim
+/// mesmo.
+#[tokio::test]
+async fn proposta_que_falha_depois_do_ponto_de_seguranca_avisa_o_historico() {
+    let setup = setup(script()).await;
+    // Um packwiz que não existe: a gravação falha depois de o ponto ser criado.
+    let broken = Packwiz::new(
+        setup.dir.path().join("sem-packwiz"),
+        setup.state.paths.packwiz_cache_dir(),
+        setup.state.paths.packwiz_config_file(),
+    );
+    let id = conversation(&setup).await;
+    let review = review(&setup.state, setup.pack, &id, "p1").await.unwrap();
+    let mut told = Vec::new();
+    let result = apply_notifying(
+        &setup.state,
+        setup.pack,
+        &id,
+        "p1",
+        &review.token,
+        Some(&broken),
+        |areas| told.extend(areas),
+    )
+    .await;
+    assert!(result.is_err(), "{result:?}");
+    let repo = PackRepo::open(&setup.root).unwrap();
+    assert_eq!(repo.safety_points().unwrap().len(), 1);
+    assert!(told.contains(&PackArea::History), "{told:?}");
+}

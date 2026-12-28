@@ -6,7 +6,7 @@
  *
  * Parâmetros das frases dos achados (montados em `features/diagnostics/text.ts`):
  * - `nome`: o item principal (nome no pack, ou o id/arquivo que o log cita);
- * - `outro`: o segundo item (pares: duplicados, conflitos);
+ * - `outro`: o segundo item (pares: duplicados, conflitos) ou o mod recomendado que falta;
  * - `dep`: a dependência que falta (nome conhecido ou o id);
  * - `modNome`, `depNome`: nome do mod e da dependência como o log escreve (com o id quando o
  *   log não traz o nome);
@@ -307,6 +307,10 @@ export const diagnostico = {
     },
   },
   achados: {
+    recomendadoAusente: {
+      titulo: '{{nome}} recomenda {{outro}}, que não está no pack',
+      texto: 'O jogo abre sem ele, mas o autor recomenda usar os dois juntos.',
+    },
     crashReport: {
       titulo: 'O jogo travou: {{description}}',
       texto:

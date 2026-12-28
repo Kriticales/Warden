@@ -8,7 +8,7 @@
  * avisos dos vigias (`pack-changed`). A gravação não faz atualização otimista, só põe o resultado
  * confirmado no cache.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { matchQuery, useQuery, useQueryClient, type Query } from '@tanstack/react-query';
 
 import { READ_ON_WINDOW_FOCUS } from '../../app/window-focus';
 import {
@@ -25,6 +25,7 @@ import { packsKeys } from '../packs/api';
 export const configsKeys = {
   /** Tudo de configs de um pack. */
   all: (packId: PackId) => queryKeys.packArea(packId, 'configs'),
+  overview: (packId: PackId) => [...queryKeys.packArea(packId, 'configs'), 'overview'] as const,
   tree: (packId: PackId, origin: ConfigOrigin) =>
     [...queryKeys.packArea(packId, 'configs'), origin, 'tree'] as const,
   file: (packId: PackId, origin: ConfigOrigin, path: string) =>
@@ -84,9 +85,28 @@ export function useConfigWrite(packId: PackId) {
           old ? { ...old, text, hash: saved.hash, size: saved.size } : old,
         );
       },
-      invalidates: [configsKeys.all(packId), packsKeys.row(packId), packsKeys.list],
+      invalidates: [packsKeys.row(packId), packsKeys.list],
       waitForInvalidation: false,
-      onSettled: async (_saved, error, { origin, path }) => {
+      onSettled: async (saved, error, { origin, path }) => {
+        const area = { queryKey: configsKeys.all(packId) };
+        if (saved?.changed && origin === 'pack') {
+          // O Rust avisa (`pack-changed`) antes de responder: as listas só se juntam à leitura que
+          // o aviso começou. Sem aviso, a leitura começa aqui.
+          const lists = [
+            configsKeys.overview(packId),
+            configsKeys.tree(packId, 'pack'),
+            configsKeys.tree(packId, 'instance'),
+          ];
+          const isList = (query: Query) =>
+            lists.some((queryKey) => matchQuery({ queryKey, exact: true }, query));
+          void queryClient.invalidateQueries(
+            { ...area, predicate: isList },
+            { cancelRefetch: false },
+          );
+          void queryClient.invalidateQueries({ ...area, predicate: (query) => !isList(query) });
+        } else {
+          void queryClient.invalidateQueries(area);
+        }
         if (error === null) return;
         // Junta-se à releitura que a invalidação acabou de começar.
         await queryClient.invalidateQueries(

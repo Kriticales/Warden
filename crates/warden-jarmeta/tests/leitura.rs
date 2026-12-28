@@ -656,3 +656,40 @@ fn descritor_com_rawvalue_aninhado_nao_estoura_a_pilha() {
     assert!(meta.mods.is_empty());
     assert_eq!(meta.warnings.len(), 1, "{:?}", meta.warnings);
 }
+
+/// pb-71: um descritor com dezenas de milhares de jars embutidos é lido em tempo linear. O prazo
+/// é largo de propósito: a leitura quadrática leva várias vezes mais que ele.
+#[test]
+fn muitos_jars_embutidos_nao_custam_tempo_quadratico() {
+    const PATHS: usize = 100_000;
+    let jars = (0..PATHS)
+        .map(|n| format!("{{\"file\":\"j{n:06}\"}}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            format!("{{\"schemaVersion\":1,\"id\":\"muitos\",\"jars\":[{jars}]}}").as_bytes(),
+        )
+        .build();
+    let started = std::time::Instant::now();
+    let meta = read_jar_bytes(&jar, &Limits::default()).unwrap();
+    let took = started.elapsed();
+    assert_eq!(meta.nested.len(), PATHS);
+    assert!(took < std::time::Duration::from_secs(15), "levou {took:?}");
+}
+
+/// Um caminho repetido (com ou sem a barra do começo) conta uma vez, na ordem em que apareceu.
+#[test]
+fn jar_embutido_repetido_conta_uma_vez() {
+    let jar = JarBuilder::new()
+        .file(
+            "fabric.mod.json",
+            br#"{"schemaVersion":1,"id":"repetido","jars":[
+                {"file":"b.jar"},{"file":"a.jar"},{"file":"/b.jar"},{"file":"b.jar"}]}"#,
+        )
+        .build();
+    let meta = read_jar_bytes(&jar, &Limits::default()).unwrap();
+    let paths: Vec<&str> = meta.nested.iter().map(|jar| jar.path.as_str()).collect();
+    assert_eq!(paths, ["b.jar", "a.jar"]);
+}

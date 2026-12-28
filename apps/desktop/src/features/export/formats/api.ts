@@ -19,6 +19,7 @@ import {
 import { queryKeys } from '../../../lib/ipc/keys';
 import { commandQuery, useCommandMutation } from '../../../lib/ipc/query';
 import { CURRENT } from '../api';
+import { useExportResults } from '../results';
 
 /** Tipo da operação de `export_format_run` (`OperationKind` no Rust). */
 export const EXPORT_FORMAT_OPERATION = 'export.formatRun';
@@ -39,10 +40,21 @@ export function useFormatAnalysis(packId: PackId, format: LauncherFormat) {
   });
 }
 
-/** `null` = a pessoa fechou o diálogo de destino sem escolher. */
+/**
+ * Gera e guarda o resultado em `results`, como a exportação da E-01. `null` = a pessoa fechou o
+ * diálogo de destino sem escolher.
+ */
 export function useFormatRun(packId: PackId, format: LauncherFormat) {
-  return useCommandMutation((choices: FormatChoices) =>
-    commands.exportFormatRun(packId, CURRENT, format, choices),
+  return useCommandMutation(
+    (choices: FormatChoices) => commands.exportFormatRun(packId, CURRENT, format, choices),
+    {
+      onMutate: () => {
+        useExportResults.getState().clear(packId, format);
+      },
+      onSuccess: (value) => {
+        if (value) useExportResults.getState().keep(packId, format, value);
+      },
+    },
   );
 }
 

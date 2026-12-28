@@ -9,6 +9,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { useToastStore } from '../../components/ui/toast';
 import type {
   ConfigContent,
   Inventory,
@@ -284,16 +285,23 @@ describe('pack aberto (T05)', () => {
     /** Digita em Configs; `breakPack` e `fixPack` mudam o pack por fora, com o aviso do vigia. */
     async function typeInConfigs() {
       let broken: (() => unknown) | null = null;
+      let breaksOnWrite = false;
+      let writes = false;
       const opened = editorBackend({
         handlers: {
           pack_get: () => (broken ? broken() : opened.row),
           // Com o pack fora do ar, nada dele se relê.
-          config_tree: ({ origin }) => ({
-            available: origin === 'pack',
-            files:
-              origin === 'pack' ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }] : [],
-            truncated: false,
-          }),
+          config_tree: ({ origin }) =>
+            broken
+              ? failure()
+              : {
+                  available: origin === 'pack',
+                  files:
+                    origin === 'pack'
+                      ? [{ path: FILE, size: 10, modifiedAtMs: 1, binary: false }]
+                      : [],
+                  truncated: false,
+                },
           config_read: () =>
             broken
               ? failure()
@@ -306,6 +314,11 @@ describe('pack aberto (T05)', () => {
                   readOnly: null,
                   modifiedAtMs: 1,
                 } satisfies ConfigContent),
+          config_write: () => {
+            if (writes) return { hash: 'h2', size: SAVED.length, changed: true };
+            if (breaksOnWrite) broken = () => ({ ...opened.row, status: 'folderMissing' });
+            return failure();
+          },
         },
       });
       const { backend, row, url } = opened;
@@ -333,9 +346,18 @@ describe('pack aberto (T05)', () => {
       };
       return {
         backend,
+        row,
         breakPack: (answer: () => unknown = () => ({ ...row, status: 'invalidPack' })) =>
           change(answer),
         fixPack: () => change(null),
+        /** A pasta some sem o vigia avisar: quem descobre é a gravação. */
+        breakOnWrite: () => {
+          breaksOnWrite = true;
+        },
+        /** A gravação volta a dar certo. */
+        fixWrite: () => {
+          writes = true;
+        },
       };
     }
 
@@ -381,6 +403,97 @@ describe('pack aberto (T05)', () => {
         expect(screen.queryByText('Não foi possível abrir o pack.')).toBeNull();
       });
       await expectTyped();
+    });
+
+    it('a pasta some: mostra o aviso e mantém o texto quando a pasta volta', async () => {
+      const { breakPack, fixPack, row } = await typeInConfigs();
+      await breakPack(() => ({ ...row, status: 'folderMissing' }));
+      expect(await screen.findByText('A pasta deste pack não foi encontrada')).toBeDefined();
+      expectOnlyNotice();
+
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('Salvar e fechar com o pack ilegível avisa se a gravação falha e mantém o texto', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notice = await screen.findByText(title, { selector: '.toast strong' });
+      expect(notice.closest('[hidden]')).toBeNull();
+      expect(useToastStore.getState().toasts).toContainEqual(
+        expect.objectContaining({ title, kind: 'danger', persistent: true }),
+      );
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(backend.callsOf('config_write')).toHaveLength(1);
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('a gravação que descobre a pasta sumida também avisa, uma vez', async () => {
+      const user = userEvent.setup();
+      const { backend, breakOnWrite, fixPack } = await typeInConfigs();
+      breakOnWrite();
+      await act(() => backend.emit('tauri://close-requested', null));
+      const closing = await screen.findByRole('alertdialog');
+      await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+
+      await screen.findByText('A pasta deste pack não foi encontrada');
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notice = await screen.findByText(title, { selector: '.toast strong' });
+      expect(notice.closest('[hidden]')).toBeNull();
+      expect(useToastStore.getState().toasts.filter((toast) => toast.title === title)).toHaveLength(
+        1,
+      );
+      await fixPack();
+      await expectTyped();
+    });
+
+    it('o aviso da falha não se repete e sai quando a gravação dá certo', async () => {
+      const user = userEvent.setup();
+      const { backend, breakPack, fixPack, fixWrite } = await typeInConfigs();
+      await breakPack();
+      await screen.findByText(UNREADABLE);
+
+      const title = 'Não foi possível salvar create-common.toml.';
+      const notices = () =>
+        useToastStore.getState().toasts.filter((toast) => toast.title === title);
+      const saveAndClose = async (writesSoFar: number) => {
+        await act(() => backend.emit('tauri://close-requested', null));
+        const closing = await screen.findByRole('alertdialog');
+        await user.click(within(closing).getByRole('button', { name: 'Salvar e fechar' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+        });
+        expect(backend.callsOf('config_write')).toHaveLength(writesSoFar);
+      };
+
+      await saveAndClose(1);
+      await waitFor(() => {
+        expect(notices()).toHaveLength(1);
+      });
+      const first = notices()[0]?.id;
+      await saveAndClose(2);
+      await waitFor(() => {
+        expect(notices().map((toast) => toast.id)).not.toContain(first);
+      });
+      await waitFor(() => {
+        expect(notices()).toHaveLength(1);
+      });
+
+      await fixPack();
+      fixWrite();
+      await saveAndClose(3);
+      await waitFor(() => {
+        expect(notices()).toHaveLength(0);
+      });
     });
 
     it('com o aviso na tela, fechar a janela e sair do pack ainda perguntam pelo texto', async () => {
