@@ -1530,6 +1530,114 @@ mod tests {
         assert!(!root.exists(), "nada volta a ser gravado na pasta antiga");
     }
 
+    /// Salvar versão como o comando faz: a rede, a trava, o `refresh` e o histórico.
+    async fn save_through_app(f: &Fixture, version: &str) -> SavedVersion {
+        let handle = f.state.operations.start(SAVE, Some(f.id), false);
+        let result = save_core(
+            &f.state,
+            &f.cli,
+            f.id,
+            &request(version, "", false),
+            when(),
+            &handle,
+        )
+        .await;
+        handle.finish(result).unwrap()
+    }
+
+    /// Os caminhos que a versão salva guarda e os que o `index.toml` dela lista.
+    fn saved_and_listed(f: &Fixture, version: &str) -> (Vec<String>, Vec<String>) {
+        let repo = f.repo();
+        let tag = warden_versioning::Snapshot::Version(version.to_owned());
+        let saved = repo.files_at(&tag).unwrap();
+        let index = repo.read_file_at(&tag, "index.toml").unwrap().unwrap();
+        let listed = warden_packwiz::PackIndex::parse(std::str::from_utf8(&index).unwrap())
+            .unwrap()
+            .value
+            .files
+            .into_iter()
+            .map(|entry| entry.file)
+            .collect();
+        (saved, listed)
+    }
+
+    fn pending(f: &Fixture) -> Vec<String> {
+        f.repo()
+            .files_changed_since_last_version()
+            .unwrap()
+            .into_iter()
+            .map(|change| change.path)
+            .collect()
+    }
+
+    fn put(f: &Fixture, path: &str, text: &str) {
+        let file = f.root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// pa-30: a versão antiga não tem as regras do Warden (nem o `.gitignore` nem o
+    /// `.packwizignore` citam `/saves/`). Depois de voltar para ela, o mundo de teste não entra
+    /// no índice pelo `refresh` nem na versão salva.
+    #[tokio::test]
+    async fn salvar_depois_de_voltar_para_uma_versao_sem_regras_nao_leva_o_mundo() {
+        let Some(f) = fixture(0).await else {
+            return;
+        };
+        put(&f, ".gitignore", "*.bak\n");
+        put(&f, ".packwizignore", "*.bak\n");
+        f.write_config("config/a.toml", "a = 1\n").await;
+        save_through_app(&f, "1.0.0").await;
+        // O Warden completa as regras ao abrir o pack.
+        put(&f, ".gitignore", &warden_packwiz::hygiene::gitignore_template());
+        put(&f, ".packwizignore", &warden_packwiz::hygiene::packwizignore_template());
+        f.write_config("config/a.toml", "a = 2\n").await;
+        save_through_app(&f, "1.1.0").await;
+        restore_core(
+            &f.state,
+            f.id,
+            RestoreTarget::Version("1.0.0".into()),
+            when(),
+        )
+        .await
+        .unwrap();
+
+        put(&f, "saves/Mundo/level.dat", "mundo");
+        put(&f, "screenshots/foto.png", "foto");
+        // Outra ação qualquer também atualiza o índice.
+        f.write_config("config/b.toml", "b = 1\n").await;
+        let index = fs::read_to_string(f.root.join("index.toml")).unwrap();
+        assert!(!index.contains("saves/") && !index.contains("screenshots/"), "{index}");
+        assert!(
+            pending(&f).iter().all(|path| !path.starts_with("saves/")),
+            "{:?}",
+            pending(&f)
+        );
+
+        save_through_app(&f, "1.2.0").await;
+
+        let (saved, listed) = saved_and_listed(&f, "1.2.0");
+        for paths in [&saved, &listed] {
+            assert!(paths.contains(&"config/b.toml".to_owned()), "{paths:?}");
+            assert!(
+                paths
+                    .iter()
+                    .all(|path| !path.starts_with("saves/") && !path.starts_with("screenshots/")),
+                "{paths:?}"
+            );
+        }
+        // O índice que ficou na pasta é o da versão, e o `pack.toml` aponta para ele.
+        assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+        let manifest = fs::read_to_string(f.root.join("pack.toml")).unwrap();
+        let manifest = warden_packwiz::PackManifest::parse(&manifest).unwrap().value;
+        let index = fs::read(f.root.join("index.toml")).unwrap();
+        assert_eq!(
+            manifest.index.hash,
+            warden_packwiz::hash::hash_bytes(warden_packwiz::HashFormat::Sha256, &index)
+        );
+        assert!(f.root.join("saves/Mundo/level.dat").is_file());
+    }
+
     /// pb-65: depois de uma falha de rede, o Histórico não paga outra rodada de tentativas no
     /// minuto seguinte, nem para os nomes das versões nem para os mods de geração de mundo.
     #[tokio::test]

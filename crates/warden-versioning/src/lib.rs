@@ -65,4 +65,4 @@ pub use suggest::{Bump, ChangeFacts, SuggestReason, VersionSuggestion, bump, sug
 pub use versions::{
     FINAL_REF_PREFIX, PUBLISH_TAG_PREFIX, SaveVersion, SavedVersion, parse_version, tag_name,
 };
-pub use worktree::{FileChange, FileChangeKind};
+pub use worktree::{FileChange, FileChangeKind, unlisted_game_data};

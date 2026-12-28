@@ -8,8 +8,9 @@
 //!
 //! Nas pastas de dados do jogo ([`GAME_DATA_DIRS`]) um arquivo novo também não conta, mesmo sem
 //! regra no `.gitignore` (uma versão antiga, ou um pack importado, pode não ter): o mundo de teste
-//! iria para o histórico para sempre, e com a publicação, para o GitHub. Entra só o que o pack
-//! distribui (está no `index.toml`) ou o que o `.gitignore` libera com `!` (ADR-0335).
+//! iria para o histórico para sempre, e com a publicação, para o GitHub. Entra só o que o pack já
+//! distribui (está no `index.toml`) ou o que o `.gitignore` libera com `!` (ADR-0335). O
+//! `refresh` segue a mesma regra ([`unlisted_game_data`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,8 +38,8 @@ pub(crate) struct GameData {
     ignore_case: bool,
     /// Os do último commit: o que já está no histórico continua como está.
     history: BTreeSet<String>,
-    /// Os do `index.toml`: o pack os distribui.
-    listed: BTreeSet<String>,
+    /// O que o `index.toml` distribui.
+    distributed: Distributed,
     /// As linhas `!` do `.gitignore` que falam de uma das pastas.
     released: PackwizIgnore,
 }
@@ -51,9 +52,71 @@ impl GameData {
         }
         let path = fold(path, self.ignore_case);
         !self.history.contains(&path)
-            && !self.listed.contains(&path)
+            && !self.distributed.covers(&path)
             && !self.released.is_excluded(&path)
     }
+}
+
+/// O que o `index.toml` distribui, sem a caixa onde ela não conta.
+struct Distributed {
+    files: BTreeSet<String>,
+}
+
+impl Distributed {
+    fn new(listed: &[String], ignore_case: bool) -> Self {
+        let files = listed.iter().map(|path| fold(path, ignore_case)).collect();
+        Self { files }
+    }
+
+    /// `path` (já sem a caixa) é um arquivo distribuído.
+    fn covers(&self, path: &str) -> bool {
+        self.files.contains(path)
+    }
+}
+
+/// Os arquivos que o `refresh` acabou de pôr no índice (`after`) e que não podem ficar lá: novos
+/// numa pasta de dados do jogo, sem que o índice de antes (`before`) os distribuísse nem o
+/// `.gitignore` os libere (ADR-0335). Sai também o que o git ignora, mesmo liberado: o índice
+/// listaria um arquivo que a versão não tem.
+pub fn unlisted_game_data(
+    root: &Path,
+    before: &[String],
+    after: &[String],
+) -> Result<BTreeSet<String>> {
+    // Sem olhar a caixa: serve só para não ler mais nada no caso comum.
+    let listed: BTreeSet<&String> = before.iter().collect();
+    let new: Vec<&String> = after
+        .iter()
+        .filter(|path| is_game_data(path, true) && !listed.contains(path))
+        .collect();
+    if new.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    // Um pack sem histórico (ainda) não tem o que o git ignore.
+    let repo = PackRepo::open(root)
+        .inspect_err(|error| tracing::warn!(%error, "índice conferido sem o histórico do pack"))
+        .ok();
+    let ignore_case = match &repo {
+        Some(repo) => repo.ignore_case()?,
+        None => cfg!(windows),
+    };
+    let distributed = Distributed::new(before, ignore_case);
+    let released = released_by_gitignore(root, ignore_case)?;
+    let mut out = BTreeSet::new();
+    for path in new {
+        let folded = fold(path, ignore_case);
+        if !is_game_data(path, ignore_case) || distributed.files.contains(&folded) {
+            continue;
+        }
+        let ignored = match &repo {
+            Some(repo) => repo.is_ignored(path)?,
+            None => false,
+        };
+        if ignored || !(released.is_excluded(&folded) || distributed.covers(&folded)) {
+            out.insert(path.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// O que aconteceu com um arquivo.
@@ -209,6 +272,13 @@ impl PackRepo {
         Ok(())
     }
 
+    /// O `.gitignore` exclui o caminho.
+    fn is_ignored(&self, path: &str) -> Result<bool> {
+        self.repo
+            .is_path_ignored(path)
+            .ctx("ler as regras do .gitignore")
+    }
+
     pub(crate) fn ignore_case(&self) -> Result<bool> {
         let config = self
             .repo
@@ -223,10 +293,7 @@ impl PackRepo {
         Ok(GameData {
             ignore_case,
             history: self.game_data_in_head(ignore_case)?,
-            listed: listed_in_index(&self.root)
-                .into_iter()
-                .map(|path| fold(&path, ignore_case))
-                .collect(),
+            distributed: Distributed::new(&listed_in_index(&self.root), ignore_case),
             released: released_by_gitignore(&self.root, ignore_case)?,
         })
     }
