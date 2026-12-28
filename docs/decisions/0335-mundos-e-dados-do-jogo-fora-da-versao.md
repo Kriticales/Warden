@@ -6,6 +6,8 @@
 
 O que mantinha os mundos de teste fora era só o `.gitignore` (no histórico) e o `.packwizignore` (no índice). Os dois fazem parte da versão: voltar para uma versão de antes da regra `/saves/` (de um pack importado, por exemplo) troca os dois pelos antigos. O "Salvar versão" seguinte, ou qualquer ação que atualize o índice, punha o mundo no `index.toml` e no histórico. No git isso não se desfaz, e a publicação o levaria para o GitHub e para quem joga.
 
+**Correção de 28/12/2026:** a última frase erra quanto à publicação. O mundo entrava na versão salva e nos arquivos exportados, mas o **Publicar** já recusava uma versão com `saves/` no índice.
+
 ## Decisão
 
 Em uma frase: **de `saves/`, `screenshots/`, `logs/` e `crash-reports/`, o Warden só guarda e distribui o que o pack já distribuía (o arquivo, ou a pasta inteira onde ele está, como um mundo de exemplo) ou o que o `.gitignore` libera com `!`.**

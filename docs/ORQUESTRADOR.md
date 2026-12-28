@@ -133,7 +133,7 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 - **1.1.2** (25/12/2026, commit `1fad1163`): conserto, com os primeiros 110 pacotes da revisão completa (`docs/versoes/1.1.2.md`).
 - **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com mais 73 pacotes da revisão, entre eles os 8 pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
 - **1.1.4** (27/12/2026, o commit `chore: versão 1.1.4`, na `main`, com a tag `v1.1.4`): conserto, com mais 32 pacotes da revisão, entre eles os 14 de gravidade alta que se conheciam, um deles só em parte (`docs/versoes/1.1.4.md`).
-- **1.1.5** (28/12/2026, o commit `chore: versão 1.1.5`): conserto, com 22 consertos: 21 pacotes dos 74 que faltavam (um deles, `historico-tela`, menos o `pb-66`) e a conferência das notas de publicação (`docs/versoes/1.1.5.md`). Nada da 1.2.
+- **1.1.5** (28/12/2026, com a tag `v1.1.5` no `38d98cfc`, de documentação, cinco commits acima do `chore: versão 1.1.5`, `8b268ab9`; o código é o mesmo): conserto, com 22 consertos: 21 pacotes dos 74 que faltavam (um deles, `historico-tela`, menos o `pb-66`) e a conferência das notas de publicação (`docs/versoes/1.1.5.md`). Nada da 1.2. A tag ficou na documentação porque a Release exige a CI do push e os Testes longos no mesmo commit, e os dois rodaram na ponta do push.
 
 **A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, até a 1.1.4, entraram 215 dos 289 pacotes; com a 1.1.5, são 235 inteiros e um em parte. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
@@ -149,8 +149,8 @@ As partes começadas estão em branches no GitHub, fora da `main`, cada uma com 
 | W-06 | `feat/w-06-log-do-jogador` | `08ad3a6d` | pronta: idem |
 | W-09 | `feat/w-09-itens-repetidos` | `b815f6e2` | pronta: idem |
 | W-10 | `feat/w-10-desempenho-entre-versoes` | `85012040` | pronta: idem |
-| W-01 | `feat/w-01-sinais-de-seguranca` | `a299e59c` | faltam dois consertos pequenos e uma decisão de desenho do dono: a rede "zip estritamente bem formado" |
-| W-08 | `feat/w-08-notas-e-grupos` | veja o quadro | os consertos da segunda revisão estavam em curso em 28/12 |
+| W-01 | `feat/w-01-sinais-de-seguranca` | `a299e59c` | faltam dois consertos pequenos e uma decisão de desenho do dono: a rede "zip estritamente bem formado". A lista está em `~/warden-logs/v12/revisoes/w-01-4.md` |
+| W-08 | `feat/w-08-notas-e-grupos` | `105e8981` | os três consertos que bloqueavam, na barreira de chaves, estão feitos, com a CI do Linux verde (execução 52296167208); já tem a `main` até `cb0374f5`. **Antes de juntar:** outro modelo revisa esse delta e refaz a tabela de ataque, porque só o orquestrador o leu. Esperam o dono: seis textos sem origem e o diálogo "Ver detalhes", sem desenho |
 
 - **Não começadas:** W-02, W-03, W-05, W-07, W-11 e W-12. Dependem de telas que o dono vai prototipar (lista em `~/warden-logs/v12/relatorios/telas-que-faltam.md`) e de decisões dele sobre segurança.
 - **O resto está na VPS, fora do repositório,** em `~/warden-logs/v12/`: `despachos.md` é o quadro com tudo, e ao lado ficam `relatorios/`, `revisoes/`, `prompts/`, `ferramentas/` e `versao-115/`.
@@ -161,7 +161,7 @@ Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não
 
 **Guardado para a 1.2:** a `git2` 0.22 (libgit2 2.0), com os testes de compatibilidade com packs da 1.1.0, na branch `chore/git2-0-22-na-1.2` (desfaz o commit `dfde2cf3`, que a tinha tirado da 1.1.1, e retira a exceção RUSTSEC-2026-0706 do `deny.toml`). Falta a CI verde.
 
-**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; CI completa (Linux e Windows) verde no commit exato; avançar a `main` direto até ele, num envio só; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release** (`gh workflow run release.yml --ref main -f ref=<sha do commit da versão>`), que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo, salvo o acerto das notas descrito abaixo. A Release usa o instalador que a CI testou (ADR-0077).
+**Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; CI completa (Linux e Windows) verde no commit exato; avançar a `main` direto até ele, num envio só; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release** (`gh workflow run release.yml --ref main -f ref=<sha do commit da versão>`), que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo, salvo o acerto das notas descrito abaixo. A Release usa o instalador que a CI testou (ADR-0077). Se quiser a tag no commit da versão, envie a `main` **até ele** num push e os commits de documentação em outro: a CI do push só roda na ponta.
 
 **Antes de cada versão, confira também:**
 

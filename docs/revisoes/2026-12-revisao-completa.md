@@ -311,6 +311,8 @@ Nenhuma destas tem pacote nem é grave. As sobras da lista da 1.1.3 que ganharam
 
 Falham às vezes sem defeito no app. A CI não repete testes sozinha (`retries = 0` em `.config/nextest.toml`): repita só o que falhou (`gh run rerun <id> --failed`). Repetir libera a CI, não conserta o teste. Se o mesmo falhar duas vezes seguidas, investigue.
 
+Na 1.1.5, a CI completa do commit da versão (`8b268ab9`), no Linux e no Windows, passou na primeira tentativa, sem repetir nada (execução 52288523979).
+
 | Teste | O que acontece | Situação |
 |---|---|---|
 | `reloadSession` (visto em `e2e/full-flow.e2e.ts`; 43 arquivos o usam) | A cópia antiga do app ainda vive, a instância única fecha a nova e o gancho estoura em 60 s | Pacote `e2e-reabrir-espera-o-app-fechar` |
