@@ -423,3 +423,38 @@ fn jar_embutido_comum_nao_e_ambiguo() {
         sees_address(&inner);
     }
 }
+
+// Achado 5: o que já tinha aparecido na classe em que o teto estourou não se perde.
+#[test]
+fn teto_no_meio_de_uma_classe_guarda_os_achados() {
+    let padding = (0..20u32).map(|index| {
+        let mut text = vec![b'a'; 60_000];
+        text.extend(index.to_string().as_bytes());
+        text
+    });
+    let in_texts = padding.fold(
+        ClassGen::new(MOD_CLASS).method("a").text(HOST),
+        |class, text| class.raw_text(&text),
+    );
+    let mut in_methods = ClassGen::new(MOD_CLASS).method("a").hidden_text(HOST);
+    for method in 0..40 {
+        let full = vec![0; 60_000];
+        in_methods = in_methods.method(&format!("m{method}")).raw(&full);
+    }
+    let last_method = in_methods.method("z").text("fim").build();
+    for (class, max_work) in [(in_texts.build(), 5_000_000), (last_method, 8_500_000)] {
+        let limits = |max_work| ScanLimits {
+            max_work,
+            ..ScanLimits::default()
+        };
+        let report = scan_with(&mod_jar(&class), limits(max_work));
+        assert!(rule_ids(&report).contains(&ADDRESS), "{report:?}");
+        let limit = (IssueKind::WorkLimit, CLASS_FILE.to_owned());
+        assert_eq!(issues(&report), [limit]);
+        // Com mais trabalho, lê tudo: o teto estourou mesmo no meio da classe.
+        assert_eq!(
+            issues(&scan_with(&mod_jar(&class), limits(max_work * 4))),
+            []
+        );
+    }
+}

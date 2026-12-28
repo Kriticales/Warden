@@ -32,8 +32,20 @@ pub(super) struct Seen {
 
 pub(super) struct ClassScan {
     pub(super) found: Vec<Seen>,
-    /// A classe foi lida até onde precisava.
+    /// A classe foi lida até onde precisava, a não ser que a leitura tenha parado.
     pub(super) complete: bool,
+    /// O teto do jar foi atingido, ou a leitura foi cancelada, no meio desta classe.
+    pub(super) stopped: Option<Stop>,
+}
+
+impl ClassScan {
+    fn nothing(complete: bool, stopped: Option<Stop>) -> Self {
+        Self {
+            found: Vec::new(),
+            complete,
+            stopped,
+        }
+    }
 }
 
 /// O que atendeu uma condição.
@@ -86,47 +98,46 @@ impl<'a> InOrder<'a> {
 /// O que cada regra já tem: condição → evidência.
 type Hits<'a> = BTreeMap<usize, BTreeMap<usize, Evidence<'a>>>;
 
-/// `Err`: o teto do jar foi atingido ou a leitura foi cancelada no meio desta classe.
-pub(super) fn scan(
-    bytes: &[u8],
-    list: &SignatureList,
-    budget: &mut Budget<'_>,
-) -> Result<ClassScan, Stop> {
-    budget.work(bytes.len())?;
+/// O que apareceu antes de a leitura parar também vale.
+pub(super) fn scan(bytes: &[u8], list: &SignatureList, budget: &mut Budget<'_>) -> ClassScan {
+    if let Err(stop) = budget.work(bytes.len()) {
+        return ClassScan::nothing(true, Some(stop));
+    }
     let Some(pool) = Pool::parse(bytes) else {
-        return Ok(ClassScan {
-            found: Vec::new(),
-            complete: false,
-        });
+        return ClassScan::nothing(false, None);
     };
     let mut hits = Hits::new();
-    in_texts(&pool, list, budget, &mut hits)?;
+    let mut stopped = in_texts(&pool, list, budget, &mut hits).err();
     let (assembles, sequences) = in_calls(&pool, list, &mut hits);
     if !assembles && sequences.is_empty() && !hits.keys().any(|rule| done(list, *rule, &hits)) {
-        return Ok(ClassScan {
-            found: Vec::new(),
-            complete: true,
-        });
+        return ClassScan::nothing(true, stopped);
     }
 
     let mut ordered: BTreeMap<usize, InOrder<'_>> = BTreeMap::new();
-    let complete = each_method(bytes, &pool, budget, |method, budget| {
-        for evidence in hits.values_mut().flat_map(BTreeMap::values_mut) {
-            if evidence.method.is_none() && evidence.is_in(method) {
-                evidence.method = Some(method.name);
+    let mut complete = true;
+    if stopped.is_none() {
+        let read = each_method(bytes, &pool, budget, |method, budget| {
+            for evidence in hits.values_mut().flat_map(BTreeMap::values_mut) {
+                if evidence.method.is_none() && evidence.is_in(method) {
+                    evidence.method = Some(method.name);
+                }
             }
-        }
-        for text in method.hidden() {
-            budget.work(WORK_PER_HIDDEN + text.len() * WORK_PER_TEXT_BYTE)?;
-            assembled(list, &mut hits, text, method.name);
-        }
-        for rule in &sequences {
-            if !ordered.contains_key(rule) && follows(list, *rule, method) {
-                ordered.insert(*rule, InOrder::new(method));
+            for text in method.hidden() {
+                budget.work(WORK_PER_HIDDEN + text.len() * WORK_PER_TEXT_BYTE)?;
+                assembled(list, &mut hits, text, method.name);
             }
+            for rule in &sequences {
+                if !ordered.contains_key(rule) && follows(list, *rule, method) {
+                    ordered.insert(*rule, InOrder::new(method));
+                }
+            }
+            Ok(())
+        });
+        match read {
+            Ok(whole) => complete = whole,
+            Err(stop) => stopped = Some(stop),
         }
-        Ok(())
-    })?;
+    }
 
     let class = pool
         .this_class()
@@ -143,7 +154,11 @@ pub(super) fn scan(
             Some(report(rule, class.clone(), hits.get(&rule), in_order))
         })
         .collect();
-    Ok(ClassScan { found, complete })
+    ClassScan {
+        found,
+        complete,
+        stopped,
+    }
 }
 
 /// Procura a lista nos textos do constant pool, como estão e decodificados do Base64.

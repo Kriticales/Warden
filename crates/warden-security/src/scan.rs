@@ -325,7 +325,7 @@ impl Scanner<'_> {
                 self.finding(*rule, jar, class, None, (hash, false));
             }
         }
-        let scan = class::scan(bytes, self.list, &mut self.budget)?;
+        let scan = class::scan(bytes, self.list, &mut self.budget);
         for seen in scan.found {
             let class = Some(seen.class.unwrap_or_else(|| shortened(file)));
             self.finding(
@@ -339,7 +339,7 @@ impl Scanner<'_> {
         if !scan.complete {
             self.issue(IssueKind::UnreadableClass, jar, Some(file));
         }
-        Ok(())
+        scan.stopped.map_or(Ok(()), Err)
     }
 
     /// Regras por caminho: valem para o jar inteiro, então a evidência é o primeiro arquivo.
