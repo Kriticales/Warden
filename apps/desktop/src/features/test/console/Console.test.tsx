@@ -123,6 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('Console', () => {
@@ -163,6 +164,65 @@ describe('Console', () => {
     });
     expect(screen.getByText('Nenhuma linha com esse filtro.')).toBeDefined();
     expect(screen.getByText('0 de 3 linhas')).toBeDefined();
+  });
+
+  it('só permite pausar depois que a primeira linha chegou', () => {
+    const { rerenderWith } = renderConsole();
+    const pause = screen.getByRole('button', { name: 'Pausar rolagem' });
+    expect(pause).toHaveProperty('disabled', true);
+    fireEvent.click(pause);
+    rerenderWith({ lines: manyLines(1) });
+    expect(within(theLog()).getByText('Linha 1 do jogo')).toBeDefined();
+    expect(pause).toHaveProperty('disabled', false);
+  });
+
+  it('acompanha o fim quando o log encolhe, respeitando o arraste e a pausa', () => {
+    const observers = new Set<TestResizeObserver>();
+    class TestResizeObserver implements ResizeObserver {
+      constructor(readonly notify: ResizeObserverCallback) {}
+
+      observe(element: Element) {
+        if (element.getAttribute('role') === 'log') observers.add(this);
+      }
+
+      unobserve() {
+        this.disconnect();
+      }
+
+      disconnect() {
+        observers.delete(this);
+      }
+    }
+    vi.stubGlobal('ResizeObserver', TestResizeObserver);
+    renderConsole({ lines: manyLines(100) });
+    const log = theLog();
+    const scrollTo = vi.fn();
+    let height = 600;
+    Object.defineProperties(log, {
+      clientHeight: { get: () => height },
+      offsetHeight: { get: () => height },
+      scrollHeight: { value: 2000 },
+      scrollTo: { value: scrollTo },
+    });
+    const resize = (next: number) => {
+      height = next;
+      act(() => {
+        for (const observer of observers) observer.notify([], observer);
+      });
+    };
+
+    resize(500);
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1500 }));
+    scrollTo.mockClear();
+
+    fireEvent.pointerDown(log);
+    resize(450);
+    expect(scrollTo).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar rolagem' }));
+    resize(400);
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it('filtra por nível e por busca, com a contagem', () => {

@@ -155,6 +155,18 @@ describe('saúde do pack em Problemas (T14)', () => {
     expect(await axePage(document.body)).toHaveNoViolations();
   });
 
+  it('usa o singular no rótulo de uma perda de um ponto', async () => {
+    const { url } = setup({
+      health_get: () =>
+        makeHealth({
+          score: 99,
+          lines: [line('problems', [finding('I_TESTE', 'I_TESTE', 'info', 1, null)])],
+        }),
+    });
+    const block = await openHealth(url);
+    expect(within(block).getByLabelText('menos 1 ponto').textContent).toBe('−1');
+  });
+
   it('item ignorado: riscado em "Ignorados por você", sem desconto; teto avisado', async () => {
     const { url } = setup({
       health_get: () =>
