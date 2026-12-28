@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "3b0d191fa4a45e662f9725991d76a30192f30186abb2ba694b873b5f7b9358d2",
   "mods": [
     {
@@ -1207,6 +1207,30 @@
     {
       "namespace": "mekanism",
       "text": "mekanism:raw_uranium",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:salt",
+      "source": "model",
+      "file": "assets/mekanism/models/item/salt.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:salt",
+      "source": "lang",
+      "file": "assets/mekanism/lang/en_us.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:sawdust",
+      "source": "model",
+      "file": "assets/mekanism/models/item/sawdust.json"
+    },
+    {
+      "namespace": "mekanism",
+      "text": "mekanism:sawdust",
       "source": "lang",
       "file": "assets/mekanism/lang/en_us.json"
     },

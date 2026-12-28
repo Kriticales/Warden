@@ -1,26 +1,31 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "1cfee92a3d65ab26e0b1292d27d0386cdb813b9a3e07f7cdff0314ec31c290d7",
   "mods": [
     {
       "id": "additionalentityattributes",
-      "version": "1.7.3+1.20.0"
+      "version": "1.7.3+1.20.0",
+      "embedded": true
     },
     {
       "id": "cardinal-components-base",
-      "version": "5.2.1"
+      "version": "5.2.1",
+      "embedded": true
     },
     {
       "id": "cardinal-components-entity",
-      "version": "5.2.1"
+      "version": "5.2.1",
+      "embedded": true
     },
     {
       "id": "com_github_llamalad7_mixinextras",
-      "version": "0.2.0-beta.6"
+      "version": "0.2.0-beta.6",
+      "embedded": true
     },
     {
       "id": "common-protection-api",
-      "version": "1.0.0"
+      "version": "1.0.0",
+      "embedded": true
     },
     {
       "id": "mythicmetals",
@@ -28,11 +33,13 @@
     },
     {
       "id": "owo-sentinel",
-      "version": "0.11.2+1.20"
+      "version": "0.11.2+1.20",
+      "embedded": true
     },
     {
       "id": "reach-entity-attributes",
-      "version": "2.4.0"
+      "version": "2.4.0",
+      "embedded": true
     }
   ],
   "assets": [

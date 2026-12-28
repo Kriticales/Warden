@@ -29,20 +29,32 @@ fn reading(name: &str) -> JarMaterials {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// A leitura de um jar do Forge montado aqui, com o mod `id` e estes arquivos.
-fn jar(id: &str, files: &[(&str, &str)]) -> JarMaterials {
+/// Um jar do Forge montado aqui, com o mod `id` e estes arquivos.
+fn jar_bytes(id: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
     let descriptor = format!(
         "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"{id}\"\nversion=\"1.0\"\n"
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
-    let descriptor = ("META-INF/mods.toml", descriptor.as_str());
-    for (name, text) in std::iter::once(&descriptor).chain(files) {
+    let descriptor = ("META-INF/mods.toml", descriptor.as_bytes());
+    for (name, content) in std::iter::once(&descriptor).chain(files) {
         zip.start_file(*name, options).expect("entrada");
-        zip.write_all(text.as_bytes()).expect("entrada");
+        zip.write_all(content).expect("entrada");
     }
-    let bytes = zip.finish().expect("zip").into_inner();
-    read_materials(&bytes, sha256_hex(&bytes), &Limits::default()).expect("jar legível")
+    zip.finish().expect("zip").into_inner()
+}
+
+fn read_bytes(bytes: &[u8]) -> JarMaterials {
+    read_materials(bytes, sha256_hex(bytes), &Limits::default()).expect("jar legível")
+}
+
+/// A leitura de um jar do Forge montado aqui, com o mod `id` e estes arquivos.
+fn jar(id: &str, files: &[(&str, &str)]) -> JarMaterials {
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_bytes()))
+        .collect();
+    read_bytes(&jar_bytes(id, &files))
 }
 
 /// `(nome mostrado, leitura)` de cada mod.
@@ -216,12 +228,19 @@ fn ca_t32_01_sobras_de_idioma_e_de_modelo_nao_sao_itens() {
             .collect();
         assert_eq!(shown, Vec::<&str>::new(), "{jar:?}");
     }
-    let alone = run("1.20.1", Loader::Forge, &real(&[IE_120]));
-    let ids: Vec<&str> = alone.materials.iter().map(|m| m.id.as_str()).collect();
-    assert!(
-        !ids.contains(&"copper") && !ids.contains(&"iron"),
-        "{ids:?}"
-    );
+    // Sozinhos, eles não repetem nada: do cobre e do ferro só têm pó e placa (e a pepita de cobre,
+    // que o jogo só ganhou na 1.21.9), e o jogo não tem esses itens.
+    for (minecraft, loader, jar) in [
+        ("1.20.1", Loader::Forge, IE_120),
+        ("1.21.1", Loader::NeoForge, IE_121),
+        ("1.20.1", Loader::Fabric, TECH_REBORN),
+    ] {
+        assert_eq!(
+            run(minecraft, loader, &real(&[jar])).materials,
+            [],
+            "{jar:?}"
+        );
+    }
 }
 
 /// O cartão fala de um tipo de item: a lista é de quem tem esse tipo ou gera o minério, e quem só
@@ -428,6 +447,56 @@ fn traducao_e_tag_de_um_mod_ausente_nao_contam() {
     }
 }
 
+/// Um mod que embute outro não fica com os itens dele quando ele também está no pack.
+#[test]
+fn quem_declara_por_fora_ganha_de_quem_embute() {
+    let files = [(
+        "data/forge/tags/items/ingots/tin.json",
+        &br#"{"values": ["bmod:ingot_tin"]}"#[..],
+    )];
+    let bmod = jar_bytes("bmod", &files);
+    let metadata = br#"{"jars": [{"identifier": {"group": "b", "artifact": "bmod"},
+        "version": {"range": "[1,)", "artifactVersion": "1.0"},
+        "path": "META-INF/jarjar/bmod.jar"}]}"#;
+    let addon = read_bytes(&jar_bytes(
+        "addon",
+        &[
+            ("META-INF/jarjar/metadata.json", &metadata[..]),
+            ("META-INF/jarjar/bmod.jar", &bmod),
+        ],
+    ));
+    assert!(addon.declares("bmod"), "{:?}", addon.mods);
+    let other = tagged("other", "forge:ingots/tin", "tin_ingot");
+    let both = vec![
+        ("Addon", addon.clone()),
+        ("Outro", other.clone()),
+        ("B", read_bytes(&bmod)),
+    ];
+    let report = run("1.20.1", Loader::Forge, &both);
+    let tin = material(&report, "tin");
+    assert_eq!(
+        lines(tin),
+        [
+            "B: bmod:ingot_tin (só item)",
+            "Outro: other:tin_ingot (só item)",
+        ]
+    );
+    assert_eq!(
+        tin.mods[0].file.as_deref(),
+        Some("data/forge/tags/items/ingots/tin.json")
+    );
+    // Sem ele por fora, quem o embute responde por ele.
+    let alone = vec![("Addon", addon), ("Outro", other)];
+    let report = run("1.20.1", Loader::Forge, &alone);
+    assert_eq!(
+        lines(material(&report, "tin")),
+        [
+            "Addon: bmod:ingot_tin (só item)",
+            "Outro: other:tin_ingot (só item)",
+        ]
+    );
+}
+
 /// Sem o ID do mod como espaço de nomes, vale a única pasta de `assets/` do jar; e, na 1.12.2, a
 /// tradução de um mod ausente também não conta.
 #[test]
@@ -590,6 +659,7 @@ fn empty(namespace: &str) -> JarMaterials {
         mods: vec![DeclaredMod {
             id: namespace.to_owned(),
             version: None,
+            embedded: false,
         }],
         assets: Vec::new(),
         tags: Vec::new(),

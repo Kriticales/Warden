@@ -85,7 +85,11 @@ pub fn read_materials(
     out.partial = room.partial;
     out.mods = mods
         .into_iter()
-        .map(|(id, version)| DeclaredMod { id, version })
+        .map(|(id, (version, embedded))| DeclaredMod {
+            id,
+            version,
+            embedded,
+        })
         .collect();
     out.assets = assets.into_iter().collect();
     Ok(out)
@@ -95,7 +99,8 @@ struct Walk<'l> {
     limits: &'l Limits,
     nested_budget: u64,
     room: Room,
-    mods: BTreeMap<String, Option<String>>,
+    /// Versão de cada mod, e se só um embutido o declara.
+    mods: BTreeMap<String, (Option<String>, bool)>,
     assets: BTreeSet<String>,
     out: JarMaterials,
 }
@@ -105,8 +110,10 @@ impl Walk<'_> {
         for module in &meta.mods {
             // Um marcador que o empacotamento não trocou não é uma versão.
             let version = module.version.clone().filter(|text| !text.contains("${"));
-            let known = self.mods.entry(module.id.to_ascii_lowercase()).or_default();
-            *known = known.take().or(version);
+            let id = module.id.to_ascii_lowercase();
+            // O jar de fora é visitado antes dos embutidos.
+            let known = self.mods.entry(id).or_insert((None, !prefix.is_empty()));
+            known.0 = known.0.take().or(version);
         }
         let mut jar = JarFiles {
             names: zip

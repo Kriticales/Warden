@@ -1,14 +1,16 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "a82a4e2bd76f9625cf398e555f4c6b6aea696e7d40d2422ba1a7d3909476370b",
   "mods": [
     {
       "id": "fiber",
-      "version": "0.23.0-2"
+      "version": "0.23.0-2",
+      "embedded": true
     },
     {
       "id": "magna",
-      "version": "1.10.1+1.20.1"
+      "version": "1.10.1+1.20.1",
+      "embedded": true
     },
     {
       "id": "modern_industrialization",
@@ -16,23 +18,28 @@
     },
     {
       "id": "noindium",
-      "version": "1.1.0+1.20"
+      "version": "1.1.0+1.20",
+      "embedded": true
     },
     {
       "id": "omega-config",
-      "version": "1.0.8"
+      "version": "1.0.8",
+      "embedded": true
     },
     {
       "id": "patchouli",
-      "version": "1.20.1-81-FABRIC"
+      "version": "1.20.1-81-FABRIC",
+      "embedded": true
     },
     {
       "id": "playerabilitylib",
-      "version": "1.8.0"
+      "version": "1.8.0",
+      "embedded": true
     },
     {
       "id": "team_reborn_energy",
-      "version": "3.0.0"
+      "version": "3.0.0",
+      "embedded": true
     }
   ],
   "assets": [

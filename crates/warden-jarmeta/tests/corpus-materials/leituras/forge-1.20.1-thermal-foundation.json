@@ -1,10 +1,11 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "8cb610abb3c835b47f9b4ec19be6a54104d1f61230b67a9d5bfd097c5ac45823",
   "mods": [
     {
       "id": "thermal",
-      "version": "11.0.6"
+      "version": "11.0.6",
+      "embedded": true
     },
     {
       "id": "thermal_foundation",
@@ -792,9 +793,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:apatite_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:bronze_block",
       "source": "model",
       "file": "assets/thermal/models/item/bronze_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -804,9 +817,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:bronze_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:bronze_ingot",
       "source": "model",
       "file": "assets/thermal/models/item/bronze_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -816,9 +841,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:bronze_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:bronze_plate",
       "source": "model",
       "file": "assets/thermal/models/item/bronze_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:bronze_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -828,9 +865,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:cinnabar_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:constantan_block",
       "source": "model",
       "file": "assets/thermal/models/item/constantan_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -840,9 +889,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:constantan_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:constantan_ingot",
       "source": "model",
       "file": "assets/thermal/models/item/constantan_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -852,9 +913,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:constantan_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:constantan_plate",
       "source": "model",
       "file": "assets/thermal/models/item/constantan_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:constantan_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -864,9 +937,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:deepslate_apatite_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:deepslate_cinnabar_ore",
       "source": "model",
       "file": "assets/thermal/models/item/deepslate_cinnabar_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_cinnabar_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -876,9 +961,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:deepslate_lead_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:deepslate_nickel_ore",
       "source": "model",
       "file": "assets/thermal/models/item/deepslate_nickel_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_nickel_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -888,9 +985,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:deepslate_niter_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:deepslate_ruby_ore",
       "source": "model",
       "file": "assets/thermal/models/item/deepslate_ruby_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_ruby_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -900,9 +1009,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:deepslate_sapphire_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:deepslate_silver_ore",
       "source": "model",
       "file": "assets/thermal/models/item/deepslate_silver_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_silver_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -912,9 +1033,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:deepslate_sulfur_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:deepslate_tin_ore",
       "source": "model",
       "file": "assets/thermal/models/item/deepslate_tin_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:deepslate_tin_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -924,9 +1057,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:electrum_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:electrum_dust",
       "source": "model",
       "file": "assets/thermal/models/item/electrum_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -936,9 +1081,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:electrum_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:electrum_nugget",
       "source": "model",
       "file": "assets/thermal/models/item/electrum_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:electrum_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -948,9 +1105,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:electrum_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:invar_block",
       "source": "model",
       "file": "assets/thermal/models/item/invar_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -960,9 +1129,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:invar_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:invar_ingot",
       "source": "model",
       "file": "assets/thermal/models/item/invar_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -972,9 +1153,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:invar_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:invar_plate",
       "source": "model",
       "file": "assets/thermal/models/item/invar_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:invar_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -984,9 +1177,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lead_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lead_dust",
       "source": "model",
       "file": "assets/thermal/models/item/lead_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -996,9 +1201,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lead_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lead_nugget",
       "source": "model",
       "file": "assets/thermal/models/item/lead_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1008,9 +1225,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:lead_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:lead_plate",
       "source": "model",
       "file": "assets/thermal/models/item/lead_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:lead_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1020,9 +1249,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:nickel_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:nickel_dust",
       "source": "model",
       "file": "assets/thermal/models/item/nickel_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1032,9 +1273,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:nickel_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:nickel_nugget",
       "source": "model",
       "file": "assets/thermal/models/item/nickel_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1044,9 +1297,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:nickel_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:nickel_plate",
       "source": "model",
       "file": "assets/thermal/models/item/nickel_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:nickel_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1056,9 +1321,45 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:niter_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:oil_red_sand",
+      "source": "model",
+      "file": "assets/thermal/models/item/oil_red_sand.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:oil_red_sand",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:oil_sand",
+      "source": "model",
+      "file": "assets/thermal/models/item/oil_sand.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:oil_sand",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:raw_lead",
       "source": "model",
       "file": "assets/thermal/models/item/raw_lead.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_lead",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1074,6 +1375,12 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:raw_nickel",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:raw_nickel_block",
       "source": "model",
       "file": "assets/thermal/models/item/raw_nickel_block.json"
@@ -1083,6 +1390,12 @@
       "text": "thermal:raw_silver",
       "source": "model",
       "file": "assets/thermal/models/item/raw_silver.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:raw_silver",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1098,6 +1411,12 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:raw_tin",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:raw_tin_block",
       "source": "model",
       "file": "assets/thermal/models/item/raw_tin_block.json"
@@ -1110,9 +1429,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:rubberwood_pressure_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:ruby_block",
       "source": "model",
       "file": "assets/thermal/models/item/ruby_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1122,9 +1453,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:ruby_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:ruby_ore",
       "source": "model",
       "file": "assets/thermal/models/item/ruby_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:ruby_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1134,9 +1477,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:ruby_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:sapphire_block",
       "source": "model",
       "file": "assets/thermal/models/item/sapphire_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1146,9 +1501,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:sapphire_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:sapphire_ore",
       "source": "model",
       "file": "assets/thermal/models/item/sapphire_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sapphire_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1158,9 +1525,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:sapphire_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:silver_block",
       "source": "model",
       "file": "assets/thermal/models/item/silver_block.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1170,9 +1549,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:silver_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:silver_ingot",
       "source": "model",
       "file": "assets/thermal/models/item/silver_ingot.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1182,9 +1573,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:silver_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:silver_ore",
       "source": "model",
       "file": "assets/thermal/models/item/silver_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:silver_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1194,9 +1597,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:silver_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:sulfur_ore",
       "source": "model",
       "file": "assets/thermal/models/item/sulfur_ore.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sulfur_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1206,9 +1621,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:tin_block",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:tin_dust",
       "source": "model",
       "file": "assets/thermal/models/item/tin_dust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_dust",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1218,9 +1645,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:tin_ingot",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:tin_nugget",
       "source": "model",
       "file": "assets/thermal/models/item/tin_nugget.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_nugget",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1230,9 +1669,21 @@
     },
     {
       "namespace": "thermal",
+      "text": "thermal:tin_ore",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
       "text": "thermal:tin_plate",
       "source": "model",
       "file": "assets/thermal/models/item/tin_plate.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:tin_plate",
+      "source": "lang",
+      "file": "assets/thermal_foundation/lang/en_us.json"
     },
     {
       "namespace": "thermal",
@@ -1933,6 +2384,18 @@
     {
       "namespace": "thermal",
       "text": "thermal:sadiroot_block",
+      "source": "lang",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sawdust",
+      "source": "model",
+      "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/models/item/sawdust.json"
+    },
+    {
+      "namespace": "thermal",
+      "text": "thermal:sawdust",
       "source": "lang",
       "file": "META-INF/jarjar/thermal_core-1.20.1-11.0.6.24.jar!/assets/thermal/lang/en_us.json"
     },

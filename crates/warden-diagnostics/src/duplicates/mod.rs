@@ -266,8 +266,10 @@ pub fn analyze(input: &DuplicatesInput<'_>) -> Result<DuplicatesReport> {
     let (solution, config) = solution(input, data);
     let mut found = Collected::new(input, data, legacy);
     found.vanilla();
-    for position in 0..input.mods.len() {
-        found.tags(position);
+    for own in [true, false] {
+        for position in 0..input.mods.len() {
+            found.tags(position, own);
+        }
     }
     found.names();
     for position in 0..input.mods.len() {
@@ -432,12 +434,20 @@ struct Claims {
     ores: BTreeMap<String, OreClaim>,
 }
 
+/// Quem declara um mod.
+#[derive(Debug, Clone, Copy)]
+struct Declared {
+    position: usize,
+    embedded: bool,
+}
+
 struct Collected<'a> {
     input: &'a DuplicatesInput<'a>,
     data: &'a Data,
     legacy: bool,
-    /// O primeiro jar que declara cada mod.
-    declared: HashMap<&'a str, usize>,
+    /// O jar que declara cada mod: o primeiro que o declara por fora ou, sem nenhum, o primeiro que
+    /// o embute.
+    declared: HashMap<&'a str, Declared>,
     /// Até a 1.12.2, o jar de cada espaço de nomes de [`undeclared`].
     undeclared: HashMap<&'a str, usize>,
     /// Da 1.13 em diante, o jar de cada item de um espaço de nomes que nenhum mod declara
@@ -450,7 +460,7 @@ struct Collected<'a> {
 
 impl<'a> Collected<'a> {
     fn new(input: &'a DuplicatesInput<'a>, data: &'a Data, legacy: bool) -> Self {
-        let mut declared = HashMap::new();
+        let mut declared: HashMap<&str, Declared> = HashMap::new();
         let mut alone = HashMap::new();
         let mut ore_blocks = HashMap::new();
         for (position, module) in input.mods.iter().enumerate() {
@@ -458,7 +468,14 @@ impl<'a> Collected<'a> {
                 continue;
             };
             for module in &materials.mods {
-                declared.entry(module.id.as_str()).or_insert(position);
+                let found = Declared {
+                    position,
+                    embedded: module.embedded,
+                };
+                let known = declared.entry(&module.id).or_insert(found);
+                if known.embedded && !found.embedded {
+                    *known = found;
+                }
             }
             if let Some(namespace) = undeclared(materials).filter(|_| legacy) {
                 alone.entry(namespace).or_insert(position);
@@ -537,11 +554,11 @@ impl<'a> Collected<'a> {
     /// tradução ou modelo para outros mods.
     fn owner(&self, namespace: &str, id: &str, position: usize) -> Option<usize> {
         let own = self.materials_of(position)?;
-        if own.declares(namespace) {
-            return Some(position);
-        }
-        if let Some(owner) = self.declared.get(namespace) {
-            return Some(*owner);
+        if let Some(first) = self.declared.get(namespace) {
+            let here = own.mods.iter().find(|module| module.id == namespace);
+            // Quem só embute o mod responde por ele se ninguém o declara por fora.
+            let mine = here.is_some_and(|module| !module.embedded || first.embedded);
+            return Some(if mine { position } else { first.position });
         }
         if self.legacy && undeclared(own) == Some(namespace) {
             return Some(position);
@@ -550,7 +567,9 @@ impl<'a> Collected<'a> {
         by_files.or_else(|| self.undeclared.get(namespace)).copied()
     }
 
-    fn tags(&mut self, position: usize) {
+    /// Os itens das tags de um jar: os dele (`own`) ou os de outro, que ele só cita. Os dele vêm
+    /// antes, para o arquivo mostrado ser o do próprio mod.
+    fn tags(&mut self, position: usize, own: bool) {
         let Some(materials) = self.materials_of(position) else {
             return;
         };
@@ -563,7 +582,8 @@ impl<'a> Collected<'a> {
                 else {
                     continue;
                 };
-                let Some(owner) = self.owner(namespace, id, position) else {
+                let owner = self.owner(namespace, id, position);
+                let Some(owner) = owner.filter(|owner| (*owner == position) == own) else {
                     continue;
                 };
                 let claims = self.materials.entry(material).or_default();
@@ -881,7 +901,7 @@ impl<'a> Collected<'a> {
 /// com outras, os arquivos podem ser para um mod ausente. Uma tradução nunca basta.
 fn complete_items<'a>(
     materials: &'a JarMaterials,
-    declared: &HashMap<&str, usize>,
+    declared: &HashMap<&str, Declared>,
 ) -> Vec<&'a str> {
     let mut sources: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
     for name in &materials.names {

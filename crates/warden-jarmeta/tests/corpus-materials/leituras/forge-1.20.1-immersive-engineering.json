@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "061dd0e8e066dc39277736d5607a47a18fee4aff428de3363882f96e5c405aaa",
   "mods": [
     {
@@ -498,6 +498,18 @@
       "text": "immersiveengineering:biodiesel_fluid_block",
       "source": "model",
       "file": "assets/immersiveengineering/blockstates/biodiesel_fluid_block.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:coke",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/coke.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:coke",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
     },
     {
       "namespace": "immersiveengineering",
@@ -1362,6 +1374,102 @@
       "text": "immersiveengineering:redstone_acid_fluid_block",
       "source": "model",
       "file": "assets/immersiveengineering/blockstates/redstone_acid_fluid_block.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_aluminum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_aluminum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_aluminum",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_constantan",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_constantan.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_constantan",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_electrum",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_electrum.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_electrum",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_lead",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_lead.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_lead",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_nickel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_nickel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_nickel",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_silver",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_silver.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_silver",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_steel",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_steel.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_steel",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_uranium",
+      "source": "model",
+      "file": "assets/immersiveengineering/models/item/storage_uranium.json"
+    },
+    {
+      "namespace": "immersiveengineering",
+      "text": "immersiveengineering:storage_uranium",
+      "source": "lang",
+      "file": "assets/immersiveengineering/lang/en_us.json"
     },
     {
       "namespace": "immersiveengineering",

@@ -1,14 +1,16 @@
 {
-  "format": 2,
+  "format": 3,
   "sha256": "0e53dcb8c14904f4ca66cfefb22c8ff5a70c42c5b3897515381ed0a04749e83f",
   "mods": [
     {
       "id": "reborncore",
-      "version": "5.8.15"
+      "version": "5.8.15",
+      "embedded": true
     },
     {
       "id": "team_reborn_energy",
-      "version": "3.0.0"
+      "version": "3.0.0",
+      "embedded": true
     },
     {
       "id": "techreborn",

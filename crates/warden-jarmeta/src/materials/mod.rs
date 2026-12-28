@@ -92,6 +92,9 @@ pub struct DeclaredMod {
     /// A versão escrita no descritor; `None` se falta ou ficou com um marcador (`${version}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Só um jar embutido o declara, não o de fora.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub embedded: bool,
 }
 
 /// Uma tag de material e os itens que o jar põe nela.
