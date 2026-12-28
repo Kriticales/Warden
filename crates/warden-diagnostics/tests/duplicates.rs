@@ -968,3 +968,45 @@ fn ca_t32_03_unificador_recem_adicionado() {
         );
     }
 }
+
+/// Um jar que declara dezenas de milhares de mods e põe dezenas de milhares de itens nas tags: a
+/// procura do dono de cada item não pode percorrer a lista de mods. O teto é de tempo de
+/// processador, que não depende da carga da máquina.
+#[cfg(target_os = "linux")]
+#[test]
+fn muitos_mods_declarados_nao_travam_a_analise() {
+    const CHILD: &str = "WARDEN_TESTE_POUCO_PROCESSADOR";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new("sh")
+            .args(["-c", "ulimit -t 10 && exec \"$0\" --exact \"$1\""])
+            .arg(std::env::current_exe().expect("executável do teste"))
+            .arg("muitos_mods_declarados_nao_travam_a_analise")
+            .env(CHILD, "1")
+            .output()
+            .expect("sh");
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let mut jar = empty("m00000");
+    jar.mods = (0..50_000)
+        .map(|n| DeclaredMod {
+            id: format!("m{n:05}"),
+            version: None,
+            embedded: false,
+        })
+        .collect();
+    for material in ["tin", "lead", "silver"] {
+        jar.tags.push(ItemTag {
+            id: format!("forge:ingots/{material}"),
+            file: "tag.json".to_owned(),
+            items: (0..33_000).map(|n| format!("m49999:{n}")).collect(),
+        });
+    }
+    let other = tagged("other", "forge:ingots/tin", "tin_ingot");
+    let mods = vec![("Muitos", jar), ("Outro", other)];
+    // Até a 1.12.2 a regra do dono é outra.
+    for minecraft in ["1.20.1", "1.12.2"] {
+        let report = run(minecraft, Loader::Forge, &mods);
+        assert_eq!(material(&report, "tin").item_mods, 2, "{minecraft}");
+    }
+}

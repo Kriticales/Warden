@@ -441,10 +441,21 @@ struct Declared {
     embedded: bool,
 }
 
+/// O que um jar diz de quem é, para achar o dono de cada item sem percorrer a lista de mods.
+#[derive(Debug, Default)]
+struct Declares<'a> {
+    /// Os mods declarados, e se só um embutido os declara.
+    mods: HashMap<&'a str, bool>,
+    /// Até a 1.12.2, o espaço de nomes de [`undeclared`].
+    folder: Option<&'a str>,
+}
+
 struct Collected<'a> {
     input: &'a DuplicatesInput<'a>,
     data: &'a Data,
     legacy: bool,
+    /// Na ordem dos jars.
+    jars: Vec<Declares<'a>>,
     /// O jar que declara cada mod: o primeiro que o declara por fora ou, sem nenhum, o primeiro que
     /// o embute.
     declared: HashMap<&'a str, Declared>,
@@ -460,14 +471,16 @@ struct Collected<'a> {
 
 impl<'a> Collected<'a> {
     fn new(input: &'a DuplicatesInput<'a>, data: &'a Data, legacy: bool) -> Self {
+        let mut jars: Vec<Declares<'a>> = input.mods.iter().map(|_| Declares::default()).collect();
         let mut declared: HashMap<&str, Declared> = HashMap::new();
         let mut alone = HashMap::new();
         let mut ore_blocks = HashMap::new();
-        for (position, module) in input.mods.iter().enumerate() {
+        for ((position, module), jar) in input.mods.iter().enumerate().zip(&mut jars) {
             let Some(materials) = module.materials else {
                 continue;
             };
             for module in &materials.mods {
+                jar.mods.insert(&module.id, module.embedded);
                 let found = Declared {
                     position,
                     embedded: module.embedded,
@@ -477,7 +490,8 @@ impl<'a> Collected<'a> {
                     *known = found;
                 }
             }
-            if let Some(namespace) = undeclared(materials).filter(|_| legacy) {
+            jar.folder = undeclared(materials).filter(|_| legacy);
+            if let Some(namespace) = jar.folder {
                 alone.entry(namespace).or_insert(position);
             }
             for tag in &materials.tags {
@@ -502,6 +516,7 @@ impl<'a> Collected<'a> {
             input,
             data,
             legacy,
+            jars,
             declared,
             undeclared: alone,
             complete,
@@ -553,14 +568,14 @@ impl<'a> Collected<'a> {
     /// para o que não é de nenhum mod do pack: tags citam itens de mods opcionais, e há jars com
     /// tradução ou modelo para outros mods.
     fn owner(&self, namespace: &str, id: &str, position: usize) -> Option<usize> {
-        let own = self.materials_of(position)?;
+        let own = self.jars.get(position)?;
         if let Some(first) = self.declared.get(namespace) {
-            let here = own.mods.iter().find(|module| module.id == namespace);
             // Quem só embute o mod responde por ele se ninguém o declara por fora.
-            let mine = here.is_some_and(|module| !module.embedded || first.embedded);
+            let embedded = own.mods.get(namespace);
+            let mine = embedded.is_some_and(|embedded| !embedded || first.embedded);
             return Some(if mine { position } else { first.position });
         }
-        if self.legacy && undeclared(own) == Some(namespace) {
+        if own.folder == Some(namespace) {
             return Some(position);
         }
         let by_files = self.complete.get(id);
