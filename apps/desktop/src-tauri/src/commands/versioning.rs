@@ -143,16 +143,25 @@ fn modrinth_refs(changes: &ChangeSet) -> Vec<(String, VersionRef)> {
         .collect()
 }
 
-/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache. Depois de uma
-/// falha de rede recente, nem tenta (ADR-0130).
+/// Se vale pedir ao Modrinth logo depois de uma falha de rede.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterFailure {
+    /// Quem só mostra o que está guardado não insiste (ADR-0130).
+    Skip,
+    /// Quem grava o nome para sempre (Salvar versão, Publicar) pede de novo.
+    Ask,
+}
+
+/// Versões do Modrinth pelo ID: cliente (cache primeiro); sem rede, só o cache.
 async fn modrinth_version_numbers(
     client: &ModrinthClient,
     ids: &[String],
+    after_failure: AfterFailure,
 ) -> HashMap<String, String> {
     if ids.is_empty() {
         return HashMap::new();
     }
-    let answer = if client.failed_recently() {
+    let answer = if after_failure == AfterFailure::Skip && client.failed_recently() {
         None
     } else {
         client.versions(ids, None).await.ok()
@@ -213,9 +222,25 @@ async fn worldgen_projects(client: &ModrinthClient, changes: &ChangeSet) -> Hash
 /// Os nomes legíveis (`1.4.2`) das versões do Modrinth que aparecem em `changes`. Rede: quem
 /// chama já soltou a trava do pack. Sem cliente, sem itens do Modrinth ou sem resposta, o
 /// mapa sai vazio e o changelog fica com o nome do arquivo.
+///
+/// Para o que fica gravado: pede ao Modrinth mesmo que ele tenha falhado há pouco.
 pub(crate) async fn modrinth_names(
     modrinth: Option<&ModrinthClient>,
     changes: &ChangeSet,
+) -> NameMap {
+    resolve_names(modrinth, changes, AfterFailure::Ask).await
+}
+
+/// Como [`modrinth_names`], para o que só aparece na tela: depois de uma falha recente, fica com
+/// o que está guardado (ADR-0130).
+async fn shown_names(modrinth: Option<&ModrinthClient>, changes: &ChangeSet) -> NameMap {
+    resolve_names(modrinth, changes, AfterFailure::Skip).await
+}
+
+async fn resolve_names(
+    modrinth: Option<&ModrinthClient>,
+    changes: &ChangeSet,
+    after_failure: AfterFailure,
 ) -> NameMap {
     let refs = modrinth_refs(changes);
     let Some(modrinth) = modrinth else {
@@ -230,7 +255,7 @@ pub(crate) async fn modrinth_names(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let numbers = modrinth_version_numbers(modrinth, &ids).await;
+    let numbers = modrinth_version_numbers(modrinth, &ids, after_failure).await;
     NameMap(
         refs.into_iter()
             .filter_map(|(id, reference)| numbers.get(&id).map(|name| (reference, name.clone())))
@@ -253,7 +278,7 @@ pub(crate) async fn changes_between(
         let root = root.to_path_buf();
         blocking(move || PackRepo::open(&root)?.changes(&old, &new, &FileNames)).await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     Ok(changes)
 }
 
@@ -269,7 +294,7 @@ async fn unsaved_changes(
         let root = root.to_path_buf();
         blocking(move || PackRepo::open(&root)?.changes_since_last_version(&FileNames)).await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     Ok(changes)
 }
 
@@ -320,7 +345,7 @@ pub(crate) async fn history_view(
         })
         .await?
     };
-    unsaved.resolve_version_names(&modrinth_names(modrinth, &unsaved).await);
+    unsaved.resolve_version_names(&shown_names(modrinth, &unsaved).await);
     Ok(HistoryView {
         unsaved,
         last_version,
@@ -403,7 +428,7 @@ pub(crate) async fn save_preview(
         })
         .await?
     };
-    changes.resolve_version_names(&modrinth_names(modrinth, &changes).await);
+    changes.resolve_version_names(&shown_names(modrinth, &changes).await);
     let worldgen = match modrinth {
         Some(client) => worldgen_projects(client, &changes).await,
         None => HashSet::new(),
@@ -1672,6 +1697,65 @@ mod tests {
         }
     }
 
+    /// pb-64: o atalho que evita repetir as tentativas vale para quem só mostra. O que o Salvar
+    /// versão grava no `CHANGELOG.md` e na etiqueta fica para sempre: ele sempre tenta a rede.
+    #[tokio::test]
+    async fn salvar_tenta_o_modrinth_mesmo_logo_depois_de_uma_falha() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let Some(mut f) = fixture(1).await else {
+            return;
+        };
+        let metafile = fs::read_to_string(f.root.join("mods/mod-0.pw.toml")).unwrap();
+        let metafile = warden_packwiz::Metafile::parse(&metafile).unwrap().value;
+        let (project, id) = metafile.modrinth_ids().unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let http = warden_http::HttpClient::new(warden_http::HttpConfig::for_version("1")).unwrap();
+        let cache = warden_modrinth::MetadataCache::in_memory(None).unwrap();
+        f.state.modrinth = warden_modrinth::ModrinthClient::with_base_url(
+            http,
+            &format!("{}/v2/", server.uri()),
+            Some(cache),
+        )
+        .unwrap();
+        unsaved_changes(
+            Some(&f.state.modrinth),
+            Some((&f.state.locks, f.id)),
+            &f.root,
+        )
+        .await
+        .unwrap();
+        assert!(f.state.modrinth.failed_recently(), "a falha fica anotada");
+        // A rede volta antes de a pessoa salvar.
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "id": id, "project_id": project, "author_id": "a", "name": "Mod 0",
+                "version_number": "7.7.7", "version_type": "release",
+                "game_versions": ["1.20.1"], "loaders": ["fabric"], "featured": true,
+                "date_published": "2026-01-01T00:00:00Z", "downloads": 1,
+                "files": [{"hashes": {"sha1": "00".repeat(20), "sha512": "ab".repeat(64)},
+                           "url": "https://cdn.modrinth.com/data/x/mod.jar",
+                           "filename": "mod.jar", "primary": true, "size": 1}],
+                "dependencies": []
+            }])))
+            .mount(&server)
+            .await;
+
+        save_through_app(&f, "1.0.0").await;
+
+        let log = fs::read_to_string(f.root.join("CHANGELOG.md")).unwrap();
+        assert!(log.contains("7.7.7"), "{log}");
+        assert!(!log.contains(".jar"), "{log}");
+    }
+
     /// pb-65: depois de uma falha de rede, o Histórico não paga outra rodada de tentativas no
     /// minuto seguinte, nem para os nomes das versões nem para os mods de geração de mundo.
     #[tokio::test]
@@ -1701,11 +1785,11 @@ mod tests {
             ..ChangeSet::default()
         };
 
-        assert!(modrinth_version_numbers(&client, &ids).await.is_empty());
+        assert!(modrinth_version_numbers(&client, &ids, AfterFailure::Skip).await.is_empty());
         assert!(client.failed_recently(), "a primeira falha é anotada");
         let asked = client.request_count();
 
-        assert!(modrinth_version_numbers(&client, &ids).await.is_empty());
+        assert!(modrinth_version_numbers(&client, &ids, AfterFailure::Skip).await.is_empty());
         assert!(worldgen_projects(&client, &changes).await.is_empty());
 
         assert_eq!(client.request_count(), asked, "houve novo pedido à rede");
