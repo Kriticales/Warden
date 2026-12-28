@@ -5,7 +5,7 @@
 - **Pacote:** `atualizacoes-alvo-certo`
 - **Gravidade mais alta:** média · **Achados:** 5 (gravidade: 1 média, 4 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `mods-imagem-no-grafo-e-nas-atualizacoes` (já entrou), [`mods-imagem-da-curseforge-na-lista`](mods-imagem-da-curseforge-na-lista.md) (pendente), `configs-pessoal-so-no-que-da-para-desfazer` (já entrou)
+- **Depende de:** `mods-imagem-no-grafo-e-nas-atualizacoes` (já entrou), `mods-imagem-da-curseforge-na-lista` (já entrou), `configs-pessoal-so-no-que-da-para-desfazer` (já entrou)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

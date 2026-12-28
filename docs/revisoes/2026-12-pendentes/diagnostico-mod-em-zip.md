@@ -5,7 +5,7 @@
 - **Pacote:** `diagnostico-mod-em-zip`
 - **Gravidade mais alta:** média · **Achados:** 2 (gravidade: 1 média, 1 baixa)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), `diag-aviso-ignorado-que-vira-erro` (já entrou), [`diag-fabric-api-com-o-connector`](diag-fabric-api-com-o-connector.md) (pendente), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente)
+- **Depende de:** `curseforge-chave-e-cliente` (já entrou), `diag-aviso-ignorado-que-vira-erro` (já entrou), `diag-fabric-api-com-o-connector` (já entrou), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente)
 - **Vem antes de:** [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md), [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md), [`rust-formatacao`](rust-formatacao.md), [`travou-causa-certa`](travou-causa-certa.md)
 
 ## O que o conserto pode alterar

@@ -5,7 +5,7 @@
 - **Pacote:** `moldura-e-avisos`
 - **Gravidade mais alta:** baixa · **Achados:** 4 (gravidade: 4 baixas)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** [`export-resultado-ao-voltar`](export-resultado-ao-voltar.md) (pendente)
+- **Depende de:** `export-resultado-ao-voltar` (já entrou)
 - **Vem antes de:** [`e2e-depois-dos-prs`](e2e-depois-dos-prs.md), [`rust-formatacao`](rust-formatacao.md), [`ui-pasta-que-volta-e-grafo-atual`](ui-pasta-que-volta-e-grafo-atual.md)
 
 ## O que o conserto pode alterar

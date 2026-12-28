@@ -5,7 +5,7 @@
 - **Pacote:** `ia-leitura-completa`
 - **Gravidade mais alta:** média · **Achados:** 6 (gravidade: 2 médias, 4 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `ia-ids-sem-nomes` (já entrou), `ia-senha-de-config-some-inteira` (já entrou), `ia-conversa-antiga-com-nome-trocado` (já entrou), `ia-endereco-depois-do-forge` (já entrou), [`ia-conversa-ocupada`](ia-conversa-ocupada.md) (pendente)
+- **Depende de:** `ia-ids-sem-nomes` (já entrou), `ia-senha-de-config-some-inteira` (já entrou), `ia-conversa-antiga-com-nome-trocado` (já entrou), `ia-endereco-depois-do-forge` (já entrou), `ia-conversa-ocupada` (já entrou)
 - **Vem antes de:** [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md), [`ia-motor-e-respostas`](ia-motor-e-respostas.md), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

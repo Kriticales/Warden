@@ -5,7 +5,7 @@
 - **Pacote:** `configs-aparencia`
 - **Gravidade mais alta:** média · **Achados:** 4 (gravidade: 1 média, 3 baixas)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** [`configs-gravacao-avisada`](configs-gravacao-avisada.md) (pendente)
+- **Depende de:** `configs-gravacao-avisada` (já entrou)
 - **Vem antes de:** [`configs-tela`](configs-tela.md), [`e2e-firmes`](e2e-firmes.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

@@ -5,7 +5,7 @@
 - **Pacote:** `versoes-remover-sem-ler-tudo`
 - **Gravidade mais alta:** baixa · **Achados:** 1 (gravidade: 1 baixa)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** [`versoes-mundos-fora-da-versao-salva`](versoes-mundos-fora-da-versao-salva.md) (pendente)
+- **Depende de:** `versoes-mundos-fora-da-versao-salva` (já entrou)
 - **Vem antes de:** [`docs-desempenho`](docs-desempenho.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

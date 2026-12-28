@@ -5,7 +5,7 @@
 - **Pacote:** `teste-minecraft-fora-da-tabela`
 - **Gravidade mais alta:** baixa · **Achados:** 2 (gravidade: 2 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `app-scripts-servidor-local` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `packs-apagar-sem-prometer-lixeira` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md) (pendente), [`forge-arquivos-inteiros`](forge-arquivos-inteiros.md) (pendente), [`erros-sem-pasta-do-usuario`](erros-sem-pasta-do-usuario.md) (pendente), [`java-escolha-e-download`](java-escolha-e-download.md) (pendente), [`configs-gravacao-avisada`](configs-gravacao-avisada.md) (pendente)
+- **Depende de:** `app-scripts-servidor-local` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `packs-apagar-sem-prometer-lixeira` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md) (pendente), [`forge-arquivos-inteiros`](forge-arquivos-inteiros.md) (pendente), [`erros-sem-pasta-do-usuario`](erros-sem-pasta-do-usuario.md) (pendente), [`java-escolha-e-download`](java-escolha-e-download.md) (pendente), `configs-gravacao-avisada` (já entrou)
 - **Vem antes de:** [`docs-arquitetura`](docs-arquitetura.md), [`rust-formatacao`](rust-formatacao.md), [`testes-rust-firmes`](testes-rust-firmes.md)
 
 ## O que o conserto pode alterar

@@ -5,7 +5,7 @@
 - **Pacote:** `publicar-e-servidor-textos`
 - **Gravidade mais alta:** baixa · **Achados:** 2 (gravidade: 2 baixas)
 - **Trabalho de conferir o conserto:** pequeno
-- **Depende de:** [`export-resultado-ao-voltar`](export-resultado-ao-voltar.md) (pendente)
+- **Depende de:** `export-resultado-ao-voltar` (já entrou)
 - **Vem antes de:** [`abrir-e-criar-pack`](abrir-e-criar-pack.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

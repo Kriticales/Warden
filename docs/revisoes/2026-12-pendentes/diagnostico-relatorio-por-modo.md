@@ -6,7 +6,7 @@
 - **Gravidade mais alta:** baixa · **Achados:** 2 (gravidade: 2 baixas)
 - **Trabalho de conferir o conserto:** grande
 - **Muda contrato** (comando, tipo do IPC ou formato em disco): sim. Regenerar o `bindings.ts`.
-- **Depende de:** [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), `ia-ids-sem-nomes` (já entrou), `diag-aviso-ignorado-que-vira-erro` (já entrou), [`diag-fabric-api-com-o-connector`](diag-fabric-api-com-o-connector.md) (pendente), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente), [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md) (pendente), [`travou-causa-certa`](travou-causa-certa.md) (pendente), [`ia-conversa-ocupada`](ia-conversa-ocupada.md) (pendente), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
+- **Depende de:** `curseforge-chave-e-cliente` (já entrou), `ia-ids-sem-nomes` (já entrou), `diag-aviso-ignorado-que-vira-erro` (já entrou), `diag-fabric-api-com-o-connector` (já entrou), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente), [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md) (pendente), [`travou-causa-certa`](travou-causa-certa.md) (pendente), `ia-conversa-ocupada` (já entrou), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
 - **Vem antes de:** [`docs-arquitetura`](docs-arquitetura.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

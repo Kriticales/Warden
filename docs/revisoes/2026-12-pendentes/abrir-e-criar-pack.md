@@ -5,7 +5,7 @@
 - **Pacote:** `abrir-e-criar-pack`
 - **Gravidade mais alta:** baixa · **Achados:** 6 (gravidade: 6 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), [`ia-proposta-avisa-beta-e-lixeira`](ia-proposta-avisa-beta-e-lixeira.md) (pendente), `packs-apagar-sem-prometer-lixeira` (já entrou), `arquivos-copia-que-nao-voltou` (já entrou), [`adicionar-arquivo-e-loja`](adicionar-arquivo-e-loja.md) (pendente), [`publicar-e-servidor-textos`](publicar-e-servidor-textos.md) (pendente)
+- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `ia-proposta-avisa-beta-e-lixeira` (já entrou), `packs-apagar-sem-prometer-lixeira` (já entrou), `arquivos-copia-que-nao-voltou` (já entrou), [`adicionar-arquivo-e-loja`](adicionar-arquivo-e-loja.md) (pendente), [`publicar-e-servidor-textos`](publicar-e-servidor-textos.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

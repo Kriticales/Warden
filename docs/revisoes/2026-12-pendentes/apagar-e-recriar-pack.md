@@ -5,7 +5,7 @@
 - **Pacote:** `apagar-e-recriar-pack`
 - **Gravidade mais alta:** média · **Achados:** 4 (gravidade: 2 médias, 2 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `app-scripts-servidor-local` (já entrou), `packs-janela-nao-trava` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `teste-mundos-e-capturas-de-tela` (já entrou), [`app-fechar-espera-criar-pack`](app-fechar-espera-criar-pack.md) (pendente)
+- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `app-scripts-servidor-local` (já entrou), `packs-janela-nao-trava` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `teste-mundos-e-capturas-de-tela` (já entrou), `app-fechar-espera-criar-pack` (já entrou)
 - **Vem antes de:** [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md), [`importar-tela`](importar-tela.md), [`java-escolha-e-download`](java-escolha-e-download.md), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md), [`rust-formatacao`](rust-formatacao.md), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md)
 
 ## Nota de 27/12/2026, depois da 1.1.4

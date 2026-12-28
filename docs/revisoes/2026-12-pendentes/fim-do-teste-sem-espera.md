@@ -5,7 +5,7 @@
 - **Pacote:** `fim-do-teste-sem-espera`
 - **Gravidade mais alta:** média · **Achados:** 3 (gravidade: 1 média, 2 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), [`diag-fabric-api-com-o-connector`](diag-fabric-api-com-o-connector.md) (pendente), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente), [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md) (pendente), [`travou-causa-certa`](travou-causa-certa.md) (pendente), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), `app-scripts-servidor-local` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `captura-arquivo-preso-nao-perde-a-lista` (já entrou), [`captura-descartar-diz-o-que-ficou`](captura-descartar-diz-o-que-ficou.md) (pendente)
+- **Depende de:** `curseforge-chave-e-cliente` (já entrou), `diag-fabric-api-com-o-connector` (já entrou), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente), [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md) (pendente), [`travou-causa-certa`](travou-causa-certa.md) (pendente), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), `app-scripts-servidor-local` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `captura-arquivo-preso-nao-perde-a-lista` (já entrou), [`captura-descartar-diz-o-que-ficou`](captura-descartar-diz-o-que-ficou.md) (pendente)
 - **Vem antes de:** [`docs-arquitetura`](docs-arquitetura.md), [`publicar-aviso-nao-testada`](publicar-aviso-nao-testada.md), [`rust-formatacao`](rust-formatacao.md), [`teste-tela-jogo-fechado`](teste-tela-jogo-fechado.md)
 
 ## O que o conserto pode alterar

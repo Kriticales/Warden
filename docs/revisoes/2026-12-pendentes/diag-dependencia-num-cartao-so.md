@@ -5,7 +5,7 @@
 - **Pacote:** `diag-dependencia-num-cartao-so`
 - **Gravidade mais alta:** média · **Achados:** 1 (gravidade: 1 média)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `diag-aviso-ignorado-que-vira-erro` (já entrou), [`diag-fabric-api-com-o-connector`](diag-fabric-api-com-o-connector.md) (pendente)
+- **Depende de:** `diag-aviso-ignorado-que-vira-erro` (já entrou), `diag-fabric-api-com-o-connector` (já entrou)
 - **Vem antes de:** [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md), [`diagnostico-desligado-ou-sem-loja`](diagnostico-desligado-ou-sem-loja.md), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md), [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md), [`rust-formatacao`](rust-formatacao.md), [`travou-causa-certa`](travou-causa-certa.md)
 
 ## O que o conserto pode alterar

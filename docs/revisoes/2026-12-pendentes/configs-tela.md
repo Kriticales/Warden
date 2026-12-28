@@ -5,7 +5,7 @@
 - **Pacote:** `configs-tela`
 - **Gravidade mais alta:** baixa · **Achados:** 3 (gravidade: 3 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** [`configs-busca-nao-pisca`](configs-busca-nao-pisca.md) (pendente), `configs-pessoal-so-no-que-da-para-desfazer` (já entrou), [`configs-gravacao-avisada`](configs-gravacao-avisada.md) (pendente), [`configs-aparencia`](configs-aparencia.md) (pendente)
+- **Depende de:** `configs-busca-nao-pisca` (já entrou), `configs-pessoal-so-no-que-da-para-desfazer` (já entrou), `configs-gravacao-avisada` (já entrou), [`configs-aparencia`](configs-aparencia.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

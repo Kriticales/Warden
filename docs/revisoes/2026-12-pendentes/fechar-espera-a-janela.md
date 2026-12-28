@@ -5,7 +5,7 @@
 - **Pacote:** `fechar-espera-a-janela`
 - **Gravidade mais alta:** baixa · **Achados:** 1 (gravidade: 1 baixa)
 - **Trabalho de conferir o conserto:** pequeno
-- **Depende de:** [`app-fechar-espera-criar-pack`](app-fechar-espera-criar-pack.md) (pendente)
+- **Depende de:** `app-fechar-espera-criar-pack` (já entrou)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

@@ -5,7 +5,7 @@
 - **Pacote:** `ia-motor-e-respostas`
 - **Gravidade mais alta:** baixa · **Achados:** 4 (gravidade: 4 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `ia-ids-sem-nomes` (já entrou), `ia-conversa-antiga-com-nome-trocado` (já entrou), `ia-endereco-depois-do-forge` (já entrou), [`ia-conversa-ocupada`](ia-conversa-ocupada.md) (pendente), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
+- **Depende de:** `ia-ids-sem-nomes` (já entrou), `ia-conversa-antiga-com-nome-trocado` (já entrou), `ia-endereco-depois-do-forge` (já entrou), `ia-conversa-ocupada` (já entrou), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
 - **Vem antes de:** [`ia-modelo-aposentado`](ia-modelo-aposentado.md), [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

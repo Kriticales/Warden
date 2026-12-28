@@ -5,7 +5,7 @@
 - **Pacote:** `java-escolha-e-download`
 - **Gravidade mais alta:** baixa · **Achados:** 6 (gravidade: 6 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `packs-janela-nao-trava` (já entrou), [`app-fechar-espera-criar-pack`](app-fechar-espera-criar-pack.md) (pendente), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente)
+- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `packs-janela-nao-trava` (já entrou), `app-fechar-espera-criar-pack` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente)
 - **Vem antes de:** [`importar-tela`](importar-tela.md), [`rust-formatacao`](rust-formatacao.md), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md)
 
 ## O que o conserto pode alterar

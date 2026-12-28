@@ -5,7 +5,7 @@
 - **Pacote:** `docs-arquitetura`
 - **Gravidade mais alta:** baixa · **Achados:** 7 (gravidade: 7 baixas)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), `app-scripts-servidor-local` (já entrou), `ia-ids-sem-nomes` (já entrou), `bisect-continuar-a-busca` (já entrou), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md) (pendente), [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md) (pendente), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md) (pendente), [`processos-sem-chaves`](processos-sem-chaves.md) (pendente), `arquivos-copia-que-nao-voltou` (já entrou), `servidor-mundo-e-mods-manuais` (já entrou)
+- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `curseforge-chave-e-cliente` (já entrou), `app-scripts-servidor-local` (já entrou), `ia-ids-sem-nomes` (já entrou), `bisect-continuar-a-busca` (já entrou), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md) (pendente), [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md) (pendente), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md) (pendente), [`processos-sem-chaves`](processos-sem-chaves.md) (pendente), `arquivos-copia-que-nao-voltou` (já entrou), `servidor-mundo-e-mods-manuais` (já entrou)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

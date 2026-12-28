@@ -5,7 +5,7 @@
 - **Pacote:** `diagnostico-desligado-ou-sem-loja`
 - **Gravidade mais alta:** média · **Achados:** 3 (gravidade: 1 média, 2 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** [`curseforge-chave-e-cliente`](curseforge-chave-e-cliente.md) (pendente), [`diag-mod-recomendado-que-falta`](diag-mod-recomendado-que-falta.md) (pendente), `diag-aviso-ignorado-que-vira-erro` (já entrou), [`diag-fabric-api-com-o-connector`](diag-fabric-api-com-o-connector.md) (pendente), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente)
+- **Depende de:** `curseforge-chave-e-cliente` (já entrou), `diag-mod-recomendado-que-falta` (já entrou), `diag-aviso-ignorado-que-vira-erro` (já entrou), `diag-fabric-api-com-o-connector` (já entrou), [`diag-dependencia-num-cartao-so`](diag-dependencia-num-cartao-so.md) (pendente), [`diagnostico-dependencias-certas`](diagnostico-dependencias-certas.md) (pendente), [`diagnostico-mod-em-zip`](diagnostico-mod-em-zip.md) (pendente)
 - **Vem antes de:** [`diagnostico-relatorio-por-modo`](diagnostico-relatorio-por-modo.md), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md), [`rust-formatacao`](rust-formatacao.md), [`travou-causa-certa`](travou-causa-certa.md)
 
 ## O que o conserto pode alterar

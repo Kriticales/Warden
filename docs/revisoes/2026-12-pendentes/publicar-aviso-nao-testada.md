@@ -5,7 +5,7 @@
 - **Pacote:** `publicar-aviso-nao-testada`
 - **Gravidade mais alta:** baixa · **Achados:** 1 (gravidade: 1 baixa)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `app-scripts-servidor-local` (já entrou), `packs-janela-nao-trava` (já entrou), `ia-ids-sem-nomes` (já entrou), `export-copia-e-indice` (já entrou), `ia-endereco-depois-do-forge` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), [`publicar-previa-mais-rapida`](publicar-previa-mais-rapida.md) (pendente), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md) (pendente), `publicar-segredos-e-envio` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
+- **Depende de:** `app-scripts-servidor-local` (já entrou), `packs-janela-nao-trava` (já entrou), `ia-ids-sem-nomes` (já entrou), `export-copia-e-indice` (já entrou), `ia-endereco-depois-do-forge` (já entrou), `teste-config-desmarcada-na-1-1-2` (já entrou), `publicar-previa-mais-rapida` (já entrou), [`fim-do-teste-sem-espera`](fim-do-teste-sem-espera.md) (pendente), `publicar-segredos-e-envio` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`ia-leitura-completa`](ia-leitura-completa.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md), [`teste-minecraft-fora-da-tabela`](teste-minecraft-fora-da-tabela.md)
 
 ## O que o conserto pode alterar

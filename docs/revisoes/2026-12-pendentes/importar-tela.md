@@ -5,7 +5,7 @@
 - **Pacote:** `importar-tela`
 - **Gravidade mais alta:** baixa · **Achados:** 5 (gravidade: 5 baixas)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `packs-janela-nao-trava` (já entrou), [`app-fechar-espera-criar-pack`](app-fechar-espera-criar-pack.md) (pendente), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`java-escolha-e-download`](java-escolha-e-download.md) (pendente)
+- **Depende de:** `app-abre-e-limpa-sobras` (já entrou), `packs-janela-nao-trava` (já entrou), `app-fechar-espera-criar-pack` (já entrou), [`apagar-e-recriar-pack`](apagar-e-recriar-pack.md) (pendente), [`java-escolha-e-download`](java-escolha-e-download.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

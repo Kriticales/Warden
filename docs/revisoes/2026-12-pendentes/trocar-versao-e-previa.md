@@ -6,7 +6,7 @@
 - **Gravidade mais alta:** média · **Achados:** 2 (gravidade: 1 média, 1 baixa)
 - **Trabalho de conferir o conserto:** grande
 - **Muda contrato** (comando, tipo do IPC ou formato em disco): sim. Regenerar o `bindings.ts`.
-- **Depende de:** `ia-ids-sem-nomes` (já entrou), [`ia-conversa-ocupada`](ia-conversa-ocupada.md) (pendente), [`remover-e-lixeira`](remover-e-lixeira.md) (pendente)
+- **Depende de:** `ia-ids-sem-nomes` (já entrou), `ia-conversa-ocupada` (já entrou), [`remover-e-lixeira`](remover-e-lixeira.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

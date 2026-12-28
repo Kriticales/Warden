@@ -5,7 +5,7 @@
 - **Pacote:** `remover-e-lixeira`
 - **Gravidade mais alta:** média · **Achados:** 4 (gravidade: 1 média, 3 baixas)
 - **Trabalho de conferir o conserto:** grande
-- **Depende de:** [`versoes-mundos-fora-da-versao-salva`](versoes-mundos-fora-da-versao-salva.md) (pendente), `configs-pessoais-sem-perda` (já entrou)
+- **Depende de:** `versoes-mundos-fora-da-versao-salva` (já entrou), `configs-pessoais-sem-perda` (já entrou)
 - **Vem antes de:** [`importar-cancelar-e-nomes`](importar-cancelar-e-nomes.md), [`rust-formatacao`](rust-formatacao.md), [`trocar-versao-e-previa`](trocar-versao-e-previa.md)
 
 ## O que o conserto pode alterar

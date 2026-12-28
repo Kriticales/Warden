@@ -5,7 +5,7 @@
 - **Pacote:** `culpado-testes-firmes`
 - **Gravidade mais alta:** baixa · **Achados:** 3 (gravidade: 3 baixas)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `app-busca-cancelar-e-limpar` (já entrou), `bisect-continuar-a-busca` (já entrou), [`culpado-falhas-e-textos`](culpado-falhas-e-textos.md) (pendente)
+- **Depende de:** `app-busca-cancelar-e-limpar` (já entrou), `bisect-continuar-a-busca` (já entrou), `culpado-falhas-e-textos` (já entrou)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

@@ -5,7 +5,7 @@
 - **Pacote:** `adicionar-tela`
 - **Gravidade mais alta:** baixa · **Achados:** 2 (gravidade: 2 baixas)
 - **Trabalho de conferir o conserto:** pequeno
-- **Depende de:** [`mods-imagem-da-curseforge-na-lista`](mods-imagem-da-curseforge-na-lista.md) (pendente), [`adicionar-arquivo-e-loja`](adicionar-arquivo-e-loja.md) (pendente)
+- **Depende de:** `mods-imagem-da-curseforge-na-lista` (já entrou), [`adicionar-arquivo-e-loja`](adicionar-arquivo-e-loja.md) (pendente)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md)
 
 ## O que o conserto pode alterar

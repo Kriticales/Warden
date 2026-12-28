@@ -5,7 +5,7 @@
 - **Pacote:** `export-sem-carregar-tudo-na-memoria`
 - **Gravidade mais alta:** baixa · **Achados:** 1 (gravidade: 1 baixa)
 - **Trabalho de conferir o conserto:** médio
-- **Depende de:** `export-copia-e-indice` (já entrou), `export-zip-e-prism` (já entrou), `servidor-mundo-e-mods-manuais` (já entrou), [`processos-sem-chaves`](processos-sem-chaves.md) (pendente), [`exportar-sem-prender`](exportar-sem-prender.md) (pendente)
+- **Depende de:** `export-copia-e-indice` (já entrou), `export-zip-e-prism` (já entrou), `servidor-mundo-e-mods-manuais` (já entrou), [`processos-sem-chaves`](processos-sem-chaves.md) (pendente), `exportar-sem-prender` (já entrou)
 - **Vem antes de:** [`rust-formatacao`](rust-formatacao.md), [`testes-rust-firmes`](testes-rust-firmes.md)
 
 ## O que o conserto pode alterar
