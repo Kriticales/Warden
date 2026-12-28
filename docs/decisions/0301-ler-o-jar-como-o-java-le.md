@@ -45,6 +45,8 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 **Tudo o que qualquer um desses leitores consegue ver, o Warden olha; onde eles discordam, a leitura é no mínimo "não deu para ler tudo"** (`ambiguousArchive`). Ler a união é o que dá para mostrar de útil, e avisar é preciso porque um jar comum não discorda: só um montado para isso.
 
 - **Dois diretórios.** Se o `ZipFile` e o `zipfs` escolhem registros de fim diferentes, os dois diretórios são lidos.
+- **Arquivo fora do diretório.** Nenhum dos três jeitos acha um arquivo sem a marca `PK\x03\x04` no cabeçalho dele, fora o `zipfs` antigo, que vem do diretório. Então o Warden procura essa marca no jar inteiro e nos embutidos. Cada uma tem de ser um arquivo do diretório, com o mesmo nome, método e tamanho, ou estar dentro do conteúdo de um só arquivo, que acabe onde o diretório diz. A que não é nenhum dos dois é lida como quem lê em sequência a leria, e gera o aviso. Assim não importa por onde um leitor em sequência começa nem onde ele para: a regra não depende de imitar mais um leitor.
+- **Embutido sem diretório.** Não abre como jar, mas o Fabric ainda acharia os jars que ele leva: eles são lidos.
 
 **O conteúdo decide o que um arquivo é.** Todos são lidos até o fim, inclusive imagens e JSON, sem ficar na memória: um zip com outra coisa antes também é um zip para o Java, e o que o denuncia é a marca do fim. O nome vale só quando o conteúdo não diz nada.
 
@@ -57,6 +59,7 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 ## Alternativas consideradas
 
 - **Consertar cada caso com as bibliotecas** (conferir antes de entregar a elas, tirar as anotações da classe): cada conferência repetiria o percurso da biblioteca, e uma diferença entre as duas foi justamente o que derrubou o app. Os leitores próprios ficaram menores que as conferências.
+- **Imitar cada leitor, um por um** (abrir com o diretório, depois em sequência, e comparar): foi o que deixou passar dois casos, e o próximo leitor abriria outro. Conferir as marcas cobre qualquer um.
 - **Recusar o jar em que a leitura da `zip` e a do Java diferem:** só serviria para avisar, e daria para ler.
 - **Limite em segundos:** um computador lento mudaria o resultado, e ele iria para o cache.
 
@@ -67,6 +70,5 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 - Limites conhecidos, em que a leitura termina **completa** e não vê nada:
   - textos cifrados, montados por contas, letra por letra num `StringBuilder` ou guardados num arquivo de dados;
   - código baixado com o jogo aberto, ou guardado comprimido ou cifrado dentro do jar;
-  - um arquivo que está no zip e não no diretório: o Java não o vê, mas um programa que leia o jar em sequência veria;
   - classes que não são carregadas pelo Java como vieram, porque outro mod as altera na memória.
-- Limites conhecidos, em que a leitura sai como **incompleta**: jar que passa do orçamento, jar embutido fundo demais, classe ou compressão malformada.
+- Limites conhecidos, em que a leitura sai como **incompleta**: jar que os carregadores leriam de jeitos diferentes, jar que passa do orçamento, jar embutido fundo demais, classe ou compressão malformada.

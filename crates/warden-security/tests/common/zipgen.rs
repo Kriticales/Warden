@@ -69,7 +69,15 @@ pub fn moved(mut zip: Vec<u8>, name: &str, to: usize) -> Vec<u8> {
 }
 
 /// Declara outro método de compressão.
-pub fn method(mut zip: Vec<u8>, name: &str, method: u8) -> Vec<u8> {
+pub fn method(zip: Vec<u8>, name: &str, method: u8) -> Vec<u8> {
+    let local = u32_at(&zip, entry_named(&zip, name) + 42);
+    let mut zip = listed_method(zip, name, method);
+    zip[local + 8] = method;
+    zip
+}
+
+/// Declara outro método de compressão, só no diretório.
+pub fn listed_method(mut zip: Vec<u8>, name: &str, method: u8) -> Vec<u8> {
     let at = entry_named(&zip, name);
     zip[at + 10] = method;
     zip
@@ -242,5 +250,39 @@ pub fn unmarked(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
     let at = entry_named(&zip, name);
     let local = u32_at(&zip, at + 42);
     zip[local] = b'x';
+    zip
+}
+
+/// Tira um arquivo do diretório. Ele continua no zip, para quem o lê em sequência.
+pub fn unlisted(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    let length = 46 + u16_at(&zip, at + 28) + u16_at(&zip, at + 30) + u16_at(&zip, at + 32);
+    let end = end_of(&zip);
+    let size = u32_at(&zip, end + 12) - length;
+    set_u32(&mut zip, end + 12, size);
+    zip[end + 8] -= 1;
+    zip[end + 10] -= 1;
+    zip.drain(at..at + length);
+    zip
+}
+
+/// Corta o zip onde o diretório começa.
+pub fn without_directory(zip: &[u8]) -> Vec<u8> {
+    zip[..u32_at(zip, end_of(zip) + 16)].to_vec()
+}
+
+/// O diretório diz que um arquivo sem compressão tem outro tamanho.
+pub fn listed_size(mut zip: Vec<u8>, name: &str, size: usize) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    set_u32(&mut zip, at + 20, size);
+    set_u32(&mut zip, at + 24, size);
+    zip
+}
+
+/// Troca o nome só no diretório por outro do mesmo tamanho.
+pub fn listed_name(mut zip: Vec<u8>, name: &str, other: &str) -> Vec<u8> {
+    assert_eq!(name.len(), other.len());
+    let at = entry_named(&zip, name) + 46;
+    zip[at..at + name.len()].copy_from_slice(other.as_bytes());
     zip
 }

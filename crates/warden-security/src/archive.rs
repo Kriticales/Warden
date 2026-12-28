@@ -20,6 +20,9 @@ const END: &[u8] = b"PK\x05\x06";
 const END_64: &[u8] = b"PK\x06\x06";
 const END_64_LOCATOR: &[u8] = b"PK\x06\x07";
 
+pub(crate) const STORED: u16 = 0;
+pub(crate) const DEFLATED: u16 = 8;
+
 const LOCAL_SIZE: usize = 30;
 const CENTRAL_SIZE: usize = 46;
 const END_SIZE: usize = 22;
@@ -53,11 +56,48 @@ struct Directory<'a> {
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a [u8],
     pub(crate) method: u16,
-    compressed_size: u64,
-    local: u64,
+    pub(crate) compressed_size: u64,
+    /// Onde está o cabeçalho dele.
+    pub(crate) local: u64,
 }
 
-impl Entry<'_> {
+impl<'a> Entry<'a> {
+    /// O arquivo como o cabeçalho dele o descreve. `None` se o `ZipInputStream` o recusa.
+    fn from_header(bytes: &'a [u8], at: usize) -> Option<Self> {
+        let header = bytes.get(at..)?;
+        let (flags, method) = (u16_at(header, 6)?, u16_at(header, 8)?);
+        let (encrypted, size_comes_after) = (flags & 1 != 0, flags & 8 != 0);
+        let readable = match method {
+            STORED => !size_comes_after,
+            DEFLATED => true,
+            _ => false,
+        };
+        if encrypted || !readable {
+            return None;
+        }
+        let name = LOCAL_SIZE + usize::from(u16_at(header, 26)?);
+        let extra = name + usize::from(u16_at(header, 28)?);
+        let sizes = [22, 18].map(|at| u32_at(header, at).map_or(0, u64::from));
+        let [stored_size, _] = with_64_bits(sizes, header.get(name..extra)?);
+        Some(Self {
+            name: header.get(LOCAL_SIZE..name)?,
+            method,
+            compressed_size: match method {
+                STORED => stored_size,
+                // A compressão diz onde acaba.
+                _ => size(header.len() - extra),
+            },
+            local: size(at),
+        })
+    }
+
+    /// O cabeçalho em `header`, no mesmo lugar, diz o mesmo que este registro do diretório.
+    pub(crate) fn agrees_with(&self, header: &Entry<'_>) -> bool {
+        self.name == header.name
+            && self.method == header.method
+            && (self.method != STORED || self.compressed_size == header.compressed_size)
+    }
+
     pub(crate) fn name(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(self.name)
     }
@@ -67,6 +107,8 @@ impl Entry<'_> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Data<'a> {
     pub(crate) bytes: &'a [u8],
+    /// Onde ele começa no jar.
+    pub(crate) at: usize,
     /// O jar acaba antes do fim declarado.
     pub(crate) truncated: bool,
     /// O cabeçalho tem a marca de arquivo. Sem ela, só o `zipfs` antigo o abre.
@@ -91,19 +133,38 @@ impl<'a> Archive<'a> {
         Ok(Self { bytes, directories })
     }
 
-    /// Os leitores não usariam o mesmo diretório.
-    pub(crate) fn is_ambiguous(&self) -> bool {
-        self.directories.len() > 1
+    /// Um jar sem diretório: quem o lê em sequência ainda acha os arquivos.
+    pub(crate) fn without_directory(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            directories: Vec::new(),
+        }
+    }
+
+    /// Quantos diretórios algum leitor usaria.
+    pub(crate) fn directories(&self) -> usize {
+        self.directories.len()
     }
 
     /// Os arquivos de todos os diretórios, sem repetir os que estão em mais de um.
     pub(crate) fn entries(&self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
-        let mut seen = self.is_ambiguous().then(HashSet::new);
+        let mut seen = (self.directories.len() > 1).then(HashSet::new);
         let directories = self.directories.clone();
         directories
             .into_iter()
             .flat_map(|directory| directory.entries())
             .filter(move |entry| seen.as_mut().is_none_or(|seen| seen.insert(*entry)))
+    }
+
+    /// Os cabeçalhos de arquivo que há no jar, estejam ou não num diretório, como os lê quem lê o jar
+    /// em sequência. Só os que ele aceitaria.
+    pub(crate) fn headers(&self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+        let bytes = self.bytes;
+        marks(bytes, &LOCAL_MARK).filter_map(move |at| Entry::from_header(bytes, at))
+    }
+
+    pub(crate) fn size(&self) -> usize {
+        self.bytes.len()
     }
 
     /// O conteúdo guardado; `None` se o diretório aponta para fora do jar.
@@ -115,6 +176,7 @@ impl<'a> Archive<'a> {
         let wanted = usize::try_from(entry.compressed_size).unwrap_or(usize::MAX);
         Some(Data {
             bytes: rest.get(..wanted).unwrap_or(rest),
+            at: from,
             truncated: wanted > rest.len(),
             marked: header.starts_with(LOCAL),
         })
@@ -184,9 +246,9 @@ impl<'a> Iterator for Entries<'a> {
     }
 }
 
-/// Troca pelos de 64 bits os valores que não couberam em 32: tamanho, tamanho comprimido e posição,
-/// nesta ordem no campo extra 1.
-fn with_64_bits(mut values: [u64; 3], mut extra: &[u8]) -> [u64; 3] {
+/// Troca pelos de 64 bits os valores que não couberam em 32: tamanho, tamanho comprimido e, no
+/// diretório, posição, nesta ordem no campo extra 1.
+fn with_64_bits<const N: usize>(mut values: [u64; N], mut extra: &[u8]) -> [u64; N] {
     while let (Some(tag), Some(length)) = (u16_at(extra, 0), u16_at(extra, 2)) {
         let end = 4 + usize::from(length);
         let Some(field) = extra.get(4..end) else {
@@ -204,11 +266,21 @@ fn with_64_bits(mut values: [u64; 3], mut extra: &[u8]) -> [u64; 3] {
     values
 }
 
+/// Uma marca de 4 bytes, procurada muito mais rápido que byte a byte.
+type Mark = LazyLock<Option<Regex>>;
+static LOCAL_MARK: Mark = LazyLock::new(|| Regex::new(r"PK\x03\x04").ok());
+static END_MARK: Mark = LazyLock::new(|| Regex::new(r"PK\x05\x06").ok());
+
+/// Onde a marca aparece.
+fn marks(bytes: &[u8], mark: &'static Mark) -> impl Iterator<Item = usize> {
+    // A expressão é fixa e certa; se um dia não for, os testes não acham nada.
+    let found = mark.as_ref().map(|mark| mark.find_iter(bytes));
+    found.into_iter().flatten().map(|found| found.start())
+}
+
 /// Se há a marca do fim de um zip em algum lugar.
 pub(crate) fn has_end(bytes: &[u8]) -> bool {
-    static MARK: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"PK\x05\x06").ok());
-    // Sem a expressão, que é fixa e certa, o melhor é olhar o arquivo.
-    MARK.as_ref().is_none_or(|mark| mark.is_match(bytes))
+    marks(bytes, &END_MARK).next().is_some()
 }
 
 /// O registro que fecha o zip.

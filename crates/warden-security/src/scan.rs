@@ -20,6 +20,7 @@ use warden_packwiz::hash::{HashFormat, curseforge_fingerprint, hash_bytes};
 use crate::Error;
 use crate::archive::{Archive, Entry};
 use crate::budget::{Budget, Stop, Turn};
+use crate::coverage::{Coverage, Span};
 use crate::inflate::{Inflater, Trouble};
 use crate::model::{Finding, IssueKind, JarHashes, JarReport, Reading, ScanIssue};
 use crate::rules::SignatureList;
@@ -34,6 +35,8 @@ const EXCERPT: usize = 160;
 const MAX_PATH: usize = 1024;
 /// O que custa abrir um arquivo do jar, em bytes olhados.
 const WORK_PER_ENTRY: usize = 2 * 1024;
+/// O que custa conferir uma marca de arquivo.
+const WORK_PER_HEADER: usize = 64;
 /// Maior área de descompactação guardada para o arquivo seguinte.
 const KEPT_BUFFER: usize = 4 * 1024 * 1024;
 
@@ -175,38 +178,77 @@ impl Scanner<'_> {
         jar: Option<&str>,
         depth: usize,
     ) -> Result<(), Stop> {
-        if archive.is_ambiguous() {
+        if archive.directories() > 1 {
             self.issue(IssueKind::AmbiguousArchive, jar, None);
         }
-        let result = self.paths(archive, jar);
+        let result = self.paths(archive.entries(), jar);
         result.map_err(|stop| self.stop(stop, jar, None))?;
+        let mut spans = Vec::new();
+        self.files(archive, archive.entries(), jar, depth, &mut spans)?;
+
+        // O que só aparece para quem lê o jar em sequência.
+        let mut coverage = Coverage::new(spans);
+        let mut hidden = Vec::new();
+        let result = self.budget.work(archive.size());
+        result.map_err(|stop| self.stop(stop, jar, None))?;
+        for header in archive.headers() {
+            let result = self.budget.work(WORK_PER_HEADER);
+            result.map_err(|stop| self.stop(stop, jar, Some(&header.name())))?;
+            if !coverage.explains(&header) {
+                hidden.push(header);
+            }
+        }
+        let Some(first) = hidden.first() else {
+            return Ok(());
+        };
+        // Com nenhum diretório, ou com mais de um, o aviso já foi dado.
+        if archive.directories() == 1 {
+            self.issue(IssueKind::AmbiguousArchive, jar, Some(&first.name()));
+        }
+        let result = self.paths(hidden.iter().copied(), jar);
+        result.map_err(|stop| self.stop(stop, jar, None))?;
+        self.files(archive, hidden.into_iter(), jar, depth, &mut Vec::new())
+    }
+
+    /// Lê arquivos do jar, e põe em `spans` o pedaço dele que cada um ocupa.
+    fn files<'b>(
+        &mut self,
+        archive: &Archive<'b>,
+        entries: impl Iterator<Item = Entry<'b>>,
+        jar: Option<&str>,
+        depth: usize,
+        spans: &mut Vec<Span<'b>>,
+    ) -> Result<(), Stop> {
         let mut buffer = Vec::new();
-        for entry in archive.entries() {
+        for entry in entries {
             let held = self.budget.held();
-            self.entry(archive, &entry, jar, depth, &mut buffer)
+            let span = self
+                .entry(archive, &entry, jar, depth, &mut buffer)
                 .map_err(|stop| self.stop(stop, jar, Some(&entry.name())))?;
             if buffer.capacity() > KEPT_BUFFER {
                 buffer = Vec::new();
             }
             self.budget.release_to(held);
+            self.budget.hold(size_of::<Span<'_>>());
+            spans.extend(span);
         }
         Ok(())
     }
 
-    /// Lê um arquivo do jar, se for classe ou jar.
-    fn entry(
+    /// Lê um arquivo do jar. Devolve o pedaço do jar que ele ocupa.
+    fn entry<'b>(
         &mut self,
-        archive: &Archive<'_>,
-        entry: &Entry<'_>,
+        archive: &Archive<'b>,
+        entry: &Entry<'b>,
         jar: Option<&str>,
         depth: usize,
         buffer: &mut Vec<u8>,
-    ) -> Result<(), Stop> {
+    ) -> Result<Option<Span<'b>>, Stop> {
         self.budget.work(WORK_PER_ENTRY + entry.name.len())?;
         let name = entry.name();
         let Some(data) = archive.data(entry) else {
             self.issue(IssueKind::UnreadableFile, jar, Some(&name));
-            return Ok(());
+            return Ok(None);
         };
         let mut kind = Kind::Resource;
         let mut choose = |start: &[u8]| {
@@ -245,7 +287,7 @@ impl Scanner<'_> {
         }
         match content.trouble {
             Some(Trouble::Stop(stop)) => Err(stop),
-            _ => Ok(()),
+            _ => Ok(Some(Span::new(*entry, &data, content.exact))),
         }
     }
 
@@ -266,10 +308,10 @@ impl Scanner<'_> {
         let path = shortened(&path);
         let sha256 = sha256_hex(bytes);
         self.file_hashes([&sha256, &hash_bytes(HashFormat::Sha1, bytes)], Some(&path));
-        let Ok(archive) = Archive::open(bytes) else {
+        let archive = Archive::open(bytes).unwrap_or_else(|_| {
             self.issue(IssueKind::UnreadableJar, parent, Some(name));
-            return Ok(());
-        };
+            Archive::without_directory(bytes)
+        });
         self.archive(&archive, Some(&path), depth)
     }
 
@@ -301,9 +343,13 @@ impl Scanner<'_> {
     }
 
     /// Regras por caminho: valem para o jar inteiro, então a evidência é o primeiro arquivo.
-    fn paths(&mut self, archive: &Archive<'_>, jar: Option<&str>) -> Result<(), Stop> {
+    fn paths<'b>(
+        &mut self,
+        entries: impl Iterator<Item = Entry<'b>>,
+        jar: Option<&str>,
+    ) -> Result<(), Stop> {
         let mut seen: HashMap<usize, HashMap<usize, String>> = HashMap::new();
-        for entry in archive.entries() {
+        for entry in entries {
             self.budget.work(entry.name.len())?;
             for (target, _) in self.list.paths.matches(entry.name, false) {
                 seen.entry(target.rule)

@@ -134,6 +134,23 @@ pub fn stored_jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().expect("zip").into_inner()
 }
 
+/// Um jar com tudo no formato comprimido, mas sem ser reduzido: o conteúdo aparece como é. É como os
+/// programas de zip guardam o que não diminui.
+pub fn jar_unreduced(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let packed: Vec<(&str, Vec<u8>)> = entries
+        .iter()
+        .map(|(name, content)| {
+            let mut encoder = DeflateEncoder::new(Vec::new(), Compression::none());
+            encoder.write_all(content).expect("comprimir");
+            (*name, encoder.finish().expect("comprimir"))
+        })
+        .collect();
+    let stored: Vec<(&str, &[u8])> = packed.iter().map(|(n, c)| (*n, &c[..])).collect();
+    entries.iter().fold(stored_jar(&stored), |zip, (name, _)| {
+        zipgen::method(zip, name, 8)
+    })
+}
+
 /// `content` comprimido e sem fim: o que vier depois ainda é lido como parte dele.
 pub fn deflate_open(content: &[u8]) -> Vec<u8> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());

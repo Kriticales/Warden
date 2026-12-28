@@ -5,13 +5,11 @@
 //! dizem quantos blocos passaram, e contar só bytes deixava um jar de 1 MB ocupar o app por minutos
 //! (ADR-0301). Aceita e recusa o mesmo que a zlib, que é a que o Java usa.
 
-use crate::archive::{Data, has_end};
+use crate::archive::{DEFLATED, Data, STORED, has_end};
 use crate::budget::{Budget, Stop};
 use crate::huffman::{Bits, Codes, FIXED_LENGTHS, Fit, distance_of, length_of};
 use crate::model::IssueKind;
 
-const STORED: u16 = 0;
-const DEFLATED: u16 = 8;
 /// Até onde uma repetição pode voltar.
 const WINDOW: usize = 32 * 1024;
 /// Quanto sai por vez.
@@ -58,6 +56,8 @@ pub(crate) struct Content<'b> {
     pub(crate) bytes: &'b [u8],
     /// Não foi guardado, e tem a marca do fim de um zip em algum lugar.
     pub(crate) may_hide_zip: bool,
+    /// O conteúdo acaba exatamente onde o jar diz: não há nada entre ele e o arquivo seguinte.
+    pub(crate) exact: bool,
     pub(crate) trouble: Option<Trouble>,
 }
 
@@ -127,9 +127,11 @@ impl Inflater {
             Err(Trouble::Broken)
         };
         let may_hide_zip = run.may_hide_zip;
+        let exact = result.is_ok() && !data.truncated && run.bits.consumed() == data.bytes.len();
         Content {
             bytes: buffer,
             may_hide_zip,
+            exact,
             trouble: result.err(),
         }
     }
@@ -301,6 +303,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
     let stopped = |stop| Content {
         bytes: &[],
         may_hide_zip: false,
+        exact: false,
         trouble: Some(Trouble::Stop(stop)),
     };
     let broken = data.truncated.then_some(Trouble::Broken);
@@ -311,6 +314,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
         return Content {
             bytes: &[],
             may_hide_zip: has_end(data.bytes),
+            exact: !data.truncated,
             trouble: broken,
         };
     }
@@ -319,6 +323,7 @@ fn stored<'b>(data: Data<'b>, budget: &mut Budget<'_>, choose: Choose<'_>) -> Co
     Content {
         bytes: data.bytes.get(..allowed).unwrap_or_default(),
         may_hide_zip: false,
+        exact: !data.truncated,
         trouble: if allowed < data.bytes.len() {
             Some(size_limit)
         } else {
@@ -412,6 +417,7 @@ mod tests {
         let mut budget = Budget::new(limits, &cancel, Turn::new(&heavy));
         let data = Data {
             bytes: input,
+            at: 0,
             truncated: false,
             marked: true,
         };
@@ -537,6 +543,7 @@ mod tests {
             let packed = deflate(content, 6);
             let data = Data {
                 bytes: if method == STORED { content } else { &packed },
+                at: 0,
                 truncated: false,
                 marked: true,
             };

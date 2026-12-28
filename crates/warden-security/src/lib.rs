@@ -44,6 +44,7 @@ mod archive;
 mod budget;
 mod bytecode;
 pub mod cache;
+mod coverage;
 mod error;
 mod hidden;
 mod huffman;

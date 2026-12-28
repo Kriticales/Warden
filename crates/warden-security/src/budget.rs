@@ -55,7 +55,7 @@ pub(crate) struct Budget<'a> {
     /// Trabalho feito desde a última olhada no cancelamento.
     unchecked: u64,
     cancel: &'a CancellationToken,
-    /// Bytes descompactados na memória agora.
+    /// Bytes na memória agora: o que foi descompactado e o que se sabe de cada arquivo.
     held: usize,
     turn: Turn<'a>,
 }
@@ -104,9 +104,14 @@ impl<'a> Budget<'a> {
     pub(crate) fn unpack(&mut self, wanted: usize) -> usize {
         let allowed = usize::try_from(self.unpacked).map_or(wanted, |left| left.min(wanted));
         self.unpacked -= u64::try_from(allowed).unwrap_or(self.unpacked);
-        self.held += allowed;
-        self.turn.wait_if_heavy(self.held);
+        self.hold(allowed);
         allowed
+    }
+
+    /// Mais `bytes` ficam na memória.
+    pub(crate) fn hold(&mut self, bytes: usize) {
+        self.held += bytes;
+        self.turn.wait_if_heavy(self.held);
     }
 
     pub(crate) fn held(&self) -> usize {

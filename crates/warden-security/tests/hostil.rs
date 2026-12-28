@@ -101,11 +101,13 @@ fn diretorio_do_zip_e_lido_como_o_java_le() {
         .map(|i| i.wrapping_mul(2_654_435_761).to_be_bytes()[0])
         .collect();
     let decoy = jar(&[("isca.png", &noise)]);
-    sees_address(&zipgen::decoy_directory(&real, &decoy));
+    // Quem lê em sequência vê o arquivo da isca, que não está no diretório de verdade.
+    let warning = [(IssueKind::AmbiguousArchive, "isca.png")];
+    sees_address_and_warns(&zipgen::decoy_directory(&real, &decoy), &warning);
 
     let one = jar(&[(CLASS_FILE, &class)]);
     sees_address(&zipgen::wide(&one));
-    sees_address(&zipgen::decoy_directory_64(&one, &decoy));
+    sees_address_and_warns(&zipgen::decoy_directory_64(&one, &decoy), &warning);
 }
 
 #[test]
@@ -124,9 +126,12 @@ fn o_que_ha_em_volta_do_zip_nao_o_esconde() {
 #[test]
 fn arquivo_que_nao_esta_onde_o_diretorio_diz_e_avisado() {
     let jar = zipgen::moved(mod_jar(&address_class().build()), CLASS_FILE, 1);
-    assert_eq!(
-        issues(&scan(&jar)),
-        [(IssueKind::UnreadableFile, CLASS_FILE.to_owned())]
+    sees_address_and_warns(
+        &jar,
+        &[
+            (IssueKind::UnreadableFile, CLASS_FILE),
+            (IssueKind::AmbiguousArchive, CLASS_FILE),
+        ],
     );
 }
 
@@ -355,4 +360,66 @@ fn zip_dentro_de_um_recurso_e_lido_mesmo_com_outra_coisa_antes() {
     let text = b"um texto com PK\x05\x06 no meio, e nada mais";
     let report = scan(&jar(&[("leia.txt", text)]));
     assert_eq!(report.outcome(Origin::Official), Outcome::NothingFound);
+}
+
+// Segunda revisão, achado 2: o Fabric lê os jars embutidos em sequência.
+#[test]
+fn arquivo_fora_do_diretorio_e_lido_e_avisado() {
+    const HIDDEN: &str = "META-INF/jars/dentro.jar";
+    let mal = mod_jar(&address_class().build());
+    let unlisted = zipgen::unlisted(nested(&mal), HIDDEN);
+    let warning = [(IssueKind::AmbiguousArchive, HIDDEN)];
+    sees_address_and_warns(&unlisted, &warning);
+    sees_address_and_warns(&nested(&unlisted), &warning);
+    // Também depois de um prefixo, e uma classe comprimida.
+    sees_address_and_warns(&[b"#!".as_slice(), &unlisted].concat(), &warning);
+    let class = zipgen::unlisted(mal.clone(), CLASS_FILE);
+    sees_address_and_warns(&class, &[(IssueKind::AmbiguousArchive, CLASS_FILE)]);
+
+    // Sem diretório nenhum, o jar de dentro não abre, mas os que ele leva são lidos.
+    let padding = vec![b'x'; 70_000];
+    let headless = common::stored_jar(&[(HIDDEN, &mal), ("fim.txt", &padding)]);
+    let headless = zipgen::without_directory(&headless);
+    sees_address_and_warns(&nested(&headless), &[(IssueKind::UnreadableJar, HIDDEN)]);
+}
+
+/// O nome de um arquivo fora do diretório também passa pelas regras de caminho.
+#[test]
+fn caminho_fora_do_diretorio_e_conferido() {
+    const NAME: &str = "com/silentraven/A.class";
+    let jar = jar(&[("a.txt", b"nada"), (NAME, &clean_class())]);
+    let report = scan(&zipgen::unlisted(jar, NAME));
+    assert!(rule_ids(&report).contains(&"ladroes-de-conta-classes"));
+}
+
+#[test]
+fn arquivo_que_o_cabecalho_descreve_de_outro_jeito_e_lido_dos_dois() {
+    let inner = mod_jar(&address_class().build());
+    let outer = common::stored_jar(&[("dados.bin", &inner), ("b.txt", b"nada")]);
+    let warning = [(IssueKind::AmbiguousArchive, "dados.bin")];
+    // O diretório mostra só o começo, um texto que não é zip.
+    let cut = common::stored_jar(&[("dados.bin", &[b"texto".as_slice(), &inner].concat())]);
+    sees_address_and_warns(&zipgen::listed_size(cut, "dados.bin", 5), &warning);
+    // O diretório dá outro nome a ele.
+    let renamed = zipgen::listed_name(outer.clone(), "dados.bin", "outro.bin");
+    sees_address_and_warns(&renamed, &warning);
+    // O diretório o dá como comprimido.
+    sees_address_and_warns(
+        &zipgen::listed_method(outer, "dados.bin", 8),
+        &[
+            (IssueKind::UnreadableFile, "dados.bin"),
+            (IssueKind::AmbiguousArchive, "dados.bin"),
+        ],
+    );
+}
+
+/// O conteúdo de um jar embutido tem marcas de arquivo, comprimido ou não. Não é nada fora do
+/// diretório.
+#[test]
+fn jar_embutido_comum_nao_e_ambiguo() {
+    let mut inner = mod_jar(&address_class().build());
+    for name in ["META-INF/jars/a.jar", "META-INF/jars/a.bin"] {
+        inner = common::jar_unreduced(&[(name, &inner), ("b.txt", b"nada")]);
+        sees_address(&inner);
+    }
 }
