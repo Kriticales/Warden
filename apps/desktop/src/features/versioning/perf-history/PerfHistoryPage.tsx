@@ -42,13 +42,17 @@ export function PerfHistoryPage({ packId }: { packId: PackId }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [wanted, setWanted] = useState<Metric>('loadTime');
   const profiles = useTestProfiles(packId);
-  const history = usePerfHistory(packId, { profile: chosen });
+  const list = profiles.data?.profiles ?? [];
+  // Um perfil escolhido aqui e depois apagado deixa de valer: volta o perfil em uso.
+  const kept = list.some((profile) => profile.id === chosen) ? chosen : null;
+  const shown = kept ?? profiles.data?.active ?? null;
+  // Os números são sempre os do perfil que o seletor mostra.
+  const history = usePerfHistory(packId, { profile: shown, enabled: !profiles.isPending });
   const showId = useId();
   const profileId = useId();
 
   const report = history.data;
-  const list = profiles.data?.profiles ?? [];
-  const selected = chosen ?? profiles.data?.active ?? report?.profile ?? '';
+  const selected = shown ?? report?.profile ?? '';
   const hasTick =
     report !== undefined &&
     [...report.versions, report.now].some((point) => (point?.tick.tests ?? 0) > 0);

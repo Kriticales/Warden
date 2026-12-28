@@ -6,7 +6,8 @@
  * de uma vez (o botão Testar com o perfil ativo, o menu ▾, o diálogo, o "Este teste" da tela
  * do teste e a memória da instância do Prism). O que muda os ajustes por outro caminho
  * (Recriar instância) também invalida o prefixo. O relatório de Problemas e a nota de saúde são
- * relidos junto: a verificação do pack confere os opcionais e o Java do perfil ativo.
+ * relidos junto: a verificação do pack confere os opcionais e o Java do perfil ativo. O
+ * desempenho entre versões também: o perfil em uso decide quais testes ele compara.
  */
 import { useQuery } from '@tanstack/react-query';
 
@@ -24,6 +25,7 @@ import {
 import { diagnosticsKeys } from '../../diagnostics/api';
 import { healthKeys } from '../../diagnostics/health/api';
 import { editorKeys } from '../../pack-editor/api';
+import { perfHistoryKeys } from '../../versioning/perf-history/api';
 
 export const profileKeys = {
   /** Os perfis do pack (sob a chave dos Ajustes do teste). */
@@ -45,6 +47,7 @@ function changed(packId: PackId) {
       editorKeys.testSettings(packId),
       diagnosticsKeys.report(packId),
       healthKeys.pack(packId),
+      perfHistoryKeys.all(packId),
     ],
   } as const;
 }

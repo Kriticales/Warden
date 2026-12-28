@@ -7,11 +7,17 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { PerfHistory, TestRequest, TestSessionSummary } from '../../../lib/ipc/bindings';
+import type {
+  PerfHistory,
+  TestProfilesView,
+  TestRequest,
+  TestSessionSummary,
+} from '../../../lib/ipc/bindings';
 import { axePage } from '../../../test/axe';
 import { deferred, type Handler } from '../../../test/backend';
 import { renderApp } from '../../../test/render';
 import { editorBackend } from '../../pack-editor/testing';
+import { profilesHandlers } from '../../test/profiles/profiles.fixtures';
 import { makeSession, makeSessionView } from '../../test/test.fixtures';
 import { makeHistory } from '../versioning.fixtures';
 import {
@@ -273,6 +279,107 @@ describe('"Testar" usa o perfil da tela, não o ativo (T33)', () => {
       ...chosen,
       mode: 'normal',
     } satisfies TestRequest);
+  });
+});
+
+describe('O perfil da página acompanha os perfis do pack (T11 e T33)', () => {
+  /** `perf_history` como o Rust: sem perfil pedido, vale o em uso; cada perfil com o seu tempo. */
+  function perProfile(view: TestProfilesView): Handler {
+    return (args) => {
+      const id = (args.profile as string | null) ?? view.active;
+      const report = makePerfHistory({ profile: id });
+      report.versions[3] = makePoint('1.4.2', id === 'fraco' ? 200_000 : 100_000, 1, 98_000, {
+        comparison: makeComparison({ version: '1.4.0', few: true, heavier: null, percent: null }),
+      });
+      return report;
+    };
+  }
+
+  async function open(path: 'historico' | 'historico/desempenho') {
+    const profiles = profilesHandlers(makeTwoProfiles());
+    const env = setup(makePerfHistory(), {
+      ...profiles.handlers,
+      perf_history: perProfile(profiles.view),
+      test_start: () => deferred<TestSessionSummary>().promise,
+    });
+    renderApp(`${env.url}/${path}`);
+    return { ...env, user: userEvent.setup() };
+  }
+
+  const header = () => screen.getByRole('banner', { name: 'Pack aberto' });
+  const picker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Perfil do teste' });
+
+  async function menu(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(within(header()).getByRole('button', { name: 'Mais opções do teste' }));
+    return within(await screen.findByRole('menu'));
+  }
+
+  async function expectLoadTime(text: string) {
+    await waitFor(() => {
+      expect(row('1.4.2')[2]).toBe(text);
+    });
+  }
+
+  it('trocar o perfil em uso no menu ▾ relê os números do seletor', async () => {
+    const { user } = await open('historico/desempenho');
+    await screen.findByRole('table', {}, { timeout: 10_000 });
+    await expectLoadTime('1 min 40 s');
+
+    const items = await menu(user);
+    await user.click(await items.findByRole('menuitemradio', { name: /PC fraco/ }));
+
+    await expectLoadTime('3 min 20 s');
+    expect(picker().value).toBe('fraco');
+  });
+
+  it('apagar o perfil escolhido na página volta ao em uso, nos números e no "Testar"', async () => {
+    const { backend, user } = await open('historico/desempenho');
+    await screen.findByRole('table', {}, { timeout: 10_000 });
+    await user.selectOptions(picker(), 'fraco');
+    await expectLoadTime('3 min 20 s');
+
+    const items = await menu(user);
+    await user.click(
+      await items.findByRole('menuitem', { name: /Ajustes do teste neste computador/ }),
+    );
+    await screen.findByRole('combobox', { name: 'Perfil do teste' });
+    const dialog = within(screen.getByRole('dialog'));
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Perfil do teste' }), 'fraco');
+    await user.click(dialog.getByRole('button', { name: 'Apagar' }));
+    const confirm = within(await screen.findByRole('alertdialog'));
+    await user.click(confirm.getByRole('button', { name: 'Apagar perfil' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    await user.click(dialog.getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    expect(picker().value).toBe('default');
+    await expectLoadTime('1 min 40 s');
+    const page = within(screen.getByRole('main'));
+    await user.click(page.getByRole('button', { name: 'Testar' }));
+    expect(backend.callsOf('test_start')[0]?.args.request).toEqual({
+      mode: 'normal',
+      profile: 'default',
+      replaceInstanceChanges: false,
+    } satisfies TestRequest);
+  });
+
+  it('o bloco do Histórico também relê quando o perfil em uso muda', async () => {
+    const { user } = await open('historico');
+    const block = await screen.findByRole(
+      'region',
+      { name: 'Desempenho entre versões' },
+      { timeout: 10_000 },
+    );
+    expect(within(block).getByText('1.4.2 abre em 1 min 40 s')).toBeDefined();
+
+    const items = await menu(user);
+    await user.click(await items.findByRole('menuitemradio', { name: /PC fraco/ }));
+
+    expect(await screen.findByText('1.4.2 abre em 3 min 20 s')).toBeDefined();
   });
 });
 

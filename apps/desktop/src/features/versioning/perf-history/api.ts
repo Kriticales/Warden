@@ -10,8 +10,10 @@ import { commandQuery } from '../../../lib/ipc/query';
 import { testKeys } from '../../test/api';
 
 export const perfHistoryKeys = {
+  /** Todas as visões do pack: os perfis do teste mudam o que elas mostram. */
+  all: (packId: PackId) => [...testKeys.sessions(packId), 'perf-history'] as const,
   view: (packId: PackId, profile: string | null, session: string | null) =>
-    [...testKeys.sessions(packId), 'perf-history', profile, session] as const,
+    [...perfHistoryKeys.all(packId), profile, session] as const,
 };
 
 /**
