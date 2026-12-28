@@ -450,15 +450,20 @@ pub(crate) async fn trash_and_refresh(
 ) -> Result<()> {
     let mut removed = items.iter().cloned().collect::<BTreeSet<_>>();
     let refused = send_all_to_trash(root, items, send_to_trash).await;
-    let mut tx = PackTransaction::new(root.to_path_buf());
+    let refreshed = PackTransaction::new(root.to_path_buf())
+        .commit(packwiz, cancel)
+        .await;
+    // As notas vão depois do índice, numa gravação à parte: os arquivos já saíram, e uma falha
+    // nelas não pode deixar o índice listando o que não existe mais.
     if let Ok(refusals) = &refused {
         // O que a Lixeira recusou continua no pack, com a nota. A chave é o próprio caminho.
         for refusal in refusals {
             removed.remove(&refusal.path);
         }
-        crate::annotations::follow(root, &mut tx, &[], &removed, &[])?;
+        if let Err(error) = forget_notes(root, &removed).await {
+            tracing::warn!(erro = %error, "notas do que foi para a Lixeira não apagadas");
+        }
     }
-    let refreshed = tx.commit(packwiz, cancel).await;
     if let Some(error) = trash_error(&refused?) {
         if let Err(refresh) = refreshed {
             tracing::warn!(erro = %refresh, "índice não atualizado depois da Lixeira");
@@ -466,6 +471,13 @@ pub(crate) async fn trash_and_refresh(
         return Err(error);
     }
     refreshed.map(|_| ())
+}
+
+/// Apaga as entradas das notas do que saiu do pack. O arquivo das notas não entra no índice.
+async fn forget_notes(root: &Path, removed: &BTreeSet<String>) -> Result<()> {
+    let mut tx = PackTransaction::new(root.to_path_buf());
+    crate::annotations::follow(root, &mut tx, &[], removed, &[])?;
+    tx.commit_without_refresh().await.map(drop)
 }
 
 /// O que vai para a Lixeira: cada pasta escolhida que o ponto de segurança não guarda em nada

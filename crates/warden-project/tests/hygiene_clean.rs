@@ -384,6 +384,38 @@ async fn item_da_lixeira_sai_tambem_do_indice() {
     assert!(!bench.index_files().contains(&"privado/a.txt".to_owned()));
 }
 
+/// Uma falha ao apagar a nota do que foi para a Lixeira não deixa o índice listando o que já saiu
+/// (W-08). A pasta das notas fica só de leitura; no Windows o atributo não impede a escrita, e ali
+/// só o caminho normal é conferido.
+#[tokio::test]
+async fn nota_que_nao_grava_nao_impede_o_indice_depois_da_lixeira() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    // Um arquivo solto, fora do git e no índice: vai sozinho para a Lixeira, e a entrada dele nas
+    // notas tem de ser regravada.
+    let mut rules = fs::read(bench.root.join(".gitignore")).unwrap();
+    rules.extend_from_slice(b"/segredo.txt\n");
+    fs::write(bench.root.join(".gitignore"), rules).unwrap();
+    bench.write("segredo.txt", b"meu");
+    bench.refresh().await;
+    assert!(bench.index_files().contains(&"segredo.txt".to_owned()));
+    let notes = "schemaVersion = 1\n[items.\"segredo.txt\"]\nnote = \"minha\"\n";
+    bench.write(".warden/mods.toml", notes.as_bytes());
+    let folder = bench.root.join(".warden");
+    let writable = fs::metadata(&folder).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&folder, locked).unwrap();
+
+    let cleaned = bench.clean(&["segredo.txt"], None).await;
+    fs::set_permissions(&folder, writable).unwrap();
+
+    cleaned.unwrap();
+    assert_eq!(bench.in_trash("segredo.txt").as_deref(), Some(&b"meu"[..]));
+    assert!(!bench.index_files().contains(&"segredo.txt".to_owned()));
+}
+
 #[tokio::test]
 async fn pasta_limpa_some_do_disco_e_da_verificacao() {
     let Some(bench) = Bench::new().await else {
