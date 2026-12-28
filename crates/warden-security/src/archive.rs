@@ -21,6 +21,7 @@ const END_SIZE: usize = 22;
 const LOCATOR_SIZE: usize = 20;
 /// Valor de 32 bits que manda procurar o de 64.
 const SEE_64: u64 = 0xFFFF_FFFF;
+const COUNT_SEE_64: u64 = 0xFFFF;
 
 /// O diretório central.
 #[derive(Debug, Clone, Copy)]
@@ -164,6 +165,8 @@ struct End {
     size: u64,
     /// Onde o diretório estaria se o zip começasse no byte zero.
     offset: u64,
+    /// Quantos arquivos ele diz que há. Só serve para saber se o registro de 64 bits é o deste zip.
+    count: u64,
 }
 
 impl End {
@@ -181,6 +184,7 @@ impl End {
                 at: size(at),
                 size: u32_at(end, 12)?.into(),
                 offset: u32_at(end, 16)?.into(),
+                count: u16_at(end, 10)?.into(),
             };
             let comment = usize::from(u16_at(end, 20)?);
             (END_SIZE + comment == end.len() || found.leads_to_directory(bytes))
@@ -198,7 +202,8 @@ impl End {
         starts(central, CENTRAL) && starts(start, LOCAL)
     }
 
-    /// O registro de 64 bits, se houver um que não contradiga este.
+    /// O registro de 64 bits, se houver um que não contradiga este. O Java ignora o que contradiz: ele
+    /// poderia apontar para outro diretório.
     fn widen(self, bytes: &[u8]) -> Self {
         self.wide(bytes).unwrap_or(self)
     }
@@ -218,11 +223,13 @@ impl End {
             at,
             size: u64_at(end, 40)?,
             offset: u64_at(end, 48)?,
+            count: u64_at(end, 32)?,
         };
-        let agrees = |narrow: u64, wide: u64| narrow == SEE_64 || narrow == wide;
+        let agrees = |narrow: u64, see_64: u64, wide: u64| narrow == see_64 || narrow == wide;
         (end.starts_with(END_64)
-            && agrees(self.size, wide.size)
-            && agrees(self.offset, wide.offset))
+            && agrees(self.size, SEE_64, wide.size)
+            && agrees(self.offset, SEE_64, wide.offset)
+            && agrees(self.count, COUNT_SEE_64, wide.count))
         .then_some(wide)
     }
 }

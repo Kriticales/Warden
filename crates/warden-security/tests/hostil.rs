@@ -102,6 +102,32 @@ fn diretorio_do_zip_e_lido_como_o_java_le() {
         .collect();
     let decoy = jar(&[("isca.png", &noise)]);
     sees_address(&zipgen::decoy_directory(&real, &decoy));
+
+    let one = jar(&[(CLASS_FILE, &class)]);
+    sees_address(&zipgen::wide(&one));
+    sees_address(&zipgen::decoy_directory_64(&one, &decoy));
+}
+
+#[test]
+fn o_que_ha_em_volta_do_zip_nao_o_esconde() {
+    let real = mod_jar(&address_class().build());
+    let before = [b"#!/bin/sh\nexit\n".as_slice(), &real].concat();
+    sees_address(&before);
+    let after = [real.as_slice(), &[b'x'; 500]].concat();
+    sees_address(&after);
+    // Uma marca de fim solta no lixo não aponta para um diretório.
+    let marked = [real.as_slice(), b"PK\x05\x06", &[0xFF; 40]].concat();
+    sees_address(&marked);
+}
+
+/// O diretório aponta para um lugar que não tem um arquivo.
+#[test]
+fn arquivo_que_nao_esta_onde_o_diretorio_diz_e_avisado() {
+    let jar = zipgen::moved(mod_jar(&address_class().build()), CLASS_FILE, 1);
+    assert_eq!(
+        issues(&scan(&jar)),
+        [(IssueKind::UnreadableFile, CLASS_FILE.to_owned())]
+    );
 }
 
 // Achado 3: nenhuma classe fica sem ser olhada só pelo tamanho.

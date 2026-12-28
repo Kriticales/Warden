@@ -61,6 +61,13 @@ pub fn declared_size(mut zip: Vec<u8>, name: &str, size: usize) -> Vec<u8> {
     zip
 }
 
+/// Diz que o arquivo está em outro lugar do zip.
+pub fn moved(mut zip: Vec<u8>, name: &str, to: usize) -> Vec<u8> {
+    let at = entry_named(&zip, name);
+    set_u32(&mut zip, at + 42, to);
+    zip
+}
+
 /// Declara outro método de compressão.
 pub fn method(mut zip: Vec<u8>, name: &str, method: u8) -> Vec<u8> {
     let at = entry_named(&zip, name);
@@ -124,6 +131,95 @@ pub fn decoy_directory(real: &[u8], decoy: &[u8]) -> Vec<u8> {
     let mut tail = real[real_end..].to_vec();
     set_u32(&mut tail, 16, decoy_start);
     tail[8..12].copy_from_slice(&decoy[decoy_end + 8..decoy_end + 12]);
+    out.extend(tail);
+    out
+}
+
+/// O registro de fim de 64 bits.
+fn end_64(count: usize, size: usize, offset: usize) -> Vec<u8> {
+    let wide = |value: usize| u64::try_from(value).expect("64 bits").to_le_bytes();
+    let mut out = b"PK\x06\x06".to_vec();
+    out.extend(wide(44)); // o que falta do registro
+    out.extend([45, 0, 45, 0]); // versões
+    out.extend([0; 8]); // discos
+    for value in [count, count, size, offset] {
+        out.extend(wide(value));
+    }
+    out
+}
+
+/// O que vem logo antes do fim comum e diz onde está o de 64 bits.
+fn locator_64(at: usize) -> Vec<u8> {
+    let mut out = b"PK\x06\x07".to_vec();
+    out.extend([0; 4]);
+    out.extend(u64::try_from(at).expect("64 bits").to_le_bytes());
+    out.extend([1, 0, 0, 0]);
+    out
+}
+
+/// O mesmo zip de um arquivo só, com todos os números nos campos de 64 bits, como o de um jar com mais
+/// de 4 GB.
+pub fn wide(zip: &[u8]) -> Vec<u8> {
+    let end = end_of(zip);
+    let start = u32_at(zip, end + 16);
+    let [size, compressed, local] = [24, 20, 42].map(|at| u32_at(zip, start + at));
+    let name = start + 46..start + 46 + u16_at(zip, start + 28);
+    let mut header = zip[start..start + 46].to_vec();
+    header[20..28].fill(0xFF);
+    header[42..46].fill(0xFF);
+    // Outro campo antes, que não interessa: 4 de cabeçalho e 1 de conteúdo.
+    let mut extra = vec![0x99, 0x99, 1, 0, 7];
+    extra.extend([1, 0, 24, 0]);
+    for value in [size, compressed, local] {
+        extra.extend(u64::try_from(value).expect("64 bits").to_le_bytes());
+    }
+    header[30] = u8::try_from(extra.len()).expect("extra curto");
+    header[31..34].fill(0);
+    let mut out = zip[..start].to_vec();
+    out.extend(header);
+    out.extend(&zip[name]);
+    out.extend(extra);
+    let at = out.len();
+    out.extend(end_64(1, at - start, start));
+    out.extend(locator_64(at));
+    out.extend(END);
+    out.extend([0; 4]);
+    out.extend([0xFF; 12]);
+    out.extend([0; 2]);
+    out
+}
+
+/// Como [`decoy_directory`], por um registro de 64 bits que o Java ignora porque a contagem dele
+/// contradiz a do fim comum. O localizador fica no comentário do último arquivo. Os dois zips têm um
+/// arquivo só, e a isca, o nome mais longo.
+pub fn decoy_directory_64(real: &[u8], decoy: &[u8]) -> Vec<u8> {
+    let (real_end, decoy_end) = (end_of(real), end_of(decoy));
+    let real_start = u32_at(real, real_end + 16);
+    let decoy_start = u32_at(decoy, decoy_end + 16);
+    let mut out = decoy[..decoy_end].to_vec();
+    // Os dois diretórios têm de ter o mesmo tamanho: o comentário completa o da isca.
+    let missing = (real_end - real_start + 20) - (decoy_end - decoy_start);
+    out[decoy_start + 32] = u8::try_from(missing).expect("comentário curto");
+    out.extend(vec![b' '; missing]);
+    let size = out.len() - decoy_start;
+    let wide_at = out.len();
+    out.extend(end_64(2, size, decoy_start));
+    let base = out.len();
+    out.extend(&real[..real_start]);
+    let directory = out.len();
+    out.extend(&real[real_start..real_end]);
+    out[directory + 32] = 20;
+    out.extend(locator_64(wide_at));
+    let local = u32_at(real, real_start + 42) + base;
+    let moved = local.checked_sub(directory - decoy_start);
+    set_u32(
+        &mut out,
+        directory + 42,
+        moved.expect("isca grande o bastante"),
+    );
+    let mut tail = real[real_end..].to_vec();
+    set_u32(&mut tail, 12, size);
+    set_u32(&mut tail, 16, decoy_start);
     out.extend(tail);
     out
 }
