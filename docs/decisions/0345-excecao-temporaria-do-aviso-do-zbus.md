@@ -42,7 +42,11 @@ Num Linux, um programa da mesma conta pode cortar a conexão. Lendo o código:
 O que acontecer primeiro:
 
 - sair um `zbus` 5.x corrigido e o aviso passar a aceitá-lo ([pedido no `zbus`](https://github.com/z-galaxy/zbus/issues/2264), aberto em 27/12/2026): basta `cargo update -p zbus`;
-- os dois plugins do Tauri publicarem versão com o `zbus` 6 ([PR do `single-instance`](https://github.com/tauri-apps/plugins-workspace/pull/3759), aberta nesta data), e o cofre ir junto (`secret-service` 6 e `zbus-secret-service-keyring-store` 2 já existem).
+- os dois plugins do Tauri publicarem versão com o `zbus` 6 ([pedido que reúne os plugins](https://github.com/tauri-apps/plugins-workspace/issues/3716), `tauri-apps/plugins-workspace#3716`; [PR do `single-instance`](https://github.com/tauri-apps/plugins-workspace/pull/3759), aberta nesta data), e o cofre ir junto (`secret-service` 6 e `zbus-secret-service-keyring-store` 2 já existem).
+
+**Confira a cada versão** (`docs/ORQUESTRADOR.md` §8, "Ordem para publicar uma versão").
+
+**Conferido em 28/12/2026, para a 1.1.5: a exceção fica, mas deve sair logo.** O `zbus` 5.19.1 saiu nesse dia, com a correção, e o pedido no `zbus` foi fechado. O aviso, porém, ainda só aceita `>= 6.9.0`: com o 5.19.1, o `cargo deny` continuaria reprovando sem a exceção. Quando o aviso aceitar o 5.19.1, rode `cargo update -p zbus` e retire a exceção do `deny.toml`. Atualizar antes disso já corrige o defeito, sem dispensar a exceção; ficou fora da 1.1.5, que não muda dependências. O #3716 e a PR continuam abertos.
 
 Antes disso, a exceção deixa de valer, e o aviso tem de ser resolvido, se o Warden passar a distribuir pacote para Linux ou a usar o barramento do sistema.
 

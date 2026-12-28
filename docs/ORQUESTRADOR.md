@@ -148,6 +148,11 @@ Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não
 
 **Ordem para publicar uma versão:** revisão, se o dono pedir; o sim do dono; CI completa (Linux e Windows) verde no commit exato; avançar a `main` direto até ele, num envio só; disparar **Testes longos** à mão no `main` (o completo) junto com a CI do push; com os dois verdes no mesmo commit, disparar a **Release** (`gh workflow run release.yml --ref main -f ref=<sha do commit da versão>`), que confere tudo sozinha. Não envie nada ao `main` nesse meio-tempo, salvo o acerto das notas descrito abaixo. A Release usa o instalador que a CI testou (ADR-0077).
 
+**Antes de cada versão, confira também:**
+
+- **a ADR-0345 (exceção do `zbus`):** o aviso RUSTSEC-2026-0724 já aceita o `zbus` 5.19.1, ou os plugins do Tauri já usam o 6 (`tauri-apps/plugins-workspace#3716`)? Se sim, retire a exceção do `deny.toml`, como a ADR explica;
+- **`rede_packs_inteiros`**, se a versão mexeu no raio-x (§4.3 do registro da revisão, item 38).
+
 O que se aprendeu da 1.1.2 à 1.1.4:
 
 - **Notas:** o `release.yml` lê as notas da ponta da `main` e a versão, a CI e o instalador do `ref`. Dá para acertar frases com um commit só de documentação por cima do commit da versão, sem refazer a CI dele.
