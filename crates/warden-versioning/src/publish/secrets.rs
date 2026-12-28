@@ -418,7 +418,10 @@ mod tests {
                 key(&["github", "_pat_"], format!("{}_{}", run(22), run(59))),
             ),
             ("curseforge", key(&["$2", "a$10$"], run(53))),
-            ("google", key(&["AI", "za"], format!("{}_{}", run(8), run(26)))),
+            (
+                "google",
+                key(&["AI", "za"], format!("{}_{}", run(8), run(26))),
+            ),
             ("openai", key(&["s", "k-"], run(48))),
             (
                 "openai_proj",
@@ -493,7 +496,11 @@ mod tests {
         let split = |key: &str| {
             let at = key.find(['_', '-', '$']).unwrap_or(2);
             let (head, tail) = key.split_at(at);
-            (head.to_owned(), tail.chars().next().unwrap(), tail[1..].to_owned())
+            (
+                head.to_owned(),
+                tail.chars().next().unwrap(),
+                tail[1..].to_owned(),
+            )
         };
         let mut passed = Vec::new();
         for (name, key) in fake_keys() {
@@ -505,7 +512,9 @@ mod tests {
                 _ => None,
             };
             let mut forms = vec![
-                key.replace('_', "\\_").replace('-', "\\-").replace('$', "\\$"),
+                key.replace('_', "\\_")
+                    .replace('-', "\\-")
+                    .replace('$', "\\$"),
                 format!("{head}&#{code};{tail}"),
                 format!("{head}&#x{code:x};{tail}"),
                 format!("{head}&#X{code:04X};{tail}"),
@@ -518,8 +527,10 @@ mod tests {
             ];
             forms.extend(named.map(|named| format!("{head}{named}{tail}")));
             forms.extend(
-                ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}']
-                    .map(|hidden| format!("{}{hidden}{}", &key[..12], &key[12..])),
+                [
+                    '\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}',
+                ]
+                .map(|hidden| format!("{}{hidden}{}", &key[..12], &key[12..])),
             );
             for (index, form) in forms.iter().enumerate() {
                 let notes = format!("Atualizem.\n\nUsem {form} no servidor.");

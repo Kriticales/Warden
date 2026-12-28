@@ -1200,6 +1200,12 @@ fn match_spans(regex: &Regex, text: &str, placeholder: &Placeholder, out: &mut V
     }
 }
 
+/// As chaves reconhecidas pela forma ([`SECRET_SHAPES`]), sem o `_` de antes.
+fn secret_shape_spans(text: &str, out: &mut Vec<Span>) {
+    let groups = ["any", "word"];
+    group_spans(&SECRET_SHAPES, &groups, text, &Placeholder::Secret, out);
+}
+
 /// Caractere antes e depois de um trecho.
 fn neighbors(text: &str, start: usize, end: usize) -> (Option<char>, Option<char>, Option<char>) {
     let before = text[..start].chars().next_back();
@@ -1605,13 +1611,7 @@ impl Redactor {
             .map(|secret| secret.expose_secret().trim().to_owned())
             .collect();
         exact_spans(text, &secrets, &mut spans);
-        group_spans(
-            &SECRET_SHAPES,
-            &["any", "word"],
-            text,
-            &Placeholder::Secret,
-            &mut spans,
-        );
+        secret_shape_spans(text, &mut spans);
         for regex in [&SECRET_VALUES, &AUTHORIZATION] {
             group_spans(regex, &VALUE_GROUPS, text, &Placeholder::Secret, &mut spans);
         }
