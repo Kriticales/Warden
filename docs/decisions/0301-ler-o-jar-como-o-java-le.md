@@ -91,7 +91,7 @@ A `zip` continua nos testes, para montar os jars, e o `cafebabe` continua no rai
 | Essential (Fabric) | 51,5 MB | 1.129 MB | 2.572 MB | 44% |
 | Essential (outra versão) | 50,4 MB | 1.032 MB | 2.528 MB | 41% |
 
-Por megabyte, o que mais gasta é um mod de 1,8 MB (32 vezes o tamanho), e os 40 passam disso. Os 512 MB fixos são para os pequenos, em que o custo de abrir cada arquivo pesa mais. Os 4 GB são o que um jar enorme e hostil ainda pode custar: uns 20 s, com o botão de cancelar funcionando. Os outros dois limites também ficam longe: o que mais descompacta usa 192 dos 512 MB, e o que tem mais classes, 27 mil das 100 mil.
+Por megabyte, o que mais gasta é um mod de 1,8 MB (32 vezes o tamanho), e os 40 passam disso. Os 512 MB fixos são para os pequenos, em que o custo de abrir cada arquivo pesa mais. Os 4 GB são o que um jar enorme e hostil ainda pode custar: de 16 a 28 s na VPS, conforme a carga dela, com o cancelamento funcionando. Os outros dois limites também ficam longe: o que mais descompacta usa 192 dos 512 MB, e o que tem mais classes, 27 mil das 100 mil.
 
 **Memória.** Um jar que passa de 64 MB na memória espera a vez, para vários não serem lidos ao mesmo tempo.
 
