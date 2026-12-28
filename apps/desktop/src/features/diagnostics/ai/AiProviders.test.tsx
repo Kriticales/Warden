@@ -95,11 +95,9 @@ async function openConsent(url: string) {
 
 async function openConversation(url: string) {
   renderApp(`${url}/ia/${CONVERSATION_ID}`);
-  return screen.findByRole(
-    'heading',
-    { level: 2, name: makeSummary().title ?? '' },
-    { timeout: 10_000 },
-  );
+  // O título aparece já durante a leitura: a conversa está lida quando o botão Detalhes chega.
+  await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
+  return screen.getByRole('heading', { level: 2, name: makeSummary().title ?? '' });
 }
 
 function closestOf(element: HTMLElement, selector: string): HTMLElement {

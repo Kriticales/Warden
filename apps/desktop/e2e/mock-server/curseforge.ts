@@ -11,8 +11,9 @@
  * - qualquer outra: respostas normais;
  * - sem chave: 403 (o app não deve mandar nada sem chave; o teste confere pelo registro).
  *
- * As capturas de tela do "Mod Só da CurseForge" (galeria da P1-16) são servidas por este mesmo
- * servidor em `/curseforge-img/` (PNG gerado aqui), e o app as busca pelo `warden-img://`.
+ * A imagem (lista de Mods, T06) e a captura de tela (galeria da P1-16) do "Mod Só da CurseForge"
+ * são servidas por este mesmo servidor em `/curseforge-img/` (PNG gerado aqui), e o app as busca
+ * pelo `warden-img://`.
  */
 import { crc32, deflateSync } from 'node:zlib';
 
@@ -67,6 +68,7 @@ function png(width: number, height: number, rgb: [number, number, number]): Buff
 /** A imagem simulada do caminho (`/curseforge-img/<nome>.png`), ou `null`. */
 export function curseforgeImage(path: string): Buffer | null {
   const name = path.slice(CF_IMAGE_PREFIX.length);
+  if (name === 'logo.png') return png(64, 64, [110, 90, 30]);
   if (name === 'print-1.png') return png(320, 180, [30, 90, 110]);
   if (name === 'print-1-thumb.png') return png(160, 90, [30, 90, 110]);
   return null;
@@ -145,10 +147,12 @@ const FILES = [
 ];
 
 /**
- * O projeto com as capturas de tela, como a API devolve na busca e no projeto. Só o "Mod Só da
- * CurseForge" tem uma, servida por este servidor (`origin`).
+ * O projeto com as imagens, como a API devolve na busca e no projeto. Só o "Mod Só da CurseForge"
+ * tem a dele e uma captura de tela, servidas por este servidor (`origin`).
  */
-function withScreenshots(found: ReturnType<typeof project>, origin: string) {
+function withImages(found: ReturnType<typeof project>, origin: string) {
+  const logo =
+    found.id === CF_ONLY ? { id: 2, thumbnailUrl: `${origin}${CF_IMAGE_PREFIX}logo.png` } : null;
   const screenshots =
     found.id === CF_ONLY
       ? [
@@ -161,7 +165,7 @@ function withScreenshots(found: ReturnType<typeof project>, origin: string) {
           },
         ]
       : [];
-  return { ...found, screenshots };
+  return { ...found, logo, screenshots };
 }
 
 function paged<T>(items: T[]) {
@@ -207,20 +211,16 @@ export function curseforgeReply(
     if (slug !== null)
       return {
         status: 200,
-        body: paged(
-          ALL_PROJECTS.filter((p) => p.slug === slug).map((p) => withScreenshots(p, origin)),
-        ),
+        body: paged(ALL_PROJECTS.filter((p) => p.slug === slug).map((p) => withImages(p, origin))),
       };
-    return { status: 200, body: paged(PROJECTS.map((p) => withScreenshots(p, origin))) };
+    return { status: 200, body: paged(PROJECTS.map((p) => withImages(p, origin))) };
   }
   if (method === 'POST' && route === 'mods') {
     const wanted = ids(body, 'modIds');
     return {
       status: 200,
       body: {
-        data: ALL_PROJECTS.filter((p) => wanted.includes(p.id)).map((p) =>
-          withScreenshots(p, origin),
-        ),
+        data: ALL_PROJECTS.filter((p) => wanted.includes(p.id)).map((p) => withImages(p, origin)),
       },
     };
   }
@@ -250,7 +250,7 @@ export function curseforgeReply(
   if (method === 'GET' && one) {
     const found = ALL_PROJECTS.find((p) => p.id === Number(one[1]));
     return found
-      ? { status: 200, body: { data: withScreenshots(found, origin) } }
+      ? { status: 200, body: { data: withImages(found, origin) } }
       : { status: 404, body: {} };
   }
   return null;

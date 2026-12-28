@@ -26,6 +26,7 @@ import { Icon } from '../../../components/ui/icon';
 import { showToast } from '../../../components/ui/toast';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type {
+  AiConversationSummary,
   AiLocalPick,
   AiPreview,
   AiProvider,
@@ -63,6 +64,10 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
   const list = useStandaloneConversations();
   const [drawer, setDrawer] = useState(false);
   useStandaloneLiveUpdates();
+  // Sem conversa aberta não há o que detalhar: a gaveta fecha, por onde quer que se tenha saído
+  // (Nova conversa, o histórico). Se ficasse aberta, voltaria sozinha na conversa seguinte e, na
+  // janela estreita, esconderia a lista.
+  if (conversationId === null && drawer) setDrawer(false);
 
   const goNew = () => {
     void navigate({ to: '/analisar-log' });
@@ -82,6 +87,7 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
       <StandaloneConversation
         key={conversationId}
         conversationId={conversationId}
+        listed={list.data?.find((item) => item.id === conversationId)}
         drawer={drawer}
         onDrawer={setDrawer}
         onNew={goNew}
@@ -151,12 +157,14 @@ export function StandalonePage({ conversationId }: { conversationId: string | nu
 
 function StandaloneConversation({
   conversationId,
+  listed,
   drawer,
   onDrawer,
   onNew,
   onDeleted,
 }: {
   conversationId: string;
+  listed: AiConversationSummary | undefined;
   drawer: boolean;
   onDrawer: (open: boolean) => void;
   onNew: () => void;
@@ -168,27 +176,11 @@ function StandaloneConversation({
   const send = useSendStandalone(conversationId);
   const retry = useRetryStandalone(conversationId);
   const remove = useDeleteStandalone();
-  if (conversation.isPending) {
-    return (
-      <section className="sculk__chat">
-        <LoadingState label={ti('conversa.carregando')} />
-      </section>
-    );
-  }
-  if (conversation.isError) {
-    return (
-      <section className="sculk__chat">
-        <ChatHead title={ti('conversa.naoAchou')} />
-        <div className="newconv">
-          <ErrorPanel error={conversation.error} />
-        </div>
-      </section>
-    );
-  }
   return (
     <ChatColumn
       packId={null}
-      view={conversation.data}
+      conversation={conversation}
+      listed={listed}
       drawer={drawer}
       onDrawer={onDrawer}
       onNew={onNew}

@@ -10,7 +10,7 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import type {
   AiConversationSummary,
@@ -96,7 +96,9 @@ async function openSection(url: string) {
 /** A conversa aberta (o título dela no topo da coluna do meio). */
 async function openConversation(url: string, title = makeSummary().title ?? '') {
   renderApp(`${url}/ia/${CONVERSATION_ID}`);
-  return screen.findByRole('heading', { level: 2, name: title }, { timeout: 10_000 });
+  // O título aparece já durante a leitura: a conversa está lida quando o botão Detalhes chega.
+  await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
+  return screen.getByRole('heading', { level: 2, name: title });
 }
 
 /** Escolhe o sintoma e clica em Começar conversa: o consentimento abre. */
@@ -1363,13 +1365,26 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     });
   });
 
-  it('Tudo o que foi enviado: clicar numa pergunta seguinte leva o foco até ela na conversa', async () => {
+  it('Tudo o que foi enviado: clicar numa pergunta seguinte rola até ela e leva o foco', async () => {
     const view = makeView({
       turns: [makeTurn(), makeTurn({ question: 'E se eu voltar o Create?', steps: [] })],
     });
     const { url } = setup({ ai_conversation_get: () => view });
     await openConversation(url);
     const user = userEvent.setup();
+    // O jsdom não tem `scrollIntoView`: este guarda em que elemento pediram a rolagem.
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    const scrolled: Element[] = [];
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: function (this: Element) {
+        scrolled.push(this);
+      },
+    });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    });
     await user.click(detailsButton());
     await user.click(
       within(drawer()).getByRole('button', { name: /^Você: E se eu voltar o Create\?/ }),
@@ -1377,6 +1392,7 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
     const question = screen.getAllByRole('article', { name: 'Sua mensagem' })[1];
     expect(question?.textContent).toContain('E se eu voltar o Create?');
     expect(document.activeElement).toBe(question);
+    expect(scrolled.at(-1)).toBe(question);
   });
 
   it('o X fecha a gaveta e o botão Detalhes a abre e fecha', async () => {
@@ -1414,11 +1430,7 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
         'anthropic',
       );
       const { unmount } = renderApp(`${url}/ia/${CONVERSATION_ID}`);
-      await screen.findByRole(
-        'heading',
-        { level: 2, name: makeSummary().title ?? '' },
-        { timeout: 10_000 },
-      );
+      await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
       const user = userEvent.setup();
       await user.click(detailsButton());
       expect(valueOf('Modo').textContent).toBe(expected);
@@ -1527,11 +1539,7 @@ describe('Sensor Sculk: gaveta Detalhes (T14)', () => {
       },
     });
     renderApp(`${url}/ia/${OTHER}`);
-    await screen.findByRole(
-      'heading',
-      { level: 2, name: 'Outra conversa do pack' },
-      { timeout: 10_000 },
-    );
+    await screen.findByRole('button', { name: /^Detalhes/ }, { timeout: 10_000 });
     const user = userEvent.setup();
     await user.click(detailsButton());
     await user.click(within(drawer()).getByRole('button', { name: 'Apagar esta conversa' }));
