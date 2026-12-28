@@ -39,7 +39,7 @@ use crate::commands::diagnostics::crash::crash_of_session;
 use crate::commands::inventory::pack_root;
 use crate::commands::{
     capture, configs, configs_form, configs_places, github, inventory, item_options, pack_meta,
-    versioning,
+    versioning, watch,
 };
 use crate::error::AppError;
 use crate::lock_rule_tests::gate::NetGate;
@@ -301,6 +301,25 @@ pub(crate) async fn discard_capture() -> Result<(), Failure> {
 
 // Histórico, pack, instância e diagnóstico.
 
+/// A parte do `pack_watch_start` que pede a trava: devolver o nome de uma pasta que ficou com o
+/// provisório.
+pub(crate) async fn recover_folder_names() -> Result<(), Failure> {
+    let setup = pack_with_history(1).await;
+    let pack_root = root(&setup.2, setup.3);
+    std::fs::rename(
+        pack_root.join("config"),
+        pack_root.join(".warden-case-1-0.config.warden-tmp"),
+    )
+    .unwrap();
+    let changed = without_network(&setup, |state, pack| async move {
+        watch::recover_folder_names(&state, pack).await
+    })
+    .await?;
+    assert!(changed);
+    assert_eq!(read(&setup.2, setup.3, CONFIG), SAVED);
+    Ok(())
+}
+
 /// Volta o pack a `target` depois de mudar [`CONFIG`].
 async fn restore(setup: Setup, target: RestoreTarget) -> Result<(), Failure> {
     std::fs::write(root(&setup.2, setup.3).join(CONFIG), CHANGED).unwrap();
@@ -484,6 +503,11 @@ mod tests {
     #[tokio::test]
     async fn recuperar_um_ponto_de_seguranca_nao_usa_a_rede() {
         super::recover_safety_point().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn devolver_o_nome_de_uma_pasta_nao_usa_a_rede() {
+        super::recover_folder_names().await.unwrap();
     }
 
     #[tokio::test]

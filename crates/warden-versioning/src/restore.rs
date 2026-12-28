@@ -42,6 +42,9 @@ use crate::repo::{Identity, PackRepo};
 use crate::safety::{SafetyPoint, SafetyReason};
 use crate::worktree::TreeFile;
 
+/// Começo do nome provisório de uma pasta cujo nome está trocando de caixa.
+const CASE_PREFIX: &str = ".warden-case-";
+
 /// Começo do nome da pasta de preparação, na raiz do pack; termina em [`TEMP_SUFFIX`].
 pub(crate) const STAGING_PREFIX: &str = ".warden-restore-";
 
@@ -120,6 +123,9 @@ impl PackRepo {
         when: Moment,
     ) -> Result<RestoreReport> {
         self.check_writable()?;
+        // Antes de olhar a pasta: a sobra de uma volta interrompida é ignorada pelo git, e o que
+        // está nela ficaria fora do ponto de segurança.
+        finish_interrupted_case_renames(&self.root);
         let (target_commit, reason) = match target {
             RestoreTarget::Version(version) => (
                 self.version_commit(version)?,
@@ -390,10 +396,12 @@ impl Transaction<'_> {
     /// ao lado: nem todo disco muda só a caixa numa renomeação.
     fn rename_folder(&mut self, path: &str, from: &Path, to: &Path) -> Result<()> {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = from.with_file_name(format!(
-            ".warden-case-{}-{counter}{TEMP_SUFFIX}",
-            std::process::id()
-        ));
+        // O nome provisório guarda o de antes, para ser devolvido se o Warden for encerrado aqui.
+        let original = from
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let temp = from.with_file_name(case_temp_name(counter, &original));
         for (source, target) in [(from, temp.as_path()), (temp.as_path(), to)] {
             fault::check("versioning.restore.case")
                 .map_err(|e| Error::io("renomear a pasta", source, e))?;
@@ -652,9 +660,91 @@ fn retry(action: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     warden_core::retry_on_sharing_error(action)
 }
 
+/// O nome provisório da pasta `original` durante uma troca de caixa.
+fn case_temp_name(counter: u64, original: &str) -> String {
+    format!(
+        "{CASE_PREFIX}{}-{counter}.{original}{TEMP_SUFFIX}",
+        std::process::id()
+    )
+}
+
+/// O nome que a pasta tinha, se `name` é o nome provisório de uma troca de caixa
+/// (`.warden-case-<processo>-<n>.<nome de antes>.warden-tmp`).
+#[must_use]
+pub fn name_before_case_rename(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(CASE_PREFIX)?.strip_suffix(TEMP_SUFFIX)?;
+    let (_, original) = rest.split_once('.')?;
+    (!original.is_empty()).then_some(original)
+}
+
+/// As pastas do pack que uma troca de caixa interrompida deixou com o nome provisório e cujo nome
+/// de antes está livre: `(provisória, de antes)`. Só olha.
+#[must_use]
+pub fn interrupted_case_renames(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Atalhos e junções não são pastas aqui: nada é seguido para fora do pack.
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || entry.file_name() == ".git" {
+                continue;
+            }
+            let name = entry.file_name();
+            match name.to_str().and_then(name_before_case_rename) {
+                Some(original) => {
+                    let original = folder.join(original);
+                    // Se alguém já criou outra pasta com o nome, não se junta nem se troca nada.
+                    if fs::symlink_metadata(&original).is_err() {
+                        found.push((entry.path(), original));
+                    }
+                }
+                None => folders.push(entry.path()),
+            }
+        }
+    }
+    found
+}
+
+/// Devolve o nome às pastas de [`interrupted_case_renames`]; `true` se alguma voltou. Quem chama
+/// segura a trava de escrita do pack: sem ela, a sobra pode ser uma troca ainda em curso.
+pub fn finish_interrupted_case_renames(root: &Path) -> bool {
+    let mut changed = false;
+    loop {
+        let mut renamed = false;
+        for (temp, original) in interrupted_case_renames(root) {
+            match rename(&temp, &original) {
+                Ok(()) => renamed = true,
+                Err(error) => tracing::warn!(
+                    erro = %error,
+                    "não deu para devolver o nome de uma pasta que ficou com o nome provisório"
+                ),
+            }
+        }
+        if !renamed {
+            return changed;
+        }
+        changed = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_nome_provisorio_de_uma_pasta_guarda_o_nome_de_antes() {
+        for original in ["config", "Meu.mod 1.20", "Ação"] {
+            let temp = case_temp_name(3, original);
+            assert!(temp.ends_with(TEMP_SUFFIX), "{temp}");
+            assert_eq!(name_before_case_rename(&temp), Some(original));
+        }
+        for other in ["config", ".warden-restore-1-0.warden-tmp"] {
+            assert_eq!(name_before_case_rename(other), None);
+        }
+    }
 
     #[test]
     fn so_erros_de_compartilhamento_do_windows_sao_arquivo_em_uso() {

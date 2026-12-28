@@ -2,12 +2,12 @@
 
 #![allow(clippy::needless_pass_by_value)] // argumentos pertencem ao contrato do Tauri
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::Event;
 use warden_core::PackId;
 use warden_project::watch::WatchConfig;
 
-use crate::commands::inventory::pack_root;
+use crate::commands::inventory::{notify_changed, pack_root};
 use crate::error::AppError;
 use crate::events::{PackArea, PackChanged};
 use crate::state::AppState;
@@ -23,6 +23,18 @@ pub(crate) fn pack_watch_start(
     pack_id: PackId,
 ) -> Result<(), AppError> {
     let root = pack_root(&state, pack_id)?;
+    // Só quando uma volta de versão interrompida deixou uma pasta com o nome provisório: aí o
+    // nome é devolvido numa tarefa à parte, com a trava de escrita.
+    if !warden_versioning::interrupted_case_renames(&root).is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            match recover_folder_names(&app.state::<AppState>(), pack_id).await {
+                Ok(true) => notify_changed(&app, pack_id, Vec::new()),
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "pasta com o nome provisório continua assim"),
+            }
+        });
+    }
     state.watchers.start(
         pack_id,
         &root,
@@ -30,6 +42,17 @@ pub(crate) fn pack_watch_start(
         WatchConfig::default(),
         Box::new(move |pack, areas| notify_external(&app, pack, areas)),
     )
+}
+
+/// Devolve o nome às pastas que uma troca de caixa interrompida deixou com o nome provisório;
+/// `true` se alguma voltou. Espera a trava de escrita: uma volta em curso passa por esse nome.
+pub(crate) async fn recover_folder_names(
+    state: &AppState,
+    pack_id: PackId,
+) -> Result<bool, AppError> {
+    let _lock = state.locks.write(pack_id).await;
+    let root = pack_root(state, pack_id)?;
+    Ok(warden_versioning::finish_interrupted_case_renames(&root))
 }
 
 /// Para de vigiar a pasta do pack (a tela do pack chama ao sair).

@@ -949,6 +949,22 @@ fn voltar_troca_a_caixa_do_nome_de_pastas() {
     assert_eq!(pack.hashes(), before.0);
 }
 
+/// pb-63: o Warden encerrado entre as duas renomeações deixa a pasta com o nome provisório, que o
+/// git ignora. Voltar de versão devolve o nome antes de tudo, com o que o `.gitignore` exclui
+/// dentro.
+#[test]
+fn voltar_devolve_o_nome_da_pasta_que_ficou_com_o_provisorio() {
+    let (pack, repo) = pack_with_renamed_folder();
+    // Como fica o disco se o Warden morre no meio da troca de `config` para `Config`.
+    let leftover = ".warden-case-999999-0.config.warden-tmp";
+    fs::rename(pack.path("config"), pack.path(leftover)).unwrap();
+
+    restore(&repo, "1.0.0", 3).unwrap();
+
+    assert_eq!(pack.dirs(), ["Config", "Config/mod"]);
+    assert_eq!(pack.read("Config/mod/notas.bak"), b"minhas notas");
+}
+
 /// pb-63: se algo falha no meio, os nomes das pastas voltam a ser os de antes.
 #[test]
 fn falha_na_troca_de_caixa_de_uma_pasta_desfaz_tudo() {
