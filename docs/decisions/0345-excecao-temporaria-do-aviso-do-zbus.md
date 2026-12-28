@@ -14,9 +14,9 @@ O Warden usa o `zbus` 5.19.0 por três caminhos, todos só no Linux:
 | `tauri-plugin-single-instance` | uma cópia do app aberta por vez |
 | `tauri-plugin-opener` | "mostrar na pasta" |
 
-Não há como atualizar hoje:
+Não havia como atualizar em 27/12/2026 (o que mudou no dia seguinte está em "Quando retirar"):
 
-- a correção só foi publicada no 6.9.0; não há 5.x corrigido;
+- a correção só tinha sido publicada no 6.9.0; não havia 5.x corrigido;
 - o `tauri-plugin-single-instance` e o `tauri-plugin-opener`, inclusive nas versões mais novas e nas prévias 3.0, exigem `zbus ^5.9`. Mesmo que o cofre fosse para o `zbus` 6, o 5 continuaria na árvore.
 
 ## Decisão
@@ -46,9 +46,14 @@ O que acontecer primeiro:
 
 **Confira a cada versão** (`docs/ORQUESTRADOR.md` §8, "Ordem para publicar uma versão").
 
-**Conferido em 28/12/2026, para a 1.1.5: a exceção fica, mas deve sair logo.** O `zbus` 5.19.1 saiu nesse dia, com a correção, e o pedido no `zbus` foi fechado. O aviso, porém, ainda só aceita `>= 6.9.0`: com o 5.19.1, o `cargo deny` continuaria reprovando sem a exceção. Quando o aviso aceitar o 5.19.1, rode `cargo update -p zbus` e retire a exceção do `deny.toml`. Atualizar antes disso já corrige o defeito, sem dispensar a exceção; ficou fora da 1.1.5, que não muda dependências. O #3716 e a PR continuam abertos.
+**Conferido em 28/12/2026, para a 1.1.5: a primeira condição foi cumprida, e a exceção fica só nesta versão.** O `zbus` 5.19.1 saiu nesse dia, com a correção, e o pedido no `zbus` foi fechado. Às 10h43 UTC, o aviso passou a aceitá-lo (`patched = ["^5.19.1", ">= 6.9.0"]`). A 1.1.5 sai mesmo assim com o 5.19.0:
 
-Antes disso, a exceção deixa de valer, e o aviso tem de ser resolvido, se o Warden passar a distribuir pacote para Linux ou a usar o barramento do sistema.
+- uma biblioteca publicada há horas não entra sem conferência (origem, diferença de código e CI);
+- o instalador do Windows, que é o que se publica, não contém o `zbus`.
+
+**Próximo passo, na versão seguinte:** conferir a 5.19.1, rodar `cargo update -p zbus --precise 5.19.1` (ou mais nova) e retirar a exceção do `deny.toml`. Não é preciso esperar os plugins do Tauri; o #3716 e a PR continuam abertos.
+
+Antes da retirada, a exceção deixa de valer, e o aviso tem de ser resolvido, se o Warden passar a distribuir pacote para Linux ou a usar o barramento do sistema.
 
 ## Alternativas consideradas
 

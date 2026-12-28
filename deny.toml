@@ -19,10 +19,10 @@ ignore = [
   # 2.0 e muda o comportamento com packs importados: pronta e testada na branch `feat/git2-0-22`,
   # entra na 1.2.
   { id = "RUSTSEC-2026-0706", reason = "DiffBinaryFile::data() não é usada; git2 0.22 (libgit2 2.0) na 1.2" },
-  # `zbus` antes do 6.9.0: uma mensagem do D-Bus com cabeçalho desconhecido corta a conexão. Só
+  # `zbus` antes do 5.19.1: uma mensagem do D-Bus com cabeçalho desconhecido corta a conexão. Só
   # existe na árvore do Linux (cofre e plugins do Tauri), que não é distribuído; o app do Windows
-  # não o tem. Sem atualização possível: os plugins do Tauri exigem o `zbus` 5. Motivo, risco e
-  # condição para retirar: ADR-0345.
+  # não o tem. O 5.19.1 saiu em 28/12/2026, no dia da versão 1.1.5, e não entrou sem conferência:
+  # atualize e retire esta exceção na versão seguinte. Motivo, risco e passos: ADR-0345.
   { id = "RUSTSEC-2026-0724", reason = "zbus só no Linux (não distribuído); plugins do Tauri presos ao 5 (ADR-0345)" },
 ]
 
