@@ -37,8 +37,8 @@ const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Quantas classes `*Config*`/`*Plugin*`/`*Compat*` têm os textos lidos por jar.
 const MAX_TEXT_CLASSES: usize = 60;
 /// Quanto o raio-x pode guardar de um jar (com os embutidos): as classes lidas com as alterações,
-/// os nomes das configs e dos plugins, os problemas, os nomes dos refmaps e os textos das classes
-/// de config.
+/// os nomes das configs e dos plugins, os problemas, os nomes dos refmaps, os textos das classes
+/// de config e as opções desligadas no descritor.
 const MAX_JAR_TEXT: usize = 64 * 1024 * 1024;
 /// Quanto do nome da config vai no aviso de que o jar já não pode guardar mais nada.
 const MAX_NAME_CHARS: usize = 200;
@@ -479,7 +479,11 @@ fn scan_one<R: Read + Seek>(
         DescriptorKind::NeoForgeModsToml,
     ] {
         if let Small::Bytes(bytes) = read_small(zip, kind.path()) {
-            disables.extend(declared_disables(&String::from_utf8_lossy(&bytes)));
+            for option in declared_disables(&String::from_utf8_lossy(&bytes)) {
+                if !disables.contains(&option) && text.keep(option.len()).is_ok() {
+                    disables.insert(option);
+                }
+            }
         }
     }
     scanned.disables = disables.into_iter().collect();

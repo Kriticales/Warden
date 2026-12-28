@@ -1182,6 +1182,47 @@ fn aviso_depois_do_teto_nao_guarda_o_nome_inteiro() {
     assert!(kept <= JAR_LIMIT, "{kept} bytes de problemas");
 }
 
+/// pb-70: as opções desligadas no descritor de cada jar embutido também contam no teto.
+#[test]
+fn opcoes_desligadas_contam_no_teto_do_jar() {
+    // Cada bloco vale para as três famílias: menos bytes para passar do teto.
+    let tail = "o".repeat(1_800);
+    let options = (0..600).fold(String::new(), |all, i| {
+        all + &format!(
+            "lithium:options canary:options radium:options {{mixin.{i:04}{tail}=false}} "
+        )
+    });
+    let names: Vec<String> = (0..25)
+        .map(|i| format!("META-INF/jars/n{i:02}.jar"))
+        .collect();
+    let mut outer = JarBuilder::new();
+    for (i, name) in names.iter().enumerate() {
+        let descriptor = format!(
+            r#"{{"schemaVersion": 1, "id": "n{i:02}", "version": "1", "custom": {{"a": "{options}"}}}}"#
+        );
+        let nested = JarBuilder::new()
+            .file("fabric.mod.json", descriptor)
+            .build();
+        outer = outer.file(name, nested);
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let jar = outer
+        .file(
+            "fabric.mod.json",
+            fabric_mod_json("a", "1", &[], &[], &names),
+        )
+        .build();
+    let scanned = scan(&jar, Loader::Fabric);
+    let kept: usize = scanned
+        .mods
+        .iter()
+        .flat_map(|module| &module.disables)
+        .map(String::len)
+        .sum();
+    assert!(kept > JAR_LIMIT / 2, "as primeiras são guardadas: {kept}");
+    assert!(kept <= JAR_LIMIT, "{kept} bytes de opções");
+}
+
 // --- descritores de método ---
 
 fn descriptor_with(parameters: usize) -> String {
