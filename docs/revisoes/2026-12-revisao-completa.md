@@ -1,10 +1,10 @@
 # Revisão completa de dezembro de 2026
 
-Registro para quem vai continuar o projeto, atualizado para a 1.1.5 em 28/12/2026. O que mais interessa está na §4 (o que ficou de fora), na §5 (sobras do que entrou) e na §6 (testes instáveis). **Os consertos que faltam estão descritos um por um em [`2026-12-pendentes/`](2026-12-pendentes/README.md).**
+Registro para quem vai continuar o projeto, atualizado para a 1.1.5 em 28/12/2026, com os itens 41 a 43 da §4.3 acrescentados na 1.1.6, em 02/01/2027. O que mais interessa está na §4 (o que ficou de fora), na §5 (sobras do que entrou) e na §6 (testes instáveis). **Os consertos que faltam estão descritos um por um em [`2026-12-pendentes/`](2026-12-pendentes/README.md).**
 
 Os registros de trabalho (achados completos, relatório de cada pacote, capturas) ficaram só na VPS do dono. Por isso cada item daqui traz o que é preciso para começar sem eles: o defeito, onde fica, o conserto pensado e as armadilhas. Os ids como `pb-24` são os dos achados da revisão.
 
-Os defeitos das §§4 e 5 foram conferidos **lendo** o código em `755e71b9`, o commit que fechou o conjunto da 1.1.4. Os itens 22 a 40 da §4.3, que vieram das revisões da 1.1.5, foram conferidos em `2ef87889` e em `cb0374f5`. Nada foi reproduzido rodando o app nesta conferência; onde alguém executou, o item diz. O que não se vê no código (limites aceitos, o que ninguém mediu) vem dos relatórios dos pacotes.
+Os defeitos das §§4 e 5 foram conferidos **lendo** o código em `755e71b9`, o commit que fechou o conjunto da 1.1.4. Os itens 22 a 40 da §4.3, que vieram das revisões da 1.1.5, foram conferidos em `2ef87889` e em `cb0374f5`; os itens 41 a 43, das revisões da 1.1.6, em `f9001ada`. Nada foi reproduzido rodando o app nesta conferência; onde alguém executou, o item diz. O que não se vê no código (limites aceitos, o que ninguém mediu) vem dos relatórios dos pacotes.
 
 Os arquivos de `2026-12-pendentes/` citam linhas deste registro como ele era na 1.1.3: `git show 5037aa18:docs/revisoes/2026-12-revisao-completa.md`.
 
@@ -175,7 +175,7 @@ Ninguém planejou estes consertos: não estão em `2026-12-pendentes/`. São lev
 **Testes e ferramentas**
 
 18. **`lock_rule_tests`, caso `script_ids`:** ainda procura as portas seguidas do jeito antigo (`hold_next_ports`, em `support.rs`) e pode falhar no Windows com "sem portas seguidas livres". Conserto: andar para a frente, como o `consecutive_listeners` de `crates/warden-scripts/src/web.rs`.
-19. **`geracao_que_falha_pausa_e_continuar_tenta_de_novo`** (§6): dar a cada servidor simulado uma faixa de portas só dele, em vez de "a seguinte à ocupada" (`free_port_from`).
+19. **`geracao_que_falha_pausa_e_continuar_tenta_de_novo`** (§6): dar a cada servidor simulado uma faixa de portas só dele, em vez de "a seguinte à ocupada" (`free_port_from`). **Falhou pela terceira vez em 02/01/2027**, no Windows, na primeira tentativa da CI da `chore/v12-zbus-sem-excecao` (execução 53258725610: 4.015 passaram e 1 falhou), de novo com `server.EXITED_BEFORE_READY code=1`; passou na repetição do job, sem mexer no teste.
 20. **`cargo xtask verify-installer`** (§6): ao desistir, dizer o que ficou na pasta instalada, se a chave de desinstalação existe e quais processos continuam vivos. Não aumente o prazo.
 21. **xtask e chaves:** `env_without_secrets` tira as variáveis pelo final do nome (`_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`), então uma chave nova com outro final chegaria ao `curl`; o `curl` do `e2e-driver` e o `tar` do JRE ainda herdam o ambiente; o `tar` do Windows só foi lido.
 
@@ -213,6 +213,16 @@ Ninguém planejou estes consertos: não estão em `2026-12-pendentes/`. São lev
 38. **`rede_packs_inteiros`** (`crates/warden-mixin/tests/rede_corpus.rs`; baixa 1,8 GB, à mão, com `WARDEN_RAIOX_PACKS=1`): **rode antes da próxima versão que mexer no raio-x.** Desde a 1.1.5 cada classe conta uma vez, e o total esperado pode precisar de acerto. Não foi rodado para a 1.1.5.
 39. **Exceção do `zbus`: retirada em 02/01/2027, para a 1.1.6**, com o `zbus` 5.19.3 (ADR-0345, "Retirada").
 40. **Seis nomes de jogador que parecem reais, em seis arquivos de teste públicos** (médio; espera o dono): em `crates/warden-diagnostics/tests/corpus/`, `codex-neoforge-1-21-3-client`, `codex-forge-1-7-10-crash-report` e `codex-forge-crash-report`; em `corpus-assinatura/`, `fabric-1.20.1-configsync-desconectar-a`, `fabric-1.20.1-configsync-desconectar-b` e `fabric-1.20.1-mixin-vcc`. Os `FIXTURES.md` dizem que os nomes foram trocados. Recomendação: trocar por inventados; no histórico do git eles continuam.
+
+**Vindos das revisões da 1.1.6** (02/01/2027)
+
+41. **Voltar para esta versão falha quando um arquivo do destino é hoje uma pasta com subpasta (executado pelo revisor das bibliotecas; antigo, igual na libgit2 1.9.7 e na 1.9.8).** Exemplo: a versão tem `config/troca`, e hoje existe `config/troca/x/y.txt`. Em `crates/warden-versioning/src/restore.rs` (linha 346), `Transaction::apply` usa `fs::remove_dir`, que só tira pasta vazia: os arquivos já saíram, mas a subpasta vazia continua lá, e a volta para com "falha ao remover a pasta". No caso conferido nada se perdeu: a pasta ficou igual à última versão salva. O teste `arquivo_no_lugar_de_uma_pasta_e_pasta_no_lugar_de_um_arquivo` (`tests/restauracao.rs`) cobre um nível só. Conserto: remover antes as subpastas vazias, de dentro para fora, cada uma como um `Applied::RemovedDir`, para desfazer devolver todas. Uma pasta que ainda tem arquivo (um ignorado, por exemplo) tem que continuar barrando a volta, como no teste `arquivo_no_lugar_de_uma_pasta_com_ignorados_do_destino_desfaz_tudo`.
+42. **A redação dos nomes tem teto: com nomes demais no mesmo texto, nenhum some (medido pelo autor da skin; o revisor não repetiu).** `literal_spans` (`crates/warden-diagnostics/src/redact.rs`, linha 945) põe a lista inteira numa expressão só. Acima do tamanho que a `regex` aceita, ela não compila, e o código só registra um aviso. Com nomes de 12 caracteres, funcionou com 10.000 e falhou com 20.000, nas listas de jogador, de usuário e de computador; o limite depende do formato dos nomes. Os UUIDs tinham o mesmo defeito, com um teto bem menor, e saíram disso na 1.1.6 (`uuid_spans`, ADR-0350). Conserto: procurar em lotes, conferindo que os trechos achados são os mesmos de uma expressão só. O texto é varrido uma vez por lote: meça o tempo.
+43. **Dois limites novos da libgit2 1.9.8, só com históricos mexidos fora do Warden (executados pelo revisor; aceitos).**
+    - **Dois itens com o mesmo nome na mesma pasta:** a versão em que isso aparece não abre mais. Se for o HEAD, não dá para ver as alterações, voltar nem salvar. Se for só uma versão antiga, ela não abre nem compara, e `kept_in_versions` (`crates/warden-versioning/src/versions.rs`) falha no pack inteiro. O `git fsck` já chama isso de erro (`duplicateEntries`). O revisor não achou como o Warden criaria um histórico assim.
+    - **Arquivo de mais de 2 GiB:** deixa de abrir depois de um `git gc` feito por fora na pasta do pack ("overly large object"). O Warden não compacta o histórico.
+
+    Nada é apagado nos dois casos. A recusa é a própria correção de segurança: não há o que consertar, salvo uma mensagem que explique melhor do que a de `GIT_FAILED`.
 
 **Recusado:** `core-secrets-discovery-3`, a raiz resolvida de novo a cada arquivo em `ensure_no_escape_through_links` (`crates/warden-core/src/path.rs`). É uma barreira de segurança e o ganho é incerto. Só reabra com medição no Windows.
 
@@ -319,7 +329,7 @@ Na 1.1.5, a CI completa do commit da versão (`8b268ab9`), no Linux e no Windows
 | `e2e/perf-profile.e2e.ts`, resumo do spark | O arquivo de `WARDEN_E2E_OPEN_URL` é lido vazio: o teste espera ele existir, não ter conteúdo | Pacote `e2e-endereco-aberto-lido-inteiro` |
 | `ImportPage.test.tsx`, "importa com nome, itens marcados…" | Confere um sinal passageiro (`isInvalidated`); falhou uma vez | Pacote `importar-tela` (`pb-135`) |
 | `crates/warden-launcher/tests/processor_do_motor.rs`, `processor_travado_e_encerrado_no_limite` | O Java falso tem 5 s para conectar | Risco lido no código. Pacote `launcher-teste-do-processor-lento` |
-| Windows: `bisect_session::tests::geracao_que_falha_pausa_e_continuar_tenta_de_novo` | Falhou duas vezes: em 27/12 (1 de 3.892) e em 28/12 (1 de 4.001, execução 52243593210). Nas duas, `bisect.TEST_WORLD_FAILED` com `server.EXITED_BEFORE_READY code=1`, e passou na repetição | Causa provável, só lida: outro teste pega a porta seguinte. §4.3, item 19 |
+| Windows: `bisect_session::tests::geracao_que_falha_pausa_e_continuar_tenta_de_novo` | Falhou três vezes: em 27/12 (1 de 3.892), em 28/12 (1 de 4.001, execução 52243593210) e em 02/01/2027 (1 de 4.016, execução 53258725610, 1ª tentativa). Nas três, `bisect.TEST_WORLD_FAILED` com `server.EXITED_BEFORE_READY code=1`, e passou na repetição | Causa provável, só lida: outro teste pega a porta seguinte. §4.3, item 19 |
 | `bisect_session::tests::fechar_o_app_com_o_servidor_da_rodada_aberto_pausa_sem_veredito` | O servidor simulado fechou antes de ficar pronto: uma vez no Windows da CI (52098415514, 1ª rodada) e na VPS | Parece a mesma causa da linha acima |
 | `warden-export`, `ca_t19_06_conformidade_…` (`tests/server_pack/conformidade.rs`) | "Porta já em uso": na VPS e uma vez na CI (52169225932) | `free_port` solta a porta antes de o servidor simulado usá-la (lido) |
 | Windows: a máquina do GitHub | Perdeu a comunicação e não deixou registro (52200704981, 28/12) | Repita só o job |

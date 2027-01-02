@@ -86,5 +86,5 @@ O app do Windows continua sem `zbus` (`cargo tree -i zbus --target x86_64-pc-win
 
 ## Consequências
 
-- O `cargo deny` volta a passar. (Registro de 27/12/2026. Em 02/01/2027 as duas linhas abaixo deixaram de valer, com a retirada.)
+- O `cargo deny` volta a passar. (Registro de 27/12/2026. Em 02/01/2027 a linha abaixo deixou de valer, com a retirada.)
 - A exceção vale para o aviso, não para um caminho: uma dependência nova que use o `zbus` não será apontada por ele. Quando a exceção não for mais necessária, o `cargo deny` avisa que o aviso ignorado não foi encontrado, sem reprovar.
