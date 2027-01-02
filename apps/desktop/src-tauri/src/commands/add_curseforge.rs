@@ -216,18 +216,23 @@ pub(crate) fn search_source(state: &AppState) -> ActiveSource {
 /// O cliente da CurseForge para quem só usa a fonte com chave que a API não recusou (plano,
 /// gravação e detalhes da pré-visualização).
 pub(crate) fn ready_client(state: &AppState) -> Option<CurseforgeClient> {
-    ready_client_with_key(state).map(|(client, _)| client)
+    ready_client_with_key(state)
+        .ok()
+        .flatten()
+        .map(|(client, _)| client)
 }
 
 /// [`ready_client`] e a chave que ele usa, para quem lembra uma recusa
-/// ([`CurseforgeSession::remember_rejected`]).
-pub(crate) fn ready_client_with_key(state: &AppState) -> Option<(CurseforgeClient, SecretString)> {
-    let key = stored_key(state).ok().flatten()?;
-    if state.curseforge.is_rejected(&key) {
-        return None;
-    }
-    let client = client(state, key.clone()).ok()?;
-    Some((client, key))
+/// ([`CurseforgeSession::remember_rejected`]). `None` é só sem chave ou com a chave recusada: o
+/// cofre que não pôde ser lido é erro, para quem guarda a resposta não o tomar por falta de chave.
+pub(crate) fn ready_client_with_key(
+    state: &AppState,
+) -> Result<Option<(CurseforgeClient, SecretString)>, AppError> {
+    let Some(key) = stored_key(state)?.filter(|key| !state.curseforge.is_rejected(key)) else {
+        return Ok(None);
+    };
+    let client = client(state, key.clone())?;
+    Ok(Some((client, key)))
 }
 
 /// A CurseForge no plano e na gravação: ligada só com chave que a API não recusou.

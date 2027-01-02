@@ -30,14 +30,18 @@ pub(crate) struct CurseforgeIcon {
 }
 
 /// As imagens dos projetos `project_ids`. Sem chave, ou com uma que a API recusou, nenhum pedido
-/// sai e a lista vem vazia. Projeto sem imagem (ou que não existe mais) fica de fora.
+/// sai e a lista vem vazia. Cofre que não abre e falha da API são erro: a interface tenta de novo.
+/// Projeto sem imagem (ou que não existe mais) fica de fora.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn curseforge_icons(
     state: State<'_, AppState>,
     project_ids: Vec<String>,
 ) -> Result<Vec<CurseforgeIcon>, AppError> {
-    icons_impl(&state, &project_ids).await
+    icons_impl(&state, &project_ids).await.inspect_err(|error| {
+        // A tela não mostra esta falha (SPEC T06); o registro é onde ela aparece.
+        tracing::warn!(code = %error.code, "imagens da CurseForge não vieram para a lista de Mods");
+    })
 }
 
 async fn icons_impl(
@@ -51,7 +55,7 @@ async fn icons_impl(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let Some((client, key)) = ready_client_with_key(state) else {
+    let Some((client, key)) = ready_client_with_key(state)? else {
         return Ok(Vec::new());
     };
     // Uma falha é erro, e não lista vazia: a interface guardaria a lista vazia como resposta.
@@ -286,5 +290,61 @@ mod tests {
         );
         assert!(icons_impl(&state, &wanted()).await.unwrap().is_empty());
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    /// Não conseguir ler o cofre não é "sem chave": a lista vazia valeria como resposta.
+    #[tokio::test]
+    async fn cofre_que_nao_abre_e_erro_e_a_proxima_tenta_de_novo() {
+        let (dir, state, server) = simulated(found(), false).await;
+        // No lugar do arquivo da chave, uma pasta: a leitura falha.
+        let account = warden_secrets::SecretKind::Curseforge.account();
+        let entry = dir.path().join("cofre-de-teste").join(account);
+        std::fs::create_dir_all(&entry).unwrap();
+        assert!(icons_impl(&state, &wanted()).await.is_err());
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        std::fs::remove_dir(&entry).unwrap();
+        let key = SecretString::from(KEY.to_owned());
+        let kind = warden_secrets::SecretKind::Curseforge;
+        state.secrets.set(kind, &key).unwrap();
+        assert_eq!(icons_impl(&state, &wanted()).await.unwrap().len(), 2);
+    }
+
+    /// A lista de um pack de verdade (250 mods) na API e nos servidores de imagem reais: cada
+    /// projeto com logo ganha a imagem, e o `warden-img://` a entrega.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "rede"]
+    async fn rede_t06_imagens_de_um_pack_grande() {
+        let dir = tempfile::tempdir().unwrap();
+        // O cofre de teste fica vazio: a chave vem do ambiente (recuo de debug), sem ir ao disco.
+        let state = crate::state::tests::test_state(dir.path());
+        let (client, _) = ready_client_with_key(&state)
+            .unwrap()
+            .expect("CURSEFORGE_API_KEY ausente: rode pelo `cargo xtask test-network`");
+        // O JEI primeiro, e os mais populares por cima dele.
+        let mut ids = vec!["238222".to_owned()];
+        for page in 0..5 {
+            let mut query = warden_curseforge::SearchQuery::new("")
+                .class(warden_curseforge::ProjectClass::Mod);
+            query.index = page * 50;
+            query.page_size = 50;
+            let found = client.search(&query, None).await.unwrap();
+            ids.extend(found.mods.iter().map(|project| project.id.to_string()));
+        }
+        state.curseforge.key_changed();
+        let icons = icons_impl(&state, &ids).await.unwrap();
+        assert!(icons.iter().any(|icon| icon.project_id == "238222"));
+        // Todas de uma vez, mais do que a lista pede ao rolar.
+        let mut answers = tokio::task::JoinSet::new();
+        for icon in icons.clone() {
+            answers.spawn(async move {
+                let status = crate::img_protocol::tests::status_for(&icon.icon_url).await;
+                (icon.project_id, status)
+            });
+        }
+        let mut failures = answers.join_all().await;
+        failures.retain(|(_, status)| *status != 200);
+        assert!(icons.len() > ids.len() * 9 / 10, "{}", icons.len());
+        assert!(failures.is_empty(), "{failures:?}");
     }
 }

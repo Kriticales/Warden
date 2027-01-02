@@ -76,8 +76,14 @@ pub(crate) fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// O código da resposta a um endereço `warden-img://`.
+    pub(crate) async fn status_for(url: &str) -> u16 {
+        let request = Request::builder().uri(url).body(Vec::new()).unwrap();
+        respond(request).await.status().as_u16()
+    }
 
     #[test]
     fn cada_recusa_tem_o_seu_codigo() {
