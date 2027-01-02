@@ -125,7 +125,7 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 
   Os únicos comentários do dono, todos resolvidos, estão salvos em `mudanca-superset/pacote/paginas/`.
 
-## 8. Onde paramos (28/12/2026)
+## 8. Onde paramos (02/01/2027)
 
 **Publicado**, na página Releases do GitHub:
 
@@ -134,12 +134,17 @@ O dono trocou o Superset (no WSL) pelo **Orca, no Windows**. Os agentes usam o C
 - **1.1.3** (26/12/2026, o commit `chore: versão 1.1.3`): conserto, com mais 73 pacotes da revisão, entre eles os 8 pedidos que o dono fez usando a 1.1.2 (`docs/versoes/1.1.3.md`).
 - **1.1.4** (27/12/2026, o commit `chore: versão 1.1.4`, na `main`, com a tag `v1.1.4`): conserto, com mais 32 pacotes da revisão, entre eles os 14 de gravidade alta que se conheciam, um deles só em parte (`docs/versoes/1.1.4.md`).
 - **1.1.5** (28/12/2026, com a tag `v1.1.5` no `38d98cfc`, de documentação, cinco commits acima do `chore: versão 1.1.5`, `8b268ab9`; o código é o mesmo): conserto, com 22 consertos: 21 pacotes dos 74 que faltavam (um deles, `historico-tela`, menos o `pb-66`) e a conferência das notas de publicação (`docs/versoes/1.1.5.md`). Nada da 1.2. A tag ficou na documentação porque a Release exige a CI do push e os Testes longos no mesmo commit, e os dois rodaram na ponta do push.
+- **1.1.6** (02/01/2027, com a tag `v1.1.6` no commit `chore: versão 1.1.6`, `f73c3b1f`): conserto, com as duas coisas que o dono pediu nesse dia, a skin padrão do Steve e as miniaturas da CurseForge na lista de Mods (`docs/versoes/1.1.6.md`). Nada da 1.2 nem dos 54 pacotes. O que entrou:
+  - a skin do Steve no jogo que o Warden abre, em mundo de um jogador (ADR-0350);
+  - três consertos nas imagens da CurseForge, e o motivo da falha passa a ir para o registro do app. **A causa da queixa dele não foi encontrada:** veja "Pendente com o dono", item 7;
+  - a busca dos UUIDs na redação, agora sem teto;
+  - a libgit2 1.9.8 e o `zbus` 5.19.3, com a exceção da ADR-0345 retirada.
 
 **A revisão completa de dezembro** (pedida em 24/12/2026) terminou com a 1.1.4. Ela leu o código inteiro e, até a 1.1.3, consertou os 2 defeitos críticos e os 34 altos da primeira leitura. Depois da 1.1.3, o levantamento do que tinha ficado anotado deu 93 pacotes novos, os oito pedidos que deixam a conferência do GitHub mais rápida entraram na `main` e 32 pacotes foram consertados. Ao todo, até a 1.1.4, entraram 215 dos 289 pacotes; com a 1.1.5, são 235 inteiros e um em parte. O registro está em `docs/revisoes/2026-12-revisao-completa.md`: **leia-o antes de planejar a 1.2**, sobretudo a §4 (o que ficou de fora), a §5 (sobras) e a §6 (testes instáveis).
 
-**Consertos que faltam:** 54 pacotes, com 170 achados, nenhum de gravidade alta (18 pacotes médios e 36 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). Eles também esperam o dono pedir, como a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro.
+**Consertos que faltam:** 54 pacotes, com 170 achados, nenhum de gravidade alta (18 pacotes médios e 36 leves), um por arquivo em `docs/revisoes/2026-12-pendentes/` (comece pelo `README.md` da pasta). Eles também esperam o dono pedir, como a 1.2. Os defeitos que ainda não têm pacote estão na §4.3 do registro: a 1.1.6 acrescentou três (itens 41 a 43), e o teste instável do item 19 falhou pela terceira vez.
 
-**Onde a 1.2 parou: está pausada. Não retome nem despache nada dela, nem dos 54 pacotes, sem o dono pedir.** Em 27/12/2026 ele pediu a 1.2 (M6) e os consertos. No mesmo dia cancelou o Codex (só Claude), adiou a 1.2, voltou atrás e, por fim, mandou terminar o que estava sendo feito, publicar e pausar. O que saiu foi a 1.1.5, com 22 consertos.
+**Onde a 1.2 parou: está pausada. Não retome nem despache nada dela, nem dos 54 pacotes, sem o dono pedir.** Em 27/12/2026 ele pediu a 1.2 (M6) e os consertos. No mesmo dia cancelou o Codex (só Claude), adiou a 1.2, voltou atrás e, por fim, mandou terminar o que estava sendo feito, publicar e pausar. O que saiu foi a 1.1.5, com 22 consertos. A 1.1.6, pedida em 02/01/2027, não mudou isso: a pausa continua.
 
 As partes começadas estão em branches no GitHub, fora da `main`, cada uma com revisão independente. **Nenhuma rodou a CI do Windows, e todas precisam trazer a `main` antes de entrar.**
 
@@ -154,6 +159,7 @@ As partes começadas estão em branches no GitHub, fora da `main`, cada uma com 
 
 - **Não começadas:** W-02, W-03, W-05, W-07, W-11 e W-12. Dependem de telas que o dono vai prototipar (lista em `~/warden-logs/v12/relatorios/telas-que-faltam.md`) e de decisões dele sobre segurança.
 - **O resto está na VPS, fora do repositório,** em `~/warden-logs/v12/`: `despachos.md` é o quadro com tudo, e ao lado ficam `relatorios/`, `revisoes/`, `prompts/`, `ferramentas/` e `versao-115/`.
+- **Os registros da 1.1.6** também estão só na VPS, em `~/warden-logs/v116/`: `despachos.md` é o quadro, e ao lado ficam `prompts/`, `relatorios/`, `revisoes/` e `notas-limites.md` (o que é fato e o que não se pode prometer).
 - **Limite da VPS:** os agentes do T3 Code dividem um teto de memória de cerca de 6 GB. No máximo uns 4 compilando ao mesmo tempo, e uma compilação do app por vez.
 - **Branches antigas no PC do dono:** há trabalho de antes da revisão, não compilado nem revisado, em branches locais com os mesmos nomes da W-01, da W-04 e da W-06. Não as use: em 27/12 ele mandou recomeçar da `main`, e valem as do GitHub.
 
@@ -167,10 +173,12 @@ Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não
 
 - **`rede_packs_inteiros`**, se a versão mexeu no raio-x (§4.3 do registro da revisão, item 38).
 
-O que se aprendeu da 1.1.2 à 1.1.4:
+O que se aprendeu da 1.1.2 à 1.1.6:
 
 - **Notas:** o `release.yml` lê as notas da ponta da `main` e a versão, a CI e o instalador do `ref`. Dá para acertar frases com um commit só de documentação por cima do commit da versão, sem refazer a CI dele.
 - **Confira as notas duas vezes contra o código, com agentes diferentes.** Na 1.1.2, a segunda conferência derrubou 11 frases que a primeira deixou passar, 4 delas capazes de enganar quem usa.
+- **Nada de `[preencher` nas notas quando o número da versão muda.** O teste `notas_da_versao_atual_do_app_estao_prontas` reprova a CI do commit da versão (aconteceu na 1.1.6). Os números de testes ficam num comentário HTML até a CI da `main` e entram num commit de documentação, antes da Release. O `xtask` não avisa se ficarem sem preencher: confira à mão.
+- **Rode o `cargo deny` antes de começar uma versão** (`cargo deny --locked check --hide-inclusion-graph`). Um aviso de segurança novo numa biblioteca reprova a `main` de um dia para o outro, sem ninguém mexer no código. Na 1.1.6 foi o RUSTSEC-2026-0731, da `libgit2-sys`, e sem o conserto não havia versão.
 - **Sem pedido de mudança (PR):** desde 26/12/2026, por ordem do dono, trabalho pronto e conferido vai direto à `main`. Continua obrigatório: CI completa verde no commit exato, zero chaves reais no diff e só avanço direto, nunca à força.
 - **Tempos:** numa branch, perto de 15 minutos com o cache quente. O job do Windows, de 31 a 40 minutos com o cache da `main` e 54 sem cache; uma repetição na `main` levou 66 (medidas de 26 e 27/12). Os Testes longos completos, perto de 55 (na 1.1.2); a Release, 2. Os da 1.1.4 se veem no GitHub.
 - **Testes longos** usam as chaves reais do dono guardadas no GitHub (ADR-0075): uma vez por versão, e conte a ele.
@@ -198,8 +206,16 @@ O que se aprendeu da 1.1.2 à 1.1.4:
    - desenho novo para Problemas e Histórico: não;
    - nome da tela que a entrada **Loja de mods** abre: continua "Adicionar ao pack";
    - o que o **Ignorar** do cartão Saúde cobre: avisos e "sem versão nova"; não cobre erros nem o resultado de testes e travamentos.
-5. **Telas no Windows:** ninguém as conferiu uma por uma, nem usou o app com o jogo de verdade para conferir a 1.1.4 nem a 1.1.5. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
+5. **Telas no Windows:** ninguém as conferiu uma por uma, nem usou o app com o jogo de verdade para conferir a 1.1.4, a 1.1.5 nem a 1.1.6. O que há são as capturas que ele mandou (1920×1080), testes automáticos e capturas no Linux (1366×860).
 6. **Branches temporárias no GitHub:** `ci/medida-*`, `ci/rev12-tronco-windows-*`, `ci/rev12-win-*` e as `fix/rev12-p-*`. Ele autorizou apagar só as temporárias já juntadas, o que o orquestrador da revisão faz depois de publicar a 1.1.4. As demais precisam do sim dele. Veja o que sobrou com `git ls-remote --heads origin`.
+7. **As imagens da CurseForge na lista de Mods** (queixa de 02/01/2027, causa não encontrada). Nos testes no Linux, com chave aceita, elas aparecem. Três perguntas sem resposta:
+   - qual é o número da versão no canto inferior direito da janela (essas imagens só existem da 1.1.5 em diante);
+   - se há uma chave da CurseForge salva em **Configurações**, **Chaves e contas**, e se o **Testar** passa;
+   - se as imagens aparecem em **Adicionar ao pack**.
+
+   O registro ajuda: **Configurações**, **Privacidade e registros**, **Abrir pasta de registros** (`%LOCALAPPDATA%\dev.kriticales.warden\logs`), no arquivo mais recente, as linhas com `da CurseForge não`. Peça só essas linhas: o resto pode ter o nome do usuário do Windows dele. O passo a passo está nas notas da 1.1.6.
+
+**Já respondido, não pergunte de novo:** a skin. Palavras dele, em 02/01/2027: "Steve como skin padrão apenas para os testes". Vale no jogo que o **Testar** abre. O servidor local ficou como está, sem trocar o nome padrão (`Jogador`): lá a skin segue o nome, e da 1.19.3 em diante é a Zuri.
 
 **Histórico de tarefas:**
 
