@@ -8,7 +8,7 @@
 //! |---|---|
 //! | Nome de usuário do sistema em caminhos (`C:\Users\<x>\`, `/home/<x>/`, `/Users/<x>/`, `\\?\`, barras duplas de JSON, `%5C` de URL), a variável `USERNAME`/`USER` em qualquer lugar e o SID do Windows | `<usuário>` |
 //! | Nome do jogador (do perfil e do próprio log: `Setting user:`, `--username`, `logged in with entity id`…) | `<jogador>` |
-//! | UUID do jogador (informado, `--uuid`, `UUID of player`, e o UUID offline calculado do nome) | `<uuid>` |
+//! | UUID do jogador (informado, `--uuid`, `UUID of player`, e os UUIDs do jogo offline calculados do nome) | `<uuid>` |
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
 //! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`); depois do nome do loader e um espaço, só a versão conhecida quando quem redige a informa ([`Redactor::with_known_versions`]) | `<ip>` |
 //! | E-mails | `<email>` |
@@ -31,7 +31,7 @@
 //! textos fixos), usadas pela redação de logs de jogadores (nome da pasta da instância etc.).
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
 #[cfg(test)]
@@ -298,7 +298,7 @@ impl RedactionProfile {
         self
     }
 
-    /// Acrescenta o nome de um jogador (o UUID offline dele também é redigido).
+    /// Acrescenta o nome de um jogador (os UUIDs dele no jogo offline também são redigidos).
     #[must_use]
     pub fn with_player(mut self, name: &str) -> Self {
         push_name(&mut self.players, name);
@@ -485,6 +485,9 @@ static PLAYER_SIGNALS: LazyLock<Regex> = LazyLock::new(|| {
         r")",
     ))
 });
+
+/// Onde cabe um UUID: 32 ou mais caracteres seguidos dos que ele usa.
+static UUID_CHARS: LazyLock<Regex> = LazyLock::new(|| fixed_regex(r"[0-9A-Fa-f-]{32,}"));
 
 static UUID_SIGNALS: LazyLock<Regex> = LazyLock::new(|| {
     fixed_regex(concat!(
@@ -828,17 +831,62 @@ fn dashed_uuid(compact: &str) -> String {
 /// (`UUID.nameUUIDFromBytes`).
 #[must_use]
 pub fn offline_uuid(player: &str) -> String {
+    let compact =
+        offline_uuid_bytes(player)
+            .iter()
+            .fold(String::with_capacity(32), |mut text, byte| {
+                // Escrever numa `String` não falha.
+                let _ = write!(text, "{byte:02x}");
+                text
+            });
+    dashed_uuid(&compact)
+}
+
+/// Os UUIDs com que o jogador do Warden aparece nos textos: o do próprio jogo (também o que um
+/// servidor offline dá ao nome) e os que o launcher entrega para a skin ser o Steve clássico
+/// (ADR-0350). A `warden-launcher` é a dona da regra; o teste
+/// `uuids_do_launcher_sao_redigidos` confere que as duas dizem o mesmo.
+fn launcher_uuids(player: &str) -> [u128; 3] {
+    let bytes = offline_uuid_bytes(player);
+    let natural = u128::from_be_bytes(bytes);
+    let (words, _) = bytes.as_chunks::<4>();
+    let hash = words
+        .iter()
+        .fold(0, |hash, word| hash ^ i32::from_be_bytes(*word));
+    let with_hash = |wanted: i32| natural ^ u128::from((hash ^ wanted).cast_unsigned());
+    let step = 15 - hash.rem_euclid(18);
+    let eighteen = hash
+        .checked_add(step)
+        .unwrap_or_else(|| hash.wrapping_add(step - 18 * step.signum()));
+    [natural, with_hash(hash & !1), with_hash(eighteen)]
+}
+
+fn offline_uuid_bytes(player: &str) -> [u8; 16] {
     let mut digest: [u8; 16] = Md5::digest(format!("OfflinePlayer:{player}").as_bytes()).into();
     digest[6] = (digest[6] & 0x0f) | 0x30;
     digest[8] = (digest[8] & 0x3f) | 0x80;
-    let compact = digest
-        .iter()
-        .fold(String::with_capacity(32), |mut text, byte| {
-            // Escrever numa `String` não falha.
-            let _ = write!(text, "{byte:02x}");
-            text
-        });
-    dashed_uuid(&compact)
+    digest
+}
+
+/// O UUID escrito em todo o `text`: 32 dígitos hexadecimais, seguidos ou com os quatro hífens no
+/// lugar.
+fn parse_uuid(text: &[u8]) -> Option<u128> {
+    let dashed = match text.len() {
+        32 => false,
+        36 => true,
+        _ => return None,
+    };
+    let mut value = 0;
+    for (index, &byte) in text.iter().enumerate() {
+        if dashed && matches!(index, 8 | 13 | 18 | 23) {
+            if byte != b'-' {
+                return None;
+            }
+        } else {
+            value = value << 4 | u128::from(char::from(byte).to_digit(16)?);
+        }
+    }
+    Some(value)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -957,6 +1005,41 @@ fn literal_spans(
             if position >= text.len() {
                 break;
             }
+        }
+    }
+}
+
+/// Procura os UUIDs conhecidos, com ou sem hífens, em maiúsculas ou minúsculas, também colados em
+/// outro texto. `known` só é calculado se houver onde procurar.
+///
+/// Consulta um conjunto em vez de montar uma expressão com todos, como [`literal_spans`]: um log
+/// de servidor traz centenas de jogadores, a expressão passava do tamanho que a `regex` aceita e
+/// nenhum UUID sumia (ADR-0350).
+fn uuid_spans(text: &str, known: impl FnOnce() -> HashSet<u128>, out: &mut Vec<Span>) {
+    let mut runs = UUID_CHARS.find_iter(text).peekable();
+    if runs.peek().is_none() {
+        return;
+    }
+    let known = known();
+    for run in runs {
+        let bytes = run.as_str().as_bytes();
+        let mut position = 0;
+        while position + 32 <= bytes.len() {
+            let length = [36, 32].into_iter().find(|length| {
+                bytes
+                    .get(position..position + length)
+                    .and_then(parse_uuid)
+                    .is_some_and(|uuid| known.contains(&uuid))
+            });
+            if let Some(length) = length {
+                let start = run.start() + position;
+                out.push(Span {
+                    start,
+                    end: start + length,
+                    placeholder: Placeholder::Uuid,
+                });
+            }
+            position += length.unwrap_or(1);
         }
     }
 }
@@ -1646,7 +1729,7 @@ impl Redactor {
             &mut spans,
         );
 
-        // Jogador e UUID (o UUID offline sai do nome).
+        // Jogador e UUID (os UUIDs do jogo offline saem do nome).
         let players: Vec<String> = profile
             .players
             .iter()
@@ -1659,24 +1742,19 @@ impl Redactor {
             &Placeholder::Player,
             &mut spans,
         );
-        let mut uuids: Vec<String> = profile.player_uuids.clone();
-        uuids.extend(
-            profile
-                .players
-                .iter()
-                .filter_map(|player| compact_uuid(&offline_uuid(player))),
-        );
-        let uuid_forms: Vec<String> = uuids
-            .iter()
-            .flat_map(|compact| [compact.clone(), dashed_uuid(compact)])
-            .collect();
-        literal_spans(
-            &self.finders,
-            text,
-            &uuid_forms,
-            &Placeholder::Uuid,
-            &mut spans,
-        );
+        let known_uuids = || {
+            let declared = profile.player_uuids.iter();
+            declared
+                .filter_map(|uuid| parse_uuid(uuid.as_bytes()))
+                .chain(
+                    profile
+                        .players
+                        .iter()
+                        .flat_map(|player| launcher_uuids(player)),
+                )
+                .collect()
+        };
+        uuid_spans(text, known_uuids, &mut spans);
 
         // Computador.
         let computers: Vec<String> = profile
@@ -2024,6 +2102,46 @@ mod tests {
             offline_uuid("Notch"),
             "b50ad385-829d-3141-a216-7e7d7539ba7f"
         );
+    }
+
+    /// Um log de servidor com três mil jogadores: a busca por uma expressão só deixava de compilar
+    /// e nenhum UUID sumia (revisão da ADR-0350).
+    #[test]
+    fn uuids_somem_com_milhares_de_jogadores() {
+        let real = |id: u32| format!("{id:08x}-1234-4abc-8def-{:012x}", u64::from(id) * 7919);
+        let mut log = String::new();
+        for id in 0..3000_u32 {
+            let (name, uuid) = (format!("Jog{id}dor"), real(id));
+            writeln!(log, "UUID of player {name} is {uuid}").unwrap();
+            writeln!(log, "a/{}.dat", uuid.replace('-', "").to_uppercase()).unwrap();
+            for uuid in launcher_uuids(&name) {
+                writeln!(log, "b/{}.dat", dashed_uuid(&format!("{uuid:032x}"))).unwrap();
+            }
+        }
+        let output = clean(&log, &RedactionProfile::new());
+        assert_eq!(output.matches("<uuid>").count(), 5 * 3000);
+        let shaped = UUID_CHARS.find(&output).map(|found| found.as_str());
+        assert_eq!(shaped, None, "sobrou um UUID");
+    }
+
+    #[test]
+    fn uuid_colado_em_outro_texto() {
+        let uuid = offline_uuid("WardenTest");
+        let compact = uuid.replace('-', "");
+        let profile = profile().with_player("WardenTest");
+        for (text, expected) in [
+            (format!("ab{compact}cd"), "ab<uuid>cd"),
+            (format!("--{uuid}--"), "--<uuid>--"),
+            (format!("{uuid}{compact}"), "<uuid><uuid>"),
+            (format!("é{uuid}é"), "é<uuid>é"),
+        ] {
+            assert_eq!(clean(&text, &profile), expected);
+        }
+        // Outro UUID e um com os hífens fora do lugar não são o do jogador.
+        let moved = format!("{}-{}", &compact[..16], &compact[16..]);
+        for text in ["6c5aa2b1-c084-39d7-99a8-edc5b372e5f0", &moved] {
+            assert_eq!(clean(text, &profile), text);
+        }
     }
 
     #[test]
@@ -2375,7 +2493,7 @@ mod tests {
         let line = "maria e Steve_BR no PC-DA-SALA";
         let expected = redactor.redact(line);
         let first = compilations();
-        assert_eq!(first, 4, "usuário, jogador, UUID e computador");
+        assert_eq!(first, 3, "usuário, jogador e computador");
         for _ in 0..1000 {
             assert_eq!(redactor.redact(line), expected);
         }

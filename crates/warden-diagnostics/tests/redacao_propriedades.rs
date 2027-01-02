@@ -13,6 +13,7 @@ use proptest::prelude::*;
 use secrecy::SecretString;
 use warden_diagnostics::redact::offline_uuid;
 use warden_diagnostics::{AnalysisContext, Evidence, RedactionProfile, Redactor, analyze_text};
+use warden_launcher::OfflineProfile;
 
 /// Nome com letras acentuadas, 4 a 12 caracteres, que não aparece nos marcadores.
 fn name() -> impl Strategy<Value = String> {
@@ -107,6 +108,22 @@ proptest! {
         prop_assert!(!lower.contains(&uuid), "uuid sobrou em {output:?}");
         prop_assert!(!output.contains(&format!(" {ip} ")), "ip sobrou em {output:?}");
         prop_assert!(!output.contains(&email), "e-mail sobrou em {output:?}");
+    }
+
+    /// O UUID que o launcher entrega em cada faixa do jogo (ADR-0350) some só com o nome, também
+    /// onde o texto não diz de quem ele é (`world/playerdata/<uuid>.dat`).
+    #[test]
+    fn uuids_do_launcher_sao_redigidos(player in "[A-Za-z0-9_]{3,16}") {
+        let redactor = Redactor::new(RedactionProfile::new().with_player(&player));
+        let profile = OfflineProfile::from_name(&player).unwrap();
+        // 1.7.10, 1.19.2 e 26.4.1: uma versão de cada regra de skin.
+        for release in ["2014-05-14T17:29:23", "2022-08-05T11:57:05", "2026-12-17T14:36:40"] {
+            let uuid = profile.uuid(release);
+            for shown in [uuid.hyphenated(), uuid.simple()] {
+                let output = redactor.redact(&format!("playerdata/{shown}.dat")).text;
+                prop_assert!(!output.contains(&shown), "uuid sobrou em {output:?}");
+            }
+        }
     }
 
     #[test]

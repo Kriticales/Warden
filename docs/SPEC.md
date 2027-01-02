@@ -684,7 +684,7 @@ Busca por nome de arquivo e por conteúdo, na mesma caixa. Arquivos binários (e
 2. **Preparar o Minecraft:** baixa a versão do jogo, instala o loader e escolhe/baixa o Java (o mais novo que funciona, T11; ARCHITECTURE §7). Mostra progresso (arquivos e megabytes). Na primeira vez pode levar alguns minutos; o texto avisa isso.
 3. **Copiar o pack para o teste** (sincronização): copia/baixa para a instância só o que mudou; remove o que saiu do pack; nunca toca em `saves/`, `screenshots/` e afins. Mods da CurseForge com download bloqueado abrem T20.
 4. **Verificação final:** passagem completa do diagnóstico, que lê os próprios arquivos `.jar` (dependências, duplicatas por ID, versão do Java exigida). Erros abrem o mesmo diálogo do passo 1. (1.2) Inclui a checagem de segurança dos jars novos ou alterados (T28) e a leitura dos itens repetidos (T32); um erro de segurança abre o diálogo **sem** "Testar mesmo assim".
-5. **Abrir o jogo** com o perfil offline (nome configurado).
+5. **Abrir o jogo** com o perfil offline (nome configurado). Num mundo de um jogador, o personagem usa a skin padrão do Steve, de braço largo, em toda versão do Minecraft (ADR-0350); num servidor, a skin padrão sai do nome, escolhida pelo próprio jogo.
 6. **Jogo em execução:** console ao vivo; botões **Parar jogo** (confirmação: "O progresso não salvo do mundo pode ser perdido."), **Abrir pasta da instância**, **Editar configs do teste** (abre T12 na origem Instância) e, quando o pack tem KubeJS ou CraftTweaker, **Recarregar scripts** (T26). Acima do console, a **faixa de desempenho** (ver abaixo).
 7. **Jogo fechou:** a mesma tela mostra o resultado, com duração ("Fechado normalmente", "Travou" ou "Encerrado por você"), "Abriu em 1 min 42 s" (com a diferença para o último teste de outra versão do pack, quando houver), **Ver console** e **Testar de novo**, e logo abaixo:
    - **O que mudou durante o teste** (T15), quando houver mudanças;
@@ -1505,7 +1505,7 @@ Revisado na tarefa D5: as seis funções do Warden 1.2 "Profissional" (T28 a T33
 Revisado na tarefa D4 (decisão D15): saíram desta lista o teste com servidor dedicado (agora T27, P1), "entrar direto no mundo" (Quick Play, agora nos perfis do teste, T11), importar `.mrpack` e zip da CurseForge (agora T24, P1) e os kits de performance (agora P1, T03 e T08).
 
 - Quilt; Legacy Fabric para 1.7.10/1.12.2 (pode vir depois); versões anteriores a 1.7.10 além do "melhor esforço"; snapshots do Minecraft.
-- Login Microsoft/Mojang, contas, skins, multiplayer online.
+- Login Microsoft/Mojang, contas, skins personalizadas (o jogo offline usa a skin padrão do Steve, ADR-0350), multiplayer online.
 - Teste com um mundo antigo trazido de fora (P2).
 - Publicar direto no Modrinth/CurseForge (upload pela API).
 - Várias variantes do mesmo pack (versões do Minecraft diferentes no mesmo projeto) e assistente de migração de versão do Minecraft (P2).

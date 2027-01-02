@@ -149,11 +149,13 @@ fn regras_por_faixa_nos_planos_reais() {
                 .map(|i| args[i + 1].clone())
         };
         assert_eq!(after("--username").as_deref(), Some("WardenTest"), "{name}");
-        assert_eq!(
-            after("--uuid").as_deref(),
-            Some("6c5aa2b1c08439d799a8edc5b372e5f9"),
-            "{name}"
-        );
+        // O do próprio jogo até a 1.19.2; depois, o que dá o Steve clássico (ADR-0350).
+        let uuid = if game.release_time.as_str() < "2022-11-09T14:30:16" {
+            "6c5aa2b1c08439d799a8edc5b372e5f9"
+        } else {
+            "6c5aa2b1c08439d799a8edc5b372e5c2"
+        };
+        assert_eq!(after("--uuid").as_deref(), Some(uuid), "{name}");
         assert_eq!(after("--accessToken").as_deref(), Some("0"), "{name}");
         assert_eq!(
             after("--gameDir").as_deref(),

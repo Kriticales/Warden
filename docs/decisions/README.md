@@ -106,6 +106,7 @@ Formato e regras em [ADR-0001](0001-registro-de-decisoes.md). "Decisão do dono"
 | [0335](0335-mundos-e-dados-do-jogo-fora-da-versao.md) | Mundos e outros dados do jogo (`saves/`, `screenshots/`, `logs/`, `crash-reports/`) só entram no pack quando ele já os distribui ou o `.gitignore` os libera | técnica |
 | [0345](0345-excecao-temporaria-do-aviso-do-zbus.md) | Exceção temporária do `cargo deny` para o aviso do `zbus` (só no Linux, que não é distribuído; retirada na 1.1.6) | técnica |
 | [0348](0348-conferencia-das-notas-para-os-jogadores.md) | As "Notas para os jogadores" passam pela conferência de chaves antes de qualquer envio, também sem a marcação do Markdown; um `_` colado antes não esconde chave | técnica |
+| [0350](0350-skin-do-steve-no-jogo-offline.md) | O jogador offline aparece com a skin do Steve clássico: o UUID entregue ao jogo depende do nome e da faixa de versões | dono |
 
 A numeração tem lacunas de propósito: na revisão de dezembro de 2026, cada frente de trabalho recebeu uma faixa de números, e número publicado não muda.
 
