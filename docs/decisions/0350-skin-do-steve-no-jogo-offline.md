@@ -22,7 +22,7 @@ As datas de corte saíram dos jars dos snapshots vizinhos (14w34d e 1.8-pre1; 22
 2. Se o UUID que o jogo calcularia para o nome já dá o Steve clássico naquela faixa, é ele que vai.
 3. Senão, vai o mesmo UUID com o último bloco de 32 bits acertado. O `hashCode()` do Java é o XOR dos quatro blocos, então trocar o último basta para levar o hash ao vizinho certo. A conta é direta: não há tentativa, sorteio, gravação nem rede.
 4. A versão (3) e a variante continuam as do UUID de partida. A versão 3 importa: as contas da Mojang têm UUID de versão 4, e várias versões do jogo consultam as texturas do UUID na Mojang. Um UUID nosso nunca é o de uma conta de verdade.
-5. A redação de dados pessoais troca por `<uuid>` o UUID do nome e os dois derivados. A `warden-diagnostics` não depende da `warden-launcher`, então a conta está nas duas, e um teste de propriedade confere que dizem o mesmo.
+5. A redação de dados pessoais troca por `<uuid>` o UUID do nome e os dois derivados. Ela consulta um conjunto, e não uma expressão com todos: com três por jogador, um log de servidor com centenas deles passava do tamanho que a `regex` aceita, e nenhum sumia. A `warden-diagnostics` não depende da `warden-launcher`, então a conta está nas duas, e um teste de propriedade confere que dizem o mesmo.
 
 | `Jogador` | UUID |
 |---|---|
@@ -33,9 +33,12 @@ As datas de corte saíram dos jars dos snapshots vizinhos (14w34d e 1.8-pre1; 22
 
 Vale só para quem recebe um UUID diferente do de antes (com `Jogador`, os packs da 1.19.3 em diante). Num mundo de um jogador:
 
-- **Fica:** o mundo, e o inventário, a posição e a experiência do dono do mundo. O jogo os lê do `level.dat`; da 26.1 em diante, do arquivo do jogador cujo UUID o `level.dat` guarda, e passa a salvar no novo.
+- **Fica:** o mundo, e o inventário do próprio jogo, a posição e a experiência do dono do mundo. O jogo os lê do `level.dat`; da 26.1 em diante, do arquivo do jogador cujo UUID o `level.dat` guarda, e passa a salvar no novo.
 - **Recomeça:** as conquistas e as estatísticas (`<uuid>.json` nas pastas `advancements/` e `stats/` do mundo; na 26.x, dentro de `players/`), e o que um mod guardar pelo UUID (progresso de missões, por exemplo; depende do mod). Animais domados e outras entidades com dono guardam o UUID antigo e deixam de reconhecer o jogador.
+- **Com mods, pode sumir ou travar** (não testado): item que um mod guarde à parte pelo UUID, como a armadura cosmética do Cosmetic Armor Reworked; baú, máquina ou área trancados no nome do dono; túmulo com os itens de quem morreu. Depende de cada mod.
 - Os arquivos antigos continuam no disco.
+
+**Levar um mundo de uma faixa para outra também troca o UUID.** Antes ele era o mesmo em toda versão. Agora, abrir num pack da 1.19.3 ou mais nova um mundo de um pack até a 1.19.2 tem o custo acima, com qualquer nome que venha da 1.8 em diante, também `Jogador`: nenhum UUID dá o Steve nas duas faixas. Vindo de antes da 1.8, depende do nome. Nenhum mundo foi aberto assim; a conclusão sai da regra.
 
 Executado no cliente real, sem loader, da 1.20.1 e da 26.4.1, com o nome `Jogador`: o mesmo mundo, aberto com o UUID antigo (Zuri) e depois com o novo (Steve), manteve itens, nível e posição; conquistas e estatísticas recomeçaram num arquivo novo, ao lado do antigo. O que é dos mods e dos animais domados vem da leitura do código e da forma como guardam o dono, sem teste.
 
