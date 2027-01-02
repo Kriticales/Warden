@@ -461,7 +461,8 @@ export const commands = {
 	crashesPrune: (packId: PackId, sessions: string[]) => typedError<number, AppError>(__TAURI_INVOKE("crashes_prune", { packId, sessions })),
 	/**
 	 *  As imagens dos projetos `project_ids`. Sem chave, ou com uma que a API recusou, nenhum pedido
-	 *  sai e a lista vem vazia. Projeto sem imagem (ou que não existe mais) fica de fora.
+	 *  sai e a lista vem vazia. Cofre que não abre e falha da API são erro: a interface tenta de novo.
+	 *  Projeto sem imagem (ou que não existe mais) fica de fora.
 	 */
 	curseforgeIcons: (projectIds: string[]) => typedError<CurseforgeIcon[], AppError>(__TAURI_INVOKE("curseforge_icons", { projectIds })),
 	/**  "Verificar agora": confere o pack e grava o relatório. */

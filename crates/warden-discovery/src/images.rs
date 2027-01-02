@@ -9,8 +9,11 @@
 //! original em base64 seguro para URL. Antes de baixar, o link passa pela lista de servidores
 //! permitidos (o proxy não é um navegador aberto), tempo-limite, tamanho máximo de
 //! [`MAX_IMAGE_BYTES`] e só tipos de imagem.
+//!
+//! A tela só mostra o desenho no lugar da imagem que não veio; o motivo vai para o registro do
+//! app, uma vez por motivo em cada sessão e sem o endereço ([`Refusal`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
@@ -114,6 +117,51 @@ pub enum ImageError {
     Unavailable,
 }
 
+/// Uma imagem que não foi entregue e o motivo para o registro do app. O motivo é sempre um
+/// texto fixo: o endereço, o token e a mensagem do erro HTTP (que traz o endereço) ficam de fora.
+#[derive(Debug, Clone, Copy)]
+struct Refusal {
+    error: ImageError,
+    reason: &'static str,
+    /// Código HTTP, se o servidor respondeu com erro.
+    status: Option<u16>,
+}
+
+impl Refusal {
+    fn new(error: ImageError, reason: &'static str) -> Self {
+        Self {
+            error,
+            reason,
+            status: None,
+        }
+    }
+
+    /// Falha do pedido ou da leitura da resposta.
+    fn from_http(error: &warden_http::Error) -> Self {
+        use warden_http::Error;
+        let reason = match error {
+            Error::ResponseTooLarge { .. } => {
+                return Self::new(ImageError::TooLarge, "imagem grande demais");
+            }
+            Error::Network { .. } => "sem conexão com o servidor de imagens",
+            Error::Timeout { .. } => "tempo esgotado",
+            Error::RateLimited { .. }
+            | Error::ServerError { .. }
+            | Error::NotFound { .. }
+            | Error::UnexpectedStatus { .. } => "o servidor de imagens respondeu com erro",
+            Error::TooManyRedirects { .. } | Error::InsecureRedirect { .. } => {
+                "redirecionamento recusado"
+            }
+            Error::Cancelled => "pedido cancelado",
+            _ => "falha ao ler a resposta",
+        };
+        Self {
+            status: error.status(),
+            ..Self::new(ImageError::Unavailable, reason)
+        }
+    }
+}
+
 /// Uma imagem pronta para entregar ao WebView.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -159,11 +207,16 @@ impl Memory {
     }
 }
 
+/// Um aviso já gravado: o motivo e o código HTTP, se houver.
+type Reported = (&'static str, Option<u16>);
+
 /// O proxy de imagens: baixa, confere e guarda na memória.
 #[derive(Clone)]
 pub struct ImageProxy {
     http: HttpClient,
     memory: Arc<Mutex<Memory>>,
+    /// Motivos (e códigos HTTP) que já foram para o registro nesta sessão.
+    reported: Arc<Mutex<HashSet<Reported>>>,
     hosts: Arc<Vec<String>>,
     https_only: bool,
 }
@@ -187,6 +240,7 @@ impl ImageProxy {
         Self {
             http,
             memory: Arc::new(Mutex::new(Memory::default())),
+            reported: Arc::default(),
             hosts: Arc::new(hosts),
             https_only,
         }
@@ -207,15 +261,43 @@ impl ImageProxy {
     }
 
     /// A imagem do token (o caminho do endereço `warden-img://`). Repetir o pedido usa a
-    /// memória.
+    /// memória. Uma falha vai para o registro do app na primeira vez de cada motivo.
     pub async fn fetch(
         &self,
         token: &str,
         cancel: &CancellationToken,
     ) -> Result<Image, ImageError> {
-        let url = decode(token).ok_or(ImageError::Forbidden)?;
+        self.load(token, cancel).await.map_err(|refusal| {
+            self.report(refusal);
+            refusal.error
+        })
+    }
+
+    /// Uma lista inteira costuma falhar pelo mesmo motivo: só o primeiro aviso é gravado.
+    fn report(&self, refusal: Refusal) {
+        let Refusal { reason, status, .. } = refusal;
+        let first = self
+            .reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((reason, status));
+        if first {
+            tracing::warn!(
+                motivo = reason,
+                status,
+                "imagem da CurseForge não veio (aviso único por motivo nesta sessão)"
+            );
+        }
+    }
+
+    async fn load(&self, token: &str, cancel: &CancellationToken) -> Result<Image, Refusal> {
+        let url = decode(token)
+            .ok_or_else(|| Refusal::new(ImageError::Forbidden, "endereço ilegível"))?;
         if !self.host_allowed(&url) {
-            return Err(ImageError::Forbidden);
+            return Err(Refusal::new(
+                ImageError::Forbidden,
+                "servidor fora da lista permitida",
+            ));
         }
         let key = url.as_str().to_owned();
         if let Some(image) = self
@@ -235,11 +317,14 @@ impl ImageProxy {
             .await
             .map_err(|error| {
                 tracing::debug!(%error, "imagem da CurseForge indisponível");
-                ImageError::Unavailable
+                Refusal::from_http(&error)
             })?;
         // Um redirecionamento não pode levar para fora da lista.
         if !self.host_allowed(response.final_url()) {
-            return Err(ImageError::Forbidden);
+            return Err(Refusal::new(
+                ImageError::Forbidden,
+                "redirecionamento para fora da lista permitida",
+            ));
         }
         let content_type = response
             .headers()
@@ -254,16 +339,18 @@ impl ImageProxy {
                     .to_ascii_lowercase()
             })
             .and_then(|value| IMAGE_TYPES.into_iter().find(|known| *known == value))
-            .ok_or(ImageError::NotAnImage)?;
+            .ok_or_else(|| {
+                Refusal::new(
+                    ImageError::NotAnImage,
+                    "a resposta não é uma imagem de tipo aceito",
+                )
+            })?;
         let bytes = response
             .bytes_limited(MAX_IMAGE_BYTES)
             .await
-            .map_err(|error| match error {
-                warden_http::Error::ResponseTooLarge { .. } => ImageError::TooLarge,
-                other => {
-                    tracing::debug!(error = %other, "imagem da CurseForge interrompida");
-                    ImageError::Unavailable
-                }
+            .map_err(|error| {
+                tracing::debug!(%error, "imagem da CurseForge interrompida");
+                Refusal::from_http(&error)
             })?;
         let image = Image {
             content_type,
@@ -283,6 +370,8 @@ fn reqwest_content_type() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use warden_http::HttpConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -419,6 +508,121 @@ mod tests {
             proxy.fetch("não é base64!", &cancel).await.unwrap_err(),
             ImageError::Forbidden
         );
+    }
+
+    /// Guarda as linhas que o app grava no nível normal (`info` ou mais grave).
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<String>>>);
+
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::INFO
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = event.metadata().level().to_string();
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    let _ = write!(line, " {field}={value:?}");
+                },
+            );
+            self.0.lock().unwrap().push(line);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// O registro diz por que a imagem não veio, uma vez por motivo e sem o endereço dela.
+    #[tokio::test]
+    async fn registra_cada_motivo_uma_vez_e_sem_o_endereco() {
+        let server = MockServer::start().await;
+        let answers = [
+            ("gone-1.png", ResponseTemplate::new(404)),
+            ("gone-2.png", ResponseTemplate::new(404)),
+            ("blocked.png", ResponseTemplate::new(403)),
+            (
+                "page.png",
+                ResponseTemplate::new(200).set_body_raw("<html>", "text/html"),
+            ),
+            (
+                "huge.png",
+                ResponseTemplate::new(200).set_body_raw(
+                    vec![0u8; usize::try_from(MAX_IMAGE_BYTES).unwrap() + 1],
+                    "image/png",
+                ),
+            ),
+            (
+                "moved.png",
+                ResponseTemplate::new(302).insert_header(
+                    "location",
+                    format!("http://localhost:{}/away.png", server.address().port()),
+                ),
+            ),
+            ("away.png", ResponseTemplate::new(200)),
+        ];
+        for (file, answer) in answers {
+            Mock::given(path(format!("/{file}")))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+        }
+        let mut config = HttpConfig::for_version("0.0.0-teste");
+        config.max_retries = 0;
+        let http = HttpClient::new(config).unwrap();
+        let proxy = ImageProxy::with_policy(http, vec!["127.0.0.1".to_owned()], false);
+        // Uma porta que acabou de ser fechada: ninguém atende.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut tokens: Vec<String> = [
+            "gone-1.png",
+            "gone-2.png",
+            "blocked.png",
+            "page.png",
+            "huge.png",
+            "moved.png",
+        ]
+        .map(|file| token(&server, file))
+        .to_vec();
+        tokens.push(URL_SAFE_NO_PAD.encode(format!("http://{closed}/off.png")));
+        tokens.push(URL_SAFE_NO_PAD.encode("http://example.com/outside.png"));
+        tokens.push("ilegível!".to_owned());
+
+        let log = Log::default();
+        let guard = tracing::subscriber::set_default(log.clone());
+        let cancel = CancellationToken::new();
+        for _ in 0..2 {
+            for token in &tokens {
+                // Um clone é o mesmo proxy: o freio vale para os dois.
+                proxy.clone().fetch(token, &cancel).await.unwrap_err();
+            }
+        }
+        drop(guard);
+
+        let lines = log.0.lock().unwrap().clone();
+        let expected = [
+            "motivo=\"o servidor de imagens respondeu com erro\" status=404",
+            "motivo=\"o servidor de imagens respondeu com erro\" status=403",
+            "motivo=\"a resposta não é uma imagem de tipo aceito\"",
+            "motivo=\"imagem grande demais\"",
+            "motivo=\"redirecionamento para fora da lista permitida\"",
+            "motivo=\"sem conexão com o servidor de imagens\"",
+            "motivo=\"servidor fora da lista permitida\"",
+            "motivo=\"endereço ilegível\"",
+        ];
+        assert_eq!(lines.len(), expected.len(), "{lines:#?}");
+        for (line, part) in lines.iter().zip(expected) {
+            assert!(line.starts_with("WARN ") && line.ends_with(part), "{line}");
+            for leak in ["http", "127.0.0.1", "localhost", "example.com", ".png"] {
+                assert!(!line.contains(leak), "{leak} em {line}");
+            }
+            assert!(!tokens.iter().any(|token| line.contains(token)), "{line}");
+        }
     }
 
     #[test]

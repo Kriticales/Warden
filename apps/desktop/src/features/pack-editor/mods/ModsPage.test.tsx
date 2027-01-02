@@ -301,6 +301,65 @@ describe('T06: imagens dos mods da CurseForge', () => {
     await showsImage();
   });
 
+  it('um pedido que falhou é feito de novo com a lista aberta, cada vez mais espaçado', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let online = false;
+      const { backend, url } = editorBackend({
+        inventory: makeInventory([curseforge]),
+        handlers: {
+          curseforge_icons: () =>
+            online ? [ICON] : ipcError(makeAppError({ domain: 'curseforge', code: 'UNAVAILABLE' })),
+        },
+      });
+      await openMods(url);
+      await waitFor(() => {
+        expect(backend.callsOf('curseforge_icons')).toHaveLength(1);
+      });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(2);
+      online = true;
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(2);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      await showsImage();
+      // Com as imagens, não há mais pedidos.
+      await act(() => vi.advanceTimersByTimeAsync(300_000));
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a resposta vazia não fica valendo: reabrir a lista pede de novo', async () => {
+    let icons: (typeof ICON)[] = [];
+    const { backend, url } = editorBackend({
+      inventory: makeInventory([curseforge]),
+      handlers: { curseforge_icons: () => icons },
+    });
+    const queryClient = createQueryClient();
+    const open = async () => {
+      const view = render(
+        <App history={createMemoryHistory({ initialEntries: [url] })} queryClient={queryClient} />,
+      );
+      await screen.findByRole('searchbox', { name: 'Buscar no pack' }, { timeout: 10_000 });
+      return view;
+    };
+    const first = await open();
+    await waitFor(() => {
+      expect(backend.callsOf('curseforge_icons')).toHaveLength(1);
+    });
+    first.unmount();
+    icons = [ICON];
+    const second = await open();
+    await showsImage();
+    second.unmount();
+    // Com as imagens, reabrir usa a resposta guardada.
+    await open();
+    await showsImage();
+    expect(backend.callsOf('curseforge_icons')).toHaveLength(2);
+  });
+
   /** A lista com dois mods da CurseForge; `icons` responde pelos IDs pedidos. */
   async function openTwo(icons: (ids: string[]) => (typeof ICON)[]) {
     const other = makeItem({ name: 'Do Forge 2', source: 'curseforge', projectId: '32274' });
