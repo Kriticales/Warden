@@ -74,12 +74,12 @@ pub fn encoding_args(java_major: u32) -> &'static [&'static str] {
 }
 
 /// Troca o valor depois de cada opção de autenticação do jogo.
-fn apply_player(args: &mut [String], opts: &LaunchOptions) {
+fn apply_player(args: &mut [String], opts: &LaunchOptions, release_time: &str) {
     let mut index = 0;
     while index + 1 < args.len() {
         let value = match args[index].as_str() {
             "--username" => Some(opts.player.name.as_str().to_owned()),
-            "--uuid" => Some(opts.player.uuid.simple()),
+            "--uuid" => Some(opts.player.uuid(release_time).simple()),
             "--accessToken" | "--xuid" => Some("0".to_owned()),
             "--userType" => Some("legacy".to_owned()),
             "--clientId" => Some(WARDEN_CLIENT_ID.to_owned()),
@@ -198,7 +198,7 @@ pub fn build(game: &InstalledGame, opts: &LaunchOptions, os: TargetOs) -> Result
     args.push(game.main_class.clone());
 
     let mut game_args: Vec<String> = game.game_args.iter().map(relocate).collect();
-    apply_player(&mut game_args, opts);
+    apply_player(&mut game_args, opts, &game.release_time);
     game_args.extend(quick_play_args(game, opts)?);
     if has_offline_developer_mode(&game.release_time)
         && !game_args.iter().any(|arg| arg == "--offlineDeveloperMode")
@@ -320,7 +320,8 @@ mod tests {
             args[index + 1].clone()
         };
         assert_eq!(after("--username"), "WardenTest");
-        assert_eq!(after("--uuid"), "6c5aa2b1c08439d799a8edc5b372e5f9");
+        // O UUID que dá o Steve clássico na 1.20.1 (ADR-0350).
+        assert_eq!(after("--uuid"), "6c5aa2b1c08439d799a8edc5b372e5c2");
         assert_eq!(after("--accessToken"), "0");
         assert_eq!(after("--clientId"), WARDEN_CLIENT_ID);
         assert_eq!(after("--xuid"), "0");

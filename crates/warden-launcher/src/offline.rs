@@ -1,16 +1,20 @@
-//! Perfil offline (ARCHITECTURE §7.2): nome do jogador e UUID derivado como o próprio jogo.
+//! Perfil offline (ARCHITECTURE §7.2): nome do jogador e UUID derivado do nome.
 //!
-//! O UUID é o que o Java calcula em `UUID.nameUUIDFromBytes(("OfflinePlayer:" +
+//! O UUID de partida é o que o Java calcula em `UUID.nameUUIDFromBytes(("OfflinePlayer:" +
 //! nome).getBytes(UTF_8))`: MD5 dos bytes, com a versão 3 e a variante IETF ajustadas. Não há
 //! namespace (por isso **não** é `Uuid::new_v3`). Nenhum contorno de autenticação: o perfil só
 //! leva o nome e o UUID; o token é `0` e os serviços da Mojang recusam o jogador, como
 //! qualquer jogo offline.
+//!
+//! Quando esse UUID daria outra skin padrão na versão aberta, o jogo recebe o
+//! [`OfflineUuid::classic_steve`], que difere dele só no fim (ADR-0350).
 
 use std::fmt::{self, Write as _};
 
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
+use crate::default_skin::DefaultSkinRule;
 use crate::error::{Error, Result};
 
 /// Prefixo que o jogo usa para o UUID offline.
@@ -95,6 +99,35 @@ impl OfflineUuid {
         Self(bytes)
     }
 
+    /// O UUID do nome que faz a versão aberta mostrar o Steve clássico (ADR-0350): o do próprio
+    /// jogo, se ele já der essa skin, ou o mesmo com o último bloco de 32 bits acertado. Depende
+    /// só do nome e da regra de skin da versão, dada pelo `releaseTime` do vanilla.
+    #[must_use]
+    pub fn classic_steve(name: &PlayerName, release_time: &str) -> Self {
+        let natural = Self::for_name(name);
+        let hash = natural.java_hash();
+        let wanted = DefaultSkinRule::for_release(release_time).classic_steve_hash(hash);
+        natural.with_java_hash(wanted)
+    }
+
+    /// O `UUID.hashCode()` do Java: o XOR dos quatro blocos de 32 bits.
+    fn java_hash(&self) -> i32 {
+        let (words, _) = self.0.as_chunks::<4>();
+        words
+            .iter()
+            .fold(0, |hash, word| hash ^ i32::from_be_bytes(*word))
+    }
+
+    /// O mesmo UUID com o último bloco trocado para o `hashCode()` dar `wanted`. A versão e a
+    /// variante ficam nos blocos do meio, que não mudam.
+    fn with_java_hash(mut self, wanted: i32) -> Self {
+        let change = (self.java_hash() ^ wanted).to_be_bytes();
+        for (byte, change) in self.0[12..].iter_mut().zip(change) {
+            *byte ^= change;
+        }
+        self
+    }
+
     /// Os 32 dígitos hexadecimais sem hífens (o formato do `--uuid` do jogo).
     #[must_use]
     pub fn simple(&self) -> String {
@@ -132,16 +165,20 @@ impl fmt::Display for OfflineUuid {
 pub struct OfflineProfile {
     /// Nome mostrado no jogo.
     pub name: PlayerName,
-    /// UUID derivado do nome.
-    pub uuid: OfflineUuid,
 }
 
 impl OfflineProfile {
-    /// Perfil do nome, com o UUID derivado.
+    /// Perfil do nome.
     #[must_use]
     pub fn new(name: PlayerName) -> Self {
-        let uuid = OfflineUuid::for_name(&name);
-        Self { name, uuid }
+        Self { name }
+    }
+
+    /// O UUID que o jogo recebe na versão com este `releaseTime`
+    /// ([`OfflineUuid::classic_steve`]).
+    #[must_use]
+    pub fn uuid(&self, release_time: &str) -> OfflineUuid {
+        OfflineUuid::classic_steve(&self.name, release_time)
     }
 
     /// Valida o nome e monta o perfil.
@@ -161,12 +198,9 @@ mod tests {
     #[test]
     fn uuid_do_spike_s1() {
         // Calculado de forma independente no S1 e visto no log do Forge 1.16.5.
-        let profile = OfflineProfile::from_name("WardenTest").unwrap();
-        assert_eq!(profile.uuid.simple(), "6c5aa2b1c08439d799a8edc5b372e5f9");
-        assert_eq!(
-            profile.uuid.hyphenated(),
-            "6c5aa2b1-c084-39d7-99a8-edc5b372e5f9"
-        );
+        let uuid = OfflineUuid::from_text("WardenTest");
+        assert_eq!(uuid.simple(), "6c5aa2b1c08439d799a8edc5b372e5f9");
+        assert_eq!(uuid.hyphenated(), "6c5aa2b1-c084-39d7-99a8-edc5b372e5f9");
     }
 
     #[test]

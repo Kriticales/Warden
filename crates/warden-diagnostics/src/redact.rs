@@ -8,7 +8,7 @@
 //! |---|---|
 //! | Nome de usuário do sistema em caminhos (`C:\Users\<x>\`, `/home/<x>/`, `/Users/<x>/`, `\\?\`, barras duplas de JSON, `%5C` de URL), a variável `USERNAME`/`USER` em qualquer lugar e o SID do Windows | `<usuário>` |
 //! | Nome do jogador (do perfil e do próprio log: `Setting user:`, `--username`, `logged in with entity id`…) | `<jogador>` |
-//! | UUID do jogador (informado, `--uuid`, `UUID of player`, e o UUID offline calculado do nome) | `<uuid>` |
+//! | UUID do jogador (informado, `--uuid`, `UUID of player`, e os UUIDs do jogo offline calculados do nome) | `<uuid>` |
 //! | Nome do computador (`COMPUTERNAME`/hostname, nomes padrão `DESKTOP-…`/`LAPTOP-…`, servidor de caminho UNC) | `<computador>` |
 //! | IPv4/IPv6, exceto loopback (`127.0.0.0/8`, `::1`) e o endereço vazio (`0.0.0.0`, `::`), e versões de quatro números reconhecidas pelo contexto (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`); depois do nome do loader e um espaço, só a versão conhecida quando quem redige a informa ([`Redactor::with_known_versions`]) | `<ip>` |
 //! | E-mails | `<email>` |
@@ -298,7 +298,7 @@ impl RedactionProfile {
         self
     }
 
-    /// Acrescenta o nome de um jogador (o UUID offline dele também é redigido).
+    /// Acrescenta o nome de um jogador (os UUIDs dele no jogo offline também são redigidos).
     #[must_use]
     pub fn with_player(mut self, name: &str) -> Self {
         push_name(&mut self.players, name);
@@ -828,10 +828,46 @@ fn dashed_uuid(compact: &str) -> String {
 /// (`UUID.nameUUIDFromBytes`).
 #[must_use]
 pub fn offline_uuid(player: &str) -> String {
+    uuid_text(offline_uuid_bytes(player))
+}
+
+/// Os UUIDs com que o jogador do Warden aparece nos textos: o do próprio jogo (também o que um
+/// servidor offline dá ao nome) e os que o launcher entrega para a skin ser o Steve clássico
+/// (ADR-0350). A `warden-launcher` é a dona da regra; o teste
+/// `uuids_do_launcher_sao_redigidos` confere que as duas dizem o mesmo.
+fn launcher_uuids(player: &str) -> [String; 3] {
+    let natural = offline_uuid_bytes(player);
+    let (words, _) = natural.as_chunks::<4>();
+    let hash = words
+        .iter()
+        .fold(0, |hash, word| hash ^ i32::from_be_bytes(*word));
+    let with_hash = |wanted: i32| {
+        let mut bytes = natural;
+        for (byte, change) in bytes[12..].iter_mut().zip((hash ^ wanted).to_be_bytes()) {
+            *byte ^= change;
+        }
+        uuid_text(bytes)
+    };
+    let step = 15 - hash.rem_euclid(18);
+    let eighteen = hash
+        .checked_add(step)
+        .unwrap_or_else(|| hash.wrapping_add(step - 18 * step.signum()));
+    [
+        uuid_text(natural),
+        with_hash(hash & !1),
+        with_hash(eighteen),
+    ]
+}
+
+fn offline_uuid_bytes(player: &str) -> [u8; 16] {
     let mut digest: [u8; 16] = Md5::digest(format!("OfflinePlayer:{player}").as_bytes()).into();
     digest[6] = (digest[6] & 0x0f) | 0x30;
     digest[8] = (digest[8] & 0x3f) | 0x80;
-    let compact = digest
+    digest
+}
+
+fn uuid_text(bytes: [u8; 16]) -> String {
+    let compact = bytes
         .iter()
         .fold(String::with_capacity(32), |mut text, byte| {
             // Escrever numa `String` não falha.
@@ -1646,7 +1682,7 @@ impl Redactor {
             &mut spans,
         );
 
-        // Jogador e UUID (o UUID offline sai do nome).
+        // Jogador e UUID (os UUIDs do jogo offline saem do nome).
         let players: Vec<String> = profile
             .players
             .iter()
@@ -1664,7 +1700,8 @@ impl Redactor {
             profile
                 .players
                 .iter()
-                .filter_map(|player| compact_uuid(&offline_uuid(player))),
+                .flat_map(|player| launcher_uuids(player))
+                .filter_map(|uuid| compact_uuid(&uuid)),
         );
         let uuid_forms: Vec<String> = uuids
             .iter()

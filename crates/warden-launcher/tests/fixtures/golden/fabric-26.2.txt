@@ -30,7 +30,7 @@ C:\Warden\instances\PACK\minecraft
 --assetIndex
 32
 --uuid
-6c5aa2b1c08439d799a8edc5b372e5f9
+6c5aa2b1c08439d799a8edc5b372e5c2
 --accessToken
 0
 --clientId

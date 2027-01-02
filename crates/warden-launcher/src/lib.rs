@@ -23,6 +23,7 @@
 
 pub mod command;
 pub mod decode;
+mod default_skin;
 mod engine;
 mod error;
 pub mod log;

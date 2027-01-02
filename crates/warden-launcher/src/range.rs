@@ -17,6 +17,12 @@ pub(crate) const OFFLINE_DEVELOPER_MODE_SINCE: &str = "2025-09-30T11:58:43";
 /// verificada (R2 §1.7).
 pub(crate) const LOG4J_FIXED_SINCE: &str = "2022-06-07T09:42:18";
 
+/// `1.8-pre1`, a primeira com a Alex: a skin padrão passa a depender do UUID (ADR-0350).
+pub(crate) const ALEX_SINCE: &str = "2014-08-21T13:56:26";
+
+/// `22w45a` (1.19.3), a primeira com as 18 skins padrão (ADR-0350).
+pub(crate) const EIGHTEEN_SKINS_SINCE: &str = "2022-11-09T14:30:16";
+
 /// Os 19 primeiros caracteres de um RFC 3339 (`AAAA-MM-DDTHH:MM:SS`): a Mojang sempre grava em
 /// UTC (`+00:00`), então comparar o texto compara as datas.
 fn instant(release_time: &str) -> &str {
@@ -36,6 +42,16 @@ pub(crate) fn has_quick_play(release_time: &str) -> bool {
 /// `--offlineDeveloperMode` existe nesta versão.
 pub(crate) fn has_offline_developer_mode(release_time: &str) -> bool {
     at_least(release_time, OFFLINE_DEVELOPER_MODE_SINCE)
+}
+
+/// A skin padrão é Steve ou Alex, conforme o UUID.
+pub(crate) fn has_alex(release_time: &str) -> bool {
+    at_least(release_time, ALEX_SINCE)
+}
+
+/// A skin padrão é uma das 18, conforme o UUID.
+pub(crate) fn has_eighteen_skins(release_time: &str) -> bool {
+    at_least(release_time, EIGHTEEN_SKINS_SINCE)
 }
 
 /// A versão traz log4j vulnerável sem configuração segura (≤ 1.18.x). Pública para o servidor
