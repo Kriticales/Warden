@@ -513,7 +513,8 @@ pub trait LauncherEngine: Send + Sync {
 ### 7.2 Perfil offline
 
 - Nome do jogador das Configurações (`^[A-Za-z0-9_]{3,16}$`).
-- UUID: MD5 de `"OfflinePlayer:" + nome`, com versão 3 e variante IETF ajustadas (sem namespace; **não** usar `Uuid::new_v3`), testado contra valores gerados pelo Java.
+- UUID de partida: MD5 de `"OfflinePlayer:" + nome`, com versão 3 e variante IETF ajustadas (sem namespace; **não** usar `Uuid::new_v3`), testado contra valores gerados pelo Java.
+- **O jogador aparece com o Steve clássico (ADR-0350).** O jogo escolhe a skin padrão pelo `hashCode()` do UUID: antes da 1.8 é sempre Steve; da 1.8 à 1.19.2, Steve se o hash for par e Alex se for ímpar; da 1.19.3 (22w45a) em diante, a posição `floorMod(hash, 18)` de uma lista em que o Steve de braço largo é a 15. Se o UUID de partida já dá o Steve na versão aberta, é ele que vai no `--uuid`; senão, vai o mesmo UUID com o último bloco de 32 bits acertado (`OfflineUuid::classic_steve`, regra em `default_skin.rs`). Depende só do nome e do `releaseTime` do vanilla: nada é sorteado, gravado ou baixado. Num servidor, quem dá o UUID é ele, pelo nome, e a skin ali não depende do Warden.
 - `accessToken = "0"`, `user_properties = {}`, `xuid = "0"`, `clientId` = UUID fixo do Warden, `userType = "legacy"` até 1.21.8; a partir de 1.21.9 passa `--offlineDeveloperMode`.
 - Nenhum contorno de autenticação (sem servidor falso, sem redirecionar hosts). Em 1.16.4/1.16.5 o botão de multiplayer fica cinza; isso é documentado, não contornado (R2 §4.5).
 
@@ -753,7 +754,7 @@ Dados curados em `crates/warden-diagnostics/data/` (`exclusive-categories.toml`,
 | Dado | Substituição |
 |---|---|
 | Nome de usuário do sistema em caminhos (`C:\Users\<x>\`, `/home/<x>/`) e a variável `USERNAME`/`USER` em qualquer lugar | `<usuário>` |
-| Nome do jogador e UUID offline | `<jogador>`, `<uuid>` |
+| Nome do jogador e os UUIDs dele no jogo offline (o do nome e os da ADR-0350) | `<jogador>`, `<uuid>` |
 | Nome do computador (`COMPUTERNAME`/hostname) | `<computador>` |
 | IPv4/IPv6, exceto `127.0.0.1`/`::1` e versões de quatro números: as que o contexto mostra (`-forge-15.20.0.106.jar`, `neoforge 26.2.0.88`, `[15.20.0.106,)`, `>=15.20.0.106`, os parâmetros de versão no JSON de um achado) e as dos textos que trazem versões (`Redactor::redact_keeping_versions`: parâmetros de versão dos achados, lista e detalhes de mods e visão geral do pack), onde só some o que tem forma de endereço (`/10.0.0.5`, `10.0.0.5:25565`). No que vai à IA e no relato de problema, quem redige informa a versão do pack e a do loader dele, lidas do `pack.toml` (`Redactor::with_known_versions`; nenhuma, na conversa sem pack): a do pack fica em qualquer lugar, e depois do nome do loader e um espaço (`Forge 203.0.113.7`) só ficam os números da mesma linha (os dois primeiros iguais) da versão do loader ou de uma que o próprio texto escreve colada ao nome dele (`neoforge-26.2.0.88.jar`; o log, o crash report e a config aberta contam inteiros, e numa busca de configs cada linha conta sozinha); o resto é endereço | `<ip>` |
 | E-mails | `<email>` |
