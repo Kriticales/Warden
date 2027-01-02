@@ -1,12 +1,12 @@
 # ADR-0345: Exceção temporária do `cargo deny` para o RUSTSEC-2026-0724 (`zbus`, só no Linux)
 
-- **Status:** aceita · **Data:** 2026-12-27 · **Origem:** decisão técnica (o aviso, novo, reprovava a CI de todas as branches)
+- **Status:** aceita e cumprida: a exceção foi retirada em 02/01/2027 (ver "Retirada"); o texto antes dela fica como registro · **Data:** 2026-12-27 · **Origem:** decisão técnica (o aviso, novo, reprovava a CI de todas as branches)
 
 ## Contexto
 
 O RUSTSEC-2026-0724 diz que o `zbus` anterior ao 6.9.0 para de ler a conexão do D-Bus quando recebe uma mensagem com um campo de cabeçalho (ou, antes do 6.0, uma marca) que não conhece. Quem pode mandar mensagem ao programa consegue desligá-lo do D-Bus. Só a disponibilidade é afetada: nada é lido nem alterado.
 
-O Warden usa o `zbus` 5.19.0 por três caminhos, todos só no Linux:
+O Warden usava o `zbus` 5.19.0 (e usa o da linha 5) por três caminhos, todos só no Linux:
 
 | Quem traz | Para quê |
 |---|---|
@@ -51,9 +51,32 @@ O que acontecer primeiro:
 - uma biblioteca publicada há horas não entra sem conferência (origem, diferença de código e CI);
 - o instalador do Windows, que é o que se publica, não contém o `zbus`.
 
-**Próximo passo, na versão seguinte:** conferir a 5.19.1, rodar `cargo update -p zbus --precise 5.19.1` (ou mais nova) e retirar a exceção do `deny.toml`. Não é preciso esperar os plugins do Tauri; o #3716 e a PR continuam abertos.
+**Próximo passo, na versão seguinte:** conferir a 5.19.1, rodar `cargo update -p zbus --precise 5.19.1` (ou mais nova) e retirar a exceção do `deny.toml`. Não é preciso esperar os plugins do Tauri; o #3716 e a PR continuam abertos. **Feito em 02/01/2027** (ver "Retirada").
 
-Antes da retirada, a exceção deixa de valer, e o aviso tem de ser resolvido, se o Warden passar a distribuir pacote para Linux ou a usar o barramento do sistema.
+A exceção também deixaria de valer se o Warden passasse a distribuir pacote para Linux ou a usar o barramento do sistema.
+
+## Retirada (02/01/2027, para a 1.1.6)
+
+O alvo passou a ser o **`zbus` 5.19.3**. Depois do dia 28/12 saíram mais avisos para a linha 5, e a 5.19.1 não bastava:
+
+| Aviso | Do que trata | Corrigido em |
+|---|---|---|
+| RUSTSEC-2026-0724 (o desta ADR) | cabeçalho desconhecido corta a conexão | `zbus` 5.19.1 |
+| RUSTSEC-2026-0740 (29/12) | mensagem inválida corta a conexão ou gasta até 3 GiB de memória | `zbus` 5.19.2 |
+| RUSTSEC-2026-0741 (29/12) | o mesmo na codificação | `zvariant` 5.15.2 |
+| RUSTSEC-2026-0752 (31/12) | travamento de um serviço que registra objetos enquanto responde | `zbus` 5.19.3 |
+
+Mudaram quatro pacotes no `Cargo.lock`, só versão e soma: `zbus` 5.19.0 → 5.19.3, `zbus_macros` 5.19.0 → 5.19.3, `zvariant` 5.15.0 → 5.15.3 (o `zbus` novo exige 5.15.2 ou mais) e `zvariant_utils` 4.2.0 → 4.2.2 (exigido pelo `zvariant` novo).
+
+O que foi conferido antes:
+
+- **origem:** crates.io, publicados pela CI do próprio repositório (`z-galaxy/zbus`, publicação confiável), no commit `c77278cb` da branch `zbus-5`; o dono do crate continua sendo `zeenix`. A soma de cada pacote bate com a do índice, e os arquivos são os do repositório naquele commit (comparados um a um, fora os que o cargo gera na hora de publicar);
+- **diferença de código:** o código das quatro bibliotecas foi lido sem os testes e os comentários. São verificações de limite e de formato no que chega pelo barramento, a correção dos travamentos do servidor de objetos e menos memória na leitura de valores. Não apareceu acesso novo a rede, arquivos, ambiente ou processos fora dos testes, nem `build.rs`. O único `unsafe` novo fora dos testes é o de uma assinatura compartilhada entre os contêineres (`zvariant`, `shared_signature.rs`);
+- **idade:** a 5.19.3 foi publicada em 31/12/2026, 23h03 UTC, menos de dois dias antes desta conferência.
+
+**`cargo update` mexe em mais do que pede:** com o cargo 1.98.1, `cargo update -p zbus --precise 5.19.3` também trocou arestas sem relação no `Cargo.lock` (versões do `windows-sys`, do `getrandom` e do `proc-macro-crate` em pacotes que vão no app do Windows). Por isso o arquivo foi voltado e só as versões e somas dos quatro pacotes foram trocadas, com `--locked` confirmando.
+
+O app do Windows continua sem `zbus` (`cargo tree -i zbus --target x86_64-pc-windows-msvc` não acha nada).
 
 ## Alternativas consideradas
 
@@ -63,5 +86,5 @@ Antes da retirada, a exceção deixa de valer, e o aviso tem de ser resolvido, s
 
 ## Consequências
 
-- O `cargo deny` volta a passar.
+- O `cargo deny` volta a passar. (Registro de 27/12/2026. Em 02/01/2027 as duas linhas abaixo deixaram de valer, com a retirada.)
 - A exceção vale para o aviso, não para um caminho: uma dependência nova que use o `zbus` não será apontada por ele. Quando a exceção não for mais necessária, o `cargo deny` avisa que o aviso ignorado não foi encontrado, sem reprovar.

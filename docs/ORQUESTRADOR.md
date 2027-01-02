@@ -165,7 +165,6 @@ Conselho dado ao dono para a 1.2 (não é decisão dele): partir da `main`; não
 
 **Antes de cada versão, confira também:**
 
-- **a ADR-0345 (exceção do `zbus`):** o aviso RUSTSEC-2026-0724 já aceita o `zbus` 5.19.1 desde 28/12/2026. Na próxima versão, confira essa biblioteca, atualize e retire a exceção do `deny.toml`, como a ADR explica;
 - **`rede_packs_inteiros`**, se a versão mexeu no raio-x (§4.3 do registro da revisão, item 38).
 
 O que se aprendeu da 1.1.2 à 1.1.4:
