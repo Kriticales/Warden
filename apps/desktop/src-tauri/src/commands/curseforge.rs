@@ -345,6 +345,11 @@ mod tests {
         let mut failures = answers.join_all().await;
         failures.retain(|(_, status)| *status != 200);
         assert!(icons.len() > ids.len() * 9 / 10, "{}", icons.len());
-        assert!(failures.is_empty(), "{failures:?}");
+        // Um logo apagado no servidor (502) não é defeito do Warden: até 2% passam. Recusa por
+        // servidor, tipo ou tamanho (403, 415, 413), nenhuma.
+        let (missing, refused): (Vec<_>, Vec<_>) =
+            failures.into_iter().partition(|(_, status)| *status == 502);
+        assert!(refused.is_empty(), "{refused:?}");
+        assert!(missing.len() * 50 <= icons.len(), "{missing:?}");
     }
 }
